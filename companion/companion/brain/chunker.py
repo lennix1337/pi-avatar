@@ -7,6 +7,8 @@ import re
 # !/? já fecham uma frase no fim de um token; ponto espera contexto (abreviações, decimais).
 _END = re.compile(r"[.!?…]+[\"')\]]*(?=\s|\[)|[!?]+[\"')\]]*$|\n+")
 _TAG_ONLY = re.compile(r"\[[^\[\]]*\]")
+# "Dr. Silva" não termina a frase: o ponto de uma abreviação de tratamento espera a palavra seguinte.
+_ABBREVIATION = re.compile(r"(?:^|[^\w])(?:dr|dra|sr|sra|srta|prof|profa|eng|av|ex)\.$", re.IGNORECASE)
 MIN_CHARS = 10   # frase mais curta que isso (sem etiquetas) espera a próxima, p.ex. "Hm." + "Então..."
 MAX_CHARS = 160  # sem pontuação por tanto tempo: corta numa vírgula
 
@@ -40,6 +42,8 @@ class SentenceChunker:
             # uma etiqueta aberta ("[smug") no meio da frase não pode ser cortada
             candidate = buf[:end]
             if candidate.count("[") != candidate.count("]"):
+                continue
+            if _ABBREVIATION.search(candidate):
                 continue
             if len(_visible(candidate)) < MIN_CHARS and not self._exclaims(candidate):
                 continue

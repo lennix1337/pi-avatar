@@ -54,3 +54,15 @@ def test_flush_ignores_tag_only_leftovers():
     c = SentenceChunker()
     c.feed("Fim de papo. [gesture:wave]")
     assert c.flush() == []
+
+
+def test_portuguese_abbreviation_does_not_end_a_sentence():
+    text = "Falei com o Dr. Silva ontem. Vi a Sra. Maria e o Sr. João na rua. Legal."
+    expected = ["Falei com o Dr. Silva ontem.", "Vi a Sra. Maria e o Sr. João na rua.", "Legal."]
+    for size in (1, 4, len(text)):
+        assert feed_all(text, size) == expected
+
+
+def test_a_word_that_merely_ends_like_an_abbreviation_still_ends_the_sentence():
+    assert feed_all("Eu falei com o doutor. Depois eu fui embora do prédio.", 5) == [
+        "Eu falei com o doutor.", "Depois eu fui embora do prédio."]
