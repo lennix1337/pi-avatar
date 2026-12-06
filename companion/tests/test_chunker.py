@@ -66,3 +66,10 @@ def test_portuguese_abbreviation_does_not_end_a_sentence():
 def test_a_word_that_merely_ends_like_an_abbreviation_still_ends_the_sentence():
     assert feed_all("Eu falei com o doutor. Depois eu fui embora do prédio.", 5) == [
         "Eu falei com o doutor.", "Depois eu fui embora do prédio."]
+
+
+def test_more_portuguese_abbreviations_and_clock_suffixes_do_not_end_a_sentence():
+    text = "Marque com o Ilmo. Sr. Paulo amanhã. A reunião é às 3 p.m. no escritório. Valeu."
+    expected = ["Marque com o Ilmo. Sr. Paulo amanhã.", "A reunião é às 3 p.m. no escritório.", "Valeu."]
+    for size in (1, 5, len(text)):
+        assert feed_all(text, size) == expected
