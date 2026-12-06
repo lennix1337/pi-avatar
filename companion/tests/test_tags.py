@@ -43,3 +43,8 @@ def test_text_without_tags_is_untouched():
 
 def test_only_tags_gives_empty_text():
     assert parse_segment("[gesture:wave]").text == ""
+
+
+def test_accented_portuguese_emotion_tag_is_recognized():
+    seg = parse_segment("[emoção:smug] oi")
+    assert seg.emotion == "smug" and seg.text == "oi"

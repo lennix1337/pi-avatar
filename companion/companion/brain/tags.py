@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from ..protocol import EMOTIONS, GESTURES
 
-_TAG = re.compile(r"\[\s*([A-Za-z_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
+_TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 _ALIASES = {"laughs": "laugh", "giggle": "laugh", "smirk": "smug", "tease": "teasing",
