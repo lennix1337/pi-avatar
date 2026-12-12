@@ -74,11 +74,24 @@ def _merge(obj: Any, data: dict[str, Any]) -> None:
             setattr(obj, f.name, new)
 
 
+class ConfigError(ValueError):
+    pass
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"constante não permitida em JSON: {name}")
+
+
 def load_config(path: str | Path | None = None) -> Config:
     cfg = Config()
     p = Path(path) if path else cfg.profile / "companion.json"
     if p.is_file():
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            _merge(cfg, data)
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant)
+        except (ValueError, RecursionError) as exc:
+            where = f"linha {exc.lineno}, coluna {exc.colno}: {exc.msg}" if isinstance(exc, json.JSONDecodeError) else ("aninhamento profundo demais" if isinstance(exc, RecursionError) else str(exc))
+            raise ConfigError(f"{p} não é um JSON válido ({where})") from exc
+        if not isinstance(data, dict):
+            raise ConfigError(f"{p} deve conter um objeto JSON ({{...}}), não {type(data).__name__}")
+        _merge(cfg, data)
     return cfg
