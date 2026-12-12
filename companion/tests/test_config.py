@@ -14,6 +14,7 @@ def test_json_quebrado_vira_erro_que_nomeia_arquivo_e_linha(tmp_path):
     msg = str(exc.value)
     assert str(p) in msg
     assert "linha 3" in msg
+    assert "coluna 11" in msg
 
 
 def test_raiz_que_nao_e_objeto_vira_erro(tmp_path):
@@ -49,8 +50,8 @@ def test_cli_mostra_mensagem_curta_sem_traceback(tmp_path):
 
 def test_aninhamento_profundo_vira_config_error(tmp_path):
     f = tmp_path / "companion.json"
-    f.write_text("[" * 200000, encoding="utf-8")
-    with pytest.raises(ConfigError):
+    f.write_text('{"a": ' + "[" * 200000 + "]" * 200000 + "}", encoding="utf-8")
+    with pytest.raises(ConfigError, match="aninhamento|profund"):
         load_config(f)
 
 
@@ -70,3 +71,15 @@ def test_inteiro_gigante_vira_config_error(tmp_path):
     env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "4300"}
     r = subprocess.run([sys.executable, "-c", code, str(f)], env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_ctrl_c_no_doctor_nao_vira_sucesso(monkeypatch):
+    from companion import __main__ as m
+
+    def interrompido(_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(m, "_doctor", interrompido)
+    monkeypatch.setattr(sys, "argv", ["companion", "--doctor"])
+    with pytest.raises(KeyboardInterrupt):
+        m.main()
