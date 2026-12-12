@@ -76,7 +76,7 @@ def test_more_portuguese_abbreviations_and_clock_suffixes_do_not_end_a_sentence(
 
 
 def test_military_and_clerical_titles_do_not_end_a_sentence():
-    text = "Fale com o Sgt. Ramos agora. O Maj. Lima e o Mons. Paulo chegaram. Ok."
-    expected = ["Fale com o Sgt. Ramos agora.", "O Maj. Lima e o Mons. Paulo chegaram.", "Ok."]
+    text = "Fale com o Sgt. Ramos agora. O Maj. Lima e o Mons. Paulo chegaram. O Brig. Souza viu o Alm. Reis. Ok."
+    expected = ["Fale com o Sgt. Ramos agora.", "O Maj. Lima e o Mons. Paulo chegaram.", "O Brig. Souza viu o Alm. Reis.", "Ok."]
     for size in (1, 6, len(text)):
         assert feed_all(text, size) == expected
