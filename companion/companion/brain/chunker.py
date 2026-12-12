@@ -8,7 +8,7 @@ import re
 _END = re.compile(r"[.!?…]+[\"')\]]*(?=\s|\[)|[!?]+[\"')\]]*$|\n+")
 _TAG_ONLY = re.compile(r"\[[^\[\]]*\]")
 # "Dr. Silva" não termina a frase: o ponto de uma abreviação de tratamento espera a palavra seguinte.
-_ABBREVIATION = re.compile(r"(?:^|[^\w])(?:dr|dra|sr|sra|srta|prof|profa|eng|av|ex|ilmo|ilma|exmo|exma|sta|cel|gen|dep|a\.m|p\.m)\.$", re.IGNORECASE)
+_ABBREVIATION = re.compile(r"(?:^|[^\w])(?:dr|dra|sr|sra|srta|prof|profa|eng|av|ex|ilmo|ilma|exmo|exma|sta|cel|gen|dep|sgt|maj|brig|alm|mons|a\.m|p\.m)\.$", re.IGNORECASE)
 MIN_CHARS = 10   # frase mais curta que isso (sem etiquetas) espera a próxima, p.ex. "Hm." + "Então..."
 MAX_CHARS = 160  # sem pontuação por tanto tempo: corta numa vírgula
 
