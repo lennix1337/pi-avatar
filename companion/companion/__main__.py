@@ -13,7 +13,7 @@ from .app import Companion
 from .brain import persona
 from .brain.llm import LLM, FakeLLM, PiRpcLLM
 from .brain.memory import SUMMARIZER_SYSTEM, Memory
-from .config import Config, load_config
+from .config import Config, ConfigError, load_config
 from .fakevoice import FakeVoice
 from .server import PetServer
 from .voiceapi import VoiceIO
@@ -107,13 +107,16 @@ def _doctor(args: argparse.Namespace) -> int:
 
 def main() -> None:
     args = build_parser().parse_args()
-    if args.doctor:
-        sys.exit(_doctor(args))
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(asctime)s %(name)s %(message)s")
     try:
+        if args.doctor:
+            sys.exit(_doctor(args))
+        logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(asctime)s %(name)s %(message)s")
         asyncio.run(amain(args))
     except KeyboardInterrupt:
         pass
+    except ConfigError as exc:
+        print(f"Configuração inválida: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
