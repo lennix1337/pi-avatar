@@ -111,9 +111,10 @@ def main() -> None:
         if args.doctor:
             sys.exit(_doctor(args))
         logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(asctime)s %(name)s %(message)s")
-        asyncio.run(amain(args))
-    except KeyboardInterrupt:
-        pass
+        try:
+            asyncio.run(amain(args))
+        except KeyboardInterrupt:
+            pass
     except ConfigError as exc:
         print(f"Configuração inválida: {exc}", file=sys.stderr)
         sys.exit(2)
