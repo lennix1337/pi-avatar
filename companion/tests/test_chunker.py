@@ -80,3 +80,10 @@ def test_military_and_clerical_titles_do_not_end_a_sentence():
     expected = ["Fale com o Sgt. Ramos agora.", "O Maj. Lima e o Mons. Paulo chegaram.", "O Brig. Souza viu o Alm. Reis.", "Ok."]
     for size in (1, 6, len(text)):
         assert feed_all(text, size) == expected
+
+
+def test_religious_titles_do_not_end_a_sentence():
+    text = "Ontem falei com o Pe. Antônio sobre a festa. A Sto. Amaro ficou linda. O Fr. Tiago também veio. Ok."
+    expected = ["Ontem falei com o Pe. Antônio sobre a festa.", "A Sto. Amaro ficou linda.", "O Fr. Tiago também veio.", "Ok."]
+    for size in (1, 6, len(text)):
+        assert feed_all(text, size) == expected
