@@ -19,6 +19,8 @@ from voxcpm import VoxCPM
 
 PORT = 47850
 STEPS = 7            # medido na RTX 4070 SUPER: 0,74 do tempo real; com 10, 0,99, e a fala picota
+RATE = 48000
+LONGEST = lambda text: 1.2 + len(text) / 10  # segundos; numa frase curta o modelo às vezes repete um pedaço no fim
 NEEDED = 7 << 30     # memória livre para carregar
 BUSY, BUSY_TIMES = 50, 4       # um jogo: metade da placa por 20 s sem ela falar
 CALM, CALM_TIMES = 25, 12      # um minuto calmo para voltar
@@ -85,9 +87,16 @@ class Voice(BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             chunks = speak(asked["text"], asked.get("style", ""))
+            left = int(LONGEST(asked["text"]) * RATE)
             try:
                 for chunk in chunks:
-                    self.wfile.write((np.clip(np.asarray(chunk).reshape(-1), -1, 1) * 32767).astype("<i2").tobytes())
+                    sound = np.clip(np.asarray(chunk).reshape(-1), -1, 1)
+                    if sound.size >= left:
+                        sound = sound[:left] * np.linspace(1, 0, left)
+                    self.wfile.write((sound * 32767).astype("<i2").tobytes())
+                    left -= sound.size
+                    if left <= 0:
+                        break
             except OSError:
                 pass  # ele interrompeu
             finally:
