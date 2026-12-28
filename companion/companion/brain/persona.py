@@ -14,6 +14,11 @@ from .memory import Memory
 _WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
 
 
+# A voz natural começa em menos de meio segundo: a abertura pode ser dela mesma. A outra demora, e usa frases já gravadas.
+FRESH = "- Comece com uma frase bem curta, de até quatro palavras, que já reage ao que ele disse, e mude sempre. Depois vá direto ao ponto. Escreva como se fala: tava, tô, pra, né, viu."
+RECORDED = "- A primeira frase de quase toda resposta é uma destas aberturas, igual à lista, com a mesma etiqueta e pontuação: a voz delas já está gravada e sai na hora. Escolha a que combina com o que vem depois, varie e não repita a anterior. Se nenhuma couber, pule. Depois dela, vá direto ao ponto. Aberturas: "
+
+
 def load_persona(cfg: Config) -> str:
     if cfg.persona_path == "coordenadora":
         text = resources.files("companion.brain").joinpath("persona-coordenadora.md").read_text(encoding="utf-8")
@@ -22,7 +27,8 @@ def load_persona(cfg: Config) -> str:
     else:
         text = resources.files("companion.brain").joinpath("persona.md").read_text(encoding="utf-8")
     if cfg.persona_path == "coordenadora":
-        text = text.replace("{openers}", " ".join(f"[{mood}] {opener}" for opener, mood in openers(cfg.user_name).items()))
+        recorded = RECORDED + " ".join(f"[{mood}] {opener}" for opener, mood in openers(cfg.user_name).items())
+        text = text.replace("{abertura}", FRESH if cfg.remote.gpu_command else recorded)
     user = cfg.user_name or "quem usa este computador"
     return text.replace("{name}", cfg.name).replace("{user}", user)
 
