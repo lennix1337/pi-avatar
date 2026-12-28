@@ -405,8 +405,9 @@ const isBack = (c) => cos(chainTheta(c)) < 0;
 const chainDrops = (c) => (isBack(c) ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
 const chainName = (c, k) => `Skirt_${c}_${k}`;
 for (let c = 0; c < CHAINS; c++) {
-  const leg = chainTheta(c) < PI ? "J_Bip_L_UpperLeg" : "J_Bip_R_UpperLeg";
-  chainDrops(c).forEach((d, k) => bone(chainName(c, k), k ? chainName(c, k - 1) : leg, skirtPoint(chainTheta(c), d, 0.01)));
+  // The front lifts with the thigh; the back hangs from the hips, so it stays behind her when she sits.
+  const root = isBack(c) ? HIPS : chainTheta(c) < PI ? "J_Bip_L_UpperLeg" : "J_Bip_R_UpperLeg";
+  chainDrops(c).forEach((d, k) => bone(chainName(c, k), k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
   springs.push({
     name: "Skirt",
     colliderGroups: ["legs"],
@@ -485,7 +486,7 @@ const belt = sheet(96, BELT.length - 1, (u, v) => {
   return { pos: p, uv: [u, [0.02, 0.05, 0.12, 0.4, 0.75, 0.9, 0.96, 0.98][round(v * (BELT.length - 1))]], skin: mixSkins([[skinFrom(torso, p), 0.6], [[[HIPS, 1]], 0.4]]) };
 }, (p) => [p[0], 0, p[2] - 0.034]);
 
-// ---- detached sleeves: the official satin sleeves, cut at the upper arm and opened into bells
+// ---- detached sleeves: closed tubes around the arm that open into bells
 const cloth = pieces(partOf(B, /Shoes/));
 const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.532 };
 const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) => p.y[0] > 1.1 && p.pos.length > 400 && (s === "L" ? p.x[0] > 0 : p.x[1] < 0))]));
@@ -508,7 +509,10 @@ function sleeve(s) {
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
     const loose = 0.047 + 0.006 * sin(clamp((out - 0.21) / 0.1) * PI) + 0.040 * smooth(0.34, SLEEVE.hem, out) ** 1.15;
-    return { out, middle, skin, r: lerp(fitted, max(loose, fitted), smooth(SLEEVE.cuff, 0.25, out)), open: smooth(0.25, SLEEVE.hem, out) };
+    // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
+    const loosely = smooth(0.25, 0.29, out);
+    const around = [-0.03, -0.015, 0.015, 0.03].map((x) => [slice(out + x).skin, loosely]);
+    return { out, middle, loosely, skin: mixSkins([[skin, 1], ...around.filter(([, w]) => w)]), r: lerp(fitted, max(loose, fitted), smooth(SLEEVE.cuff, 0.25, out)), open: smooth(0.25, SLEEVE.hem, out) };
   };
   const ROWS = 40;
   const profile = Array.from({ length: ROWS + 1 }, (_, i) => row(i / ROWS));
@@ -516,13 +520,13 @@ function sleeve(s) {
     // The first ring of the outer tube is the rolled edge, tucked against the arm.
     const index = from ? from + round(v * (ROWS - from)) : max(0, round(v * (ROWS + 1)) - 1);
     const lip = !from && v === 0;
-    const { out, middle, skin, r, open } = profile[index];
+    const { out, middle, skin, loosely, r, open } = profile[index];
     const a = u * 2 * PI;
     const flute = 0.0065 * open ** 2 * cos(a * 6) + 0.0018 * smooth(SLEEVE.cuff, 0.26, out) * (1 - open) * cos(a * 11 + 1);
     const radius = (lip ? r - 0.0075 : r + flute) - inset * (1 - smooth(ROWS - 2, ROWS, index)); // both layers meet at the hem
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = 0.8 * smooth(0.38, 0.47, out);
-    const own = mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]);
+    const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
     return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [[[`Sleeve_${s}_0`, 1]], free]]) };
   }, (p) => mul([0, p[1] - profile[20].middle[0], p[2] - profile[20].middle[1]], inward ? -1 : 1));
   return { outer: tube(0, 0, false), lining: tube(5, 0.0022, true) };
@@ -1107,7 +1111,7 @@ const shared = {
 // Skin that clothes always cover is left out, with a margin at the edges, so that it can never show through.
 const covers = await (async () => {
   const [w, h] = [500, 593];
-  const alpha = await sharp(paint.bodice).resize(w, h, { fit: "fill" }).ensureAlpha().extractChannel(3).blur(7).raw().toBuffer();
+  const alpha = await sharp(paint.bodice).resize(w, h, { fit: "fill" }).ensureAlpha().extractChannel(3).blur(4).raw().toBuffer();
   return ([u, v]) => { const x = round(((u - TORSO[0]) / (TORSO[2] - TORSO[0])) * w); const y = round(((v - TORSO[1]) / (TORSO[3] - TORSO[1])) * h); return x < 9 || x > w - 10 ? alpha[clamp(y, 0, h - 1) * w + clamp(x, 14, w - 15)] > 250 : alpha[clamp(y, 0, h - 1) * w + x] > 250; };
 })();
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
