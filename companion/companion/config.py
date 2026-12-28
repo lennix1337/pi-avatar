@@ -42,13 +42,13 @@ class RemoteConfig:
     assistant_file: str = ""        # JSON com `endpoint` e `token` do serviço que recebe os pedidos; o token também protege o ws
     profile_dir: str = ""           # pasta do coordenador: a conversa escrita entra na fala, e a fala vira voz.jsonl lá
     names: list = field(default_factory=lambda: ["rika", "rica", "ricka", "hika", "erika"])  # com o microfone aberto, só responde quando chamada; [] = responde a tudo
-    gpu_command: str = ""           # comando da voz natural no PC de `hands_host` (voz-pc/instalar.ps1); vazio = só a voz neural
+    natural_voice: str = ""         # "doce" ou "animada" (remote/vozes): voz no processador desta máquina; vazio = só a neural
     hands_host: str = ""            # nome SSH do PC em que ela mexe; vazio = sem mãos
     hands_model: str = "anthropic/claude-haiku-5-5"
     hands_extensions: list = field(default_factory=lambda: ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"])
     neural_voice: str = ""          # voz da Microsoft (ex.: pt-BR-ThalitaMultilingualNeural); vazio = só a local, nada sai da máquina
-    pitch: int = 35                 # Hz acima do natural
-    rate: int = 8                   # % acima do ritmo natural
+    pitch: int = 0                  # Hz acima do natural
+    rate: int = 0                   # % acima do ritmo natural
     voice: str = "F1"               # voz local; também cobre quando a neural falha
     steps: int = 5                  # passos do TTS: menos é mais rápido e mais áspero
     threads: int = 2

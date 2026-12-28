@@ -95,7 +95,7 @@ def create_remote(cfg: Config):
 
     server.on_act = on_act
     return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None, openers(cfg.user_name)), SileroOnnx, FILLERS, tuple(r.names),
-                       NaturalVoice(r.hands_host, r.gpu_command) if r.hands_host and r.gpu_command else None), server, work
+                       NaturalVoice(r.natural_voice) if r.natural_voice else None), server, work
 
 
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:

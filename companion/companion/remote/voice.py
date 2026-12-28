@@ -88,7 +88,7 @@ class RemoteVoice(VoiceIO):
     async def start(self) -> None:
         self._spawn(self._warm())
         if self.natural:
-            self._spawn(self.natural.keep())
+            self._spawn(self.natural.load())
 
     async def _warm(self) -> None:
         await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm, self.fillers)
@@ -215,7 +215,7 @@ class RemoteVoice(VoiceIO):
 
     async def _make(self, text: str, emotion: str, lang: str, ready: asyncio.Queue) -> None:
         try:
-            if self.natural and self.natural.ready and self.server.speaker and await self._make_natural(text, emotion, ready):
+            if self.natural and self.natural.speaks(lang) and self.server.speaker and await self._make_natural(text, lang, ready):
                 return
             async with self._synth:
                 # A voz neural é rápida e perde a entonação se a frase for picada.
@@ -230,19 +230,21 @@ class RemoteVoice(VoiceIO):
         finally:
             ready.put_nowait(None)
 
-    async def _make_natural(self, text: str, emotion: str, ready: asyncio.Queue) -> bool:
+    async def _make_natural(self, text: str, lang: str, ready: asyncio.Queue) -> bool:
         """Falso quando nada saiu: a outra voz diz a frase inteira."""
         t0, total = time.monotonic(), 0.0
         try:
-            async with aclosing(self.natural.pieces(text, emotion)) as pieces_:
-                async for pcm in pieces_:
+            async with aclosing(self.natural.pieces(text, lang)) as pieces_:
+                async for audio in pieces_:
                     if not total:
                         log.info("voz natural: 1º som em %.2f s", time.monotonic() - t0)
-                    audio = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+                    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
                     ready.put_nowait((pcm, self.speech.mouth(audio, NATURAL_RATE), audio.size / NATURAL_RATE, NATURAL_RATE))
                     total += audio.size / NATURAL_RATE
-        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
-            log.warning("voz natural parou depois de %.1f s: %s", total, exc or type(exc).__name__)
+        except Exception:
+            log.exception("a voz natural parou depois de %.1f s", total)
+        else:
+            log.info("voz natural: %.1f s em %.2f s", total, time.monotonic() - t0)
         return total > 0
 
     def _show_caption(self) -> None:

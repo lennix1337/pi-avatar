@@ -1,65 +1,75 @@
-"""A voz natural, na placa de vídeo do PC dele (`voz-pc/servidor.py`). O SSH que abre o processo é também o caminho do som."""
+"""A voz natural, no processador desta máquina: Pokka Mini no timbre de uma gravação nossa (`vozes/`)."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import AsyncIterator
 
+import numpy as np
+
 log = logging.getLogger("companion.natural")
-PORT = 47850
-RATE = 48000
-RETRY_S = 30.0
-FIRST_S, NEXT_S = 0.32, 0.48   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
-SILENT_S = 4.0
-STYLES = {"neutral": "natural, conversational", "happy": "cheerful, smiling", "excited": "very excited, energetic", "surprised": "surprised, wide-eyed",
-          "teasing": "teasing, playful", "smug": "smug, playful", "embarrassed": "shy, embarrassed, soft", "sad": "sad, gentle", "angry": "annoyed, pouting",
-          "bored": "bored, sighing", "relaxed": "calm, warm", "confused": "confused, curious"}
+RATE = 24000
+LANGS = {"pt": "pt-BR", "en": None, "es": None, "fr": None, "it": None, "de": None}
+FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
 
 
 class NaturalVoice:
-    def __init__(self, host: str, command: str):
-        self.host, self.command = host, command
+    def __init__(self, name: str):
+        self.file = Path(__file__).parent / "vozes" / f"{name}.flac"
         self.ready = False
-        self._turn = asyncio.Lock()   # a placa faz uma frase por vez, na ordem
+        self._pool = ThreadPoolExecutor(1)   # uma frase por vez, na ordem
+        self._engine = self._voice = None
 
-    async def keep(self) -> None:
-        """Mantém o processo aberto; PC desligado ou placa ocupada deixam `ready` falso, e a outra voz assume."""
-        while True:
-            process = await asyncio.create_subprocess_exec(
-                "ssh", "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes",
-                "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-L", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}", self.host, self.command,
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            try:
-                while line := await process.stdout.readline():
-                    self.ready = line.strip() == b"pronta"
-                    log.info("voz natural: %s", "pronta" if self.ready else line.decode(errors="replace").strip()[:80])
-            finally:
-                self.ready = False
-                if process.returncode is None:
-                    process.terminate()
-            log.info("voz natural desligada; tento de novo em %d s", RETRY_S)
-            await asyncio.sleep(RETRY_S)
+    async def load(self) -> None:
+        await asyncio.get_running_loop().run_in_executor(self._pool, self._load)
+        self.ready = True
 
-    async def pieces(self, text: str, emotion: str) -> AsyncIterator[bytes]:
-        """PCM s16le a RATE, em pedaços prontos para tocar."""
-        body = json.dumps({"text": text, "style": STYLES.get(emotion, "")}).encode()
-        async with self._turn:
-            reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
+    def _load(self) -> None:
+        from pokka import PokkaTTS
+
+        t0 = time.monotonic()
+        self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="mini", backend="cpu")
+        self._voice = self._engine.encode_voice(str(self.file))
+        for _ in self._stream("Oi, tudo bem?", "pt"):
+            pass
+        log.info("voz natural pronta em %.1f s", time.monotonic() - t0)
+
+    def _stream(self, text: str, lang: str):
+        return self._engine.stream(text, lang, voice=self._voice, variety=LANGS[lang])
+
+    def speaks(self, lang: str) -> bool:
+        return self.ready and lang in LANGS
+
+    async def pieces(self, text: str, lang: str) -> AsyncIterator[np.ndarray]:
+        """Som em float32 a RATE, em pedaços prontos para tocar."""
+        loop, out, stop = asyncio.get_running_loop(), asyncio.Queue(), False
+
+        def make() -> None:
+            held, size = [], int(FIRST_S * RATE)
             try:
-                writer.write(b"POST / HTTP/1.0\r\ncontent-length: %d\r\n\r\n" % len(body) + body)
-                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), SILENT_S)
-                if b" 200 " not in head.split(b"\r\n", 1)[0]:
-                    raise ConnectionError("placa ocupada")
-                size = int(FIRST_S * RATE) * 2
-                while True:
-                    try:
-                        yield await asyncio.wait_for(reader.readexactly(size), SILENT_S)
-                    except asyncio.IncompleteReadError as end:
-                        if len(end.partial) > 1:
-                            yield end.partial[:len(end.partial) // 2 * 2]
+                for chunk in () if stop else self._stream(text, lang):
+                    if stop:
                         return
-                    size = int(NEXT_S * RATE) * 2
+                    held.append(np.asarray(chunk, np.float32).reshape(-1))
+                    if sum(map(len, held)) >= size:
+                        loop.call_soon_threadsafe(out.put_nowait, np.concatenate(held))
+                        held, size = [], int(NEXT_S * RATE)
+                if held:
+                    loop.call_soon_threadsafe(out.put_nowait, np.concatenate(held))
+            except Exception as exc:
+                loop.call_soon_threadsafe(out.put_nowait, exc)
             finally:
-                writer.close()
+                loop.call_soon_threadsafe(out.put_nowait, None)
+
+        self._pool.submit(make)
+        try:
+            while (piece := await out.get()) is not None:
+                if isinstance(piece, Exception):
+                    raise piece
+                yield piece
+        finally:
+            stop = True
