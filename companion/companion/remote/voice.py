@@ -21,6 +21,7 @@ from .speech import FPS, FRAME, MIC_SR, OUT_RATE
 log = logging.getLogger("companion.remote")
 CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
+TALKING_S = 25.0            # depois de uma troca, ele responde sem repetir o nome dela
 MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
 MAX_TEXT = 4000
@@ -42,9 +43,10 @@ class Mic:
 
     def __init__(self, vad):
         self.vad = vad
-        self.segmenter = Segmenter(SegmenterConfig())
+        self.segmenter = Segmenter(SegmenterConfig(end_silence_ms=450))
         self.rest = np.zeros(0, np.float32)
         self.clock = 0.0
+        self.to_her = False
 
     def push(self, audio: np.ndarray, threshold: float | None) -> list[tuple[str, object]]:
         events: list[tuple[str, object]] = []
@@ -57,7 +59,9 @@ class Mic:
 
 
 class RemoteVoice(VoiceIO):
-    def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",)):
+    def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",), names: tuple[str, ...] = ()):
+        self._called = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, names)), re.IGNORECASE) if names else None
+        self._talking_until = 0.0
         self.fillers = fillers
         self.server, self.speech, self.make_vad = server, speech, make_vad
         self._heard: asyncio.Queue[Utterance] = asyncio.Queue()
@@ -65,10 +69,10 @@ class RemoteVoice(VoiceIO):
         self._image: str | None = None
         self._speaking: set[asyncio.Task] = set()
         self._tasks: set[asyncio.Task] = set()
-        self._synth, self._play = asyncio.Lock(), asyncio.Lock()
+        self._synth, self._play = asyncio.Semaphore(3 if speech.neural else 1), asyncio.Lock()
         self._ids = 0
-        # Uma thread por modelo: a fala dele é transcrita sem esperar a síntese da frase que ele acabou de cortar.
-        self._mouth_pool, self._ear_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+        # Uma thread por modelo local; a voz neural é só rede, e a frase seguinte adianta. A fala dele é transcrita sem esperar a síntese da frase que ele acabou de cortar.
+        self._mouth_pool, self._ear_pool = ThreadPoolExecutor(3 if speech.neural else 1), ThreadPoolExecutor(1)
         self._captions = self._sounds = 0
         self._caption: dict | None = None
         server.on_body = self._on_body
@@ -105,6 +109,7 @@ class RemoteVoice(VoiceIO):
 
     def _utter(self, text: str, ended_at: float) -> None:
         image, self._image = self._image, None
+        self._talking_until = time.monotonic() + TALKING_S
         self._heard.put_nowait(Utterance(text, ended_at, ended_at, image))
 
     def _on_body(self, body: Body, msg: dict) -> None:
@@ -119,28 +124,42 @@ class RemoteVoice(VoiceIO):
                 return
             audio = np.frombuffer(base64.b64decode(msg.get("pcm", "")), "<i2").astype(np.float32) / 32768
             mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad()))
-            self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None))
+            mic.to_her = msg.get("to_her") is True
+            self._events(mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
         elif kind == "mic_off":
             self._on_leave(body)
 
     def _on_leave(self, body: Body) -> None:
         mic = self._mics.pop(body, None)
         if mic:
-            self._events(body, mic.segmenter.flush(mic.clock))
+            self._events(mic.segmenter.flush(mic.clock), mic.to_her)
 
-    def _events(self, body: Body, events: list[tuple[str, object]]) -> None:
+    def _events(self, events: list[tuple[str, object]], to_her: bool) -> None:
         for kind, value in events:
-            if kind == "start" and self.on_speech_start:
+            to_her = to_her or self._in_talk
+            if kind == "start" and to_her and self.on_speech_start:
                 self.on_speech_start()
+            elif kind == "drop":
+                self._nothing()
             elif kind == "end":
-                self._spawn(self._transcribe(body, value.audio, time.monotonic()))
+                self._spawn(self._transcribe(value.audio, time.monotonic(), to_her))
 
-    async def _transcribe(self, body: Body, audio: np.ndarray, ended_at: float) -> None:
+    @property
+    def _in_talk(self) -> bool:
+        return not self._called or bool(self._speaking) or time.monotonic() < self._talking_until
+
+    def _nothing(self) -> None:
+        if self.on_speech_nothing:
+            self.on_speech_nothing()
+
+    async def _transcribe(self, audio: np.ndarray, ended_at: float, to_her: bool) -> None:
         text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio)
         log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
-        if len(text) > 1:
+        if len(text) > 1 and (to_her or self._called.search(text)):
             self.server.broadcast({"t": "heard", "text": text})
             self._utter(text, ended_at)
+        else:
+            self._nothing()
 
     # --- falar --------------------------------------------------------
     def _hold_caption(self, caption: dict) -> bool:
@@ -173,6 +192,7 @@ class RemoteVoice(VoiceIO):
         finally:
             maker.cancel()
             self._speaking.discard(task)
+            self._talking_until = time.monotonic() + TALKING_S
 
     async def _make(self, text: str, emotion: str, lang: str, ready: asyncio.Queue) -> None:
         try:

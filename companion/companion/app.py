@@ -32,7 +32,6 @@ FAILURES = (
 )
 NO_QUOTA = "[sad] Fiquei sem cota pra conversar agora. O que você escrever no painel ainda chega em mim."
 QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
-NOT_DELIVERED = "[sad] Não consegui passar isso pro trabalho agora. Me pede de novo daqui a pouco?"
 POKE_ODDS = {"pat": 0.7, "double": 1.0, "drag": 0.5, "drop": 0.8}
 POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag": ("surprised", None),
                  "drop": ("surprised", None)}
@@ -84,6 +83,7 @@ class Companion:
         self.server.on_message = self._on_pet_message
         self.server.on_connect = lambda: self._send_state(force=True)
         self.voice.on_speech_start = self._speech_start_threadsafe
+        self.voice.on_speech_nothing = self._nothing_said
         await self.server.start()
         await self.llm.start()
         await self.voice.start()
@@ -168,6 +168,19 @@ class Companion:
             self._turn.cancel()
         self._set_state(listening=True, thinking=False, speaking=False)
 
+    def _nothing_said(self) -> None:
+        """Era barulho, ou não era com ela: volta ao que estava."""
+        self._user_talking_since = None
+        self._set_state(listening=False)
+
+    def halt(self) -> None:
+        """Ele mandou parar tudo, agora: a voz, a resposta e as mãos."""
+        self.voice.cancel()
+        if self._turn and not self._turn.done():
+            self._turn.cancel()
+        if self.work:
+            self.work.halt()
+
     async def on_utterance(self, utt: Utterance) -> None:
         text = utt.text.strip()
         if not text:
@@ -176,6 +189,8 @@ class Companion:
         now = self.clock()
         self._user_talking_since = None
         self.initiative.on_user_activity(now)
+        if self.work:
+            self.work.begin_turn()
         context = [*self._time_context(), *(self.work.context() if self.work else [])]
         if utt.image:
             self._image = utt.image
@@ -310,7 +325,7 @@ class Companion:
         gen: asyncio.Task | None = None
         cancelled = False
         failed = False
-        forwarded = False
+        acted = False
         try:
             prompt = await self._prepare_session(prompt)
             gen = asyncio.create_task(self._generate(prompt, queue, trigger is not None))
@@ -334,11 +349,15 @@ class Companion:
                     break
                 if value.text and "first_sentence_s" not in timing:
                     timing["first_sentence_s"] = self.clock() - t0
+                    log.info("%s: 1º token %.1f s, 1ª frase %.1f s", kind, getattr(self.llm, "first_token_s", None) or 0, timing["first_sentence_s"])
                     self.turn_log.append(timing)
-                if value.forward and user_text and not forwarded and self.work:
-                    forwarded = True
-                    if not await self.work.forward(user_text):
-                        await self._say_segment(parse_segment(NOT_DELIVERED))
+                if self.work and user_text:
+                    problem = None
+                    for name, arg in value.commands:
+                        acted = True
+                        problem = problem or await self.work.command(name, arg, user_text)
+                    if problem:
+                        await self._say_segment(parse_segment(problem))
                         break
                 await self._say_segment(value, on_audio)
             await asyncio.gather(*self._chain)
@@ -351,7 +370,7 @@ class Companion:
             await asyncio.gather(*pending, return_exceptions=True)
             if cancelled:
                 self.voice.cancel()
-            self._finish_turn(kind, user_text, trigger, self._last_id, cancelled, failed or forwarded)
+            self._finish_turn(kind, user_text, trigger, self._last_id, cancelled, failed or acted)
 
     async def _generate(self, prompt: str, queue: asyncio.Queue, spontaneous: bool) -> None:
         chunker = SentenceChunker()
@@ -461,6 +480,8 @@ class Companion:
             self.memory.add_initiative(spoken, self._said, interrupted=cancelled)
         elif spoken:
             self.memory.add("companion", spoken, interrupted=cancelled)
+        if spoken and self.work and self.work.diary:
+            self.work.diary.spoke(user_text, spoken)
         if cancelled and spoken:
             self._interrupt_note = f'você foi interrompida; só tinha dito: "{spoken}"'
         self.initiative.on_companion_spoke(self.clock(), initiated=bool(trigger and trigger.kind in INITIATED_KINDS))

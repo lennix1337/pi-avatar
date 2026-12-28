@@ -9,6 +9,7 @@ from ..protocol import EMOTIONS, GESTURES
 
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
+_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 _ALIASES = {"laughs": "laugh", "giggle": "laugh", "smirk": "smug", "tease": "teasing",
             "blush": "embarrassed", "shy": "embarrassed", "sleepy": "bored", "thinking": "confused",
@@ -22,17 +23,16 @@ class Segment:
     emotion: str | None = None
     gestures: list[str] = field(default_factory=list)
     lang: str | None = None  # `[lang:en]`: idioma da frase, quando não é português
-    forward: bool = False    # `[encaminhar]`: a fala dele vai para quem faz o trabalho
+    commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`
 
 
 def parse_segment(raw: str) -> Segment:
     emotion: str | None = None
     gestures: list[str] = []
-    forward = False
     lang: str | None = None
 
     def take(match: re.Match[str]) -> str:
-        nonlocal emotion, forward, lang
+        nonlocal emotion, lang
         head, tail = match.group(1).lower(), (match.group(2) or "").lower()
         head = _ALIASES.get(head, head)
         tail = _ALIASES.get(tail, tail)
@@ -46,11 +46,10 @@ def parse_segment(raw: str) -> Segment:
             gestures.append(head)
         elif head == "lang" and len(tail) == 2:
             lang = tail
-        elif head == "encaminhar":
-            forward = True
         return " "
 
-    text = _TAG.sub(take, raw)
+    commands = [(m[1].lower(), m[2] or "") for m in _COMMAND.finditer(raw)]
+    text = _TAG.sub(take, _COMMAND.sub(" ", raw))
     text = _STRAY.sub(" ", text)
     text = re.sub(r"\s+", " ", text).strip()
-    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, forward=forward)
+    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, commands=commands)

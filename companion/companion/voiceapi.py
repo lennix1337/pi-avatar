@@ -22,6 +22,7 @@ class VoiceIO(ABC):
     """Ouvir e falar. `on_speech_start` é chamado (de qualquer thread) quando ele começa a falar."""
 
     on_speech_start: Callable[[], None] | None = None
+    on_speech_nothing: Callable[[], None] | None = None   # o que começou não virou fala para ela
 
     async def start(self) -> None:
         return None
