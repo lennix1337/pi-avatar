@@ -340,21 +340,17 @@ for (const group of vrm0.secondaryAnimation.boneGroups) {
 
 const meta0 = vrm0.meta;
 const rangeMap = ({ xRange, yRange }) => ({ inputMaxValue: xRange, outputScale: yRange });
-const cc0 = meta0.licenseName === "CC0";
-const licenseUrl = cc0 ? "https://creativecommons.org/publicdomain/zero/1.0/" : meta0.otherLicenseUrl;
-const license = new URL(cc0
-  ? "https://cc0/?allowed_to_use_user=everyone&violent_expression=allow&sexual_expression=allow&corporate_commercial_use=allow&credit=unnecessary&redistribution=allow&modification=allow"
-  : licenseUrl).searchParams;
+const license = new URL(meta0.otherLicenseUrl).searchParams;
 const vrm1 = {
   specVersion: "1.0",
   meta: {
     name: displayName,
-    version: meta0.version || "1.0",
-    authors: [meta0.author || "VRoid Project"],
-    ...(meta0.contactInformation && { contactInformation: meta0.contactInformation }),
+    version: meta0.version,
+    authors: [meta0.author],
+    contactInformation: meta0.contactInformation,
     references: [meta0.title],
     licenseUrl: "https://vrm.dev/licenses/1.0/",
-    otherLicenseUrl: licenseUrl,
+    otherLicenseUrl: meta0.otherLicenseUrl,
     avatarPermission: license.get("allowed_to_use_user") === "everyone" ? "everyone" : "onlyAuthor",
     allowExcessivelyViolentUsage: license.get("violent_expression") === "allow",
     allowExcessivelySexualUsage: license.get("sexual_expression") === "allow",
