@@ -42,12 +42,13 @@ export class Microfone {
   #fluxo; #contexto;
   get ligado() { return Boolean(this.#fluxo); }
 
-  async ligar(modulo, enviar) {
+  /** `nivel` recebe de 0 a 1 a força do que ele fala. */
+  async ligar(modulo, enviar, nivel) {
     this.#fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     this.#contexto = new AudioContext();
     await this.#contexto.audioWorklet.addModule(modulo);
     const no = new AudioWorkletNode(this.#contexto, 'microfone', { numberOfOutputs: 0 }), rate = this.#contexto.sampleRate;
-    no.port.onmessage = ({ data }) => enviar({ t: 'mic', rate, pcm: base64(data) });
+    no.port.onmessage = ({ data }) => { enviar({ t: 'mic', rate, pcm: base64(data) }); const amostras = new Int16Array(data); nivel(Math.min(1, Math.sqrt(amostras.reduce((s, a) => s + a * a, 0) / amostras.length) / 4000)); };
     this.#contexto.createMediaStreamSource(this.#fluxo).connect(no);
   }
 

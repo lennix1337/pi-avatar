@@ -1,4 +1,4 @@
-// Builds models/anim: retargets CC0 clips and authors the rest, then writes the VRMA files and index.json.
+// Builds models/anim: retargets CC0 clips and authors the rest, then writes the VRMA files, index.json and props.json.
 //
 //   npm ci --prefix web
 //   node scripts/build-anim.mjs <cache dir> [clip ...]
@@ -10,6 +10,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
 import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } from "./anim/act.mjs";
+import { actions } from "./anim/actions.mjs";
+import { SHAPES } from "./anim/props.mjs";
 
 const [cache, ...only] = process.argv.slice(2);
 if (!cache) { console.error("usage: node scripts/build-anim.mjs <cache dir> [clip ...]"); process.exit(2); }
@@ -55,7 +57,7 @@ const rise = (x, y, z, tip = 0) => hand("chest", [x, y, z], [tip, 1, 0.05], [0, 
 const lap = hand("hips", [0.05, 0.065, 0.2], [-0.55, -0.12, 0.85], [0, -1, -0.1], [1, -0.2, -0.4]), soft = { left: [[0, "soft"]], right: [[0, "soft"]] };
 /** Seated: knees together, legs slightly to one side. Hips are an offset in cm from the standing pose. */
 const SEAT = { left: { x: 0.0, z: -0.02, turn: -8, pole: [-0.12, 0, 1] }, right: { x: -0.085, z: -0.035, turn: -10, pole: [0.05, 0, 1] } }, HIPS = [-1.6, -34, -30];
-const seated = (seconds, turns) => pose(seconds, { loop: true, feet: SEAT, left: [[0, lap]], right: [[0, { ...lap, at: [0.045, 0.078, 0.205] }]], hips: [[0, ...HIPS], [seconds / 2, HIPS[0] - 0.4, HIPS[1], HIPS[2]]], turns: { hips: [[0, -2, -4, -4]], ...turns }, fingers: soft });
+const seated = (seconds, turns, arms) => pose(seconds, { loop: true, feet: SEAT, left: [[0, lap]], right: [[0, { ...lap, at: [0.045, 0.078, 0.205] }]], hips: [[0, ...HIPS], [seconds / 2, HIPS[0] - 0.4, HIPS[1], HIPS[2]]], turns: { hips: [[0, -2, -4, -4]], ...turns }, fingers: soft, ...arms });
 
 const swing = (from, count, step, make) => Array.from({ length: count }, (_, i) => [from + i * step, make(i % 2 ? 1 : -1, 1 - (i / count) * 0.35)]);
 
@@ -314,6 +316,7 @@ const CLIPS = {
       return pose(2, { feet: (t) => { const f = {}; for (const s of ["left", "right"]) { const a = SEAT[s], b = STANCE[s], w = M.ease(s === "left" ? t / 0.45 : (t - 1.15) / 0.6), up = s === "right" ? 0.03 * sin(PI * M.clamp((t - 1.15) / 0.6)) ** 2 : 0; f[s] = { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, turn: a.turn + (b.turn - a.turn) * w, up, pole: [a.pole[0] * (1 - w), 0, 1] }; } return f; }, left: run, right: run, hips: [[0, ...HIPS], [0.2, HIPS[0], HIPS[1] - 0.3, HIPS[2]], [0.55, -1, HIPS[1] + 2, HIPS[2] + 6], [1.15, 0, -2, -2], [1.45, 0.4, 0.3, 1], [1.8, 0, 0, 0], [2, 0, 0, 0]], turns: { hips: [[0, -2, -4, -4], [0.2, -4, -4, -4], [0.6, 26, 0, 0], [1.2, 6, 0, 0], [1.6, -1, 0, 0], [2, 0, 0, 0]], torso: [[0, 2, 4, 4], [0.2, 0, 3, 3], [0.65, 21, 0, 0], [1.25, 4, 0, 0], [1.6, -3, 0, 0], [2, 0, 0, 0]], look: [[0, 0, 0, 2], [0.25, 5, 0, 0], [0.7, -12, 0, 0], [1.3, 3, 0, 0], [1.7, -2, 0, 2], [2, 0, 0, 0]] }, fingers: soft });
     },
   },
+  ...actions(pose, { seated }),
   sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 30, 6, 11], [3.4, 33, 7, 13], [6.2, 36, 7, 15], [6.9, 29, 5, 10], [8.4, 31, 6, 11]], torso: [[0, 13, 5, 7], [5, 15, 5, 8], [7, 13, 5, 7]] }), 5, 2) },
 };
 
@@ -327,21 +330,27 @@ function bouncy(m) {
 }
 const dance = (m) => fingers(narrow(m, 0.72), soft);
 
-/** How far the fingertips go: metres above the head joint and sideways, so that a camera can keep the whole body in view. */
-function reachOf(m) {
-  let top = -9, wide = 0; const head = M.rest().world.head.y;
+/** The face turns away on purpose for a good part of the clip: the eyes should go with it. */
+const turnsAway = (m) => { let away = 0; for (let i = 0; i < m.n; i += 1) if (M.V(0, 0, 1).applyQuaternion(M.world(m, i).head.q).z < 0.93) away += 1; return away > m.n * 0.3; };
+/** How far the fingertips and what she holds up go: metres above the head joint and sideways, so that a camera can keep it all in view. */
+function reachOf(m, props = []) {
+  let top = -9, wide = 0;
+  for (const { shape, bone, keys } of props) if (/head|upperChest/.test(bone)) for (const [, x, y, , size, strength] of keys) if (strength > 0.4) { const points = SHAPES[shape].flatMap((s) => s.at(-1)), far = (c) => Math.max(...points.map((p) => (c ? p[1] : Math.abs(p[0])))) * size; top = Math.max(top, y - (bone === "head" ? 0 : 0.187) + far(1)); wide = Math.max(wide, Math.abs(x) + far(0)); }
+  const head = M.rest().world.head.y;
   for (let i = 0; i < m.n; i += 2) { const w = M.world(m, i); for (const s of ["left", "right"]) { const tip = M.V(s === "left" ? 0.03 : -0.03).applyQuaternion(w[`${s}MiddleDistal`].q).add(w[`${s}MiddleDistal`].p); top = Math.max(top, tip.y - head); wide = Math.max(wide, Math.abs(tip.x)); } }
   return [top, wide].map((v) => +v.toFixed(2));
 }
 
 fs.mkdirSync(out, { recursive: true });
-let total = 0; const reach = {};
+let total = 0; const reach = {}, turns = {};
 for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
-  const m = make(); reach[name] = reachOf(m);
+  const m = make(); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].kind !== "talk" && turnsAway(m);
   if (only.length && !only.includes(name)) continue;
   const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name] }]));
+const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(turns[name] && { turns: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "props"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
+fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 console.log(`total ${(total / 1024).toFixed(0)} KB`);

@@ -11,6 +11,9 @@ export const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 const RAD = Math.PI / 180;
 /** Quaternion from XYZ Euler angles in degrees. */
 export const deg = (x = 0, y = 0, z = 0) => new Quaternion().setFromEuler(new Euler(x * RAD, y * RAD, z * RAD));
+/** XYZ Euler angles in degrees of a quaternion. */
+export const angles = (q) => { const e = new Euler().setFromQuaternion(q); return [e.x, e.y, e.z].map((r) => Math.round((r / RAD) * 10) / 10); };
+export const basis = (x, y, z) => new Matrix4().makeBasis(x, y, z);
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 /** Minimum-jerk easing: starts and stops with zero speed and acceleration. */
 export const ease = (t) => { const x = clamp(t); return x * x * x * (x * (x * 6 - 15) + 10); };
@@ -265,7 +268,7 @@ export function curve(keys, loop) {
 export function noise(seed, rate, loop) {
   const count = loop ? Math.max(3, Math.round(loop * rate)) : 512, step = loop ? loop / count : 1 / rate;
   let s = (seed * 2654435761) >>> 0; const values = Array.from({ length: count }, () => { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 3266489917) >>> 0; return (s / 2 ** 31) - 1; });
-  return curve(values.map((v, i) => [i * step, v]), loop ? loop : undefined);
+  return curve(values.map((v, i) => [i * step, v]), loop || undefined);
 }
 
 /** Drops keys that linear interpolation reproduces within the tolerance. */
