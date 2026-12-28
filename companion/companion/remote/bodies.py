@@ -60,6 +60,7 @@ class BodyServer:
         self.on_connect: Callable[[], None] | None = None
         self.on_body: Callable[[Body, dict[str, Any]], None] | None = None
         self.on_leave: Callable[[Body], None] | None = None
+        self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
         self.bodies: list[Body] = []
         self._servers: list[Any] = []
@@ -89,6 +90,8 @@ class BodyServer:
     def send(self, msg: dict[str, Any]) -> None:
         if msg.get("t") == "mouth":
             return  # a boca vai dentro de `audio`
+        if msg.get("t") == "say" and self.hold_caption(msg):
+            return
         self.broadcast(msg)
 
     def broadcast(self, msg: dict[str, Any], but: Body | None = None) -> None:

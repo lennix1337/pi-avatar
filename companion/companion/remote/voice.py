@@ -55,7 +55,10 @@ class RemoteVoice(VoiceIO):
         self._ids = 0
         # Uma thread por modelo: a fala dele é transcrita sem esperar a síntese da frase que ele acabou de cortar.
         self._mouth_pool, self._ear_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+        self._captions = self._sounds = 0
+        self._caption: dict | None = None
         server.on_body = self._on_body
+        server.hold_caption = self._hold_caption
         server.on_leave = self._on_leave
 
     async def start(self) -> None:
@@ -126,6 +129,14 @@ class RemoteVoice(VoiceIO):
             self._utter(text, ended_at)
 
     # --- falar --------------------------------------------------------
+    def _hold_caption(self, caption: dict) -> bool:
+        """A legenda espera o som da mesma frase: a síntese de uma frase longa leva segundos."""
+        self._captions += 1
+        if self._captions <= self._sounds:
+            return False
+        self._caption = caption
+        return True
+
     async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None) -> None:
         task = asyncio.current_task()
         self._speaking.add(task)
@@ -141,6 +152,10 @@ class RemoteVoice(VoiceIO):
             async with self._play:
                 self._ids += 1
                 msg = {"t": "audio", "id": f"a{self._ids}", "rate": OUT_RATE, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": ""}
+                self._sounds += 1
+                if self._caption:
+                    self.server.broadcast(self._caption)
+                    self._caption = None
                 speaker = self.server.speaker
                 self.server.broadcast(msg, but=speaker if pcm else None)
                 if speaker and pcm:
@@ -155,4 +170,5 @@ class RemoteVoice(VoiceIO):
         for task in list(self._speaking):
             if task is not asyncio.current_task():
                 task.cancel()
+        self._captions, self._caption = self._sounds, None
         self.server.broadcast({"t": "stop"})
