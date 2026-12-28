@@ -21,7 +21,8 @@ from .speech import FPS, FRAME, MIC_SR, OUT_RATE
 log = logging.getLogger("companion.remote")
 CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
-TALKING_S = 25.0            # depois de uma troca, ele responde sem repetir o nome dela
+REPLY_S = 8.0               # depois que ela responde a ele, o tempo para emendar sem repetir o nome
+ANSWERING_S = 60.0          # enquanto a resposta não termina, ele ainda está na conversa
 EARLY_MS = 190              # nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
 MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
@@ -111,7 +112,7 @@ class RemoteVoice(VoiceIO):
 
     def _utter(self, text: str, ended_at: float) -> None:
         image, self._image = self._image, None
-        self._talking_until = time.monotonic() + TALKING_S
+        self._talking_until = time.monotonic() + ANSWERING_S
         self._heard.put_nowait(Utterance(text, ended_at, ended_at, image))
 
     def _on_body(self, body: Body, msg: dict) -> None:
@@ -157,7 +158,7 @@ class RemoteVoice(VoiceIO):
 
     @property
     def _in_talk(self) -> bool:
-        return not self._called or bool(self._speaking) or time.monotonic() < self._talking_until
+        return not self._called or time.monotonic() < self._talking_until
 
     def _nothing(self) -> None:
         if self.on_speech_nothing:
@@ -204,7 +205,8 @@ class RemoteVoice(VoiceIO):
         finally:
             maker.cancel()
             self._speaking.discard(task)
-            self._talking_until = time.monotonic() + TALKING_S
+            if not self._speaking and time.monotonic() < self._talking_until:  # fala que ela puxou não abre a escuta
+                self._talking_until = time.monotonic() + REPLY_S
 
     async def _make(self, text: str, emotion: str, lang: str, ready: asyncio.Queue) -> None:
         try:
