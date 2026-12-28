@@ -506,6 +506,11 @@ fn scene(s: &mut CardState) {
         said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.".into(),
         heard: Some("e quanto falta?".into()),
     };
+    let who = |stem: &str, name: &str| Character { stem: stem.into(), name: name.into(), path: stem.into() };
+    s.data.characters = vec![who("avatar", "Seed-san"), who("neve", "Neve"), who("rika", "Rika")];
+    s.data.character = "rika".into();
+    s.data.notice = Some("Não consegui usar \"boneco\": o arquivo não é um VRM.".into());
+    s.choosing = true;
 }
 
 /// Every section, the first item open and the second already answered.
@@ -524,11 +529,6 @@ fn scene_day(s: &mut CardState) {
         board.todo.clear();
         board.pending = 0;
     }
-    let who = |stem: &str, name: &str| Character { stem: stem.into(), name: name.into(), path: stem.into() };
-    s.data.characters = vec![who("avatar", "Seed-san"), who("neve", "Neve"), who("rika", "Rika")];
-    s.data.character = "rika".into();
-    s.data.notice = Some("Não consegui usar \"boneco\": o arquivo não é um VRM.".into());
-    s.choosing = true;
 }
 
 /// `--snap card.png --scene card`: overlays have no headless mode, so the view runs as an app.
