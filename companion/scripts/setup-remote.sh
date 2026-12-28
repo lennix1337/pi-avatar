@@ -18,9 +18,10 @@ for f in onnx/{tts.json,unicode_indexer.json,duration_predictor.onnx,text_encode
   get "$hf/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/$f" "$HOME/.cache/supertonic3/$f"
 done
 [ "${1:-}" = --service ] || exit 0
-mkdir -p "$HOME/.config/systemd/user"
-ln -sfn "$PWD/scripts/rika.service" "$HOME/.config/systemd/user/rika.service"
-ln -sfn "$PWD/scripts/voz.slice" "$HOME/.config/systemd/user/voz.slice"
-systemctl --user daemon-reload
-systemctl --user enable -q rika
-systemctl --user restart rika
+# Já foi um serviço do usuário.
+if [ -e "$HOME/.config/systemd/user/rika.service" ]; then systemctl --user disable -q --now rika; rm -f "$HOME/.config/systemd/user/"{rika.service,voz.slice}; systemctl --user daemon-reload; fi
+sed "s#@HOME@#$HOME#g; s#@USER@#$USER#" scripts/rika.service | sudo tee /etc/systemd/system/rika.service >/dev/null
+sudo install -m644 scripts/voz.slice /etc/systemd/system/voz.slice
+sudo systemctl daemon-reload
+sudo systemctl enable -q rika
+sudo systemctl restart rika
