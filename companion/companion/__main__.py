@@ -59,17 +59,28 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
 
 def create_remote(cfg: Config):
     from .remote.bodies import BodyServer
+    from .remote.diary import Diary
+    from .remote.hands import Hands
     from .remote.neural import NeuralVoice
     from .remote.speech import SileroOnnx, Speech
     from .remote.voice import RemoteVoice
     from .remote.work import Work
 
     r = cfg.remote
-    work = Work(r.board_url, r.assistant_file)
+    hands = Hands(cfg.pi_command, r.hands_model, r.hands_extensions, r.hands_host, lambda: work.refresh()) if r.hands_host else None
+    work = Work(r.board_url, r.assistant_file, Diary(r.profile_dir) if r.profile_dir else None, hands)
     token = json.loads(Path(r.assistant_file).read_text(encoding="utf-8"))["token"]
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
-    server.greeting = lambda: [work.for_body()] if work.board else []
+    look = cfg.profile / "personagem"   # a escolha vale em todos os corpos, também depois de um reinício
+    server.on_look = lambda name: look.write_text(name, encoding="utf-8")
+    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body()] if work.board else [])]
     work.on_change = server.broadcast
+
+    def open_url(url: str) -> None:
+        if server.last_used:
+            server.last_used.send_json({"t": "open", "url": url})
+
+    work.open_url = open_url
     deciding: set[asyncio.Task] = set()
 
     async def decide(body, msg) -> None:
@@ -81,7 +92,7 @@ def create_remote(cfg: Config):
         task.add_done_callback(deciding.discard)
 
     server.on_act = on_act
-    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None), SileroOnnx, FILLERS), server, work
+    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None), SileroOnnx, FILLERS, tuple(r.names)), server, work
 
 
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:
@@ -115,6 +126,8 @@ async def amain(args: argparse.Namespace) -> None:
         voice, server, work = create_voice(cfg, args.text, args.instant), PetServer(cfg.host, cfg.port), None
     harness = Path(args.state_file) if args.state_file else None
     companion = Companion(cfg, llm, voice, server, memory, summarizer, harness, work=work)
+    if work:
+        server.on_halt = companion.halt
     reader = asyncio.create_task(_stdin_loop(voice, cfg.name)) if isinstance(voice, FakeVoice) else None
     try:
         await companion.run()

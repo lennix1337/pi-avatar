@@ -1,0 +1,15 @@
+Title:   Neve
+Author:  pi-avatar project, with base parts by the VRoid Project (pixiv Inc.)
+License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+
+Base parts, both VRoid Studio beta sample models marked "CC0" in their own VRM metadata:
+  HairSample_Female.vrm  skeleton, face, body, shoes and the top of the dress
+    https://github.com/madjin/vrm-samples/blob/master/vroid/beta/HairSample_Female.vrm
+    sha256 adfd242317aaabc773f31f7fff7b013979fbb5baa47e97427a78913d9cb4e979
+  Sendagaya_Shino.vrm    hair strands, ribbon bow and eye-white texture
+    https://github.com/madjin/vrm-samples/blob/master/vroid/beta/Sendagaya_Shino.vrm
+    sha256 1e177c1a7b14f783a9c48395831db8616260d3bddd4154cb2784b779adca49b5
+  Conditions of use: https://vroid.pixiv.help/hc/en-us/articles/4402614652569
+
+Made for this project by scripts/build-neve.mjs: both skirts, cape, sash, brooch, flower, pointed ears,
+hair shape and length, irises, embroidery and all colours. Neve is an original character.

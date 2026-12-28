@@ -21,22 +21,29 @@ const GESTOS = {
 };
 
 /** Desenha a Rika na tela dada. `boca()` devolve os cinco visemas do instante. */
-export async function criarCorpo(tela, { modelo, repouso, boca, calmo }) {
+export async function criarCorpo(tela, { modelo, reserva, repouso, boca, calmo }) {
   const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(22, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6);
   luz.position.set(0.6, 1.6, 2); cena.add(luz, new AmbientLight(0xbfe6ff, 0.9));
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
-  const [{ userData: { vrm } }, { userData: { vrmAnimations } }] = await Promise.all([carregador.loadAsync(modelo), carregador.loadAsync(repouso)]);
-  VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
-  vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' })); cena.add(vrm.scene);
-  const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), mixer = new AnimationMixer(vrm.scene), clipe = createVRMAnimationClip(vrmAnimations[0], vrm), quadril = osso('hips'), caminho = `${quadril.name}.position`;
-  // A animação foi feita em outro corpo: o quadril parte da altura dela, senão ela flutua.
-  const trilho = clipe.tracks.find((f) => f.name === caminho);
-  if (trilho) { const sobra = quadril.position.toArray().map((v, i) => v - trilho.values[i]); for (let i = 0; i < trilho.values.length; i += 1) trilho.values[i] += sobra[i % 3]; }
-  mixer.clipAction(clipe).play(); mixer.update(0); vrm.update(0);
-  const cabeca = osso('head').getWorldPosition(new Object3D().position), alvo = new Object3D(); cena.add(alvo); vrm.lookAt.target = alvo;
-  camera.position.set(0, cabeca.y - 0.13, 2.35); camera.lookAt(0, cabeca.y - 0.17, 0);
+  const { userData: { vrmAnimations } } = await carregador.loadAsync(repouso), alvo = new Object3D(); cena.add(alvo);
+  let vrm, osso, mixer, cabeca;
+  async function vestir(endereco) {
+    const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
+    if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
+    VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
+    vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' })); cena.add(vrm.scene);
+    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); mixer = new AnimationMixer(vrm.scene);
+    const clipe = createVRMAnimationClip(vrmAnimations[0], vrm), quadril = osso('hips'), caminho = `${quadril.name}.position`;
+    // A animação foi feita em outro corpo: o quadril parte da altura dela, senão ela flutua.
+    const trilho = clipe.tracks.find((f) => f.name === caminho);
+    if (trilho) { const sobra = quadril.position.toArray().map((v, i) => v - trilho.values[i]); for (let i = 0; i < trilho.values.length; i += 1) trilho.values[i] += sobra[i % 3]; }
+    mixer.clipAction(clipe).play(); mixer.update(0); vrm.update(0);
+    cabeca = osso('head').getWorldPosition(new Object3D().position); vrm.lookAt.target = alvo; limpos.clear();
+    camera.position.set(0, cabeca.y - 0.13, 2.35); camera.lookAt(0, cabeca.y - 0.17, 0);
+  }
+  const limpos = new Map(); await vestir(modelo).catch(() => vestir(reserva));
 
-  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, desvio = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, limpos = new Map();
+  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, desvio = { x: 0, y: 0 }, olhos = { x: 0, y: 0 };
   let humor = NEUTRA, estado = {}, gesto, piscar = 2, sacada = 0, chamada, ultimo = 0;
   const some = (nome, [x, y, z]) => { const o = osso(nome); if (o) { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
 
@@ -74,6 +81,7 @@ export async function criarCorpo(tela, { modelo, repouso, boca, calmo }) {
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela) chamada = requestAnimationFrame(quadro); };
   document.addEventListener('visibilitychange', ligar); new IntersectionObserver(([e]) => { naTela = e.isIntersecting; ligar(); }).observe(tela); ligar();
   return {
+    vestir,
     humor: (nome) => { humor = { ...NEUTRA, ...poses.emotions[nome] }; },
     gesto: (nome) => { if (GESTOS[nome]) gesto = { inicio: performance.now() / 1000, dura: GESTOS[nome][0], mover: GESTOS[nome][1] }; },
     estado: (novo) => { estado = novo; },
