@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import time
 from pathlib import Path
 from typing import Callable
@@ -29,6 +30,8 @@ FAILURES = (
     "[embarrassed] Deu um nó na minha cabeça. Repete pra mim?",
     "[bored] Perdi o fio. Culpa da internet. Manda de novo.",
 )
+NO_QUOTA = "[sad] Fiquei sem cota pra conversar agora. O que você escrever no painel ainda chega em mim."
+QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
 NOT_DELIVERED = "[sad] Não consegui passar isso pro trabalho agora. Me pede de novo daqui a pouco?"
 POKE_ODDS = {"pat": 0.7, "double": 1.0, "drag": 0.5, "drop": 0.8}
 POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag": ("surprised", None),
@@ -326,7 +329,7 @@ class Companion:
                     failed = True
                     log.warning("LLM falhou: %s", value)
                     if not trigger and not self._said:
-                        await self._say_segment(parse_segment(self.rng.choice(FAILURES)))
+                        await self._say_segment(parse_segment(NO_QUOTA if self.work and QUOTA_ERROR.search(value) else self.rng.choice(FAILURES)))
                     break
                 if value.text and "first_sentence_s" not in timing:
                     timing["first_sentence_s"] = self.clock() - t0

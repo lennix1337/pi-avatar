@@ -5,13 +5,15 @@ StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/projetos/pi-avatar/companion
+ExecStartPre=-%h/projetos/pi-avatar/companion/scripts/rika-cert.sh
 ExecStart=%h/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
 Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=5
+# Reabre uma vez por semana: é quando o certificado de 90 dias se renova.
+RuntimeMaxSec=7d
 MemoryMax=4G
 CPUWeight=60
-NoNewPrivileges=yes
 UMask=0077
 
 [Install]
