@@ -1,0 +1,294 @@
+//! Her voice and his microphone, each on its own thread so a slow or missing device never costs
+//! a frame. The output stream exists only while she talks and the input stream only while he
+//! left the microphone open.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+
+use crate::companion;
+use crate::protocol::{self, Sentence, Visemes};
+
+const TICK: Duration = Duration::from_millis(10);
+/// The stream outlives the last sentence by this much, so the next one starts without a gap.
+const LINGER: Duration = Duration::from_millis(1500);
+/// About ten minutes of queued voice; what exceeds it is dropped.
+const MAX_QUEUED_SAMPLES: usize = 16 * 1024 * 1024;
+const MIC_RATE: u32 = 16_000;
+const MIC_CHUNK: usize = 640; // 40 ms
+
+struct Playing {
+    sentence: Sentence,
+    /// Next sample to hand to the device.
+    pos: usize,
+    /// When its first sample reaches the speaker; the device callback keeps correcting it.
+    started: Instant,
+}
+
+type Now = Arc<Mutex<Option<Playing>>>;
+
+enum Command {
+    Play(Sentence),
+    Stop,
+}
+
+struct Player {
+    commands: Sender<Command>,
+    now: Now,
+}
+
+static MUTED: AtomicBool = AtomicBool::new(false);
+static PLAYER: LazyLock<Player> = LazyLock::new(|| {
+    let (commands, rx) = channel();
+    let now = Now::default();
+    let shared = now.clone();
+    let _ = std::thread::Builder::new().name("voice-out".into()).spawn(move || run_player(&rx, &shared));
+    Player { commands, now }
+});
+
+fn lock(now: &Now) -> MutexGuard<'_, Option<Playing>> {
+    now.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn play(sentence: Sentence) {
+    let _ = PLAYER.commands.send(Command::Play(sentence));
+}
+
+/// Cuts the voice and forgets the queue.
+pub fn stop() {
+    *lock(&PLAYER.now) = None;
+    let _ = PLAYER.commands.send(Command::Stop);
+}
+
+/// The mouth for the sound coming out of the speaker right now.
+pub fn mouth() -> Option<Visemes> {
+    let guard = lock(&PLAYER.now);
+    let p = guard.as_ref()?;
+    let t = Instant::now().saturating_duration_since(p.started).as_secs_f32();
+    let [aa, ih, ou, ee, oh] = p.sentence.mouth.get((t * p.sentence.fps) as usize).copied().unwrap_or_default();
+    Some(Visemes { aa, ih, ou, ee, oh })
+}
+
+/// Whether this body plays sound: not muted, and there is a device.
+pub fn audible() -> bool {
+    !muted() && cpal::default_host().default_output_device().is_some()
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+    companion::send(protocol::hello_line(audible()));
+}
+
+struct Output {
+    _stream: Stream,
+    rate: u32,
+    broken: Arc<AtomicBool>,
+}
+
+fn run_player(commands: &Receiver<Command>, now: &Now) {
+    let mut output: Option<Output> = None;
+    let mut queue: VecDeque<Sentence> = VecDeque::new();
+    loop {
+        let quiet = queue.is_empty() && lock(now).is_none();
+        let command = match (quiet, output.is_some()) {
+            (false, _) => commands.recv_timeout(TICK),
+            (true, true) => commands.recv_timeout(LINGER),
+            (true, false) => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match command {
+            Ok(Command::Play(s)) => {
+                if queue.iter().map(|q| q.pcm.len()).sum::<usize>() + s.pcm.len() <= MAX_QUEUED_SAMPLES {
+                    queue.push_back(s);
+                }
+            }
+            Ok(Command::Stop) => {
+                queue.clear();
+                *lock(now) = None;
+                // Closing the stream drops what Windows had already buffered.
+                output = None;
+            }
+            Err(RecvTimeoutError::Timeout) if quiet => output = None,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        {
+            let mut playing = lock(now);
+            if playing.as_ref().is_some_and(|p| p.started.elapsed().as_secs_f32() >= p.sentence.seconds) {
+                *playing = None;
+            }
+            if playing.is_some() {
+                continue;
+            }
+        }
+        if let Some(sentence) = queue.pop_front() {
+            // Without a device the sentence still runs on the plain clock, so the mouth moves.
+            let usable = output.as_ref().is_some_and(|o| o.rate == sentence.rate && !o.broken.load(Ordering::Relaxed));
+            if !sentence.pcm.is_empty() && !usable {
+                drop(output.take());
+                output = open_output(sentence.rate, now.clone())
+                    .inspect_err(|e| eprintln!("sem saída de áudio: {e}"))
+                    .ok();
+            }
+            *lock(now) = Some(Playing { sentence, pos: 0, started: Instant::now() });
+        }
+    }
+}
+
+/// The stream runs at the sentence's own rate: Windows resamples it to the device's mix format.
+fn open_output(rate: u32, now: Now) -> Result<Output, cpal::Error> {
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or(ErrorKind::DeviceNotAvailable)?;
+    let broken = Arc::new(AtomicBool::new(false));
+    let failed = broken.clone();
+    let config = StreamConfig { channels: 1, sample_rate: rate, buffer_size: BufferSize::Default };
+    let stream = device.build_output_stream(
+        config,
+        move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+            out.fill(0.0);
+            let mut guard = lock(&now);
+            let Some(p) = guard.as_mut().filter(|p| p.sentence.rate == rate && p.pos < p.sentence.pcm.len()) else { return };
+            let ts = info.timestamp();
+            let delay = ts.playback.duration_since(ts.callback);
+            if let Some(started) = (Instant::now() + delay).checked_sub(Duration::from_secs_f64(p.pos as f64 / f64::from(rate))) {
+                p.started = started;
+            }
+            let volume = if muted() { 0.0 } else { 1.0 / 32768.0 };
+            for (o, s) in out.iter_mut().zip(&p.sentence.pcm[p.pos..]) {
+                *o = f32::from(*s) * volume;
+            }
+            p.pos += out.len();
+        },
+        move |e| on_stream_error(&e, &failed),
+        None,
+    )?;
+    stream.play()?;
+    Ok(Output { _stream: stream, rate, broken })
+}
+
+fn on_stream_error(e: &cpal::Error, broken: &AtomicBool) {
+    if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged) {
+        eprintln!("áudio: {e}");
+        broken.store(true, Ordering::Relaxed);
+    }
+}
+
+// ------------------------------------------------------------------------------- microphone
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mic {
+    #[default]
+    Off,
+    On,
+    Failed,
+}
+
+static MIC: Mutex<Mic> = Mutex::new(Mic::Off);
+static MIC_THREAD: LazyLock<Sender<bool>> = LazyLock::new(|| {
+    let (tx, rx) = channel();
+    let _ = std::thread::Builder::new().name("mic".into()).spawn(move || run_mic(&rx));
+    tx
+});
+
+pub fn mic() -> Mic {
+    *MIC.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_mic(mic: Mic) {
+    *MIC.lock().unwrap_or_else(|e| e.into_inner()) = mic;
+}
+
+/// Opens or closes the microphone. The indicator lights before the device opens.
+pub fn toggle_mic() {
+    let on = mic() != Mic::On;
+    set_mic(if on { Mic::On } else { Mic::Off });
+    let _ = MIC_THREAD.send(on);
+}
+
+fn run_mic(wanted: &Receiver<bool>) {
+    let mut input: Option<(Stream, Arc<AtomicBool>)> = None;
+    loop {
+        let on = match wanted.recv_timeout(if input.is_some() { Duration::from_millis(500) } else { Duration::MAX }) {
+            Ok(on) => on,
+            Err(RecvTimeoutError::Timeout) if input.as_ref().is_some_and(|(_, broken)| broken.load(Ordering::Relaxed)) => {
+                // The device went away: follow the new default one.
+                input = None;
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if on && input.is_none() {
+            match open_input() {
+                Ok(stream) => input = Some(stream),
+                Err(e) => {
+                    eprintln!("sem microfone: {e}");
+                    set_mic(Mic::Failed);
+                    companion::send(protocol::mic_off_line());
+                }
+            }
+        } else if !on && input.take().is_some() {
+            companion::send(protocol::mic_off_line());
+        }
+    }
+}
+
+fn open_input() -> Result<(Stream, Arc<AtomicBool>), cpal::Error> {
+    let device = cpal::default_host().default_input_device().ok_or(ErrorKind::DeviceNotAvailable)?;
+    let config = device.default_input_config()?;
+    let broken = Arc::new(AtomicBool::new(false));
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => capture::<f32>(&device, config.config(), broken.clone()),
+        SampleFormat::I16 => capture::<i16>(&device, config.config(), broken.clone()),
+        SampleFormat::I24 => capture::<cpal::I24>(&device, config.config(), broken.clone()),
+        SampleFormat::I32 => capture::<i32>(&device, config.config(), broken.clone()),
+        _ => Err(ErrorKind::UnsupportedConfig.into()),
+    }?;
+    stream.play()?;
+    Ok((stream, broken))
+}
+
+/// Mixes to mono and averages down to 16 kHz, one `mic` line per 40 ms.
+fn capture<T>(device: &cpal::Device, config: StreamConfig, broken: Arc<AtomicBool>) -> Result<Stream, cpal::Error>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let (channels, rate) = (config.channels as usize, config.sample_rate);
+    let (mut sum, mut count, mut phase) = (0.0f32, 0u32, 0u32);
+    let mut chunk: Vec<i16> = Vec::with_capacity(MIC_CHUNK);
+    device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            for frame in data.chunks_exact(channels) {
+                sum += frame.iter().map(|s| f32::from_sample_(*s)).sum::<f32>() / channels as f32;
+                count += 1;
+                phase += MIC_RATE;
+                if phase < rate {
+                    continue;
+                }
+                let sample = (sum / count as f32 * 32767.0) as i16;
+                (sum, count) = (0.0, 0);
+                while phase >= rate {
+                    phase -= rate;
+                    chunk.push(sample);
+                }
+                if chunk.len() >= MIC_CHUNK {
+                    companion::send(protocol::mic_line(MIC_RATE, &chunk));
+                    chunk.clear();
+                }
+            }
+        },
+        move |e| on_stream_error(&e, &broken),
+        None,
+    )
+}

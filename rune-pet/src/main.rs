@@ -10,6 +10,8 @@
 //!   `pi-avatar.exe --snap docs/rune-shot-idle.png --scene idle --scale 2`
 
 mod animation;
+mod audio;
+mod card;
 mod companion;
 mod conversation;
 mod delight;
@@ -26,17 +28,19 @@ mod win32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::tok::type_;
 use rune::{
     App, AppSpec, Color, Cx, El, Phase, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker,
-    TextStyle, WindowHandle, WindowOptions, col, el, row, text,
+    DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement, TextStyle, WindowHandle,
+    WindowOptions, col, el, icon, row, text,
 };
 
+use crate::card::{CARD_HEIGHT, CARD_OPEN, CARD_WIDTH, CardData, CardState};
 use crate::conversation::{Conversation, SubtitleView};
 use crate::delight::DelightController;
-use crate::harness::{HarnessMood, HarnessWatcher, MoodPresentation, mood_preset};
+use crate::harness::{HarnessMood, HarnessWatcher, MoodPresentation, board_mood, mood_preset};
 use crate::hit_mask::{AvatarHitMask, ClickThroughController, ClickZone};
 use crate::pacing::{FramePacer, PaceDecision, TARGET_FPS};
 use crate::pet_state::{
@@ -45,11 +49,15 @@ use crate::pet_state::{
 };
 pub use crate::poses::EvaluatedPose;
 use crate::poses::{BlenderInput, PoseBlender, PoseLibrary, load_pose_library};
-use crate::protocol::PokeKind;
+use crate::protocol::{Incoming, PokeKind};
 use crate::renderer::{RenderMetrics, VrmCompositor};
 use crate::vrm::VrmModel;
 
 const MEASURE_WARMUP_SEC: f64 = 1.0;
+/// How long she holds the pose of a new board mood before she goes back to living.
+const BOARD_POSE_SEC: f32 = 15.0;
+/// A click waits this long for its second half before it opens the card.
+const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug)]
 struct CliConfig {
@@ -68,6 +76,7 @@ struct CliConfig {
 
 static CLI: OnceLock<CliConfig> = OnceLock::new();
 static WINDOW_SLOT: OnceLock<Arc<Mutex<Option<WindowHandle>>>> = OnceLock::new();
+static CARD: OnceLock<OverlayHandle<CardState>> = OnceLock::new();
 static TRAY_QUEUE: OnceLock<Arc<Mutex<Vec<TrayEvent>>>> = OnceLock::new();
 /// True while the conversation is animating (the pacer already runs every frame).
 /// Companion messages only need to wake the loop when this is false: Rune re-renders on every
@@ -101,6 +110,15 @@ pub struct PetAppState {
     press_window_pt: Option<(f32, f32)>,
     drag_active: bool,
     tray: Option<Tray>,
+    tray_state: TrayState,
+    board_mood: Option<MoodPresentation>,
+    board_pose_sec: f32,
+    card: CardData,
+    card_sent: CardData,
+    card_shown: bool,
+    card_at: Option<(isize, i32, i32)>,
+    card_click: Option<Instant>,
+    card_toggled: Option<Instant>,
     /// Talking/listening/thinking layer fed by the companion process.
     conv: Conversation,
 }
@@ -147,17 +165,26 @@ impl PetAppState {
             press_window_pt: None,
             drag_active: false,
             tray: None,
+            tray_state: TrayState::default(),
+            board_mood: None,
+            board_pose_sec: 0.0,
+            card: CardData::default(),
+            card_sent: CardData::default(),
+            card_shown: false,
+            card_at: None,
+            card_click: None,
+            card_toggled: None,
             conv,
         }
     }
 
     pub fn active_mood(&self) -> Option<&MoodPresentation> {
-        self.preview_mood.as_ref().or_else(|| self.harness.current())
+        self.preview_mood.as_ref().or(self.board_mood.as_ref()).or_else(|| self.harness.current())
     }
 
     pub fn bubble_text(&self) -> Option<(&str, [u8; 3])> {
-        if self.conv.is_active() {
-            // The conversation owns the bubble (subtitles); the harness yields.
+        if self.conv.is_active() || self.card_shown {
+            // The conversation owns the bubble (subtitles), and the open card says it all.
             return None;
         }
         if let Some(m) = self.active_mood() {
@@ -171,7 +198,7 @@ impl PetAppState {
 
     /// Subtitle of the current utterance, if the companion is talking.
     pub fn subtitle(&self) -> Option<SubtitleView> {
-        self.conv.subtitle_view()
+        if self.card_shown { None } else { self.conv.subtitle_view() }
     }
 
     /// Whether any speech bubble (subtitle or harness) is on screen.
@@ -275,8 +302,8 @@ impl PetAppState {
             let _ = self.harness.poll();
         }
 
-        for msg in companion::drain() {
-            self.conv.handle(msg);
+        if let Some(mouth) = audio::mouth() {
+            self.conv.handle(Incoming::Mouth(mouth));
         }
         self.conv.step(dt_sec);
         let talking = self.conv.is_active();
@@ -287,25 +314,18 @@ impl PetAppState {
         let mood_override = if talking {
             None
         } else {
-            self.harness
-                .current()
+            self.board_pose_sec -= dt_sec;
+            self.active_mood()
+                .filter(|_| self.board_mood.is_none() || self.board_pose_sec > 0.0)
                 .map(|m| (m.mood, m.pose, m.expression, m.eyes_closed))
         };
-        if mood_override.is_some() || talking {
-            self.pet.notify_user_activity();
-        }
-        let mut snap = if (mood_override.is_some() || talking) && !self.drag_active {
-            // While reacting to a harness mood or talking, stay attentive in place.
-            let mut s = self.pet.snapshot();
-            s.walking = false;
-            s.walk_speed_factor = 0.0;
-            s.facing = 0;
-            s
-        } else {
-            self.pet.step(dt_sec)
-        };
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown);
+        let mut snap = self.pet.step(dt_sec);
 
         self.sync_window_position(snap.x, snap.y);
+        if self.card_shown {
+            self.place_card(snap.x, snap.y);
+        }
         let pat_triggered = self.update_cursor_interactions(dt_sec, snap);
         if pat_triggered {
             self.pet.on_petting();
@@ -429,27 +449,133 @@ impl PetAppState {
         }
     }
 
+    fn take_messages(&mut self) {
+        for msg in companion::drain() {
+            match &msg {
+                Incoming::Say { text, .. } => {
+                    self.card.said = text.clone();
+                    self.card.heard = None;
+                }
+                Incoming::Heard(text) => self.card.heard = Some(text.clone()),
+                Incoming::Board(board) => {
+                    if !board.said.is_empty() && self.card.board.as_ref().is_none_or(|b| b.said != board.said) {
+                        self.card.said = board.said.clone();
+                    }
+                    self.set_board_mood(board_mood(board));
+                    self.card.board = Some(board.clone());
+                }
+                Incoming::Lost => {
+                    self.set_board_mood(None);
+                    self.card.board = None;
+                }
+                _ => {}
+            }
+            if !self.pet.is_paused() {
+                self.conv.handle(msg);
+            }
+        }
+    }
+
+    fn set_board_mood(&mut self, mood: Option<MoodPresentation>) {
+        if mood.as_ref().map(|m| m.mood) != self.board_mood.as_ref().map(|m| m.mood) {
+            self.board_pose_sec = BOARD_POSE_SEC;
+        }
+        self.board_mood = mood;
+    }
+
+    fn toggle_card(&mut self) {
+        CARD_OPEN.fetch_xor(true, Ordering::Relaxed);
+        self.card_click = None;
+        self.card_toggled = Some(Instant::now());
+    }
+
+    fn sync_card(&mut self) {
+        let Some(handle) = CARD.get() else { return };
+        if self.card_click.is_some_and(|t| t.elapsed() >= DOUBLE_CLICK) {
+            self.toggle_card();
+        }
+        self.card.connected = companion::connected();
+        self.card.mic = audio::mic();
+        if self.card != self.card_sent {
+            self.card_sent = self.card.clone();
+            let data = self.card.clone();
+            handle.update(move |c, _| c.data = data);
+        }
+        let open = CARD_OPEN.load(Ordering::Relaxed);
+        if open == self.card_shown {
+            return;
+        }
+        self.card_shown = open;
+        if open {
+            self.card_at = None;
+            let snap = self.pet.snapshot();
+            self.place_card(snap.x, snap.y);
+            handle.show();
+            // It opens on his click on her, so the keys go to the field he will type in.
+            handle.request_keys();
+            handle.update(|_, tx| tx.focus_when_shown(card::FIELD, false));
+        } else {
+            handle.hide();
+        }
+    }
+
+    /// Beside her, on the side with room, always inside the work area.
+    fn place_card(&mut self, pet_x: i32, pet_y: i32) {
+        let win = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone());
+        let Some((monitor, bounds, work, scale)) = win.as_ref().and_then(win32::window_monitor) else { return };
+        let (w, h) = (scaled_px(CARD_WIDTH, scale), scaled_px(CARD_HEIGHT, scale));
+        let (pet_w, pet_h) = scaled_avatar_size(scale);
+        let left = pet_x + pet_w * 26 / 100 - w;
+        let x = if left >= work.x { left } else { pet_x + pet_w * 74 / 100 };
+        let x = x.min(work.right() - w).max(work.x);
+        let y = (pet_y + pet_h - h).min(work.bottom() - h).max(work.y);
+        if self.card_at == Some((monitor, x, y)) {
+            return;
+        }
+        self.card_at = Some((monitor, x, y));
+        if let Some(handle) = CARD.get() {
+            let points = |px: i32| (f64::from(px) / scale) as f32;
+            handle.set_display(DisplayTarget::Native(NativeDisplayId::Windows(monitor)));
+            handle.set_placement(Some(OverlayPlacement::Rect {
+                x: points(x - bounds.x),
+                y: points(y - bounds.y),
+                width: CARD_WIDTH,
+                height: CARD_HEIGHT,
+            }));
+        }
+    }
+
     pub fn evaluate_frame_pose(&self) -> EvaluatedPose {
         self.blender.evaluate(self.forced_preview && !self.preview_motion)
     }
 }
 
-const APP_NAME: &str = "Pi Avatar";
+const APP_NAME: &str = "Rika";
 
 fn make_tray_icon() -> TrayIcon {
     let image = image::load_from_memory_with_format(
         include_bytes!("../assets/pi-avatar-32.png"),
         image::ImageFormat::Png,
     )
-    .expect("embedded Pi Avatar icon is a valid PNG")
+    .expect("embedded tray icon is a valid PNG")
     .into_rgba8();
     TrayIcon::rgba(image.width(), image.height(), image.into_raw())
 }
 
-fn tray_menu(paused: bool) -> Vec<TrayItem> {
-    let pause_label = if paused { "Retomar Pi Avatar" } else { "Pausar Pi Avatar" };
+#[derive(Clone, Copy, Default, PartialEq)]
+struct TrayState {
+    paused: bool,
+    mic: bool,
+    muted: bool,
+    panel: bool,
+}
+
+fn tray_menu(s: TrayState) -> Vec<TrayItem> {
     vec![
-        TrayItem::action("pause", pause_label),
+        TrayItem::action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
+        TrayItem::action("panel", "Abrir painel").enabled(s.panel),
+        TrayItem::action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
+        TrayItem::action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         TrayItem::Separator,
         TrayItem::action("quit", "Sair"),
     ]
@@ -480,6 +606,19 @@ fn find_avatar_root() -> PathBuf {
         .unwrap_or(manifest)
 }
 
+/// Her model when it is there, else the sample one.
+fn find_model(root: &Path) -> PathBuf {
+    let rika = root.join("models/rika.vrm");
+    if rika.exists() { rika } else { root.join("models/avatar.vrm") }
+}
+
+/// `{"companion": "host:port"}` in `%APPDATA%/pi-avatar/pet.json`.
+fn configured_companion() -> Option<String> {
+    let path = PathBuf::from(std::env::var_os("APPDATA")?).join("pi-avatar/pet.json");
+    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    config.get("companion")?.as_str().map(str::to_string)
+}
+
 fn parse_cli() -> CliConfig {
     let mut forced_behavior = ForcedBehavior::Auto;
     let mut sit_first = false;
@@ -487,7 +626,7 @@ fn parse_cli() -> CliConfig {
     let mut measure_secs = None;
     let mut stay_open_ms = None;
     let mut stats_file = None;
-    let mut companion_addr = Some(companion::DEFAULT_ADDR.to_string());
+    let mut companion_addr = Some(configured_companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
     let mut companion_replay = None;
     let mut rune_args = Vec::new();
 
@@ -593,7 +732,7 @@ fn setup(s: &mut PetAppState, waker: Waker) {
     let tray_waker = waker.clone();
     let spec = TraySpec::new("pi-avatar", APP_NAME, make_tray_icon())
         .tooltip(APP_NAME)
-        .menu(tray_menu(false));
+        .menu(tray_menu(s.tray_state));
     if let Ok(tray) = Tray::new(spec, move |ev| {
         if let Ok(mut q) = tray_queue.lock() {
             q.push(ev);
@@ -658,10 +797,14 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
                     if !next {
                         s.pacer.reset();
                     }
-                    if let Some(tray) = &s.tray {
-                        tray.set_menu(tray_menu(next));
-                    }
                     changed = true;
+                }
+                TrayEvent::Menu(id) if id == "mic" => audio::toggle_mic(),
+                TrayEvent::Menu(id) if id == "mute" => audio::set_muted(!audio::muted()),
+                TrayEvent::Menu(id) if id == "panel" => {
+                    if let Some(board) = &s.card.board {
+                        let _ = tx.open_url(&board.panel);
+                    }
                 }
                 TrayEvent::Menu(id) if id == "quit" => {
                     emit_measurement_report(CLI.get().and_then(|c| c.measure_secs).is_some());
@@ -675,6 +818,21 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
 
     if s.forced_preview {
         return changed;
+    }
+
+    s.take_messages();
+    s.sync_card();
+    let tray_state = TrayState {
+        paused: s.pet.is_paused(),
+        mic: audio::mic() == audio::Mic::On,
+        muted: audio::muted(),
+        panel: s.card.board.as_ref().is_some_and(|b| !b.panel.is_empty()),
+    };
+    if tray_state != s.tray_state {
+        s.tray_state = tray_state;
+        if let Some(tray) = &s.tray {
+            tray.set_menu(tray_menu(tray_state));
+        }
     }
 
     if s.pet.is_paused() {
@@ -701,6 +859,7 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
 }
 
 const SUBTITLE_ACCENT: [u8; 3] = [139, 92, 246];
+const HIS_ACCENT: [u8; 3] = [14, 165, 201];
 const SUBTITLE_STYLE: TextStyle = TextStyle::new(conversation::SUBTITLE_FONT_PT, 500.0);
 const SUBTITLE_LINE_PT: f32 = conversation::SUBTITLE_FONT_PT * 1.25;
 const SUBTITLE_PAD_Y: f32 = 6.0;
@@ -721,6 +880,7 @@ fn subtitle_bubble_height(lines: usize) -> f32 {
 fn subtitle_bubble(view: &SubtitleView) -> El {
     let ink = Color { r: 0.09, g: 0.11, b: 0.15, a: 1.0 };
     let paper = Color { r: 0.99, g: 0.99, b: 1.0, a: 0.96 };
+    let accent = if view.his { HIS_ACCENT } else { SUBTITLE_ACCENT };
     let mut lines = col().key("subtitle-lines").items_center();
     for (i, line) in view.lines.iter().enumerate() {
         let mut shown = line.clone();
@@ -737,7 +897,7 @@ fn subtitle_bubble(view: &SubtitleView) -> El {
         .max_w(PET_WINDOW_WIDTH - 20.0)
         .radius(12.0)
         .fill(paper)
-        .border(1.2, rgb_u8(SUBTITLE_ACCENT, 0.75))
+        .border(1.2, rgb_u8(accent, 0.75))
         .shadow(2.0, 8.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 })
         .child(lines);
     let tail = el()
@@ -745,7 +905,7 @@ fn subtitle_bubble(view: &SubtitleView) -> El {
         .size(8.0, SUBTITLE_TAIL_PT)
         .radius(2.5)
         .fill(paper)
-        .border(1.0, rgb_u8(SUBTITLE_ACCENT, 0.6));
+        .border(1.0, rgb_u8(accent, 0.6));
     col()
         .key("subtitle-wrap")
         .w_full()
@@ -842,6 +1002,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                             .and_then(|mask| mask.hit_zone(nx, ny));
                         if let Some(zone) = zone {
                             s.pet.on_click(zone);
+                            s.card_click = Some(Instant::now());
                             s.delight.trigger_click_sparkles(lx, (ly - 12.0).max(16.0), zone);
                             tx.wake_after(Duration::from_millis(16));
                         }
@@ -852,6 +1013,10 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
             s.sync_window_position(snap.x, snap.y);
         })
         .on_double_press_tx(|s: &mut PetAppState, tx| {
+            // A slow second click may have opened the card already: undo it.
+            if s.card_click.take().is_none() && s.card_toggled.is_some_and(|t| t.elapsed() < DOUBLE_CLICK * 2) {
+                s.toggle_card();
+            }
             s.pet.on_double_click();
             companion::send_poke(PokeKind::Double);
             s.delight.trigger_pat_burst(PET_WINDOW_WIDTH * 0.5, 62.0);
@@ -913,6 +1078,18 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
             .child(pill)
             .child(tail);
         root = root.child(bubble_box);
+    }
+
+    if s.card.mic == audio::Mic::On {
+        root = root.child(
+            row().key("mic-open")
+                .absolute(PET_WINDOW_WIDTH - 62.0, 70.0)
+                .size(24.0, 24.0)
+                .center()
+                .radius(12.0)
+                .fill(card::AMBER)
+                .child(icon(&card::MIC_ICON, 15.0).color(card::BACK)),
+        );
     }
 
     // Delightful touch: floating pastel sparkles on head-pat / joyful double-click.
@@ -1060,7 +1237,7 @@ fn conversation_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, 
     }
 }
 
-const SCENE_SAY: &str = r#"{"t":"say","id":"s1","text":"Oi! Eu sou a Pi, e agora consigo falar com você."}"#;
+const SCENE_SAY: &str = r#"{"t":"say","id":"s1","text":"Oi! Eu sou a Rika, e agora consigo falar com você."}"#;
 const SCENE_SPEAKING: &str = r#"{"t":"state","speaking":true}"#;
 
 fn scene_talk_aa(s: &mut PetAppState) {
@@ -1160,6 +1337,10 @@ fn main() {
 
     let cli = parse_cli();
     let rune_args = cli.rune_args.clone();
+    if rune_args.windows(2).any(|a| a == ["--scene", "card"]) {
+        card::run_scene(rune_args);
+        return;
+    }
     let is_headless_cli = rune_args
         .iter()
         .any(|a| matches!(a.as_str(), "--snap" | "--tree" | "--trace" | "--list-scenes"));
@@ -1178,8 +1359,8 @@ fn main() {
         .clone();
 
     let avatar_root = find_avatar_root();
-    let vrm_path = avatar_root.join("models/avatar.vrm");
-    let vrm_model = VrmModel::load(&vrm_path).expect("failed to load models/avatar.vrm");
+    let vrm_path = find_model(&avatar_root);
+    let vrm_model = VrmModel::load(&vrm_path).expect("failed to load the VRM model");
 
     let (work_area, scale) = win32::primary_work_area();
     let (avatar_w, _) = scaled_avatar_size(scale);
@@ -1237,7 +1418,7 @@ fn main() {
     };
 
     let win_slot_hook = win_slot.clone();
-    App::new(spec)
+    let mut app = App::new(spec)
         .args(rune_args)
         .window_options(options)
         .open_inactive()
@@ -1250,8 +1431,9 @@ fn main() {
             }
             #[cfg(windows)]
             win.show();
-        })
-        .run();
+        });
+    let _ = CARD.set(app.overlay(card::overlay(), CardState::default()));
+    app.run();
 
     emit_measurement_report(false);
 }

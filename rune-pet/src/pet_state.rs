@@ -316,6 +316,8 @@ pub struct PetStateMachine {
     did_idle_stretch: bool,
     click_count: u32,
     turn_slowdown_sec: f32,
+    /// Stay in place (talking, reacting to a mood, card open): no walks, climbs or naps.
+    hold: bool,
 }
 
 impl PetStateMachine {
@@ -363,6 +365,26 @@ impl PetStateMachine {
             did_idle_stretch: false,
             click_count: 0,
             turn_slowdown_sec: 0.0,
+            hold: false,
+        }
+    }
+
+    pub fn set_hold(&mut self, hold: bool) {
+        self.hold = hold;
+        if !hold || self.behavior != ForcedBehavior::Auto {
+            return;
+        }
+        self.notify_user_activity();
+        if matches!(self.mode, PetMode::Walk | PetMode::Sleep) {
+            self.rest();
+        }
+    }
+
+    fn rest(&mut self) {
+        if self.surface == Surface::Window {
+            self.enter_mode(PetMode::Sit, 4.0);
+        } else {
+            self.enter_mode(PetMode::Idle, 2.5);
         }
     }
 
@@ -597,6 +619,10 @@ impl PetStateMachine {
 
     fn pick_next_mode(&mut self) {
         if self.behavior != ForcedBehavior::Auto {
+            return;
+        }
+        if self.hold {
+            self.rest();
             return;
         }
         if self.idle_since_interaction_sec >= LONG_IDLE_SLEEP_SEC {
