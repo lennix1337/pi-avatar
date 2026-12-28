@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures as cf
 import io
 import re
 
@@ -16,14 +17,26 @@ SCRIPTS = (("ja", re.compile(r"[\u3040-\u30ff]")), ("ko", re.compile(r"[\uac00-\
 MOODS = {"happy": (12, 4), "excited": (24, 10), "surprised": (22, 5), "teasing": (10, 0), "smug": (-4, -4), "embarrassed": (14, -6),
          "sad": (-18, -14), "angry": (-6, 8), "bored": (-16, -12), "relaxed": (0, -4), "confused": (12, -4)}
 QUIET = 0.01
+IMPATIENT_S = 0.9   # medido: frases iguais levam de 0,9 a 2,9 s; uma segunda tentativa corta a cauda
 
 
 class NeuralVoice:
     def __init__(self, voice: str, pitch: int, rate: int):
         self.voice, self.pitch, self.rate = voice, pitch, rate
+        self._pool = cf.ThreadPoolExecutor(8)
 
-    def synth(self, text: str, emotion: str, lang: str, out_rate: int) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
+    def synth(self, *args) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
         """O áudio e as palavras com início e duração em segundos."""
+        tries = [self._pool.submit(self._ask, *args)]
+        done, _ = cf.wait(tries, IMPATIENT_S)
+        if not done or tries[0].exception():
+            tries.append(self._pool.submit(self._ask, *args))
+        for first in cf.as_completed(tries):
+            if not first.exception():
+                return first.result()
+        return tries[-1].result()
+
+    def _ask(self, text: str, emotion: str, lang: str, out_rate: int) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
         import edge_tts
         import soundfile as sf
 
