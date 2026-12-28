@@ -44,7 +44,7 @@ class RemoteConfig:
     names: list = field(default_factory=lambda: ["rika", "rica", "ricka", "hika", "erika"])  # com o microfone aberto, só responde quando chamada; [] = responde a tudo
     hands_host: str = ""            # nome SSH do PC em que ela mexe; vazio = sem mãos
     hands_model: str = "anthropic/claude-haiku-5-5"
-    hands_extension: str = "~/.pi/agent/npm/node_modules/@lennix1337/pi-agent-desktop"
+    hands_extensions: list = field(default_factory=lambda: ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"])
     neural_voice: str = ""          # voz da Microsoft (ex.: pt-BR-ThalitaMultilingualNeural); vazio = só a local, nada sai da máquina
     pitch: int = 35                 # Hz acima do natural
     rate: int = 8                   # % acima do ritmo natural

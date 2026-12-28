@@ -1,4 +1,4 @@
-"""As mãos dela no PC dele: um Pi só com a ferramenta `desktop`, que lê e aciona as janelas de lá por SSH."""
+"""As mãos dela no PC dele: um Pi só com `desktop` (janelas) e `browser_harness` (páginas), as mesmas ferramentas do coordenador, por SSH."""
 
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ log = logging.getLogger("companion.hands")
 TASK_S = 240.0
 RULES = """Você é as mãos e os olhos de uma assistente no PC Windows do dono, que está sentado na frente dele. O pedido chega com as palavras dele, muitas vezes transcritas da voz.
 
-- Use só a ferramenta `desktop`, sempre com `host: "{host}"`. Uma tarefa cabe em poucas células `exec`; junte os passos.
+- Toda chamada leva `host: "{host}"`: sem isso você olharia outra máquina. Uma tarefa cabe em poucas chamadas; junte os passos.
+- Programas, janelas e a página que ele já tem aberta: `desktop`. Página nova, pesquisa ou preencher site: `browser_harness`, numa aba sua, no navegador dele, com as contas dele.
+- As abas que ele abriu são dele: não navegue, não feche e não use para outra coisa. Se o pedido é sobre a página que está na frente, aja nela pela janela, com `desktop`.
+- Se ele quer ver a página ("abre o YouTube"), deixe a aba aberta e traga a janela do navegador para a frente. Se só queria a resposta, feche a sua aba no fim.
 - Para responder sobre a tela, veja a janela da frente. Comece por `list-windows`; a janela da própria assistente (Rika, pi-avatar) não conta.
 - Prefira ações sem mouse real. Use `headed: true` só se a ação normal falhar.
 - Faça exatamente o que ele pediu e pare. Confira o resultado na tela antes de dizer que deu certo.
@@ -26,11 +29,10 @@ RULES = """Você é as mãos e os olhos de uma assistente no PC Windows do dono,
 
 
 class Hands(PiRpcLLM):
-    def __init__(self, command: str, model: str, extension: str, host: str, on_step: Callable[[], None]):
-        root = Path(extension).expanduser()
-        guide = next(root.glob("skills/*/SKILL.md"), None)
-        super().__init__(command, model, RULES.replace("{host}", host) + (guide.read_text(encoding="utf-8") if guide else ""), "off", TASK_S)
-        self.root, self.on_step = root, on_step
+    def __init__(self, command: str, model: str, extensions: list[str], host: str, on_step: Callable[[], None]):
+        self.roots, self.on_step = [Path(e).expanduser() for e in extensions], on_step
+        guides = [g.read_text(encoding="utf-8") for root in self.roots for g in root.glob("skills/*/SKILL.md")]
+        super().__init__(command, model, "\n\n".join([RULES.replace("{host}", host), *guides]), "off", TASK_S)
         self.task: str | None = None
         self.step = ""
         self._text = ""
@@ -39,7 +41,7 @@ class Hands(PiRpcLLM):
     def argv(self) -> list[str]:
         args = super().argv()
         args.remove("--no-tools")
-        return [*args, "--no-builtin-tools", "--tools", "desktop", "--extension", str(self.root / "src" / "index.ts")]
+        return [*args, "--no-builtin-tools", "--tools", "desktop,browser_harness", *(a for root in self.roots for a in ("--extension", str(root)))]
 
     def _dispatch(self, rec: dict) -> None:
         kind = rec.get("type")
@@ -48,7 +50,7 @@ class Hands(PiRpcLLM):
         elif kind == "message_update" and (rec.get("assistantMessageEvent") or {}).get("type") == "text_delta":
             self._text += rec["assistantMessageEvent"].get("delta") or ""
         elif kind == "tool_execution_start":
-            self._show(step_of(rec.get("args") or {}))
+            self._show("no navegador" if rec.get("toolName") == "browser_harness" else step_of(rec.get("args") or {}))
         elif kind == "message_end":
             msg = rec.get("message") or {}
             if msg.get("role") == "assistant" and msg.get("stopReason") == "error":

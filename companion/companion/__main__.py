@@ -67,7 +67,7 @@ def create_remote(cfg: Config):
     from .remote.work import Work
 
     r = cfg.remote
-    hands = Hands(cfg.pi_command, r.hands_model, r.hands_extension, r.hands_host, lambda: work.refresh()) if r.hands_host else None
+    hands = Hands(cfg.pi_command, r.hands_model, r.hands_extensions, r.hands_host, lambda: work.refresh()) if r.hands_host else None
     work = Work(r.board_url, r.assistant_file, Diary(r.profile_dir) if r.profile_dir else None, hands)
     token = json.loads(Path(r.assistant_file).read_text(encoding="utf-8"))["token"]
     server = BodyServer(r.host, cfg.port, r.ws_port, token)

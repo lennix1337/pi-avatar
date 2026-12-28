@@ -131,10 +131,13 @@ class PiRpcLLM(LLM):
                 except ValueError:
                     continue
                 self._dispatch(rec)
-        except (asyncio.CancelledError, ConnectionError, ValueError):
+        except (asyncio.CancelledError, ConnectionError):
             return
+        except Exception:
+            log.exception("a leitura do Pi parou")
         finally:
             if self._proc is proc:
+                log.warning("o Pi encerrou (código %s)", proc.returncode)
                 self._emit(("error", "o Pi encerrou"))
                 self._idle.set()
             for fut in self._pending.values():
