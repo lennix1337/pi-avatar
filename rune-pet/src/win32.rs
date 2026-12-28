@@ -36,6 +36,22 @@ mod imp {
         WS_EX_TRANSPARENT,
     };
 
+    /// Started without a console, what she reports would be lost: it goes to `%APPDATA%/pi-avatar/pet.log`, one per run.
+    pub fn keep_errors() {
+        use std::os::windows::io::IntoRawHandle;
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
+        // SAFETY: plain calls; the file handle is given away and stays open while the process runs.
+        unsafe {
+            if !GetStdHandle(STD_ERROR_HANDLE).is_null() {
+                return;
+            }
+            let Some(folder) = std::env::var_os("APPDATA") else { return };
+            if let Ok(file) = std::fs::File::create(std::path::Path::new(&folder).join("pi-avatar/pet.log")) {
+                SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle());
+            }
+        }
+    }
+
     const EXCLUDED_CLASSES: &[&str] = &[
         "Progman",
         "WorkerW",
@@ -644,6 +660,8 @@ mod imp {
         0.0
     }
 
+    pub fn keep_errors() {}
+
     pub fn only_one(_name: &str, _on_ask: impl Fn() + Send + 'static) -> bool {
         true
     }
@@ -682,5 +700,5 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
+    keep_errors, only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
 };

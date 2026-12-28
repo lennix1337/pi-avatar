@@ -1898,6 +1898,9 @@ fn main() {
     if !is_headless_cli && !win32::only_one(name, asked) {
         return;
     }
+    if !is_headless_cli {
+        win32::keep_errors();
+    }
     let _timer_guard = (!is_headless_cli).then(win32::TimerResolutionGuard::acquire_1ms);
     let _ = CLI.set(cli);
 

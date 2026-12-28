@@ -189,6 +189,7 @@ fn open_output(rate: u32, now: Now) -> Result<Output, cpal::Error> {
         None,
     )?;
     stream.play()?;
+    eprintln!("saída de áudio aberta, {rate} Hz");
     Ok(Output { _stream: stream, rate, broken })
 }
 
