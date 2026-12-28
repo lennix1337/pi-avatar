@@ -281,8 +281,8 @@ function thin(times, values, width, error) {
 const angleError = (limit) => (v, a, b, j, k) => new Quaternion(...v.slice(a * 4, a * 4 + 4)).slerp(new Quaternion(...v.slice(b * 4, b * 4 + 4)), k).angleTo(new Quaternion(...v.slice(j * 4, j * 4 + 4))) - limit;
 const lineError = (limit) => (v, a, b, j, k) => Math.max(...[0, 1, 2].map((c) => Math.abs(v[a * 3 + c] + (v[b * 3 + c] - v[a * 3 + c]) * k - v[j * 3 + c]))) - limit;
 
-/** Writes a VRMC_vrm_animation 1.0 GLB. */
-export function writeVrma(file, m, name) {
+/** Writes a VRMC_vrm_animation 1.0 GLB that animates only `bones`. */
+export function writeVrma(file, m, name, bones = BONES) {
   const frames = m.loop ? m.n + 1 : m.n, times = Array.from({ length: frames }, (_, i) => i / m.fps), chunks = [], json = { asset: { version: "2.0", generator: "pi-avatar scripts/build-anim.mjs" }, extensionsUsed: ["VRMC_vrm_animation"], scene: 0, scenes: [{ nodes: [0] }], nodes: [], accessors: [], bufferViews: [], animations: [{ name, channels: [], samplers: [] }] };
   let size = 0; const shared = new Map(), anim = json.animations[0];
   const store = (bytes, accessor) => { const key = `${accessor.type}${bytes.toString("base64")}`; if (shared.has(key)) return shared.get(key); json.bufferViews.push({ buffer: 0, byteOffset: size, byteLength: bytes.length }); chunks.push(bytes); size += bytes.length; json.accessors.push({ bufferView: json.bufferViews.length - 1, ...accessor }); shared.set(key, json.accessors.length - 1); return json.accessors.length - 1; };
@@ -294,8 +294,8 @@ export function writeVrma(file, m, name) {
   const at = (l, i) => l[i % m.n];
   const hips = thin(times, times.flatMap((_, i) => at(m.p, i).toArray()), 3, lineError(0.0006));
   if (hips.times.length === 1) hips.times.push(times.at(-1)), hips.values.push(...hips.values);
-  channel(0, "translation", hips, floats(hips.values, "VEC3"));
-  BONES.forEach((b, i) => { const k = thin(times, times.flatMap((_, f) => at(m.q[b], f).toArray()), 4, angleError((isFinger(b) ? 1 : 0.25) * RAD)); if (k.times.length > 1 || isFinger(b) === false || at(m.q[b], 0).angleTo(I) > 0.01) channel(i, "rotation", k, turns(k.values)); });
+  if (bones.includes("hips")) channel(0, "translation", hips, floats(hips.values, "VEC3"));
+  BONES.forEach((b, i) => { if (!bones.includes(b)) return; const k = thin(times, times.flatMap((_, f) => at(m.q[b], f).toArray()), 4, angleError((isFinger(b) ? 1 : 0.25) * RAD)); channel(i, "rotation", k, turns(k.values)); });
   json.buffers = [{ byteLength: size }];
   const text = Buffer.from(JSON.stringify(json)), pad = (b, c) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4, c)]), head = pad(text, 32), body = pad(Buffer.concat(chunks), 0), out = Buffer.alloc(20);
   out.write("glTF", 0, "latin1"); out.writeUInt32LE(2, 4); out.writeUInt32LE(28 + head.length + body.length, 8); out.writeUInt32LE(head.length, 12); out.write("JSON", 16, "latin1");

@@ -1,0 +1,93 @@
+import { createVRMAnimationClip } from '@pixiv/three-vrm-animation';
+import { AnimationClip, AnimationMixer } from 'three';
+
+const { random, min, max } = Math;
+const suave = (p) => p * p * p * (p * (p * 6 - 15) + 10);
+const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, bracos: /Shoulder|Arm|Hand|Thumb|Index|Middle|Ring|Little/ };
+const VARIA = [8, 20], REPOUSO = 'idle';
+/** Entrar por cima de braços já em movimento pede mais tempo do que sair do repouso. */
+const TROCA = 0.42;
+
+/**
+ * Camada de animação: uma pilha de clipes sobre o repouso, cada um entrando e saindo com peso próprio.
+ * Pernas, tronco e braços são pesados à parte: o que um clipe não anima continua com o que está embaixo dele.
+ * `baixar(nome)` devolve a animação VRMA; `catalogo()` devolve o index.json, ou `{}` enquanto ele não chega.
+ */
+export function criarMovimentos({ baixar, catalogo }) {
+  const guardados = new Map();
+  let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', postura, proxima = 12, ultima, pedido = 0;
+  const trazer = (nome) => { if (!guardados.has(nome)) guardados.set(nome, baixar(nome).catch((erro) => { guardados.delete(nome); throw erro; })); return guardados.get(nome); };
+
+  async function preparar(nome) {
+    const dono = vrm, vrma = await trazer(nome);
+    if (dono !== vrm) return undefined;
+    if (!prontos.has(nome)) {
+      const { tracks, duration } = createVRMAnimationClip(vrma, vrm), osso = new Map(Object.keys(vrm.humanoid.normalizedHumanBones).map((o) => [vrm.humanoid.getNormalizedBoneNode(o)?.name, o]));
+      const acoes = Object.entries(PARTES).flatMap(([parte, quais]) => {
+        const deles = tracks.filter((t) => quais.test(osso.get(t.name.slice(0, t.name.lastIndexOf('.'))) ?? ''));
+        return deles.length && !(parte === 'pernas' && catalogo()[nome]?.body === 'upper') ? [[parte, mixer.clipAction(new AnimationClip(`${nome}.${parte}`, duration, deles))]] : [];
+      });
+      prontos.set(nome, { acoes, duration });
+    }
+    return prontos.get(nome);
+  }
+
+  /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "acaso" cede a qualquer um. */
+  async function por(nome, papel, { vezes, ritmo = 1, inicio = 0 } = {}) {
+    const ficha = catalogo()[nome], ehPostura = papel === 'postura', vez = ehPostura ? 0 : (pedido += 1); if (!ficha) return;
+    const clipe = await preparar(nome).catch(() => undefined);
+    // Enquanto o arquivo baixava, a postura mudou ou outro gesto foi pedido.
+    if (!clipe || (ehPostura ? postura !== nome : vez !== pedido)) return;
+    const mesmo = pilha.find((c) => c.nome === nome);
+    if (mesmo) { if (ehPostura) mesmo.saindo = false; return; }
+    for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
+    for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
+    const entra = pilha.length && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
+    const novo = { nome, papel, ficha, clipe, entra, p: 0, tempo: 0, fim: vezes ? (vezes * clipe.duration) / ritmo : Infinity }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
+    pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
+  }
+
+  const sortear = (nomes) => { const lista = nomes.map((n) => [n, (catalogo()[n].weight || 0.1) * (catalogo()[n].emotions.includes(humor) ? 4 : 1) * (n === ultima ? 0 : 1)]); let r = random() * lista.reduce((s, [, p]) => s + p, 0); return lista.find(([, p]) => (r -= p) <= 0)?.[0]; };
+  const dotipo = (tipo) => Object.keys(catalogo()).filter((n) => catalogo()[n].kind === tipo);
+  const adotar = (nome) => {
+    if (postura === nome) return;
+    postura = nome; if (nome) por(nome, 'postura', catalogo()[nome].kind === 'talk' ? { ritmo: 0.93 + random() * 0.14, inicio: random() } : {});
+    else for (const c of pilha) if (c.papel === 'postura') c.saindo = true;
+  };
+  const conversa = () => { const doHumor = dotipo('talk').filter((n) => catalogo()[n].emotions.includes(humor)); ultima = postura; const nome = sortear(doHumor.length ? doHumor : dotipo('talk')); if (nome) adotar(nome); trocar = 7 + random() * 7; };
+  let trocar = 0, falando = false;
+
+  return {
+    async vestir(nova) {
+      vrm = nova; mixer = new AnimationMixer(vrm.scene); prontos = new Map(); pilha = []; postura = undefined; falando = false;
+      const repouso = await preparar(REPOUSO); for (const [, a] of repouso.acoes) a.play(); mixer.update(0);
+    },
+    trazer,
+    humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
+    gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk') por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
+    estado({ speaking, thinking, listening }) {
+      falando = Boolean(speaking) && dotipo('talk').length > 0;
+      if (falando) { if (catalogo()[postura]?.kind !== 'talk') conversa(); } else adotar(thinking && catalogo().think ? 'think' : listening && catalogo().listen ? 'listen' : undefined);
+    },
+    /** Avança `dt` segundos; com `parado`, só o repouso fica, congelado. */
+    mover(dt, parado) {
+      const repouso = prontos.get(REPOUSO);
+      if (parado) { for (const c of pilha) for (const [, a] of c.clipe.acoes) a.stop(); pilha = []; postura = undefined; falando = false; for (const [, a] of repouso.acoes) a.setEffectiveWeight(1); mixer.update(0); return; }
+      if (falando && (trocar -= dt) < 0) conversa();
+      if (pilha.length) proxima = VARIA[0] + random() * (VARIA[1] - VARIA[0]);
+      else if ((proxima -= dt) < 0) { const nome = sortear(dotipo('idle').filter((n) => n !== REPOUSO && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome) por(nome, 'acaso', { vezes: 1 }); }
+      const resta = { pernas: 1, tronco: 1, bracos: 1 };
+      for (let i = pilha.length - 1; i >= 0; i -= 1) {
+        const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out) c.saindo = true;
+        c.p = min(1, max(0, c.p + (c.saindo ? -dt / c.ficha.out : dt / c.entra)));
+        const e = suave(c.p);
+        for (const [parte, acao] of c.clipe.acoes) { acao.setEffectiveWeight(e * resta[parte]); resta[parte] *= 1 - e; }
+        if (c.saindo && c.p === 0) { for (const [, a] of c.clipe.acoes) a.stop(); pilha.splice(i, 1); }
+      }
+      for (const [parte, acao] of repouso.acoes) acao.setEffectiveWeight(resta[parte]);
+      mixer.update(dt);
+    },
+    /** Clipes em cena, do mais antigo ao mais novo: nome, peso e alcance das mãos. */
+    emCena: () => pilha.map(({ nome, p, saindo, ficha }) => ({ nome, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach })),
+  };
+}

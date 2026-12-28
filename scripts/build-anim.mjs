@@ -59,6 +59,9 @@ const seated = (seconds, turns) => pose(seconds, { loop: true, feet: SEAT, left:
 
 const swing = (from, count, step, make) => Array.from({ length: count }, (_, i) => [from + i * step, make(i % 2 ? 1 : -1, 1 - (i / count) * 0.35)]);
 
+/** Head gestures leave the arms alone, so that they can happen in the middle of a sentence. */
+const TRUNK = [...M.SPINE, "neck", "head"];
+
 const CLIPS = {
   idle: { kind: "idle", loop: true, emotions: ["neutral", "relaxed", "happy"], weight: 1, in: 0.6, out: 0.6, make: () => M.clone(BASE_LOOP) },
   idle_weight: {
@@ -199,9 +202,9 @@ const CLIPS = {
     }),
   },
 
-  nod: { kind: "gesture", body: "upper", emotions: ["happy", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.5, { turns: { look: [[0, 0, 0, 0], [0.18, -5, 0, 0], [0.42, 17, 0, 0], [0.66, -1, 0, 1], [0.9, 11, 0, 1], [1.2, -0.6, 0, 0], [1.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.2, -1.2, 0, 0], [0.5, 3, 0, 0], [0.9, 2, 0, 0], [1.4, 0, 0, 0], [1.5, 0, 0, 0]] } }) },
-  shake: { kind: "gesture", body: "upper", emotions: ["sad", "angry", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.7, { turns: { look: [[0, 0, 0, 0], [0.12, 2, -4, 0], [0.36, 3, 20, 2], [0.66, 4, -19, -2], [0.95, 3, 14, 1], [1.22, 2, -7, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.42, 1, -3, 0], [0.75, 1, 3, 0], [1.05, 1, -2, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]] } }) },
-  tilt: { kind: "gesture", body: "upper", emotions: ["confused", "teasing", "happy"], weight: 1, in: 0.2, out: 0.35, make: () => pose(2.4, { hips: [[0, 0, 0, 0], [0.6, -0.8, 0, 0], [1.7, -0.7, 0, 0], [2.4, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.16, 0, 0, -3], [0.55, -1, 4, 19], [0.8, 0, 4, 17], [1.6, -1, 5, 18], [2.1, 1, 0, -1], [2.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.6, 2, -2, 3.5], [1.7, 2, -2, 3], [2.4, 0, 0, 0]] } }) },
+  nod: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["happy", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.5, { turns: { look: [[0, 0, 0, 0], [0.18, -5, 0, 0], [0.42, 17, 0, 0], [0.66, -1, 0, 1], [0.9, 11, 0, 1], [1.2, -0.6, 0, 0], [1.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.2, -1.2, 0, 0], [0.5, 3, 0, 0], [0.9, 2, 0, 0], [1.4, 0, 0, 0], [1.5, 0, 0, 0]] } }) },
+  shake: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["sad", "angry", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.7, { turns: { look: [[0, 0, 0, 0], [0.12, 2, -4, 0], [0.36, 3, 20, 2], [0.66, 4, -19, -2], [0.95, 3, 14, 1], [1.22, 2, -7, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.42, 1, -3, 0], [0.75, 1, 3, 0], [1.05, 1, -2, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]] } }) },
+  tilt: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["confused", "teasing", "happy"], weight: 1, in: 0.2, out: 0.35, make: () => pose(2.4, { hips: [[0, 0, 0, 0], [0.6, -0.8, 0, 0], [1.7, -0.7, 0, 0], [2.4, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.16, 0, 0, -3], [0.55, -1, 4, 19], [0.8, 0, 4, 17], [1.6, -1, 5, 18], [2.1, 1, 0, -1], [2.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.6, 2, -2, 3.5], [1.7, 2, -2, 3], [2.4, 0, 0, 0]] } }) },
   laugh: {
     kind: "gesture", body: "upper", emotions: ["happy", "teasing", "excited"], weight: 1, in: 0.25, out: 0.45,
     make: () => {
@@ -218,7 +221,7 @@ const CLIPS = {
     kind: "gesture", emotions: ["teasing", "excited", "happy", "surprised"], weight: 1, in: 0.25, out: 0.45,
     make: () => { const run = [[0, 0], [0.1, 0], [0.75, behind], [2.4, behind], [3.1, 0], [3.3, 0]]; return pose(3.3, { left: run, right: run, hips: [[0, 0, 0, 0], [0.2, 0, 0.2, 0.7], [0.85, -0.6, -1.4, -4.4], [2.3, -0.8, -1.2, -4.2], [3, 0, 0, 0.3], [3.3, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.8, 12, 2, 0], [2.3, 12, -2, 0], [3, 0, 0, 0], [3.3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.2, -3, 0, 0], [0.9, 14, 2, 1], [2.3, 13, -3, 1], [3, -1, 0, 0], [3.3, 0, 0, 0]], look: [[0, 0, 0, 0], [0.25, 3, 0, 0], [0.9, -21, 0, 6], [1.6, -19, 2, 12], [2.3, -20, 0, 9], [3, 2, 0, 0], [3.3, 0, 0, 0]] } }); },
   },
-  look_away: { kind: "gesture", body: "upper", emotions: ["embarrassed", "angry", "sad", "smug"], weight: 1, in: 0.2, out: 0.45, make: () => pose(3, { turns: { look: [[0, 0, 0, 0], [0.15, 2, 3, 0], [0.6, 7, -33, -5], [1.5, 6, -36, -7], [1.85, 5, -28, -5], [2.2, 6, -31, -6], [2.8, 0, 0, 0], [3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.7, 2, -9, -1], [2.2, 2, -10, -1], [2.9, 0, 0, 0], [3, 0, 0, 0]] } }) },
+  look_away: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["embarrassed", "angry", "sad", "smug"], weight: 1, in: 0.2, out: 0.45, make: () => pose(3, { turns: { look: [[0, 0, 0, 0], [0.15, 2, 3, 0], [0.6, 7, -33, -5], [1.5, 6, -36, -7], [1.85, 5, -28, -5], [2.2, 6, -31, -6], [2.8, 0, 0, 0], [3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.7, 2, -9, -1], [2.2, 2, -10, -1], [2.9, 0, 0, 0], [3, 0, 0, 0]] } }) },
 
   wave: {
     kind: "gesture", emotions: ["happy", "excited", "neutral"], weight: 1, in: 0.2, out: 0.45,
@@ -333,12 +336,12 @@ function reachOf(m) {
 
 fs.mkdirSync(out, { recursive: true });
 let total = 0; const reach = {};
-for (const [name, { make }] of Object.entries(CLIPS)) {
+for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   const m = make(); reach[name] = reachOf(m);
   if (only.length && !only.includes(name)) continue;
-  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name); total += size;
+  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name] }]));
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name] }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 console.log(`total ${(total / 1024).toFixed(0)} KB`);
