@@ -1769,10 +1769,10 @@ fn scene_fit(s: &mut PetAppState) {
         s.conv.handle(gesture);
     }
     if matches!(kind, "lip" | "talk" | "listen" | "think") {
-        s.conv.handle(Incoming::State { listening: kind == "listen", thinking: kind == "think", speaking: matches!(kind, "lip" | "talk") });
         if let Some(kind) = protocol::EmotionKind::from_name(name) {
             s.conv.handle(Incoming::Emotion { kind, intensity: 1.0 });
         }
+        s.conv.handle(Incoming::State { listening: kind == "listen", thinking: kind == "think", speaking: matches!(kind, "lip" | "talk") });
     }
     for i in 0..(seconds * 60.0).round() as usize {
         if kind == "lip" {
