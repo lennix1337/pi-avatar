@@ -340,7 +340,7 @@ impl PetAppState {
                 (x as i32, y as i32)
             }
         };
-        if let Some((_, bounds, work, scale)) = win32::point_monitor(at.0, at.1 - 8) {
+        if !rune::is_headless() && let Some((_, bounds, work, scale)) = win32::point_monitor(at.0, at.1 - 8) {
             self.screen = Screen { bounds, work, scale };
         }
         let wheel = win32::take_ctrl_wheel();
@@ -549,6 +549,10 @@ impl PetAppState {
                 .filter(|_| self.board_mood.is_none() || self.board_pose_sec > 0.0)
                 .map(|m| (m.mood, m.pose, m.expression, m.eyes_closed))
         };
+        // In his hand or in the air she is not at work.
+        let mood_override = mood_override.filter(|_| {
+            !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land)
+        });
         let big = self.is_big();
         self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big);
         let mut snap = self.pet.step(dt_sec);
@@ -557,7 +561,7 @@ impl PetAppState {
         self.glide(dt_sec);
         if big || self.is_switching() {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
-            let lively = talking || self.is_gliding() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
+            let lively = talking || self.blender.busy() || self.is_gliding() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_fps(if lively { TARGET_FPS } else { BIG_IDLE_FPS });
         } else {
@@ -684,45 +688,49 @@ impl PetAppState {
 
     fn take_messages(&mut self) {
         for msg in companion::drain() {
-            match &msg {
-                Incoming::Say { text, .. } => {
-                    self.card.said = text.clone();
-                    self.card.heard = None;
-                }
-                Incoming::Heard(text) => self.card.heard = Some(text.clone()),
-                Incoming::Board(board) => {
-                    if waiting(board) > self.card.board.as_ref().map_or(0, waiting) {
-                        self.note_sec = NOTE_SEC;
-                    }
-                    if !board.said.is_empty() && self.card.board.as_ref().is_none_or(|b| b.said != board.said) {
-                        self.card.said = board.said.clone();
-                    }
-                    self.set_board_mood(board_mood(board));
-                    self.card.board = Some(board.clone());
-                }
-                Incoming::Acted { id, ok, text } => {
-                    if let Some(card) = CARD.get() {
-                        let (id, ok, text) = (id.clone(), *ok, text.clone());
-                        card.update(move |c, _| c.acted(&id, ok, text));
-                    }
-                }
-                Incoming::Look(stem) => self.choose(stem, false, false),
-                Incoming::Open(url) => {
-                    // Only what the board itself offers, and only the web.
-                    let known = self.card.board.as_ref().is_some_and(|b| b.panel == *url || b.links.iter().any(|l| l.url == *url));
-                    if known && (url.starts_with("https://") || url.starts_with("http://")) {
-                        self.open_url = Some(url.clone());
-                    }
-                }
-                Incoming::Lost => {
-                    self.set_board_mood(None);
-                    self.card.board = None;
-                }
-                _ => {}
+            self.take_message(msg);
+        }
+    }
+
+    fn take_message(&mut self, msg: Incoming) {
+        match &msg {
+            Incoming::Say { text, .. } => {
+                self.card.said = text.clone();
+                self.card.heard = None;
             }
-            if !self.pet.is_paused() {
-                self.conv.handle(msg);
+            Incoming::Heard(text) => self.card.heard = Some(text.clone()),
+            Incoming::Board(board) => {
+                if waiting(board) > self.card.board.as_ref().map_or(0, waiting) {
+                    self.note_sec = NOTE_SEC;
+                }
+                if !board.said.is_empty() && self.card.board.as_ref().is_none_or(|b| b.said != board.said) {
+                    self.card.said = board.said.clone();
+                }
+                self.set_board_mood(board_mood(board));
+                self.card.board = Some(board.clone());
             }
+            Incoming::Acted { id, ok, text } => {
+                if let Some(card) = CARD.get() {
+                    let (id, ok, text) = (id.clone(), *ok, text.clone());
+                    card.update(move |c, _| c.acted(&id, ok, text));
+                }
+            }
+            Incoming::Look(stem) => self.choose(stem, false, false),
+            Incoming::Open(url) => {
+                // Only what the board itself offers, and only the web.
+                let known = self.card.board.as_ref().is_some_and(|b| b.panel == *url || b.links.iter().any(|l| l.url == *url));
+                if known && (url.starts_with("https://") || url.starts_with("http://")) {
+                    self.open_url = Some(url.clone());
+                }
+            }
+            Incoming::Lost => {
+                self.set_board_mood(None);
+                self.card.board = None;
+            }
+            _ => {}
+        }
+        if !self.pet.is_paused() {
+            self.conv.handle(msg);
         }
     }
 
@@ -1716,6 +1724,9 @@ fn scene_fit(s: &mut PetAppState) {
         s.stream.halfway(mix);
         s.view = s.stream.view(&s.screen, (1280.0, 1440.0));
     }
+    if kind == "film" {
+        return scene_film(s, name, seconds);
+    }
     let pose: &'static str = Box::leak(name.to_string().into_boxed_str());
     s.apply_scene_preview("idle", "neutral", kind == "walk", i8::from(kind == "walk"), seconds, None);
     s.preview_motion = true;
@@ -1753,6 +1764,49 @@ fn scene_fit(s: &mut PetAppState) {
     s.blender.set_stream((mix > 0.0).then(|| s.stream.offsets().scaled(mix)));
     let (x, y, w, h) = s.view.region();
     eprintln!("region {x} {y} {w} {h} mouth {:.2?}", s.conv.frame().mouth);
+}
+
+/// The pet as it runs, from its first frame, with something happening at 0.5 s.
+fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
+    let line = |s: &mut PetAppState, text: &str| {
+        if let Some(msg) = protocol::parse_line(text) {
+            s.take_message(msg);
+        }
+    };
+    let board = |state: &str, pending: u32| format!(r#"{{"t":"board","state":"{state}","title":"","step":"","agents":[],"pending":{pending},"said":"","panel":""}}"#);
+    let (x, y) = s.small_anchor();
+    for i in 0..(seconds * 60.0).round() as usize {
+        match (story, i) {
+            ("working", 30) => line(s, &board("trabalhando", 0)),
+            ("working-start", 0) => line(s, &board("trabalhando", 0)),
+            ("waiting", 30) => line(s, &board("esperando", 1)),
+            ("worried", 30) => line(s, &board("sem-sinal", 0)),
+            ("celebrate", 30) => s.set_board_mood(Some(mood_preset(HarnessMood::Celebrate, 1))),
+            ("asleep", 30) => s.set_board_mood(Some(mood_preset(HarnessMood::Sleep, 1))),
+            ("greeting", 30) => {
+                line(s, r#"{"t":"say","id":"g","text":"Oi! Cheguei.","emotion":"happy"}"#);
+                line(s, r#"{"t":"gesture","name":"wave"}"#);
+            }
+            ("greeting", 200) => line(s, r#"{"t":"end","id":"g"}"#),
+            ("talk", 30) => line(s, r#"{"t":"say","id":"g","text":"Os testes passaram e o banco não muda.","emotion":"neutral"}"#),
+            ("talk", 270) => line(s, r#"{"t":"end","id":"g"}"#),
+            ("listen", 30) => line(s, r#"{"t":"state","listening":true}"#),
+            ("think", 30) => line(s, r#"{"t":"state","thinking":true}"#),
+            ("reconnect", 0) | ("reconnect", 200) => line(s, &board("trabalhando", 0)),
+            ("reconnect", 90) => s.take_message(Incoming::Lost),
+            ("poke", 30) => s.pet.on_click(ClickZone::Head),
+            ("double", 30) => s.pet.on_double_click(),
+            ("drag", 30) => s.pet.start_drag(x, y - 100.0),
+            ("drag", 31..=150) => s.pet.move_drag(x - (i - 30) as f32, y - 100.0 - (i - 30) as f32 * 1.5),
+            ("drag", 151) => s.pet.end_drag_with_candidates(&[]),
+            _ => {}
+        }
+        s.step_animation(1.0 / 60.0, f64::from(i as u32) / 60.0);
+    }
+    s.preview_motion = true;
+    let snap = s.pet.snapshot();
+    let (x, y, w, h) = s.view.region();
+    eprintln!("region {x} {y} {w} {h} mouth {:?} {}", snap.mode, snap.pose);
 }
 
 /// "a", lips shut, "o", "i": 60 frames a second, as the companion sends.

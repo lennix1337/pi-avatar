@@ -332,6 +332,8 @@ pub struct PoseBlender {
     motion: Motion,
     /// How much of the walk is made here, not by a clip.
     own_walk: f32,
+    /// Asleep on her feet: her head hangs, over the standing clip.
+    droop: f32,
 }
 
 impl PoseBlender {
@@ -351,6 +353,9 @@ impl PoseBlender {
         if let Some(slot) = init_expr.get_mut(initial_expr) {
             *slot = 1.0;
         }
+        let mut motion = Motion::new(motion::library());
+        // From the first frame on she is in a clip.
+        motion.step(0.0, &base_pose, &Wish { pose: initial_pose, ..Wish::default() });
         Self {
             poses,
             pose_from_name: initial_pose,
@@ -383,7 +388,8 @@ impl PoseBlender {
             total_time_sec: 0.0,
             conv: ConvFrame::default(),
             stream: None,
-            motion: Motion::new(motion::library()),
+            motion,
+            droop: 0.0,
             own_walk: if motion::library().walks() { 0.0 } else { 1.0 },
         }
     }
@@ -397,6 +403,10 @@ impl PoseBlender {
     /// Body language of the big mode, on top of everything else.
     pub fn set_stream(&mut self, offsets: Option<Offsets>) {
         self.stream = offsets;
+    }
+
+    pub fn busy(&self) -> bool {
+        self.motion.busy()
     }
 
     pub fn set_conversation(&mut self, frame: ConvFrame) {
@@ -549,8 +559,12 @@ impl PoseBlender {
             talking: self.conv.speaking,
             listening: self.conv.listening,
             thinking: self.conv.thinking,
+            work: input.harness_mood,
             gesture: self.conv.gesture,
         });
+
+        let droop = f32::from(input.eyes_closed && input.target_pose != "sleep_sit");
+        self.droop += (droop - self.droop) * (1.0 - (-dt_sec * 1.8).exp());
 
         let sway_lerp = (dt_sec * 10.0).min(1.0);
         self.carry_sway_current += (input.carry_sway.clamp(-1.0, 1.0) - self.carry_sway_current) * sway_lerp;
@@ -732,6 +746,12 @@ impl PoseBlender {
                     + walk[axis] + gaze[axis] + accent[axis] * sec_weight
                     + talk[axis] * sec_weight + live[axis] * sway
             });
+            let extra = match bone {
+                "head" => [extra[0] + 0.20 * self.droop * clip, extra[1], extra[2] + 0.10 * self.droop * clip],
+                "neck" => [extra[0] + 0.14 * self.droop * clip, extra[1], extra[2]],
+                "spine" | "chest" => [extra[0] + 0.06 * self.droop * clip, extra[1], extra[2]],
+                _ => extra,
+            };
             combined.insert(bone.to_string(), std::array::from_fn(|axis| base[axis] + extra[axis]));
             added.insert(bone.to_string(), extra);
         }

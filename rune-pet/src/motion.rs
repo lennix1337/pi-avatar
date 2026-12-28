@@ -12,6 +12,7 @@ use glam::{EulerRot, Quat, Vec3};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::harness::HarnessMood;
 use crate::poses::Pose;
 use crate::protocol::{EmotionKind, GestureKind};
 
@@ -174,11 +175,9 @@ impl Library {
     fn pose(&self, name: &str) -> Option<usize> {
         let name = match name {
             "sit" => "sit_idle",
-            // The clip sleeps on a seat; standing, she keeps her still pose.
             "sleep_sit" => "sleep",
-            "sleep" => return None,
             "stretch" => "idle_stretch",
-            "react" => "surprised",
+            "react" => "shy",
             other => other,
         };
         self.names.get(name).copied()
@@ -401,6 +400,8 @@ pub struct Wish<'a> {
     pub talking: bool,
     pub listening: bool,
     pub thinking: bool,
+    /// What the work is like: a gesture when it changes, then a way of standing.
+    pub work: Option<HarnessMood>,
     /// The newest gesture, and how many there have been.
     pub gesture: Option<(GestureKind, u32)>,
 }
@@ -432,6 +433,7 @@ pub struct Motion {
     gesture: Option<Playing>,
     gestures_seen: u32,
     next_variation: f32,
+    work: Option<HarnessMood>,
     runs: u32,
     seed: u32,
 
@@ -482,7 +484,8 @@ impl Motion {
             talk: None,
             gesture: None,
             gestures_seen: 0,
-            next_variation: VARIATION.0,
+            next_variation: 3.0,
+            work: None,
             runs: 0,
             seed: 0x5EED,
             out: STILL,
@@ -541,7 +544,8 @@ impl Motion {
         let walk = if matches!(wish.mood, EmotionKind::Happy | EmotionKind::Excited) { named("walk_happy") } else { None }.or_else(|| named("walk"));
         let plan = if wish.walking.is_some() {
             if walk.is_some() { Plan::Walk } else { Plan::Nothing }
-        } else if wish.pose == "idle" {
+        } else if matches!(wish.pose, "idle" | "sleep") || wish.work.is_some() {
+            // The clip that sleeps needs a seat; standing, she nods off where she is.
             Plan::Idle(home)
         } else {
             self.library.pose(wish.pose).map_or(Plan::Nothing, Plan::Named)
@@ -554,7 +558,11 @@ impl Motion {
             let c = &self.library.clips[p.clip];
             p.t += ground / c.stride * c.seconds - dt;
         }
-        if plan != self.plan {
+        // A gesture the pet began is played to its end, unless she has to move.
+        let unfinished = self.body.is_some_and(|b| b.t < b.until && self.library.clips[b.clip].kind == Kind::Gesture);
+        if plan != self.plan && unfinished && matches!(plan, Plan::Idle(_)) && matches!(self.plan, Plan::Named(_)) {
+            self.plan = plan;
+        } else if plan != self.plan {
             self.plan = plan;
             self.body = match plan {
                 Plan::Nothing => None,
@@ -573,10 +581,19 @@ impl Motion {
                     self.body = home.map(|i| self.play(i));
                     self.next_variation = VARIATION.0 + self.rand() * (VARIATION.1 - VARIATION.0);
                 } else if at_home && !(wish.talking || wish.listening || wish.thinking) {
-                    self.next_variation -= dt;
+                    self.next_variation -= if wish.pose == "sleep" { 0.0 } else { dt };
                     if self.next_variation <= 0.0 {
                         self.next_variation = VARIATION.0;
-                        if let Some(i) = self.pick(home, |c| c.kind == Kind::Idle && (c.emotions.is_empty() || c.emotions.contains(&wish.mood))).filter(|i| Some(*i) != home) {
+                        let mood = match wish.work {
+                            Some(HarnessMood::Celebrate) => EmotionKind::Happy,
+                            Some(HarnessMood::Worried) => EmotionKind::Confused,
+                            _ => wish.mood,
+                        };
+                        // At work she stops to think as often as not.
+                        let ponder = matches!(wish.work, Some(HarnessMood::Working | HarnessMood::Worried)) && self.rand() < 0.5;
+                        let clip = named("think").filter(|_| ponder)
+                            .or_else(|| self.pick(home, |c| c.kind == Kind::Idle && (c.emotions.is_empty() || c.emotions.contains(&mood))));
+                        if let Some(i) = clip.filter(|i| Some(*i) != home) {
                             self.body = Some(self.play(i));
                         }
                     }
@@ -610,6 +627,18 @@ impl Motion {
 
         if self.gesture.is_some_and(|g| g.t >= g.until) {
             self.gesture = None;
+        }
+        if wish.work != self.work {
+            self.work = wish.work;
+            let gesture = match wish.work {
+                Some(HarnessMood::Celebrate) => named("cheer"),
+                Some(HarnessMood::Wave) => named("wave"),
+                Some(HarnessMood::Worried) => named("look_away"),
+                _ => None,
+            };
+            if let Some(i) = gesture {
+                self.gesture = Some(self.play(i));
+            }
         }
         if let Some((kind, count)) = wish.gesture.filter(|(_, count)| *count != self.gestures_seen) {
             self.gestures_seen = count;
@@ -695,6 +724,11 @@ impl Motion {
         self.out.hips = hips;
         let clip = f32::from(self.source[UPPER] != 0);
         self.amount += (clip - self.amount) * (1.0 - (-dt * 6.0).exp());
+    }
+
+    /// She is doing more than standing.
+    pub fn busy(&self) -> bool {
+        self.gesture.is_some() || self.talk.is_some() || self.body.is_some_and(|b| matches!(self.plan, Plan::Idle(home) if home != Some(b.clip)))
     }
 
     /// The rig this frame, with `added` (small turns of the live layers) on top.
