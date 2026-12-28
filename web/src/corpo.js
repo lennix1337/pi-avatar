@@ -1,5 +1,5 @@
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
+import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { AmbientLight, AnimationMixer, DirectionalLight, Object3D, PerspectiveCamera, Scene, Timer, WebGLRenderer } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
@@ -27,7 +27,7 @@ export async function criarCorpo(tela, { modelo, repouso, boca, calmo }) {
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
   const [{ userData: { vrm } }, { userData: { vrmAnimations } }] = await Promise.all([carregador.loadAsync(modelo), carregador.loadAsync(repouso)]);
   VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
-  cena.add(vrm.scene);
+  vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' })); cena.add(vrm.scene);
   const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), mixer = new AnimationMixer(vrm.scene), clipe = createVRMAnimationClip(vrmAnimations[0], vrm), quadril = osso('hips'), caminho = `${quadril.name}.position`;
   // A animação foi feita em outro corpo: o quadril parte da altura dela, senão ela flutua.
   const trilho = clipe.tracks.find((f) => f.name === caminho);
@@ -36,13 +36,15 @@ export async function criarCorpo(tela, { modelo, repouso, boca, calmo }) {
   const cabeca = osso('head').getWorldPosition(new Object3D().position), alvo = new Object3D(); cena.add(alvo); vrm.lookAt.target = alvo;
   camera.position.set(0, cabeca.y - 0.13, 2.35); camera.lookAt(0, cabeca.y - 0.17, 0);
 
-  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, desvio = { x: 0, y: 0 }, olhos = { x: 0, y: 0 };
+  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, desvio = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, limpos = new Map();
   let humor = NEUTRA, estado = {}, gesto, piscar = 2, sacada = 0, chamada, ultimo = 0;
-  const some = (nome, [x, y, z]) => { const o = osso(nome); if (o) { o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
+  const some = (nome, [x, y, z]) => { const o = osso(nome); if (o) { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
 
   function mexer(dt, agora) {
     const suave = (de, para, ritmo) => de + (para - de) * (1 - exp(-dt * ritmo));
-    mixer.update(calmo() ? 0 : dt);
+    // O mixer só reescreve o osso cujo valor mudou: sem desfazer, a soma do quadro anterior ficaria e a cabeça giraria sem parar.
+    for (const [o, antes] of limpos) o.quaternion.copy(antes);
+    limpos.clear(); mixer.update(calmo() ? 0 : dt);
     cara.expr = cara.expr.map((v, i) => suave(v, humor.expr?.[i] ?? 0, 7)); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, humor.lids ?? 0, 7); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
     if ((sacada -= dt) < 0) { sacada = 0.6 + random() * 2.6; desvio.x = (random() - 0.5) * 0.3; desvio.y = (random() - 0.5) * 0.16; }
     const segue = agora < mira.ate, pensa = estado.thinking && !estado.speaking, x = pensa ? 0.5 : segue ? mira.x : desvio.x, y = pensa ? 0.45 : segue ? mira.y : desvio.y;
