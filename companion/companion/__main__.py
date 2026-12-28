@@ -62,6 +62,7 @@ def create_remote(cfg: Config):
     from .remote.diary import Diary
     from .remote.hands import Hands
     from .remote.openers import openers
+    from .remote.natural import NaturalVoice
     from .remote.neural import NeuralVoice
     from .remote.speech import SileroOnnx, Speech
     from .remote.voice import RemoteVoice
@@ -93,7 +94,8 @@ def create_remote(cfg: Config):
         task.add_done_callback(deciding.discard)
 
     server.on_act = on_act
-    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None, openers(cfg.user_name)), SileroOnnx, FILLERS, tuple(r.names)), server, work
+    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None, openers(cfg.user_name)), SileroOnnx, FILLERS, tuple(r.names),
+                       NaturalVoice(r.hands_host, r.gpu_command) if r.hands_host and r.gpu_command else None), server, work
 
 
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:

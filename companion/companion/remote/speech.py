@@ -90,15 +90,15 @@ class Speech:
 
     def _neural(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
         audio, words = self.neural.synth(text, emotion, lang, OUT_RATE)
-        return self._pcm(audio), mouth_track(audio, OUT_RATE, words, FPS) or self._mouth(audio)
+        return self._pcm(audio), mouth_track(audio, OUT_RATE, words, FPS) or self.mouth(audio)
 
     @staticmethod
     def _pcm(audio: np.ndarray) -> np.ndarray:
         return (np.clip(audio, -1, 1) * 32767).astype("<i2")
 
     @staticmethod
-    def _mouth(audio: np.ndarray) -> list[list[float]]:
-        return [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
+    def mouth(audio: np.ndarray, rate: int = OUT_RATE) -> list[list[float]]:
+        return [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, rate, LipSyncConfig(fps=FPS))]
 
     def _make(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
         if self.neural:
@@ -107,7 +107,7 @@ class Speech:
             except Exception as exc:  # sem rede ou serviço fora: a voz local cobre, em vez de ela ficar muda
                 log.warning("voz neural falhou (%s: %s); uso a local", type(exc).__name__, exc)
         audio = self._local(text, emotion, lang)
-        return self._pcm(audio), self._mouth(audio)
+        return self._pcm(audio), self.mouth(audio)
 
     def _local(self, text: str, emotion: str, lang: str) -> np.ndarray:
         if self._tts is None:
