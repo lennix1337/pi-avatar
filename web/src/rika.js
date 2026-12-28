@@ -2,7 +2,7 @@ import { criarCorpo } from './corpo.js';
 import { Microfone, Voz, verTela } from './som.js';
 
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
-const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
+const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
 const calmo = matchMedia('(prefers-reduced-motion: reduce)'), querSom = () => localStorage.rikaSom !== 'nao';
 let corpo, canal, espera = 1000, some;
 
@@ -20,6 +20,8 @@ const recebe = {
   stop: () => voz.calar(),
   end: () => { calarLegenda(2500); corpo?.humor('neutral'); },
   heard: (m) => dizer(m.text, true),
+  board: (m) => { palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
+  open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; location.href = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; },
 };
 function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
@@ -45,6 +47,7 @@ if (isSecureContext && navigator.mediaDevices?.getDisplayMedia) botoes.ver.addEv
   try { enviar({ t: 'see', jpeg: await verTela() }); dizer('Estou vendo. Pode perguntar.'); calarLegenda(6000); } catch { /* ele desistiu de escolher a tela */ }
 }); else botoes.ver.remove();
 
+maos.addEventListener('click', () => enviar({ t: 'halt' }));
 tela.addEventListener('click', () => { enviar({ t: 'poke', kind: 'pat' }); });
 addEventListener('pointerdown', (e) => { if (!botoes.som.contains(e.target)) ligarSom(); });
 addEventListener('pointermove', (e) => { const r = tela.getBoundingClientRect(); corpo?.olhar(Math.max(-1, Math.min(1, (e.clientX - r.left - r.width / 2) / innerWidth * 2)), Math.max(-0.6, Math.min(0.6, -(e.clientY - r.top - r.height * 0.35) / innerHeight * 1.4))); }, { passive: true });

@@ -14,7 +14,7 @@ from .. import protocol
 log = logging.getLogger("companion.bodies")
 MAX_LINE = 4 << 20
 MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto em vez de acumular áudio
-HIS_ACTIONS = ("mic", "text", "poke", "see", "act")
+HIS_ACTIONS = ("mic", "text", "poke", "see", "act", "halt")
 
 Peer = Callable[[str], Awaitable[bool]]
 
@@ -60,6 +60,7 @@ class BodyServer:
         self.on_connect: Callable[[], None] | None = None
         self.on_body: Callable[[Body, dict[str, Any]], None] | None = None
         self.on_leave: Callable[[Body], None] | None = None
+        self.on_halt: Callable[[], None] | None = None
         self.on_act: Callable[[Body, dict[str, Any]], None] | None = None
         self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
@@ -74,6 +75,10 @@ class BodyServer:
     def speaker(self) -> Body | None:
         """O corpo que toca som: o último em que ele mexeu, entre os que têm som ligado."""
         return max((b for b in self.bodies if b.audio), key=lambda b: b.used_at, default=None)
+
+    @property
+    def last_used(self) -> Body | None:
+        return max(self.bodies, key=lambda b: b.used_at, default=None)
 
     async def start(self) -> None:
         import websockets.asyncio.server as ws
@@ -177,6 +182,9 @@ class BodyServer:
         if kind == "poke":
             if self.on_message:
                 self.on_message(msg)
+        elif kind == "halt":
+            if self.on_halt:
+                self.on_halt()
         elif kind == "act":
             if self.on_act:
                 self.on_act(body, msg)

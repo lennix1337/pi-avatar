@@ -11,11 +11,12 @@ import numpy as np
 
 from ..voice.audio import FRAME, MIC_SR
 from ..voice.lipsync import LipSyncConfig, VISEMES, resample, viseme_track
+from .articulate import mouth_track
 from ..voice.tts.base import style_for, to_float32
 
 log = logging.getLogger("companion.speech")
 OUT_RATE = 24000
-FPS = 30
+FPS = 60
 
 
 def models_dir() -> Path:
@@ -66,15 +67,16 @@ class Speech:
         return (self._short if len(text) <= 24 else self._make)(text, emotion, lang)
 
     def _make(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
-        audio = None
+        audio, mouth = None, None
         if self.neural:
             try:
-                audio = self.neural.synth(text, emotion, lang, OUT_RATE)
+                audio, words = self.neural.synth(text, emotion, lang, OUT_RATE)
+                mouth = mouth_track(audio, OUT_RATE, words, FPS)
             except Exception as exc:  # sem rede ou serviço fora: a voz local cobre, em vez de ela ficar muda
                 log.warning("voz neural falhou (%s: %s); uso a local", type(exc).__name__, exc)
         if audio is None:
             audio = self._local(text, emotion, lang)
-        mouth = [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
+        mouth = mouth or [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
         return (np.clip(audio, -1, 1) * 32767).astype("<i2"), mouth
 
     def _local(self, text: str, emotion: str, lang: str) -> np.ndarray:
