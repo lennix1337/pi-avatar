@@ -7,7 +7,7 @@ from typing import Any
 
 EMOTIONS = (
     "neutral", "happy", "angry", "sad", "relaxed", "surprised",
-    "smug", "teasing", "embarrassed", "bored", "excited", "confused", "serious",
+    "smug", "teasing", "embarrassed", "bored", "excited", "confused",
 )
 GESTURES = (
     "wave", "cheer", "nod", "shake", "tilt", "laugh", "shrug", "lean_in", "look_away",

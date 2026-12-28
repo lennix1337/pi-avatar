@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from ..protocol import EMOTIONS, GESTURES
 
 LAUGHS = ("risadinha", "risada")
+TONES = (*EMOTIONS, "serious")   # "serious" existe só na voz: o rosto fica neutro
 
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
@@ -42,11 +43,11 @@ def parse_segment(raw: str) -> Segment:
         tail = tail if tail in GESTURES else _ALIASES.get(tail, tail)
         if head in ("gesture", "gesto") and tail in GESTURES:
             gestures.append(tail)
-        elif head in ("emotion", "emocao", "emoção") and tail in EMOTIONS:
+        elif head in ("emotion", "emocao", "emoção") and tail in TONES:
             emotion = emotion or tail
         elif not tail and head in LAUGHS:
             laugh = head
-        elif not tail and head in EMOTIONS:
+        elif not tail and head in TONES:
             emotion = emotion or head
         elif not tail and head in GESTURES:
             gestures.append(head)
