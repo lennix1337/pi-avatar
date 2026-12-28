@@ -106,6 +106,12 @@ class Segmenter:
     def in_turn(self) -> bool:
         return self._state == "speech"
 
+    def paused(self, silence_ms: float) -> np.ndarray | None:
+        """O que foi dito até aqui, se há fala aberta e ele está calado há esse tempo."""
+        if self._state != "speech" or self._silence * FRAME_S * 1000 < silence_ms or self._speech_frames * FRAME_S * 1000 < self.cfg.min_speech_ms:
+            return None
+        return np.concatenate(self._frames)
+
     def begin(self, t: float) -> None:
         """Open a turn by hand (push-to-talk press) at clock time `t`."""
         self.reset()

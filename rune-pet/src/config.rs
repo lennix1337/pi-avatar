@@ -22,6 +22,46 @@ pub fn companion() -> Option<String> {
     read()?.get("companion")?.as_str().map(str::to_string)
 }
 
+/// The key he holds to talk to her from anywhere.
+pub fn talk_key() -> String {
+    let set = read().and_then(|f| f.get("talk_key")?.as_str().map(str::to_string));
+    set.unwrap_or_else(|| "Ctrl+Alt+R".into())
+}
+
+/// He left the microphone open: it opens again with her.
+pub fn mic_open() -> bool {
+    read().and_then(|f| f.get("mic")?.as_bool()).unwrap_or(false)
+}
+
+pub fn save_mic(open: bool) {
+    change(|file| {
+        file.insert("mic".into(), open.into());
+    });
+}
+
+/// Changes the file, keeping everything else in it.
+fn change(edit: impl FnOnce(&mut Map<String, Value>)) {
+    let (Some(path), Some(mut file)) = (path(), read()) else { return };
+    edit(&mut file);
+    let draft = path.with_extension("json.tmp");
+    let _ = path.parent().map(std::fs::create_dir_all);
+    let text = serde_json::to_string_pretty(&file).unwrap_or_default();
+    if let Err(e) = std::fs::write(&draft, text).and_then(|()| std::fs::rename(&draft, &path)) {
+        eprintln!("não gravei {}: {e}", path.display());
+    }
+}
+
+/// The chosen character, by file name without `.vrm`.
+pub fn character() -> Option<String> {
+    read()?.get("character")?.as_str().map(str::to_string)
+}
+
+pub fn save_character(stem: &str) {
+    change(|file| {
+        file.insert("character".into(), stem.into());
+    });
+}
+
 /// The big mode: on or off, height as a fraction of the screen, and where he left her feet line
 /// (bottom centre of the frame, desktop pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,18 +92,13 @@ impl Stage {
     }
 
     pub fn save(self) {
-        let (Some(path), Some(mut file)) = (path(), read()) else { return };
-        file.insert("mode".into(), json!(if self.big { "grande" } else { "pequeno" }));
-        file.insert("size".into(), json!((f64::from(self.size) * 1000.0).round() / 1000.0));
-        if let Some((x, y)) = self.at {
-            file.insert("x".into(), json!(x));
-            file.insert("y".into(), json!(y));
-        }
-        let draft = path.with_extension("json.tmp");
-        let _ = path.parent().map(std::fs::create_dir_all);
-        let text = serde_json::to_string_pretty(&file).unwrap_or_default();
-        if let Err(e) = std::fs::write(&draft, text).and_then(|()| std::fs::rename(&draft, &path)) {
-            eprintln!("não gravei {}: {e}", path.display());
-        }
+        change(|file| {
+            file.insert("mode".into(), json!(if self.big { "grande" } else { "pequeno" }));
+            file.insert("size".into(), json!((f64::from(self.size) * 1000.0).round() / 1000.0));
+            if let Some((x, y)) = self.at {
+                file.insert("x".into(), json!(x));
+                file.insert("y".into(), json!(y));
+            }
+        });
     }
 }

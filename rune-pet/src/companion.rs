@@ -129,6 +129,15 @@ pub fn send_poke(kind: PokeKind) {
     send(protocol::poke_line(kind));
 }
 
+/// He said stop: her voice ends here at once, and the companion drops what she was doing.
+pub fn halt() {
+    send(protocol::halt_line());
+    audio::stop();
+    if let Some(link) = LINK.get() {
+        link.inbox.push(Incoming::End { id: String::new() });
+    }
+}
+
 fn deliver(link: &Link, msg: Incoming) {
     match msg {
         Incoming::Audio(sentence) => audio::play(sentence),

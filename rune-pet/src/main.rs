@@ -12,12 +12,14 @@
 mod animation;
 mod audio;
 mod card;
+mod characters;
 mod companion;
 mod config;
 mod conversation;
 mod delight;
 mod harness;
 mod hit_mask;
+mod keys;
 mod pacing;
 mod pet_state;
 mod poses;
@@ -26,6 +28,7 @@ mod renderer;
 mod springs;
 mod stream;
 mod vrm;
+mod vrm0;
 mod win32;
 
 use std::path::{Path, PathBuf};
@@ -36,13 +39,14 @@ use std::time::{Duration, Instant};
 use rune::tok::type_;
 use rune::{
     App, AppSpec, Color, Cx, El, Phase, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker,
-    DisplayTarget, NativeDisplayId, OverlayHandle, OverlayPlacement, TextStyle, WindowHandle,
+    DisplayTarget, FileDialogOptions, NativeDisplayId, OverlayHandle, OverlayPlacement, TextStyle, WindowHandle,
     WindowOptions, col, el, icon, row, text,
 };
 
 use crate::card::{CARD_HEIGHT, CARD_OPEN, CARD_WIDTH, CardData, CardState};
 use crate::config::Stage;
-use crate::stream::Stream;
+use crate::characters::{Character, Loaded};
+use crate::stream::{Figure, Screen, Stream, View};
 use crate::conversation::{Conversation, SubtitleView};
 use crate::delight::DelightController;
 use crate::harness::{HarnessMood, HarnessWatcher, MoodPresentation, board_mood, mood_preset};
@@ -50,19 +54,19 @@ use crate::hit_mask::{AvatarHitMask, ClickThroughController, ClickZone};
 use crate::pacing::{FramePacer, PaceDecision, TARGET_FPS};
 use crate::pet_state::{
     DRAG_THRESHOLD_DIP, ForcedBehavior, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, PetMode,
-    PetStateMachine, Rect, WindowCandidate, floor_window_y, scaled_avatar_size, scaled_px,
+    PetStateMachine, Rect, WindowCandidate, scaled_avatar_size, scaled_px,
 };
 pub use crate::poses::EvaluatedPose;
 use crate::poses::{BlenderInput, PoseBlender, PoseLibrary, load_pose_library};
-use crate::protocol::{Incoming, PokeKind};
-use crate::renderer::{RenderMetrics, VrmCompositor};
-use crate::vrm::VrmModel;
+use crate::protocol::{Board, Hands, Incoming, PokeKind};
+use crate::renderer::{NextModel, RenderMetrics, VrmCompositor};
 
 const MEASURE_WARMUP_SEC: f64 = 1.0;
 /// How long she holds the pose of a new board mood before she goes back to living.
 const BOARD_POSE_SEC: f32 = 15.0;
 /// A click waits this long for its second half before it opens the card.
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
+const NOTE_SEC: f32 = 8.0;
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
 const BIG_IDLE_FPS: f64 = 30.0;
 /// Her head in the small window, where the gaze and the sparkles were tuned, in points.
@@ -80,11 +84,18 @@ struct CliConfig {
     companion_addr: Option<String>,
     /// Timestamped JSON lines to play instead of connecting (`--companion-replay`).
     companion_replay: Option<PathBuf>,
+    /// Runs beside his own pet: another name, so the two do not take each other's place.
+    test_instance: bool,
     rune_args: Vec<String>,
 }
 
 static CLI: OnceLock<CliConfig> = OnceLock::new();
 static WINDOW_SLOT: OnceLock<Arc<Mutex<Option<WindowHandle>>>> = OnceLock::new();
+static FIRST: OnceLock<String> = OnceLock::new();
+/// Of the character the program starts with.
+static FIGURE: OnceLock<Figure> = OnceLock::new();
+static SHOW_ASKED: AtomicBool = AtomicBool::new(false);
+static SHOW_WAKER: OnceLock<Waker> = OnceLock::new();
 static CARD: OnceLock<OverlayHandle<CardState>> = OnceLock::new();
 static TRAY_QUEUE: OnceLock<Arc<Mutex<Vec<TrayEvent>>>> = OnceLock::new();
 /// True while the conversation is animating (the pacer already runs every frame).
@@ -105,7 +116,7 @@ pub struct PetAppState {
 
     scale: f64,
     my_pid: u32,
-    last_window_pos: Option<(i32, i32)>,
+    last_canvas: Option<Rect>,
     last_harness_poll_t: f64,
     last_env_poll_t: f64,
     sense_desktop: bool,
@@ -123,10 +134,21 @@ pub struct PetAppState {
     board_mood: Option<MoodPresentation>,
     board_pose_sec: f32,
     stream: Stream,
-    /// The big frame on the screen, in pixels, while it shows.
-    frame: Option<Rect>,
+    view: View,
+    screen: Screen,
+    root: PathBuf,
+    /// The character on its way in, while this one leaves.
+    next: Option<Loaded>,
+    chosen_here: bool,
+    notice_until: Option<Instant>,
+    /// For the renderer to take.
+    next_model: Option<NextModel>,
     /// Her head in the window, in points.
     head: (f32, f32),
+    /// A link the companion asked to open, already checked.
+    open_url: Option<String>,
+    /// Seconds left of the note that more things wait for him (big mode).
+    note_sec: f32,
     card: CardData,
     card_sent: CardData,
     card_shown: bool,
@@ -149,6 +171,7 @@ impl PetAppState {
         let mut pet = PetStateMachine::new(work_area, scale, 0x2026_1123);
         pet.set_forced_behavior(forced);
         pet.set_prefer_sit_first(sit_first);
+        let figure = *FIGURE.get().expect("the character is loaded first");
         let snap = pet.snapshot();
         let conv = Conversation::new(&library.poses, library.emotions);
         let blender = PoseBlender::new(library.poses, snap.pose, snap.expression, snap.facing);
@@ -166,7 +189,7 @@ impl PetAppState {
             click_through: ClickThroughController::new(),
             scale,
             my_pid: std::process::id(),
-            last_window_pos: None,
+            last_canvas: None,
             last_harness_poll_t: -10.0,
             last_env_poll_t: -10.0,
             sense_desktop: forced == ForcedBehavior::Auto,
@@ -182,9 +205,17 @@ impl PetAppState {
             tray_state: TrayState::default(),
             board_mood: None,
             board_pose_sec: 0.0,
-            stream: Stream::new(if rune::is_headless() { Stage::default() } else { Stage::load() }),
-            frame: None,
+            stream: Stream::new(if rune::is_headless() { Stage::default() } else { Stage::load() }, figure),
+            view: View::small(&figure),
+            screen: Screen { bounds: work_area, work: work_area, scale },
+            root: find_avatar_root(),
+            next: None,
+            chosen_here: false,
+            notice_until: None,
+            next_model: None,
             head: SMALL_HEAD,
+            open_url: None,
+            note_sec: 0.0,
             card: CardData::default(),
             card_sent: CardData::default(),
             card_shown: false,
@@ -223,28 +254,54 @@ impl PetAppState {
         !self.is_big() && (self.subtitle().is_some() || self.bubble_text().is_some())
     }
 
+    /// What she is doing on his PC, while she does it.
+    fn hands(&self) -> Option<&Hands> {
+        self.card.board.as_ref()?.hands.as_ref()
+    }
+
     pub fn is_big(&self) -> bool {
         self.stream.stage.big
     }
 
-    pub fn take_drift(&mut self) -> glam::Vec3 {
-        std::mem::take(&mut self.stream.drift)
+    /// Neither mode's texts fit while she is between the two.
+    fn is_switching(&self) -> bool {
+        self.stream.switching()
     }
 
-    /// The window, in points.
+    pub fn is_gliding(&self) -> bool {
+        self.stream.moving()
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn take_model(&mut self) -> Option<NextModel> {
+        self.next_model.take()
+    }
+
+    pub fn take_drift(&mut self) -> glam::Vec3 {
+        std::mem::take(&mut self.stream.drift).clamp_length_max(0.12)
+    }
+
+    /// Desktop pixels to points of the frame.
+    fn in_frame(&self, x: f64, y: f64) -> (f32, f32) {
+        let f = self.view.frame;
+        (((x - f64::from(f.x)) / self.scale) as f32, ((y - f64::from(f.y)) / self.scale) as f32)
+    }
+
+    /// The mode's frame, in points.
     fn window_size(&self) -> (f32, f32) {
-        match self.frame {
-            Some(f) => ((f64::from(f.width) / self.scale) as f32, (f64::from(f.height) / self.scale) as f32),
-            None => (PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT),
-        }
+        let f = self.view.frame;
+        ((f64::from(f.width) / self.scale) as f32, (f64::from(f.height) / self.scale) as f32)
     }
 
     /// How much larger she is than in the small window.
     fn magnification(&self) -> f32 {
-        if self.is_big() { self.window_size().1 / PET_WINDOW_HEIGHT * stream::ZOOM } else { 1.0 }
+        self.view.k / self.scale as f32 / (PET_WINDOW_HEIGHT / stream::Lens::small().height)
     }
 
-    /// A point of the window as the small window would have it, relative to her head.
+    /// A point of the frame as the small one would have it, relative to her head.
     fn as_small(&self, x: f32, y: f32) -> (f32, f32) {
         if !self.is_big() {
             return (x, y);
@@ -255,51 +312,144 @@ impl PetAppState {
 
     fn set_big(&mut self) {
         self.stream.toggle();
-        self.pet.stand();
-        self.last_window_pos = None;
         self.card_at = None;
-        self.pacer.reset();
-    }
-
-    /// Keeps the window at the size and place of the current mode.
-    fn place_big(&mut self) {
-        let Some(win) = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone()) else { return };
-        if !self.is_big() {
-            if self.frame.take().is_some() {
-                let (width, height) = scaled_avatar_size(self.scale);
-                let snap = self.pet.snapshot();
-                win32::place_window(&win, Rect { x: snap.x, y: snap.y, width, height });
-                self.conv.set_subtitle_room(conversation::SUBTITLE_WIDTH_PT, conversation::SUBTITLE_MAX_LINES);
-            }
-            return;
-        }
-        let monitor = match self.stream.stage.at {
-            Some((x, y)) => win32::point_monitor(x, y - 1),
-            None => win32::window_monitor(&win),
+        let (width, lines) = if self.is_big() {
+            (BIG_SUBTITLE_ROOM, 2)
+        } else {
+            self.pet.stand();
+            (conversation::SUBTITLE_WIDTH_PT, conversation::SUBTITLE_MAX_LINES)
         };
-        let Some((_, screen, work, scale)) = monitor else { return };
-        self.scale = scale;
-        let wheel = win32::take_ctrl_wheel();
-        if wheel != 0.0 {
-            let now = self.stream.frame(screen, work);
-            self.stream.resize(wheel, now);
-        }
-        let frame = self.stream.frame(screen, work);
-        if self.frame != Some(frame) {
-            if self.frame.is_none() {
-                self.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
+        self.conv.set_subtitle_room(width, lines);
+    }
+
+    /// Bottom centre of the small mode's window.
+    fn small_anchor(&self) -> (f32, f32) {
+        let (width, height) = scaled_avatar_size(self.pet.scale());
+        let snap = self.pet.snapshot();
+        (snap.x as f32 + width as f32 * 0.5, (snap.y + height) as f32)
+    }
+
+    /// One step of what moves her on the screen, then the window goes where she is.
+    fn glide(&mut self, dt: f32) {
+        let at = match self.stream.stage.at {
+            Some(at) if self.is_big() => at,
+            _ => {
+                let (x, y) = self.small_anchor();
+                (x as i32, y as i32)
             }
-            self.frame = Some(frame);
-            win32::place_window(&win, frame);
+        };
+        if let Some((_, bounds, work, scale)) = win32::point_monitor(at.0, at.1 - 8) {
+            self.screen = Screen { bounds, work, scale };
+        }
+        let wheel = win32::take_ctrl_wheel();
+        if wheel != 0.0 && self.is_big() {
+            self.stream.resize(wheel);
+        }
+        if let Some(mask) = HIT_MASK_SLOT.get().and_then(|m| m.lock().ok()) {
+            self.stream.reach = mask.reach;
+        }
+        let switching = self.is_switching();
+        self.stream.glide(dt, &self.screen);
+        if switching && !self.is_switching() && self.is_big() {
+            // Off her perch only now: it is where she grew from.
+            self.pet.stand();
+        }
+        if self.stream.gone()
+            && let Some(next) = self.next.take()
+        {
+            self.stream.figure = next.figure;
+            self.stream.leaving = false;
+            self.next_model = Some(next.next);
+        }
+        self.place();
+    }
+
+    fn place(&mut self) {
+        self.view = self.stream.view(&self.screen, self.small_anchor());
+        self.scale = self.screen.scale;
+        if self.last_canvas != Some(self.view.canvas)
+            && let Some(win) = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone())
+        {
+            self.last_canvas = Some(self.view.canvas);
+            win32::place_window(&win, self.view.canvas);
         }
     }
 
-    /// Bottom edge of the bubble as a fraction of the window height, for the click-through mask.
-    pub fn bubble_bottom_frac(&self) -> f32 {
-        match self.subtitle() {
-            Some(v) => subtitle_bubble_height(v.lines.len()) / PET_WINDOW_HEIGHT,
-            None => 0.15,
+    // ---------------------------------------------------------------------------- characters
+
+    fn refresh_characters(&mut self) {
+        self.card.characters = characters::list(&self.root);
+    }
+
+    /// `ours`: he chose it here, so the companion hears about it once it is on. `again`: the file changed.
+    fn choose(&mut self, stem: &str, ours: bool, again: bool) {
+        self.refresh_characters();
+        let Some(who) = self.card.characters.iter().find(|c| c.stem == stem).cloned() else { return };
+        if again || self.card.character != stem {
+            self.chosen_here = ours;
+            characters::load(who, self.blender.poses().clone());
         }
+    }
+
+    fn add_character(&mut self, file: &Path) {
+        match characters::import(file) {
+            Ok(stem) => self.choose(&stem, true, true),
+            Err(why) => self.notice(why),
+        }
+    }
+
+    fn notice(&mut self, words: String) {
+        self.card.notice = Some(words);
+        self.notice_until = Some(Instant::now() + Duration::from_secs(12));
+    }
+
+    fn sync_characters(&mut self, tx: &mut Tx) {
+        match characters::take() {
+            Some(Ok(loaded)) => {
+                self.card.character = loaded.stem.clone();
+                config::save_character(&loaded.stem);
+                if self.chosen_here {
+                    companion::send(protocol::look_line(&loaded.stem));
+                }
+                self.next = Some(loaded);
+                self.stream.leaving = true;
+            }
+            Some(Err(why)) => self.notice(why),
+            None => {}
+        }
+        if self.notice_until.is_some_and(|t| Instant::now() >= t) {
+            (self.card.notice, self.notice_until) = (None, None);
+        }
+        match card::ASKED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(card::Ask::Character(stem)) => self.choose(&stem, true, false),
+            Some(card::Ask::Add) => {
+                let options = FileDialogOptions { title: "Escolha um personagem".into(), ..Default::default() }.filter("Personagem VRM", &["vrm"]);
+                tx.open_file(options, |s: &mut PetAppState, picked, _| match picked {
+                    Ok(Some(file)) => s.add_character(&file),
+                    Ok(None) => {}
+                    Err(e) => s.notice(format!("Não consegui abrir a janela de arquivos: {e:?}.")),
+                });
+            }
+            Some(card::Ask::Folder) => {
+                if let Some(dir) = characters::folder() {
+                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The bubble as a part of the area she is drawn in, for the click-through mask.
+    pub fn bubble_rect(&self) -> Option<[f32; 4]> {
+        if !self.has_bubble() {
+            return None;
+        }
+        let bottom = self.subtitle().map_or(0.15, |v| subtitle_bubble_height(v.lines.len()) / PET_WINDOW_HEIGHT);
+        let (frame, canvas) = (self.view.frame, self.view.canvas);
+        let (x, y, w, h) = self.view.region();
+        let (left, top) = ((frame.x - canvas.x) as f32 - x, (frame.y - canvas.y) as f32 - y);
+        let (fw, fh) = (frame.width as f32, frame.height as f32);
+        Some([(left + 0.08 * fw) / w, (top + 0.01 * fh) / h, (left + 0.92 * fw) / w, (top + bottom * fh) / h])
     }
 
     pub fn should_render(&self) -> bool {
@@ -345,18 +495,8 @@ impl PetAppState {
         // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
         if !self.drag_active && now_sec - self.last_env_poll_t >= 0.25 {
             self.last_env_poll_t = now_sec;
-            let win_opt = WINDOW_SLOT
-                .get()
-                .and_then(|s| s.lock().ok())
-                .and_then(|g| g.clone());
-            let (wa, scale) = win32::window_work_area_and_scale(win_opt.as_ref());
-            let env_changed = wa != self.pet.work_area() || (scale - self.pet.scale()).abs() > 1e-4;
-            self.scale = scale;
+            let (wa, scale) = (self.screen.work, self.screen.scale);
             self.pet.set_environment(wa, scale);
-            if env_changed {
-                // Force immediate window reposition on DPI or monitor change.
-                self.last_window_pos = None;
-            }
             if self.pet.tracked_window_id().is_none() {
                 self.cached_candidates = win32::find_sit_candidates(self.my_pid, wa, scale);
                 self.pet.sync_window_candidates(&self.cached_candidates);
@@ -408,24 +548,21 @@ impl PetAppState {
                 .map(|m| (m.mood, m.pose, m.expression, m.eyes_closed))
         };
         let big = self.is_big();
-        let mood_override = mood_override.map(|(mood, pose, expr, closed)| {
-            // The pointing arm would leave the big frame.
-            (mood, if big && pose == "point" { "idle" } else { pose }, expr, closed)
-        });
         self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big);
         let mut snap = self.pet.step(dt_sec);
 
-        self.place_big();
-        if big {
+        self.note_sec = (self.note_sec - dt_sec).max(0.0);
+        self.glide(dt_sec);
+        if big || self.is_switching() {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
-            let lively = talking || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
+            let lively = talking || self.is_gliding() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_fps(if lively { TARGET_FPS } else { BIG_IDLE_FPS });
         } else {
-            self.sync_window_position(snap.x, snap.y);
             self.pacer.set_fps(TARGET_FPS);
         }
-        self.blender.set_stream(big.then(|| self.stream.offsets()));
+        let mix = self.stream.mix();
+        self.blender.set_stream((mix > 0.0).then(|| self.stream.offsets().scaled(mix)));
         if self.card_shown {
             self.place_card();
         }
@@ -493,17 +630,16 @@ impl PetAppState {
         let Some(win) = win_opt else { return false };
 
         let cursor_px = win32::cursor_position_px();
-        let rect_px = win32::window_rect_px(&win);
+        let (rx, ry, rw, rh) = self.view.region();
+        let canvas = self.view.canvas;
 
         let mut cursor_norm = None;
         let mut cursor_rel_logical = None;
-        if let (Some((cx, cy)), Some((wx, wy, ww, wh))) = (cursor_px, rect_px) {
-            let ww_f = ww.max(1) as f32;
-            let wh_f = wh.max(1) as f32;
-            let nx = (cx - wx) as f32 / ww_f;
-            let ny = (cy - wy) as f32 / wh_f;
-            let (w, h) = self.window_size();
-            cursor_rel_logical = Some((nx * w, ny * h));
+        if let Some((cx, cy)) = cursor_px {
+            let nx = (cx - canvas.x) as f32 - rx;
+            let ny = (cy - canvas.y) as f32 - ry;
+            let (nx, ny) = (nx / rw, ny / rh);
+            cursor_rel_logical = Some(self.in_frame(f64::from(cx), f64::from(cy)));
             if (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny) {
                 cursor_norm = Some((nx, ny));
             }
@@ -526,8 +662,10 @@ impl PetAppState {
         let head_norm = mask
             .head_center()
             .unwrap_or(glam::Vec2::new(0.5, 0.30));
-        let (w, h) = self.window_size();
-        self.head = (head_norm.x * w, head_norm.y * h);
+        self.head = self.in_frame(
+            f64::from(canvas.x) + f64::from(rx + head_norm.x * rw),
+            f64::from(canvas.y) + f64::from(ry + head_norm.y * rh),
+        );
         let head_center_px = if self.is_big() { SMALL_HEAD } else { self.head };
         let cursor_rel_logical = cursor_rel_logical
             .filter(|_| !self.is_big() || self.stream.watches())
@@ -542,19 +680,6 @@ impl PetAppState {
             .update(dt_sec, cursor_rel_logical, head_center_px, allow_interact)
     }
 
-    fn sync_window_position(&mut self, phys_x: i32, phys_y: i32) {
-        if self.last_window_pos == Some((phys_x, phys_y)) {
-            return;
-        }
-        self.last_window_pos = Some((phys_x, phys_y));
-        if let Some(slot) = WINDOW_SLOT.get()
-            && let Ok(guard) = slot.lock()
-            && let Some(win) = guard.as_ref()
-        {
-            win.set_position((phys_x, phys_y));
-        }
-    }
-
     fn take_messages(&mut self) {
         for msg in companion::drain() {
             match &msg {
@@ -564,6 +689,9 @@ impl PetAppState {
                 }
                 Incoming::Heard(text) => self.card.heard = Some(text.clone()),
                 Incoming::Board(board) => {
+                    if waiting(board) > self.card.board.as_ref().map_or(0, waiting) {
+                        self.note_sec = NOTE_SEC;
+                    }
                     if !board.said.is_empty() && self.card.board.as_ref().is_none_or(|b| b.said != board.said) {
                         self.card.said = board.said.clone();
                     }
@@ -574,6 +702,14 @@ impl PetAppState {
                     if let Some(card) = CARD.get() {
                         let (id, ok, text) = (id.clone(), *ok, text.clone());
                         card.update(move |c, _| c.acted(&id, ok, text));
+                    }
+                }
+                Incoming::Look(stem) => self.choose(stem, false, false),
+                Incoming::Open(url) => {
+                    // Only what the board itself offers, and only the web.
+                    let known = self.card.board.as_ref().is_some_and(|b| b.panel == *url || b.links.iter().any(|l| l.url == *url));
+                    if known && (url.starts_with("https://") || url.starts_with("http://")) {
+                        self.open_url = Some(url.clone());
                     }
                 }
                 Incoming::Lost => {
@@ -612,6 +748,8 @@ impl PetAppState {
             self.set_big();
         }
         self.card.big = self.is_big();
+        self.card.key_taken = keys::taken();
+        keys::ARMED.store(self.conv.speaking() || audio::mouth().is_some() || self.hands().is_some(), Ordering::Relaxed);
         if self.card != self.card_sent {
             self.card_sent = self.card.clone();
             let data = self.card.clone();
@@ -636,15 +774,12 @@ impl PetAppState {
 
     /// Beside her, on the side with room, always inside the work area.
     fn place_card(&mut self) {
-        let win = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone());
-        let Some((monitor, bounds, work, scale)) = win.as_ref().and_then(win32::window_monitor) else { return };
+        let her = self.view.frame;
+        let Some((monitor, bounds, work, scale)) = win32::point_monitor(her.x + her.width / 2, her.bottom() - 8) else { return };
         let height = CARD_HEIGHT.min((f64::from(work.height) / scale) as f32);
         let (w, h) = (scaled_px(CARD_WIDTH, scale), scaled_px(height, scale));
-        let snap = self.pet.snapshot();
-        let (small_w, small_h) = scaled_avatar_size(scale);
-        let her = self.frame.unwrap_or(Rect { x: snap.x, y: snap.y, width: small_w, height: small_h });
-        // Over the empty margin of her window.
-        let margin = her.width * if self.frame.is_some() { 14 } else { 26 } / 100;
+        // Over the empty margin of her frame.
+        let margin = her.width * if self.is_big() { 14 } else { 26 } / 100;
         let left = her.x + margin - w;
         let x = if left >= work.x { left } else { her.right() - margin };
         let x = x.min(work.right() - w).max(work.x);
@@ -668,6 +803,10 @@ impl PetAppState {
     pub fn evaluate_frame_pose(&self) -> EvaluatedPose {
         self.blender.evaluate(self.forced_preview && !self.preview_motion)
     }
+}
+
+fn waiting(board: &Board) -> u32 {
+    board.pending.max(board.todo.len() as u32)
 }
 
 const APP_NAME: &str = "Rika";
@@ -728,10 +867,17 @@ fn find_avatar_root() -> PathBuf {
         .unwrap_or(manifest)
 }
 
-/// Her model when it is there, else the sample one.
-fn find_model(root: &Path) -> PathBuf {
-    let rika = root.join("models/rika.vrm");
-    if rika.exists() { rika } else { root.join("models/avatar.vrm") }
+/// The one he chose, else Rika, else whatever loads.
+fn first_character(root: &Path, poses: &poses::PoseMap) -> (Character, vrm::VrmModel, Figure) {
+    let mut all = characters::list(root);
+    let wanted = [std::env::var("RIKA_CHARACTER").ok(), config::character(), Some("rika".into())];
+    all.sort_by_key(|c| wanted.iter().position(|w| w.as_deref() == Some(c.stem.as_str())).unwrap_or(wanted.len()));
+    all.into_iter()
+        .find_map(|c| {
+            let read = characters::read(&c.path, poses).inspect_err(|why| eprintln!("{}: {why}", c.path.display())).ok()?;
+            Some((c, read.0, read.1))
+        })
+        .expect("no character to show in models/")
 }
 
 fn parse_cli() -> CliConfig {
@@ -744,6 +890,7 @@ fn parse_cli() -> CliConfig {
     let mut companion_addr = Some(config::companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
     let mut companion_replay = None;
     let mut rune_args = Vec::new();
+    let mut test_instance = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -772,6 +919,7 @@ fn parse_cli() -> CliConfig {
                     companion_addr = Some(v);
                 }
             }
+            "--test-instance" => test_instance = true,
             "--no-companion" => companion_addr = None,
             "--companion-replay" => {
                 if let Some(v) = args.next() {
@@ -796,6 +944,7 @@ fn parse_cli() -> CliConfig {
         stats_file,
         companion_addr,
         companion_replay,
+        test_instance,
         rune_args,
     }
 }
@@ -843,6 +992,12 @@ fn setup(s: &mut PetAppState, waker: Waker) {
         return;
     }
 
+    let _ = SHOW_WAKER.set(waker.clone());
+    s.refresh_characters();
+    s.card.character = FIRST.get().cloned().unwrap_or_default();
+    if s.is_big() {
+        s.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
+    }
     let tray_queue = TRAY_QUEUE.get().unwrap().clone();
     let tray_waker = waker.clone();
     let spec = TraySpec::new("pi-avatar", APP_NAME, make_tray_icon())
@@ -872,6 +1027,10 @@ fn setup(s: &mut PetAppState, waker: Waker) {
             }
         } else if let Some(addr) = &cli.companion_addr {
             companion::start(addr.clone(), companion_waker);
+            keys::start(&config::talk_key());
+            if config::mic_open() {
+                audio::open_mic(true);
+            }
         }
     }
 
@@ -937,7 +1096,17 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
     }
 
     s.take_messages();
+    s.sync_characters(tx);
     s.sync_card();
+    if SHOW_ASKED.swap(false, Ordering::Relaxed) {
+        // He started the program again: here she is.
+        s.pet.set_paused(false);
+        s.pacer.reset();
+        s.pet.on_double_click();
+    }
+    if let Some(url) = s.open_url.take() {
+        let _ = tx.open_url(&url);
+    }
     let tray_state = TrayState {
         paused: s.pet.is_paused(),
         mic: audio::mic() == audio::Mic::On,
@@ -991,6 +1160,14 @@ fn subtitle_bubble_height(lines: usize) -> f32 {
         + lines as f32 * SUBTITLE_LINE_PT
         + SUBTITLE_TAIL_GAP
         + SUBTITLE_TAIL_PT
+}
+
+/// A small dark label near her; amber all over when she is on his PC.
+fn chip(key: &'static str, words: String, font: f32, max_width: f32, solid: bool) -> El {
+    let (fill, ink) = if solid { (card::AMBER, card::BACK) } else { (card::BACK, card::AMBER) };
+    row().key(key).px(font * 0.8).py(font * 0.35).max_w(max_width).radius(font).fill(fill)
+        .border(1.0, card::AMBER)
+        .child(text(words).font(TextStyle::new(font, 600.0)).color(ink).min_w(0.0).truncate())
 }
 
 /// Width of a big subtitle line, in the units the text is wrapped with.
@@ -1070,10 +1247,16 @@ fn rgb_u8(c: [u8; 3], a: f32) -> Color {
 }
 
 fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
-    let mut root = el()
+    let mut root = el();
+    let window = el()
         .key("pet-surface")
         .w_full()
         .h_full()
+        .on_drop_files(|s: &mut PetAppState, files, _| {
+            if let Some(file) = files.first() {
+                s.add_character(file);
+            }
+        })
         .on_drag(|s: &mut PetAppState, d, tx| {
             let [wx, wy] = d.window_point();
             match d.phase {
@@ -1097,16 +1280,16 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         let thresh = scaled_px(DRAG_THRESHOLD_DIP, s.scale).max(4) as f32;
                         if (px - ox).hypot(py - oy) >= thresh {
                             s.drag_active = true;
-                            match s.frame {
-                                Some(frame) => s.stream.grab(ox as i32, oy as i32, frame),
-                                None => s.pet.start_drag(ox, oy),
+                            if s.is_big() {
+                                s.stream.grab(ox as i32, oy as i32, s.view.frame);
+                            } else {
+                                s.pet.start_drag(ox, oy);
                             }
                             companion::send_poke(PokeKind::Drag);
                         }
                     }
-                    if s.drag_active && let Some(frame) = s.frame {
-                        s.stream.drag(sx, sy, frame);
-                        s.place_big();
+                    if s.drag_active && s.is_big() {
+                        s.stream.drag(sx, sy);
                     } else if s.drag_active {
                         let (wa, scale) = win32::monitor_work_area_and_scale_at(
                             px.round() as i32,
@@ -1115,7 +1298,6 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         if wa != s.pet.work_area() || (scale - s.scale).abs() > 1e-4 {
                             s.scale = scale;
                             s.pet.set_environment(wa, scale);
-                            s.last_window_pos = None;
                         }
                         s.pet.move_drag(px, py);
                     }
@@ -1146,9 +1328,13 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         tx.wake_after(Duration::from_millis(16));
                     } else if !d.cancelled() && d.clicks == 1 {
                         let (lx, ly) = press_pt.unwrap_or((wx, wy));
-                        let (w, h) = s.window_size();
-                        let nx = (lx / w).clamp(0.0, 1.0);
-                        let ny = (ly / h).clamp(0.0, 1.0);
+                        // Points of the window to the drawing's area and to the frame.
+                        let (px, py) = (lx * s.scale as f32, ly * s.scale as f32);
+                        let (rx, ry, rw, rh) = s.view.region();
+                        let nx = ((px - rx) / rw).clamp(0.0, 1.0);
+                        let ny = ((py - ry) / rh).clamp(0.0, 1.0);
+                        let canvas = s.view.canvas;
+                        let (lx, ly) = s.in_frame(f64::from(canvas.x) + f64::from(px), f64::from(canvas.y) + f64::from(py));
                         let zone = HIT_MASK_SLOT
                             .get()
                             .and_then(|m| m.lock().ok())
@@ -1163,10 +1349,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                     }
                 }
             }
-            if !s.is_big() {
-                let snap = s.pet.snapshot();
-                s.sync_window_position(snap.x, snap.y);
-            }
+            s.place();
         })
         .on_double_press_tx(|s: &mut PetAppState, tx| {
             // A slow second click may have opened the card already: undo it.
@@ -1182,7 +1365,9 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
     // Live subtitles of the companion, then (only when it is silent) the harness mood bubble,
     // both rendered natively by Rune's SDF + Parley engine above the head.
     let (width, height) = s.window_size();
-    if s.is_big() {
+    if s.is_switching() {
+        // Between the two modes she goes alone.
+    } else if s.is_big() {
         root = root.children(s.subtitle().map(|sub| big_subtitle(&sub, width, height)));
     } else if let Some(sub) = s.subtitle() {
         root = root.child(subtitle_bubble(&sub));
@@ -1239,6 +1424,23 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
         root = root.child(bubble_box);
     }
 
+    // Over the headroom of the big frame, under her feet in the small one.
+    let mut chips = col().key("chips").w(width).items_center().gap(4.0);
+    let font = if s.is_big() { (height * 0.023).max(12.0) } else { 11.0 };
+    if let Some(hands) = s.hands() {
+        let step = if hands.step.is_empty() { &hands.task } else { &hands.step };
+        chips = chips.child(chip("hands", format!("mexendo no PC: {step}"), font, width - 12.0, true));
+    }
+    if s.is_big() && s.note_sec > 0.0 && let Some(board) = &s.card.board {
+        let n = waiting(board);
+        let words = if n == 1 { "1 coisa espera você".to_string() } else { format!("{n} coisas esperam você") };
+        chips = chips.child(chip("waiting", words, font, width - 12.0, false).opacity(s.note_sec.min(1.0)));
+    }
+    if let Some(notice) = &s.card.notice {
+        chips = chips.child(chip("notice", notice.clone(), font, width - 12.0, false));
+    }
+    root = root.child(chips.absolute(0.0, if s.is_big() { height * 0.012 } else { height - 26.0 }));
+
     if s.card.mic == audio::Mic::On {
         root = root.child(
             row().key("mic-open")
@@ -1286,7 +1488,9 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
         );
     }
 
-    root
+    let (frame, canvas) = (s.view.frame, s.view.canvas);
+    let points = |px: i32| (f64::from(px) / s.scale) as f32;
+    window.child(root.key("frame").absolute(points(frame.x - canvas.x), points(frame.y - canvas.y)).size(width, height))
 }
 
 fn idle_drowsiness(idle_secs: u32, hour: u16) -> f32 {
@@ -1469,13 +1673,21 @@ fn scene_subtitle_long(s: &mut PetAppState) {
     );
 }
 
-/// `--size 752x648` unless the command line says otherwise.
-const BIG_SCENE: Rect = Rect { x: 0, y: 0, width: 752, height: 648 };
+/// The monitor of the big captures.
+const SCENE_SCREEN: Rect = Rect { x: 0, y: 0, width: 2560, height: 1440 };
+
+fn stage_scene(s: &mut PetAppState, big: bool, size: f32) {
+    s.scale = 1.0;
+    s.screen = Screen { bounds: SCENE_SCREEN, work: SCENE_SCREEN, scale: 1.0 };
+    s.stream = Stream::new(Stage { big, size, at: None }, s.stream.figure);
+    s.stream.glide(10.0, &s.screen);
+    s.view = s.stream.view(&s.screen, (1280.0, 1440.0));
+}
 
 fn big_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, frames: usize) {
-    s.scale = 1.0;
-    s.stream.stage.big = true;
-    s.frame = Some(BIG_SCENE);
+    stage_scene(s, true, 0.45);
+    // Only the frame, so that the texts can be read.
+    s.view.canvas = s.view.frame;
     s.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
     conversation_scene(s, lines, mouth, frames);
     for _ in 0..frames {
@@ -1484,8 +1696,84 @@ fn big_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, frames: u
     s.blender.set_stream(Some(s.stream.offsets()));
 }
 
+/// The whole window, to check that nothing is cut. `RIKA_FIT` is `mode size kind name seconds`,
+/// as in `big 0.45 gesture wave 0.8`. Prints the area she may draw on.
+fn scene_fit(s: &mut PetAppState) {
+    let what = std::env::var("RIKA_FIT").unwrap_or_else(|_| "big 0.45 pose idle 1".into());
+    let part: Vec<&str> = what.split(' ').collect();
+    let &[mode, size, kind, name, seconds] = part.as_slice() else { return };
+    let (size, seconds) = (size.parse().unwrap_or(0.45), seconds.parse::<f32>().unwrap_or(1.0));
+    stage_scene(s, mode == "big", size);
+    if let Ok(mix) = mode.parse::<f32>() {
+        s.stream.halfway(mix);
+        s.view = s.stream.view(&s.screen, (1280.0, 1440.0));
+    }
+    let pose: &'static str = Box::leak(name.to_string().into_boxed_str());
+    s.apply_scene_preview("idle", "neutral", kind == "walk", i8::from(kind == "walk"), seconds, None);
+    s.preview_motion = true;
+    if kind == "gesture"
+        && let Some(gesture) = protocol::parse_line(&format!(r#"{{"t":"gesture","name":"{name}"}}"#))
+    {
+        s.conv.handle(gesture);
+    }
+    if kind == "lip" {
+        s.conv.handle(Incoming::State { listening: false, thinking: false, speaking: true });
+    }
+    for i in 0..(seconds * 60.0).round() as usize {
+        if kind == "lip" {
+            s.conv.handle(Incoming::Mouth(audio::shape(&lip_track(), 60.0, i as f32 / 60.0)));
+        }
+        s.conv.step(1.0 / 60.0);
+        s.stream.step(1.0 / 60.0, None, kind == "lip", s.conv.loudness());
+        s.blender.set_conversation(s.conv.frame());
+        s.blender.step(BlenderInput {
+            dt_sec: 1.0 / 60.0,
+            target_pose: if kind == "pose" { pose } else { "idle" },
+            target_expression: "neutral",
+            walking: kind == "walk",
+            facing: i8::from(kind == "walk"),
+            walk_speed_factor: 1.0,
+            walk_dx_px: 1.0,
+            scale: 1.0,
+            ..Default::default()
+        });
+    }
+    let mix = s.stream.mix();
+    s.blender.set_stream((mix > 0.0).then(|| s.stream.offsets().scaled(mix)));
+    let (x, y, w, h) = s.view.region();
+    eprintln!("region {x} {y} {w} {h} mouth {:.2?}", s.conv.frame().mouth);
+}
+
+/// "a", lips shut, "o", "i": 60 frames a second, as the companion sends.
+fn lip_track() -> Vec<[f32; 5]> {
+    let mut track = Vec::new();
+    for (frames, shape) in [(6, [0.0; 5]), (12, [0.9, 0.0, 0.0, 0.0, 0.0]), (3, [0.0; 5]), (12, [0.0, 0.0, 0.0, 0.0, 0.9]), (3, [0.0; 5]), (12, [0.0, 0.9, 0.0, 0.0, 0.0])] {
+        track.extend(std::iter::repeat_n(shape, frames));
+    }
+    track
+}
+
 fn scene_big_idle(s: &mut PetAppState) {
     big_scene(s, &[], None, 90);
+}
+
+const SCENE_HANDS: &str = r#"{"t":"board","state":"trabalhando","title":"Baixar a nota","pending":2,"hands":{"task":"Baixar a nota do contador","step":"abrindo o site da prefeitura"}}"#;
+
+fn hands_scene(s: &mut PetAppState) {
+    if let Some(Incoming::Board(board)) = protocol::parse_line(SCENE_HANDS) {
+        s.card.board = Some(board);
+    }
+    s.note_sec = NOTE_SEC;
+}
+
+fn scene_hands(s: &mut PetAppState) {
+    conversation_scene(s, &[SCENE_SPEAKING, r#"{"t":"say","id":"h1","text":"Deixa comigo!","emotion":"happy"}"#], Some(r#"{"t":"mouth","aa":0.7}"#), 90);
+    hands_scene(s);
+}
+
+fn scene_big_hands(s: &mut PetAppState) {
+    big_scene(s, &[], None, 90);
+    hands_scene(s);
 }
 
 fn scene_big_talk(s: &mut PetAppState) {
@@ -1527,19 +1815,24 @@ fn main() {
     let cli = parse_cli();
     let rune_args = cli.rune_args.clone();
     let mut rune_args = rune_args;
-    if let Some(i) = rune_args.iter().position(|a| a == "--scene") {
-        let scene = rune_args.get(i + 1).cloned().unwrap_or_default();
-        if scene.starts_with("card") {
-            card::run_scene(rune_args);
-            return;
-        }
-        if scene.starts_with("big-") && !rune_args.iter().any(|a| a == "--size") {
-            rune_args.extend(["--size".into(), format!("{}x{}", BIG_SCENE.width, BIG_SCENE.height)]);
-        }
+    let scene = rune_args.iter().position(|a| a == "--scene").and_then(|i| rune_args.get(i + 1)).cloned().unwrap_or_default();
+    if scene.starts_with("card") {
+        card::run_scene(rune_args);
+        return;
     }
     let is_headless_cli = rune_args
         .iter()
         .any(|a| matches!(a.as_str(), "--snap" | "--tree" | "--trace" | "--list-scenes"));
+    let name = if cli.test_instance { "rika-pet-teste" } else { "rika-pet" };
+    let asked = || {
+        SHOW_ASKED.store(true, Ordering::Relaxed);
+        if let Some(wake) = SHOW_WAKER.get() {
+            wake();
+        }
+    };
+    if !is_headless_cli && !win32::only_one(name, asked) {
+        return;
+    }
     let _timer_guard = (!is_headless_cli).then(win32::TimerResolutionGuard::acquire_1ms);
     let _ = CLI.set(cli);
 
@@ -1555,14 +1848,38 @@ fn main() {
         .clone();
 
     let avatar_root = find_avatar_root();
-    let vrm_path = find_model(&avatar_root);
-    let vrm_model = VrmModel::load(&vrm_path).expect("failed to load the VRM model");
+    let library = load_pose_library(&avatar_root.join("poses.json")).expect("failed to load avatar poses.json");
+    let (character, vrm_model, figure) = first_character(&avatar_root, &library.poses);
+    let _ = FIGURE.set(figure);
+    let _ = FIRST.set(character.stem.clone());
 
     let (work_area, scale) = win32::primary_work_area();
-    let (avatar_w, _) = scaled_avatar_size(scale);
-    let right_pad = scaled_px(80.0, scale);
-    let init_x = (work_area.right() - avatar_w - right_pad).max(work_area.x);
-    let init_y = floor_window_y(work_area, scale);
+    // Where the first frame will put it: she must not appear elsewhere first.
+    let (window_size, window_at) = if is_headless_cli {
+        let mut stream = Stream::new(Stage { big: true, ..Stage::default() }, figure);
+        let size = if scene == "fit" {
+            stream.canvas_size(SCENE_SCREEN.height as f32, 1.0)
+        } else if scene.starts_with("big-") {
+            let screen = Screen { bounds: SCENE_SCREEN, work: SCENE_SCREEN, scale: 1.0 };
+            stream.glide(10.0, &screen);
+            let frame = stream.view(&screen, (0.0, 0.0)).frame;
+            (frame.width, frame.height)
+        } else {
+            (PET_WINDOW_WIDTH as i32, PET_WINDOW_HEIGHT as i32)
+        };
+        if !rune_args.iter().any(|a| a == "--size") {
+            rune_args.extend(["--size".into(), format!("{}x{}", size.0, size.1)]);
+        }
+        ((size.0 as f32, size.1 as f32), (0, 0))
+    } else {
+        let pet = PetStateMachine::new(work_area, scale, 1).snapshot();
+        let (width, height) = scaled_avatar_size(scale);
+        let bounds = win32::point_monitor(work_area.x + work_area.width / 2, work_area.bottom() - 8).map_or(work_area, |m| m.1);
+        let mut stream = Stream::new(Stage::load(), figure);
+        let view = stream.view(&Screen { bounds, work: work_area, scale }, (pet.x as f32 + width as f32 * 0.5, (pet.y + height) as f32));
+        let points = |px: i32| (f64::from(px) / scale) as f32;
+        ((points(view.canvas.width), points(view.canvas.height)), (view.canvas.x, view.canvas.y))
+    };
 
     let spec = AppSpec::<PetAppState> {
         min_size: Some((0.0, 0.0)),
@@ -1588,14 +1905,17 @@ fn main() {
             ("listening", scene_listening),
             ("thinking", scene_thinking),
             ("subtitle-long", scene_subtitle_long),
+            ("fit", scene_fit),
             ("big-idle", scene_big_idle),
             ("big-talk", scene_big_talk),
+            ("hands", scene_hands),
+            ("big-hands", scene_big_hands),
         ],
         setup: Some(setup),
         poll: Some(poll),
         ..AppSpec::new(
             APP_NAME,
-            (PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT),
+            window_size,
             init_state,
             view,
         )
@@ -1608,10 +1928,10 @@ fn main() {
         always_on_top: true,
         // Set the tool-window style before Explorer ever sees a visible pet.
         visible: !cfg!(windows),
-        position: Some((init_x, init_y)),
+        position: Some(window_at),
         physical_size: None,
         min_size: Some((0.0, 0.0)),
-        // The big mode is larger; only the pet itself sizes this window.
+        // The canvas can be larger than the screen; only the pet itself sizes this window.
         max_size: None,
         resizable: false,
     };
@@ -1622,7 +1942,7 @@ fn main() {
         .window_options(options)
         .open_inactive()
         .srgb_blend(false)
-        .compositor(VrmCompositor::new(vrm_path, vrm_model, metrics, hit_mask))
+        .compositor(VrmCompositor::new(character.path, vrm_model, metrics, hit_mask))
         .on_window(move |win| {
             win32::apply_tool_window_style(win);
             if let Ok(mut guard) = win_slot_hook.lock() {

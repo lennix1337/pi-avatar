@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -50,34 +50,64 @@ class SileroOnnx:
 class Speech:
     """Carrega cada modelo no primeiro uso. `synth` e `transcribe` bloqueiam: rode numa thread."""
 
-    def __init__(self, voice: str = "F1", steps: int = 5, threads: int = 2, neural=None):
+    def __init__(self, voice: str = "F1", steps: int = 5, threads: int = 2, neural=None, recorded: dict[str, str] | None = None):
+        self.recorded = recorded or {}
+        self._ready: dict[str, tuple[np.ndarray, list[list[float]]]] = {}
         self.neural = neural
         self.voice, self.steps, self.threads = voice, steps, threads
         self._tts = self._style = self._stt = None
-        self._short = lru_cache(64)(self._make)
 
     def warm(self, texts: tuple[str, ...] = ("Oi.",)) -> None:
         """Carrega os modelos e deixa prontas as falas curtas que cobrem o silêncio."""
-        for text in texts:
-            self.synth(text, "neutral")
+        self.recorded = {**self.recorded, **{text: "neutral" for text in texts}}
         self.transcribe(np.zeros(MIC_SR, np.float32))
+        for text in [*texts, *self.recorded]:
+            self.synth(text, "neutral")
 
     def synth(self, text: str, emotion: str, lang: str = "pt") -> tuple[np.ndarray, list[list[float]]]:
-        """PCM int16 mono a OUT_RATE e a boca a FPS. Fala curta se repete muito: fica guardada."""
-        return (self._short if len(text) <= 24 else self._make)(text, emotion, lang)
+        """PCM int16 mono a OUT_RATE e a boca a FPS. As aberturas saem do disco."""
+        if text in self.recorded and lang == "pt" and self.neural:
+            return self._recorded(text)
+        return self._make(text, emotion, lang)
+
+    def _recorded(self, text: str) -> tuple[np.ndarray, list[list[float]]]:
+        if text not in self._ready:
+            name = hashlib.sha1(f"{self.neural.voice}|{self.neural.pitch}|{self.neural.rate}|{self.recorded[text]}|{OUT_RATE}|{FPS}|{text}".encode()).hexdigest()
+            file = models_dir() / "frases" / f"{name}.npz"
+            if file.exists():
+                with np.load(file) as saved:
+                    self._ready[text] = saved["audio"], [[round(v, 2) for v in frame] for frame in saved["mouth"].tolist()]
+            else:
+                try:
+                    audio, mouth = self._neural(text, self.recorded[text], "pt")
+                except Exception as exc:
+                    log.warning("sem gravar %r agora: %s", text, exc)
+                    return self._make(text, self.recorded[text], "pt")
+                file.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(file, audio=audio, mouth=np.array(mouth, np.float32))
+                self._ready[text] = audio, mouth
+        return self._ready[text]
+
+    def _neural(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
+        audio, words = self.neural.synth(text, emotion, lang, OUT_RATE)
+        return self._pcm(audio), mouth_track(audio, OUT_RATE, words, FPS) or self._mouth(audio)
+
+    @staticmethod
+    def _pcm(audio: np.ndarray) -> np.ndarray:
+        return (np.clip(audio, -1, 1) * 32767).astype("<i2")
+
+    @staticmethod
+    def _mouth(audio: np.ndarray) -> list[list[float]]:
+        return [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
 
     def _make(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
-        audio, mouth = None, None
         if self.neural:
             try:
-                audio, words = self.neural.synth(text, emotion, lang, OUT_RATE)
-                mouth = mouth_track(audio, OUT_RATE, words, FPS)
+                return self._neural(text, emotion, lang)
             except Exception as exc:  # sem rede ou serviço fora: a voz local cobre, em vez de ela ficar muda
                 log.warning("voz neural falhou (%s: %s); uso a local", type(exc).__name__, exc)
-        if audio is None:
-            audio = self._local(text, emotion, lang)
-        mouth = mouth or [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
-        return (np.clip(audio, -1, 1) * 32767).astype("<i2"), mouth
+        audio = self._local(text, emotion, lang)
+        return self._pcm(audio), self._mouth(audio)
 
     def _local(self, text: str, emotion: str, lang: str) -> np.ndarray:
         if self._tts is None:

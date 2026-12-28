@@ -26,6 +26,8 @@ pub struct AvatarHitMask {
     pub bubble_rect: Option<[f32; 4]>,
     pub aspect: f32,
     pub head_center_norm: Option<Vec2>,
+    /// Leftmost, rightmost and highest her hands reach, in metres.
+    pub reach: [f32; 3],
 }
 
 fn project(view_proj: Mat4, p: Vec3) -> Option<Vec2> {
@@ -68,6 +70,16 @@ impl AvatarHitMask {
             }
         }
 
+        let at = |name: &str| bone_positions.iter().find(|(n, _)| *n == name).map(|(_, p)| *p);
+        let mut reach = [0.0f32, 0.0, 0.0];
+        for (elbow, hand) in [("leftLowerArm", "leftHand"), ("rightLowerArm", "rightHand")] {
+            if let (Some(elbow), Some(hand)) = (at(elbow), at(hand)) {
+                // Fingers are not tracked: they go on from the wrist.
+                let tip = hand + (hand - elbow) * 0.9;
+                reach = [reach[0].min(tip.x - 0.06), reach[1].max(tip.x + 0.06), reach[2].max(tip.y + 0.06)];
+            }
+        }
+
         let mut capsules = Vec::with_capacity(14);
         // Head + hair halo capsule
         if let Some(hc) = head_center_norm {
@@ -103,6 +115,7 @@ impl AvatarHitMask {
             bubble_rect,
             aspect: aspect.max(0.2),
             head_center_norm,
+            reach,
         }
     }
 
@@ -253,6 +266,7 @@ mod tests {
             }],
             bubble_rect: None,
             aspect: 220.0 / 280.0,
+            reach: [0.0; 3],
             head_center_norm: Some(Vec2::new(0.5, 0.3)),
         };
         let mut ctrl = ClickThroughController::new();

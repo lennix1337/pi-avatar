@@ -72,6 +72,11 @@ impl Offsets {
         }
     }
 
+    pub fn scaled(mut self, k: f32) -> Self {
+        self.0.iter_mut().flatten().for_each(|x| *x *= k);
+        self
+    }
+
     pub(crate) fn eyes(&mut self, pitch: f32, yaw: f32) {
         self.add(L_EYE, [pitch, yaw, 0.0]);
         self.add(R_EYE, [pitch, yaw, 0.0]);
@@ -118,8 +123,9 @@ pub struct ConvFrame {
 
 /// After this long without a `mouth` message the target is forced to closed.
 pub const MOUTH_STALE_SEC: f32 = 0.150;
-const ATTACK_TAU: f32 = 0.030;
-const RELEASE_TAU: f32 = 0.040;
+/// Just enough to hide the frame steps: open in about 25 ms, shut in about 45.
+const ATTACK_TAU: f32 = 0.010;
+const RELEASE_TAU: f32 = 0.020;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VisemeSmoother {
@@ -473,7 +479,7 @@ impl Conversation {
                 let lines = wrap_text(&text, self.line_width);
                 self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
             }
-            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Lost => {}
+            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Open(_) | Incoming::Look(_) | Incoming::Lost => {}
         }
     }
 

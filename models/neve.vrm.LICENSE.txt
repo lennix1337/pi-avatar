@@ -1,15 +1,12 @@
 Title:   Neve
-Author:  pi-avatar project, with base parts by the VRoid Project (pixiv Inc.)
-License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+Author:  pi-avatar project, based on AvatarSample_A and AvatarSample_B by the VRoid Project (pixiv Inc.)
+Source:  VRoid Hub, AvatarSample_A and AvatarSample_B, as distributed with moeru-ai/airi (https://github.com/moeru-ai/airi)
+License: https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
 
-Base parts, both VRoid Studio beta sample models marked "CC0" in their own VRM metadata:
-  HairSample_Female.vrm  skeleton, face, body, shoes and the top of the dress
-    https://github.com/madjin/vrm-samples/blob/master/vroid/beta/HairSample_Female.vrm
-    sha256 adfd242317aaabc773f31f7fff7b013979fbb5baa47e97427a78913d9cb4e979
-  Sendagaya_Shino.vrm    hair strands, ribbon bow and eye-white texture
-    https://github.com/madjin/vrm-samples/blob/master/vroid/beta/Sendagaya_Shino.vrm
-    sha256 1e177c1a7b14f783a9c48395831db8616260d3bddd4154cb2784b779adca49b5
-  Conditions of use: https://vroid.pixiv.help/hc/en-us/articles/4402614652569
+From AvatarSample_B (sha256 7fca4a77fdc60ab2c78a9907430744562626180125fa386eb74fb2ea15c2e518):
+  skeleton, face, eyes, body, back hair, sleeves, shoes and pleat shading
+From AvatarSample_A (sha256 2a0ccd84880b03d7b65503d8b6287f7a97f3bb4fab70a5fd0a47b433c97827f5):
+  front hair and fair skin
 
-Made for this project by scripts/build-neve.mjs: both skirts, cape, sash, brooch, flower, pointed ears,
-hair shape and length, irises, embroidery and all colours. Neve is an original character.
+Modified by scripts/build-neve.mjs: new bodice, skirts, back panel, belt, boot shafts, ribbons, brooch, flower and
+pointed ears; hair reshaped; every texture repainted. Neve is an original character of this project.

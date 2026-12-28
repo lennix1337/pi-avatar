@@ -380,6 +380,10 @@ impl PoseBlender {
 
     /// Conversation layer for the next evaluation: additive bone offsets, expression weights,
     /// an eyelid floor and lip-sync weights. The default frame changes nothing.
+    pub fn poses(&self) -> &PoseMap {
+        &self.poses
+    }
+
     /// Body language of the big mode, on top of everything else.
     pub fn set_stream(&mut self, offsets: Option<Offsets>) {
         self.stream = offsets;
@@ -721,8 +725,8 @@ impl PoseBlender {
                     *weight = (*weight + add).min(1.0);
                 }
             }
-            if stream.is_some() && conv.speaking {
-                // Her full smile shuts her eyes. Up close, talking, most of it goes to the soft one.
+            if conv.speaking {
+                // Her full smile shuts her eyes. While she talks, most of it goes to the soft one.
                 let joy = expressions.get("happy").copied().unwrap_or(0.0);
                 expressions.insert("happy", joy * 0.2);
                 if let Some(soft) = expressions.get_mut("relaxed") {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures as cf
 import io
 import re
+import time
 
 import numpy as np
 
@@ -17,24 +18,31 @@ SCRIPTS = (("ja", re.compile(r"[\u3040-\u30ff]")), ("ko", re.compile(r"[\uac00-\
 MOODS = {"happy": (12, 4), "excited": (24, 10), "surprised": (22, 5), "teasing": (10, 0), "smug": (-4, -4), "embarrassed": (14, -6),
          "sad": (-18, -14), "angry": (-6, 8), "bored": (-16, -12), "relaxed": (0, -4), "confused": (12, -4)}
 QUIET = 0.01
-IMPATIENT_S = 0.9   # medido: frases iguais levam de 0,9 a 2,9 s; uma segunda tentativa corta a cauda
+# Medido em 28/12: o serviço aceita o pedido e, em cerca de metade das vezes, derruba a conexão 2,5 s depois sem mandar som.
+# Dois pedidos correm juntos, outro entra a cada MORE_S ou assim que um cai, e o primeiro que terminar vale.
+MORE_S = 0.8
+TRIES = 6
+GIVE_UP_S = 6.0
 
 
 class NeuralVoice:
     def __init__(self, voice: str, pitch: int, rate: int):
         self.voice, self.pitch, self.rate = voice, pitch, rate
-        self._pool = cf.ThreadPoolExecutor(8)
+        self._pool = cf.ThreadPoolExecutor(18)
 
     def synth(self, *args) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
         """O áudio e as palavras com início e duração em segundos."""
-        tries = [self._pool.submit(self._ask, *args)]
-        done, _ = cf.wait(tries, IMPATIENT_S)
-        if not done or tries[0].exception():
-            tries.append(self._pool.submit(self._ask, *args))
-        for first in cf.as_completed(tries):
-            if not first.exception():
-                return first.result()
-        return tries[-1].result()
+        until = time.monotonic() + GIVE_UP_S
+        running, left, error = {self._pool.submit(self._ask, *args) for _ in range(2)}, TRIES - 2, None
+        while running and (now := time.monotonic()) < until:
+            done, running = cf.wait(running, min(MORE_S, until - now) if left else until - now, cf.FIRST_COMPLETED)
+            for one in done:
+                if not (error := one.exception()):
+                    return one.result()
+            if left:
+                running.add(self._pool.submit(self._ask, *args))
+                left -= 1
+        raise error or TimeoutError("nenhuma resposta a tempo")
 
     def _ask(self, text: str, emotion: str, lang: str, out_rate: int) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
         import edge_tts
@@ -43,7 +51,7 @@ class NeuralVoice:
         lang = next((name for name, script in SCRIPTS if script.search(text)), lang)
         up, faster = MOODS.get(emotion, (0, 0))
         stream = edge_tts.Communicate(text, VOICES.get(lang, self.voice), pitch=f"{self.pitch + up:+d}Hz", rate=f"{self.rate + faster:+d}%",
-                                      boundary="WordBoundary", connect_timeout=4, receive_timeout=8).stream_sync()
+                                      boundary="WordBoundary", connect_timeout=4, receive_timeout=6).stream_sync()
         sound, words = io.BytesIO(), []
         for c in stream:
             if c["type"] == "audio":
