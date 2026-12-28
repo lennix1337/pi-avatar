@@ -20,11 +20,11 @@ mod imp {
     };
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-        MonitorFromPoint, MonitorFromWindow,
+        MonitorFromPoint,
     };
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForSystem,
-        GetDpiForWindow, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
+        MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -171,41 +171,6 @@ mod imp {
         .flatten()
     }
 
-    /// Returns `(work_area_physical_px, dpi_scale)` for the monitor hosting `win` (or primary).
-    pub fn window_work_area_and_scale(win: Option<&rune::WindowHandle>) -> (Rect, f64) {
-        if let Some(w) = win
-            && let Some(hwnd) = hwnd_of(w)
-        {
-            // SAFETY: reading DPI and monitor work area for our live window.
-            unsafe {
-                let dpi = GetDpiForWindow(hwnd);
-                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let scale = if dpi > 0 {
-                    dpi as f64 / 96.0
-                } else if !mon.is_null() {
-                    monitor_scale_factor(mon)
-                } else {
-                    system_scale_factor()
-                };
-                if !mon.is_null() {
-                    let mut info: MONITORINFO = std::mem::zeroed();
-                    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                    if GetMonitorInfoW(mon, &mut info) != 0 {
-                        return (rect_from_win32(info.rcWork), scale);
-                    }
-                }
-            }
-        }
-        primary_work_area()
-    }
-
-    /// `(monitor_handle, monitor_rect_px, work_area_px, dpi_scale)` of the monitor hosting `win`.
-    pub fn window_monitor(win: &rune::WindowHandle) -> Option<(isize, Rect, Rect, f64)> {
-        let hwnd = hwnd_of(win)?;
-        // SAFETY: our live window.
-        monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
-    }
-
     /// The same for the monitor nearest to a desktop point.
     pub fn point_monitor(x: i32, y: i32) -> Option<(isize, Rect, Rect, f64)> {
         // SAFETY: no pointers involved.
@@ -307,23 +272,6 @@ mod imp {
         // SAFETY: GetCursorPos writes screen coordinates to `pt`.
         let ok = unsafe { GetCursorPos(&mut pt) };
         if ok != 0 { Some((pt.x, pt.y)) } else { None }
-    }
-
-    pub fn window_rect_px(win: &rune::WindowHandle) -> Option<(i32, i32, i32, i32)> {
-        let hwnd = hwnd_of(win)?;
-        let mut r = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        // SAFETY: querying bounding rectangle of our own live window.
-        let ok = unsafe { GetWindowRect(hwnd, &mut r) };
-        if ok != 0 && r.right > r.left && r.bottom > r.top {
-            Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
-        } else {
-            None
-        }
     }
 
     unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
@@ -553,6 +501,30 @@ mod imp {
             .next()
     }
 
+    /// True when this is the only process under `name`. A later one leaves after asking this one to
+    /// show itself: `on_ask` runs on its own thread each time.
+    pub fn only_one(name: &str, on_ask: impl Fn() + Send + 'static) -> bool {
+        use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+        use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
+        let wide = |s: String| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // SAFETY: named kernel objects, kept open until the process ends.
+        unsafe {
+            let ask = CreateEventW(std::ptr::null(), 0, 0, wide(format!("Local\\{name}-show")).as_ptr());
+            let mine = CreateMutexW(std::ptr::null(), 0, wide(format!("Local\\{name}")).as_ptr());
+            if !mine.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+                SetEvent(ask);
+                return false;
+            }
+            let ask = ask as usize;
+            let _ = std::thread::Builder::new().name("instance".into()).spawn(move || {
+                while WaitForSingleObject(ask as _, INFINITE) == 0 {
+                    on_ask();
+                }
+            });
+        }
+        true
+    }
+
     const MK_CONTROL: usize = 0x0008;
     static CTRL_WHEEL: AtomicI32 = AtomicI32::new(0);
 
@@ -640,10 +612,6 @@ mod imp {
         0.0
     }
 
-    pub fn window_work_area_and_scale(_win: Option<&rune::WindowHandle>) -> (Rect, f64) {
-        primary_work_area()
-    }
-
     pub fn monitor_work_area_and_scale_at(_screen_x: i32, _screen_y: i32) -> (Rect, f64) {
         primary_work_area()
     }
@@ -668,20 +636,16 @@ mod imp {
         None
     }
 
-    pub fn window_rect_px(_win: &rune::WindowHandle) -> Option<(i32, i32, i32, i32)> {
-        None
-    }
-
-    pub fn window_monitor(_win: &rune::WindowHandle) -> Option<(isize, Rect, Rect, f64)> {
-        None
-    }
-
     pub fn point_monitor(_x: i32, _y: i32) -> Option<(isize, Rect, Rect, f64)> {
         None
     }
 
     pub fn take_ctrl_wheel() -> f32 {
         0.0
+    }
+
+    pub fn only_one(_name: &str, _on_ask: impl Fn() + Send + 'static) -> bool {
+        true
     }
 
     pub fn place_window(_win: &rune::WindowHandle, _r: Rect) {}
@@ -718,5 +682,5 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    place_window, point_monitor, query_window_candidate, take_ctrl_wheel, window_monitor, window_rect_px, window_work_area_and_scale,
+    only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
 };

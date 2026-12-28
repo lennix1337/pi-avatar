@@ -31,11 +31,12 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 
 | `t` | Campos | Efeito |
 | --- | --- | --- |
-| `audio` | `id`, `rate` (Hz), `pcm` (base64, s16le mono), `fps`, `mouth` (lista de `[aa, ih, ou, ee, oh]`), `seconds` | uma frase. Toca depois da anterior; a boca segue `mouth[floor(t * fps)]` pelo relógio da reprodução. `pcm` vazio: outro corpo está falando, só a boca se mexe |
+| `audio` | `id`, `rate` (Hz), `pcm` (base64, s16le mono), `fps`, `mouth` (lista de `[aa, ih, ou, ee, oh]`), `seconds` | uma frase. Toca depois da anterior; a boca segue `mouth` pelo relógio da reprodução, com a latência do dispositivo, e o corpo liga um quadro ao outro (60 por segundo fica melhor). Um trecho de zeros de uns 50 ms fecha os lábios (p, b, m). `pcm` vazio: outro corpo está falando, só a boca se mexe |
 | `stop` | | corta o áudio em curso e descarta a fila (ele falou por cima) |
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |
 | `open` | `url` | abre a URL no navegador padrão. O corpo só abre `http`/`https` igual a um `board.links[].url` ou a `board.panel` do último quadro; o resto é ignorado |
+| `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
 O `board` também pode trazer, todos opcionais:
@@ -58,6 +59,7 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `text` | `text` | mensagem digitada |
 | `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |
+| `look` | `name` | ele escolheu este personagem no corpo, que já trocou |
 | `see` | `jpeg` (base64, até 2 MiB) | uma imagem (tela ou câmera) que acompanha a próxima fala |
 
 O som sai só no corpo em que ele mexeu por último (`hello` com `audio`, `mic`, `text`, `poke`).

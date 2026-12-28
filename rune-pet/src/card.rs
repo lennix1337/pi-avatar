@@ -2,6 +2,7 @@
 //! to her. It is an overlay with its own state; the pet feeds it and decides where it goes.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::{
@@ -10,6 +11,7 @@ use rune::{
 };
 
 use crate::audio::{self, Mic};
+use crate::characters::Character;
 use crate::companion;
 use crate::protocol::{self, Board, BoardState, Todo};
 use serde_json::Value;
@@ -23,6 +25,18 @@ pub const FIELD: &str = "rika-field";
 
 /// Flipped by a click on her or Esc; the pet shows and hides the card to match.
 pub static CARD_OPEN: AtomicBool = AtomicBool::new(false);
+/// What he asked for in "Personagem"; the pet answers.
+pub enum Ask {
+    Character(String),
+    Add,
+    Folder,
+}
+pub static ASKED: Mutex<Option<Ask>> = Mutex::new(None);
+
+fn ask(what: Ask) {
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
+}
+
 /// Raised by the card's button; the pet changes size and lowers it.
 pub static BIG_ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -82,6 +96,11 @@ pub struct CardData {
     pub board: Option<Board>,
     pub mic: Mic,
     pub big: bool,
+    pub characters: Vec<Character>,
+    /// The one showing, by its file name.
+    pub character: String,
+    /// Something went wrong, in one sentence.
+    pub notice: Option<String>,
     /// The talk key belongs to another program.
     pub key_taken: bool,
     /// Her last words, and his since then.
@@ -102,11 +121,13 @@ pub struct CardState {
     open: Option<String>,
     answer: TextEdit,
     acts: HashMap<String, Act>,
+    /// The list of characters is open.
+    choosing: bool,
 }
 
 impl Default for CardState {
     fn default() -> Self {
-        Self { data: CardData::default(), draft: TextEdit::new(""), open: None, answer: TextEdit::new(""), acts: HashMap::new() }
+        Self { data: CardData::default(), draft: TextEdit::new(""), open: None, answer: TextEdit::new(""), acts: HashMap::new(), choosing: false }
     }
 }
 
@@ -372,6 +393,36 @@ fn sections(s: &CardState, board: &Board) -> Vec<El> {
     out
 }
 
+/// Folded, it is one line with her name.
+fn character_section(s: &CardState) -> El {
+    let d = &s.data;
+    let current = d.characters.iter().find(|c| c.stem == d.character);
+    let mut section = col().key("character").w_full().radius(10.0).fill(PANE).child(
+        row().key("character-head").w_full().px(10.0).py(8.0).gap(8.0).center_y().radius(10.0).hover(LINE)
+            .role("button").label("Personagem")
+            .child(text("Personagem").font(BODY).color(MUTED))
+            .child(text(current.map_or("", |c| c.name.as_str())).font(NAME).color(INK).grow(1.0).min_w(0.0).truncate())
+            .child(icon(if s.choosing { &UP_ICON } else { &DOWN_ICON }, 16.0).color(MUTED))
+            .on_press(|s: &mut CardState| s.choosing = !s.choosing),
+    );
+    if !s.choosing {
+        return section;
+    }
+    let mut list = row().key("character-list").w_full().px(10.0).pb(10.0).flex_wrap().gap(6.0);
+    for c in &d.characters {
+        let stem = c.stem.clone();
+        list = list.child(
+            small_button(format!("who-{}", c.stem), &c.name, if c.stem == d.character { AMBER } else { ACCENT })
+                .on_press(move |_: &mut CardState| ask(Ask::Character(stem.clone()))),
+        );
+    }
+    list = list
+        .child(small_button("who-add".into(), "Adicionar arquivo .vrm…", INK).on_press(|_: &mut CardState| ask(Ask::Add)))
+        .child(small_button("who-folder".into(), "Abrir pasta", INK).on_press(|_: &mut CardState| ask(Ask::Folder)));
+    section = section.child(list);
+    section
+}
+
 fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
     let d = &s.data;
     let nothing = Board::default();
@@ -401,7 +452,13 @@ fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
         .hit()
         .child(header);
 
-    let sections = sections(s, board);
+    if let Some(notice) = &d.notice {
+        card = card.child(text(notice.as_str()).key("notice").font(BODY).color(AMBER).wrap().max_lines(3));
+    }
+    let mut sections = sections(s, board);
+    if !d.characters.is_empty() {
+        sections.push(character_section(s));
+    }
     if !sections.is_empty() {
         card = card.child(
             col().key("scroll").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
@@ -443,6 +500,9 @@ fn scene(s: &mut CardState) {
         mic: Mic::On,
         big: false,
         key_taken: false,
+        characters: Vec::new(),
+        character: String::new(),
+        notice: None,
         said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.".into(),
         heard: Some("e quanto falta?".into()),
     };
@@ -464,6 +524,11 @@ fn scene_day(s: &mut CardState) {
         board.todo.clear();
         board.pending = 0;
     }
+    let who = |stem: &str, name: &str| Character { stem: stem.into(), name: name.into(), path: stem.into() };
+    s.data.characters = vec![who("avatar", "Seed-san"), who("neve", "Neve"), who("rika", "Rika")];
+    s.data.character = "rika".into();
+    s.data.notice = Some("Não consegui usar \"boneco\": o arquivo não é um VRM.".into());
+    s.choosing = true;
 }
 
 /// `--snap card.png --scene card`: overlays have no headless mode, so the view runs as an app.

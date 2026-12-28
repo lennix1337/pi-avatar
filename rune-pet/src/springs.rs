@@ -1,4 +1,4 @@
-//! `VRMC_springBone` for her hair, in the big mode: each bone's tip lags behind the head and is
+//! `VRMC_springBone` for her hair and loose clothes, in the big mode: each bone's tip lags behind the head and is
 //! pushed out of the body's spheres and capsules.
 
 use glam::{Mat4, Quat, Vec3};
@@ -51,6 +51,7 @@ pub fn step(
     state: &mut SpringState,
     world: &mut [Mat4],
     world_rotations: &mut [Quat],
+    swing: f32,
     dt: f32,
     drift: Vec3,
 ) {
@@ -100,7 +101,8 @@ pub fn step(
                 *previous = *current;
                 *current = tip;
             }
-            let rotation = Quat::from_rotation_arc(axis, (tip - head).normalize_or(axis)) * straight;
+            let bent = Quat::from_rotation_arc(axis, (tip - head).normalize_or(axis)) * straight;
+            let rotation = straight.slerp(bent, swing);
             world_rotations[joint.node] = rotation;
             world[joint.node] = Mat4::from_scale_rotation_translation(r.rest_scale * scale, rotation, head);
         }
@@ -183,11 +185,11 @@ fn down() -> [f32; 3] {
 }
 
 impl SpringBone {
-    /// The hair only: what else springs on her is below the frame. `offset` is a node's rest
+    /// Everything that hangs, but the skirt, which the legs carry. `offset` is a node's rest
     /// translation; joints on nodes that do not exist are left out.
-    pub fn hair(&self, offset: impl Fn(usize) -> Option<Vec3>) -> Vec<SpringJoint> {
+    pub fn hanging(&self, offset: impl Fn(usize) -> Option<Vec3>) -> Vec<SpringJoint> {
         let mut out = Vec::new();
-        for spring in self.springs.iter().filter(|s| s.name.as_deref() == Some("Hair")) {
+        for spring in self.springs.iter().filter(|s| !s.name.as_deref().is_some_and(|n| n.contains("Skirt"))) {
             let colliders: Vec<Collider> = spring.collider_groups.iter()
                 .filter_map(|g| self.collider_groups.get(*g))
                 .flat_map(|g| &g.colliders)

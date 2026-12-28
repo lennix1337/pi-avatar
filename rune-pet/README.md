@@ -1,6 +1,6 @@
 # Rika, o pet nativo
 
-Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/rika.vrm`, ou `../models/avatar.vrm` quando ele não existe) com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
+Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/rika.vrm`, ou o que ele escolher, ver "Use o seu modelo") com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
 
 ## Arquitetura e notas sobre o Rune
 
@@ -39,7 +39,7 @@ A VM não tem `cargo`. `npm test` na raiz (e a receita `.pi/checks.json`) roda `
 
 # Capturas PNG headless usando o tooling nativo do Rune (--snap + --scene)
 .\target\release\pi-avatar.exe --snap docs\rune-shot-idle.png --scene idle --scale 2
-# cenas: idle, walk, landing, drowsy, arms-up, mood-worried, mood-celebrate, mood-working, mood-wave, mood-sleep, delight-pat,
+# cenas: idle, walk, landing, drowsy, arms-up, mood-worried, mood-celebrate, mood-working, mood-wave, mood-sleep, delight-pat, fit,
 #        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card, card-full, card-day, big-idle, big-talk, hands, big-hands
 ```
 
@@ -78,13 +78,34 @@ pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion
   volta a andar; o balão fica. Sem companion vale o `--state-file`.
 - **Bandeja**: Falar com a Rika, Abrir painel, Silenciar voz, Modo grande, Pausar, Sair.
 
+### Use o seu modelo
+
+No cartão, abra "Personagem": a lista tem os `.vrm` de `../models` e os de `%APPDATA%\pi-avatar\models`. "Adicionar arquivo
+.vrm…" copia um arquivo para essa pasta e já troca; soltar o arquivo em cima dela faz o mesmo. A troca é na hora e a
+escolha fica em `pet.json` (`character`). Servem VRM 1.0 e VRM 0.x (`src/vrm0.rs` lê o formato antigo como o novo), por
+exemplo os do VRoid Studio e do VRoid Hub. Texturas acima de 2048 são reduzidas. Se o arquivo não serve, fica quem estava e
+o cartão diz por quê. O espaço dela na janela é medido em cada modelo com todas as poses (`VrmModel::figure`), então nada
+é cortado além da cintura no modo grande. Para conferir, a cena `fit` desenha a janela inteira:
+
+```powershell
+$env:RIKA_CHARACTER = "avatar"; $env:RIKA_FIT = "big 0.45 gesture wave 1.2"   # modo, tamanho, pose|gesture|walk|lip, nome, segundos
+.\target\release\pi-avatar.exe --snap fit.png --scene fit --scale 1
+```
+
+### Uma só
+
+Há um pet por sessão do Windows: abrir de novo só faz a que já está rodando dar sinal. Um build de teste usa
+`--test-instance` para rodar ao lado.
+
 ### Modo grande
 
 Pela bandeja ou pelo botão do cartão ela aparece da cintura para cima no canto inferior direito, com 45% da altura da
 tela (`src/stream.rs`). Não anda nem sobe em janelas: respira, balança, segue o cursor e olha em volta, e se mexe mais com
 o volume da voz. O cabelo usa as molas do próprio modelo (`src/springs.rs`). A legenda é branca com contorno, em duas linhas.
 Arrastar muda o lugar e Ctrl+roda sobre ela muda o tamanho, de 30% a 80%. Modo, tamanho e lugar ficam em `pet.json`
-(`mode`, `size`, `x`, `y`). Roda a 30 FPS parada e a 60 quando fala ou se mexe.
+(`mode`, `size`, `x`, `y`). Entre os dois modos ela cresce ou encolhe em 0,6 s: a janela é uma tela transparente fixa,
+com lugar para o maior tamanho e os braços abertos, e só a câmera se move. Se um gesto passaria da borda do monitor, ela
+chega um pouco para o lado ou encolhe enquanto ele dura. Roda a 30 FPS parada e a 60 quando fala ou se mexe.
 
 Lábios (aa/ih/ou/ee/oh) animados pelos visemas do PCM, sincronizados ao relógio de saída. Sem
 `mouth`, começam a fechar após 150 ms. Os perfis em `poses.json` → `emotions` combinam pesos

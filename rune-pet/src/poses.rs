@@ -380,6 +380,10 @@ impl PoseBlender {
 
     /// Conversation layer for the next evaluation: additive bone offsets, expression weights,
     /// an eyelid floor and lip-sync weights. The default frame changes nothing.
+    pub fn poses(&self) -> &PoseMap {
+        &self.poses
+    }
+
     /// Body language of the big mode, on top of everything else.
     pub fn set_stream(&mut self, offsets: Option<Offsets>) {
         self.stream = offsets;

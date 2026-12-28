@@ -220,6 +220,8 @@ pub enum Incoming {
     Board(Board),
     Heard(String),
     Open(String),
+    /// Take the shape of this character, if it is here.
+    Look(String),
     Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
     Lost,
@@ -299,6 +301,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         "audio" => sentence(&v).map(Incoming::Audio),
         "stop" => Some(Incoming::Stop),
         "board" => serde_json::from_value(v).ok().map(Incoming::Board),
+        "look" => Some(Incoming::Look(string(&v, "name")?.to_string())),
         "open" => Some(Incoming::Open(string(&v, "url")?.to_string())),
         "acted" => Some(Incoming::Acted {
             id: v.get("id")?.clone(),
@@ -358,6 +361,11 @@ pub fn act_line(todo: &Todo, action: &str, text: Option<&str>) -> String {
         act["text"] = text.into();
     }
     format!("{act}\n")
+}
+
+/// He chose a character here.
+pub fn look_line(name: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "look", "name": name }))
 }
 
 pub fn text_line(text: &str) -> String {

@@ -10,9 +10,10 @@ use serde::Deserialize;
 
 use crate::poses::Pose;
 use crate::springs::{self, SpringBone, SpringJoint, SpringState};
+use crate::stream::{Figure, Lens};
 
 pub const MAX_TEXTURE_DIM: u32 = 2048;
-pub const MAX_SKIN_JOINTS: usize = 160;
+pub const MAX_SKIN_JOINTS: usize = 512;
 
 /// How much of the thigh's lift the skirt takes back.
 const SKIRT_FALL: f32 = 1.0;
@@ -120,6 +121,9 @@ pub struct VrmModel {
     pub materials: Vec<VrmMaterial>,
     /// Scale and lift of the whole model, set by [`VrmModel::fit_to_window`].
     fit: (f32, f32),
+    /// A VRM 0.x file: it faces -Z.
+    turned: bool,
+    pub title: String,
     /// VRoid skirt bones and the thigh each one hangs from.
     skirt: Vec<(usize, &'static str)>,
     hair: Vec<SpringJoint>,
@@ -157,24 +161,26 @@ impl VrmModel {
 
     pub fn from_glb_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
-            return Err("not a valid GLB/VRM binary".into());
+            return Err("o arquivo não é um VRM".into());
         }
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         if &bytes[16..20] != b"JSON" || 20 + json_len > bytes.len() {
-            return Err("invalid GLB JSON chunk".into());
+            return Err("o arquivo está cortado".into());
         }
-        let gltf: GltfRoot = serde_json::from_slice(&bytes[20..20 + json_len])
-            .map_err(|e| format!("failed to parse glTF JSON: {e}"))?;
+        let mut document: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len])
+            .map_err(|e| format!("formato que ainda não leio: failed to parse glTF JSON: {e}"))?;
+        let turned = crate::vrm0::upgrade(&mut document);
+        let gltf: GltfRoot = serde_json::from_value(document)
+            .map_err(|e| format!("formato que ainda não leio: failed to parse glTF JSON: {e}"))?;
 
         let bin_header = 20 + json_len;
         if bin_header + 8 > bytes.len() || &bytes[bin_header + 4..bin_header + 8] != b"BIN\0" {
-            return Err("missing GLB BIN chunk".into());
+            return Err("o arquivo está cortado".into());
         }
         let bin_len =
             u32::from_le_bytes(bytes[bin_header..bin_header + 4].try_into().unwrap()) as usize;
         let bin_start = bin_header + 8;
-        let bin_end = (bin_start + bin_len).min(bytes.len());
-        let bin = &bytes[bin_start..bin_end];
+        let bin = bytes.get(bin_start..bin_start + bin_len).ok_or("o arquivo está cortado")?;
 
         // 1. Parse node hierarchy and topological traversal order.
         let node_count = gltf.nodes.len();
@@ -190,17 +196,15 @@ impl VrmModel {
             .nodes
             .iter()
             .enumerate()
-            .map(|(i, n)| VrmNode {
-                parent: parents[i],
-                rest_translation: n
-                    .translation
-                    .map(Vec3::from_array)
-                    .unwrap_or(Vec3::ZERO),
-                rest_rotation: n
-                    .rotation
-                    .map(|q| Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize())
-                    .unwrap_or(Quat::IDENTITY),
-                rest_scale: n.scale.map(Vec3::from_array).unwrap_or(Vec3::ONE),
+            .map(|(i, n)| {
+                let (scale, rotation, translation) = n.matrix.map_or_else(
+                    || {
+                        let q = n.rotation.map_or(Quat::IDENTITY, |q| Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize());
+                        (n.scale.map_or(Vec3::ONE, Vec3::from_array), q, n.translation.map_or(Vec3::ZERO, Vec3::from_array))
+                    },
+                    |m| Mat4::from_cols_array(&m).to_scale_rotation_translation(),
+                );
+                VrmNode { parent: parents[i], rest_translation: translation, rest_rotation: rotation, rest_scale: scale }
             })
             .collect();
 
@@ -235,7 +239,7 @@ impl VrmModel {
             .extensions
             .as_ref()
             .and_then(|e| e.vrmc_vrm.as_ref())
-            .ok_or_else(|| "VRM 1.0 VRMC_vrm extension not found".to_string())?;
+            .ok_or("o arquivo não é um VRM")?;
 
         let mut humanoid_bones = HashMap::new();
         for (name, bone) in &vrm_ext.humanoid.human_bones {
@@ -264,7 +268,7 @@ impl VrmModel {
         }).collect();
 
         let hair = gltf.extensions.as_ref().and_then(|e| e.spring_bone.as_ref())
-            .map(|s| s.hair(|i| nodes.get(i).map(|n| n.rest_translation)))
+            .map(|s| s.hanging(|i| nodes.get(i).map(|n| n.rest_translation)))
             .unwrap_or_default();
 
         let mut expressions: HashMap<String, Vec<ExpressionBind>> = HashMap::new();
@@ -339,7 +343,7 @@ impl VrmModel {
                 && let Some(bv_idx) = img.buffer_view
                 && let Some(slice) = buffer_view_slice(&gltf, bin, bv_idx)
             {
-                let decoded = decode_and_cap_png(slice, MAX_TEXTURE_DIM)?;
+                let decoded = decode_and_cap(slice, MAX_TEXTURE_DIM)?;
                 textures.insert(tex_idx, decoded);
             }
         }
@@ -352,6 +356,9 @@ impl VrmModel {
             } else {
                 vec![Mat4::IDENTITY; skin.joints.len()]
             };
+            if skin.joints.len() > MAX_SKIN_JOINTS {
+                return Err(format!("a malha usa {} ossos, e o máximo é {MAX_SKIN_JOINTS}", skin.joints.len()));
+            }
             skins.push(VrmSkin {
                 joints: skin.joints.clone(),
                 inverse_bind_matrices: ibms,
@@ -420,7 +427,7 @@ impl VrmModel {
             let gltf_mesh = gltf
                 .meshes
                 .get(mesh_idx)
-                .ok_or_else(|| format!("missing mesh index {mesh_idx}"))?;
+                .ok_or_else(|| format!("formato que ainda não leio: missing mesh index {mesh_idx}"))?;
             let wanted_targets = needed_morphs.get(&node_idx);
             let mut primitives = Vec::with_capacity(gltf_mesh.primitives.len());
 
@@ -431,7 +438,7 @@ impl VrmModel {
                     *prim
                         .attributes
                         .get("POSITION")
-                        .ok_or("primitive missing POSITION")?,
+                        .ok_or("formato que ainda não leio: primitive missing POSITION")?,
                 )?;
                 let normals = if let Some(&acc) = prim.attributes.get("NORMAL") {
                     read_vec3_accessor(&gltf, bin, acc)?
@@ -453,11 +460,10 @@ impl VrmModel {
                 } else {
                     vec![Vec4::new(1.0, 0.0, 0.0, 0.0); positions.len()]
                 };
-                let indices = read_indices_accessor(
-                    &gltf,
-                    bin,
-                    prim.indices.ok_or("primitive missing indices")?,
-                )?;
+                let indices = match prim.indices {
+                    Some(acc) => read_indices_accessor(&gltf, bin, acc)?,
+                    None => (0..positions.len() as u32).collect(),
+                };
 
                 let mut vertices = Vec::with_capacity(positions.len());
                 for i in 0..positions.len() {
@@ -499,10 +505,15 @@ impl VrmModel {
                 });
             }
 
+            // A rigid part follows its own node: one joint.
+            let skin_index = node.skin.unwrap_or_else(|| {
+                skins.push(VrmSkin { joints: vec![node_idx], inverse_bind_matrices: vec![Mat4::IDENTITY] });
+                skins.len() - 1
+            });
             meshes.push(VrmMesh {
                 name: gltf_mesh.name.clone().unwrap_or_default(),
                 node_index: node_idx,
-                skin_index: node.skin,
+                skin_index: Some(skin_index),
                 primitives,
             });
         }
@@ -511,6 +522,8 @@ impl VrmModel {
             meshes,
             materials,
             fit: (1.0, 0.0),
+            turned,
+            title: vrm_ext.meta.as_ref().and_then(|m| m.name.clone()).unwrap_or_default(),
             skirt,
             hair,
             textures,
@@ -548,6 +561,50 @@ impl VrmModel {
             self.fit.0 *= TALL / (bottom - top);
             self.fit.1 += (bottom - SOLES) * metres;
         }
+    }
+
+    /// How much room she needs, over every pose, once fitted.
+    pub fn figure(&self, poses: &crate::poses::PoseMap) -> Figure {
+        let mut skins = vec![Vec::new(); self.skins.len()];
+        let mut visit = |pose: &Pose, yaw: f32, see: &mut dyn FnMut(Vec3)| {
+            self.evaluate_skins(pose, yaw, 0.0, &mut skins);
+            for mesh in &self.meshes {
+                let skin = &skins[mesh.skin_index.unwrap_or(0)];
+                // One vertex in three is plenty for an outline with a margin.
+                for v in mesh.primitives.iter().flat_map(|p| &p.vertices).step_by(3) {
+                    let p = Vec3::from(v.position).extend(1.0);
+                    let at: Vec4 = (0..4).map(|i| skin[v.joints[i] as usize] * p * v.weights[i]).sum();
+                    see(at.truncate());
+                }
+            }
+        };
+        let idle = poses.get("idle").cloned().unwrap_or_default();
+        let mut crown = f32::MIN;
+        visit(&idle, 0.0, &mut |p| crown = crown.max(p.y));
+        let mut bones = Vec::new();
+        let mut scratch = RigScratch::default();
+        self.evaluate_world_matrices(&idle, 0.0, 0.0, &mut scratch);
+        self.hit_bones_from_world(&scratch.world, &mut bones);
+        let height = |name: &str| bones.iter().find(|(n, _)| *n == name).map(|(_, p)| p.y);
+        let hips = height("hips").unwrap_or(crown * 0.55);
+        let mut figure = Figure::of(hips, crown);
+        let lenses = [Lens::small(), Lens::big(&figure)];
+        let (mut half, mut top) = (0.0f32, crown);
+        for pose in poses.values() {
+            visit(pose, 0.0, &mut |p| {
+                for lens in &lenses {
+                    let nearer = lens.eye_z / (lens.eye_z - p.z).max(0.5);
+                    half = half.max((p.x * nearer).abs());
+                    top = top.max(lens.eye_y + (p.y - lens.eye_y) * nearer);
+                }
+            });
+        }
+        for yaw in [1i8, -1].map(crate::pet_state::facing_to_yaw_rad) {
+            visit(&idle, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
+        }
+        figure.half = half + Figure::MARGIN;
+        figure.top = top + Figure::MARGIN;
+        figure
     }
 
     /// Computes world positions of key humanoid bones for silhouette hit-testing & gaze targeting.
@@ -598,7 +655,10 @@ impl VrmModel {
         // raw_local = inv(parent_world_rest) * q_norm * parent_world_rest * rest_local
         for (bone_name, rig) in &self.humanoid_bones {
             if let Some(&[rx, ry, rz]) = pose.get(bone_name) {
-                let q_norm = Quat::from_euler(EulerRot::XYZ, rx, ry, rz);
+                let mut q_norm = Quat::from_euler(EulerRot::XYZ, rx, ry, rz);
+                if self.turned {
+                    q_norm = Quat::from_xyzw(-q_norm.x, q_norm.y, -q_norm.z, q_norm.w);
+                }
                 local_rotations[rig.node_index] = (rig.inv_parent_world_rest_rot
                     * q_norm
                     * rig.parent_world_rest_rot
@@ -610,10 +670,11 @@ impl VrmModel {
         // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
         for &(node, thigh) in &self.skirt {
             let lifted = pose.get(thigh).map_or(0.0, |r| -r[0].min(0.0));
-            local_rotations[node] *= Quat::from_rotation_x(lifted * SKIRT_FALL);
+            local_rotations[node] *= Quat::from_rotation_x(if self.turned { -lifted } else { lifted } * SKIRT_FALL);
         }
 
         let (scale, lift) = self.fit;
+        let root_yaw = if self.turned { root_yaw + std::f32::consts::PI } else { root_yaw };
         let root_xform = Mat4::from_translation(Vec3::new(0.0, root_bob_y + lift, 0.0))
             * Mat4::from_rotation_y(root_yaw)
             * Mat4::from_scale(Vec3::splat(scale));
@@ -708,11 +769,12 @@ impl VrmModel {
         self.finish_frame(out);
     }
 
-    /// The same, with her hair swinging: `dt` since the last frame, `drift` of the window.
-    pub(crate) fn evaluate_live_frame(&self, pose: &Pose, root_bob_y: f32, dt: f32, drift: Vec3, out: &mut RigFrame) {
-        self.evaluate_world_matrices(pose, 0.0, root_bob_y, &mut out.scratch);
+    /// The same, with her hair swinging (`swing` from 0 to 1): `dt` since the last frame, `drift` of the window.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn evaluate_live_frame(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, swing: f32, dt: f32, drift: Vec3, out: &mut RigFrame) {
+        self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut out.scratch);
         let RigScratch { world, world_rotations, .. } = &mut out.scratch;
-        springs::step(&self.hair, &self.nodes, &mut out.hair, world, world_rotations, dt, drift);
+        springs::step(&self.hair, &self.nodes, &mut out.hair, world, world_rotations, swing, dt, drift);
         self.finish_frame(out);
     }
 
@@ -779,9 +841,8 @@ impl VrmModel {
     }
 }
 
-fn decode_and_cap_png(png_bytes: &[u8], max_dim: u32) -> Result<DecodedTexture, String> {
-    let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
-        .map_err(|e| format!("PNG decode failed: {e}"))?;
+fn decode_and_cap(png_bytes: &[u8], max_dim: u32) -> Result<DecodedTexture, String> {
+    let img = image::load_from_memory(png_bytes).map_err(|_| "uma textura está quebrada")?;
     let (w, h) = (img.width(), img.height());
     let resized = if max_dim > 0 && (w > max_dim || h > max_dim) {
         let scale = max_dim as f32 / w.max(h) as f32;
@@ -814,18 +875,18 @@ fn accessor_slice<'a>(
     let acc = gltf
         .accessors
         .get(acc_idx)
-        .ok_or_else(|| format!("missing accessor {acc_idx}"))?;
+        .ok_or_else(|| format!("formato que ainda não leio: missing accessor {acc_idx}"))?;
     let bv_idx = acc
         .buffer_view
-        .ok_or_else(|| format!("accessor {acc_idx} has no bufferView"))?;
+        .ok_or_else(|| format!("formato que ainda não leio: accessor {acc_idx} has no bufferView"))?;
     let bv = gltf
         .buffer_views
         .get(bv_idx)
-        .ok_or_else(|| format!("missing bufferView {bv_idx}"))?;
+        .ok_or_else(|| format!("formato que ainda não leio: missing bufferView {bv_idx}"))?;
     let start = bv.byte_offset.unwrap_or(0) + acc.byte_offset.unwrap_or(0);
     let slice = bin
         .get(start..)
-        .ok_or_else(|| format!("accessor {acc_idx} out of bounds"))?;
+        .ok_or_else(|| format!("formato que ainda não leio: accessor {acc_idx} out of bounds"))?;
     Ok((acc, slice, bv.byte_stride.unwrap_or(0)))
 }
 
@@ -861,6 +922,10 @@ fn read_vec2_accessor(gltf: &GltfRoot, bin: &[u8], acc_idx: usize) -> Result<Vec
 
 fn read_vec4_accessor(gltf: &GltfRoot, bin: &[u8], acc_idx: usize) -> Result<Vec<Vec4>, String> {
     let (acc, slice, stride) = accessor_slice(gltf, bin, acc_idx)?;
+    if acc.component_type != 5126 {
+        // Weights packed as normalised integers; the caller divides by their sum.
+        return Ok(read_uvec4_accessor(gltf, bin, acc_idx)?.into_iter().map(|w| Vec4::from_array(w.map(|x| x as f32))).collect());
+    }
     let step = if stride == 0 { 16 } else { stride };
     let mut out = Vec::with_capacity(acc.count);
     for i in 0..acc.count {
@@ -907,7 +972,7 @@ fn read_uvec4_accessor(
                 ]);
             }
         }
-        ct => return Err(format!("unsupported JOINTS_0 componentType {ct}")),
+        ct => return Err(format!("formato que ainda não leio: unsupported JOINTS_0 componentType {ct}")),
     }
     Ok(out)
 }
@@ -936,7 +1001,7 @@ fn read_indices_accessor(gltf: &GltfRoot, bin: &[u8], acc_idx: usize) -> Result<
                 out.push(u32::from_le_bytes(slice[o..o + 4].try_into().unwrap()));
             }
         }
-        ct => return Err(format!("unsupported indices componentType {ct}")),
+        ct => return Err(format!("formato que ainda não leio: unsupported indices componentType {ct}")),
     }
     Ok(out)
 }
@@ -964,14 +1029,14 @@ fn read_morph_deltas(
     let acc = gltf
         .accessors
         .get(acc_idx)
-        .ok_or_else(|| format!("missing morph accessor {acc_idx}"))?;
+        .ok_or_else(|| format!("formato que ainda não leio: missing morph accessor {acc_idx}"))?;
     let mut deltas = Vec::new();
     if let Some(sparse) = &acc.sparse {
         let idx_bv = buffer_view_slice(gltf, bin, sparse.indices.buffer_view)
-            .ok_or("missing sparse indices bufferView")?;
+            .ok_or("formato que ainda não leio: missing sparse indices bufferView")?;
         let idx_slice = &idx_bv[sparse.indices.byte_offset.unwrap_or(0)..];
         let val_bv = buffer_view_slice(gltf, bin, sparse.values.buffer_view)
-            .ok_or("missing sparse values bufferView")?;
+            .ok_or("formato que ainda não leio: missing sparse values bufferView")?;
         let val_slice = &val_bv[sparse.values.byte_offset.unwrap_or(0)..];
 
         deltas.reserve(sparse.count);
@@ -982,7 +1047,7 @@ fn read_morph_deltas(
                 5125 => {
                     u32::from_le_bytes(idx_slice[i * 4..i * 4 + 4].try_into().unwrap()) as usize
                 }
-                ct => return Err(format!("unsupported sparse index componentType {ct}")),
+                ct => return Err(format!("formato que ainda não leio: unsupported sparse index componentType {ct}")),
             };
             let vo = i * 12;
             let dx = read_f32(val_slice, vo);
@@ -1042,8 +1107,14 @@ struct GltfRootExtensions {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct VrmcVrm {
+    meta: Option<VrmMeta>,
     humanoid: VrmHumanoid,
     expressions: Option<VrmExpressions>,
+}
+
+#[derive(Deserialize)]
+struct VrmMeta {
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1087,6 +1158,7 @@ struct GltfNode {
     translation: Option<[f32; 3]>,
     rotation: Option<[f32; 4]>,
     scale: Option<[f32; 3]>,
+    matrix: Option<[f32; 16]>,
     extensions: Option<GltfNodeExtensions>,
 }
 
