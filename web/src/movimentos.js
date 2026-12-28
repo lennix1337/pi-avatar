@@ -87,7 +87,7 @@ export function criarMovimentos({ baixar, catalogo }) {
       for (const [parte, acao] of repouso.acoes) acao.setEffectiveWeight(resta[parte]);
       mixer.update(dt);
     },
-    /** Clipes em cena, do mais antigo ao mais novo: nome, peso e alcance das mãos. */
-    emCena: () => pilha.map(({ nome, p, saindo, ficha }) => ({ nome, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach })),
+    /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso e alcance das mãos. */
+    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha }) => ({ nome, papel, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach })),
   };
 }

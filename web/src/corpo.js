@@ -1,8 +1,9 @@
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation';
-import { AmbientLight, DirectionalLight, Object3D, PerspectiveCamera, Quaternion, Scene, Timer, Vector3, WebGLRenderer } from 'three';
+import { AmbientLight, DirectionalLight, Object3D, PerspectiveCamera, PointLight, Quaternion, Scene, Timer, Vector3, WebGLRenderer } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
+import { envolver } from './abraco.js';
 import { criarMovimentos } from './movimentos.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math;
@@ -13,15 +14,21 @@ const OLHAR_SOLTO = new Set(['look_away', 'idle_look', 'idle_skirt', 'idle_stret
 const ABRE_BRACOS = { Neve: 0.2 };
 /** Gravidade mínima de cabelo e saia: sem ela, a mecha que um braço levanta fica parada no ar. */
 const QUEDA = 0.28;
+/** O orbe que ela segura, em metros: raio, quanto fica abaixo da base da cabeça e à frente do corpo. */
+const ORBE = { raio: 0.19, abaixo: 0.41, frente: 0.3 };
 const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360);
 
-/** Desenha a Rika na tela dada. `boca()` devolve os cinco visemas do instante; `animacao(arquivo)`, o endereço de um arquivo de models/anim. */
-export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo }) {
-  const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6);
-  luz.position.set(0.6, 1.6, 2); cena.add(luz, new AmbientLight(0xbfe6ff, 0.9));
+/**
+ * Desenha a Rika na tela dada. Com `data-orbe="x y raio"` na tela (centro em partes da largura e da altura, raio em partes da altura),
+ * ela segura o orbe que a página desenha ali: a câmera casa os dois tamanhos, as mãos o envolvem e `brilho()` diz a força e a cor da luz dele.
+ * `boca()` devolve os cinco visemas do instante; `animacao(arquivo)`, o endereço de um arquivo de models/anim.
+ */
+export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo, brilho }) {
+  const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6), ambiente = new AmbientLight(0xbfe6ff, 0.9), clarao = new PointLight(0x74dfff, 0, 0, 1.4);
+  luz.position.set(0.6, 1.6, 2); cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
   const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), vento = []; cena.add(alvo);
-  let vrm, osso, cabeca, abre = 0, fichas = {}, afasta = 1;
+  let vrm, osso, cabeca, abre = 0, fichas = {}, afasta = 1, direita = 0; const orbe = new Vector3();
   const movimentos = criarMovimentos({ catalogo: () => fichas, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   async function vestir(endereco) {
     const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
@@ -47,7 +54,8 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo 
 
   const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, relance = { x: 0, y: 0 }, tremor = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, pescoco = { x: 0, y: 0, vx: 0, vy: 0 };
   let humor = NEUTRA, estado = {}, piscar = 2, sacada = 0, micro = 0, chamada, ultimo = 0, enfase = 0, voz = 0;
-  const some = (nome, x, y, z) => { const o = osso(nome); if (o) { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
+  const guardar = (o) => { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); };
+  const some = (nome, x, y, z) => { const o = osso(nome); if (o) { guardar(o); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
 
   function mexer(dt, agora) {
     const suave = (de, para, ritmo) => de + (para - de) * (1 - exp(-dt * ritmo)), quieto = calmo();
@@ -72,6 +80,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo 
     voz = suave(voz, fala, 14); enfase = suave(enfase, max(0, voz - 0.35), 5); some('chest', cara.chest_pitch + enfase * 0.02, 0, 0); if (!quieto) some('head', enfase * 0.075, 0, 0);
     if (abre) for (const [lado, s] of [['left', 1], ['right', -1]]) { frente.set(s, 0, 0).applyQuaternion(osso(`${lado}UpperArm`).quaternion); const caido = min(1, max(0, (-frente.y - 0.72) / 0.2)); if (caido) some(`${lado}UpperArm`, 0, 0, s * abre * caido); }
 
+    if (tela.dataset.orbe) segurar(emCena, suave, agora, quieto);
     alvo.position.set(olhos.x * 1.6, cabeca + olhos.y * 1.1, 2.2);
     if (solto) { const c = osso('head'); c.getWorldPosition(nuca); frente.set(0, 0, 2.2).applyQuaternion(c.getWorldQuaternion(giro)).add(nuca); alvo.position.lerp(frente, solto); }
     const agito = quieto ? 0 : 0.045 + 0.035 * sin(agora * 0.37) * sin(agora * 0.83 + 1); for (const v of vento) { v.x = agito * sin(agora * 1.27) + agito * 0.6; v.z = agito * 0.7 * sin(agora * 0.91 + 2); }
@@ -84,8 +93,25 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo 
     vrm.update(dt); enquadrar(emCena, suave);
     return fala > 0 || emCena.length > 0 || segue;
   }
+  /** As duas mãos ficam no orbe; falando, a direita se solta para gesticular, e um gesto pedido solta as duas. */
+  function segurar(emCena, suave, agora, quieto) {
+    const gesto = emCena.reduce((m, c) => max(m, c.papel === 'gesto' || (c.papel === 'acaso' && c.alcance[0] > 0) ? c.peso : 0), 0);
+    direita = suave(direita, estado.speaking && !quieto ? 1 : 0, 3);
+    orbe.set(0, cabeca - ORBE.abaixo, ORBE.frente);
+    for (const [nome, s] of [['left', 1], ['right', -1]]) {
+      for (const o of ['UpperArm', 'LowerArm', 'Hand']) guardar(osso(nome + o));
+      envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio, peso: (1 - gesto) * (s < 0 ? 1 - direita : 1), onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
+    }
+    const { forca = 1, cor } = brilho?.() ?? {}; if (cor) clarao.color.setRGB(...cor);
+    clarao.position.copy(orbe); clarao.intensity = 0.42 * forca; luz.intensity = 1.7; ambiente.intensity = 0.75;
+  }
   /** A câmera recua o quanto for preciso para as mãos do gesto ficarem na tela. */
   function enquadrar(emCena, suave) {
+    if (tela.dataset.orbe) {
+      const [x, y, raio] = tela.dataset.orbe.split(' ').map(Number), meia = ORBE.raio / (2 * raio);
+      camera.position.set(-(x - 0.5) * 2 * meia * camera.aspect, orbe.y - (0.5 - y) * 2 * meia, orbe.z + meia / Math.tan((CAMPO * PI) / 360)); camera.rotation.set(0, 0, 0);
+      return;
+    }
     const falta = emCena.reduce((m, { saindo, alcance: [alto, largo] }) => (saindo ? m : max(m, (alto + 0.21) / MEIA_TELA, min(1.35, (largo + 0.03) / (MEIA_TELA * camera.aspect)))), 1);
     afasta = suave(afasta, falta, falta > afasta ? 6 : 2.2);
     camera.position.set(0, cabeca - 0.17 + 0.04 * afasta, LONGE * afasta); camera.lookAt(0, cabeca - 0.17, 0);
