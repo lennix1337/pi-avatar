@@ -28,7 +28,7 @@ def load_persona(cfg: Config) -> str:
         text = resources.files("companion.brain").joinpath("persona.md").read_text(encoding="utf-8")
     if cfg.persona_path == "coordenadora":
         recorded = RECORDED + " ".join(f"[{mood}] {opener}" for opener, mood in openers(cfg.user_name).items())
-        text = text.replace("{abertura}", FRESH if cfg.remote.gpu_command else recorded)
+        text = text.replace("{abertura}", FRESH if cfg.remote.natural_voice else recorded)
     user = cfg.user_name or "quem usa este computador"
     return text.replace("{name}", cfg.name).replace("{user}", user)
 

@@ -15,8 +15,8 @@ VOICES = {"en": "en-US-EmmaMultilingualNeural", "es": "es-MX-DaliaNeural", "ja":
           "it": "it-IT-ElsaNeural", "de": "de-DE-KatjaNeural", "ko": "ko-KR-SunHiNeural", "zh": "zh-CN-XiaoyiNeural"}
 SCRIPTS = (("ja", re.compile(r"[\u3040-\u30ff]")), ("ko", re.compile(r"[\uac00-\ud7af]")), ("zh", re.compile(r"[\u4e00-\u9fff]")))
 # emoção → (Hz a mais, % de ritmo a mais)
-MOODS = {"happy": (12, 4), "excited": (24, 10), "surprised": (22, 5), "teasing": (10, 0), "smug": (-4, -4), "embarrassed": (14, -6),
-         "sad": (-18, -14), "angry": (-6, 8), "bored": (-16, -12), "relaxed": (0, -4), "confused": (12, -4)}
+MOODS = {"happy": (4, 2), "excited": (8, 5), "surprised": (8, 3), "teasing": (3, 0), "smug": (-2, -2), "embarrassed": (4, -4),
+         "sad": (-8, -10), "angry": (-3, 5), "bored": (-6, -8), "relaxed": (0, -3), "confused": (4, -2)}
 QUIET = 0.01
 # Medido em 28/12: o serviço aceita o pedido e, em cerca de metade das vezes, derruba a conexão 2,5 s depois sem mandar som.
 # Dois pedidos correm juntos, outro entra a cada MORE_S ou assim que um cai, e o primeiro que terminar vale.
