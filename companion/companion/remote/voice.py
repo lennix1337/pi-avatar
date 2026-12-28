@@ -22,6 +22,7 @@ log = logging.getLogger("companion.remote")
 CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
 TALKING_S = 25.0            # depois de uma troca, ele responde sem repetir o nome dela
+EARLY_MS = 190              # nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
 MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
 MAX_TEXT = 4000
@@ -47,6 +48,7 @@ class Mic:
         self.rest = np.zeros(0, np.float32)
         self.clock = 0.0
         self.to_her = False
+        self.early: asyncio.Future | None = None
 
     def push(self, audio: np.ndarray, threshold: float | None) -> list[tuple[str, object]]:
         events: list[tuple[str, object]] = []
@@ -126,8 +128,17 @@ class RemoteVoice(VoiceIO):
             mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad()))
             mic.to_her = msg.get("to_her") is True
             self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
+            self._ahead(mic)
         elif kind == "mic_off":
             self._on_leave(body)
+
+    def _ahead(self, mic: Mic) -> None:
+        """Transcreve na pausa, sem esperar a certeza de que ele terminou."""
+        said = mic.segmenter.paused(EARLY_MS)
+        if said is None:
+            mic.early = None
+        elif mic.early is None:
+            mic.early = asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, said)
 
     def _on_leave(self, body: Body) -> None:
         mic = self._mics.pop(body, None)
@@ -142,7 +153,7 @@ class RemoteVoice(VoiceIO):
             elif kind == "drop":
                 self._nothing()
             elif kind == "end":
-                self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her))
+                self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her, self._mics[body].early if body in self._mics else None))
 
     @property
     def _in_talk(self) -> bool:
@@ -152,8 +163,8 @@ class RemoteVoice(VoiceIO):
         if self.on_speech_nothing:
             self.on_speech_nothing()
 
-    async def _transcribe(self, body: Body, audio: np.ndarray, ended_at: float, to_her: bool) -> None:
-        text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio)
+    async def _transcribe(self, body: Body, audio: np.ndarray, ended_at: float, to_her: bool, early: asyncio.Future | None) -> None:
+        text = await (early or asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio))
         log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
         if len(text) > 1 and (to_her or self._called.search(text)):
             body.used_at = time.monotonic()
