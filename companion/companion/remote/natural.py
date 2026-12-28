@@ -18,7 +18,7 @@ import soundfile as sf
 log = logging.getLogger("companion.natural")
 RATE = 24000
 LANGS = {"pt": "pt-BR", "en": None, "es": None, "fr": None, "it": None, "de": None}
-SLOW = 0.9          # gerou mais devagar que isto (tempo / duração): a máquina está cheia
+SLOW = 1.0          # gerou mais devagar que isto (tempo / duração): a máquina está cheia
 LIGHT_S = 60.0      # tempo no modelo leve antes de tentar o bom de novo
 FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
 
