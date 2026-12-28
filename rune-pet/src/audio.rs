@@ -65,13 +65,27 @@ pub fn stop() {
     let _ = PLAYER.commands.send(Command::Stop);
 }
 
+/// A new frame takes about this long to reach the screen, so the mouth is drawn a little ahead.
+const LEAD_SEC: f32 = 0.020;
+
+/// The mouth `t` seconds into a track, between its two nearest frames.
+pub fn shape(track: &[[f32; 5]], fps: f32, t: f32) -> Visemes {
+    let at = (t * fps).max(0.0);
+    let frame = |i: usize| track.get(i).copied().unwrap_or_default();
+    let (a, b, k) = (frame(at as usize), frame(at as usize + 1), at.fract());
+    let [aa, ih, ou, ee, oh] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+    Visemes { aa, ih, ou, ee, oh }
+}
+
 /// The mouth for the sound coming out of the speaker right now.
 pub fn mouth() -> Option<Visemes> {
     let guard = lock(&PLAYER.now);
     let p = guard.as_ref()?;
-    let t = Instant::now().saturating_duration_since(p.started).as_secs_f32();
-    let [aa, ih, ou, ee, oh] = p.sentence.mouth.get((t * p.sentence.fps) as usize).copied().unwrap_or_default();
-    Some(Visemes { aa, ih, ou, ee, oh })
+    let started = p.started.checked_duration_since(Instant::now()).map_or_else(
+        || p.started.elapsed().as_secs_f32(),
+        |wait| -wait.as_secs_f32(),
+    );
+    Some(shape(&p.sentence.mouth, p.sentence.fps, started + LEAD_SEC))
 }
 
 /// Whether this body plays sound: not muted, and there is a device.
