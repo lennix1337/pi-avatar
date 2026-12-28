@@ -57,7 +57,8 @@ class Mic:
 
 
 class RemoteVoice(VoiceIO):
-    def __init__(self, server: BodyServer, speech, make_vad):
+    def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",)):
+        self.fillers = fillers
         self.server, self.speech, self.make_vad = server, speech, make_vad
         self._heard: asyncio.Queue[Utterance] = asyncio.Queue()
         self._mics: dict[Body, Mic] = {}
@@ -78,7 +79,7 @@ class RemoteVoice(VoiceIO):
         self._spawn(self._warm())
 
     async def _warm(self) -> None:
-        await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm)
+        await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm, self.fillers)
         log.info("voz pronta")
 
     async def close(self) -> None:

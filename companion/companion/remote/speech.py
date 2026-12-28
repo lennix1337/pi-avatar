@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -49,13 +50,19 @@ class Speech:
     def __init__(self, voice: str = "F1", steps: int = 5, threads: int = 2):
         self.voice, self.steps, self.threads = voice, steps, threads
         self._tts = self._style = self._stt = None
+        self._short = lru_cache(64)(self._make)
 
-    def warm(self) -> None:
-        self.synth("Oi.", "neutral")
+    def warm(self, texts: tuple[str, ...] = ("Oi.",)) -> None:
+        """Carrega os modelos e deixa prontas as falas curtas que cobrem o silêncio."""
+        for text in texts:
+            self.synth(text, "neutral")
         self.transcribe(np.zeros(MIC_SR, np.float32))
 
     def synth(self, text: str, emotion: str) -> tuple[np.ndarray, list[list[float]]]:
-        """PCM int16 mono a OUT_RATE e a boca a FPS."""
+        """PCM int16 mono a OUT_RATE e a boca a FPS. Fala curta se repete muito: fica guardada."""
+        return (self._short if len(text) <= 24 else self._make)(text, emotion)
+
+    def _make(self, text: str, emotion: str) -> tuple[np.ndarray, list[list[float]]]:
         if self._tts is None:
             from supertonic import TTS
 

@@ -10,7 +10,7 @@ import logging
 import sys
 from pathlib import Path
 
-from .app import Companion
+from .app import FILLERS, Companion
 from .brain import persona
 from .brain.llm import LLM, FakeLLM, PiRpcLLM
 from .brain.memory import SUMMARIZER_SYSTEM, Memory
@@ -69,7 +69,7 @@ def create_remote(cfg: Config):
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
     server.greeting = lambda: [work.for_body()] if work.board else []
     work.on_change = server.broadcast
-    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads), SileroOnnx), server, work
+    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads), SileroOnnx, FILLERS), server, work
 
 
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:
