@@ -1,15 +1,19 @@
-"""A voz natural, no processador desta máquina: Pokka Mini no timbre de uma gravação nossa (`vozes/`)."""
+"""A voz natural, no processador desta máquina: o Pokka repete o timbre e o tom de gravações nossas (`vozes/<nome>/`), uma por emoção.
+
+As risadas são gravações prontas (`risos/<som>-<n>.flac`): o modelo só fala."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import AsyncIterator
 
 import numpy as np
+import soundfile as sf
 
 log = logging.getLogger("companion.natural")
 RATE = 24000
@@ -19,10 +23,12 @@ FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, 
 
 class NaturalVoice:
     def __init__(self, name: str):
-        self.file = Path(__file__).parent / "vozes" / f"{name}.flac"
+        self.folder = Path(__file__).parent / "vozes" / name
         self.ready = False
         self._pool = ThreadPoolExecutor(1)   # uma frase por vez, na ordem
-        self._engine = self._voice = None
+        self._engine = None
+        self._tones: dict[str, np.ndarray] = {}
+        self._laughs: dict[str, list[np.ndarray]] = {}
 
     async def load(self) -> None:
         await asyncio.get_running_loop().run_in_executor(self._pool, self._load)
@@ -32,26 +38,36 @@ class NaturalVoice:
         from pokka import PokkaTTS
 
         t0 = time.monotonic()
-        self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="mini", backend="cpu")
-        self._voice = self._engine.encode_voice(str(self.file))
-        for _ in self._stream("Oi, tudo bem?", "pt"):
+        self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="pokka", backend="cpu")
+        self._tones = {f.stem: self._engine.encode_voice(str(f)) for f in self.folder.glob("*.flac")}
+        for f in sorted(self.folder.glob("risos/*.flac")):
+            self._laughs.setdefault(f.stem.partition("-")[0], []).append(sf.read(f, dtype="float32")[0])
+        for _ in self._stream("Oi, tudo bem?", "pt", "neutral"):
             pass
         log.info("voz natural pronta em %.1f s", time.monotonic() - t0)
 
-    def _stream(self, text: str, lang: str):
-        return self._engine.stream(text, lang, voice=self._voice, variety=LANGS[lang])
+    def _stream(self, text: str, lang: str, emotion: str):
+        return self._engine.stream(text, lang, voice=self._tones.get(emotion, self._tones["neutral"]), variety=LANGS[lang])
+
+    def laugh(self, name: str) -> np.ndarray | None:
+        """Uma das gravações desse riso, nunca a mesma duas vezes seguidas."""
+        takes = self._laughs.get(name)
+        if not takes:
+            return None
+        takes.append(takes.pop(random.randrange(max(1, len(takes) - 1))))
+        return takes[-1]
 
     def speaks(self, lang: str) -> bool:
         return self.ready and lang in LANGS
 
-    async def pieces(self, text: str, lang: str) -> AsyncIterator[np.ndarray]:
+    async def pieces(self, text: str, lang: str, emotion: str) -> AsyncIterator[np.ndarray]:
         """Som em float32 a RATE, em pedaços prontos para tocar."""
         loop, out, stop = asyncio.get_running_loop(), asyncio.Queue(), False
 
         def make() -> None:
             held, size = [], int(FIRST_S * RATE)
             try:
-                for chunk in () if stop else self._stream(text, lang):
+                for chunk in () if stop else self._stream(text, lang, emotion):
                     if stop:
                         return
                     held.append(np.asarray(chunk, np.float32).reshape(-1))

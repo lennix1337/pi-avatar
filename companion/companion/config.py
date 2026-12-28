@@ -42,7 +42,7 @@ class RemoteConfig:
     assistant_file: str = ""        # JSON com `endpoint` e `token` do serviço que recebe os pedidos; o token também protege o ws
     profile_dir: str = ""           # pasta do coordenador: a conversa escrita entra na fala, e a fala vira voz.jsonl lá
     names: list = field(default_factory=lambda: ["rika", "rica", "ricka", "hika", "erika"])  # com o microfone aberto, só responde quando chamada; [] = responde a tudo
-    natural_voice: str = ""         # "doce" ou "animada" (remote/vozes): voz no processador desta máquina; vazio = só a neural
+    natural_voice: str = ""         # pasta de remote/vozes, ex.: "rika": voz no processador desta máquina; vazio = só a neural
     hands_host: str = ""            # nome SSH do PC em que ela mexe; vazio = sem mãos
     hands_model: str = "anthropic/claude-haiku-5-5"
     hands_extensions: list = field(default_factory=lambda: ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"])

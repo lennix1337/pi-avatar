@@ -12,9 +12,9 @@ Restart=always
 RestartSec=5
 # Reabre uma vez por semana: é quando o certificado de 90 dias se renova.
 RuntimeMaxSec=7d
-MemoryMax=4G
+MemoryMax=5G
 # A conversa não espera os especialistas: com a VM cheia, a voz pega a CPU primeiro. Parada, ela não usa nada.
-CPUWeight=2000
+CPUWeight=10000
 UMask=0077
 
 [Install]

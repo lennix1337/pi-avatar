@@ -319,6 +319,7 @@ class Companion:
 
         on_audio = first_audio if ended_at else None
         self._said, self._partial = [], ""
+        self._emotion = "neutral"   # o tom de uma resposta não sobra para a seguinte
         self._chain, self._last_id = [], None
         self._set_state(listening=False, thinking=True, speaking=False)
         queue: asyncio.Queue = asyncio.Queue()
@@ -426,8 +427,9 @@ class Companion:
         emotion = seg.emotion or self._emotion
         self._emotion = emotion
         speak = None
-        if seg.text:
-            extra = {**({"on_first_audio": on_audio} if on_audio else {}), **({"lang": seg.lang} if seg.lang and self.work else {})}
+        if seg.text or seg.laugh:
+            extra = {**({"on_first_audio": on_audio} if on_audio else {}), **({"lang": seg.lang} if seg.lang and self.work else {}),
+                     **({"laugh": seg.laugh} if seg.laugh and self.work else {})}
             coro = self.voice.speak(seg.text, emotion, self._on_mouth, **extra)
             speak = asyncio.ensure_future(coro)
         prev = self._chain[-1] if self._chain else None

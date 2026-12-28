@@ -189,11 +189,11 @@ class RemoteVoice(VoiceIO):
         return True
 
     async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None,
-                    lang: str = "pt") -> None:
+                    lang: str = "pt", laugh: str | None = None) -> None:
         task = asyncio.current_task()
         self._speaking.add(task)
         ready: asyncio.Queue = asyncio.Queue()
-        maker = asyncio.create_task(self._make(text, emotion, lang, ready))
+        maker = asyncio.create_task(self._make(text, emotion, lang, laugh, ready))
         try:
             async with self._play:
                 ends_at = 0.0
@@ -213,9 +213,13 @@ class RemoteVoice(VoiceIO):
             if not self._speaking and time.monotonic() < self._talking_until:  # fala que ela puxou não abre a escuta
                 self._talking_until = time.monotonic() + REPLY_S
 
-    async def _make(self, text: str, emotion: str, lang: str, ready: asyncio.Queue) -> None:
+    async def _make(self, text: str, emotion: str, lang: str, laugh: str | None, ready: asyncio.Queue) -> None:
         try:
-            if self.natural and self.natural.speaks(lang) and self.server.speaker and await self._make_natural(text, lang, ready):
+            if laugh and self.natural and self.server.speaker and (audio := self.natural.laugh(laugh)) is not None:
+                self._put_natural(audio, ready)
+            if not text:
+                return
+            if self.natural and self.natural.speaks(lang) and self.server.speaker and await self._make_natural(text, lang, self._tone(emotion), ready):
                 return
             async with self._synth:
                 # A voz neural é rápida e perde a entonação se a frase for picada.
@@ -230,16 +234,25 @@ class RemoteVoice(VoiceIO):
         finally:
             ready.put_nowait(None)
 
-    async def _make_natural(self, text: str, lang: str, ready: asyncio.Queue) -> bool:
+    @staticmethod
+    def _tone(emotion: str) -> str:
+        """De madrugada, o que não pede emoção sai baixinho."""
+        late = not 6 <= time.localtime().tm_hour < 23
+        return "relaxed" if late and emotion == "neutral" else emotion
+
+    def _put_natural(self, audio: np.ndarray, ready: asyncio.Queue) -> None:
+        pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        ready.put_nowait((pcm, self.speech.mouth(audio, NATURAL_RATE), audio.size / NATURAL_RATE, NATURAL_RATE))
+
+    async def _make_natural(self, text: str, lang: str, emotion: str, ready: asyncio.Queue) -> bool:
         """Falso quando nada saiu: a outra voz diz a frase inteira."""
         t0, total = time.monotonic(), 0.0
         try:
-            async with aclosing(self.natural.pieces(text, lang)) as pieces_:
+            async with aclosing(self.natural.pieces(text, lang, emotion)) as pieces_:
                 async for audio in pieces_:
                     if not total:
                         log.info("voz natural: 1º som em %.2f s", time.monotonic() - t0)
-                    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
-                    ready.put_nowait((pcm, self.speech.mouth(audio, NATURAL_RATE), audio.size / NATURAL_RATE, NATURAL_RATE))
+                    self._put_natural(audio, ready)
                     total += audio.size / NATURAL_RATE
         except Exception:
             log.exception("a voz natural parou depois de %.1f s", total)
