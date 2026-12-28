@@ -151,11 +151,12 @@ class RemoteVoice(VoiceIO):
         self._caption = caption
         return True
 
-    async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None) -> None:
+    async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None,
+                    lang: str = "pt") -> None:
         task = asyncio.current_task()
         self._speaking.add(task)
         ready: asyncio.Queue = asyncio.Queue()
-        maker = asyncio.create_task(self._make(text, emotion, ready))
+        maker = asyncio.create_task(self._make(text, emotion, lang, ready))
         try:
             async with self._play:
                 ends_at = 0.0
@@ -173,15 +174,16 @@ class RemoteVoice(VoiceIO):
             maker.cancel()
             self._speaking.discard(task)
 
-    async def _make(self, text: str, emotion: str, ready: asyncio.Queue) -> None:
+    async def _make(self, text: str, emotion: str, lang: str, ready: asyncio.Queue) -> None:
         try:
             async with self._synth:
-                for part in pieces(text):
+                # A voz neural é rápida e perde a entonação se a frase for picada.
+                for part in [text] if self.speech.neural else pieces(text):
                     if not self.server.speaker:
                         ready.put_nowait((b"", [], len(part) / CPS))
                         continue
                     t0 = time.monotonic()
-                    audio, mouth = await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.synth, part, emotion)
+                    audio, mouth = await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.synth, part, emotion, lang)
                     log.info("falei %.1f s em %.2f s", audio.size / OUT_RATE, time.monotonic() - t0)
                     ready.put_nowait((audio.tobytes(), mouth, audio.size / OUT_RATE))
         finally:

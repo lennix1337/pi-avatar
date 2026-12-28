@@ -40,7 +40,10 @@ class RemoteConfig:
     ws_port: int = 47801            # WebSocket local, atrás do servidor do painel
     board_url: str = ""             # quadro do trabalho em JSON
     assistant_file: str = ""        # JSON com `endpoint` e `token` do serviço que recebe os pedidos; o token também protege o ws
-    voice: str = "F1"
+    neural_voice: str = ""          # voz da Microsoft (ex.: pt-BR-ThalitaMultilingualNeural); vazio = só a local, nada sai da máquina
+    pitch: int = 35                 # Hz acima do natural
+    rate: int = 8                   # % acima do ritmo natural
+    voice: str = "F1"               # voz local; também cobre quando a neural falha
     steps: int = 5                  # passos do TTS: menos é mais rápido e mais áspero
     threads: int = 2
 
