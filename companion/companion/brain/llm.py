@@ -26,7 +26,7 @@ class LLM(ABC):
     async def close(self) -> None: ...
 
     @abstractmethod
-    def stream(self, prompt: str) -> AsyncIterator[str]:
+    def stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         """Pedaços de texto da resposta. Fechar o gerador (ou cancelar a task) aborta a geração."""
 
     @abstractmethod
@@ -190,7 +190,7 @@ class PiRpcLLM(LLM):
         except (asyncio.TimeoutError, LLMError, OSError):
             await self._restart()
 
-    async def stream(self, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         async with self._lock:
             await self._ready()
             sink: asyncio.Queue = asyncio.Queue()
@@ -200,7 +200,7 @@ class PiRpcLLM(LLM):
             t0 = loop.time()
             self.first_token_s = None
             try:
-                resp = await self._command({"type": "prompt", "message": prompt})
+                resp = await self._command({"type": "prompt", "message": prompt, **({"images": [{"type": "image", "data": image, "mimeType": "image/jpeg"}]} if image else {})})
                 if not resp.get("success"):
                     raise LLMError(str(resp.get("error")))
                 while True:
@@ -263,7 +263,7 @@ class FakeLLM(LLM):
         idx = min(len(self.prompts) - 1, len(self.replies) - 1)
         return self.replies[idx]
 
-    async def stream(self, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         self.prompts.append(prompt)
         text = self._next(prompt)
         done = False

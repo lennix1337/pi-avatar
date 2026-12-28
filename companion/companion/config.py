@@ -34,6 +34,18 @@ class InitiativeConfig:
 
 
 @dataclass
+class RemoteConfig:
+    """Modo --remote: cérebro e voz aqui, corpos em outras máquinas (PROTOCOL.md, "Corpos remotos")."""
+    host: str = "127.0.0.1"         # endereço dos corpos TCP; na rede Tailscale, o IP desta máquina
+    ws_port: int = 47801            # WebSocket local, atrás do servidor do painel
+    board_url: str = ""             # quadro do trabalho em JSON
+    assistant_file: str = ""        # JSON com `endpoint` e `token` do serviço que recebe os pedidos; o token também protege o ws
+    voice: str = "F1"
+    steps: int = 5                  # passos do TTS: menos é mais rápido e mais áspero
+    threads: int = 2
+
+
+@dataclass
 class Config:
     name: str = "Jujuba"
     user_name: str = ""
@@ -43,7 +55,7 @@ class Config:
     model: str = "anthropic/claude-sonnet-5-5"
     summarizer_model: str = ""      # vazio = o mesmo modelo da conversa
     thinking: str = "off"
-    persona_path: str = ""          # vazio = persona embutida
+    persona_path: str = ""          # vazio = persona embutida; "coordenadora" = a que fala pelo trabalho
     profile_dir: str = ""           # vazio = %APPDATA%/pi-avatar
     history_window: int = 30        # mensagens na janela rolante
     summarize_after: int = 16       # mensagens novas que disparam o resumo
@@ -53,6 +65,7 @@ class Config:
     text_mode: bool = False         # true = conversa digitada (como --text), sem microfone nem áudio
     voice: dict = field(default_factory=dict)   # sobrepõe os padrões de companion/voice/config.py (tts, stt, listen, output...)
     initiative: InitiativeConfig = field(default_factory=InitiativeConfig)
+    remote: RemoteConfig = field(default_factory=RemoteConfig)
 
     @property
     def profile(self) -> Path:

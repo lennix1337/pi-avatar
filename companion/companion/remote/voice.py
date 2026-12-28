@@ -1,0 +1,158 @@
+"""A voz em modo remoto: sintetiza aqui, toca no corpo em que ele está; ouve o microfone que o corpo manda."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import AsyncIterator
+
+import numpy as np
+
+from ..voice.lipsync import resample
+from ..voice.vad import Segmenter, SegmenterConfig
+from ..voiceapi import FirstAudioFn, MouthFn, Utterance, VoiceIO
+from .bodies import Body, BodyServer
+from .speech import FPS, FRAME, MIC_SR, OUT_RATE
+
+log = logging.getLogger("companion.remote")
+CPS = 16.0                  # ritmo da legenda quando ninguém ouve
+WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
+MAX_IMAGE = 3 << 20
+MAX_TEXT = 4000
+
+
+class Mic:
+    """O microfone aberto de um corpo: quadros de 32 ms → fala."""
+
+    def __init__(self, vad):
+        self.vad = vad
+        self.segmenter = Segmenter(SegmenterConfig())
+        self.rest = np.zeros(0, np.float32)
+        self.clock = 0.0
+
+    def push(self, audio: np.ndarray, threshold: float | None) -> list[tuple[str, object]]:
+        events: list[tuple[str, object]] = []
+        self.rest = np.concatenate([self.rest, audio])
+        while self.rest.size >= FRAME:
+            frame, self.rest = self.rest[:FRAME], self.rest[FRAME:]
+            self.clock += FRAME / MIC_SR
+            events += self.segmenter.push(frame, self.vad(frame), self.clock, threshold)
+        return events
+
+
+class RemoteVoice(VoiceIO):
+    def __init__(self, server: BodyServer, speech, make_vad):
+        self.server, self.speech, self.make_vad = server, speech, make_vad
+        self._heard: asyncio.Queue[Utterance] = asyncio.Queue()
+        self._mics: dict[Body, Mic] = {}
+        self._image: str | None = None
+        self._speaking: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task] = set()
+        self._synth, self._play = asyncio.Lock(), asyncio.Lock()
+        self._ids = 0
+        # Uma thread por modelo: a fala dele é transcrita sem esperar a síntese da frase que ele acabou de cortar.
+        self._mouth_pool, self._ear_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+        server.on_body = self._on_body
+        server.on_leave = self._on_leave
+
+    async def start(self) -> None:
+        self._spawn(self._warm())
+
+    async def _warm(self) -> None:
+        await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm)
+        log.info("voz pronta")
+
+    async def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        self._mouth_pool.shutdown(wait=False, cancel_futures=True)
+        self._ear_pool.shutdown(wait=False, cancel_futures=True)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception():
+            log.error("a voz falhou", exc_info=task.exception())
+
+    # --- ouvir --------------------------------------------------------
+    async def listen(self) -> AsyncIterator[Utterance]:
+        while True:
+            yield await self._heard.get()
+
+    def _utter(self, text: str, ended_at: float) -> None:
+        image, self._image = self._image, None
+        self._heard.put_nowait(Utterance(text, ended_at, ended_at, image))
+
+    def _on_body(self, body: Body, msg: dict) -> None:
+        kind = msg["t"]
+        if kind == "text" and isinstance(msg.get("text"), str) and msg["text"].strip():
+            self._utter(msg["text"].strip()[:MAX_TEXT], time.monotonic())
+        elif kind == "see" and isinstance(msg.get("jpeg"), str) and len(msg["jpeg"]) <= MAX_IMAGE:
+            self._image = msg["jpeg"]
+        elif kind == "mic":
+            rate = int(msg.get("rate", MIC_SR))
+            if not 8000 <= rate <= 96000:
+                return
+            audio = np.frombuffer(base64.b64decode(msg.get("pcm", "")), "<i2").astype(np.float32) / 32768
+            mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad()))
+            self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None))
+        elif kind == "mic_off":
+            self._on_leave(body)
+
+    def _on_leave(self, body: Body) -> None:
+        mic = self._mics.pop(body, None)
+        if mic:
+            self._events(body, mic.segmenter.flush(mic.clock))
+
+    def _events(self, body: Body, events: list[tuple[str, object]]) -> None:
+        for kind, value in events:
+            if kind == "start" and self.on_speech_start:
+                self.on_speech_start()
+            elif kind == "end":
+                self._spawn(self._transcribe(body, value.audio, time.monotonic()))
+
+    async def _transcribe(self, body: Body, audio: np.ndarray, ended_at: float) -> None:
+        text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio)
+        log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
+        if len(text) > 1:
+            self.server.broadcast({"t": "heard", "text": text})
+            self._utter(text, ended_at)
+
+    # --- falar --------------------------------------------------------
+    async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None) -> None:
+        task = asyncio.current_task()
+        self._speaking.add(task)
+        try:
+            pcm, mouth = b"", []
+            async with self._synth:
+                if self.server.speaker:
+                    t0 = time.monotonic()
+                    audio, mouth = await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.synth, text, emotion)
+                    pcm = audio.tobytes()
+                    log.info("falei %.1f s em %.2f s", audio.size / OUT_RATE, time.monotonic() - t0)
+            seconds = len(pcm) / 2 / OUT_RATE or len(text) / CPS
+            async with self._play:
+                self._ids += 1
+                msg = {"t": "audio", "id": f"a{self._ids}", "rate": OUT_RATE, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": ""}
+                speaker = self.server.speaker
+                self.server.broadcast(msg, but=speaker if pcm else None)
+                if speaker and pcm:
+                    speaker.send_json({**msg, "pcm": base64.b64encode(pcm).decode()})
+                    if on_first_audio:
+                        on_first_audio(time.monotonic())
+                await asyncio.sleep(seconds)
+        finally:
+            self._speaking.discard(task)
+
+    def cancel(self) -> None:
+        for task in list(self._speaking):
+            if task is not asyncio.current_task():
+                task.cancel()
+        self.server.broadcast({"t": "stop"})

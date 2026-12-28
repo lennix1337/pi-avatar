@@ -1,0 +1,18 @@
+[Unit]
+Description=Rika: cérebro e voz, para o painel e o pet do PC
+After=network-online.target jarvis-assistant.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/projetos/pi-avatar/companion
+ExecStart=%h/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+MemoryMax=4G
+CPUWeight=60
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
