@@ -68,7 +68,8 @@ pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion
 - **Microfone**: desligado até ele ligar, no cartão ou na bandeja. Vai em blocos de 40 ms a 16 kHz e nada é
   guardado. Aberto, há um selo âmbar ao lado dela e o botão do cartão fica âmbar.
 - **Tecla de falar** (`src/keys.rs`): Ctrl+Alt+R, ou a de `talk_key` em `pet.json` (ex.: `"Ctrl+Shift+F9"`). Segurar abre o
-  microfone enquanto dura, e o áudio vai com `to_her`. Um toque curto liga ou desliga o microfone, como o botão do cartão.
+  microfone enquanto dura, e o áudio vai com `to_her`. Um toque curto liga ou desliga o microfone, como o botão do cartão. Aberto, ele fica aberto
+  também nas próximas vezes (`"mic": true` em `pet.json`), ela só responde ao nome, e o silêncio não sai do PC.
 - **Parar**: Esc duas vezes em 480 ms, de qualquer programa, corta a voz e manda `halt`. Só vale enquanto ela fala ou
   mexe no PC (`board.hands`). Nesse caso há também um selo âmbar perto dela e "Parar" no topo do cartão.
 - **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo,

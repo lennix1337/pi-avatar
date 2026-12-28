@@ -125,16 +125,16 @@ class RemoteVoice(VoiceIO):
             audio = np.frombuffer(base64.b64decode(msg.get("pcm", "")), "<i2").astype(np.float32) / 32768
             mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad()))
             mic.to_her = msg.get("to_her") is True
-            self._events(mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
+            self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
         elif kind == "mic_off":
             self._on_leave(body)
 
     def _on_leave(self, body: Body) -> None:
         mic = self._mics.pop(body, None)
         if mic:
-            self._events(mic.segmenter.flush(mic.clock), mic.to_her)
+            self._events(body, mic.segmenter.flush(mic.clock), mic.to_her)
 
-    def _events(self, events: list[tuple[str, object]], to_her: bool) -> None:
+    def _events(self, body: Body, events: list[tuple[str, object]], to_her: bool) -> None:
         for kind, value in events:
             to_her = to_her or self._in_talk
             if kind == "start" and to_her and self.on_speech_start:
@@ -142,7 +142,7 @@ class RemoteVoice(VoiceIO):
             elif kind == "drop":
                 self._nothing()
             elif kind == "end":
-                self._spawn(self._transcribe(value.audio, time.monotonic(), to_her))
+                self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her))
 
     @property
     def _in_talk(self) -> bool:
@@ -152,10 +152,11 @@ class RemoteVoice(VoiceIO):
         if self.on_speech_nothing:
             self.on_speech_nothing()
 
-    async def _transcribe(self, audio: np.ndarray, ended_at: float, to_her: bool) -> None:
+    async def _transcribe(self, body: Body, audio: np.ndarray, ended_at: float, to_her: bool) -> None:
         text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio)
         log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
         if len(text) > 1 and (to_her or self._called.search(text)):
+            body.used_at = time.monotonic()
             self.server.broadcast({"t": "heard", "text": text})
             self._utter(text, ended_at)
         else:

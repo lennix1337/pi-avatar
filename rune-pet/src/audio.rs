@@ -12,6 +12,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 
 use crate::companion;
+use crate::config;
 use crate::protocol::{self, Sentence, Visemes};
 
 const TICK: Duration = Duration::from_millis(10);
@@ -21,6 +22,8 @@ const LINGER: Duration = Duration::from_millis(1500);
 const MAX_QUEUED_SAMPLES: usize = 16 * 1024 * 1024;
 const MIC_RATE: u32 = 16_000;
 const MIC_CHUNK: usize = 640; // 40 ms
+/// A headset that was off when the microphone should open is tried again this often.
+const MIC_RETRY: Duration = Duration::from_secs(5);
 
 struct Playing {
     sentence: Sentence,
@@ -222,15 +225,21 @@ fn set_mic(mic: Mic) {
 }
 
 /// Opens or closes the microphone. The indicator lights before the device opens.
-pub fn toggle_mic() {
-    let on = mic() != Mic::On;
+pub fn open_mic(on: bool) {
     set_mic(if on { Mic::On } else { Mic::Off });
     let _ = MIC_THREAD.send(on);
 }
 
+/// His choice, by the button, the tray or a tap of the talk key: it also holds the next time she starts.
+pub fn toggle_mic() {
+    let on = mic() == Mic::Off;
+    open_mic(on);
+    config::save_mic(on);
+}
+
 /// Shorter than this, the talk key is a tap that opens or closes the microphone.
 const TAP: Duration = Duration::from_millis(250);
-/// Since when he holds the talk key, and whether the microphone was already open.
+/// Since when he holds the talk key, and whether the microphone was already open: then it stays open after.
 static HELD: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 fn held() -> MutexGuard<'static, Option<(Instant, bool)>> {
@@ -238,41 +247,54 @@ fn held() -> MutexGuard<'static, Option<(Instant, bool)>> {
 }
 
 pub fn talk_down() {
-    let open = mic() == Mic::On;
+    let open = mic() != Mic::Off;
     *held() = Some((Instant::now(), open));
     if !open {
-        toggle_mic();
+        open_mic(true);
     }
 }
 
 pub fn talk_up() {
     let Some((since, was_open)) = held().take() else { return };
-    let tap = since.elapsed() < TAP;
-    if mic() == Mic::On && (was_open || !tap) {
-        toggle_mic();
+    if since.elapsed() < TAP {
+        open_mic(!was_open);
+        config::save_mic(!was_open);
+    } else if was_open {
+        // What he said while holding the key ends here, and is for her.
+        companion::send(protocol::mic_off_line());
+    } else {
+        open_mic(false);
     }
 }
 
 fn run_mic(wanted: &Receiver<bool>) {
     let mut input: Option<(Stream, Arc<AtomicBool>)> = None;
+    let mut on = false;
     loop {
-        let on = match wanted.recv_timeout(if input.is_some() { Duration::from_millis(500) } else { Duration::MAX }) {
+        let wait = if input.is_some() { Duration::from_millis(500) } else if on { MIC_RETRY } else { Duration::MAX };
+        on = match wanted.recv_timeout(wait) {
             Ok(on) => on,
             Err(RecvTimeoutError::Timeout) if input.as_ref().is_some_and(|(_, broken)| broken.load(Ordering::Relaxed)) => {
                 // The device went away: follow the new default one.
                 input = None;
                 true
             }
+            Err(RecvTimeoutError::Timeout) if input.is_none() => on,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if on && input.is_none() {
             match open_input() {
-                Ok(stream) => input = Some(stream),
+                Ok(stream) => {
+                    input = Some(stream);
+                    set_mic(Mic::On);
+                }
                 Err(e) => {
-                    eprintln!("sem microfone: {e}");
+                    if mic() != Mic::Failed {
+                        eprintln!("sem microfone: {e}");
+                        companion::send(protocol::mic_off_line());
+                    }
                     set_mic(Mic::Failed);
-                    companion::send(protocol::mic_off_line());
                 }
             }
         } else if !on && input.take().is_some() {
@@ -296,6 +318,40 @@ fn open_input() -> Result<(Stream, Arc<AtomicBool>), cpal::Error> {
     Ok((stream, broken))
 }
 
+/// Keeps silence on this PC: only sound goes out, with the moment before it and the pause that ends a sentence.
+/// The companion still decides what is speech; this only spares the network while the microphone is open all day.
+#[derive(Default)]
+struct Gate {
+    before: VecDeque<Vec<i16>>,
+    /// Loudness of the room, following quiet at once and noise slowly.
+    room: f32,
+    /// Chunks still to send after the last sound.
+    left: u32,
+}
+
+impl Gate {
+    const BEFORE: usize = 12; // 480 ms
+    const AFTER: u32 = 30; // 1.2 s: longer than the pause that ends a sentence
+    const FAINT: f32 = 40.0;
+
+    fn pass(&mut self, chunk: Vec<i16>, always: bool) -> Vec<Vec<i16>> {
+        let level = (chunk.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>() / chunk.len() as f32).sqrt();
+        self.room = if level < self.room { level } else { (self.room * 1.004 + 0.02).min(level) };
+        if always || level > (self.room * 2.0).max(Self::FAINT) {
+            self.left = Self::AFTER;
+        }
+        self.before.push_back(chunk);
+        if self.left > 0 {
+            self.left -= 1;
+            return self.before.drain(..).collect();
+        }
+        if self.before.len() > Self::BEFORE {
+            self.before.pop_front();
+        }
+        Vec::new()
+    }
+}
+
 /// Mixes to mono and averages down to 16 kHz, one `mic` line per 40 ms.
 fn capture<T>(device: &cpal::Device, config: StreamConfig, broken: Arc<AtomicBool>) -> Result<Stream, cpal::Error>
 where
@@ -306,6 +362,7 @@ where
     let (mut sum, mut count, mut phase) = (0.0f32, 0u32, 0u32);
     let mut chunk: Vec<i16> = Vec::with_capacity(MIC_CHUNK);
     let mut waiting: Vec<Vec<i16>> = Vec::new();
+    let mut gate = Gate::default();
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -327,7 +384,7 @@ where
                     let since = held().map(|(since, _)| since);
                     // Until it is known whether this is a tap or a hold, the sound waits here.
                     if since.is_none_or(|t| t.elapsed() >= TAP) {
-                        for chunk in waiting.drain(..) {
+                        for chunk in waiting.drain(..).flat_map(|c| gate.pass(c, since.is_some())) {
                             companion::send(protocol::mic_line(MIC_RATE, &chunk, since.is_some()));
                         }
                     }
