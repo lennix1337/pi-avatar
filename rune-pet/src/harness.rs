@@ -72,7 +72,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
             };
             MoodPresentation {
                 mood,
-                pose: "point",
+                pose: "idle",
                 expression: "neutral",
                 eyes_closed: false,
                 bubble_text: label,
