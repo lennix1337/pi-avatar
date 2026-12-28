@@ -3,6 +3,7 @@
 # Uso: scripts/setup-remote.sh [--service]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export PATH="$HOME/.local/bin:$PATH"
 # Um ambiente por checkout; o serviço chama o python dele direto.
 uv sync -q --extra remote --no-dev
 cache="${PI_AVATAR_MODELS:-$HOME/.cache/pi-avatar}"

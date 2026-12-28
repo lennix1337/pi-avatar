@@ -45,7 +45,7 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 `python -m companion --remote` põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
 `web/dist/rika.js` numa página, ou o `rune-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
 
-- `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`.
+- `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
 - `persona_path: "coordenadora"` troca a companhia pela coordenadora: ela lê o quadro do trabalho (`remote.board_url`) e, com a etiqueta
   `[encaminhar]`, entrega as palavras dele, sem mudar nada, ao serviço de `remote.assistant_file`. Ela não tem ferramentas.
 - Um corpo só entra se for um aparelho do mesmo dono na rede Tailscale, e nunca da própria máquina.
