@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import AsyncIterator
@@ -20,8 +21,20 @@ from .speech import FPS, FRAME, MIC_SR, OUT_RATE
 log = logging.getLogger("companion.remote")
 CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
+MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
 MAX_TEXT = 4000
+
+
+def pieces(text: str) -> list[str]:
+    """Trechos para sintetizar: a voz começa no primeiro, em vez de esperar a frase longa inteira."""
+    out = [""]
+    for part in re.split(r"(?<=[,;:])\s+", text):
+        if len(out[-1]) >= MIN_PIECE and len(part) >= MIN_PIECE // 2:
+            out.append(part)
+        else:
+            out[-1] = f"{out[-1]} {part}".strip()
+    return out
 
 
 class Mic:
@@ -140,31 +153,52 @@ class RemoteVoice(VoiceIO):
     async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None) -> None:
         task = asyncio.current_task()
         self._speaking.add(task)
+        ready: asyncio.Queue = asyncio.Queue()
+        maker = asyncio.create_task(self._make(text, emotion, ready))
         try:
-            pcm, mouth = b"", []
-            async with self._synth:
-                if self.server.speaker:
-                    t0 = time.monotonic()
-                    audio, mouth = await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.synth, text, emotion)
-                    pcm = audio.tobytes()
-                    log.info("falei %.1f s em %.2f s", audio.size / OUT_RATE, time.monotonic() - t0)
-            seconds = len(pcm) / 2 / OUT_RATE or len(text) / CPS
             async with self._play:
-                self._ids += 1
-                msg = {"t": "audio", "id": f"a{self._ids}", "rate": OUT_RATE, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": ""}
-                self._sounds += 1
-                if self._caption:
-                    self.server.broadcast(self._caption)
-                    self._caption = None
-                speaker = self.server.speaker
-                self.server.broadcast(msg, but=speaker if pcm else None)
-                if speaker and pcm:
-                    speaker.send_json({**msg, "pcm": base64.b64encode(pcm).decode()})
-                    if on_first_audio:
-                        on_first_audio(time.monotonic())
-                await asyncio.sleep(seconds)
+                ends_at = 0.0
+                while (piece := await ready.get()) is not None:
+                    pcm, mouth, seconds = piece
+                    if not ends_at:
+                        self._show_caption()
+                        if pcm and on_first_audio:
+                            on_first_audio(time.monotonic())
+                    self._sound(pcm, mouth, seconds)
+                    ends_at = max(ends_at, time.monotonic()) + seconds
+                await maker
+                await asyncio.sleep(max(0.0, ends_at - time.monotonic()))
         finally:
+            maker.cancel()
             self._speaking.discard(task)
+
+    async def _make(self, text: str, emotion: str, ready: asyncio.Queue) -> None:
+        try:
+            async with self._synth:
+                for part in pieces(text):
+                    if not self.server.speaker:
+                        ready.put_nowait((b"", [], len(part) / CPS))
+                        continue
+                    t0 = time.monotonic()
+                    audio, mouth = await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.synth, part, emotion)
+                    log.info("falei %.1f s em %.2f s", audio.size / OUT_RATE, time.monotonic() - t0)
+                    ready.put_nowait((audio.tobytes(), mouth, audio.size / OUT_RATE))
+        finally:
+            ready.put_nowait(None)
+
+    def _show_caption(self) -> None:
+        self._sounds += 1
+        if self._caption:
+            self.server.broadcast(self._caption)
+            self._caption = None
+
+    def _sound(self, pcm: bytes, mouth: list, seconds: float) -> None:
+        self._ids += 1
+        msg = {"t": "audio", "id": f"a{self._ids}", "rate": OUT_RATE, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": ""}
+        speaker = self.server.speaker if pcm else None
+        self.server.broadcast(msg, but=speaker)
+        if speaker:
+            speaker.send_json({**msg, "pcm": base64.b64encode(pcm).decode()})
 
     def cancel(self) -> None:
         for task in list(self._speaking):
