@@ -20,6 +20,7 @@ mod delight;
 mod harness;
 mod hit_mask;
 mod keys;
+mod motion;
 mod pacing;
 mod pet_state;
 mod poses;
@@ -173,7 +174,8 @@ impl PetAppState {
         pet.set_prefer_sit_first(sit_first);
         let figure = *FIGURE.get().expect("the character is loaded first");
         let snap = pet.snapshot();
-        let conv = Conversation::new(&library.poses, library.emotions);
+        let mut conv = Conversation::new(&library.poses, library.emotions);
+        conv.set_clips(motion::library().gestures());
         let blender = PoseBlender::new(library.poses, snap.pose, snap.expression, snap.facing);
 
         let mut harness = HarnessWatcher::new(state_file);
@@ -749,6 +751,7 @@ impl PetAppState {
         }
         self.card.big = self.is_big();
         self.card.key_taken = keys::taken();
+        keys::HANDS.store(self.hands().is_some(), Ordering::Relaxed);
         keys::ARMED.store(self.conv.speaking() || audio::mouth().is_some() || self.hands().is_some(), Ordering::Relaxed);
         if self.card != self.card_sent {
             self.card_sent = self.card.clone();
@@ -1102,7 +1105,12 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
         s.pet.on_double_click();
     }
     if let Some(url) = s.open_url.take() {
-        let _ = tx.open_url(&url);
+        if CLI.get().is_some_and(|c| c.test_instance) {
+            // A test never opens a page in his browser.
+            eprintln!("open {url}");
+        } else {
+            let _ = tx.open_url(&url);
+        }
     }
     let tray_state = TrayState {
         paused: s.pet.is_paused(),
@@ -1713,8 +1721,11 @@ fn scene_fit(s: &mut PetAppState) {
     {
         s.conv.handle(gesture);
     }
-    if kind == "lip" {
-        s.conv.handle(Incoming::State { listening: false, thinking: false, speaking: true });
+    if matches!(kind, "lip" | "talk" | "listen" | "think") {
+        s.conv.handle(Incoming::State { listening: kind == "listen", thinking: kind == "think", speaking: matches!(kind, "lip" | "talk") });
+        if let Some(kind) = protocol::EmotionKind::from_name(name) {
+            s.conv.handle(Incoming::Emotion { kind, intensity: 1.0 });
+        }
     }
     for i in 0..(seconds * 60.0).round() as usize {
         if kind == "lip" {
@@ -1846,6 +1857,7 @@ fn main() {
 
     let avatar_root = find_avatar_root();
     let library = load_pose_library(&avatar_root.join("poses.json")).expect("failed to load avatar poses.json");
+    motion::load(&avatar_root);
     let (character, vrm_model, figure) = first_character(&avatar_root, &library.poses);
     let _ = FIGURE.set(figure);
     let _ = FIRST.set(character.stem.clone());

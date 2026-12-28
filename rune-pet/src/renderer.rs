@@ -603,17 +603,8 @@ impl Compositor<PetAppState> for VrmCompositor {
 
         let dt = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
-        if view.mix > 0.0 {
-            let drift = f.rt.state.take_drift();
-            self.model.evaluate_live_frame(&pose_eval.pose, pose_eval.root_yaw, pose_eval.root_bob_y, view.mix, dt, drift, &mut self.rig_frame);
-        } else {
-            self.model.evaluate_frame(
-                &pose_eval.pose,
-                pose_eval.root_yaw,
-                pose_eval.root_bob_y,
-                &mut self.rig_frame,
-            );
-        }
+        let drift = f.rt.state.take_drift();
+        self.model.evaluate_live_frame(&pose_eval, dt, drift, &mut self.rig_frame);
 
         // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.
         // Its radii were tuned on the small window, 2.2 m tall.

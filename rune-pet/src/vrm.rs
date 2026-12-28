@@ -8,8 +8,9 @@ use bytemuck::{Pod, Zeroable};
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use crate::poses::Pose;
-use crate::springs::{self, SpringBone, SpringJoint, SpringState};
+use crate::motion::ClipPose;
+use crate::poses::{EvaluatedPose, Pose};
+use crate::springs::{SpringBone, SpringState, Springs};
 use crate::stream::{Figure, Lens};
 
 pub const MAX_TEXTURE_DIM: u32 = 2048;
@@ -126,7 +127,9 @@ pub struct VrmModel {
     pub title: String,
     /// VRoid skirt bones and the thigh each one hangs from.
     skirt: Vec<(usize, &'static str)>,
-    hair: Vec<SpringJoint>,
+    hair: Springs,
+    /// Of the hips at rest, before the fit.
+    hip_height: f32,
     /// Decoded HD RGBA textures indexed by glTF texture index; cleared after GPU upload to save RAM.
     pub textures: HashMap<usize, DecodedTexture>,
     pub nodes: Vec<VrmNode>,
@@ -240,6 +243,16 @@ impl VrmModel {
             .as_ref()
             .and_then(|e| e.vrmc_vrm.as_ref())
             .ok_or("o arquivo não é um VRM")?;
+
+        let mut hip_height = 0.0;
+        let mut up = vrm_ext.humanoid.human_bones.get("hips").map(|b| b.node).filter(|n| *n < node_count);
+        let mut at = Vec3::ZERO;
+        while let Some(i) = up {
+            let n = &nodes[i];
+            at = n.rest_translation + n.rest_rotation * (n.rest_scale * at);
+            hip_height = at.y;
+            up = n.parent;
+        }
 
         let mut humanoid_bones = HashMap::new();
         for (name, bone) in &vrm_ext.humanoid.human_bones {
@@ -522,6 +535,7 @@ impl VrmModel {
             meshes,
             materials,
             fit: (1.0, 0.0),
+            hip_height,
             turned,
             title: vrm_ext.meta.as_ref().and_then(|m| m.name.clone()).unwrap_or_default(),
             skirt,
@@ -566,8 +580,10 @@ impl VrmModel {
     /// How much room she needs, over every pose, once fitted.
     pub fn figure(&self, poses: &crate::poses::PoseMap) -> Figure {
         let mut skins = vec![Vec::new(); self.skins.len()];
-        let mut visit = |pose: &Pose, yaw: f32, see: &mut dyn FnMut(Vec3)| {
-            self.evaluate_skins(pose, yaw, 0.0, &mut skins);
+        let mut room = RigScratch::default();
+        let mut visit = |pose: &Pose, clip: Option<&ClipPose>, yaw: f32, see: &mut dyn FnMut(Vec3)| {
+            self.evaluate_world_matrices(pose, clip, yaw, 0.0, &mut room);
+            self.skin_from_world(&room.world, &mut skins);
             for mesh in &self.meshes {
                 let skin = &skins[mesh.skin_index.unwrap_or(0)];
                 // One vertex in three is plenty for an outline with a margin.
@@ -580,18 +596,20 @@ impl VrmModel {
         };
         let idle = poses.get("idle").cloned().unwrap_or_default();
         let mut crown = f32::MIN;
-        visit(&idle, 0.0, &mut |p| crown = crown.max(p.y));
+        visit(&idle, None, 0.0, &mut |p| crown = crown.max(p.y));
         let mut bones = Vec::new();
         let mut scratch = RigScratch::default();
-        self.evaluate_world_matrices(&idle, 0.0, 0.0, &mut scratch);
+        self.evaluate_world_matrices(&idle, None, 0.0, 0.0, &mut scratch);
         self.hit_bones_from_world(&scratch.world, &mut bones);
         let height = |name: &str| bones.iter().find(|(n, _)| *n == name).map(|(_, p)| p.y);
         let hips = height("hips").unwrap_or(crown * 0.55);
         let mut figure = Figure::of(hips, crown);
         let lenses = [Lens::small(), Lens::big(&figure)];
         let (mut half, mut top) = (0.0f32, crown);
-        for pose in poses.values() {
-            visit(pose, 0.0, &mut |p| {
+        let clips = crate::motion::library().extremes();
+        let still = poses.values().map(|pose| (pose, None));
+        for (pose, clip) in still.chain(clips.iter().map(|clip| (&idle, Some(clip)))) {
+            visit(pose, clip, 0.0, &mut |p| {
                 for lens in &lenses {
                     let nearer = lens.eye_z / (lens.eye_z - p.z).max(0.5);
                     half = half.max((p.x * nearer).abs());
@@ -600,7 +618,7 @@ impl VrmModel {
             });
         }
         for yaw in [1i8, -1].map(crate::pet_state::facing_to_yaw_rad) {
-            visit(&idle, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
+            visit(&idle, None, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
         }
         figure.half = half + Figure::MARGIN;
         figure.top = top + Figure::MARGIN;
@@ -639,9 +657,17 @@ impl VrmModel {
         }
     }
 
+    /// A turn of the normalised rig (@pixiv/three-vrm) as the bone's own:
+    /// inv(parent_world_rest) * turn * parent_world_rest * rest_local.
+    fn local_turn(&self, rig: &HumanoidBoneRig, turn: Quat) -> Quat {
+        let turn = if self.turned { Quat::from_xyzw(-turn.x, turn.y, -turn.z, turn.w) } else { turn };
+        (rig.inv_parent_world_rest_rot * turn * rig.parent_world_rest_rot * rig.rest_local_rot).normalize()
+    }
+
     fn evaluate_world_matrices(
         &self,
         pose: &Pose,
+        clip: Option<&ClipPose>,
         root_yaw: f32,
         root_bob_y: f32,
         scratch: &mut RigScratch,
@@ -651,25 +677,36 @@ impl VrmModel {
         local_rotations.clear();
         local_rotations.extend(self.nodes.iter().map(|n| n.rest_rotation));
 
-        // Exact @pixiv/three-vrm normalized-to-raw formula:
-        // raw_local = inv(parent_world_rest) * q_norm * parent_world_rest * rest_local
-        for (bone_name, rig) in &self.humanoid_bones {
-            if let Some(&[rx, ry, rz]) = pose.get(bone_name) {
-                let mut q_norm = Quat::from_euler(EulerRot::XYZ, rx, ry, rz);
-                if self.turned {
-                    q_norm = Quat::from_xyzw(-q_norm.x, q_norm.y, -q_norm.z, q_norm.w);
+        let mut lift_of: [f32; 2] = ["leftUpperLeg", "rightUpperLeg"].map(|leg| pose.get(leg).map_or(0.0, |r| -r[0].min(0.0)));
+        let mut hips_move = None;
+        if let Some(clip) = clip {
+            let no_upper_chest = !self.humanoid_bones.contains_key("upperChest");
+            let upper_chest = clip.turns.iter().find(|t| t.0 == "upperChest").map_or(Quat::IDENTITY, |t| t.1);
+            for &(name, turn) in &clip.turns {
+                let Some(rig) = self.humanoid_bones.get(name) else { continue };
+                // Without that bone, the one below does its part.
+                let turn = if name == "chest" && no_upper_chest { turn * upper_chest } else { turn };
+                local_rotations[rig.node_index] = self.local_turn(rig, turn);
+                if let Some(side) = ["leftUpperLeg", "rightUpperLeg"].iter().position(|leg| *leg == name) {
+                    let down = turn * Vec3::NEG_Y;
+                    lift_of[side] = down.z.atan2(-down.y).max(0.0);
                 }
-                local_rotations[rig.node_index] = (rig.inv_parent_world_rest_rot
-                    * q_norm
-                    * rig.parent_world_rest_rot
-                    * rig.rest_local_rot)
-                    .normalize();
+            }
+            if let Some(rig) = self.humanoid_bones.get("hips") {
+                let turn = if self.turned { Vec3::new(-1.0, 1.0, -1.0) } else { Vec3::ONE };
+                hips_move = Some((rig.node_index, rig.inv_parent_world_rest_rot * (clip.hips * turn * self.hip_height)));
+            }
+        } else {
+            for (bone_name, rig) in &self.humanoid_bones {
+                if let Some(&[rx, ry, rz]) = pose.get(bone_name) {
+                    local_rotations[rig.node_index] = self.local_turn(rig, Quat::from_euler(EulerRot::XYZ, rx, ry, rz));
+                }
             }
         }
 
         // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
         for &(node, thigh) in &self.skirt {
-            let lifted = pose.get(thigh).map_or(0.0, |r| -r[0].min(0.0));
+            let lifted = lift_of[usize::from(thigh == "rightUpperLeg")];
             local_rotations[node] *= Quat::from_rotation_x(if self.turned { -lifted } else { lifted } * SKIRT_FALL);
         }
 
@@ -688,7 +725,7 @@ impl VrmModel {
                 let local = Mat4::from_scale_rotation_translation(
                     n.rest_scale,
                     local_rots[i],
-                    n.rest_translation,
+                    n.rest_translation + hips_move.filter(|m| m.0 == i).map_or(Vec3::ZERO, |m| m.1),
                 );
                 match n.parent {
                     Some(p) => {
@@ -763,18 +800,17 @@ impl VrmModel {
     }
 
     /// One hierarchy evaluation feeds both the GPU skinning and the click-through silhouette.
+    #[cfg(test)]
     pub(crate) fn evaluate_frame(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, out: &mut RigFrame) {
-        self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut out.scratch);
-        out.hair.clear();
+        self.evaluate_world_matrices(pose, None, root_yaw, root_bob_y, &mut out.scratch);
         self.finish_frame(out);
     }
 
-    /// The same, with her hair swinging (`swing` from 0 to 1): `dt` since the last frame, `drift` of the window.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn evaluate_live_frame(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, swing: f32, dt: f32, drift: Vec3, out: &mut RigFrame) {
-        self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut out.scratch);
+    /// The same, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window.
+    pub(crate) fn evaluate_live_frame(&self, live: &EvaluatedPose, dt: f32, drift: Vec3, out: &mut RigFrame) {
+        self.evaluate_world_matrices(&live.pose, live.clip.as_ref(), live.root_yaw, live.root_bob_y, &mut out.scratch);
         let RigScratch { world, world_rotations, .. } = &mut out.scratch;
-        springs::step(&self.hair, &self.nodes, &mut out.hair, world, world_rotations, swing, dt, drift);
+        self.hair.step(&self.nodes, &mut out.hair, world, world_rotations, dt, drift);
         self.finish_frame(out);
     }
 
@@ -795,7 +831,7 @@ impl VrmModel {
 
     fn evaluate_skins(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, out: &mut [Vec<Mat4>]) {
         let mut scratch = RigScratch::default();
-        self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut scratch);
+        self.evaluate_world_matrices(pose, None, root_yaw, root_bob_y, &mut scratch);
         self.skin_from_world(&scratch.world, out);
     }
 

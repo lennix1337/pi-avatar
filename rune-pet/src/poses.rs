@@ -8,6 +8,7 @@ use std::path::Path;
 use crate::animation::AnimationLife;
 use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfiles, Offsets, mouth_attenuation};
 use crate::harness::HarnessMood;
+use crate::motion::{self, ClipPose, Motion, Wish};
 use crate::pet_state::{compute_walk_phase_delta, facing_to_yaw_rad};
 
 pub type Pose = BTreeMap<String, [f32; 3]>;
@@ -21,6 +22,8 @@ pub struct PoseLibrary {
     pub poses: PoseMap,
 }
 
+/// Height of her hips in the small window, in points.
+const HIPS_PT: f32 = 113.0;
 pub const HIP_SWING_RAD: f32 = 0.30;
 pub const EXPRESSION_NAMES: [&str; 5] = ["happy", "angry", "sad", "relaxed", "surprised"];
 /// VRM mouth presets driven by lip sync, in the order of `ConvFrame::mouth`.
@@ -28,6 +31,8 @@ pub const VISEME_NAMES: [&str; 5] = ["aa", "ih", "ou", "ee", "oh"];
 
 pub struct EvaluatedPose {
     pub pose: Pose,
+    /// Replaces `pose` when there are clips.
+    pub clip: Option<ClipPose>,
     pub root_yaw: f32,
     pub root_bob_y: f32,
     pub expressions: HashMap<&'static str, f32>,
@@ -324,6 +329,9 @@ pub struct PoseBlender {
     total_time_sec: f32,
     conv: ConvFrame,
     stream: Option<Offsets>,
+    motion: Motion,
+    /// How much of the walk is made here, not by a clip.
+    own_walk: f32,
 }
 
 impl PoseBlender {
@@ -375,6 +383,8 @@ impl PoseBlender {
             total_time_sec: 0.0,
             conv: ConvFrame::default(),
             stream: None,
+            motion: Motion::new(motion::library()),
+            own_walk: if motion::library().walks() { 0.0 } else { 1.0 },
         }
     }
 
@@ -532,6 +542,16 @@ impl PoseBlender {
             self.eyes_closed_blend += eyes_delta.signum() * eyes_step;
         }
 
+        self.motion.step(dt_sec, &self.pose_current, &Wish {
+            pose: input.target_pose,
+            walking: input.walking.then(|| input.walk_dx_px.abs() / (HIPS_PT * input.scale.max(0.1) as f32)),
+            mood: self.conv.emotion,
+            talking: self.conv.speaking,
+            listening: self.conv.listening,
+            thinking: self.conv.thinking,
+            gesture: self.conv.gesture,
+        });
+
         let sway_lerp = (dt_sec * 10.0).min(1.0);
         self.carry_sway_current += (input.carry_sway.clamp(-1.0, 1.0) - self.carry_sway_current) * sway_lerp;
 
@@ -558,7 +578,7 @@ impl PoseBlender {
             && !input.cursor_attention
             && input.harness_mood.is_none()
             && !self.conv.speaking;
-        let suspend_blink = input.eyes_closed || self.conv.speaking;
+        let suspend_blink = input.eyes_closed;
         self.life.step(dt_sec, idle, input.harness_mood, suspend_blink);
         let drowsiness = if idle && !input.eyes_closed && input.petting_intensity < 0.1 {
             input.ambient_drowsiness.clamp(0.0, 1.0)
@@ -614,14 +634,18 @@ impl PoseBlender {
         } else {
             ease_in_out_cubic(self.walk_blend)
         };
-        let (walk_offsets, walk_bob_y) = if walk_weight > 1e-4 {
+        let own_walk = if forced_preview { walk_weight } else { self.own_walk * walk_weight };
+        let (walk_offsets, walk_bob_y) = if own_walk > 1e-4 {
             let (raw_off, raw_bob) = compute_walk_offsets(self.walk_phase);
-            (scale_pose(&raw_off, walk_weight), raw_bob * walk_weight)
+            (scale_pose(&raw_off, own_walk), raw_bob * own_walk)
         } else {
             (Pose::new(), 0.0)
         };
-        let breath_weight = 1.0 - walk_weight * 0.65;
+        // A clip brings its own small movements; the made-up ones step back.
+        let clip = if forced_preview { 0.0 } else { self.motion.amount };
+        let breath_weight = (1.0 - walk_weight * 0.65) * (1.0 - 0.5 * clip);
         let sec_weight = 1.0 - walk_weight;
+        let made_up = sec_weight * (1.0 - clip);
 
         let mut bone_names: BTreeSet<&str> = BTreeSet::new();
         for k in self.pose_current.keys() {
@@ -682,6 +706,7 @@ impl PoseBlender {
         };
 
         let mut combined = Pose::new();
+        let mut added = Pose::new();
         for bone in bone_names {
             let base = self.pose_current.get(bone).copied().unwrap_or([0.0; 3]);
             let add = breathing.get(bone).copied().unwrap_or([0.0; 3]);
@@ -701,12 +726,14 @@ impl PoseBlender {
             let accent = if forced_preview { [0.0; 3] } else { self.life.offset(bone) };
             let talk = if conv.active { conv.offsets.get(bone) } else { [0.0; 3] };
             let live = stream.map_or([0.0; 3], |o| o.get(bone));
-            let rotation = std::array::from_fn(|axis| {
-                base[axis] + add[axis] * breath_weight + sec[axis] * sec_weight
+            let sway = if matches!(bone, "hips" | "spine" | "chest") { 1.0 - 0.6 * clip } else { 1.0 };
+            let extra: [f32; 3] = std::array::from_fn(|axis| {
+                add[axis] * breath_weight + sec[axis] * made_up
                     + walk[axis] + gaze[axis] + accent[axis] * sec_weight
-                    + talk[axis] * sec_weight + live[axis]
+                    + talk[axis] * sec_weight + live[axis] * sway
             });
-            combined.insert(bone.to_string(), rotation);
+            combined.insert(bone.to_string(), std::array::from_fn(|axis| base[axis] + extra[axis]));
+            added.insert(bone.to_string(), extra);
         }
 
         let mut expressions = self.expr_weights.clone();
@@ -760,9 +787,10 @@ impl PoseBlender {
         expressions.insert("blink", blink);
 
         EvaluatedPose {
+            clip: if forced_preview { None } else { self.motion.pose(&added) },
             pose: combined,
             root_yaw: self.facing_current,
-            root_bob_y: walk_bob_y + sec_bob_y * sec_weight,
+            root_bob_y: walk_bob_y + sec_bob_y * made_up,
             expressions,
         }
     }
