@@ -1,39 +1,164 @@
-//! The big mode: she fills the frame from the waist up, like a streamer's avatar. This holds
-//! where the frame goes, the camera, and the body language the small pet does not have.
+//! Where she is on the screen and through which lens, in the small mode, the big one (from the
+//! waist up, like a streamer's avatar) and anywhere between them, plus the body language that only
+//! the big mode has.
+//!
+//! The window never changes size when she does: it is a clear canvas with room for the largest
+//! size and the widest pose, standing on her anchor (bottom centre). Only the lens moves inside it,
+//! so nothing is ever cut and the two modes are one drawing.
 
 use glam::{Mat4, Vec3};
 
 use crate::config::{SIZES, Stage};
 use crate::conversation::{CHEST, HEAD, HIPS, NECK, Offsets, SPINE};
-use crate::pet_state::Rect;
+use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, Rect};
 
-/// Frame width over height: room for a waving arm.
-pub const ASPECT: f32 = 1.16;
-/// What the frame shows, in metres of the fitted model.
-const VIEW_BOTTOM: f32 = 0.945;
-const VIEW_HEIGHT: f32 = 0.765;
-/// Narrower than the small pet's lens, so the face is not distorted up close.
-const FOV_DEG: f32 = 16.0;
-/// How much larger one metre is here than in the small window, both measured by frame height.
-pub const ZOOM: f32 = 2.208 / VIEW_HEIGHT;
+/// Frame width over height in the big mode; the frame only places texts and the card.
+const ASPECT: f32 = 1.16;
+/// The small window in metres of the model, seen by its 32 degree lens.
+const SMALL_HEIGHT: f32 = 2.207_9;
+const SMALL_EYE: (f32, f32) = (1.02, 3.85);
+/// Narrower than the small lens, so the face is not distorted up close.
+const BIG_FOV_DEG: f32 = 16.0;
+const SWITCH_SEC: f32 = 0.6;
+const FADE_SEC: f32 = 0.18;
 const SAVE_DELAY_SEC: f32 = 0.8;
 /// The cursor holds her gaze this long after it stops.
 const CURSOR_HOLD_SEC: f32 = 3.0;
 
-pub fn view_proj(aspect: f32) -> Mat4 {
-    let half = FOV_DEG.to_radians() * 0.5;
-    let distance = VIEW_HEIGHT * 0.5 / half.tan();
-    let middle = VIEW_BOTTOM + VIEW_HEIGHT * 0.5;
-    Mat4::perspective_rh(half * 2.0, aspect, 0.1, 30.0)
-        * Mat4::look_at_rh(Vec3::new(0.0, middle, distance), Vec3::new(0.0, middle, 0.0), Vec3::Y)
+/// The room one character takes, in metres: half width and top over every pose, and where the
+/// big mode cuts her.
+#[derive(Clone, Copy, Debug)]
+pub struct Figure {
+    pub half: f32,
+    pub top: f32,
+    waist: f32,
+    crown: f32,
 }
 
-#[derive(Default)]
+impl Figure {
+    /// For what the poses do not show: sway, swinging hair, a bob.
+    pub const MARGIN: f32 = 0.14;
+
+    pub fn of(hips: f32, crown: f32) -> Self {
+        let torso = crown - hips;
+        Self { half: 1.0, top: crown + 0.4, waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
+    }
+}
+
+/// How the model meets the screen: the height at the bottom line, and the eye.
+#[derive(Clone, Copy, Debug)]
+pub struct Lens {
+    pub floor: f32,
+    /// Metres from the bottom line to the top of the frame.
+    pub height: f32,
+    pub eye_y: f32,
+    pub eye_z: f32,
+}
+
+impl Lens {
+    pub fn small() -> Self {
+        Self { floor: SMALL_EYE.0 - SMALL_HEIGHT * 0.5, height: SMALL_HEIGHT, eye_y: SMALL_EYE.0, eye_z: SMALL_EYE.1 }
+    }
+
+    pub fn big(figure: &Figure) -> Self {
+        let height = figure.crown - figure.waist;
+        Self {
+            floor: figure.waist,
+            height,
+            eye_y: figure.waist + height * 0.5,
+            eye_z: height * 0.5 / (BIG_FOV_DEG.to_radians() * 0.5).tan(),
+        }
+    }
+
+    fn mix(self, to: Self, t: f32) -> Self {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Self { floor: m(self.floor, to.floor), height: m(self.height, to.height), eye_y: m(self.eye_y, to.eye_y), eye_z: m(self.eye_z, to.eye_z) }
+    }
+
+    /// Sees the rectangle `left..right`, `bottom..top` (metres, on the plane she stands in).
+    pub fn view_proj(&self, left: f32, right: f32, bottom: f32, top: f32) -> Mat4 {
+        let (near, far) = (0.1f32, 30.0f32);
+        let k = near / self.eye_z;
+        let (l, r, b, t) = (left * k, right * k, (bottom - self.eye_y) * k, (top - self.eye_y) * k);
+        let depth = far / (near - far);
+        let frustum = Mat4::from_cols_array(&[
+            2.0 * near / (r - l), 0.0, 0.0, 0.0,
+            0.0, 2.0 * near / (t - b), 0.0, 0.0,
+            (r + l) / (r - l), (t + b) / (t - b), depth, -1.0,
+            0.0, 0.0, near * depth, 0.0,
+        ]);
+        frustum * Mat4::look_at_rh(Vec3::new(0.0, self.eye_y, self.eye_z), Vec3::new(0.0, self.eye_y, 0.0), Vec3::Y)
+    }
+}
+
+/// The screen she is on.
+#[derive(Clone, Copy, Debug)]
+pub struct Screen {
+    pub bounds: Rect,
+    pub work: Rect,
+    pub scale: f64,
+}
+
+/// Everything the drawing needs to know about one frame, in desktop pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    /// The window.
+    pub canvas: Rect,
+    /// The mode's frame around her: 220x280 points when small. Texts and the card go by it.
+    pub frame: Rect,
+    pub lens: Lens,
+    /// Pixels per metre.
+    pub k: f32,
+    /// Size of the drawing at its largest until this movement ends.
+    pub reserve: (f32, f32),
+    pub half: f32,
+    pub top: f32,
+    /// 0 small, 1 big.
+    pub mix: f32,
+    /// 0 while one character gives way to another.
+    pub presence: f32,
+}
+
+impl View {
+    /// The small window on its own, for the headless captures.
+    pub fn small(figure: &Figure) -> Self {
+        let frame = Rect { x: 0, y: 0, width: PET_WINDOW_WIDTH as i32, height: PET_WINDOW_HEIGHT as i32 };
+        let k = PET_WINDOW_HEIGHT / SMALL_HEIGHT;
+        Self { canvas: frame, frame, lens: Lens::small(), k, reserve: (0.0, 0.0), half: figure.half, top: figure.top, mix: 0.0, presence: 1.0 }
+    }
+
+    /// The part of the canvas she can draw on, as `x, y, width, height`.
+    pub fn region(&self) -> (f32, f32, f32, f32) {
+        let width = (2.0 * self.half * self.k).ceil().min(self.canvas.width as f32);
+        let height = ((self.top - self.lens.floor) * self.k).ceil().min(self.canvas.height as f32);
+        ((self.canvas.width as f32 * 0.5 - width * 0.5).round(), self.canvas.height as f32 - height, width, height)
+    }
+
+    /// The camera for that region.
+    pub fn view_proj(&self) -> Mat4 {
+        let (x, _, width, height) = self.region();
+        let left = (x - self.canvas.width as f32 * 0.5) / self.k;
+        self.lens.view_proj(left, left + width / self.k, self.lens.floor, self.lens.floor + height / self.k)
+    }
+}
+
 pub struct Stream {
     pub stage: Stage,
+    pub figure: Figure,
     /// Where he holds her: cursor minus the frame's bottom centre.
     grab: Option<(i32, i32)>,
     save_in: Option<f32>,
+    /// 0 small, 1 big; the drawing eases over it.
+    blend: f32,
+    size: f32,
+    pub leaving: bool,
+    presence: f32,
+    /// Moved aside and shrunk so that raised arms stay on the screen.
+    aside: f32,
+    shrink: f32,
+    /// Leftmost, rightmost and highest reach of her hands, in metres.
+    pub reach: [f32; 3],
+    last_anchor: Option<(f32, f32)>,
     clock: f32,
     cursor: (i32, i32),
     cursor_still: f32,
@@ -44,24 +169,64 @@ pub struct Stream {
     seed: u32,
     level: f32,
     lean: f32,
-    /// Frame movement still to be felt by the hair, in metres.
+    /// Movement on the screen still to be felt by the hair, in metres.
     pub drift: Vec3,
 }
 
+fn eased(t: f32) -> f32 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(3) * 0.5 }
+}
+
 impl Stream {
-    pub fn new(stage: Stage) -> Self {
-        Self { stage, ..Self::default() }
+    pub fn new(stage: Stage, figure: Figure) -> Self {
+        Self {
+            stage,
+            figure,
+            blend: f32::from(stage.big),
+            size: stage.size,
+            presence: 0.0,
+            leaving: false,
+            shrink: 1.0,
+            grab: None,
+            save_in: None,
+            aside: 0.0,
+            reach: [0.0; 3],
+            last_anchor: None,
+            clock: 0.0,
+            cursor: (0, 0),
+            cursor_still: 0.0,
+            glance: [0.0; 2],
+            gaze: [0.0; 2],
+            head: [0.0; 2],
+            next_glance: 0.0,
+            seed: 0,
+            level: 0.0,
+            lean: 0.0,
+            drift: Vec3::ZERO,
+        }
     }
 
-    /// The frame on the screen. Without a chosen place, the bottom right corner of the work area.
-    pub fn frame(&self, screen: Rect, work: Rect) -> Rect {
-        let height = (self.stage.size * screen.height as f32).round() as i32;
-        let width = (height as f32 * ASPECT).round() as i32;
-        let (x, y) = self.stage.at.unwrap_or((work.right() - width / 2, work.bottom()));
-        // Half of her stays on the screen, and never the top half above it.
-        let x = x.clamp(screen.x, screen.right().max(screen.x));
-        let y = y.clamp((screen.y + height).min(screen.bottom()), screen.bottom());
-        Rect { x: x - width / 2, y: y - height, width, height }
+    pub fn mix(&self) -> f32 {
+        eased(self.blend)
+    }
+
+    /// For the captures of the transition.
+    pub fn halfway(&mut self, blend: f32) {
+        self.blend = blend;
+    }
+
+    /// Between the two modes.
+    pub fn switching(&self) -> bool {
+        self.blend > 0.0 && self.blend < 1.0
+    }
+
+    pub fn moving(&self) -> bool {
+        self.switching() || (self.size - self.stage.size).abs() > 1e-3 || self.presence < 1.0 || (self.shrink - 1.0).abs() > 0.01
+    }
+
+    /// The other character is ready: true once this one is gone from the screen.
+    pub fn gone(&self) -> bool {
+        self.leaving && self.presence <= 0.0
     }
 
     pub fn toggle(&mut self) {
@@ -69,11 +234,20 @@ impl Stream {
         self.stage.save();
     }
 
-    pub fn resize(&mut self, notches: f32, frame: Rect) {
+    /// Bottom centre of the big frame. Without a chosen place, the bottom right corner.
+    fn big_anchor(&self, screen: &Screen) -> (f32, f32) {
+        let (b, w) = (screen.bounds, screen.work);
+        let height = (self.size * b.height as f32) as i32;
+        let half = (height as f32 * ASPECT * 0.5) as i32;
+        let (x, y) = self.stage.at.unwrap_or((w.right() - half, w.bottom()));
+        // Half of her stays on the screen, and never the top half above it.
+        let x = x.clamp(b.x, b.right().max(b.x));
+        let y = y.clamp((b.y + height).min(b.bottom()), b.bottom());
+        (x as f32, y as f32)
+    }
+
+    pub fn resize(&mut self, notches: f32) {
         self.stage.size = (self.stage.size + notches * 0.025).clamp(SIZES.0, SIZES.1);
-        if self.stage.at.is_some() {
-            self.stage.at = Some((frame.x + frame.width / 2, frame.bottom()));
-        }
         self.save_in = Some(SAVE_DELAY_SEC);
     }
 
@@ -81,17 +255,89 @@ impl Stream {
         self.grab = Some((x - frame.x - frame.width / 2, y - frame.bottom()));
     }
 
-    pub fn drag(&mut self, x: i32, y: i32, frame: Rect) {
-        let Some((dx, dy)) = self.grab else { return };
-        self.stage.at = Some((x - dx, y - dy));
-        let metres = VIEW_HEIGHT / frame.height.max(1) as f32;
-        let (fx, fy) = (frame.x + frame.width / 2, frame.bottom());
-        self.drift += Vec3::new((x - dx - fx) as f32, -((y - dy - fy) as f32), 0.0) * metres;
+    pub fn drag(&mut self, x: i32, y: i32) {
+        if let Some((dx, dy)) = self.grab {
+            self.stage.at = Some((x - dx, y - dy));
+        }
     }
 
     pub fn drop(&mut self) {
         self.grab = None;
         self.save_in = Some(SAVE_DELAY_SEC);
+    }
+
+    /// The canvas for a screen: the largest size with every arm open.
+    pub fn canvas_size(&self, screen_height: f32, scale: f32) -> (i32, i32) {
+        let big = Lens::big(&self.figure);
+        let small = PET_WINDOW_HEIGHT * scale / SMALL_HEIGHT;
+        let largest = (SIZES.1 * screen_height / big.height).max(small);
+        let height = ((self.figure.top - big.floor) * largest).max((self.figure.top - Lens::small().floor) * small);
+        (2 * (self.figure.half * largest).ceil() as i32, height.ceil() as i32)
+    }
+
+    /// This frame. `small` is the bottom centre of the small mode's window.
+    pub fn view(&mut self, screen: &Screen, small: (f32, f32)) -> View {
+        let t = self.mix();
+        let scale = screen.scale as f32;
+        let lenses = (Lens::small(), Lens::big(&self.figure));
+        let ks = PET_WINDOW_HEIGHT * scale / SMALL_HEIGHT;
+        let kb = self.size * screen.bounds.height as f32 / lenses.1.height * self.shrink;
+        let goal = self.stage.size.max(self.size) * screen.bounds.height as f32 / lenses.1.height;
+        let lens = lenses.0.mix(lenses.1, t);
+        let k = (ks.ln() + (kb.ln() - ks.ln()) * t).exp() * (0.86 + 0.14 * self.presence);
+        let big = self.big_anchor(screen);
+        let anchor = (small.0 + (big.0 + self.aside - small.0) * t, small.1 + (big.1 - small.1) * t);
+
+        if let Some(last) = self.last_anchor.replace(anchor) {
+            self.drift += Vec3::new(anchor.0 - last.0, last.1 - anchor.1, 0.0) / k;
+        }
+        let area = |k: f32, floor: f32| (2.0 * self.figure.half * k, (self.figure.top - floor) * k);
+        let (now, a, b) = (area(k, lens.floor), area(ks, lenses.0.floor), area(goal, lenses.1.floor));
+        let ends = if self.switching() { (a.0.max(b.0), a.1.max(b.1)) } else if self.stage.big { b } else { a };
+        let (width, height) = self.canvas_size(screen.bounds.height as f32, scale);
+        let (x, y) = (anchor.0.round() as i32, anchor.1.round() as i32);
+        let (fh, aspect) = (k * lens.height, PET_WINDOW_WIDTH / PET_WINDOW_HEIGHT);
+        let fw = fh * (aspect + (ASPECT - aspect) * t);
+        let (fw, fh) = (fw.round() as i32, fh.round() as i32);
+        View {
+            canvas: Rect { x: x - width / 2, y: y - height, width, height },
+            frame: Rect { x: x - fw / 2, y: y - fh, width: fw, height: fh },
+            lens,
+            k,
+            reserve: (now.0.max(ends.0), now.1.max(ends.1)),
+            half: self.figure.half,
+            top: self.figure.top,
+            mix: t,
+            presence: self.presence,
+        }
+    }
+
+    /// The movements of the drawing itself: mode, size, a new character, arms near the edge.
+    pub fn glide(&mut self, dt: f32, screen: &Screen) {
+        let ease = |rate: f32| 1.0 - (-dt * rate).exp();
+        let toward = |v: f32, goal: f32, step: f32| if v < goal { (v + step).min(goal) } else { (v - step).max(goal) };
+        self.blend = toward(self.blend, f32::from(self.stage.big), dt / SWITCH_SEC);
+        self.presence = toward(self.presence, if self.leaving { 0.0 } else { 1.0 }, dt / FADE_SEC);
+        self.size += (self.stage.size - self.size) * ease(14.0);
+        if (self.size - self.stage.size).abs() < 1e-3 {
+            self.size = self.stage.size;
+        }
+
+        let lens = Lens::big(&self.figure);
+        let k = self.size * screen.bounds.height as f32 / lens.height;
+        let (x, y) = self.big_anchor(screen);
+        let [left, right, high] = self.reach;
+        // Only what the gesture adds to the frame: where he put her is where she stays.
+        let rest = lens.height * ASPECT * 0.5;
+        let (b, edge) = (screen.bounds, |v: f32| v.max(0.0));
+        let over_right = edge(x + right * k - b.right() as f32) - edge(x + rest * k - b.right() as f32);
+        let over_left = edge(b.x as f32 - (x + left * k)) - edge(b.x as f32 - (x - rest * k));
+        let aside = edge(over_left) - edge(over_right);
+        let tall = (high - lens.floor) * k;
+        let room = y - b.y as f32;
+        let shrink = if tall > room { (room / tall).max(0.6) } else { 1.0 };
+        self.aside += (aside - self.aside) * ease(9.0);
+        self.shrink += (shrink - self.shrink) * ease(9.0);
     }
 
     fn rand(&mut self) -> f32 {

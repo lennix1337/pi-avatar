@@ -25,12 +25,12 @@ MOUTH_HZ = 30.0
 VOWELS = ["aa", "ih", "ou", "ee", "oh"]
 
 
-def mouth_frames(t0, duration, seed):
-    """Mouth messages at 30 Hz over [t0, t0 + duration): syllables of ~0.17 s, a vowel each."""
+def mouth_frames(t0, duration, seed, hz=MOUTH_HZ):
+    """Mouth messages at `hz` over [t0, t0 + duration): syllables of ~0.17 s, a vowel each."""
     out = []
-    n = int(duration * MOUTH_HZ)
+    n = int(duration * hz)
     for i in range(n):
-        t = i / MOUTH_HZ
+        t = i / hz
         syllable = int(t / 0.17)
         phase = (t % 0.17) / 0.17
         level = math.sin(math.pi * phase) ** 0.7 * (0.55 + 0.4 * ((syllable * 7 + seed) % 5) / 4)
@@ -79,18 +79,19 @@ def script():
 
 
 RATE = 24000
+VOICE_HZ = 60  # mouth frames inside a sentence
 VOLUME = 2500
 
 
 def audio(id, seconds, freq, silent=False):
     """One sentence: a tone that opens and closes with the mouth."""
     mouth = []
-    for _, m in mouth_frames(0.0, seconds, len(id)):
+    for _, m in mouth_frames(0.0, seconds, len(id), VOICE_HZ):
         mouth.append([m.get(v, 0.0) for v in VOWELS])
     pcm = array.array("h", (
-        int(VOLUME * max(mouth[min(int(i / RATE * MOUTH_HZ), len(mouth) - 1)]) * math.sin(2 * math.pi * freq * i / RATE))
+        int(VOLUME * max(mouth[min(int(i / RATE * VOICE_HZ), len(mouth) - 1)]) * math.sin(2 * math.pi * freq * i / RATE))
         for i in range(int(seconds * RATE))))
-    return {"t": "audio", "id": id, "rate": RATE, "fps": MOUTH_HZ, "seconds": seconds, "mouth": mouth,
+    return {"t": "audio", "id": id, "rate": RATE, "fps": VOICE_HZ, "seconds": seconds, "mouth": mouth,
             "pcm": "" if silent else base64.b64encode(pcm.tobytes()).decode()}
 
 
@@ -107,6 +108,7 @@ def remote_script():
             "today": {"figures": [{"label": "PRs", "value": 7, "tone": "good"}, {"label": "falhas", "value": 1, "tone": "bad"}, {"label": "tarefas", "value": "12/15", "tone": ""}],
                       "note": "A única falha já tem conserto a caminho."},
             "quota": [{"name": "principal", "used": 42}, {"name": "reserva", "used": 81}],
+            "hands": {"task": "Baixar a nota do contador", "step": "abrindo o site"},
             "links": [{"name": "Painel", "url": "http://127.0.0.1:9/"}, {"name": "Métricas", "url": "http://127.0.0.1:9/m"}]}
     say = lambda id, text, emotion: {"t": "say", "id": id, "text": text, "emotion": emotion}
     return [
@@ -124,6 +126,7 @@ def remote_script():
         (14.0, audio("r4", 3.0, 330, silent=True)),
         (17.0, {"t": "end", "id": "r4"}),
         (19.0, {**full, "said": "Preciso de duas respostas suas."}),
+        (22.0, {"t": "open", "url": "http://127.0.0.1:9/outro"}),   # not in the board: must be ignored
         (45.0, {**board, "state": "sem-sinal"}),
         (50.0, {**board, "state": "livre", "title": "", "step": "", "agents": []}),
     ]
@@ -141,7 +144,7 @@ def describe(line):
     except ValueError:
         return f"{len(line)} bytes (blank or invalid)"
     if m.get("t") == "mic":
-        return f"mic: {len(base64.b64decode(m['pcm']))} bytes at {m['rate']} Hz"
+        return f"mic{' to_her' if m.get('to_her') else ''}: {len(base64.b64decode(m['pcm']))} bytes at {m['rate']} Hz"
     if m.get("t") == "text":
         return f"text: {len(m['text'].encode())} bytes"
     return line.decode("utf-8", "replace")

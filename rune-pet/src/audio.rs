@@ -65,13 +65,27 @@ pub fn stop() {
     let _ = PLAYER.commands.send(Command::Stop);
 }
 
+/// A new frame takes about this long to reach the screen, so the mouth is drawn a little ahead.
+const LEAD_SEC: f32 = 0.020;
+
+/// The mouth `t` seconds into a track, between its two nearest frames.
+pub fn shape(track: &[[f32; 5]], fps: f32, t: f32) -> Visemes {
+    let at = (t * fps).max(0.0);
+    let frame = |i: usize| track.get(i).copied().unwrap_or_default();
+    let (a, b, k) = (frame(at as usize), frame(at as usize + 1), at.fract());
+    let [aa, ih, ou, ee, oh] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+    Visemes { aa, ih, ou, ee, oh }
+}
+
 /// The mouth for the sound coming out of the speaker right now.
 pub fn mouth() -> Option<Visemes> {
     let guard = lock(&PLAYER.now);
     let p = guard.as_ref()?;
-    let t = Instant::now().saturating_duration_since(p.started).as_secs_f32();
-    let [aa, ih, ou, ee, oh] = p.sentence.mouth.get((t * p.sentence.fps) as usize).copied().unwrap_or_default();
-    Some(Visemes { aa, ih, ou, ee, oh })
+    let started = p.started.checked_duration_since(Instant::now()).map_or_else(
+        || p.started.elapsed().as_secs_f32(),
+        |wait| -wait.as_secs_f32(),
+    );
+    Some(shape(&p.sentence.mouth, p.sentence.fps, started + LEAD_SEC))
 }
 
 /// Whether this body plays sound: not muted, and there is a device.
@@ -214,6 +228,31 @@ pub fn toggle_mic() {
     let _ = MIC_THREAD.send(on);
 }
 
+/// Shorter than this, the talk key is a tap that opens or closes the microphone.
+const TAP: Duration = Duration::from_millis(250);
+/// Since when he holds the talk key, and whether the microphone was already open.
+static HELD: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+fn held() -> MutexGuard<'static, Option<(Instant, bool)>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn talk_down() {
+    let open = mic() == Mic::On;
+    *held() = Some((Instant::now(), open));
+    if !open {
+        toggle_mic();
+    }
+}
+
+pub fn talk_up() {
+    let Some((since, was_open)) = held().take() else { return };
+    let tap = since.elapsed() < TAP;
+    if mic() == Mic::On && (was_open || !tap) {
+        toggle_mic();
+    }
+}
+
 fn run_mic(wanted: &Receiver<bool>) {
     let mut input: Option<(Stream, Arc<AtomicBool>)> = None;
     loop {
@@ -266,6 +305,7 @@ where
     let (channels, rate) = (config.channels as usize, config.sample_rate);
     let (mut sum, mut count, mut phase) = (0.0f32, 0u32, 0u32);
     let mut chunk: Vec<i16> = Vec::with_capacity(MIC_CHUNK);
+    let mut waiting: Vec<Vec<i16>> = Vec::new();
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -283,8 +323,14 @@ where
                     chunk.push(sample);
                 }
                 if chunk.len() >= MIC_CHUNK {
-                    companion::send(protocol::mic_line(MIC_RATE, &chunk));
-                    chunk.clear();
+                    waiting.push(std::mem::take(&mut chunk));
+                    let since = held().map(|(since, _)| since);
+                    // Until it is known whether this is a tap or a hold, the sound waits here.
+                    if since.is_none_or(|t| t.elapsed() >= TAP) {
+                        for chunk in waiting.drain(..) {
+                            companion::send(protocol::mic_line(MIC_RATE, &chunk, since.is_some()));
+                        }
+                    }
                 }
             }
         },

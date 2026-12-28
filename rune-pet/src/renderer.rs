@@ -15,10 +15,11 @@ use glam::{Mat4, Vec3};
 use rune::compose::{Compositor, DeviceKey, Frame};
 use wgpu::util::DeviceExt;
 
-use crate::{PetAppState, stream};
+use crate::PetAppState;
 use crate::hit_mask::AvatarHitMask;
 use crate::pacing::{FpsSummary, FpsTracker};
-use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH};
+use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, Rect};
+use crate::stream::Lens;
 use crate::vrm::{DecodedTexture, MAX_SKIN_JOINTS, RigFrame, VrmModel, VrmVertex};
 
 const MSAA_SAMPLES: u32 = 4;
@@ -37,7 +38,7 @@ pub fn pet_camera_view_proj(aspect: f32) -> Mat4 {
     proj * view
 }
 
-fn window_view_proj() -> Mat4 {
+pub fn window_view_proj() -> Mat4 {
     pet_camera_view_proj(PET_WINDOW_WIDTH / PET_WINDOW_HEIGHT)
 }
 
@@ -105,6 +106,8 @@ struct SupersampleBlit {
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// Used fraction of the source, and how present she is.
+    uniform: wgpu::Buffer,
 }
 
 struct Targets {
@@ -112,8 +115,8 @@ struct Targets {
     supersampled: bool,
     msaa_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
-    ss_resolve_view: Option<wgpu::TextureView>,
-    ss_blit_bg: Option<wgpu::BindGroup>,
+    resolve_view: wgpu::TextureView,
+    blit_bg: wgpu::BindGroup,
 }
 
 struct GpuState {
@@ -144,14 +147,19 @@ pub struct VrmCompositor {
     hit_mask: Arc<Mutex<AvatarHitMask>>,
 }
 
+/// A character ready to take the place of the current one.
+pub struct NextModel {
+    pub path: PathBuf,
+    pub model: Box<VrmModel>,
+}
+
 impl VrmCompositor {
     pub fn new(
         vrm_path: PathBuf,
-        mut model: VrmModel,
+        model: VrmModel,
         metrics: Arc<Mutex<RenderMetrics>>,
         hit_mask: Arc<Mutex<AvatarHitMask>>,
     ) -> Self {
-        model.fit_to_window(window_view_proj());
         Self {
             vrm_path,
             model,
@@ -174,12 +182,17 @@ impl VrmCompositor {
         key: DeviceKey,
         format: wgpu::TextureFormat,
         size: (u32, u32),
+        exact: bool,
     ) {
         if let Some(gpu) = &mut self.gpu
             && gpu.device_key == key
             && gpu.format == format
         {
-            if gpu.targets.out_size != size {
+            // While she grows or shrinks the targets only grow, so they are not remade every frame.
+            let (w, h) = gpu.targets.out_size;
+            let small = w < size.0 || h < size.1;
+            if small || (exact && (w, h) != size) {
+                let size = if exact { size } else { (w.max(size.0), h.max(size.1)) };
                 gpu.targets = create_targets(device, format, size, &gpu.blit);
             }
             return;
@@ -562,22 +575,37 @@ impl Compositor<PetAppState> for VrmCompositor {
     fn render(&mut self, f: &mut Frame<'_, PetAppState>) {
         let key = f.device_key();
         let srgb_encode = u32::from(f.srgb_blend());
-        self.ensure_gpu(f.device, f.queue, key, f.format, f.size);
+        if let Some(next) = f.rt.state.take_model() {
+            // The one before goes with its GPU memory.
+            self.gpu = None;
+            self.model = *next.model;
+            self.vrm_path = next.path;
+            self.rig_frame = RigFrame::default();
+        }
+        // The view is in desktop pixels; a headless capture may be drawn at another scale.
+        let mut view = f.rt.state.view();
+        let ratio = f.size.1 as f32 / view.canvas.height.max(1) as f32;
+        view.k *= ratio;
+        view.canvas = Rect { x: 0, y: 0, width: f.size.0 as i32, height: f.size.1 as i32 };
+        let (rx, ry, rw, rh) = view.region();
+        let reserve = (
+            (view.reserve.0 * ratio).ceil().clamp(rw, f.size.0 as f32) as u32,
+            (view.reserve.1 * ratio).ceil().clamp(rh, f.size.1 as f32) as u32,
+        );
+        self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding());
 
         let pose_eval = f.rt.state.evaluate_frame_pose();
-        let has_bubble = f.rt.state.has_bubble();
         self.wants_draw = f.rt.state.should_render();
 
-        let aspect = (f.size.0.max(1) as f32) / (f.size.1.max(1) as f32);
-        let big = f.rt.state.is_big();
-        let view_proj_mat = if big { stream::view_proj(aspect) } else { pet_camera_view_proj(aspect) };
+        let aspect = rw / rh;
+        let view_proj_mat = view.view_proj();
         let view_proj = view_proj_mat.to_cols_array_2d();
 
         let dt = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
-        if big {
+        if view.mix > 0.0 {
             let drift = f.rt.state.take_drift();
-            self.model.evaluate_live_frame(&pose_eval.pose, pose_eval.root_bob_y, dt, drift, &mut self.rig_frame);
+            self.model.evaluate_live_frame(&pose_eval.pose, pose_eval.root_yaw, pose_eval.root_bob_y, view.mix, dt, drift, &mut self.rig_frame);
         } else {
             self.model.evaluate_frame(
                 &pose_eval.pose,
@@ -588,12 +616,10 @@ impl Compositor<PetAppState> for VrmCompositor {
         }
 
         // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.
-        let bubble_rect = if has_bubble {
-            Some([0.08, 0.01, 0.92, f.rt.state.bubble_bottom_frac()])
-        } else {
-            None
-        };
-        let mask = AvatarHitMask::from_world_bones(&self.rig_frame.hit_bones, view_proj_mat, aspect, if big { stream::ZOOM } else { 1.0 }, bubble_rect);
+        // Its radii were tuned on the small window, 2.2 m tall.
+        let zoom = Lens::small().height * view.k / rh;
+        let bubble_rect = f.rt.state.bubble_rect();
+        let mask = AvatarHitMask::from_world_bones(&self.rig_frame.hit_bones, view_proj_mat, aspect, zoom, bubble_rect);
         if let Ok(mut guard) = self.hit_mask.lock() {
             *guard = mask;
         }
@@ -654,19 +680,17 @@ impl Compositor<PetAppState> for VrmCompositor {
             }
         }
 
-        // Pass 1: 3D VRM render pass (4x MSAA, 2x supersampled when DPI < 2x).
-        let resolve_target = gpu
-            .targets
-            .ss_resolve_view
-            .as_ref()
-            .unwrap_or(f.target);
+        // Pass 1: 3D VRM render pass (4x MSAA, 2x supersampled when she is not too large), in a
+        // corner of targets that may be larger than she is right now.
+        let factor = if gpu.targets.supersampled { 2.0 } else { 1.0 };
+        let (tw, th) = gpu.targets.out_size;
         {
             let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("vrm-main-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &gpu.targets.msaa_view,
                     depth_slice: None,
-                    resolve_target: Some(resolve_target),
+                    resolve_target: Some(&gpu.targets.resolve_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Discard,
@@ -685,6 +709,7 @@ impl Compositor<PetAppState> for VrmCompositor {
                 multiview_mask: None,
             });
 
+            pass.set_viewport(0.0, 0.0, rw * factor, rh * factor, 0.0, 1.0);
             // Everything solid first, then the see-through parts in the model's own order.
             for (pipeline, blend) in [(&gpu.pipeline, false), (&gpu.blend_pipeline, true)] {
                 pass.set_pipeline(pipeline);
@@ -706,9 +731,9 @@ impl Compositor<PetAppState> for VrmCompositor {
             }
         }
 
-        // Pass 1b: 4-tap supersample downsample into the final swapchain target when supersampled.
-        if gpu.targets.supersampled
-            && let Some(blit_bg) = &gpu.targets.ss_blit_bg
+        // Pass 1b: down to her place on the canvas.
+        let window = [rw / tw as f32, rh / th as f32, view.presence, if gpu.targets.supersampled { 0.5f32 } else { 0.0 }];
+        f.write_buffer(&gpu.blit.uniform, 0, bytemuck::cast_slice(&window));
         {
             let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("vrm-supersample-blit"),
@@ -727,7 +752,8 @@ impl Compositor<PetAppState> for VrmCompositor {
                 multiview_mask: None,
             });
             pass.set_pipeline(&gpu.blit.pipeline);
-            pass.set_bind_group(0, blit_bg, &[]);
+            pass.set_bind_group(0, &gpu.targets.blit_bg, &[]);
+            pass.set_viewport(rx, ry, rw, rh, 0.0, 1.0);
             pass.draw(0..3, 0..1);
         }
 
@@ -794,6 +820,16 @@ fn create_blit_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> S
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -836,6 +872,12 @@ fn create_blit_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> S
         pipeline,
         bgl,
         sampler,
+        uniform: device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vrm-blit-window"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
     }
 }
 
@@ -848,8 +890,8 @@ fn create_targets(
     let ow = out_size.0.max(1);
     let oh = out_size.1.max(1);
     // 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
-    // width (the big mode over about 60% of a 1440p screen) the pixels are small enough.
-    let supersampled = ow < 1000;
+    // width (the big mode over about 55% of a 1440p screen) the pixels are small enough.
+    let supersampled = ow < 2000;
     let render_size = if supersampled { (ow * 2, oh * 2) } else { (ow, oh) };
 
     let msaa_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -881,48 +923,37 @@ fn create_targets(
         view_formats: &[],
     });
 
-    let (ss_resolve_view, ss_blit_bg) = if supersampled {
-        let resolve_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("vrm-ss-resolve"),
-            size: wgpu::Extent3d {
-                width: render_size.0,
-                height: render_size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = resolve_tex.create_view(&Default::default());
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vrm-ss-blit-bg"),
-            layout: &blit.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&blit.sampler),
-                },
-            ],
-        });
-        (Some(view), Some(bg))
-    } else {
-        (None, None)
-    };
+    let resolve_view = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("vrm-resolve"),
+        size: wgpu::Extent3d {
+            width: render_size.0,
+            height: render_size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    }).create_view(&Default::default());
+    let blit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vrm-blit-bg"),
+        layout: &blit.bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&resolve_view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&blit.sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: blit.uniform.as_entire_binding() },
+        ],
+    });
 
     Targets {
         out_size,
         supersampled,
         msaa_view: msaa_tex.create_view(&Default::default()),
         depth_view: depth_tex.create_view(&Default::default()),
-        ss_resolve_view,
-        ss_blit_bg,
+        resolve_view,
+        blit_bg,
     }
 }
 

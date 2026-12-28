@@ -2,6 +2,7 @@
 //! to her. It is an overlay with its own state; the pet feeds it and decides where it goes.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::{
@@ -10,6 +11,7 @@ use rune::{
 };
 
 use crate::audio::{self, Mic};
+use crate::characters::Character;
 use crate::companion;
 use crate::protocol::{self, Board, BoardState, Todo};
 use serde_json::Value;
@@ -23,6 +25,18 @@ pub const FIELD: &str = "rika-field";
 
 /// Flipped by a click on her or Esc; the pet shows and hides the card to match.
 pub static CARD_OPEN: AtomicBool = AtomicBool::new(false);
+/// What he asked for in "Personagem"; the pet answers.
+pub enum Ask {
+    Character(String),
+    Add,
+    Folder,
+}
+pub static ASKED: Mutex<Option<Ask>> = Mutex::new(None);
+
+fn ask(what: Ask) {
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
+}
+
 /// Raised by the card's button; the pet changes size and lowers it.
 pub static BIG_ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -82,6 +96,13 @@ pub struct CardData {
     pub board: Option<Board>,
     pub mic: Mic,
     pub big: bool,
+    pub characters: Vec<Character>,
+    /// The one showing, by its file name.
+    pub character: String,
+    /// Something went wrong, in one sentence.
+    pub notice: Option<String>,
+    /// The talk key belongs to another program.
+    pub key_taken: bool,
     /// Her last words, and his since then.
     pub said: String,
     pub heard: Option<String>,
@@ -100,11 +121,13 @@ pub struct CardState {
     open: Option<String>,
     answer: TextEdit,
     acts: HashMap<String, Act>,
+    /// The list of characters is open.
+    choosing: bool,
 }
 
 impl Default for CardState {
     fn default() -> Self {
-        Self { data: CardData::default(), draft: TextEdit::new(""), open: None, answer: TextEdit::new(""), acts: HashMap::new() }
+        Self { data: CardData::default(), draft: TextEdit::new(""), open: None, answer: TextEdit::new(""), acts: HashMap::new(), choosing: false }
     }
 }
 
@@ -269,6 +292,17 @@ fn tone(name: &str) -> Color {
 fn sections(s: &CardState, board: &Board) -> Vec<El> {
     let d = &s.data;
     let mut out = Vec::new();
+    if let Some(hands) = &board.hands {
+        let mut now = block("hands").border(1.0, AMBER)
+            .child(row().key("hands-head").w_full().center_y().gap(8.0)
+                .child(text("Mexendo no seu PC").font(NAME).color(AMBER).grow(1.0))
+                .child(small_button("halt".into(), "Parar", AMBER).on_press(|_: &mut CardState| companion::halt())))
+            .child(text(hands.task.as_str()).key("task").font(NAME).color(INK).wrap().max_lines(2));
+        if !hands.step.is_empty() {
+            now = now.child(text(hands.step.as_str()).key("step").font(BODY).color(MUTED).wrap().max_lines(2));
+        }
+        out.push(now.child(text("Esc duas vezes também para.").key("hint").font(SMALL).color(MUTED)));
+    }
     if !board.title.is_empty() {
         let mut now = block("now").child(text(board.title.as_str()).key("title").font(NAME).color(INK).wrap().max_lines(2));
         if !board.step.is_empty() {
@@ -359,6 +393,36 @@ fn sections(s: &CardState, board: &Board) -> Vec<El> {
     out
 }
 
+/// Folded, it is one line with her name.
+fn character_section(s: &CardState) -> El {
+    let d = &s.data;
+    let current = d.characters.iter().find(|c| c.stem == d.character);
+    let mut section = col().key("character").w_full().radius(10.0).fill(PANE).child(
+        row().key("character-head").w_full().px(10.0).py(8.0).gap(8.0).center_y().radius(10.0).hover(LINE)
+            .role("button").label("Personagem")
+            .child(text("Personagem").font(BODY).color(MUTED))
+            .child(text(current.map_or("", |c| c.name.as_str())).font(NAME).color(INK).grow(1.0).min_w(0.0).truncate())
+            .child(icon(if s.choosing { &UP_ICON } else { &DOWN_ICON }, 16.0).color(MUTED))
+            .on_press(|s: &mut CardState| s.choosing = !s.choosing),
+    );
+    if !s.choosing {
+        return section;
+    }
+    let mut list = row().key("character-list").w_full().px(10.0).pb(10.0).flex_wrap().gap(6.0);
+    for c in &d.characters {
+        let stem = c.stem.clone();
+        list = list.child(
+            small_button(format!("who-{}", c.stem), &c.name, if c.stem == d.character { AMBER } else { ACCENT })
+                .on_press(move |_: &mut CardState| ask(Ask::Character(stem.clone()))),
+        );
+    }
+    list = list
+        .child(small_button("who-add".into(), "Adicionar arquivo .vrm…", INK).on_press(|_: &mut CardState| ask(Ask::Add)))
+        .child(small_button("who-folder".into(), "Abrir pasta", INK).on_press(|_: &mut CardState| ask(Ask::Folder)));
+    section = section.child(list);
+    section
+}
+
 fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
     let d = &s.data;
     let nothing = Board::default();
@@ -388,7 +452,13 @@ fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
         .hit()
         .child(header);
 
-    let sections = sections(s, board);
+    if let Some(notice) = &d.notice {
+        card = card.child(text(notice.as_str()).key("notice").font(BODY).color(AMBER).wrap().max_lines(3));
+    }
+    let mut sections = sections(s, board);
+    if !d.characters.is_empty() {
+        sections.push(character_section(s));
+    }
     if !sections.is_empty() {
         card = card.child(
             col().key("scroll").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
@@ -397,6 +467,10 @@ fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
     }
     if d.mic == Mic::Failed {
         card = card.child(text("Não consegui abrir o microfone.").key("mic-failed").font(BODY).color(AMBER));
+    }
+
+    if d.key_taken {
+        card = card.child(text("O atalho de falar já é de outro programa.").key("key-taken").font(BODY).color(AMBER));
     }
 
     let field = text_input(&s.draft, BODY).key(FIELD).single_line().grow(1.0).min_w(0.0)
@@ -425,14 +499,23 @@ fn scene(s: &mut CardState) {
         board: Some(board),
         mic: Mic::On,
         big: false,
+        key_taken: false,
+        characters: Vec::new(),
+        character: String::new(),
+        notice: None,
         said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.".into(),
         heard: Some("e quanto falta?".into()),
     };
+    let who = |stem: &str, name: &str| Character { stem: stem.into(), name: name.into(), path: stem.into() };
+    s.data.characters = vec![who("avatar", "Seed-san"), who("neve", "Neve"), who("rika", "Rika")];
+    s.data.character = "rika".into();
+    s.data.notice = Some("Não consegui usar \"boneco\": o arquivo não é um VRM.".into());
+    s.choosing = true;
 }
 
 /// Every section, the first item open and the second already answered.
 fn scene_full(s: &mut CardState) {
-    let line = r#"{"t":"board","state":"esperando","title":"Corrigir a fila de e-mails do painel","step":"rodando os testes do envio","agents":[{"name":"revisor","task":"revisar o PR da fila"},{"name":"testes","task":"suíte de integração do servidor de mensagens"}],"pending":3,"panel":"https://exemplo.test/","todo":[{"id":"a1","key":"k1","what":"Publicar a versão 1.4 do painel?","next":"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.","choices":["Publica agora","Espera até amanhã"]},{"id":"a2","key":"k2","what":"Escolher o nome do domínio novo","next":"","choices":[]},{"id":"a3","key":"k3","what":"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro","next":"","choices":[]}],"today":{"figures":[{"label":"PRs","value":7,"tone":"good"},{"label":"falhas","value":1,"tone":"bad"},{"label":"tarefas","value":"12/15","tone":""},{"label":"custo","value":"R$ 38","tone":"warn"}],"note":"Dia calmo: a única falha já tem conserto a caminho."},"quota":[{"name":"principal","used":42},{"name":"reserva","used":81},{"name":"testes","used":96.4}],"links":[{"name":"Painel","url":"https://exemplo.test/"},{"name":"Métricas","url":"https://exemplo.test/m"},{"name":"Repositório","url":"https://exemplo.test/r"}]}"#;
+    let line = r#"{"t":"board","state":"esperando","title":"Corrigir a fila de e-mails do painel","step":"rodando os testes do envio","agents":[{"name":"revisor","task":"revisar o PR da fila"},{"name":"testes","task":"suíte de integração do servidor de mensagens"}],"pending":3,"panel":"https://exemplo.test/","todo":[{"id":"a1","key":"k1","what":"Publicar a versão 1.4 do painel?","next":"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.","choices":["Publica agora","Espera até amanhã"]},{"id":"a2","key":"k2","what":"Escolher o nome do domínio novo","next":"","choices":[]},{"id":"a3","key":"k3","what":"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro","next":"","choices":[]}],"today":{"figures":[{"label":"PRs","value":7,"tone":"good"},{"label":"falhas","value":1,"tone":"bad"},{"label":"tarefas","value":"12/15","tone":""},{"label":"custo","value":"R$ 38","tone":"warn"}],"note":"Dia calmo: a única falha já tem conserto a caminho."},"quota":[{"name":"principal","used":42},{"name":"reserva","used":81},{"name":"testes","used":96.4}],"hands":{"task":"Baixar a nota do contador","step":"abrindo o site da prefeitura"},"links":[{"name":"Painel","url":"https://exemplo.test/"},{"name":"Métricas","url":"https://exemplo.test/m"},{"name":"Repositório","url":"https://exemplo.test/r"}]}"#;
     let Some(protocol::Incoming::Board(board)) = protocol::parse_line(line) else { return };
     s.show(CardData { connected: true, board: Some(board), ..Default::default() });
     s.open = Some("\"a1\"".into());
