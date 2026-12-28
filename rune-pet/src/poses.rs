@@ -6,7 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
 use crate::animation::AnimationLife;
-use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfiles, mouth_attenuation};
+use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfiles, Offsets, mouth_attenuation};
 use crate::harness::HarnessMood;
 use crate::pet_state::{compute_walk_phase_delta, facing_to_yaw_rad};
 
@@ -323,6 +323,7 @@ pub struct PoseBlender {
     drowsiness: f32,
     total_time_sec: f32,
     conv: ConvFrame,
+    stream: Option<Offsets>,
 }
 
 impl PoseBlender {
@@ -373,11 +374,17 @@ impl PoseBlender {
             drowsiness: 0.0,
             total_time_sec: 0.0,
             conv: ConvFrame::default(),
+            stream: None,
         }
     }
 
     /// Conversation layer for the next evaluation: additive bone offsets, expression weights,
     /// an eyelid floor and lip-sync weights. The default frame changes nothing.
+    /// Body language of the big mode, on top of everything else.
+    pub fn set_stream(&mut self, offsets: Option<Offsets>) {
+        self.stream = offsets;
+    }
+
     pub fn set_conversation(&mut self, frame: ConvFrame) {
         self.conv = frame;
     }
@@ -648,6 +655,11 @@ impl PoseBlender {
             }
         }
 
+        let stream = self.stream.filter(|_| !forced_preview);
+        if stream.is_some() {
+            bone_names.extend(CONV_BONES);
+        }
+
         if !forced_preview {
             if self.eyes.iter().any(|x| x.abs() > 1e-4)
                 || self.life.offset("leftEye")[1].abs() > 1e-4
@@ -684,10 +696,11 @@ impl PoseBlender {
             };
             let accent = if forced_preview { [0.0; 3] } else { self.life.offset(bone) };
             let talk = if conv.active { conv.offsets.get(bone) } else { [0.0; 3] };
+            let live = stream.map_or([0.0; 3], |o| o.get(bone));
             let rotation = std::array::from_fn(|axis| {
                 base[axis] + add[axis] * breath_weight + sec[axis] * sec_weight
                     + walk[axis] + gaze[axis] + accent[axis] * sec_weight
-                    + talk[axis] * sec_weight
+                    + talk[axis] * sec_weight + live[axis]
             });
             combined.insert(bone.to_string(), rotation);
         }
@@ -706,6 +719,14 @@ impl PoseBlender {
             for (name, add) in EXPRESSION_NAMES.iter().zip(conv.expr) {
                 if let Some(weight) = expressions.get_mut(*name) {
                     *weight = (*weight + add).min(1.0);
+                }
+            }
+            if stream.is_some() && conv.speaking {
+                // Her full smile shuts her eyes. Up close, talking, most of it goes to the soft one.
+                let joy = expressions.get("happy").copied().unwrap_or(0.0);
+                expressions.insert("happy", joy * 0.2);
+                if let Some(soft) = expressions.get_mut("relaxed") {
+                    *soft = (*soft + joy * 0.6).min(1.0);
                 }
             }
             let w = |name: &str| expressions.get(name).copied().unwrap_or(0.0);

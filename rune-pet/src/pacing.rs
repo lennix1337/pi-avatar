@@ -43,6 +43,10 @@ impl FramePacer {
         }
     }
 
+    pub fn set_fps(&mut self, fps: f64) {
+        self.target_interval = 1.0 / fps;
+    }
+
     pub fn reset(&mut self) {
         self.last_render_sec = None;
         self.next_deadline_sec = None;

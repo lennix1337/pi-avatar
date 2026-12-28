@@ -9,8 +9,9 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
 use crate::poses::Pose;
+use crate::springs::{self, SpringBone, SpringJoint, SpringState};
 
-pub const MAX_TEXTURE_DIM: u32 = 1024;
+pub const MAX_TEXTURE_DIM: u32 = 2048;
 pub const MAX_SKIN_JOINTS: usize = 160;
 
 /// How much of the thigh's lift the skirt takes back.
@@ -121,6 +122,7 @@ pub struct VrmModel {
     fit: (f32, f32),
     /// VRoid skirt bones and the thigh each one hangs from.
     skirt: Vec<(usize, &'static str)>,
+    hair: Vec<SpringJoint>,
     /// Decoded HD RGBA textures indexed by glTF texture index; cleared after GPU upload to save RAM.
     pub textures: HashMap<usize, DecodedTexture>,
     pub nodes: Vec<VrmNode>,
@@ -143,6 +145,7 @@ pub(crate) struct RigFrame {
     pub skins: Vec<Vec<Mat4>>,
     pub hit_bones: Vec<(&'static str, Vec3)>,
     scratch: RigScratch,
+    hair: SpringState,
 }
 
 impl VrmModel {
@@ -259,6 +262,10 @@ impl VrmModel {
             "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => Some((i, "rightUpperLeg")),
             _ => None,
         }).collect();
+
+        let hair = gltf.extensions.as_ref().and_then(|e| e.spring_bone.as_ref())
+            .map(|s| s.hair(|i| nodes.get(i).map(|n| n.rest_translation)))
+            .unwrap_or_default();
 
         let mut expressions: HashMap<String, Vec<ExpressionBind>> = HashMap::new();
         let mut needed_morphs: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -505,6 +512,7 @@ impl VrmModel {
             materials,
             fit: (1.0, 0.0),
             skirt,
+            hair,
             textures,
             nodes,
             topo_order,
@@ -696,6 +704,19 @@ impl VrmModel {
     /// One hierarchy evaluation feeds both the GPU skinning and the click-through silhouette.
     pub(crate) fn evaluate_frame(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, out: &mut RigFrame) {
         self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut out.scratch);
+        out.hair.clear();
+        self.finish_frame(out);
+    }
+
+    /// The same, with her hair swinging: `dt` since the last frame, `drift` of the window.
+    pub(crate) fn evaluate_live_frame(&self, pose: &Pose, root_bob_y: f32, dt: f32, drift: Vec3, out: &mut RigFrame) {
+        self.evaluate_world_matrices(pose, 0.0, root_bob_y, &mut out.scratch);
+        let RigScratch { world, world_rotations, .. } = &mut out.scratch;
+        springs::step(&self.hair, &self.nodes, &mut out.hair, world, world_rotations, dt, drift);
+        self.finish_frame(out);
+    }
+
+    fn finish_frame(&self, out: &mut RigFrame) {
         out.skins.resize_with(self.skins.len(), Vec::new);
         self.skin_from_world(&out.scratch.world, &mut out.skins);
         self.hit_bones_from_world(&out.scratch.world, &mut out.hit_bones);
@@ -1014,6 +1035,8 @@ struct GltfRoot {
 struct GltfRootExtensions {
     #[serde(rename = "VRMC_vrm")]
     vrmc_vrm: Option<VrmcVrm>,
+    #[serde(rename = "VRMC_springBone")]
+    spring_bone: Option<SpringBone>,
 }
 
 #[derive(Deserialize)]

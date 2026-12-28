@@ -11,6 +11,7 @@ mod imp {
     use super::{Rect, WindowCandidate};
     use crate::pet_state::is_valid_sit_target;
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicI32, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM};
     use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
@@ -31,7 +32,7 @@ mod imp {
         GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
         IsIconic, IsWindow, IsWindowVisible, SPI_GETWORKAREA, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-        SystemParametersInfoW, WM_NCDESTROY, WM_STYLECHANGING, WS_CHILD, WS_DISABLED, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        SystemParametersInfoW, WM_MOUSEWHEEL, WM_NCDESTROY, WM_STYLECHANGING, WS_CHILD, WS_DISABLED, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
         WS_EX_TRANSPARENT,
     };
 
@@ -201,9 +202,19 @@ mod imp {
     /// `(monitor_handle, monitor_rect_px, work_area_px, dpi_scale)` of the monitor hosting `win`.
     pub fn window_monitor(win: &rune::WindowHandle) -> Option<(isize, Rect, Rect, f64)> {
         let hwnd = hwnd_of(win)?;
-        // SAFETY: reading monitor info for our live window.
+        // SAFETY: our live window.
+        monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    /// The same for the monitor nearest to a desktop point.
+    pub fn point_monitor(x: i32, y: i32) -> Option<(isize, Rect, Rect, f64)> {
+        // SAFETY: no pointers involved.
+        monitor_info(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    fn monitor_info(mon: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<(isize, Rect, Rect, f64)> {
+        // SAFETY: a sized MONITORINFO for a monitor handle Windows just gave.
         unsafe {
-            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info: MONITORINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
             (GetMonitorInfoW(mon, &mut info) != 0).then(|| {
@@ -542,6 +553,24 @@ mod imp {
             .next()
     }
 
+    const MK_CONTROL: usize = 0x0008;
+    static CTRL_WHEEL: AtomicI32 = AtomicI32::new(0);
+
+    /// Notches of Ctrl+wheel over her since the last call.
+    pub fn take_ctrl_wheel() -> f32 {
+        CTRL_WHEEL.swap(0, Ordering::Relaxed) as f32 / 120.0
+    }
+
+    /// Moves and sizes the window in one step, in desktop pixels, without activating it.
+    pub fn place_window(win: &rune::WindowHandle, r: Rect) {
+        if let Some(hwnd) = hwnd_of(win) {
+            // SAFETY: our own live window, on the UI thread.
+            unsafe {
+                SetWindowPos(hwnd, std::ptr::null_mut(), r.x, r.y, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
+
     fn tool_window_style(ex: u32) -> u32 {
         (ex | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
     }
@@ -560,6 +589,9 @@ mod imp {
                 // winit rebuilds the extended styles when the transparent-area hit test changes.
                 let styles = &mut *(lparam as *mut STYLESTRUCT);
                 styles.styleNew = tool_window_style(styles.styleNew);
+            } else if msg == WM_MOUSEWHEEL && wparam & MK_CONTROL != 0 {
+                CTRL_WHEEL.fetch_add(i32::from((wparam >> 16) as i16), Ordering::Relaxed);
+                return 0;
             } else if msg == WM_NCDESTROY {
                 RemoveWindowSubclass(hwnd, Some(tool_window_proc), id);
             }
@@ -644,6 +676,16 @@ mod imp {
         None
     }
 
+    pub fn point_monitor(_x: i32, _y: i32) -> Option<(isize, Rect, Rect, f64)> {
+        None
+    }
+
+    pub fn take_ctrl_wheel() -> f32 {
+        0.0
+    }
+
+    pub fn place_window(_win: &rune::WindowHandle, _r: Rect) {}
+
     pub fn query_window_candidate(
         _id: u64,
         _ignore_pid: u32,
@@ -676,5 +718,5 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    query_window_candidate, window_monitor, window_rect_px, window_work_area_and_scale,
+    place_window, point_monitor, query_window_candidate, take_ctrl_wheel, window_monitor, window_rect_px, window_work_area_and_scale,
 };
