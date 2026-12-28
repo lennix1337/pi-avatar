@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import json
 import logging
 import sys
 from pathlib import Path
 
-from .app import Companion
+from .app import FILLERS, Companion
 from .brain import persona
 from .brain.llm import LLM, FakeLLM, PiRpcLLM
 from .brain.memory import SUMMARIZER_SYSTEM, Memory
@@ -22,6 +23,7 @@ from .voiceapi import VoiceIO
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="companion", description="Companion do Pi Avatar (cérebro + voz + servidor do pet).")
     p.add_argument("--text", action="store_true", help="conversa digitada no terminal, sem microfone nem áudio")
+    p.add_argument("--remote", action="store_true", help="cérebro e voz aqui, corpos (painel, pet) em outras máquinas")
     p.add_argument("--config", help="arquivo companion.json (padrão: %%APPDATA%%/pi-avatar/companion.json)")
     p.add_argument("--state-file", help="JSON do harness (ciRed, merged, workers, waitingOperator, idleMinutes)")
     p.add_argument("--port", type=int, help="porta TCP do servidor do pet (padrão 47800)")
@@ -55,6 +57,21 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
     return module.create_voice(cfg.voice)
 
 
+def create_remote(cfg: Config):
+    from .remote.bodies import BodyServer
+    from .remote.speech import SileroOnnx, Speech
+    from .remote.voice import RemoteVoice
+    from .remote.work import Work
+
+    r = cfg.remote
+    work = Work(r.board_url, r.assistant_file)
+    token = json.loads(Path(r.assistant_file).read_text(encoding="utf-8"))["token"]
+    server = BodyServer(r.host, cfg.port, r.ws_port, token)
+    server.greeting = lambda: [work.for_body()] if work.board else []
+    work.on_change = server.broadcast
+    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads), SileroOnnx, FILLERS), server, work
+
+
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:
     loop = asyncio.get_running_loop()
     print(f"{name} está no ar. Digite e dê Enter; /sair encerra.", flush=True)
@@ -80,10 +97,12 @@ async def amain(args: argparse.Namespace) -> None:
         cfg.initiative.enabled = False
     llm, summarizer = make_llms(cfg, args.fake_llm)
     memory = Memory(cfg.memory_dir / "default.json", cfg.history_window, cfg.summarize_after)
-    voice = create_voice(cfg, args.text, args.instant)
-    server = PetServer(cfg.host, cfg.port)
+    if args.remote:
+        voice, server, work = create_remote(cfg)
+    else:
+        voice, server, work = create_voice(cfg, args.text, args.instant), PetServer(cfg.host, cfg.port), None
     harness = Path(args.state_file) if args.state_file else None
-    companion = Companion(cfg, llm, voice, server, memory, summarizer, harness)
+    companion = Companion(cfg, llm, voice, server, memory, summarizer, harness, work=work)
     reader = asyncio.create_task(_stdin_loop(voice, cfg.name)) if isinstance(voice, FakeVoice) else None
     try:
         await companion.run()
@@ -110,7 +129,7 @@ def main() -> None:
     try:
         if args.doctor:
             sys.exit(_doctor(args))
-        logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(asctime)s %(name)s %(message)s")
+        logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO if args.remote else logging.WARNING, format="%(asctime)s %(name)s %(message)s")
         try:
             asyncio.run(amain(args))
         except KeyboardInterrupt:

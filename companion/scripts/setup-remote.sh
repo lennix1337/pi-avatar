@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Prepara o cérebro remoto numa máquina Linux: dependências, modelos e o serviço `rika`. Pode repetir.
+# Uso: scripts/setup-remote.sh [--service]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.local/bin:$PATH"
+# Um ambiente por checkout; o serviço chama o python dele direto.
+uv sync -q --extra remote --no-dev
+cache="${PI_AVATAR_MODELS:-$HOME/.cache/pi-avatar}"
+# URL direta: a listagem da API do Hugging Face devolve 429 a esta rede, os arquivos não.
+get() { [ -s "$2" ] || { mkdir -p "$(dirname "$2")"; curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
+hf=https://huggingface.co
+get https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad.onnx "$cache/silero_vad.onnx"
+for f in config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx; do
+  get "$hf/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/$f" "$cache/parakeet/$f"
+done
+for f in onnx/{tts.json,unicode_indexer.json,duration_predictor.onnx,text_encoder.onnx,vector_estimator.onnx,vocoder.onnx} voice_styles/F{1,2,3,4,5}.json; do
+  get "$hf/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/$f" "$HOME/.cache/supertonic3/$f"
+done
+[ "${1:-}" = --service ] || exit 0
+mkdir -p "$HOME/.config/systemd/user"
+ln -sfn "$PWD/scripts/rika.service" "$HOME/.config/systemd/user/rika.service"
+systemctl --user daemon-reload
+systemctl --user enable -q rika
+systemctl --user restart rika

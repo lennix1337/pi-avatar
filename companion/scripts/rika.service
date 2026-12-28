@@ -1,0 +1,21 @@
+[Unit]
+Description=Rika: cérebro e voz, para o painel e o pet do PC
+After=network-online.target jarvis-assistant.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/projetos/pi-avatar/companion
+ExecStartPre=-%h/projetos/pi-avatar/companion/scripts/rika-cert.sh
+ExecStart=%h/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+# Reabre uma vez por semana: é quando o certificado de 90 dias se renova.
+RuntimeMaxSec=7d
+MemoryMax=4G
+# A conversa não espera os especialistas: com a VM cheia, a voz pega a CPU primeiro. Parada, ela não usa nada.
+CPUWeight=2000
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,6 +1,6 @@
-# Pi Avatar
+# Rika, o pet nativo
 
-Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/avatar.vrm`) com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
+Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/rika.vrm`, ou `../models/avatar.vrm` quando ele não existe) com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
 
 ## Arquitetura e notas sobre o Rune
 
@@ -8,9 +8,9 @@ Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D
 - **Fora da barra de tarefas e do Alt+Tab no Windows**: o pet ganha `WS_EX_TOOLWINDOW` e perde `WS_EX_APPWINDOW` antes de aparecer. Esses dois bits são preservados quando o click-through muda.
 - **Renderização 3D VRM 1.0**: o renderizador padrão do Rune (`uber-quad` SDF + Taffy + Parley) é 2D e não inclui cena 3D nem loader VRM. Em vez de criar um segundo dispositivo GPU ou fazer readback para CPU, o `rune-pet` implementa um `rune::compose::Compositor<PetAppState>` (`src/renderer.rs`) que desenha diretamente no `wgpu::Device`, `wgpu::Queue` e `TextureView` do próprio Rune, com:
   - Loader GLB/VRM 1.0 nativo (`src/vrm.rs`): ossos humanoides normalizados (fórmula exata do `@pixiv/three-vrm`), `VRMC_node_constraint` (`aim`, `roll`, `rotation` para mangas/ombros/coxas) e morph targets esparsos/densos para expressões (`happy`, `blink`, etc.).
-  - Shader MToon (`src/vrm.wgsl`) com skinning linear na GPU, MSAA 4× em alvo transparente e texturas HD até `1024×1024` com mipmaps em streaming (buffers CPU liberados imediatamente após upload para VRAM).
+  - Shader MToon (`src/vrm.wgsl`) com skinning linear na GPU, materiais `MASK` (corte) e `BLEND` (íris e brilho dos olhos, depois do resto), MSAA 4× em alvo transparente e texturas HD até `1024×1024` com mipmaps em streaming (buffers CPU liberados imediatamente após upload para VRAM).
   - Pacing a ~60 FPS durante movimento e 0 FPS em `idle` estabilizado (máquina de estados a 4 Hz com ~0% CPU).
-- **Tray e interação**: bandeja do sistema nativa via `rune::Tray` (`Pausar / Retomar` e `Sair`), arraste pela tela (`El::on_drag`) e clique duplo (`El::on_double_press_tx`) alternando poses `cheer` (braços levantados) e `wave`.
+- **Tray e interação**: bandeja do sistema nativa via `rune::Tray`, clique simples (abre o cartão), arraste pela tela (`El::on_drag`) e clique duplo (`El::on_double_press_tx`) alternando poses `cheer` (braços levantados) e `wave`.
 
 ## Como preparar e compilar
 
@@ -40,13 +40,14 @@ A VM não tem `cargo`. `npm test` na raiz (e a receita `.pi/checks.json`) roda `
 # Capturas PNG headless usando o tooling nativo do Rune (--snap + --scene)
 .\target\release\pi-avatar.exe --snap docs\rune-shot-idle.png --scene idle --scale 2
 # cenas: idle, walk, landing, drowsy, arms-up, mood-worried, mood-celebrate, mood-working, mood-wave, mood-sleep, delight-pat,
-#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long
+#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card
 ```
 
 ## Companion (conversa)
 
-O pet é cliente TCP do companion (`companion/PROTOCOL.md`, linhas JSON). Por padrão conecta em
-`127.0.0.1:47800` e tenta de novo a cada 2 s; sem companion funciona como antes.
+O pet é cliente TCP do companion (`companion/PROTOCOL.md`, linhas JSON). Conecta em `--companion host:porta`,
+senão em `%APPDATA%\pi-avatar\pet.json` (`{"companion":"host:porta"}`), senão em `127.0.0.1:47800`,
+e tenta de novo a cada 2 s; sem companion funciona como antes.
 
 ```powershell
 .\target\release\pi-avatar.exe --companion 127.0.0.1:47800   # padrão
@@ -54,9 +55,23 @@ O pet é cliente TCP do companion (`companion/PROTOCOL.md`, linhas JSON). Por pa
 .\target\release\pi-avatar.exe --companion-replay scripts\talk-20s.jsonl   # toca um fluxo gravado (t em segundos)
 
 python scripts\fake_companion.py serve          # companion falso, conversa roteirizada
+python scripts\fake_companion.py serve --remote  # quadro, voz (um tom), "ouvi", corte e outro corpo falando
 python scripts\fake_companion.py emit > x.jsonl  # gera o fluxo de replay
 pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion, replay de 20 s e replay + cauda
 ```
+
+### Corpo de um cérebro em outra máquina
+
+- **Voz** (`src/audio.rs`): as frases de `audio` tocam em ordem no dispositivo padrão. O stream abre na taxa da
+  frase e o Windows converte para a do dispositivo; ele fecha 1,5 s depois da última frase e na hora com `stop`.
+  A boca segue `mouth` pelo relógio do que sai no alto-falante. Sem dispositivo de som, só a boca se mexe.
+- **Microfone**: desligado até ele ligar, no cartão ou na bandeja. Vai em blocos de 40 ms a 16 kHz e nada é
+  guardado. Aberto, há um selo âmbar ao lado dela e o botão do cartão fica âmbar.
+- **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo, quem
+  trabalha, o que espera por ele e a última fala; Enter envia o texto. Aberto, ela fica parada e o balão some.
+- **Humor**: `board` usa os mesmos humores do arquivo de estado. A pose dura 15 s a cada mudança e depois ela
+  volta a andar; o balão fica. Sem companion vale o `--state-file`.
+- **Bandeja**: Falar com a Rika, Abrir painel, Silenciar voz, Pausar, Sair.
 
 Lábios (aa/ih/ou/ee/oh) animados pelos visemas do PCM, sincronizados ao relógio de saída. Sem
 `mouth`, começam a fechar após 150 ms. Os perfis em `poses.json` → `emotions` combinam pesos
@@ -66,7 +81,7 @@ no balão (quebra de linha, até 3 linhas visíveis, some ~1,5 s após `end`). D
 pet fica parado; o loop só é acordado pelo companion quando a conversa está inativa, porque o Rune
 renderiza a cada wake e um wake por mensagem `mouth` somaria quadros ao pacer de 60 FPS.
 
-A versão release do Windows abre sem console e fica acessível pelo ícone **Pi Avatar**
+A versão release do Windows abre sem console e fica acessível pelo ícone **Rika**
 na bandeja. Clique com o botão direito no ícone e escolha **Sair** para fechar.
 Para gravar a saída de `--measure-secs`, use `--stats-file stats.json` ou, no cmd:
 
@@ -95,6 +110,8 @@ Em modo automático, a pose ociosa fica sonolenta após um período de inativida
 | RAM walk | 117 MB | **117,4 MB** |
 | RAM auto | — | 109,3 MB |
 | Binário release | 22,05 MB | 23,4 MB |
+
+Com a Rika (28/12, 15 s, mesma placa): 60,0 FPS parada e andando (p5 58,7 e 58,4), 122 MB nas duas.
 
 O pacer (`src/pacing.rs`) ancora o próximo frame no instante atual quando o timer dispara cedo,
 evitando que ticks de 15,6 ms do Windows derrubem 1 frame a cada ~16 (teste de regressão

@@ -40,6 +40,17 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 
 `/sair` encerra o modo texto. A voz real é o pacote `companion.voice` (`create_voice()` em `__main__.py` a escolhe; `--text` ou `"text_mode": true` trocam por `FakeVoice`).
 
+## Cérebro remoto
+
+`python -m companion --remote` põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
+`web/dist/rika.js` numa página, ou o `rune-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
+
+- `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
+- `persona_path: "coordenadora"` troca a companhia pela coordenadora: ela lê o quadro do trabalho (`remote.board_url`) e, com a etiqueta
+  `[encaminhar]`, entrega as palavras dele, sem mudar nada, ao serviço de `remote.assistant_file`. Ela não tem ferramentas.
+- Um corpo só entra se for um aparelho do mesmo dono na rede Tailscale, e nunca da própria máquina.
+- Medido em 4 núcleos ARM Neoverse-N1 já ocupados: escuta de uma fala de 5 s em 0,3 a 0,8 s; uma frase curta de voz em 0,7 a 1,7 s; 2 GB de RAM.
+
 ## Configuração
 
 `%APPDATA%\pi-avatar\companion.json` (Linux: `~/.config/pi-avatar/`), todos os campos opcionais:

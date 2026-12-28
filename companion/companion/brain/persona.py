@@ -14,7 +14,9 @@ _WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domin
 
 
 def load_persona(cfg: Config) -> str:
-    if cfg.persona_path:
+    if cfg.persona_path == "coordenadora":
+        text = resources.files("companion.brain").joinpath("persona-coordenadora.md").read_text(encoding="utf-8")
+    elif cfg.persona_path:
         text = Path(cfg.persona_path).read_text(encoding="utf-8")
     else:
         text = resources.files("companion.brain").joinpath("persona.md").read_text(encoding="utf-8")

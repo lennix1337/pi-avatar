@@ -3,10 +3,13 @@
 //! Parsing is lenient on purpose: unknown fields are ignored and an invalid line yields `None`,
 //! so one bad message never drops the connection or the frames around it.
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::Value;
 
 /// Longest line the pet will look at; anything larger is dropped unparsed.
-pub const MAX_LINE_BYTES: usize = 64 * 1024;
+pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Only `audio` needs a long line; the rest waits in the UI inbox, so it stays small.
+const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Visemes {
@@ -90,6 +93,47 @@ impl GestureKind {
     }
 }
 
+/// One sentence of her voice. Empty `pcm`: another body is talking and only the mouth moves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sentence {
+    pub rate: u32,
+    pub pcm: Vec<i16>,
+    pub fps: f32,
+    pub mouth: Vec<[f32; 5]>,
+    pub seconds: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BoardState {
+    Trabalhando,
+    Esperando,
+    #[default]
+    Livre,
+    SemSinal,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Agent {
+    pub name: String,
+    pub task: String,
+    pub step: String,
+}
+
+/// What she is doing right now.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub state: BoardState,
+    pub title: String,
+    pub step: String,
+    pub agents: Vec<Agent>,
+    pub pending: u32,
+    pub said: String,
+    pub panel: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
     State { listening: bool, thinking: bool, speaking: bool },
@@ -98,6 +142,12 @@ pub enum Incoming {
     Emotion { kind: EmotionKind, intensity: f32 },
     Gesture(GestureKind),
     End { id: String },
+    Audio(Sentence),
+    Stop,
+    Board(Board),
+    Heard(String),
+    /// The connection dropped (never on the wire).
+    Lost,
 }
 
 fn flag(v: &Value, key: &str) -> Option<bool> {
@@ -119,6 +169,23 @@ fn string<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
+fn sentence(v: &Value) -> Option<Sentence> {
+    let bytes = BASE64_STANDARD.decode(string(v, "pcm")?).ok()?;
+    let mouth = match v.get("mouth") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(m) => serde_json::from_value(m.clone()).ok()?,
+    };
+    let rate = v.get("rate")?.as_u64().filter(|r| (8_000..=192_000).contains(r))? as u32;
+    let pcm: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let seconds = if pcm.is_empty() {
+        v.get("seconds")?.as_f64().filter(|s| (0.0..=600.0).contains(s))? as f32
+    } else {
+        pcm.len() as f32 / rate as f32
+    };
+    let fps = v.get("fps").and_then(Value::as_f64).filter(|f| *f > 0.0).unwrap_or(30.0) as f32;
+    Some(Sentence { rate, pcm, fps, mouth, seconds })
+}
+
 /// Parses one protocol line. `None` means "drop it": malformed JSON, an unknown `t`, or a
 /// field of the wrong type.
 pub fn parse_line(line: &str) -> Option<Incoming> {
@@ -126,7 +193,11 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         return None;
     }
     let v: Value = serde_json::from_str(line.trim()).ok()?;
-    match string(&v, "t")? {
+    let kind = string(&v, "t")?;
+    if line.len() > MAX_MESSAGE_BYTES && kind != "audio" {
+        return None;
+    }
+    match kind {
         "state" => Some(Incoming::State {
             listening: flag(&v, "listening")?,
             thinking: flag(&v, "thinking")?,
@@ -150,6 +221,10 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         }),
         "gesture" => Some(Incoming::Gesture(GestureKind::from_name(string(&v, "name")?)?)),
         "end" => Some(Incoming::End { id: string(&v, "id").unwrap_or_default().to_string() }),
+        "audio" => sentence(&v).map(Incoming::Audio),
+        "stop" => Some(Incoming::Stop),
+        "board" => serde_json::from_value(v).ok().map(Incoming::Board),
+        "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
     }
 }
@@ -173,8 +248,21 @@ impl PokeKind {
     }
 }
 
-pub fn hello_line() -> String {
-    format!("{}\n", serde_json::json!({ "t": "hello", "version": env!("CARGO_PKG_VERSION") }))
+pub fn hello_line(audio: bool) -> String {
+    format!("{}\n", serde_json::json!({ "t": "hello", "version": env!("CARGO_PKG_VERSION"), "body": "pet", "audio": audio }))
+}
+
+pub fn mic_line(rate: u32, pcm: &[i16]) -> String {
+    let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+    format!("{}\n", serde_json::json!({ "t": "mic", "rate": rate, "pcm": BASE64_STANDARD.encode(bytes) }))
+}
+
+pub fn mic_off_line() -> String {
+    "{\"t\":\"mic_off\"}\n".into()
+}
+
+pub fn text_line(text: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "text", "text": text }))
 }
 
 pub fn poke_line(kind: PokeKind) -> String {
@@ -275,10 +363,10 @@ mod tests {
 
     #[test]
     fn outgoing_lines_are_single_json_objects() {
-        let hello: Value = serde_json::from_str(hello_line().trim_end()).unwrap();
+        let hello: Value = serde_json::from_str(hello_line(true).trim_end()).unwrap();
         assert_eq!(hello["t"], "hello");
         assert!(hello["version"].is_string());
-        assert!(hello_line().ends_with('\n') && !hello_line().trim_end().contains('\n'));
+        assert!(hello_line(true).ends_with('\n') && !hello_line(true).trim_end().contains('\n'));
         for (kind, name) in [
             (PokeKind::Pat, "pat"),
             (PokeKind::Double, "double"),

@@ -277,6 +277,8 @@ pub struct SubtitleView {
     /// More text above the visible lines.
     pub more_above: bool,
     pub opacity: f32,
+    /// These are his words, not hers.
+    pub his: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -345,6 +347,8 @@ const MAX_GESTURES: usize = 4;
 const SILENCE_TIMEOUT_SEC: f32 = 20.0;
 /// How long a bare `emotion` message (no speech) is held before returning to neutral.
 const EMOTION_HOLD_SEC: f32 = 6.0;
+/// How long his own words stay on the balloon.
+const HEARD_SEC: f32 = 4.0;
 
 fn hold_env(age: f32, dur: f32, fade_in: f32, fade_out: f32) -> f32 {
     smooth_ramp(age / fade_in) * smooth_ramp((dur - age) / fade_out)
@@ -368,6 +372,7 @@ pub struct Conversation {
     brow: f32,
     gestures: Vec<ActiveGesture>,
     subtitle: Option<Subtitle>,
+    heard: Option<Subtitle>,
     silence: f32,
     clock: f32,
     saccade: [f32; 2],
@@ -400,6 +405,7 @@ impl Conversation {
             brow: 0.0,
             gestures: Vec::new(),
             subtitle: None,
+            heard: None,
             silence: 0.0,
             clock: 0.0,
             saccade: [0.0; 2],
@@ -432,6 +438,7 @@ impl Conversation {
                     self.set_emotion(e, 1.0);
                 }
                 self.emotion_ttl = f32::INFINITY;
+                self.heard = None;
                 let lines = wrap_text(&text, SUBTITLE_WIDTH_PT);
                 self.subtitle = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: None });
             }
@@ -456,6 +463,12 @@ impl Conversation {
                 }
                 self.emotion_ttl = SUBTITLE_HOLD_SEC + SUBTITLE_FADE_SEC + 1.0;
             }
+            Incoming::Stop => self.visemes.set_target([0.0; 5]),
+            Incoming::Heard(text) => {
+                let lines = wrap_text(&text, SUBTITLE_WIDTH_PT);
+                self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
+            }
+            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Lost => {}
         }
     }
 
@@ -470,6 +483,7 @@ impl Conversation {
             || self.thinking
             || self.speaking
             || self.subtitle.is_some()
+            || self.heard.is_some()
             || !self.gestures.is_empty()
             || self.emotion_ttl > 0.0
             || self.w_listen + self.w_think + self.w_speak > 0.01
@@ -477,12 +491,13 @@ impl Conversation {
     }
 
     pub fn subtitle_view(&self) -> Option<SubtitleView> {
-        let s = self.subtitle.as_ref()?;
+        let s = self.subtitle.as_ref().or(self.heard.as_ref())?;
         let (a, b) = visible_window(&s.lines, s.age, s.ended_age.is_some());
         Some(SubtitleView {
             lines: s.lines[a..b].to_vec(),
             more_above: a > 0,
             opacity: subtitle_opacity(s.age, s.ended_age),
+            his: self.subtitle.is_none(),
         })
     }
 
@@ -531,13 +546,15 @@ impl Conversation {
         }
         self.gestures.retain(|g| g.age < gesture_duration(g.kind));
 
-        if let Some(s) = &mut self.subtitle {
-            s.age += dt;
-            if let Some(e) = &mut s.ended_age {
-                *e += dt;
-            }
-            if subtitle_opacity(s.age, s.ended_age) <= 0.0 && s.ended_age.is_some() {
-                self.subtitle = None;
+        for slot in [&mut self.subtitle, &mut self.heard] {
+            if let Some(s) = slot {
+                s.age += dt;
+                if let Some(e) = &mut s.ended_age {
+                    *e += dt;
+                }
+                if subtitle_opacity(s.age, s.ended_age) <= 0.0 && s.ended_age.is_some() {
+                    *slot = None;
+                }
             }
         }
     }

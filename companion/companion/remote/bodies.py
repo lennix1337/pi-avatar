@@ -1,0 +1,180 @@
+"""Os corpos da companheira: TCP com JSON por linha (pet nativo) e WebSocket (painel). Mesmo contrato, PROTOCOL.md."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import time
+from typing import Any, Awaitable, Callable
+
+from .. import protocol
+
+log = logging.getLogger("companion.bodies")
+MAX_LINE = 4 << 20
+MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto em vez de acumular áudio
+HIS_ACTIONS = ("mic", "text", "poke", "see")
+
+Peer = Callable[[str], Awaitable[bool]]
+
+
+async def tailscale_peer(address: str) -> bool:
+    """Só um aparelho dele na rede Tailscale, nunca esta máquina: daqui um agente poderia falar como se fosse ele."""
+    async def ask(*args: str) -> dict:
+        proc = await asyncio.create_subprocess_exec("tailscale", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 5)
+        return json.loads(out)
+
+    try:
+        me, peer = await asyncio.gather(ask("status", "--peers=false", "--json"), ask("whois", "--json", address))
+        return peer["Node"]["User"] == me["Self"]["UserID"] and peer["Node"]["StableID"] != me["Self"]["ID"]
+    except (OSError, ValueError, KeyError, asyncio.TimeoutError):
+        return False
+
+
+class Body:
+    def __init__(self, write: Callable[[str], None], backlog: Callable[[], int], drop: Callable[[], None]):
+        self._write, self._backlog, self.drop = write, backlog, drop
+        self.kind = "?"
+        self.audio = False
+        self.used_at = 0.0
+
+    def send(self, text: str) -> None:
+        if self._backlog() > MAX_QUEUE:
+            log.warning("%s não lê; solto", self.kind)
+            self.drop()
+            return
+        self._write(text)
+
+    def send_json(self, msg: dict[str, Any]) -> None:
+        self.send(json.dumps(msg, ensure_ascii=False, separators=(",", ":")))
+
+
+class BodyServer:
+    """Mesma interface do PetServer, com vários corpos. `on_body(body, msg)` recebe o que é da voz (mic, text, see)."""
+
+    def __init__(self, host: str, port: int, ws_port: int, token: str, allowed: Peer = tailscale_peer):
+        self.host, self.port, self.ws_port, self.token, self.allowed = host, port, ws_port, token, allowed
+        self.on_message: Callable[[dict[str, Any]], None] | None = None
+        self.on_connect: Callable[[], None] | None = None
+        self.on_body: Callable[[Body, dict[str, Any]], None] | None = None
+        self.on_leave: Callable[[Body], None] | None = None
+        self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
+        self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
+        self.bodies: list[Body] = []
+        self._servers: list[Any] = []
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.bodies)
+
+    @property
+    def speaker(self) -> Body | None:
+        """O corpo que toca som: o último em que ele mexeu, entre os que têm som ligado."""
+        return max((b for b in self.bodies if b.audio), key=lambda b: b.used_at, default=None)
+
+    async def start(self) -> None:
+        import websockets.asyncio.server as ws
+
+        self._servers.append(await asyncio.start_server(self._tcp, self.host, self.port, limit=MAX_LINE))
+        self._servers.append(await ws.serve(self._ws, "127.0.0.1", self.ws_port, max_size=MAX_LINE, process_request=self._check))
+        log.info("corpos em %s:%s e ws 127.0.0.1:%s", self.host, self.port, self.ws_port)
+
+    async def close(self) -> None:
+        for body in list(self.bodies):
+            body.drop()
+        for server in self._servers:
+            server.close()
+
+    def send(self, msg: dict[str, Any]) -> None:
+        if msg.get("t") == "mouth":
+            return  # a boca vai dentro de `audio`
+        if msg.get("t") == "say" and self.hold_caption(msg):
+            return
+        self.broadcast(msg)
+
+    def broadcast(self, msg: dict[str, Any], but: Body | None = None) -> None:
+        text = json.dumps(msg, ensure_ascii=False, separators=(",", ":"))
+        for body in list(self.bodies):
+            if body is not but:
+                body.send(text)
+
+    # --- conexões -----------------------------------------------------
+    def _check(self, connection, request):
+        if not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {self.token}"):
+            return connection.respond(403, "")
+        return None
+
+    async def _ws(self, connection) -> None:
+        body = Body(lambda text: asyncio.ensure_future(self._ws_send(connection, text)) and None,
+                    lambda: connection.transport.get_write_buffer_size(), lambda: connection.transport.abort())
+        async def lines():
+            async for text in connection:
+                yield text
+        await self._serve(body, lines())
+
+    @staticmethod
+    async def _ws_send(connection, text: str) -> None:
+        try:
+            await connection.send(text)
+        except Exception:
+            pass  # a leitura da mesma conexão percebe a queda e tira o corpo da lista
+
+    async def _tcp(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        address = "%s:%s" % writer.get_extra_info("peername")[:2]
+        if not await self.allowed(address):
+            log.warning("corpo recusado: %s", address)
+            writer.close()
+            return
+        body = Body(lambda text: writer.write((text + "\n").encode()), lambda: writer.transport.get_write_buffer_size(),
+                    lambda: writer.transport.abort())
+        async def lines():
+            while line := await reader.readline():
+                yield line
+        try:
+            await self._serve(body, lines())
+        finally:
+            writer.close()
+
+    async def _serve(self, body: Body, lines) -> None:
+        self.bodies.append(body)
+        try:
+            async for line in lines:
+                msg = protocol.decode(line)
+                if msg is not None:
+                    try:
+                        self._handle(body, msg)
+                    except Exception:
+                        log.exception("erro tratando %s", msg.get("t"))
+        except (ConnectionError, ValueError):
+            pass
+        except Exception as exc:
+            log.info("conexão encerrada: %s", type(exc).__name__)
+        finally:
+            self.bodies.remove(body)
+            if self.on_leave:
+                self.on_leave(body)
+            log.info("%s saiu", body.kind)
+
+    def _handle(self, body: Body, msg: dict[str, Any]) -> None:
+        kind = msg["t"]
+        if kind == "hello":
+            new, had = body.kind == "?", body.audio
+            body.kind, body.audio = str(msg.get("body", "pet"))[:20], msg.get("audio") is True
+            if body.audio and not had:
+                body.used_at = time.monotonic()
+            if new:
+                log.info("%s entrou", body.kind)
+                for first in self.greeting():
+                    body.send_json(first)
+                if self.on_connect:
+                    self.on_connect()
+            return
+        if kind in HIS_ACTIONS:
+            body.used_at = time.monotonic()
+        if kind == "poke":
+            if self.on_message:
+                self.on_message(msg)
+        elif self.on_body:
+            self.on_body(body, msg)

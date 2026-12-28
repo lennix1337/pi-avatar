@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 use crate::PetAppState;
 use crate::hit_mask::AvatarHitMask;
 use crate::pacing::{FpsSummary, FpsTracker};
+use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH};
 use crate::vrm::{DecodedTexture, MAX_SKIN_JOINTS, RigFrame, VrmModel, VrmVertex};
 
 const MSAA_SAMPLES: u32 = 4;
@@ -34,6 +35,10 @@ pub fn pet_camera_view_proj(aspect: f32) -> Mat4 {
         Vec3::Y,
     );
     proj * view
+}
+
+fn window_view_proj() -> Mat4 {
+    pet_camera_view_proj(PET_WINDOW_WIDTH / PET_WINDOW_HEIGHT)
 }
 
 #[repr(C)]
@@ -53,7 +58,7 @@ struct MaterialUniforms {
     shading_toony: f32,
     shading_shift: f32,
     has_emissive_tex: u32,
-    _pad: u32,
+    alpha_cutoff: f32,
 }
 
 pub struct RenderMetrics {
@@ -115,6 +120,7 @@ struct GpuState {
     device_key: DeviceKey,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
+    blend_pipeline: wgpu::RenderPipeline,
     blit: SupersampleBlit,
     targets: Targets,
     frame_uniform_buf: wgpu::Buffer,
@@ -140,10 +146,11 @@ pub struct VrmCompositor {
 impl VrmCompositor {
     pub fn new(
         vrm_path: PathBuf,
-        model: VrmModel,
+        mut model: VrmModel,
         metrics: Arc<Mutex<RenderMetrics>>,
         hit_mask: Arc<Mutex<AvatarHitMask>>,
     ) -> Self {
+        model.fit_to_window(window_view_proj());
         Self {
             vrm_path,
             model,
@@ -178,8 +185,9 @@ impl VrmCompositor {
 
         // Reload textures & static geometry from disk only if recovering from a lost GPU device.
         if self.model.textures.is_empty()
-            && let Ok(reloaded) = VrmModel::load(&self.vrm_path)
+            && let Ok(mut reloaded) = VrmModel::load(&self.vrm_path)
         {
+            reloaded.fit_to_window(window_view_proj());
             self.model = reloaded;
         }
 
@@ -294,14 +302,14 @@ impl VrmCompositor {
             ],
         };
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("vrm-pipeline"),
+        let make_pipeline = |label, entry, blend: Option<wgpu::BlendState>| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(vertex_layout)],
+                buffers: &[Some(vertex_layout.clone())],
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -314,7 +322,7 @@ impl VrmCompositor {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
+                depth_write_enabled: Some(blend.is_none()),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
@@ -326,17 +334,20 @@ impl VrmCompositor {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         });
+
+        let pipeline = make_pipeline("vrm-pipeline", "fs_main", None);
+        let blend_pipeline = make_pipeline("vrm-blend-pipeline", "fs_blend", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
 
         let blit = create_blit_pipeline(device, format);
 
@@ -449,7 +460,7 @@ impl VrmCompositor {
                 shading_toony: mat.shading_toony_factor,
                 shading_shift: mat.shading_shift_factor,
                 has_emissive_tex: u32::from(mat.emissive_texture.is_some()),
-                _pad: 0,
+                alpha_cutoff: mat.alpha_cutoff,
             };
             let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("vrm-mat-{m_idx}")),
@@ -527,6 +538,7 @@ impl VrmCompositor {
             device_key: key,
             format,
             pipeline,
+            blend_pipeline,
             blit,
             targets,
             frame_uniform_buf,
@@ -663,16 +675,22 @@ impl Compositor<PetAppState> for VrmCompositor {
                 multiview_mask: None,
             });
 
-            pass.set_pipeline(&gpu.pipeline);
-            for gpu_mesh in &gpu.meshes {
-                let skin_bg = &gpu.skin_bind_groups[gpu_mesh.skin_index];
-                pass.set_bind_group(0, skin_bg, &[]);
-                for prim in &gpu_mesh.primitives {
-                    if let Some(mat_bg) = gpu.material_bind_groups.get(prim.material_index) {
-                        pass.set_bind_group(1, mat_bg, &[]);
-                        pass.set_vertex_buffer(0, prim.vertex_buffer.slice(..));
-                        pass.set_index_buffer(prim.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..prim.index_count, 0, 0..1);
+            // Everything solid first, then the see-through parts in the model's own order.
+            for (pipeline, blend) in [(&gpu.pipeline, false), (&gpu.blend_pipeline, true)] {
+                pass.set_pipeline(pipeline);
+                for gpu_mesh in &gpu.meshes {
+                    let skin_bg = &gpu.skin_bind_groups[gpu_mesh.skin_index];
+                    pass.set_bind_group(0, skin_bg, &[]);
+                    for prim in &gpu_mesh.primitives {
+                        if self.model.materials.get(prim.material_index).is_some_and(|m| m.blend) != blend {
+                            continue;
+                        }
+                        if let Some(mat_bg) = gpu.material_bind_groups.get(prim.material_index) {
+                            pass.set_bind_group(1, mat_bg, &[]);
+                            pass.set_vertex_buffer(0, prim.vertex_buffer.slice(..));
+                            pass.set_index_buffer(prim.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..prim.index_count, 0, 0..1);
+                        }
                     }
                 }
             }

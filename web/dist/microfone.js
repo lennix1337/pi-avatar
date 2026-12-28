@@ -1,0 +1,1 @@
+class Microfone extends AudioWorkletProcessor{constructor(){super(),this.bloco=new Int16Array(Math.round(sampleRate*.04)),this.n=0}process([[o]]){for(const s of o??[])this.bloco[this.n++]=Math.max(-1,Math.min(1,s))*32767,this.n===this.bloco.length&&(this.port.postMessage(this.bloco.slice().buffer),this.n=0);return!0}}registerProcessor("microfone",Microfone);

@@ -13,7 +13,8 @@ struct MaterialUniforms {
     shading_toony: f32,
     shading_shift: f32,
     has_emissive_tex: u32,
-    _pad: u32,
+    // MASK materials drop fragments below this; 0 keeps them all.
+    alpha_cutoff: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame_u: FrameUniforms;
@@ -73,14 +74,17 @@ fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn shade(in: VsOut, front_facing: bool) -> vec4<f32> {
     var n = normalize(in.world_normal);
     if (!front_facing) {
         n = -n;
     }
 
     let base_sample = textureSample(base_tex, tex_sampler, in.uv);
+    let alpha = base_sample.a * mat_u.base_color.a;
+    if (alpha < mat_u.alpha_cutoff) {
+        discard;
+    }
     let lit_color = base_sample.rgb * mat_u.base_color.rgb;
     let shade_color = lit_color * mat_u.shade_color.rgb;
 
@@ -91,8 +95,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let ndl_key = dot(n, key_dir);
     let feather = max(0.001, 1.0 - mat_u.shading_toony);
     let toon_key = smoothstep(
-        mat_u.shading_shift - feather,
-        mat_u.shading_shift + feather,
+        -mat_u.shading_shift - feather,
+        -mat_u.shading_shift + feather,
         ndl_key,
     );
 
@@ -116,5 +120,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     if (frame_u.srgb_encode != 0u) {
         color = linear_to_srgb(color);
     }
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(color, alpha);
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return vec4<f32>(shade(in, front_facing).rgb, 1.0);
+}
+
+// BLEND materials (iris, eye highlight), premultiplied for the transparent window.
+@fragment
+fn fs_blend(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let c = shade(in, front_facing);
+    return vec4<f32>(c.rgb * c.a, c.a);
 }

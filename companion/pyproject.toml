@@ -23,6 +23,9 @@ voice = [
     "supertonic",             # TTS padrão (ONNX, CPU)
 ]
 
+# Cérebro remoto em CPU (`--remote`), sem torch. Os modelos vêm de scripts/setup-remote.sh.
+remote = ["numpy", "scipy", "soundfile", "onnxruntime", "onnx-asr", "supertonic", "websockets>=14"]
+
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 

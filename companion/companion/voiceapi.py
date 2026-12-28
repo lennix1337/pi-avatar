@@ -15,6 +15,7 @@ class Utterance:
     text: str
     started_at: float = 0.0
     ended_at: float = 0.0
+    image: str | None = None    # JPEG em base64 que ele mostrou junto
 
 
 class VoiceIO(ABC):
