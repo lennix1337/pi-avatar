@@ -8,7 +8,9 @@ import { chaves, criarAderecos } from './aderecos.js';
 import { criarMovimentos } from './movimentos.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math;
-const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], lids: 0, head: [0, 0, 0], chest_pitch: 0 };
+/** Os traços do rosto que os modelos do VRoid têm à parte (sobrancelha, olho, boca), os que as emoções usam. */
+const TRACOS = [...new Set(Object.values(poses.emotions).flatMap((e) => Object.keys(e.shapes ?? {})))];
+const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, head: [0, 0, 0], chest_pitch: 0 };
 /** Saia larga: quanto abrir os braços caídos, em radianos, para as mãos não entrarem no tecido. */
 const ABRE_BRACOS = { Neve: 0.2 };
 /** Gravidade mínima de cabelo e saia: sem ela, a mecha que um braço levanta fica parada no ar. */
@@ -16,7 +18,7 @@ const QUEDA = 0.28;
 /** O orbe que ela segura, em metros: raio, quanto fica abaixo da base da cabeça e à frente do corpo. */
 const ORBE = { raio: 0.19, abaixo: 0.41, frente: 0.3 };
 /** Lugar e forma do orbe: desvio em metros, tamanho, quanto estica para os lados e agitação. No gesto ele desce e encolhe, para as mãos aparecerem. */
-const PARADO = [0, 0, 0, 1, 1, 0], DE_LADO = [0, -0.115, 0, 0.6, 1, 0];
+const PARADO = [0, 0, 0, 1, 1, 0], DE_LADO = [0, -0.115, 0, 0.6, 1, 0], FALANDO = [0, -0.045, 0, 0.88, 1, 0];
 /** Da base da cabeça ao orbe, mais a folga acima do que ela ergue. */
 const ACIMA = 0.45;
 /** O furo do orbe fica um pouco à frente dele, para as mãos que o seguram não aparecerem cortadas ao meio. */
@@ -34,7 +36,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   luz.position.set(0.6, 1.6, 2); cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
   const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), vento = []; cena.add(alvo);
-  let vrm, osso, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0; const orbe = new Vector3(), luzDele = [...PARADO];
+  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0; const orbe = new Vector3(), luzDele = [...PARADO];
   const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(); cena.add(aderecos.grupo, vao);
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe), baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   async function vestir(endereco) {
@@ -42,7 +44,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
     VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
     vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
-    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
+    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); tracos = acharTracos(vrm.scene); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
     await movimentos.vestir(vrm); cena.add(vrm.scene); arejar(); vrm.update(0);
     cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
   }
@@ -72,7 +74,9 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     // Nos clipes em que o rosto vira de propósito, os olhos vão junto em vez de ficar presos no cursor.
     const emCena = movimentos.emCena(), solto = emCena.reduce((m, c) => max(m, c.ficha.turns ? c.peso : 0), 0);
     const doGesto = emCena.findLast((c) => c.ficha.face && !c.saindo), feicao = doGesto ? { ...NEUTRA, ...poses.emotions[doGesto.ficha.face] } : humor;
-    cara.expr = cara.expr.map((v, i) => suave(v, feicao.expr?.[i] ?? 0, 7)); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, feicao.lids ?? 0, 7); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
+    // Com os traços à parte, cada emoção usa os dela; sem eles, vale a mistura das cinco expressões do formato VRM.
+    const comTracos = Boolean(tracos.BRW_Angry), dele = comTracos ? feicao.shapes ?? {} : {};
+    cara.expr = cara.expr.map((v, i) => suave(v, comTracos ? 0 : feicao.expr?.[i] ?? 0, 7)); for (const t of TRACOS) cara.shapes[t] = suave(cara.shapes[t] ?? 0, dele[t] ?? 0, 7); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, feicao.lids ?? 0, 7); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
 
     // Olhar: os olhos saltam para o alvo e o pescoço chega depois, com inércia.
     if ((sacada -= dt) < 0) { sacada = 1.4 + random() * 3.4; const volta = random() < 0.55; relance.x = volta ? 0 : (random() - 0.5) * 0.4; relance.y = volta ? 0 : (random() - 0.5) * 0.2; if (abs(relance.x - olhos.x) > 0.16 && piscar > 0.4) piscar = 0; }
@@ -98,7 +102,8 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     CARAS.forEach((nome, i) => rosto.setValue(nome, cara.expr[i] * (fala > 0.05 ? 0.55 : 0.8)));
     VOGAIS.forEach((nome, i) => rosto.setValue(nome, min(1, visemas[i] + (i === 0 ? aberta : i === 4 ? redonda : 0))));
     piscar -= dt; if (piscar < -0.16) piscar = random() < 0.16 ? 0.09 : 1.6 + random() * 4.2;
-    const palpebra = cara.expr[0] > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
+    const cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = cara.shapes[t] * (t.startsWith('MTH') ? cede : 1);
+    const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
     vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena);
     return fala > 0 || emCena.length > 0 || segue;
@@ -111,9 +116,9 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   }
   /** As duas mãos ficam no orbe; falando, a direita se solta para gesticular, e um gesto pedido solta as duas. Nos movimentos com o orbe, o clipe leva as mãos e o orbe junto. */
   function segurar(emCena, suave, agora, quieto) {
-    const solta = (c) => c.papel === 'gesto' || (c.papel === 'acaso' && (c.alcance[0] > 0 || c.ficha.orb)), gesto = emCena.reduce((m, c) => max(m, solta(c) ? c.peso : 0), 0);
+    const solta = (c) => (c.papel === 'gesto' && c.ficha.arms !== false) || (c.papel === 'acaso' && (c.alcance[0] > 0 || c.ficha.orb)), gesto = emCena.reduce((m, c) => max(m, solta(c) ? c.peso : 0), 0);
     direita = suave(direita, estado.speaking && !quieto ? 1 : 0, 3);
-    const quer = [...PARADO]; for (const c of emCena) if (c.ficha.orb || c.papel === 'gesto') (c.ficha.orb ? chaves(c.ficha.orb, c.tempo) : DE_LADO).forEach((v, i) => { quer[i] += (v - quer[i]) * c.peso; });
+    const quer = PARADO.map((v, i) => v + (FALANDO[i] - v) * direita); for (const c of emCena) if (c.ficha.orb || (c.papel === 'gesto' && c.ficha.arms !== false)) (c.ficha.orb ? chaves(c.ficha.orb, c.tempo) : DE_LADO).forEach((v, i) => { quer[i] += (v - quer[i]) * c.peso; });
     quer.forEach((v, i) => { luzDele[i] = v; });
     orbe.set(luzDele[0], cabeca - ORBE.abaixo + luzDele[1], ORBE.frente + luzDele[2]);
     for (const [nome, s] of [['left', 1], ['right', -1]]) {
@@ -163,6 +168,13 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     ocupada: () => Boolean(estado.speaking || estado.listening || estado.thinking) || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo),
     olhar: (x, y) => Object.assign(mira, { x, y, ate: performance.now() / 1000 + 2.5 }),
   };
+}
+
+/** Onde fica cada traço do rosto: nome sem o prefixo do VRoid → malhas e posições. */
+function acharTracos(cena) {
+  const achados = {};
+  cena.traverse((o) => { for (const [nome, i] of Object.entries(o.morphTargetDictionary ?? {})) { const curto = nome.replace(/^.*Fcl_/, ''); if (TRACOS.includes(curto)) (achados[curto] ??= []).push([o, i]); } });
+  return achados;
 }
 
 /** Um disco que apaga o corpo atrás do orbe, para a luz que a página desenha passar; o que está na frente dele fica. */

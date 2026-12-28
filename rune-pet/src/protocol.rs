@@ -42,6 +42,8 @@ pub enum EmotionKind {
     Bored,
     Excited,
     Confused,
+    /// Firm and caring: something broke or cannot wait.
+    Serious,
 }
 
 impl EmotionKind {
@@ -59,6 +61,7 @@ impl EmotionKind {
             "bored" => Self::Bored,
             "excited" => Self::Excited,
             "confused" => Self::Confused,
+            "serious" => Self::Serious,
             _ => return None,
         })
     }

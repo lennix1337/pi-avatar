@@ -23,16 +23,18 @@ const vida = criarVida({ momentos: () => momentos, sabe: (nome) => corpo?.sabe(n
 /** Sem cartão do dia ainda não houve venda. */
 const vendas = (hoje) => (hoje ? Number(hoje.figures?.find(({ label }) => /^vendas?$/.test(label))?.value) || 0 : undefined);
 
+/** O orbe acompanha: séria, ele firma e escurece. */
+const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
 
 const recebe = {
   state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', Boolean(m.listening)); palco.classList.toggle('pensando', Boolean(m.thinking && !m.speaking)); palco.classList.toggle('falando', Boolean(m.speaking)); convidar(); },
-  say: (m) => { dizer(m.text); corpo?.humor(m.emotion); },
-  emotion: (m) => corpo?.humor(m.name),
+  say: (m) => { dizer(m.text); sentir(m.emotion); },
+  emotion: (m) => sentir(m.name),
   gesture: (m) => corpo?.gesto(m.name),
   audio: (m) => voz.tocar(m),
   stop: () => voz.calar(),
-  end: () => { calarLegenda(2500); corpo?.humor('neutral'); },
+  end: () => { calarLegenda(2500); sentir('neutral'); },
   heard: (m) => dizer(m.text, true),
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },

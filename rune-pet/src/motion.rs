@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::harness::HarnessMood;
 use crate::poses::Pose;
+use crate::props::{Keys, Prop, Shown, at_time};
 use crate::protocol::{EmotionKind, GestureKind};
 
 /// Legs first, so that the upper body is one range.
@@ -37,8 +38,8 @@ pub const BONES: [&str; 54] = [
 const N: usize = BONES.len();
 const UPPER: usize = 9;
 const FPS: f32 = 30.0;
-/// In these her face turns on purpose: the eyes go with it instead of staying on him.
-const LOOKS_ELSEWHERE: [&str; 5] = ["look_away", "idle_look", "idle_skirt", "idle_stretch", "bow"];
+/// What she held fades in this time when a gesture ends or is cut short.
+const FADE_SEC: f32 = 0.22;
 /// Between two idle variations, in seconds.
 const VARIATION: (f32, f32) = (8.0, 20.0);
 
@@ -50,6 +51,8 @@ enum Kind {
     Gesture,
     Move,
     Rest,
+    /// With the orb that only the panel draws.
+    Orb,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +70,20 @@ struct Entry {
     emotions: Vec<String>,
     #[serde(default = "one")]
     weight: f32,
+    /// Her face turns on purpose: the eyes go with it instead of staying on him.
+    #[serde(default)]
+    turns: bool,
+    #[serde(default)]
+    face: String,
+    #[serde(default)]
+    mouth: Keys<3>,
+    #[serde(default)]
+    eyes: Keys<3>,
+    #[serde(default)]
+    props: Vec<Prop>,
+    /// How far the hands and the props go: above the head joint and sideways.
+    #[serde(default)]
+    reach: [f32; 2],
 }
 
 fn quarter() -> f32 {
@@ -95,6 +112,13 @@ struct Clip {
     fade_out: f32,
     emotions: Vec<EmotionKind>,
     weight: f32,
+    /// The face it is made with.
+    face: Option<EmotionKind>,
+    /// `[time, open, round]` and `[time, left, right]` lids.
+    mouth: Keys<3>,
+    eyes: Keys<3>,
+    props: Vec<Prop>,
+    reach: [f32; 2],
     seconds: f32,
     /// Ground covered by one round of a walk, in hip heights.
     stride: f32,
@@ -111,6 +135,14 @@ impl Clip {
         let (a, b) = (&self.frames[i], &self.frames[(i + 1).min(last)]);
         Frame { turns: std::array::from_fn(|n| a.turns[n].lerp(b.turns[n], k)), hips: a.hips.lerp(b.hips, k) }
     }
+}
+
+/// See `Motion::acting`.
+#[derive(Clone, Debug, Default)]
+pub struct Acting {
+    pub face: Option<EmotionKind>,
+    pub features: [f32; 4],
+    pub props: Vec<Shown>,
 }
 
 /// All the clips, by name.
@@ -140,12 +172,14 @@ impl Library {
             Default::default()
         });
         for (name, entry) in index {
+            if entry["kind"] == "orb" {
+                continue;
+            }
             let file = dir.join(format!("{name}.vrma"));
             let clip = serde_json::from_value::<Entry>(entry).map_err(|e| e.to_string())
                 .and_then(|entry| read_clip(&std::fs::read(&file).map_err(|e| e.to_string())?, entry));
             match clip {
-                Ok(mut clip) => {
-                    clip.looks_elsewhere = LOOKS_ELSEWHERE.contains(&name.as_str());
+                Ok(clip) => {
                     out.names.insert(name, out.clips.len());
                     out.clips.push(clip);
                 }
@@ -173,6 +207,11 @@ impl Library {
 
     pub fn gesture(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied().filter(|i| self.clips[*i].kind == Kind::Gesture)
+    }
+
+    /// How far the props go, above the head joint and sideways: the hands are measured with the body.
+    pub fn props_reach(&self) -> (f32, f32) {
+        self.clips.iter().filter(|c| !c.props.is_empty()).fold((0.0, 0.0), |(up, aside), c| (up.max(c.reach[0]), aside.max(c.reach[1])))
     }
 
     /// The clip for a pose of the pet.
@@ -381,7 +420,12 @@ fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
         stride: ((ahead - back) / 0.6).max(0.2),
         kind: entry.kind,
         upper: entry.body == "upper",
-        looks_elsewhere: false,
+        looks_elsewhere: entry.turns,
+        face: EmotionKind::from_name(&entry.face),
+        mouth: entry.mouth,
+        eyes: entry.eyes,
+        props: entry.props,
+        reach: entry.reach,
         looped: entry.looped,
         fade_in: entry.fade_in,
         fade_out: entry.fade_out,
@@ -436,6 +480,8 @@ pub struct Motion {
     body: Option<Playing>,
     talk: Option<(EmotionKind, Playing)>,
     gesture: Option<Playing>,
+    /// The gesture that just gave way, while what she held fades.
+    leaving: Option<(Playing, f32)>,
     gestures_seen: u32,
     next_variation: f32,
     work: Option<HarnessMood>,
@@ -490,6 +536,7 @@ impl Motion {
             body: None,
             talk: None,
             gesture: None,
+            leaving: None,
             gestures_seen: 0,
             next_variation: 3.0,
             work: None,
@@ -586,6 +633,14 @@ impl Motion {
         }
         let over = self.body.is_some_and(|b| b.t >= b.until);
         match plan {
+            // Seated for a while, she changes how she sits.
+            Plan::Named(i) if over && self.library.names.get("sit_idle") == Some(&i) => {
+                let last = self.body.map(|b| b.clip);
+                let clip = self.pick(last, |c| c.kind == Kind::Rest && c.looped && (c.emotions.is_empty() || c.emotions.contains(&wish.mood))).unwrap_or(i);
+                let rounds = 2.0 + 2.0 * self.rand();
+                let playing = self.play(clip);
+                self.body = Some(Playing { until: playing.until * rounds.floor(), ..playing });
+            }
             // Held longer than the clip lasts: she goes back to standing.
             Plan::Named(i) if over && !self.library.clips[i].looped => self.body = home.map(|h| self.play(h)),
             Plan::Idle(_) => {
@@ -671,7 +726,12 @@ impl Motion {
         if self.library.is_empty() {
             return;
         }
+        let before = self.gesture;
         self.choose(dt, wish);
+        if let Some(gone) = before.filter(|b| self.gesture.is_none_or(|g| g.run != b.run)) {
+            self.leaving = Some((gone, FADE_SEC));
+        }
+        self.leaving = self.leaving.map(|(p, left)| (Playing { t: p.t + dt, ..p }, left - dt)).filter(|l| l.1 > 0.0);
 
         let mut goal = STILL;
         for (turn, name) in goal.turns.iter_mut().zip(BONES) {
@@ -744,6 +804,27 @@ impl Motion {
         let away = [self.body, self.gesture].into_iter().flatten().any(|p| self.library.clips[p.clip].looks_elsewhere);
         self.elsewhere += (f32::from(away) - self.elsewhere) * (1.0 - (-dt * 5.0).exp());
         self.amount += (clip - self.amount) * (1.0 - (-dt * 6.0).exp());
+    }
+
+    /// What the clips ask of her face and hands beyond the bones: the mood, `[open, round, left lid, right lid]` and what she holds.
+    pub fn acting(&self) -> Acting {
+        let mut out = Acting::default();
+        let fade = |p: &Playing, clip: &Clip| (p.t / clip.fade_in.max(0.1)).clamp(0.0, 1.0);
+        let now = [self.body, self.gesture].into_iter().flatten().map(|p| (p, fade(&p, &self.library.clips[p.clip]), false));
+        for (p, weight, gone) in now.chain(self.leaving.map(|(p, left)| (p, left / FADE_SEC, true))) {
+            let clip = &self.library.clips[p.clip];
+            let t = if clip.looped { p.t.rem_euclid(clip.seconds) } else { p.t };
+            if let Some(face) = clip.face.filter(|_| !gone) {
+                out.face = Some(face);
+            }
+            for (keys, first) in [(&clip.mouth, 0), (&clip.eyes, 2)] {
+                let [_, a, b] = at_time(keys, t);
+                out.features[first] = out.features[first].max(a * weight);
+                out.features[first + 1] = out.features[first + 1].max(b * weight);
+            }
+            out.props.extend(clip.props.iter().map(|prop| Shown { prop, t, weight }));
+        }
+        out
     }
 
     /// Clips are there and none of them is a gesture right now.

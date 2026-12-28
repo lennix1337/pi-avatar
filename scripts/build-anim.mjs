@@ -65,9 +65,9 @@ const swing = (from, count, step, make) => Array.from({ length: count }, (_, i) 
 const TRUNK = [...M.SPINE, "neck", "head"];
 
 const CLIPS = {
-  idle: { kind: "idle", loop: true, emotions: ["neutral", "relaxed", "happy"], weight: 1, in: 0.6, out: 0.6, make: () => M.clone(BASE_LOOP) },
+  idle: { kind: "idle", loop: true, emotions: ["neutral", "relaxed", "happy", "serious"], weight: 1, in: 0.6, out: 0.6, make: () => M.clone(BASE_LOOP) },
   idle_weight: {
-    kind: "idle", emotions: ["neutral", "bored", "relaxed"], weight: 1, in: 0.6, out: 0.7,
+    kind: "idle", emotions: ["neutral", "bored", "relaxed", "serious"], weight: 1, in: 0.6, out: 0.7,
     make: () => pose(8.5, {
       hips: [[0, 0, 0, 0], [0.7, 0.7, -0.4, 0], [1.9, -4.6, -0.9, 0.3], [2.4, -4.2, -0.6, 0.3], [6, -4.4, -0.6, 0.1], [6.6, -4.9, -0.9, 0], [7.8, 0.4, -0.2, 0], [8.5, 0, 0, 0]],
       turns: { hips: [[0, 0, 0, 0], [0.7, 0, 0, 0.6], [1.9, 0, -5, -5.4], [2.5, 0, -4.4, -4.8], [6, 0, -5, -4.8], [7.8, 0, 0.6, 0.4], [8.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.8, 0, 0, -1], [2, 1, 4, 6.6], [2.6, 0, 3, 5.4], [6.1, 0, 4, 5.6], [7.9, 0, -0.5, -0.4], [8.5, 0, 0, 0]], look: [[0, 0, 0, 0], [1.2, 3, 8, 0], [2.4, 0, -4, -4], [3.4, 0, -9, -4], [4.6, -1, 6, -2], [6, 0, 4, -3], [7.4, 2, -3, 1], [8.5, 0, 0, 0]] },
@@ -185,6 +185,19 @@ const CLIPS = {
       return pose(9, {
         loop: true, left: [[0, hold], [4.5, { ...hold, at: [-0.085, -0.08, 0.13] }]], right: [[0, side], [2.6, side], [3.6, openLow(0.19, -0.14, 0.16)], [4.6, openLow(0.21, -0.16, 0.16)], [6, side]],
         hips: [[0, 0, -0.5, -0.6], [3, -1, -0.6, -0.4], [6, 0.6, -0.6, -0.7]], turns: { torso: [[0, 6, 1, 0], [2.4, 7, 4, 1], [4.4, 5, -4, 0], [7, 7, 1, -1]], look: [[0, 11, 3, 4], [1.8, 13, 9, 5], [3.8, 6, -4, 6], [5, 9, -7, 3], [7, 13, 4, 6]] }, fingers: { left: [[0, "soft"]], right: [[0, "relaxed"], [3.5, "soft", 0.6], [6, "relaxed", 0.8]] },
+      });
+    },
+  },
+
+  talk_serious: {
+    kind: "talk", body: "upper", loop: true, emotions: ["serious"], weight: 1, in: 0.55, out: 0.7,
+    make: () => {
+      const low = { ...clasp, at: [0.03, 0.075, 0.165] }, vow = { ...heart, at: [0.035, 0.03, 0.155] }, steady = hand("chest", [0.15, -0.075, 0.235], [-0.12, 0.2, 1], [-0.75, 0.55, 0.1], [0.75, -1, -0.25]);
+      return pose(11, {
+        loop: true, left: [[0, clasp], [5.6, clasp], [6.4, steady], [6.9, { ...steady, at: [0.15, -0.095, 0.24] }], [7.8, steady], [8.8, clasp]],
+        right: [[0, low], [1, low], [1.9, vow], [3.6, { ...vow, at: [0.035, 0.036, 0.158] }], [4.6, low], [5.6, low], [6.45, steady], [6.95, { ...steady, at: [0.15, -0.095, 0.24] }], [7.8, steady], [8.9, low]],
+        hips: [[0, 0.4, 0, 0.6], [3.4, -0.4, 0, 0.9], [7, 0.3, 0, 1], [9.4, -0.2, 0, 0.6]],
+        turns: { torso: [[0, 2, 0, 0], [2, 3, -2, 0], [4.6, 2, 1, 0], [6.6, 5, 0, 0], [8.6, 2, 0, 0]], look: [[0, 0, 0, 0], [1.9, 3, -2, 1], [2.5, -1, -2, 1], [4.4, 0, 2, 0], [6.4, -1, 0, 0], [6.95, 5, 0, 0], [7.5, 0, 0, 0], [9.4, 1, 1, 1]] }, fingers: { left: [[0, "soft"], [6.3, "flat"], [8.8, "soft"]], right: [[0, "soft"], [1.8, "flat"], [4.6, "soft"], [6.3, "flat"], [8.8, "soft"]] },
       });
     },
   },
