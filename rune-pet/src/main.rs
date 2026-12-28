@@ -846,6 +846,7 @@ fn tray_menu(s: TrayState) -> Vec<TrayItem> {
         TrayItem::action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
         TrayItem::action("panel", "Abrir painel").enabled(s.panel),
         TrayItem::action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
+        TrayItem::action("character", "Trocar personagem"),
         TrayItem::action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         TrayItem::action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         TrayItem::Separator,
@@ -1086,6 +1087,13 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
                 }
                 TrayEvent::Menu(id) if id == "mic" => audio::toggle_mic(),
                 TrayEvent::Menu(id) if id == "mode" => s.set_big(),
+                TrayEvent::Menu(id) if id == "character" => {
+                    let all = &s.card.characters;
+                    let next = all.iter().position(|c| c.stem == s.card.character).map_or(0, |i| (i + 1) % all.len());
+                    if let Some(stem) = all.get(next).map(|c| c.stem.clone()) {
+                        s.choose(&stem, true, false);
+                    }
+                }
                 TrayEvent::Menu(id) if id == "mute" => audio::set_muted(!audio::muted()),
                 TrayEvent::Menu(id) if id == "panel" => {
                     if let Some(board) = &s.card.board {

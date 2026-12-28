@@ -455,10 +455,10 @@ fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
     if let Some(notice) = &d.notice {
         card = card.child(text(notice.as_str()).key("notice").font(BODY).color(AMBER).wrap().max_lines(3));
     }
-    let mut sections = sections(s, board);
     if !d.characters.is_empty() {
-        sections.push(character_section(s));
+        card = card.child(character_section(s));
     }
+    let sections = sections(s, board);
     if !sections.is_empty() {
         card = card.child(
             col().key("scroll").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
