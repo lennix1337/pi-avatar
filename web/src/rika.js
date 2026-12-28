@@ -14,7 +14,7 @@ const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); 
 const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
 
 const recebe = {
-  state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', m.listening); palco.classList.toggle('pensando', m.thinking && !m.speaking); },
+  state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', Boolean(m.listening)); palco.classList.toggle('pensando', Boolean(m.thinking && !m.speaking)); palco.classList.toggle('falando', Boolean(m.speaking)); },
   say: (m) => { dizer(m.text); corpo?.humor(m.emotion); },
   emotion: (m) => corpo?.humor(m.name),
   gesture: (m) => corpo?.gesto(m.name),
@@ -22,7 +22,7 @@ const recebe = {
   stop: () => voz.calar(),
   end: () => { calarLegenda(2500); corpo?.humor('neutral'); },
   heard: (m) => dizer(m.text, true),
-  board: (m) => { palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
+  board: (m) => { if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; location.href = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; },
 };
@@ -59,6 +59,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && !mi
 conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
-criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('rika'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => voz.boca(), calmo: () => calmo.matches })
+criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('rika'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, calmo: () => calmo.matches })
   .then((c) => { corpo = c; palco.classList.add('com-rika'); corpo.gesto('wave'); if (personagem !== primeira) vestir(); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));
