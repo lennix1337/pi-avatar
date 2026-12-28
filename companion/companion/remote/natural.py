@@ -5,6 +5,7 @@ As risadas são gravações prontas (`risos/<som>-<n>.flac`): o modelo só fala.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import random
 import time
@@ -14,6 +15,8 @@ from typing import AsyncIterator
 
 import numpy as np
 import soundfile as sf
+
+from .speech import models_dir
 
 log = logging.getLogger("companion.natural")
 RATE = 24000
@@ -43,12 +46,20 @@ class NaturalVoice:
         t0 = time.monotonic()
         self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="pokka", backend="cpu")
         self._light = PokkaTTS.from_pretrained("bgub/pokka", variant="mini", backend="cpu")
-        self._tones = {f.stem: self._engine.encode_voice(str(f)) for f in self.folder.glob("*.flac")}
+        self._tones = {f.stem: self._tone(f) for f in self.folder.glob("*.flac")}
         for f in sorted(self.folder.glob("risos/*.flac")):
             self._laughs.setdefault(f.stem.partition("-")[0], []).append(sf.read(f, dtype="float32")[0])
         for _ in self._stream("Oi, tudo bem?", "pt", "neutral"):
             pass
         log.info("voz natural pronta em %.1f s", time.monotonic() - t0)
+
+    def _tone(self, file: Path) -> np.ndarray:
+        """O tom de uma gravação. Ler os 13 leva 20 s, então o resultado fica em disco."""
+        saved = models_dir() / "tons" / f"{hashlib.sha1(file.read_bytes()).hexdigest()}.npy"
+        if not saved.exists():
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            np.save(saved, self._engine.encode_voice(str(file)))
+        return np.load(saved)
 
     def _stream(self, text: str, lang: str, emotion: str):
         engine = self._light if time.monotonic() < self._light_until else self._engine

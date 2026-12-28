@@ -1,21 +1,25 @@
 [Unit]
 Description=Rika: cérebro e voz, para o painel e o pet do PC
-After=network-online.target jarvis-assistant.service
+Wants=network-online.target
+After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory=%h/projetos/pi-avatar/companion
-ExecStartPre=-%h/projetos/pi-avatar/companion/scripts/rika-cert.sh
-ExecStart=%h/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
-Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
+# Serviço do sistema, e não do usuário: só assim a fatia dela fica acima de tudo, inclusive dos testes do GitHub.
+User=@USER@
+WorkingDirectory=@HOME@/projetos/pi-avatar/companion
+ExecStartPre=-@HOME@/projetos/pi-avatar/companion/scripts/rika-cert.sh
+ExecStart=@HOME@/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
+Environment=PATH=@HOME@/.npm-global/bin:@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=5
 # Reabre uma vez por semana: é quando o certificado de 90 dias se renova.
 RuntimeMaxSec=7d
+MemoryMin=3G
 MemoryMax=5G
 # A fatia reservada para a voz: scripts/voz.slice.
 Slice=voz.slice
 UMask=0077
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
