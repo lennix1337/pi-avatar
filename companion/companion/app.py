@@ -408,10 +408,8 @@ class Companion:
         self._emotion = emotion
         speak = None
         if seg.text:
-            if on_audio is None:
-                coro = self.voice.speak(seg.text, emotion, self._on_mouth)
-            else:
-                coro = self.voice.speak(seg.text, emotion, self._on_mouth, on_first_audio=on_audio)
+            extra = {**({"on_first_audio": on_audio} if on_audio else {}), **({"lang": seg.lang} if seg.lang and self.work else {})}
+            coro = self.voice.speak(seg.text, emotion, self._on_mouth, **extra)
             speak = asyncio.ensure_future(coro)
         prev = self._chain[-1] if self._chain else None
         self._chain.append(asyncio.create_task(self._present(prev, seg, emotion, speak)))

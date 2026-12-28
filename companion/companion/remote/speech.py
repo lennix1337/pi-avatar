@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -12,6 +13,7 @@ from ..voice.audio import FRAME, MIC_SR
 from ..voice.lipsync import LipSyncConfig, VISEMES, resample, viseme_track
 from ..voice.tts.base import style_for, to_float32
 
+log = logging.getLogger("companion.speech")
 OUT_RATE = 24000
 FPS = 30
 
@@ -47,7 +49,8 @@ class SileroOnnx:
 class Speech:
     """Carrega cada modelo no primeiro uso. `synth` e `transcribe` bloqueiam: rode numa thread."""
 
-    def __init__(self, voice: str = "F1", steps: int = 5, threads: int = 2):
+    def __init__(self, voice: str = "F1", steps: int = 5, threads: int = 2, neural=None):
+        self.neural = neural
         self.voice, self.steps, self.threads = voice, steps, threads
         self._tts = self._style = self._stt = None
         self._short = lru_cache(64)(self._make)
@@ -58,21 +61,31 @@ class Speech:
             self.synth(text, "neutral")
         self.transcribe(np.zeros(MIC_SR, np.float32))
 
-    def synth(self, text: str, emotion: str) -> tuple[np.ndarray, list[list[float]]]:
+    def synth(self, text: str, emotion: str, lang: str = "pt") -> tuple[np.ndarray, list[list[float]]]:
         """PCM int16 mono a OUT_RATE e a boca a FPS. Fala curta se repete muito: fica guardada."""
-        return (self._short if len(text) <= 24 else self._make)(text, emotion)
+        return (self._short if len(text) <= 24 else self._make)(text, emotion, lang)
 
-    def _make(self, text: str, emotion: str) -> tuple[np.ndarray, list[list[float]]]:
+    def _make(self, text: str, emotion: str, lang: str) -> tuple[np.ndarray, list[list[float]]]:
+        audio = None
+        if self.neural:
+            try:
+                audio = self.neural.synth(text, emotion, lang, OUT_RATE)
+            except Exception as exc:  # sem rede ou serviço fora: a voz local cobre, em vez de ela ficar muda
+                log.warning("voz neural falhou (%s: %s); uso a local", type(exc).__name__, exc)
+        if audio is None:
+            audio = self._local(text, emotion, lang)
+        mouth = [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
+        return (np.clip(audio, -1, 1) * 32767).astype("<i2"), mouth
+
+    def _local(self, text: str, emotion: str, lang: str) -> np.ndarray:
         if self._tts is None:
             from supertonic import TTS
 
             self._tts = TTS(auto_download=False, intra_op_num_threads=self.threads)
             self._style = self._tts.get_voice_style(voice_name=self.voice)
-        wav, _ = self._tts.synthesize(text, voice_style=self._style, lang="pt", speed=style_for(emotion).speed * 1.05,
+        wav, _ = self._tts.synthesize(text, voice_style=self._style, lang=lang, speed=style_for(emotion).speed * 1.05,
                                       total_steps=self.steps)
-        audio = resample(to_float32(wav), self._tts.sample_rate, OUT_RATE)
-        mouth = [[round(f[v], 2) for v in VISEMES] for f in viseme_track(audio, OUT_RATE, LipSyncConfig(fps=FPS))]
-        return (np.clip(audio, -1, 1) * 32767).astype("<i2"), mouth
+        return resample(to_float32(wav), self._tts.sample_rate, OUT_RATE)
 
     def transcribe(self, audio: np.ndarray) -> str:
         if self._stt is None:

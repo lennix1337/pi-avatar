@@ -59,6 +59,7 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
 
 def create_remote(cfg: Config):
     from .remote.bodies import BodyServer
+    from .remote.neural import NeuralVoice
     from .remote.speech import SileroOnnx, Speech
     from .remote.voice import RemoteVoice
     from .remote.work import Work
@@ -69,7 +70,7 @@ def create_remote(cfg: Config):
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
     server.greeting = lambda: [work.for_body()] if work.board else []
     work.on_change = server.broadcast
-    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads), SileroOnnx, FILLERS), server, work
+    return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None), SileroOnnx, FILLERS), server, work
 
 
 async def _stdin_loop(voice: FakeVoice, name: str) -> None:
