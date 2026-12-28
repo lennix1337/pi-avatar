@@ -70,6 +70,17 @@ def create_remote(cfg: Config):
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
     server.greeting = lambda: [work.for_body()] if work.board else []
     work.on_change = server.broadcast
+    deciding: set[asyncio.Task] = set()
+
+    async def decide(body, msg) -> None:
+        body.send_json(await work.decide(msg))
+
+    def on_act(body, msg) -> None:
+        task = asyncio.create_task(decide(body, msg))
+        deciding.add(task)
+        task.add_done_callback(deciding.discard)
+
+    server.on_act = on_act
     return RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None), SileroOnnx, FILLERS), server, work
 
 

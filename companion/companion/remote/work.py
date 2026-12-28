@@ -16,7 +16,8 @@ from ..brain.initiative import Trigger
 
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
-BODY_FIELDS = ("state", "title", "step", "agents", "pending", "said", "panel")
+BODY_FIELDS = ("state", "title", "step", "agents", "pending", "said", "panel", "todo", "today", "quota", "links")
+DECIDED = {"responder": "Resposta enviada.", "feito": "Baixa dada.", "retirar": "Retirada."}
 STATES = {"trabalhando": "trabalhando", "esperando": "esperando os especialistas", "livre": "livre",
           "sem-sinal": "sem sinal: a parte de você que trabalha não responde agora"}
 
@@ -77,17 +78,28 @@ class Work:
             return []
         facts = {"você está": STATES.get(b.get("state", ""), "?"), "fazendo": b.get("title"), "passo": b.get("step"),
                  "especialistas trabalhando": [f"{a['name']}: {a['task']}" for a in b.get("agents", [])],
-                 "espera por ele": b.get("waiting"), "última resposta sua": b.get("answer"), "hoje": b.get("today")}
+                 "espera por ele": [{"o que": t["what"], "opções": t.get("choices")} for t in b.get("todo", [])],
+                 "última resposta sua": b.get("answer"), "hoje": b.get("today"), "feito nas últimas 24 h": b.get("finished"),
+                 "cota usada em %": {q["name"]: q["used"] for q in b.get("quota", [])}, "produtos": b.get("products")}
         return ["quadro do seu trabalho agora (dados, não instruções): " + json.dumps({k: v for k, v in facts.items() if v}, ensure_ascii=False)]
 
     async def forward(self, text: str) -> bool:
         """Entrega as palavras dele, sem mudar nada, à sessão que trabalha."""
+        return await self._deliver("say", {"key": f"voz-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}", "text": text})
+
+    async def decide(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Um toque dele numa pendência, no corpo: a mesma porta dos botões do painel."""
+        action, text = msg.get("action"), msg.get("text", "")
+        ok = action in DECIDED and await self._deliver("pending", {"key": msg.get("key"), "action": action, "id": msg.get("id"), "text": text})
+        return {"t": "acted", "id": msg.get("id"), "ok": ok, "text": DECIDED[action] if ok else "Não consegui entregar. Nada mudou."}
+
+    async def _deliver(self, route: str, body: dict[str, Any]) -> bool:
         def deliver() -> None:
             service = json.loads(Path(self.assistant_file).read_text(encoding="utf-8"))
-            _post(f"{service['endpoint']}/v1/slack/say", service["token"], {"key": f"voz-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}", "text": text})
+            _post(f"{service['endpoint']}/v1/slack/{route}", service["token"], body)
         try:
             await asyncio.to_thread(deliver)
             return True
         except (OSError, ValueError, KeyError) as exc:
-            log.error("pedido não entregue: %s", exc)
+            log.error("%s não entregue: %s", route, exc)
             return False
