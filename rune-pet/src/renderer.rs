@@ -15,7 +15,7 @@ use glam::{Mat4, Vec3};
 use rune::compose::{Compositor, DeviceKey, Frame};
 use wgpu::util::DeviceExt;
 
-use crate::PetAppState;
+use crate::{PetAppState, stream};
 use crate::hit_mask::AvatarHitMask;
 use crate::pacing::{FpsSummary, FpsTracker};
 use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH};
@@ -139,6 +139,7 @@ pub struct VrmCompositor {
     morph_scratch: Vec<VrmVertex>,
     last_morph_sig: [u32; MORPH_NAMES.len()],
     wants_draw: bool,
+    last_frame: Instant,
     metrics: Arc<Mutex<RenderMetrics>>,
     hit_mask: Arc<Mutex<AvatarHitMask>>,
 }
@@ -160,6 +161,7 @@ impl VrmCompositor {
             morph_scratch: Vec::new(),
             last_morph_sig: [u32::MAX; MORPH_NAMES.len()],
             wants_draw: true,
+            last_frame: Instant::now(),
             metrics,
             hit_mask,
         }
@@ -567,15 +569,23 @@ impl Compositor<PetAppState> for VrmCompositor {
         self.wants_draw = f.rt.state.should_render();
 
         let aspect = (f.size.0.max(1) as f32) / (f.size.1.max(1) as f32);
-        let view_proj_mat = pet_camera_view_proj(aspect);
+        let big = f.rt.state.is_big();
+        let view_proj_mat = if big { stream::view_proj(aspect) } else { pet_camera_view_proj(aspect) };
         let view_proj = view_proj_mat.to_cols_array_2d();
 
-        self.model.evaluate_frame(
-            &pose_eval.pose,
-            pose_eval.root_yaw,
-            pose_eval.root_bob_y,
-            &mut self.rig_frame,
-        );
+        let dt = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        if big {
+            let drift = f.rt.state.take_drift();
+            self.model.evaluate_live_frame(&pose_eval.pose, pose_eval.root_bob_y, dt, drift, &mut self.rig_frame);
+        } else {
+            self.model.evaluate_frame(
+                &pose_eval.pose,
+                pose_eval.root_yaw,
+                pose_eval.root_bob_y,
+                &mut self.rig_frame,
+            );
+        }
 
         // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.
         let bubble_rect = if has_bubble {
@@ -583,7 +593,7 @@ impl Compositor<PetAppState> for VrmCompositor {
         } else {
             None
         };
-        let mask = AvatarHitMask::from_world_bones(&self.rig_frame.hit_bones, view_proj_mat, aspect, bubble_rect);
+        let mask = AvatarHitMask::from_world_bones(&self.rig_frame.hit_bones, view_proj_mat, aspect, if big { stream::ZOOM } else { 1.0 }, bubble_rect);
         if let Ok(mut guard) = self.hit_mask.lock() {
             *guard = mask;
         }
@@ -837,8 +847,9 @@ fn create_targets(
 ) -> Targets {
     let ow = out_size.0.max(1);
     let oh = out_size.1.max(1);
-    // 2x supersampling whenever output width < 400 px (covers 100%-150% DPI screens cleanly)
-    let supersampled = ow < 400;
+    // 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
+    // width (the big mode over about 60% of a 1440p screen) the pixels are small enough.
+    let supersampled = ow < 1000;
     let render_size = if supersampled { (ow * 2, oh * 2) } else { (ow, oh) };
 
     let msaa_tex = device.create_texture(&wgpu::TextureDescriptor {

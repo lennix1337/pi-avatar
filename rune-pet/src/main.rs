@@ -13,6 +13,7 @@ mod animation;
 mod audio;
 mod card;
 mod companion;
+mod config;
 mod conversation;
 mod delight;
 mod harness;
@@ -22,6 +23,8 @@ mod pet_state;
 mod poses;
 mod protocol;
 mod renderer;
+mod springs;
+mod stream;
 mod vrm;
 mod win32;
 
@@ -38,6 +41,8 @@ use rune::{
 };
 
 use crate::card::{CARD_HEIGHT, CARD_OPEN, CARD_WIDTH, CardData, CardState};
+use crate::config::Stage;
+use crate::stream::Stream;
 use crate::conversation::{Conversation, SubtitleView};
 use crate::delight::DelightController;
 use crate::harness::{HarnessMood, HarnessWatcher, MoodPresentation, board_mood, mood_preset};
@@ -58,6 +63,10 @@ const MEASURE_WARMUP_SEC: f64 = 1.0;
 const BOARD_POSE_SEC: f32 = 15.0;
 /// A click waits this long for its second half before it opens the card.
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
+/// Standing still in the big mode; she goes back to 60 when she talks or moves.
+const BIG_IDLE_FPS: f64 = 30.0;
+/// Her head in the small window, where the gaze and the sparkles were tuned, in points.
+const SMALL_HEAD: (f32, f32) = (110.0, 82.0);
 
 #[derive(Clone, Debug)]
 struct CliConfig {
@@ -113,6 +122,11 @@ pub struct PetAppState {
     tray_state: TrayState,
     board_mood: Option<MoodPresentation>,
     board_pose_sec: f32,
+    stream: Stream,
+    /// The big frame on the screen, in pixels, while it shows.
+    frame: Option<Rect>,
+    /// Her head in the window, in points.
+    head: (f32, f32),
     card: CardData,
     card_sent: CardData,
     card_shown: bool,
@@ -168,6 +182,9 @@ impl PetAppState {
             tray_state: TrayState::default(),
             board_mood: None,
             board_pose_sec: 0.0,
+            stream: Stream::new(if rune::is_headless() { Stage::default() } else { Stage::load() }),
+            frame: None,
+            head: SMALL_HEAD,
             card: CardData::default(),
             card_sent: CardData::default(),
             card_shown: false,
@@ -183,7 +200,7 @@ impl PetAppState {
     }
 
     pub fn bubble_text(&self) -> Option<(&str, [u8; 3])> {
-        if self.conv.is_active() || self.card_shown {
+        if self.conv.is_active() || self.card_shown || self.is_big() {
             // The conversation owns the bubble (subtitles), and the open card says it all.
             return None;
         }
@@ -198,12 +215,83 @@ impl PetAppState {
 
     /// Subtitle of the current utterance, if the companion is talking.
     pub fn subtitle(&self) -> Option<SubtitleView> {
-        if self.card_shown { None } else { self.conv.subtitle_view() }
+        if self.card_shown && !self.is_big() { None } else { self.conv.subtitle_view() }
     }
 
     /// Whether any speech bubble (subtitle or harness) is on screen.
     pub fn has_bubble(&self) -> bool {
-        self.subtitle().is_some() || self.bubble_text().is_some()
+        !self.is_big() && (self.subtitle().is_some() || self.bubble_text().is_some())
+    }
+
+    pub fn is_big(&self) -> bool {
+        self.stream.stage.big
+    }
+
+    pub fn take_drift(&mut self) -> glam::Vec3 {
+        std::mem::take(&mut self.stream.drift)
+    }
+
+    /// The window, in points.
+    fn window_size(&self) -> (f32, f32) {
+        match self.frame {
+            Some(f) => ((f64::from(f.width) / self.scale) as f32, (f64::from(f.height) / self.scale) as f32),
+            None => (PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT),
+        }
+    }
+
+    /// How much larger she is than in the small window.
+    fn magnification(&self) -> f32 {
+        if self.is_big() { self.window_size().1 / PET_WINDOW_HEIGHT * stream::ZOOM } else { 1.0 }
+    }
+
+    /// A point of the window as the small window would have it, relative to her head.
+    fn as_small(&self, x: f32, y: f32) -> (f32, f32) {
+        if !self.is_big() {
+            return (x, y);
+        }
+        let k = self.magnification();
+        ((x - self.head.0) / k + SMALL_HEAD.0, (y - self.head.1) / k + SMALL_HEAD.1)
+    }
+
+    fn set_big(&mut self) {
+        self.stream.toggle();
+        self.pet.stand();
+        self.last_window_pos = None;
+        self.card_at = None;
+        self.pacer.reset();
+    }
+
+    /// Keeps the window at the size and place of the current mode.
+    fn place_big(&mut self) {
+        let Some(win) = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone()) else { return };
+        if !self.is_big() {
+            if self.frame.take().is_some() {
+                let (width, height) = scaled_avatar_size(self.scale);
+                let snap = self.pet.snapshot();
+                win32::place_window(&win, Rect { x: snap.x, y: snap.y, width, height });
+                self.conv.set_subtitle_room(conversation::SUBTITLE_WIDTH_PT, conversation::SUBTITLE_MAX_LINES);
+            }
+            return;
+        }
+        let monitor = match self.stream.stage.at {
+            Some((x, y)) => win32::point_monitor(x, y - 1),
+            None => win32::window_monitor(&win),
+        };
+        let Some((_, screen, work, scale)) = monitor else { return };
+        self.scale = scale;
+        let wheel = win32::take_ctrl_wheel();
+        if wheel != 0.0 {
+            let now = self.stream.frame(screen, work);
+            self.stream.resize(wheel, now);
+        }
+        let frame = self.stream.frame(screen, work);
+        if self.frame != Some(frame) {
+            if self.frame.is_none() {
+                self.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
+            }
+            self.frame = Some(frame);
+            win32::place_window(&win, frame);
+        }
     }
 
     /// Bottom edge of the bubble as a fraction of the window height, for the click-through mask.
@@ -251,7 +339,7 @@ impl PetAppState {
     }
 
     fn refresh_live_desktop_environment(&mut self, now_sec: f64) {
-        if rune::is_headless() {
+        if rune::is_headless() || self.is_big() {
             return;
         }
         // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
@@ -319,12 +407,27 @@ impl PetAppState {
                 .filter(|_| self.board_mood.is_none() || self.board_pose_sec > 0.0)
                 .map(|m| (m.mood, m.pose, m.expression, m.eyes_closed))
         };
-        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown);
+        let big = self.is_big();
+        let mood_override = mood_override.map(|(mood, pose, expr, closed)| {
+            // The pointing arm would leave the big frame.
+            (mood, if big && pose == "point" { "idle" } else { pose }, expr, closed)
+        });
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big);
         let mut snap = self.pet.step(dt_sec);
 
-        self.sync_window_position(snap.x, snap.y);
+        self.place_big();
+        if big {
+            self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
+            let lively = talking || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
+                || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
+            self.pacer.set_fps(if lively { TARGET_FPS } else { BIG_IDLE_FPS });
+        } else {
+            self.sync_window_position(snap.x, snap.y);
+            self.pacer.set_fps(TARGET_FPS);
+        }
+        self.blender.set_stream(big.then(|| self.stream.offsets()));
         if self.card_shown {
-            self.place_card(snap.x, snap.y);
+            self.place_card();
         }
         let pat_triggered = self.update_cursor_interactions(dt_sec, snap);
         if pat_triggered {
@@ -399,7 +502,8 @@ impl PetAppState {
             let wh_f = wh.max(1) as f32;
             let nx = (cx - wx) as f32 / ww_f;
             let ny = (cy - wy) as f32 / wh_f;
-            cursor_rel_logical = Some((nx * PET_WINDOW_WIDTH, ny * PET_WINDOW_HEIGHT));
+            let (w, h) = self.window_size();
+            cursor_rel_logical = Some((nx * w, ny * h));
             if (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny) {
                 cursor_norm = Some((nx, ny));
             }
@@ -422,10 +526,12 @@ impl PetAppState {
         let head_norm = mask
             .head_center()
             .unwrap_or(glam::Vec2::new(0.5, 0.30));
-        let head_center_px = (
-            head_norm.x * PET_WINDOW_WIDTH,
-            head_norm.y * PET_WINDOW_HEIGHT,
-        );
+        let (w, h) = self.window_size();
+        self.head = (head_norm.x * w, head_norm.y * h);
+        let head_center_px = if self.is_big() { SMALL_HEAD } else { self.head };
+        let cursor_rel_logical = cursor_rel_logical
+            .filter(|_| !self.is_big() || self.stream.watches())
+            .map(|(x, y)| self.as_small(x, y));
         let harness_sleeping = self
             .active_mood()
             .is_some_and(|m| m.mood == HarnessMood::Sleep);
@@ -464,6 +570,12 @@ impl PetAppState {
                     self.set_board_mood(board_mood(board));
                     self.card.board = Some(board.clone());
                 }
+                Incoming::Acted { id, ok, text } => {
+                    if let Some(card) = CARD.get() {
+                        let (id, ok, text) = (id.clone(), *ok, text.clone());
+                        card.update(move |c, _| c.acted(&id, ok, text));
+                    }
+                }
                 Incoming::Lost => {
                     self.set_board_mood(None);
                     self.card.board = None;
@@ -496,10 +608,14 @@ impl PetAppState {
         }
         self.card.connected = companion::connected();
         self.card.mic = audio::mic();
+        if card::BIG_ASKED.swap(false, Ordering::Relaxed) {
+            self.set_big();
+        }
+        self.card.big = self.is_big();
         if self.card != self.card_sent {
             self.card_sent = self.card.clone();
             let data = self.card.clone();
-            handle.update(move |c, _| c.data = data);
+            handle.update(move |c, _| c.show(data));
         }
         let open = CARD_OPEN.load(Ordering::Relaxed);
         if open == self.card_shown {
@@ -508,8 +624,7 @@ impl PetAppState {
         self.card_shown = open;
         if open {
             self.card_at = None;
-            let snap = self.pet.snapshot();
-            self.place_card(snap.x, snap.y);
+            self.place_card();
             handle.show();
             // It opens on his click on her, so the keys go to the field he will type in.
             handle.request_keys();
@@ -520,15 +635,20 @@ impl PetAppState {
     }
 
     /// Beside her, on the side with room, always inside the work area.
-    fn place_card(&mut self, pet_x: i32, pet_y: i32) {
+    fn place_card(&mut self) {
         let win = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone());
         let Some((monitor, bounds, work, scale)) = win.as_ref().and_then(win32::window_monitor) else { return };
-        let (w, h) = (scaled_px(CARD_WIDTH, scale), scaled_px(CARD_HEIGHT, scale));
-        let (pet_w, pet_h) = scaled_avatar_size(scale);
-        let left = pet_x + pet_w * 26 / 100 - w;
-        let x = if left >= work.x { left } else { pet_x + pet_w * 74 / 100 };
+        let height = CARD_HEIGHT.min((f64::from(work.height) / scale) as f32);
+        let (w, h) = (scaled_px(CARD_WIDTH, scale), scaled_px(height, scale));
+        let snap = self.pet.snapshot();
+        let (small_w, small_h) = scaled_avatar_size(scale);
+        let her = self.frame.unwrap_or(Rect { x: snap.x, y: snap.y, width: small_w, height: small_h });
+        // Over the empty margin of her window.
+        let margin = her.width * if self.frame.is_some() { 14 } else { 26 } / 100;
+        let left = her.x + margin - w;
+        let x = if left >= work.x { left } else { her.right() - margin };
         let x = x.min(work.right() - w).max(work.x);
-        let y = (pet_y + pet_h - h).min(work.bottom() - h).max(work.y);
+        let y = (her.bottom() - h).min(work.bottom() - h).max(work.y);
         if self.card_at == Some((monitor, x, y)) {
             return;
         }
@@ -540,7 +660,7 @@ impl PetAppState {
                 x: points(x - bounds.x),
                 y: points(y - bounds.y),
                 width: CARD_WIDTH,
-                height: CARD_HEIGHT,
+                height,
             }));
         }
     }
@@ -568,6 +688,7 @@ struct TrayState {
     mic: bool,
     muted: bool,
     panel: bool,
+    big: bool,
 }
 
 fn tray_menu(s: TrayState) -> Vec<TrayItem> {
@@ -575,6 +696,7 @@ fn tray_menu(s: TrayState) -> Vec<TrayItem> {
         TrayItem::action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
         TrayItem::action("panel", "Abrir painel").enabled(s.panel),
         TrayItem::action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
+        TrayItem::action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         TrayItem::action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         TrayItem::Separator,
         TrayItem::action("quit", "Sair"),
@@ -612,13 +734,6 @@ fn find_model(root: &Path) -> PathBuf {
     if rika.exists() { rika } else { root.join("models/avatar.vrm") }
 }
 
-/// `{"companion": "host:port"}` in `%APPDATA%/pi-avatar/pet.json`.
-fn configured_companion() -> Option<String> {
-    let path = PathBuf::from(std::env::var_os("APPDATA")?).join("pi-avatar/pet.json");
-    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    config.get("companion")?.as_str().map(str::to_string)
-}
-
 fn parse_cli() -> CliConfig {
     let mut forced_behavior = ForcedBehavior::Auto;
     let mut sit_first = false;
@@ -626,7 +741,7 @@ fn parse_cli() -> CliConfig {
     let mut measure_secs = None;
     let mut stay_open_ms = None;
     let mut stats_file = None;
-    let mut companion_addr = Some(configured_companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
+    let mut companion_addr = Some(config::companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
     let mut companion_replay = None;
     let mut rune_args = Vec::new();
 
@@ -800,6 +915,7 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 TrayEvent::Menu(id) if id == "mic" => audio::toggle_mic(),
+                TrayEvent::Menu(id) if id == "mode" => s.set_big(),
                 TrayEvent::Menu(id) if id == "mute" => audio::set_muted(!audio::muted()),
                 TrayEvent::Menu(id) if id == "panel" => {
                     if let Some(board) = &s.card.board {
@@ -826,6 +942,7 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
         paused: s.pet.is_paused(),
         mic: audio::mic() == audio::Mic::On,
         muted: audio::muted(),
+        big: s.is_big(),
         panel: s.card.board.as_ref().is_some_and(|b| !b.panel.is_empty()),
     };
     if tray_state != s.tray_state {
@@ -874,6 +991,32 @@ fn subtitle_bubble_height(lines: usize) -> f32 {
         + lines as f32 * SUBTITLE_LINE_PT
         + SUBTITLE_TAIL_GAP
         + SUBTITLE_TAIL_PT
+}
+
+/// Width of a big subtitle line, in the units the text is wrapped with.
+const BIG_SUBTITLE_ROOM: f32 = 232.0;
+
+/// Streamer subtitles: white with a dark outline, over the bottom of the frame.
+fn big_subtitle(view: &SubtitleView, width: f32, height: f32) -> El {
+    let size = height * 0.050;
+    let line = size * 1.22;
+    let style = TextStyle::new(size, 800.0);
+    let ink = if view.his { Color { r: 0.45, g: 0.87, b: 1.0, a: 1.0 } } else { Color::WHITE };
+    let edge = Color { r: 0.012, g: 0.010, b: 0.035, a: 1.0 };
+    let reach = size * 0.085;
+    let mut lines = col().key("big-subtitle").absolute(0.0, height * 0.965 - line * view.lines.len() as f32).w(width).opacity(view.opacity);
+    for (i, words) in view.lines.iter().enumerate() {
+        let copy = |k: String, dx: f32, dy: f32, color: Color| {
+            row().key(k).absolute(dx, dy).w(width).h(line).center().child(text(words.as_str()).font(style).color(color))
+        };
+        let mut row_of = el().key(format!("big-line-{i}")).w(width).h(line);
+        for step in 0..12 {
+            let (sin, cos) = (step as f32 / 12.0 * std::f32::consts::TAU).sin_cos();
+            row_of = row_of.child(copy(format!("edge-{step}"), cos * reach, sin * reach, edge));
+        }
+        lines = lines.child(row_of.child(copy("ink".into(), 0.0, 0.0, ink)));
+    }
+    lines
 }
 
 /// Word-wrapped subtitle pill with its tail; the whole thing fades with `view.opacity`.
@@ -954,11 +1097,17 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         let thresh = scaled_px(DRAG_THRESHOLD_DIP, s.scale).max(4) as f32;
                         if (px - ox).hypot(py - oy) >= thresh {
                             s.drag_active = true;
-                            s.pet.start_drag(ox, oy);
+                            match s.frame {
+                                Some(frame) => s.stream.grab(ox as i32, oy as i32, frame),
+                                None => s.pet.start_drag(ox, oy),
+                            }
                             companion::send_poke(PokeKind::Drag);
                         }
                     }
-                    if s.drag_active {
+                    if s.drag_active && let Some(frame) = s.frame {
+                        s.stream.drag(sx, sy, frame);
+                        s.place_big();
+                    } else if s.drag_active {
                         let (wa, scale) = win32::monitor_work_area_and_scale_at(
                             px.round() as i32,
                             py.round() as i32,
@@ -976,7 +1125,10 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                     let press_pt = s.press_window_pt.take();
                     s.press_origin_px = None;
                     s.drag_active = false;
-                    if was_drag {
+                    if was_drag && s.is_big() {
+                        s.stream.drop();
+                        companion::send_poke(PokeKind::Drop);
+                    } else if was_drag {
                         if let Some((sx, sy)) = d.screen_point() {
                             let (wa, scale) = win32::monitor_work_area_and_scale_at(sx, sy);
                             s.scale = scale;
@@ -994,8 +1146,9 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         tx.wake_after(Duration::from_millis(16));
                     } else if !d.cancelled() && d.clicks == 1 {
                         let (lx, ly) = press_pt.unwrap_or((wx, wy));
-                        let nx = (lx / PET_WINDOW_WIDTH).clamp(0.0, 1.0);
-                        let ny = (ly / PET_WINDOW_HEIGHT).clamp(0.0, 1.0);
+                        let (w, h) = s.window_size();
+                        let nx = (lx / w).clamp(0.0, 1.0);
+                        let ny = (ly / h).clamp(0.0, 1.0);
                         let zone = HIT_MASK_SLOT
                             .get()
                             .and_then(|m| m.lock().ok())
@@ -1003,14 +1156,17 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         if let Some(zone) = zone {
                             s.pet.on_click(zone);
                             s.card_click = Some(Instant::now());
+                            let (lx, ly) = s.as_small(lx, ly);
                             s.delight.trigger_click_sparkles(lx, (ly - 12.0).max(16.0), zone);
                             tx.wake_after(Duration::from_millis(16));
                         }
                     }
                 }
             }
-            let snap = s.pet.snapshot();
-            s.sync_window_position(snap.x, snap.y);
+            if !s.is_big() {
+                let snap = s.pet.snapshot();
+                s.sync_window_position(snap.x, snap.y);
+            }
         })
         .on_double_press_tx(|s: &mut PetAppState, tx| {
             // A slow second click may have opened the card already: undo it.
@@ -1025,7 +1181,10 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
 
     // Live subtitles of the companion, then (only when it is silent) the harness mood bubble,
     // both rendered natively by Rune's SDF + Parley engine above the head.
-    if let Some(sub) = s.subtitle() {
+    let (width, height) = s.window_size();
+    if s.is_big() {
+        root = root.children(s.subtitle().map(|sub| big_subtitle(&sub, width, height)));
+    } else if let Some(sub) = s.subtitle() {
         root = root.child(subtitle_bubble(&sub));
     } else if let Some((msg, accent)) = s.bubble_text() {
         let dot = el()
@@ -1083,7 +1242,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
     if s.card.mic == audio::Mic::On {
         root = root.child(
             row().key("mic-open")
-                .absolute(PET_WINDOW_WIDTH - 62.0, 70.0)
+                .absolute(if s.is_big() { width * 0.76 } else { width - 62.0 }, if s.is_big() { height * 0.36 } else { 70.0 })
                 .size(24.0, 24.0)
                 .center()
                 .radius(12.0)
@@ -1111,10 +1270,16 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                 a: alpha,
             }
         };
-        let sz = sp.size * (0.75 + 0.35 * (1.0 - progress));
+        let sz = sp.size * (0.75 + 0.35 * (1.0 - progress)) * s.magnification().sqrt();
+        let (x, y) = if s.is_big() {
+            let k = s.magnification();
+            (s.head.0 + (sp.x - SMALL_HEAD.0) * k, s.head.1 + (sp.y - SMALL_HEAD.1) * k)
+        } else {
+            (sp.x, sp.y)
+        };
         root = root.child(
             el().key(format!("sparkle-{i}"))
-                .absolute(sp.x - sz * 0.5, sp.y - sz * 0.5)
+                .absolute(x - sz * 0.5, y - sz * 0.5)
                 .size(sz, sz)
                 .radius(sz * 0.5)
                 .fill(color),
@@ -1304,6 +1469,30 @@ fn scene_subtitle_long(s: &mut PetAppState) {
     );
 }
 
+/// `--size 752x648` unless the command line says otherwise.
+const BIG_SCENE: Rect = Rect { x: 0, y: 0, width: 752, height: 648 };
+
+fn big_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, frames: usize) {
+    s.scale = 1.0;
+    s.stream.stage.big = true;
+    s.frame = Some(BIG_SCENE);
+    s.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
+    conversation_scene(s, lines, mouth, frames);
+    for _ in 0..frames {
+        s.stream.step(1.0 / 60.0, None, mouth.is_some(), s.conv.loudness());
+    }
+    s.blender.set_stream(Some(s.stream.offsets()));
+}
+
+fn scene_big_idle(s: &mut PetAppState) {
+    big_scene(s, &[], None, 90);
+}
+
+fn scene_big_talk(s: &mut PetAppState) {
+    let say = r#"{"t":"say","id":"b1","text":"Achei o erro da fila! Agora só falta você aprovar a versão nova.","emotion":"happy"}"#;
+    big_scene(s, &[SCENE_SPEAKING, say], Some(r#"{"t":"mouth","aa":0.8}"#), 100);
+}
+
 fn scene_tap_feet(s: &mut PetAppState) {
     s.apply_scene_preview("react", "surprised", false, 0, 0.0, None);
     s.delight.trigger_click_sparkles(110.0, 226.0, ClickZone::Feet);
@@ -1337,9 +1526,16 @@ fn main() {
 
     let cli = parse_cli();
     let rune_args = cli.rune_args.clone();
-    if rune_args.windows(2).any(|a| a == ["--scene", "card"]) {
-        card::run_scene(rune_args);
-        return;
+    let mut rune_args = rune_args;
+    if let Some(i) = rune_args.iter().position(|a| a == "--scene") {
+        let scene = rune_args.get(i + 1).cloned().unwrap_or_default();
+        if scene.starts_with("card") {
+            card::run_scene(rune_args);
+            return;
+        }
+        if scene.starts_with("big-") && !rune_args.iter().any(|a| a == "--size") {
+            rune_args.extend(["--size".into(), format!("{}x{}", BIG_SCENE.width, BIG_SCENE.height)]);
+        }
     }
     let is_headless_cli = rune_args
         .iter()
@@ -1392,6 +1588,8 @@ fn main() {
             ("listening", scene_listening),
             ("thinking", scene_thinking),
             ("subtitle-long", scene_subtitle_long),
+            ("big-idle", scene_big_idle),
+            ("big-talk", scene_big_talk),
         ],
         setup: Some(setup),
         poll: Some(poll),
@@ -1413,7 +1611,8 @@ fn main() {
         position: Some((init_x, init_y)),
         physical_size: None,
         min_size: Some((0.0, 0.0)),
-        max_size: Some((PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT)),
+        // The big mode is larger; only the pet itself sizes this window.
+        max_size: None,
         resizable: false,
     };
 

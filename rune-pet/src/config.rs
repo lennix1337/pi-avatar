@@ -1,0 +1,69 @@
+//! `%APPDATA%/pi-avatar/pet.json`: where the companion is and how she shows. Fields this version
+//! does not know stay in the file.
+
+use std::path::PathBuf;
+
+use serde_json::{Map, Value, json};
+
+fn path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("pi-avatar/pet.json"))
+}
+
+/// `None` when the file is there but is not a JSON object: it must not be overwritten.
+fn read() -> Option<Map<String, Value>> {
+    match std::fs::read_to_string(path()?) {
+        Ok(text) => serde_json::from_str(&text).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Map::new()),
+        Err(_) => None,
+    }
+}
+
+pub fn companion() -> Option<String> {
+    read()?.get("companion")?.as_str().map(str::to_string)
+}
+
+/// The big mode: on or off, height as a fraction of the screen, and where he left her feet line
+/// (bottom centre of the frame, desktop pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stage {
+    pub big: bool,
+    pub size: f32,
+    pub at: Option<(i32, i32)>,
+}
+
+pub const SIZES: (f32, f32) = (0.30, 0.80);
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self { big: false, size: 0.45, at: None }
+    }
+}
+
+impl Stage {
+    pub fn load() -> Self {
+        let file = read().unwrap_or_default();
+        let px = |key: &str| file.get(key).and_then(Value::as_i64).and_then(|v| i32::try_from(v).ok());
+        let size = file.get("size").and_then(Value::as_f64).map_or(Self::default().size, |s| s as f32);
+        Self {
+            big: file.get("mode").and_then(Value::as_str) == Some("grande"),
+            size: size.clamp(SIZES.0, SIZES.1),
+            at: px("x").zip(px("y")),
+        }
+    }
+
+    pub fn save(self) {
+        let (Some(path), Some(mut file)) = (path(), read()) else { return };
+        file.insert("mode".into(), json!(if self.big { "grande" } else { "pequeno" }));
+        file.insert("size".into(), json!((f64::from(self.size) * 1000.0).round() / 1000.0));
+        if let Some((x, y)) = self.at {
+            file.insert("x".into(), json!(x));
+            file.insert("y".into(), json!(y));
+        }
+        let draft = path.with_extension("json.tmp");
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let text = serde_json::to_string_pretty(&file).unwrap_or_default();
+        if let Err(e) = std::fs::write(&draft, text).and_then(|()| std::fs::rename(&draft, &path)) {
+            eprintln!("não gravei {}: {e}", path.display());
+        }
+    }
+}

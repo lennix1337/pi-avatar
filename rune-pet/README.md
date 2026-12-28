@@ -8,7 +8,7 @@ Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D
 - **Fora da barra de tarefas e do Alt+Tab no Windows**: o pet ganha `WS_EX_TOOLWINDOW` e perde `WS_EX_APPWINDOW` antes de aparecer. Esses dois bits são preservados quando o click-through muda.
 - **Renderização 3D VRM 1.0**: o renderizador padrão do Rune (`uber-quad` SDF + Taffy + Parley) é 2D e não inclui cena 3D nem loader VRM. Em vez de criar um segundo dispositivo GPU ou fazer readback para CPU, o `rune-pet` implementa um `rune::compose::Compositor<PetAppState>` (`src/renderer.rs`) que desenha diretamente no `wgpu::Device`, `wgpu::Queue` e `TextureView` do próprio Rune, com:
   - Loader GLB/VRM 1.0 nativo (`src/vrm.rs`): ossos humanoides normalizados (fórmula exata do `@pixiv/three-vrm`), `VRMC_node_constraint` (`aim`, `roll`, `rotation` para mangas/ombros/coxas) e morph targets esparsos/densos para expressões (`happy`, `blink`, etc.).
-  - Shader MToon (`src/vrm.wgsl`) com skinning linear na GPU, materiais `MASK` (corte) e `BLEND` (íris e brilho dos olhos, depois do resto), MSAA 4× em alvo transparente e texturas HD até `1024×1024` com mipmaps em streaming (buffers CPU liberados imediatamente após upload para VRAM).
+  - Shader MToon (`src/vrm.wgsl`) com skinning linear na GPU, materiais `MASK` (corte) e `BLEND` (íris e brilho dos olhos, depois do resto), MSAA 4× em alvo transparente e texturas HD até `2048×2048` com mipmaps em streaming (buffers CPU liberados imediatamente após upload para VRAM).
   - Pacing a ~60 FPS durante movimento e 0 FPS em `idle` estabilizado (máquina de estados a 4 Hz com ~0% CPU).
 - **Tray e interação**: bandeja do sistema nativa via `rune::Tray`, clique simples (abre o cartão), arraste pela tela (`El::on_drag`) e clique duplo (`El::on_double_press_tx`) alternando poses `cheer` (braços levantados) e `wave`.
 
@@ -40,7 +40,7 @@ A VM não tem `cargo`. `npm test` na raiz (e a receita `.pi/checks.json`) roda `
 # Capturas PNG headless usando o tooling nativo do Rune (--snap + --scene)
 .\target\release\pi-avatar.exe --snap docs\rune-shot-idle.png --scene idle --scale 2
 # cenas: idle, walk, landing, drowsy, arms-up, mood-worried, mood-celebrate, mood-working, mood-wave, mood-sleep, delight-pat,
-#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card
+#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card, card-full, card-day, big-idle, big-talk
 ```
 
 ## Companion (conversa)
@@ -67,11 +67,20 @@ pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion
   A boca segue `mouth` pelo relógio do que sai no alto-falante. Sem dispositivo de som, só a boca se mexe.
 - **Microfone**: desligado até ele ligar, no cartão ou na bandeja. Vai em blocos de 40 ms a 16 kHz e nada é
   guardado. Aberto, há um selo âmbar ao lado dela e o botão do cartão fica âmbar.
-- **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo, quem
-  trabalha, o que espera por ele e a última fala; Enter envia o texto. Aberto, ela fica parada e o balão some.
+- **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo,
+  "Precisa de você" (o item aberto tem as respostas prontas, um campo, "Já fiz" e "Retirar", que viram `act`), a equipe,
+  os números do dia, a cota, as telas e a última fala. O que o `board` não traz não aparece. Enter envia o texto. Aberto, ela fica parada e o balão some.
 - **Humor**: `board` usa os mesmos humores do arquivo de estado. A pose dura 15 s a cada mudança e depois ela
   volta a andar; o balão fica. Sem companion vale o `--state-file`.
-- **Bandeja**: Falar com a Rika, Abrir painel, Silenciar voz, Pausar, Sair.
+- **Bandeja**: Falar com a Rika, Abrir painel, Silenciar voz, Modo grande, Pausar, Sair.
+
+### Modo grande
+
+Pela bandeja ou pelo botão do cartão ela aparece da cintura para cima no canto inferior direito, com 45% da altura da
+tela (`src/stream.rs`). Não anda nem sobe em janelas: respira, balança, segue o cursor e olha em volta, e se mexe mais com
+o volume da voz. O cabelo usa as molas do próprio modelo (`src/springs.rs`). A legenda é branca com contorno, em duas linhas.
+Arrastar muda o lugar e Ctrl+roda sobre ela muda o tamanho, de 30% a 80%. Modo, tamanho e lugar ficam em `pet.json`
+(`mode`, `size`, `x`, `y`). Roda a 30 FPS parada e a 60 quando fala ou se mexe.
 
 Lábios (aa/ih/ou/ee/oh) animados pelos visemas do PCM, sincronizados ao relógio de saída. Sem
 `mouth`, começam a fechar após 150 ms. Os perfis em `poses.json` → `emotions` combinam pesos
@@ -112,6 +121,7 @@ Em modo automático, a pose ociosa fica sonolenta após um período de inativida
 | Binário release | 22,05 MB | 23,4 MB |
 
 Com a Rika (28/12, 15 s, mesma placa): 60,0 FPS parada e andando (p5 58,7 e 58,4), 122 MB nas duas.
+Com as texturas de 2048 (28/12): pequena 60,0 FPS e 156 MB; grande parada 30,0 FPS e 156 MB; grande falando 58,8 FPS e 147 MB.
 
 O pacer (`src/pacing.rs`) ancora o próximo frame no instante atual quando o timer dispara cedo,
 evitando que ticks de 15,6 ms do Windows derrubem 1 frame a cada ~16 (teste de regressão

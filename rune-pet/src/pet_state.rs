@@ -380,6 +380,16 @@ impl PetStateMachine {
         }
     }
 
+    /// Back on her feet on the taskbar, wherever she was perched or falling.
+    pub fn stand(&mut self) {
+        self.surface = Surface::Taskbar;
+        self.sit_window = None;
+        self.climb_target = None;
+        self.dragging = false;
+        self.y = self.taskbar_y();
+        self.enter_mode(PetMode::Idle, 2.5);
+    }
+
     fn rest(&mut self) {
         if self.surface == Surface::Window {
             self.enter_mode(PetMode::Sit, 4.0);

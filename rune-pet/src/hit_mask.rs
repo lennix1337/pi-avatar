@@ -53,6 +53,7 @@ impl AvatarHitMask {
         bone_positions: &[(&str, Vec3)],
         view_proj: Mat4,
         aspect: f32,
+        zoom: f32,
         bubble_rect: Option<[f32; 4]>,
     ) -> Self {
         let mut map: HashMap<&str, Vec2> = HashMap::with_capacity(bone_positions.len());
@@ -61,7 +62,7 @@ impl AvatarHitMask {
             if let Some(p2) = project(view_proj, pos) {
                 if name == "head" {
                     // Offset slightly upward to center on face/cranium
-                    head_center_norm = Some(Vec2::new(p2.x, (p2.y - 0.045).clamp(0.0, 1.0)));
+                    head_center_norm = Some(Vec2::new(p2.x, (p2.y - 0.045 * zoom).clamp(0.0, 1.0)));
                 }
                 map.insert(name, p2);
             }
@@ -71,15 +72,15 @@ impl AvatarHitMask {
         // Head + hair halo capsule
         if let Some(hc) = head_center_norm {
             capsules.push(Capsule2D {
-                a: hc + Vec2::new(0.0, -0.02),
-                b: hc + Vec2::new(0.0, 0.045),
-                radius: 0.085,
+                a: hc + Vec2::new(0.0, -0.02 * zoom),
+                b: hc + Vec2::new(0.0, 0.045 * zoom),
+                radius: 0.085 * zoom,
                 zone: ClickZone::Head,
             });
         }
         let mut push_seg = |a_name: &str, b_name: &str, radius: f32, zone: ClickZone| {
             if let (Some(&a), Some(&b)) = (map.get(a_name), map.get(b_name)) {
-                capsules.push(Capsule2D { a, b, radius, zone });
+                capsules.push(Capsule2D { a, b, radius: radius * zoom, zone });
             }
         };
 
@@ -209,7 +210,7 @@ mod tests {
         let vp = crate::renderer::pet_camera_view_proj(aspect);
         let mut frame = RigFrame::default();
         vrm.evaluate_frame(pose, 0.0, 0.0, &mut frame);
-        AvatarHitMask::from_world_bones(&frame.hit_bones, vp, aspect, None)
+        AvatarHitMask::from_world_bones(&frame.hit_bones, vp, aspect, 1.0, None)
     }
 
     #[test]
