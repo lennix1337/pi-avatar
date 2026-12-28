@@ -1,0 +1,347 @@
+// Builds models/anim: retargets CC0 clips and authors the rest, then writes the VRMA files and index.json.
+//
+//   npm ci --prefix web
+//   node scripts/build-anim.mjs <cache dir> [clip ...]
+//
+// The sources are fetched into <cache dir> on the first run and checked against their sha256.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as M from "./anim/motion.mjs";
+import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } from "./anim/act.mjs";
+
+const [cache, ...only] = process.argv.slice(2);
+if (!cache) { console.error("usage: node scripts/build-anim.mjs <cache dir> [clip ...]"); process.exit(2); }
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), out = path.join(root, "models/anim"), { PI, sin } = Math;
+const COMMIT = "342da14956893dab0d2a4687588c2ce09f423e01", BASE = `https://raw.githubusercontent.com/Mesh2Motion/mesh2motion-app/${COMMIT}/static/assets/human/animations`;
+const SOURCES = JSON.parse(fs.readFileSync(path.join(root, "scripts/anim/sources.json"), "utf8"));
+async function source(name) {
+  const file = path.join(cache, `${name}.glb`);
+  if (!fs.existsSync(file)) { const r = await fetch(`${BASE}/${name}.glb`); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`); fs.mkdirSync(cache, { recursive: true }); fs.writeFileSync(file, Buffer.from(await r.arrayBuffer())); }
+  if (crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== SOURCES[name]) throw new Error(`${name}: sha256 differs from scripts/anim/sources.json`);
+  return file;
+}
+const files = Object.fromEntries(await Promise.all(Object.keys(SOURCES).map(async (n) => [n, await source(n)])));
+// Poses are solved on the average of the shipped bodies: hands that must meet miss by at most a centimetre on each.
+const bodies = ["rika", "neve"].map((n) => M.skeletonOf(path.join(root, `models/${n}.vrm`)));
+M.useSkeleton(Object.fromEntries(M.BONES.map((b) => { const p = bodies.reduce((a, w) => a.add(w[b]), M.V()).divideScalar(bodies.length); if (/^(hips|spine|chest|upperChest|neck|head)$/.test(b)) p.x = 0; return [b, p]; })));
+const take = (name, options) => M.retarget(files[name], files["rest-pose"], options);
+
+const side = hand("hips", [0.187, -0.085, 0.065], [-0.02, -1, 0.22], [-1, 0, -0.2], [0.75, 0, -1]), sideBack = hand("hips", [0.182, -0.098, 0.0], [0.02, -1, 0.1], [-1, 0, -0.35], [0.7, 0, -1]);
+/** The shared standing pose, breathing: every standing clip starts from it and returns to it. */
+const base = (seconds) => {
+  const times = Math.max(1, Math.round(seconds / 4)), loop = M.repeat(take("idle-a", { loop: true, speed: (times * 3.1) / seconds }), times);
+  M.amplitude(loop, ["head", "neck", ...M.SPINE], 0.8); M.edit(loop, "hips", (q) => q.slerp(new M.Quaternion(), 0.55));
+  for (const b of ["leftShoulder", "rightShoulder", ...M.UPPER.filter((x) => /Arm|Hand/.test(x))]) loop.q[b].forEach((q) => q.identity());
+  M.add(loop, { hips: [0, 4, 4], spine: [1, -1, -3], chest: [0, -1, -1.4], upperChest: [0, 0, -1], head: [0, -1, 2] });
+  const m = act(loop, loop.n / M.FPS, { loop: true, left: [[0, side]], right: [[0, sideBack]], plant: false });
+  return stand(breathe(alive(restage(m, { keep: 0.7 }), 2.1, 3), 3.9));
+};
+const BASE_LOOP = base(12), pose = (seconds, spec) => act(spec.loop ? base(seconds) : BASE_LOOP, seconds, spec);
+
+// Hands, by what they do. x is outwards from the midline.
+const chin = hand("head", [0.065, -0.105, 0.135], [-0.5, 0.85, -0.15], [-0.6, -0.2, -0.75], [0.5, -1, 0.1]);
+const elbow = hand("chest", [-0.03, -0.125, 0.16], [-1, 0.12, 0.05], [0, 0.9, -0.45], [0.8, -0.7, -0.1]);
+const clasp = hand("hips", [0.035, 0.06, 0.158], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [1, -0.1, -0.35]);
+const waist = hand("hips", [0.135, 0.075, 0.01], [-0.35, -0.55, 0.75], [-0.9, -0.1, -0.3], [1, 0.1, -0.35]);
+const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
+const cheek = hand("head", [0.082, -0.078, 0.082], [-0.12, 1, 0.05], [-1, 0, -0.35], [0.75, -1, 0.25]);
+const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
+const openLow = (x = 0.2, y = -0.06, z = 0.2) => hand("chest", [x, y, z], [0.35, 0.35, 1], [-0.25, 1, 0.1], [0.55, -1, -0.3]);
+const palmUp = (x = 0.23, y = 0.0, z = 0.2) => hand("chest", [x, y, z], [0.55, 0.45, 0.8], [-0.35, 0.8, 0.4], [0.6, -1, -0.3]);
+const rise = (x, y, z, tip = 0) => hand("chest", [x, y, z], [tip, 1, 0.05], [0, 0.05, 1], [0.7, -1, -0.15]);
+
+const lap = hand("hips", [0.05, 0.065, 0.2], [-0.55, -0.12, 0.85], [0, -1, -0.1], [1, -0.2, -0.4]), soft = { left: [[0, "soft"]], right: [[0, "soft"]] };
+/** Seated: knees together, legs slightly to one side. Hips are an offset in cm from the standing pose. */
+const SEAT = { left: { x: 0.0, z: -0.02, turn: -8, pole: [-0.12, 0, 1] }, right: { x: -0.085, z: -0.035, turn: -10, pole: [0.05, 0, 1] } }, HIPS = [-1.6, -34, -30];
+const seated = (seconds, turns) => pose(seconds, { loop: true, feet: SEAT, left: [[0, lap]], right: [[0, { ...lap, at: [0.045, 0.078, 0.205] }]], hips: [[0, ...HIPS], [seconds / 2, HIPS[0] - 0.4, HIPS[1], HIPS[2]]], turns: { hips: [[0, -2, -4, -4]], ...turns }, fingers: soft });
+
+const swing = (from, count, step, make) => Array.from({ length: count }, (_, i) => [from + i * step, make(i % 2 ? 1 : -1, 1 - (i / count) * 0.35)]);
+
+/** Head gestures leave the arms alone, so that they can happen in the middle of a sentence. */
+const TRUNK = [...M.SPINE, "neck", "head"];
+
+const CLIPS = {
+  idle: { kind: "idle", loop: true, emotions: ["neutral", "relaxed", "happy"], weight: 1, in: 0.6, out: 0.6, make: () => M.clone(BASE_LOOP) },
+  idle_weight: {
+    kind: "idle", emotions: ["neutral", "bored", "relaxed"], weight: 1, in: 0.6, out: 0.7,
+    make: () => pose(8.5, {
+      hips: [[0, 0, 0, 0], [0.7, 0.7, -0.4, 0], [1.9, -4.6, -0.9, 0.3], [2.4, -4.2, -0.6, 0.3], [6, -4.4, -0.6, 0.1], [6.6, -4.9, -0.9, 0], [7.8, 0.4, -0.2, 0], [8.5, 0, 0, 0]],
+      turns: { hips: [[0, 0, 0, 0], [0.7, 0, 0, 0.6], [1.9, 0, -5, -5.4], [2.5, 0, -4.4, -4.8], [6, 0, -5, -4.8], [7.8, 0, 0.6, 0.4], [8.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.8, 0, 0, -1], [2, 1, 4, 6.6], [2.6, 0, 3, 5.4], [6.1, 0, 4, 5.6], [7.9, 0, -0.5, -0.4], [8.5, 0, 0, 0]], look: [[0, 0, 0, 0], [1.2, 3, 8, 0], [2.4, 0, -4, -4], [3.4, 0, -9, -4], [4.6, -1, 6, -2], [6, 0, 4, -3], [7.4, 2, -3, 1], [8.5, 0, 0, 0]] },
+    }),
+  },
+  idle_look: {
+    kind: "idle", emotions: ["neutral", "confused", "bored"], weight: 1, in: 0.5, out: 0.6,
+    make: () => pose(7, {
+      hips: [[0, 0, 0, 0], [1.2, 0.6, 0, 0.4], [3.4, -0.8, 0, 0.5], [5.4, 0, -0.2, 0.2], [7, 0, 0, 0]],
+      turns: { look: [[0, 0, 0, 0], [0.35, 2, -3, 0], [1, -3, 32, 3], [2.2, -2, 30, 4], [2.6, 5, 12, 0], [3.3, 0, -30, -4], [4.6, -7, -27, -3], [5.1, 4, -10, 0], [6, 0, 0, 1], [7, 0, 0, 0]], torso: [[0, 0, 0, 0], [1.2, 0, 9, 1], [2.3, 0, 8, 1], [3.6, 1, -9, -1], [4.7, 0, -8, -1], [6.2, 0, 0, 0], [7, 0, 0, 0]], hips: [[0, 0, 0, 0], [1.4, 0, 3, 0], [3.8, 0, -3, 0], [6.4, 0, 0, 0], [7, 0, 0, 0]] },
+    }),
+  },
+  idle_hair: {
+    kind: "idle", emotions: ["neutral", "relaxed", "embarrassed", "smug"], weight: 0.8, in: 0.5, out: 0.6,
+    make: () => {
+      const at = (x, y, z, f, p) => hand("head", [x, y, z], f, p, [1, -0.6, 0.35]);
+      return pose(5.2, {
+        left: [[0, 0], [0.25, 0], [1.1, at(0.13, 0.05, 0.12, [-0.35, 0.9, -0.2], [-0.8, 0, -0.6])], [1.6, at(0.125, 0.045, 0.06, [-0.15, 0.7, -0.7], [-1, 0, -0.1])], [2.15, at(0.125, 0.005, 0.0, [0.0, 0.35, -1], [-1, 0, 0])], [2.8, at(0.16, -0.1, 0.04, [0.25, 0.3, -0.6], [-1, 0, -0.3])], [3.6, hand("chest", [0.2, -0.08, 0.14], [0.05, -0.2, 1], [-1, -0.3, 0], [0.9, -1, -0.3])], [4.6, 0], [5.2, 0]],
+        fingers: { left: [[0, "relaxed"], [1, "soft"], [2.1, "chin", 0.5], [3.2, "soft", 0.5], [4.4, "relaxed", 0.6]] },
+        hips: [[0, 0, 0, 0], [1.2, -0.8, 0, 0], [3, -1, -0.2, 0], [4.6, 0, 0, 0], [5.2, 0, 0, 0]],
+        turns: { look: [[0, 0, 0, 0], [0.5, 3, 3, 0], [1.3, 5, -6, -8], [2.4, 4, -10, -9], [3.2, -2, -4, -4], [4.4, 0, 0, 0], [5.2, 0, 0, 0]], torso: [[0, 0, 0, 0], [1.4, 1, -3, -2], [3, 0, -2, -2], [4.6, 0, 0, 0], [5.2, 0, 0, 0]] },
+      });
+    },
+  },
+  idle_skirt: {
+    kind: "idle", emotions: ["neutral", "embarrassed", "happy"], weight: 0.6, in: 0.5, out: 0.6,
+    make: () => {
+      const at = (x, y, z, f = [0.05, -1, 0.1], p = [-0.4, 0, -1]) => hand("hips", [x, y, z], f, p, [1, 0.1, -0.35]);
+      const run = [[0, 0], [0.2, 0], [0.95, at(0.115, 0.05, 0.12)], [1.55, at(0.14, -0.08, 0.145, [0.12, -1, 0.15])], [2.0, at(0.13, 0.03, 0.13)], [2.6, at(0.17, -0.09, 0.11, [0.2, -1, 0.15], [-0.7, 0, -0.7])], [3.6, 0], [4.4, 0]];
+      return pose(4.4, { left: run, right: run.map(([t, k]) => [t && t < 4 ? t + 0.05 : t, k]), fingers: { left: [[0, "relaxed"], [0.9, "flat"], [3.2, "relaxed", 0.6]], right: [[0, "relaxed"], [0.95, "flat"], [3.2, "relaxed", 0.6]] }, hips: [[0, 0, 0, 0], [1, 0, -0.8, -1.4], [2.6, 0, -0.8, -1.2], [3.8, 0, 0, 0], [4.4, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [1, 4, 0, 0], [2.6, 4, 0, 0], [3.7, 0, 0, 0], [4.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.25, -1, 0, 0], [1.1, 12, 3, 0], [1.9, 11, -3, 0], [2.6, 10, 2, 0], [3.7, -1, 0, 0], [4.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.8, 17, 5, 2], [2, 17, -5, -3], [2.7, 12, 0, 0], [3.4, -3, 0, 3], [4.4, 0, 0, 0]] } });
+    },
+  },
+  idle_stretch: {
+    kind: "idle", emotions: ["bored", "relaxed", "neutral"], weight: 0.5, in: 0.5, out: 0.7,
+    make: () => {
+      const low = hand("chest", [0.03, -0.17, 0.2], [-0.9, -0.2, 0.25], [0, -0.2, 1], [1, -0.4, -0.2]), mid = hand("head", [0.035, 0.02, 0.2], [-0.95, 0.1, 0.1], [0, 0.2, 1], [1, -0.3, 0]), top = hand("head", [0.035, 0.33, 0.02], [-0.95, 0.15, -0.05], [0, 1, 0.1], [1, 0.1, 0.2]), far = hand("chest", [0.36, 0.22, 0.0], [1, 0.35, 0.05], [0.1, -0.3, 1], [0.5, -1, -0.4]);
+      const run = [[0, 0], [0.15, 0], [0.9, low], [1.6, mid], [2.3, top], [3.5, top], [4.1, far], [5, 0], [5.8, 0]];
+      return pose(5.8, { left: run, right: run, lift: (_, t) => 0.032 * M.ease((t - 1.7) / 0.7) * (1 - M.ease((t - 3.4) / 0.6)), hips: [[0, 0, 0, 0], [0.8, -0.8, -1.4, 0], [2.4, -1.8, 2.8, 0.8], [3.4, -1.8, 3, 1], [4.2, -1, -1.6, 0], [5, 0, 0.1, 0], [5.8, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.9, 6, 0, 0], [2.4, -9, 2, 4], [3.1, -10, -2, -6], [3.6, -9, 0, 0], [4.3, 5, 0, 0], [5.1, -1, 0, 0], [5.8, 0, 0, 0]], look: [[0, 0, 0, 0], [0.9, 8, 0, 0], [2.4, -9, 3, 5], [3.4, -8, -3, -6], [4.3, 8, 0, 0], [5, -2, 4, 2], [5.8, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.9, "chin"], [4.1, "open", 0.4], [5, "relaxed", 0.6]]])) });
+    },
+  },
+  idle_sway: {
+    kind: "idle", loop: true, emotions: ["happy", "teasing", "excited", "embarrassed"], weight: 0.9, in: 0.7, out: 0.7,
+    make: () => pose(7.2, {
+      loop: true, left: [[0, behind]], right: [[0, { ...behind, at: [0.05, -0.02, -0.165] }]],
+      hips: [[0, 1.4, 0, 0.6], [1.7, -3.2, -0.5, 0.2], [3.5, 1.8, 0, 0.8], [5.4, -2.6, -0.3, 0]],
+      turns: { hips: [[0, 0, 7, 1.6], [1.8, 0, -9, -3.2], [3.6, 0, 8, 1.8], [5.5, 0, -7, -2.6]], torso: [[0, -2, 5, -2], [1.8, -1, -6, 4], [3.6, -3, 6, -2.4], [5.5, -1, -4, 3.2]], look: [[0, 3, -8, -5], [1.7, 0, 10, 6], [3.4, 4, -10, -6], [5.4, -2, 7, 7]] },
+      fingers: { left: [[0, "soft"]], right: [[0, "chin"]] },
+    }),
+  },
+
+  talk_calm: {
+    kind: "talk", body: "upper", loop: true, emotions: ["neutral", "relaxed", "bored", "confused"], weight: 1, in: 0.45, out: 0.6,
+    make: () => pose(9, {
+      loop: true,
+      right: [[0, clasp], [0.9, clasp], [1.5, openLow(0.17, -0.07, 0.19)], [2.3, openLow(0.21, -0.09, 0.2)], [3.0, clasp], [4.6, clasp], [5.1, openLow(0.14, -0.03, 0.2)], [5.6, openLow(0.2, -0.06, 0.21)], [6.3, openLow(0.18, -0.08, 0.2)], [7.1, clasp]],
+      left: [[0, clasp], [3.4, clasp], [3.95, openLow(0.19, -0.09, 0.18)], [4.5, clasp], [5.2, { ...clasp, at: [0.05, 0.075, 0.155] }], [5.8, openLow(0.18, -0.1, 0.18)], [6.6, clasp]],
+      hips: [[0, 0, 0, 0], [2, -0.9, 0, 0.3], [4.2, 0.5, 0, 0], [6.2, -0.6, 0, 0.4]],
+      turns: { torso: [[0, 1, 0, 0], [1.6, 1, -4, 1], [3.1, 0, 2, 0], [4.1, 1, 4, -1], [5.6, 2, -3, 1], [7.4, 0, 1, 0]], look: [[0, 0, 0, 2], [1.1, 4, -3, 3], [1.7, -1, -4, 4], [2.8, 2, 3, 0], [3.9, -2, 6, -3], [4.7, 3, 2, -2], [5.5, -1, -4, 3], [6.4, 4, -2, 4], [7.6, 0, 2, 0]] },
+      fingers: { left: [[0, "soft"]], right: [[0, "soft"], [1.5, "open"], [3, "soft"], [5.2, "open"], [7, "soft"]] },
+    }),
+  },
+  talk_happy: {
+    kind: "talk", body: "upper", loop: true, emotions: ["happy", "excited", "surprised"], weight: 1, in: 0.4, out: 0.55,
+    make: () => pose(8, {
+      loop: true,
+      right: [[0, palmUp(0.2, 0, 0.18)], [0.35, palmUp(0.27, 0.07, 0.19)], [0.9, palmUp(0.23, 0.02, 0.2)], [1.5, { ...heart, at: [0.05, -0.02, 0.16] }], [2.1, { ...heart, at: [0.05, 0.0, 0.155] }], [2.5, palmUp(0.25, 0.05, 0.2)], [2.95, palmUp(0.22, -0.01, 0.2)], [3.6, clasp], [4.4, rise(0.2, 0.09, 0.17, 0.2)], [4.75, rise(0.24, 0.12, 0.16, 0.45)], [5.1, rise(0.2, 0.1, 0.17, 0.05)], [5.8, palmUp(0.22, 0, 0.19)], [6.8, palmUp(0.18, -0.03, 0.18)]],
+      left: [[0, palmUp(0.19, -0.02, 0.18)], [0.42, palmUp(0.27, 0.06, 0.19)], [1, palmUp(0.22, 0, 0.2)], [1.7, palmUp(0.17, -0.05, 0.19)], [2.55, palmUp(0.25, 0.05, 0.2)], [3.05, palmUp(0.21, -0.02, 0.2)], [3.7, clasp], [5.2, { ...clasp, at: [0.05, 0.08, 0.155] }], [5.9, palmUp(0.23, 0.02, 0.19)], [6.8, palmUp(0.18, -0.03, 0.18)]],
+      hips: [[0, 0, 0, 0], [0.4, 0, 0.4, 0.3], [1.4, 1, -0.4, 0], [2.5, -1.4, 0.4, 0.4], [3.6, 0, -0.4, 0], [4.7, -1.8, 0, 0.3], [6.2, 0.8, 0, 0]],
+      turns: { torso: [[0, 1, 0, 0], [0.4, -3, 0, 0], [1.4, 2, 5, -2], [2.6, -3, -5, 2], [3.6, 3, 0, 0], [4.7, -1, -4, 4], [6.2, 0, 3, -1]], look: [[0, 3, 0, 0], [0.35, -4, 0, 3], [0.9, 3, -3, 4], [1.6, 2, 6, -7], [2.5, -4, -4, 4], [3.1, 4, -3, 2], [3.8, 6, 2, -3], [4.7, -2, -5, 9], [5.4, 2, -2, 7], [6.1, -2, 5, -4], [7, 4, 2, -2]] },
+      fingers: { left: [[0, "open"], [3.6, "soft"], [5.8, "open"]], right: [[0, "open"], [1.5, "soft"], [2.4, "open"], [3.5, "soft"], [4.2, "open"]] },
+    }),
+  },
+  talk_explain: {
+    kind: "talk", body: "upper", loop: true, emotions: ["neutral", "smug", "happy", "excited"], weight: 0.9, in: 0.45, out: 0.6,
+    make: () => {
+      const tip = (y, x = 0.13) => hand("chest", [x, y, 0.17], [-0.1, 1, 0.15], [-0.35, 0, 1], [0.7, -1, -0.1]), flat = (x, y) => hand("chest", [x, y, 0.21], [-0.25, 0.1, 1], [-0.7, -0.7, 0], [0.7, -1, -0.2]), support = { ...elbow, at: [0.0, -0.14, 0.15], palm: [0, 0.25, -1] };
+      return pose(9.6, {
+        loop: true,
+        right: [[0, support], [0.6, tip(0.08)], [0.95, tip(0.045)], [1.3, tip(0.09)], [1.75, tip(0.05)], [2.7, flat(0.08, -0.04)], [3.15, flat(0.2, -0.05)], [3.6, flat(0.23, -0.07)], [4.5, palmUp(0.21, -0.03, 0.2)], [5.4, support], [6.6, support], [7.2, palmUp(0.24, 0.02, 0.19)], [8.1, palmUp(0.21, -0.02, 0.19)], [8.9, support]],
+        left: [[0, support], [2.2, support], [2.8, flat(0.06, -0.06)], [3.2, flat(0.19, -0.06)], [3.7, flat(0.21, -0.08)], [4.6, palmUp(0.2, -0.05, 0.19)], [5.5, support], [6.1, tip(0.03, 0.15)], [6.5, flat(0.16, -0.03)], [7.3, palmUp(0.23, 0, 0.18)], [8.2, support]],
+        hips: [[0, 0, 0, 0], [1, 0.8, 0, 0], [3.3, -1.2, 0, 0.3], [6, 0.6, 0, 0.2], [7.4, -0.8, 0, 0]],
+        turns: { torso: [[0, 0, 1, 0], [1, 2, 6, -2], [3.2, 0, -3, 1], [4.8, 1, -5, 1], [6.4, 1, 6, -2], [7.5, -2, -2, 1]], look: [[0, 0, 2, 0], [0.6, -3, 4, -4], [1.4, 5, 4, -5], [2.6, 2, -4, 0], [3.3, -2, -6, 4], [4.6, 3, 4, 3], [6, -3, 6, -5], [7.2, -5, -2, 4], [8.4, 4, 0, 3]] },
+        fingers: { left: [[0, "soft"], [2.7, "flat"], [4.5, "open"], [6, "soft"], [7.2, "open"], [8.3, "soft"]], right: [[0, "soft"], [0.5, "point"], [2.5, "flat"], [4.4, "open"], [5.4, "soft"], [7.1, "open"], [8.9, "soft"]] },
+      });
+    },
+  },
+  talk_shy: {
+    kind: "talk", body: "upper", loop: true, emotions: ["embarrassed", "relaxed"], weight: 1, in: 0.5, out: 0.65,
+    make: () => {
+      const pair = (x, y, z = 0.17) => hand("chest", [x, y, z], [-0.6, 0.75, 0.1], [-0.6, -0.3, -0.7], [1, -0.7, -0.1]);
+      return pose(8.4, {
+        loop: true, right: [[0, pair(0.045, -0.09)], [1.4, pair(0.035, -0.07)], [2.6, pair(0.055, -0.1)], [3.3, { ...cheek, at: [0.09, -0.08, 0.088] }], [4.6, { ...cheek, at: [0.088, -0.075, 0.088] }], [5.5, pair(0.045, -0.08)], [7, pair(0.04, -0.06)]], left: [[0, pair(0.04, -0.105)], [1.5, pair(0.045, -0.085)], [3.2, pair(0.02, -0.12)], [4.6, pair(0.025, -0.11)], [5.6, pair(0.045, -0.095)], [7.1, pair(0.035, -0.075)]],
+        hips: [[0, 0.6, 0, 0], [2.1, -1.6, -0.2, -0.3], [4.4, 1, 0, 0], [6.4, -1.4, -0.2, -0.2]],
+        turns: { torso: [[0, 3, -4, 0], [2.1, 4, 6, 2], [4.3, 2, -6, -1], [6.4, 4, 4, 2]], look: [[0, 8, 8, 4], [1.2, 3, 2, 6], [2.2, 9, -11, -3], [3.6, 5, 10, -8], [4.8, 7, 14, -7], [5.8, 1, -2, 4], [7, 8, -8, 5]] }, fingers: { left: [[0, "chin"]], right: [[0, "chin"], [3.2, "soft", 0.5], [5.5, "chin", 0.5]] },
+      });
+    },
+  },
+  talk_firm: {
+    kind: "talk", body: "upper", loop: true, emotions: ["angry", "smug", "teasing"], weight: 1, in: 0.4, out: 0.55,
+    make: () => {
+      const wag = (x, y = 0.1, lean = 0) => hand("chest", [x, y, 0.2], [lean, 1, 0.35], [-0.3, -0.2, 1], [0.8, -1, -0.1]);
+      return pose(8, {
+        loop: true, left: [[0, waist]],
+        right: [[0, waist], [0.4, waist], [1, wag(0.15, 0.12)], [1.3, wag(0.17, 0.08, 0.25)], [1.6, wag(0.14, 0.11, -0.15)], [1.9, wag(0.17, 0.08, 0.25)], [2.6, palmUp(0.25, 0, 0.18)], [3.5, palmUp(0.22, -0.05, 0.18)], [4.3, waist], [5.6, waist], [6.1, wag(0.12, 0.07)], [6.35, wag(0.12, 0.02)], [6.75, wag(0.14, 0.06)], [7.5, waist]],
+        hips: [[0, 0.8, 0, 0], [1.4, 1.4, 0, 0.6], [2.8, -1.6, 0, 0], [4.8, 0.8, 0, 0], [6.4, 1.2, -0.2, 0.8]],
+        turns: { torso: [[0, -2, 0, 0], [1.2, 4, 5, -2], [2.7, -3, -6, 2], [4.6, -2, 0, 0], [6.3, 5, 5, -2], [7.4, -1, 0, 0]], look: [[0, -3, 0, 4], [1.2, 5, -2, -4], [2, 3, 2, -6], [2.8, -5, -5, 7], [3.8, -2, -12, 5], [4.8, -4, -8, 2], [6.2, 7, 0, -3], [7, -1, 0, 3]] },
+        fingers: { left: [[0, "soft"]], right: [[0, "soft"], [0.9, "point"], [2.5, "open"], [4.2, "soft"], [6, "point"], [7.4, "soft"]] },
+      });
+    },
+  },
+  talk_sad: {
+    kind: "talk", body: "upper", loop: true, emotions: ["sad", "bored"], weight: 1, in: 0.7, out: 0.8,
+    make: () => {
+      const hold = hand("chest", [-0.09, -0.09, 0.125], [-0.9, 0.45, 0.1], [0.05, 0.2, -1], [1, -0.7, -0.2]);
+      return pose(9, {
+        loop: true, left: [[0, hold], [4.5, { ...hold, at: [-0.085, -0.08, 0.13] }]], right: [[0, side], [2.6, side], [3.6, openLow(0.19, -0.14, 0.16)], [4.6, openLow(0.21, -0.16, 0.16)], [6, side]],
+        hips: [[0, 0, -0.5, -0.6], [3, -1, -0.6, -0.4], [6, 0.6, -0.6, -0.7]], turns: { torso: [[0, 6, 1, 0], [2.4, 7, 4, 1], [4.4, 5, -4, 0], [7, 7, 1, -1]], look: [[0, 11, 3, 4], [1.8, 13, 9, 5], [3.8, 6, -4, 6], [5, 9, -7, 3], [7, 13, 4, 6]] }, fingers: { left: [[0, "soft"]], right: [[0, "relaxed"], [3.5, "soft", 0.6], [6, "relaxed", 0.8]] },
+      });
+    },
+  },
+
+  listen: {
+    kind: "idle", loop: true, emotions: ["neutral", "happy"], weight: 0, in: 0.5, out: 0.6,
+    make: () => pose(8, {
+      loop: true, left: [[0, clasp]], right: [[0, { ...clasp, at: [0.03, 0.078, 0.17] }]], hips: [[0, 0.4, 0, 0.8], [2.6, -0.8, -0.1, 1.2], [5.4, 0.6, 0, 0.7]],
+      turns: { torso: [[0, 4, 2, 0], [2.6, 5, 0, 1], [5.4, 4, 3, 0]], look: [[0, -2, -2, 8], [1.5, -1, -1, 9], [1.9, 5, -1, 9], [2.35, -1, -1, 8], [4, -2, 3, 6], [5.3, -1, 2, -6], [6.9, 0, 0, -4]] }, fingers: { left: [[0, "soft"]], right: [[0, "chin"]] },
+    }),
+  },
+  think: {
+    kind: "idle", loop: true, emotions: ["confused"], weight: 0, in: 0.55, out: 0.6,
+    make: () => pose(8.4, {
+      loop: true, right: [[0, chin], [3, { ...chin, at: [0.063, -0.1, 0.137] }], [3.35, { ...chin, at: [0.068, -0.115, 0.142] }], [3.7, chin], [5.9, chin]], left: [[0, elbow]], hips: [[0, 1, 0, 0], [3, -0.6, -0.2, 0.2], [6, 0.8, 0, 0]],
+      turns: { torso: [[0, 2, 5, 1], [3, 1, 2, 2], [6, 3, 6, 0]], look: [[0, -4, 7, -7], [2.4, -7, 11, -8], [3.4, 2, 4, -5], [5.2, 3, -6, 4], [6.6, -3, 2, -4]] }, fingers: { left: [[0, "soft"]], right: [[0, "chin"]] },
+    }),
+  },
+
+  nod: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["happy", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.5, { turns: { look: [[0, 0, 0, 0], [0.18, -5, 0, 0], [0.42, 17, 0, 0], [0.66, -1, 0, 1], [0.9, 11, 0, 1], [1.2, -0.6, 0, 0], [1.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.2, -1.2, 0, 0], [0.5, 3, 0, 0], [0.9, 2, 0, 0], [1.4, 0, 0, 0], [1.5, 0, 0, 0]] } }) },
+  shake: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["sad", "angry", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.7, { turns: { look: [[0, 0, 0, 0], [0.12, 2, -4, 0], [0.36, 3, 20, 2], [0.66, 4, -19, -2], [0.95, 3, 14, 1], [1.22, 2, -7, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.42, 1, -3, 0], [0.75, 1, 3, 0], [1.05, 1, -2, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]] } }) },
+  tilt: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["confused", "teasing", "happy"], weight: 1, in: 0.2, out: 0.35, make: () => pose(2.4, { hips: [[0, 0, 0, 0], [0.6, -0.8, 0, 0], [1.7, -0.7, 0, 0], [2.4, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.16, 0, 0, -3], [0.55, -1, 4, 19], [0.8, 0, 4, 17], [1.6, -1, 5, 18], [2.1, 1, 0, -1], [2.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.6, 2, -2, 3.5], [1.7, 2, -2, 3], [2.4, 0, 0, 0]] } }) },
+  laugh: {
+    kind: "gesture", body: "upper", emotions: ["happy", "teasing", "excited"], weight: 1, in: 0.25, out: 0.45,
+    make: () => {
+      const mouth = hand("head", [0.045, -0.06, 0.145], [-0.75, 0.65, -0.05], [-0.25, -0.15, -1], [0.8, -1, 0.1]), belly = hand("chest", [-0.01, -0.13, 0.145], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
+      const giggle = (a, b) => swing(0.7, 9, 0.17, (s, k) => [a + s * b * k, 0, s * 0.6]).map(([t, v]) => [t, ...v]);
+      return pose(3.2, { right: [[0, 0], [0.6, mouth], [2.4, mouth], [3.1, 0], [3.2, 0]], left: [[0, 0], [0.12, 0], [0.75, belly], [2.3, belly], [3.0, 0], [3.2, 0]], fingers: { right: [[0, "relaxed"], [0.6, "soft"], [3, "relaxed"]], left: [[0, "relaxed"], [0.7, "soft"], [3, "relaxed"]] }, turns: { torso: [[0, 0, 0, 0], [0.3, -4, 0, 0], ...giggle(8, 2.2), [2.7, 1, 0, 0], [3.2, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, -6, 0, 0], [0.75, 7, 6, 4], [1.5, 4, 8, 7], [2.2, 8, 4, 5], [2.8, -2, 0, 0], [3.2, 0, 0, 0]], leftShoulder: [[0, 0, 0, 0], ...swing(0.7, 9, 0.17, (s, k) => 3 + s * 3 * k).map(([t, z]) => [t, 0, 0, z]), [2.7, 0, 0, 0]], rightShoulder: [[0, 0, 0, 0], ...swing(0.7, 9, 0.17, (s, k) => -3 - s * 3 * k).map(([t, z]) => [t, 0, 0, z]), [2.7, 0, 0, 0]] } });
+    },
+  },
+  shrug: {
+    kind: "gesture", body: "upper", emotions: ["confused", "bored", "smug", "neutral"], weight: 1, in: 0.2, out: 0.4,
+    make: () => { const up = hand("chest", [0.29, -0.02, 0.12], [1, 0.3, 0.45], [-0.1, 1, 0.25], [0.35, -1, -0.4]), run = [[0, 0], [0.12, 0], [0.62, up], [1.45, { ...up, at: [0.285, -0.035, 0.12] }], [2.15, 0], [2.4, 0]]; return pose(2.4, { left: run, right: run, turns: { leftShoulder: [[0, 0, 0, 0], [0.15, 0, 0, -3], [0.6, 0, 0, 15], [1.35, 0, 0, 13], [1.85, 0, 0, -2], [2.4, 0, 0, 0]], rightShoulder: [[0, 0, 0, 0], [0.15, 0, 0, 3], [0.6, 0, 0, -15], [1.35, 0, 0, -13], [1.85, 0, 0, 2], [2.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.7, -1, -5, 12], [1.4, 1, 3, 11], [2, 1, 0, 0], [2.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.6, -3, 0, 0], [1.4, -2, 0, 0], [2, 2, 0, 0], [2.4, 0, 0, 0]] }, fingers: { left: [[0, "relaxed"], [0.6, "open"], [2.1, "relaxed", 0.5]], right: [[0, "relaxed"], [0.6, "open"], [2.1, "relaxed", 0.5]] } }); },
+  },
+  lean_in: {
+    kind: "gesture", emotions: ["teasing", "excited", "happy", "surprised"], weight: 1, in: 0.25, out: 0.45,
+    make: () => { const run = [[0, 0], [0.1, 0], [0.75, behind], [2.4, behind], [3.1, 0], [3.3, 0]]; return pose(3.3, { left: run, right: run, hips: [[0, 0, 0, 0], [0.2, 0, 0.2, 0.7], [0.85, -0.6, -1.4, -4.4], [2.3, -0.8, -1.2, -4.2], [3, 0, 0, 0.3], [3.3, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.8, 12, 2, 0], [2.3, 12, -2, 0], [3, 0, 0, 0], [3.3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.2, -3, 0, 0], [0.9, 14, 2, 1], [2.3, 13, -3, 1], [3, -1, 0, 0], [3.3, 0, 0, 0]], look: [[0, 0, 0, 0], [0.25, 3, 0, 0], [0.9, -21, 0, 6], [1.6, -19, 2, 12], [2.3, -20, 0, 9], [3, 2, 0, 0], [3.3, 0, 0, 0]] } }); },
+  },
+  look_away: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["embarrassed", "angry", "sad", "smug"], weight: 1, in: 0.2, out: 0.45, make: () => pose(3, { turns: { look: [[0, 0, 0, 0], [0.15, 2, 3, 0], [0.6, 7, -33, -5], [1.5, 6, -36, -7], [1.85, 5, -28, -5], [2.2, 6, -31, -6], [2.8, 0, 0, 0], [3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.7, 2, -9, -1], [2.2, 2, -10, -1], [2.9, 0, 0, 0], [3, 0, 0, 0]] } }) },
+
+  wave: {
+    kind: "gesture", emotions: ["happy", "excited", "neutral"], weight: 1, in: 0.2, out: 0.45,
+    make: () => pose(3.2, {
+      right: [[0, 0], [0.12, 0], [0.55, rise(0.2, 0.21, 0.13, 0.1)], ...swing(0.78, 7, 0.2, (s, k) => rise(0.215 + s * 0.035 * k, 0.22, 0.12, s * 0.5 * k + 0.08)), [2.2, rise(0.2, 0.19, 0.14, 0.1)], [2.55, hand("chest", [0.17, 0.0, 0.17], [0, 0.9, 0.5], [-0.5, -0.1, 0.7], [0.8, -1, -0.15])], [3.05, 0], [3.2, 0]],
+      hips: [[0, 0, 0, 0], [0.2, -0.4, -0.5, 0], [0.7, 1, 0.2, 0], [2.1, 0.8, 0, 0], [2.8, 0, 0, 0], [3, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.2, 2, -2, -1], [0.75, -2, -4, 2.5], [2.1, -1, -3, 2], [2.8, 0, 0, 0], [3, 0, 0, 0]], look: [[0, 0, 0, 0], [0.2, 4, 0, 0], [0.7, -3, 2, 8], [1.4, -2, 0, 10], [2.1, -1, 1, 7], [2.7, 1, 0, 0], [3, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.55, "open"], [2.7, "relaxed", 0.5]] },
+    }),
+  },
+  cheer: {
+    kind: "gesture", emotions: ["excited", "happy"], weight: 1, in: 0.2, out: 0.5,
+    make: () => {
+      const low = hand("chest", [0.12, -0.03, 0.17], [-0.1, 1, 0.3], [-0.6, 0, -0.8], [0.8, -1, -0.2]), top = hand("head", [0.24, 0.24, 0.02], [0.3, 1, 0.05], [-0.15, 0, 1], [1, 0.1, 0.15]), bent = hand("head", [0.23, 0.14, 0.05], [0.2, 1, 0.05], [-0.15, 0, 1], [1, -0.4, 0.1]);
+      const run = [[0, 0], [0.42, low], [0.92, top], [1.12, bent], [1.34, top], [1.6, bent], [1.85, top], [2.15, bent], [2.4, top], [2.92, low], [3.5, 0], [3.65, 0]];
+      return pose(3.65, { left: run, right: run.map(([t, k]) => [t, k && { ...k, at: [k.at[0] - 0.01, k.at[1] + 0.012, k.at[2]] }]), lift: (_, t) => 0.028 * [0.9, 1.34, 1.88, 2.42].reduce((a, c) => a + Math.exp(-(((t - c) / 0.13) ** 2)), 0), hips: [[0, 0, 0, 0], [0.42, 0, -3.4, -0.5], [0.9, 0, 2.2, 0], [1.12, 1.2, -1.4, 0], [1.32, 0.6, 2.2, 0], [1.6, -1.4, -1.4, 0], [1.88, -0.6, 2.2, 0], [2.15, 1, -1.2, 0], [2.42, 0, 2.2, 0], [2.8, 0, -1.6, 0], [3.2, 0, 0, 0], [3.3, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.4, 8, 0, 0], [0.85, -7, 0, 0], [1.1, -2, 3, -3], [1.6, -2, -3, 3], [2.15, -2, 3, -3], [2.45, -7, 0, 0], [2.9, 3, 0, 0], [3.3, 0, 0, 0]], look: [[0, 0, 0, 0], [0.4, 8, 0, 0], [0.85, -9, 0, 0], [1.15, -2, 0, 6], [1.65, -2, 0, -6], [2.2, -2, 0, 5], [2.5, -8, 0, 0], [2.95, 3, 0, 0], [3.3, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.4, "fist"], [0.8, "open", 0.25], [3, "relaxed", 0.5]]])) });
+    },
+  },
+  clap: {
+    kind: "gesture", body: "upper", emotions: ["happy", "excited"], weight: 1, in: 0.25, out: 0.45,
+    make: () => {
+      const c = (x, y) => hand("chest", [x, y, 0.185], [-0.12, 0.8, 0.5], [-1, 0, 0], [0.9, -0.9, -0.1]), beat = swing(0.5, 13, 0.14, (s) => c(s < 0 ? 0.08 : 0.014, s < 0 ? 0.035 : 0.025)), run = [[0, 0], ...beat, [2.9, 0], [3, 0]];
+      return pose(3, { left: run, right: run.map(([t, k]) => [t, k && { ...k, at: [k.at[0], k.at[1] - 0.012, k.at[2] - 0.004] }]), hips: [[0, 0, 0, 0], [0.7, -0.8, 0, 0], [1.4, 0.8, 0, 0], [2.1, -0.6, 0, 0], [2.8, 0, 0, 0], [3, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.5, -3, 0, 5], [1.2, 2, 0, 8], [1.9, -2, 0, -3], [2.6, 1, 0, 0], [3, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.5, -2, 0, 0], [1.2, 2, 2, 0], [2, 1, -2, 0], [2.8, 0, 0, 0], [3, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.5, "flat"], [2.8, "relaxed", 0.4]]])) });
+    },
+  },
+  point: {
+    kind: "gesture", emotions: ["neutral", "excited", "smug"], weight: 1, in: 0.2, out: 0.45,
+    make: () => { const back = hand("chest", [0.13, 0.02, 0.14], [-0.1, 0.8, 0.5], [-0.8, -0.3, -0.2], [0.9, -1, -0.3]), aim = hand("chest", [0.31, 0.11, 0.3], [0.62, 0.22, 0.8], [-0.35, -0.9, 0.2], [0.6, -1, -0.1]); return pose(2.8, { right: [[0, 0], [0.38, back], [0.72, aim], [0.95, { ...aim, at: [0.3, 0.1, 0.29] }], [1.9, { ...aim, at: [0.305, 0.105, 0.295] }], [2.6, 0], [2.8, 0]], left: [[0, 0], [0.75, waist], [2, waist], [2.65, 0], [2.8, 0]], hips: [[0, 0, 0, 0], [0.35, 0.8, -0.4, -0.5], [0.75, -1.4, -0.2, 0.8], [1.9, -1.2, 0, 0.6], [2.7, 0, 0, 0], [2.8, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.35, 1, 5, 0], [0.75, 2, -12, 1], [1.9, 1, -10, 1], [2.6, 0, 0, 0], [2.8, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 1, 2, 0], [0.62, -2, -14, 3], [1.3, -2, -12, 4], [1.6, 0, 8, 7], [2, 1, 6, 5], [2.6, 0, 0, 0], [2.8, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.6, "point"], [2.4, "relaxed", 0.5]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
+  },
+  bow: {
+    kind: "gesture", emotions: ["neutral", "happy", "sad", "embarrassed"], weight: 1, in: 0.25, out: 0.45,
+    make: () => { const low = hand("hips", [0.03, 0.035, 0.17], [-0.45, -0.9, 0.1], [-0.2, 0, -1], [1, 0, -0.3]), run = [[0, 0], [0.55, low], [2.5, low], [3.2, 0], [3.4, 0]]; return pose(3.4, { left: run, right: run.map(([t, k]) => [t, k && { ...k, at: [0.025, 0.028, 0.188] }]), hips: [[0, 0, 0, 0], [0.5, 0, 0.1, 0.3], [1.25, 0, -0.6, -6], [1.9, 0, -0.6, -6], [2.75, 0, 0, 0.2], [3.4, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.5, -1, 0, 0], [1.2, 24, -2, -2], [1.9, 24, -2, -2], [2.7, 0, 0, 0], [3.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.5, -2, 0, 0], [1.25, 17, 0, 0], [1.9, 18, 0, 0], [2.75, -1, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.45, -3, 0, 0], [1.3, 14, 0, 0], [2, 14, 0, 0], [2.8, -3, 0, 3], [3.4, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.5, "flat"], [3.1, "relaxed", 0.5]]])) }); },
+  },
+  shy: {
+    kind: "gesture", body: "upper", emotions: ["embarrassed", "happy"], weight: 1, in: 0.25, out: 0.5,
+    make: () => pose(3.8, { left: [[0, 0], [0.7, cheek], [2.9, cheek], [3.6, 0], [3.8, 0]], right: [[0, 0], [0.08, 0], [0.76, cheek], [2.85, cheek], [3.55, 0], [3.8, 0]], hips: [[0, 0, 0, 0], [0.8, 0.8, -0.6, 0], [1.5, -1.2, -0.5, 0], [2.2, 1, -0.5, 0], [3, -0.2, 0, 0], [3.8, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.8, 5, -4, 0], [1.5, 6, 6, 3], [2.2, 5, -6, -2], [3, 2, 0, 0], [3.8, 0, 0, 0]], look: [[0, 0, 0, 0], [0.2, -4, 0, 0], [0.8, 10, 4, 3], [1.5, 9, -9, -6], [2.2, 9, 8, 6], [3, 2, 0, 0], [3.8, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.7, "flat"], [3.4, "relaxed", 0.5]]])) }),
+  },
+  surprised: {
+    kind: "gesture", emotions: ["surprised"], weight: 1, in: 0.1, out: 0.5,
+    make: () => {
+      const up = hand("chest", [0.17, 0.09, 0.17], [0.1, 1, 0.2], [-0.1, 0, 1], [0.9, -1, -0.2]), mouth = hand("head", [0.03, -0.045, 0.14], [-0.6, 0.8, -0.1], [-0.3, -0.1, -1], [0.8, -1, 0.1]), breast = { ...heart, at: [0.03, 0.02, 0.165] };
+      return pose(3.2, { right: [[0, 0], [0.24, up], [0.5, { ...up, at: [0.18, 0.075, 0.17] }], [1.05, mouth], [2.2, mouth], [2.95, 0], [3.2, 0]], left: [[0, 0], [0.26, up], [0.55, { ...up, at: [0.18, 0.07, 0.17] }], [1.15, breast], [2.3, breast], [3, 0], [3.2, 0]], lift: (_, t) => 0.024 * Math.exp(-(((t - 0.22) / 0.11) ** 2)), hips: [[0, 0, 0, 0], [0.22, 0, 1, -2.6], [0.5, 0, -1.6, -3.2], [1.1, -0.6, -0.8, -2.4], [2.2, -0.6, -0.6, -2], [3, 0, 0, 0], [3.2, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.25, -4, 0, 0], [1, 0, 0, 0], [3.2, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.24, -11, 0, 0], [0.55, -5, 2, 0], [1.2, 3, 3, 0], [2.2, 3, 2, 0], [2.9, 0, 0, 0], [3.2, 0, 0, 0]], look: [[0, 0, 0, 0], [0.12, 4, 0, 0], [0.3, -8, 0, 0], [0.7, 2, 0, 3], [1.3, 3, 2, 7], [2.2, 2, 0, 5], [2.9, 0, 0, 0], [3.2, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.24, "open", 0.2], [1.1, "soft"], [2.9, "relaxed", 0.5]]])) });
+    },
+  },
+  hands_on_hips: {
+    kind: "gesture", emotions: ["smug", "angry", "teasing"], weight: 1, in: 0.3, out: 0.5,
+    make: () => { const run = [[0, 0], [0.1, 0], [0.7, waist], [3.3, waist], [4, 0], [4.2, 0]]; return pose(4.2, { left: run, right: run.map(([t, k]) => [t && t < 4.1 ? t + 0.05 : t, k]), hips: [[0, 0, 0, 0], [0.4, -0.8, -0.6, 0], [0.95, 1.6, 0.2, 0.8], [2.2, 1.2, 0, 0.6], [3.3, 1.4, 0, 0.6], [4, 0, 0, 0], [4.2, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.9, 0, 5, 3], [3.3, 0, 4, 3], [4.1, 0, 0, 0], [4.2, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.4, 4, 0, 0], [0.95, -6, -4, -4], [2.2, -4, -3, -3], [3.3, -5, -4, -3], [4, 1, 0, 0], [4.2, 0, 0, 0]], look: [[0, 0, 0, 0], [0.4, 6, 0, 0], [1, -6, 2, 7], [1.8, -4, -3, 4], [2.6, -5, 4, 8], [3.3, -3, 0, 5], [4, 1, 0, 0], [4.2, 0, 0, 0]] }, fingers: { left: [[0, "relaxed"], [0.7, "soft"]], right: [[0, "relaxed"], [0.7, "soft"]] } }); },
+  },
+  arms_crossed: {
+    kind: "gesture", body: "upper", emotions: ["angry", "smug", "bored"], weight: 1, in: 0.35, out: 0.55,
+    make: () => {
+      const cross = take("idle-foldarms", { loop: true, speed: 0.8 }), m = pose(4.4, { turns: { torso: [[0, 0, 0, 0], [0.7, -4, 0, 0], [3.5, -3, 0, 0], [4.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 4, 0, 0], [0.9, -4, 10, 3], [1.8, -3, 13, 3], [2.4, 1, -3, -4], [3.4, 0, -4, -5], [4.2, 0, 0, 0], [4.4, 0, 0, 0]] } });
+      const w = (late) => (s) => M.ease((s - 0.1 - late) / 0.7) * (1 - M.ease((s - 3.5 - late) / 0.7));
+      M.mix(m, cross, ["leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm"], w(0)); M.mix(m, cross, ["leftLowerArm", "rightLowerArm"], w(0.04)); M.mix(m, cross, M.UPPER.filter((b) => /Hand/.test(b) || M.isFinger(b)), w(0.08));
+      return m;
+    },
+  },
+  peace: {
+    kind: "gesture", emotions: ["happy", "excited", "teasing"], weight: 1, in: 0.2, out: 0.45,
+    make: () => { const sign = hand("head", [0.15, -0.015, 0.15], [0.16, 1, 0.12], [-0.12, 0, 1], [0.9, -1, 0.1]), low = hand("chest", [0.1, -0.06, 0.16], [-0.2, 0.9, 0.3], [-0.7, 0, -0.5], [0.9, -1, -0.1]); return pose(3.65, { right: [[0, 0], [0.4, low], [0.78, sign], [1.05, { ...sign, at: [0.155, -0.03, 0.15] }], [2.5, { ...sign, at: [0.152, -0.02, 0.15] }], [3, low], [3.5, 0], [3.65, 0]], left: [[0, 0], [0.8, waist], [2.5, waist], [3.2, 0], [3.4, 0]], hips: [[0, 0, 0, 0], [0.4, -0.8, -1.4, 0], [0.8, 2, 0.4, 0], [1.6, 1.7, 0, 0], [2.5, 1.8, 0, 0], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.8, 0, 4, 3.4], [2.5, 0, 4, 3], [3.3, 0, 0, 0], [3.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.4, 5, 3, 0], [0.85, -2, -6, -2], [2.5, -1, -5, -2], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.4, 6, 0, 0], [0.85, -3, 2, -11], [1.5, 0, 3, -9], [2.5, -1, 2, -10], [3.1, 1, 0, 0], [3.4, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.7, "peace"], [3.2, "relaxed", 0.6]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
+  },
+  heart: {
+    kind: "gesture", body: "upper", emotions: ["happy", "embarrassed", "excited"], weight: 0.8, in: 0.25, out: 0.45,
+    make: () => { const c = (z, y = 0.02) => hand("chest", [0.064, y, z], [0.1, 1, 0.1], [-1, -0.05, -0.12], [1, -0.75, 0]), run = [[0, 0], [0.65, c(0.15)], [1, c(0.235, 0.04)], [1.25, c(0.215, 0.035)], [2.5, c(0.22, 0.04)], [3.2, 0], [3.4, 0]]; return pose(3.4, { left: run, right: run, hips: [[0, 0, 0, 0], [0.6, 0, -0.8, -0.6], [1, -1, 0, 0.8], [2.5, -1, 0, 0.6], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.6, 4, 0, 0], [1, -3, 0, 2], [2.5, -2, 0, 2], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.6, 7, 0, 0], [1, -3, 0, 9], [1.8, 0, 2, 11], [2.5, -1, 0, 9], [3.1, 1, 0, 0], [3.4, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.6, "heart"], [3, "relaxed", 0.5]]])) }); },
+  },
+
+  walk: { kind: "move", loop: true, emotions: ["neutral", "relaxed", "happy"], weight: 1, in: 0.3, out: 0.35, make: () => walk(take("walk-female", { loop: true, gap: 1 }), 0.95) },
+  walk_happy: { kind: "move", loop: true, emotions: ["excited", "happy", "teasing"], weight: 0.6, in: 0.3, out: 0.35, make: () => bouncy(walk(take("walk-female", { loop: true, gap: 1, speed: 1.12 }), 1.35)) },
+  dance: { kind: "gesture", emotions: ["happy", "excited"], loop: true, weight: 0.6, in: 0.5, out: 0.6, make: () => dance(M.repeat(take("dance-arm-pump", { loop: true, gap: 1, speed: 0.95 }), 2)) },
+  dance_sway: {
+    kind: "gesture", emotions: ["happy", "relaxed", "teasing"], loop: true, weight: 0.8, in: 0.5, out: 0.6,
+    make: () => {
+      // Four bars of two beats: hips lead, chest answers, the raised hand changes with the weight.
+      const beat = 0.48, paw = (y, tip) => hand("chest", [0.17, y, 0.16], [tip, 1, 0.2], [-0.2, 0, 1], [0.9, -1, -0.15]), low = hand("chest", [0.2, -0.09, 0.15], [0.3, 0.1, 1], [-0.3, -1, 0], [0.8, -1, -0.2]);
+      const arm = (first) => Array.from({ length: 8 }, (_, i) => [i * 2 * beat + 0.05, (i + first) % 2 ? paw(0.12, 0.25) : low]).flatMap(([t, k]) => [[t, k], [t + beat, { ...k, at: [k.at[0] + 0.015, k.at[1] - 0.035, k.at[2]] }]]);
+      const bars = (f) => Array.from({ length: 16 }, (_, i) => [i * beat, ...f(i % 4 < 2 ? 1 : -1, i % 2)]), seconds = 16 * beat;
+      return pose(seconds, { loop: true, left: arm(0), right: arm(1), lift: (s, t) => { const i = Math.floor(t / (2 * beat)) % 2, x = (t / (2 * beat)) % 1; return (s === "left") === (i === 1) ? 0.03 * M.ease(x / 0.3) * (1 - M.ease((x - 0.6) / 0.4)) : 0; }, hips: Array.from({ length: 32 }, (_, i) => [i * beat / 2, (i % 8 < 4 ? 1 : -1) * [1.6, 3.4, 3.2, 1.2][i % 4] - 1, i % 2 ? -0.4 : -1.7, 0]), turns: { hips: bars((s, o) => [0, s * 8, s * (o ? 4 : 6)]), torso: bars((s, o) => [o ? 0 : 3, -s * 9, -s * (o ? 6 : 8)]), look: bars((s, o) => [o ? -1 : 5, s * 5, s * (o ? 9 : 5)]) }, fingers: { left: [[0, "soft"]], right: [[0, "soft"]] } });
+    },
+  },
+  sit_down: {
+    kind: "rest", emotions: [], weight: 0, in: 0.25, out: 0.2,
+    make: () => {
+      const back = hand("hips", [0.15, -0.03, -0.02], [-0.1, -1, 0.1], [-0.9, 0, 0.2], [0.8, 0.1, -0.8]), run = [[0, 0], [0.5, back], [1.1, { ...back, at: [0.15, -0.03, 0.05] }], [1.95, lap], [2.4, lap]];
+      return pose(2.4, { feet: (t) => { const k = M.ease(t / 0.6), up = 0.03 * sin(PI * M.clamp(t / 0.6)) ** 2, f = {}; for (const s of ["left", "right"]) { const a = STANCE[s], b = SEAT[s], w = s === "right" ? k : M.ease((t - 0.75) / 0.8); f[s] = { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, turn: a.turn + (b.turn - a.turn) * w, up: s === "right" ? up : 0, pole: [b.pole[0] * w, 0, 1] }; } return f; }, left: run, right: run, hips: [[0, 0, 0, 0], [0.35, 0.6, 0.3, 0.6], [0.7, 0, -5, -6], [1.35, -1.6, -34.2, -30], [1.6, -1.8, -33.4, -30.4], [2, ...HIPS], [2.4, ...HIPS]], turns: { hips: [[0, 0, 0, 0], [0.3, -2, 0, 0], [0.95, 26, -2, -2], [1.4, 10, -4, -4], [1.9, -3, -4, -4], [2.4, -2, -4, -4]], torso: [[0, 0, 0, 0], [0.3, -2, 0, 0], [0.95, 19, 2, 0], [1.5, 12, 3, 2], [2, 1, 4, 4], [2.4, 2, 4, 4]], look: [[0, 0, 0, 0], [0.5, 8, -10, 0], [1, -8, -4, 0], [1.6, 4, 0, 0], [2.1, -2, 0, 2], [2.4, 0, 0, 2]] }, fingers: soft });
+    },
+  },
+  sit_idle: { kind: "rest", loop: true, emotions: [], weight: 1, in: 0.3, out: 0.3, make: () => seated(9, { look: [[0, 0, 0, 2], [2, 3, 7, 4], [4.2, -2, -8, -3], [6.6, 2, 3, 5]], torso: [[0, 2, 4, 4], [3, 1, 2, 3], [6, 3, 6, 4]] }) },
+  stand_up: {
+    kind: "rest", emotions: [], weight: 0, in: 0.2, out: 0.35,
+    make: () => {
+      const push = hand("hips", [0.13, 0.02, 0.12], [-0.05, -0.4, 1], [-0.1, -1, -0.2], [1, 0, -0.6]), run = [[0, lap], [0.15, lap], [0.6, push], [1.5, 0], [2, 0]];
+      return pose(2, { feet: (t) => { const f = {}; for (const s of ["left", "right"]) { const a = SEAT[s], b = STANCE[s], w = M.ease(s === "left" ? t / 0.45 : (t - 1.15) / 0.6), up = s === "right" ? 0.03 * sin(PI * M.clamp((t - 1.15) / 0.6)) ** 2 : 0; f[s] = { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, turn: a.turn + (b.turn - a.turn) * w, up, pole: [a.pole[0] * (1 - w), 0, 1] }; } return f; }, left: run, right: run, hips: [[0, ...HIPS], [0.2, HIPS[0], HIPS[1] - 0.3, HIPS[2]], [0.55, -1, HIPS[1] + 2, HIPS[2] + 6], [1.15, 0, -2, -2], [1.45, 0.4, 0.3, 1], [1.8, 0, 0, 0], [2, 0, 0, 0]], turns: { hips: [[0, -2, -4, -4], [0.2, -4, -4, -4], [0.6, 26, 0, 0], [1.2, 6, 0, 0], [1.6, -1, 0, 0], [2, 0, 0, 0]], torso: [[0, 2, 4, 4], [0.2, 0, 3, 3], [0.65, 21, 0, 0], [1.25, 4, 0, 0], [1.6, -3, 0, 0], [2, 0, 0, 0]], look: [[0, 0, 0, 2], [0.25, 5, 0, 0], [0.7, -12, 0, 0], [1.3, 3, 0, 0], [1.7, -2, 0, 2], [2, 0, 0, 0]] }, fingers: soft });
+    },
+  },
+  sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 30, 6, 11], [3.4, 33, 7, 13], [6.2, 36, 7, 15], [6.9, 29, 5, 10], [8.4, 31, 6, 11]], torso: [[0, 13, 5, 7], [5, 15, 5, 8], [7, 13, 5, 7]] }), 5, 2) },
+};
+
+function walk(m, k) { M.amplitude(m, ["leftUpperArm", "rightUpperArm"], k); M.add(m, { leftUpperArm: [0, 0, 5], rightUpperArm: [0, 0, -5] }); return fingers(m, {}); }
+/** A lighter step: the body floats between footfalls and the head sways with the shoulders. */
+function bouncy(m) {
+  const turn = (i, k = 1, late = 0) => sin(((i / m.n) * k - late) * 2 * PI);
+  m.p.forEach((p, i) => { p.y += 0.012 * turn(i, 2, 0.15); });
+  M.add(m, { upperChest: (_, i) => [-3, 0, 2.5 * turn(i, 1, 0.1)], neck: (_, i) => [0, 0, -3 * turn(i, 1, 0.16)], head: (_, i) => [-2 + 2 * turn(i, 2, 0.25), 0, -4 * turn(i, 1, 0.2)], leftLowerArm: [0, -10, 0], rightLowerArm: [0, 10, 0] });
+  return m;
+}
+const dance = (m) => fingers(narrow(m, 0.72), soft);
+
+/** How far the fingertips go: metres above the head joint and sideways, so that a camera can keep the whole body in view. */
+function reachOf(m) {
+  let top = -9, wide = 0; const head = M.rest().world.head.y;
+  for (let i = 0; i < m.n; i += 2) { const w = M.world(m, i); for (const s of ["left", "right"]) { const tip = M.V(s === "left" ? 0.03 : -0.03).applyQuaternion(w[`${s}MiddleDistal`].q).add(w[`${s}MiddleDistal`].p); top = Math.max(top, tip.y - head); wide = Math.max(wide, Math.abs(tip.x)); } }
+  return [top, wide].map((v) => +v.toFixed(2));
+}
+
+fs.mkdirSync(out, { recursive: true });
+let total = 0; const reach = {};
+for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
+  const m = make(); reach[name] = reachOf(m);
+  if (only.length && !only.includes(name)) continue;
+  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
+  console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
+}
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name] }]));
+fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
+console.log(`total ${(total / 1024).toFixed(0)} KB`);

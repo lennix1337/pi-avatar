@@ -59,6 +59,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && !mi
 conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
-criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('rika'), repouso: arquivo('idle_loop.vrma'), boca: () => voz.boca(), calmo: () => calmo.matches })
+criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('rika'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => voz.boca(), calmo: () => calmo.matches })
   .then((c) => { corpo = c; palco.classList.add('com-rika'); corpo.gesto('wave'); if (personagem !== primeira) vestir(); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));

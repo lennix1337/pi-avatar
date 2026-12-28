@@ -1,0 +1,18 @@
+Title:   Movement library for the pi-avatar bodies (*.vrma, index.json)
+License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+Built by: scripts/build-anim.mjs (poses and timing written for this project)
+
+Retargeted source clips, all CC0 1.0:
+  Mesh2Motion, https://github.com/Mesh2Motion/mesh2motion-app, commit 342da14956893dab0d2a4687588c2ce09f423e01,
+  static/assets/human/animations/. Licence at the source: LICENSE-CC0.MD ("All 3d models, blend files, rigs,
+  animations: CC0 1.0 Universal"). Part of that set comes from the Universal Animation Library by Quaternius, also CC0:
+  https://opengameart.org/content/universal-animation-library and .../universal-animation-library-2
+
+  file                 used in                                      sha256
+  rest-pose.glb        reference pose for the retargeting           e1669b4f6dee30e2c0723a359b269661d85aaee46ebd20d696922d3c4c05d25a
+  idle-a.glb           idle, and the body under every standing clip 87b14d162867d6448bdf4f3e854e7fbd2901bcabafcc45aa06b64590c88eec15
+  idle-foldarms.glb    arms_crossed (arms)                          cf2633678d94edad1b80cfcdc25c4b165bf7ec7141b1177b6f4951f4484efa51
+  walk-female.glb      walk, walk_happy                             af85db7f3cc5889c9b035d18283e5454479f2bcde3501b10b4c11832cba3250e
+  dance-arm-pump.glb   dance                                        f74803590c39d8e12d9b535cb2c3056f2b8b3564ae6621fe625178caa92d0af8
+
+Everything else (gestures, talking loops, sitting, sleeping, dance_sway) is authored in scripts/build-anim.mjs.
