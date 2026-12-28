@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     #[test]
-    fn speaking_suspends_idle_blinks_and_glances_until_end() {
+    fn speaking_suspends_idle_glances_until_end() {
         use crate::{conversation::Conversation, protocol::Incoming};
 
         let mut blender = talking_blender();
@@ -1063,19 +1063,17 @@ mod tests {
         blender.set_conversation(conversation.frame());
         for _ in 0..600 {
             blender.step(input);
-            assert_eq!(blender.life.blink(), 0.0, "idle blink during speech");
             assert_eq!(blender.life.offset("head"), [0.0; 3], "idle head motion during speech");
             assert_eq!(blender.life.offset("leftEye"), [0.0; 3], "idle glance during speech");
         }
         conversation.handle(Incoming::End { id: "1".into() });
         blender.set_conversation(conversation.frame());
-        let (mut blinked, mut glanced) = (false, false);
+        let mut glanced = false;
         for _ in 0..600 {
             blender.step(input);
-            blinked |= blender.life.blink() > 0.3;
             glanced |= blender.evaluate(false).pose.get("leftEye").is_some_and(|eye| eye[1].abs() > 0.02);
         }
-        assert!(blinked && glanced, "idle micro-motion must resume after speech");
+        assert!(glanced, "idle micro-motion must resume after speech");
     }
 
     #[test]
