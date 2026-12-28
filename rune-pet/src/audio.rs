@@ -111,6 +111,19 @@ struct Output {
     broken: Arc<AtomicBool>,
 }
 
+/// Adds the piece to the sound playing now. Gives it back when it has to be played on its own.
+fn join(now: &mut Option<Playing>, piece: Sentence) -> Option<Sentence> {
+    let playing = now.as_mut().map(|p| &mut p.sentence);
+    let Some(s) = playing.filter(|s| s.rate == piece.rate && s.fps == piece.fps && !s.pcm.is_empty() && !piece.pcm.is_empty()) else {
+        return Some(piece);
+    };
+    s.mouth.resize((s.seconds * s.fps).round() as usize, [0.0; 5]);
+    s.mouth.extend(piece.mouth);
+    s.pcm.extend(piece.pcm);
+    s.seconds = s.pcm.len() as f32 / s.rate as f32;
+    None
+}
+
 fn run_player(commands: &Receiver<Command>, now: &Now) {
     let mut output: Option<Output> = None;
     let mut queue: VecDeque<Sentence> = VecDeque::new();
@@ -123,6 +136,9 @@ fn run_player(commands: &Receiver<Command>, now: &Now) {
         };
         match command {
             Ok(Command::Play(s)) => {
+                // A voice made while it plays comes in pieces: joined to the one playing, there is no gap between them.
+                let rest = if queue.is_empty() { join(&mut lock(now), s) } else { Some(s) };
+                let Some(s) = rest else { continue };
                 if queue.iter().map(|q| q.pcm.len()).sum::<usize>() + s.pcm.len() <= MAX_QUEUED_SAMPLES {
                     queue.push_back(s);
                 }
@@ -180,10 +196,11 @@ fn open_output(rate: u32, now: Now) -> Result<Output, cpal::Error> {
                 p.started = started;
             }
             let volume = if muted() { 0.0 } else { 1.0 / 32768.0 };
-            for (o, s) in out.iter_mut().zip(&p.sentence.pcm[p.pos..]) {
+            let sound = &p.sentence.pcm[p.pos..];
+            for (o, s) in out.iter_mut().zip(sound) {
                 *o = f32::from(*s) * volume;
             }
-            p.pos += out.len();
+            p.pos += out.len().min(sound.len());
         },
         move |e| on_stream_error(&e, &failed),
         None,
