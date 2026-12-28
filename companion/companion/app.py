@@ -322,6 +322,7 @@ class Companion:
                     filler_wait = None
                     await self._say_filler()
                     continue
+                filler_wait = None
                 tag, value = item
                 if tag == "done":
                     break
