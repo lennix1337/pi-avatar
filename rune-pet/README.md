@@ -40,7 +40,7 @@ A VM não tem `cargo`. `npm test` na raiz (e a receita `.pi/checks.json`) roda `
 # Capturas PNG headless usando o tooling nativo do Rune (--snap + --scene)
 .\target\release\pi-avatar.exe --snap docs\rune-shot-idle.png --scene idle --scale 2
 # cenas: idle, walk, landing, drowsy, arms-up, mood-worried, mood-celebrate, mood-working, mood-wave, mood-sleep, delight-pat,
-#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card, card-full, card-day, big-idle, big-talk
+#        talk-aa, talk-oh, emo-smug, emo-embarrassed, emo-excited, emo-confused, listening, thinking, subtitle-long, card, card-full, card-day, big-idle, big-talk, hands, big-hands
 ```
 
 ## Companion (conversa)
@@ -67,6 +67,10 @@ pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion
   A boca segue `mouth` pelo relógio do que sai no alto-falante. Sem dispositivo de som, só a boca se mexe.
 - **Microfone**: desligado até ele ligar, no cartão ou na bandeja. Vai em blocos de 40 ms a 16 kHz e nada é
   guardado. Aberto, há um selo âmbar ao lado dela e o botão do cartão fica âmbar.
+- **Tecla de falar** (`src/keys.rs`): Ctrl+Alt+R, ou a de `talk_key` em `pet.json` (ex.: `"Ctrl+Shift+F9"`). Segurar abre o
+  microfone enquanto dura, e o áudio vai com `to_her`. Um toque curto liga ou desliga o microfone, como o botão do cartão.
+- **Parar**: Esc duas vezes em 480 ms, de qualquer programa, corta a voz e manda `halt`. Só vale enquanto ela fala ou
+  mexe no PC (`board.hands`). Nesse caso há também um selo âmbar perto dela e "Parar" no topo do cartão.
 - **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo,
   "Precisa de você" (o item aberto tem as respostas prontas, um campo, "Já fiz" e "Retirar", que viram `act`), a equipe,
   os números do dia, a cota, as telas e a última fala. O que o `board` não traz não aparece. Enter envia o texto. Aberto, ela fica parada e o balão some.

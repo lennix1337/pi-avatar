@@ -107,6 +107,7 @@ def remote_script():
             "today": {"figures": [{"label": "PRs", "value": 7, "tone": "good"}, {"label": "falhas", "value": 1, "tone": "bad"}, {"label": "tarefas", "value": "12/15", "tone": ""}],
                       "note": "A única falha já tem conserto a caminho."},
             "quota": [{"name": "principal", "used": 42}, {"name": "reserva", "used": 81}],
+            "hands": {"task": "Baixar a nota do contador", "step": "abrindo o site"},
             "links": [{"name": "Painel", "url": "http://127.0.0.1:9/"}, {"name": "Métricas", "url": "http://127.0.0.1:9/m"}]}
     say = lambda id, text, emotion: {"t": "say", "id": id, "text": text, "emotion": emotion}
     return [
@@ -124,6 +125,7 @@ def remote_script():
         (14.0, audio("r4", 3.0, 330, silent=True)),
         (17.0, {"t": "end", "id": "r4"}),
         (19.0, {**full, "said": "Preciso de duas respostas suas."}),
+        (22.0, {"t": "open", "url": "http://127.0.0.1:9/outro"}),   # not in the board: must be ignored
         (45.0, {**board, "state": "sem-sinal"}),
         (50.0, {**board, "state": "livre", "title": "", "step": "", "agents": []}),
     ]
@@ -141,7 +143,7 @@ def describe(line):
     except ValueError:
         return f"{len(line)} bytes (blank or invalid)"
     if m.get("t") == "mic":
-        return f"mic: {len(base64.b64decode(m['pcm']))} bytes at {m['rate']} Hz"
+        return f"mic{' to_her' if m.get('to_her') else ''}: {len(base64.b64decode(m['pcm']))} bytes at {m['rate']} Hz"
     if m.get("t") == "text":
         return f"text: {len(m['text'].encode())} bytes"
     return line.decode("utf-8", "replace")
