@@ -1,4 +1,4 @@
-# Protocolo companion ↔ pet
+# Protocolo companion ↔ corpos
 
 O `companion/` (processo Python: cérebro, voz e servidor) fala com o pet (`rune-pet`, Rust) por TCP em `127.0.0.1:47800` (configurável), uma mensagem JSON por linha (UTF-8, `\n`). O companion é o servidor; o pet conecta ao iniciar e tenta de novo a cada 2 s quando a conexão cai. Sem companion, o pet funciona como hoje.
 
@@ -21,6 +21,34 @@ Campos desconhecidos são ignorados pelos dois lados; mensagem inválida é desc
 | --- | --- | --- |
 | `hello` | `version` | pet conectado |
 | `poke` | `kind`: `pat`, `double`, `drag`, `drop` | o usuário mexeu no avatar; o cérebro pode reagir |
+
+## Corpos remotos (cérebro em outra máquina)
+
+Com o companion em modo `--remote`, a voz sai dele já sintetizada e cada corpo só toca e escuta. As mensagens são as mesmas
+em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto no WebSocket (painel). Linha de até 4 MiB.
+
+### companion → corpo
+
+| `t` | Campos | Efeito |
+| --- | --- | --- |
+| `audio` | `id`, `rate` (Hz), `pcm` (base64, s16le mono), `fps`, `mouth` (lista de `[aa, ih, ou, ee, oh]`), `seconds` | uma frase. Toca depois da anterior; a boca segue `mouth[floor(t * fps)]` pelo relógio da reprodução. `pcm` vazio: outro corpo está falando, só a boca se mexe |
+| `stop` | | corta o áudio em curso e descarta a fila (ele falou por cima) |
+| `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
+| `heard` | `text` | o que ela entendeu da fala dele |
+
+Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
+
+### corpo → companion
+
+| `t` | Campos | Significado |
+| --- | --- | --- |
+| `hello` | `version`, `body` (`pet`, `painel`), `audio` (bool: toca som) | o corpo entrou; pode repetir quando `audio` muda |
+| `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms) | microfone aberto; o companion detecta a fala. Mandar só enquanto ele deixou o microfone ligado |
+| `mic_off` | | microfone fechado; fecha a fala em curso |
+| `text` | `text` | mensagem digitada |
+| `see` | `jpeg` (base64, até 2 MiB) | uma imagem (tela ou câmera) que acompanha a próxima fala |
+
+O som sai só no corpo em que ele mexeu por último (`hello` com `audio`, `mic`, `text`, `poke`).
 
 ## Exemplo
 
