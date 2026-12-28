@@ -14,7 +14,7 @@ from .. import protocol
 log = logging.getLogger("companion.bodies")
 MAX_LINE = 4 << 20
 MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto em vez de acumular áudio
-HIS_ACTIONS = ("mic", "text", "poke", "see")
+HIS_ACTIONS = ("mic", "text", "poke", "see", "act")
 
 Peer = Callable[[str], Awaitable[bool]]
 
@@ -60,6 +60,7 @@ class BodyServer:
         self.on_connect: Callable[[], None] | None = None
         self.on_body: Callable[[Body, dict[str, Any]], None] | None = None
         self.on_leave: Callable[[Body], None] | None = None
+        self.on_act: Callable[[Body, dict[str, Any]], None] | None = None
         self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
         self.bodies: list[Body] = []
@@ -176,5 +177,8 @@ class BodyServer:
         if kind == "poke":
             if self.on_message:
                 self.on_message(msg)
+        elif kind == "act":
+            if self.on_act:
+                self.on_act(body, msg)
         elif self.on_body:
             self.on_body(body, msg)

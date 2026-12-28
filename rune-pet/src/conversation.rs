@@ -34,11 +34,11 @@ pub const CONV_BONES: [&str; 15] = [
     "rightEye",
 ];
 const N: usize = CONV_BONES.len();
-const HIPS: usize = 0;
-const SPINE: usize = 1;
-const CHEST: usize = 2;
-const NECK: usize = 3;
-const HEAD: usize = 4;
+pub(crate) const HIPS: usize = 0;
+pub(crate) const SPINE: usize = 1;
+pub(crate) const CHEST: usize = 2;
+pub(crate) const NECK: usize = 3;
+pub(crate) const HEAD: usize = 4;
 const L_SHOULDER: usize = 5;
 const R_SHOULDER: usize = 6;
 const L_UPPER: usize = 7;
@@ -60,7 +60,7 @@ impl Default for Offsets {
 }
 
 impl Offsets {
-    fn add(&mut self, bone: usize, delta: [f32; 3]) {
+    pub(crate) fn add(&mut self, bone: usize, delta: [f32; 3]) {
         for (a, d) in self.0[bone].iter_mut().zip(delta) {
             *a += d;
         }
@@ -72,12 +72,12 @@ impl Offsets {
         }
     }
 
-    fn eyes(&mut self, pitch: f32, yaw: f32) {
+    pub(crate) fn eyes(&mut self, pitch: f32, yaw: f32) {
         self.add(L_EYE, [pitch, yaw, 0.0]);
         self.add(R_EYE, [pitch, yaw, 0.0]);
     }
 
-    fn shoulders(&mut self, lift: f32) {
+    pub(crate) fn shoulders(&mut self, lift: f32) {
         self.add(L_SHOULDER, [0.0, 0.0, lift]);
         self.add(R_SHOULDER, [0.0, 0.0, -lift]);
     }
@@ -297,8 +297,8 @@ pub fn subtitle_opacity(age: f32, ended_age: Option<f32>) -> f32 {
 
 /// The slice of `lines` to show: all of them when they fit, otherwise the window ending at the
 /// line being spoken (estimated from `age`), and the last lines once the speech has ended.
-pub fn visible_window(lines: &[String], age: f32, ended: bool) -> (usize, usize) {
-    if lines.len() <= SUBTITLE_MAX_LINES {
+pub fn visible_window(lines: &[String], shown: usize, age: f32, ended: bool) -> (usize, usize) {
+    if lines.len() <= shown {
         return (0, lines.len());
     }
     let end = if ended {
@@ -314,9 +314,9 @@ pub fn visible_window(lines: &[String], age: f32, ended: bool) -> (usize, usize)
                 break;
             }
         }
-        upto.max(SUBTITLE_MAX_LINES)
+        upto.max(shown)
     };
-    (end - SUBTITLE_MAX_LINES, end)
+    (end - shown, end)
 }
 
 // -------------------------------------------------------------------------- conversation
@@ -373,6 +373,9 @@ pub struct Conversation {
     gestures: Vec<ActiveGesture>,
     subtitle: Option<Subtitle>,
     heard: Option<Subtitle>,
+    /// Room for the subtitle: width of a line and how many show at once.
+    line_width: f32,
+    shown_lines: usize,
     silence: f32,
     clock: f32,
     saccade: [f32; 2],
@@ -406,6 +409,8 @@ impl Conversation {
             gestures: Vec::new(),
             subtitle: None,
             heard: None,
+            line_width: SUBTITLE_WIDTH_PT,
+            shown_lines: SUBTITLE_MAX_LINES,
             silence: 0.0,
             clock: 0.0,
             saccade: [0.0; 2],
@@ -439,7 +444,7 @@ impl Conversation {
                 }
                 self.emotion_ttl = f32::INFINITY;
                 self.heard = None;
-                let lines = wrap_text(&text, SUBTITLE_WIDTH_PT);
+                let lines = wrap_text(&text, self.line_width);
                 self.subtitle = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: None });
             }
             Incoming::Mouth(v) => self.visemes.set_target(v.to_array()),
@@ -465,10 +470,10 @@ impl Conversation {
             }
             Incoming::Stop => self.visemes.set_target([0.0; 5]),
             Incoming::Heard(text) => {
-                let lines = wrap_text(&text, SUBTITLE_WIDTH_PT);
+                let lines = wrap_text(&text, self.line_width);
                 self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
             }
-            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Lost => {}
+            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Lost => {}
         }
     }
 
@@ -490,9 +495,24 @@ impl Conversation {
             || self.mix.expr.iter().any(|x| *x > 0.01)
     }
 
+    /// Applies to the next line she says.
+    pub fn set_subtitle_room(&mut self, line_width: f32, shown_lines: usize) {
+        self.line_width = line_width;
+        self.shown_lines = shown_lines;
+    }
+
+    /// How loud the mouth is right now, for the body to follow.
+    pub fn loudness(&self) -> f32 {
+        self.energy_fast
+    }
+
+    pub fn speaking(&self) -> bool {
+        self.speaking
+    }
+
     pub fn subtitle_view(&self) -> Option<SubtitleView> {
         let s = self.subtitle.as_ref().or(self.heard.as_ref())?;
-        let (a, b) = visible_window(&s.lines, s.age, s.ended_age.is_some());
+        let (a, b) = visible_window(&s.lines, self.shown_lines, s.age, s.ended_age.is_some());
         Some(SubtitleView {
             lines: s.lines[a..b].to_vec(),
             more_above: a > 0,
@@ -1073,12 +1093,12 @@ mod tests {
     #[test]
     fn long_subtitles_scroll_with_the_speech_and_settle_on_the_last_lines() {
         let lines: Vec<String> = (0..8).map(|i| format!("linha numero {i} do texto")).collect();
-        assert_eq!(visible_window(&lines[..3], 0.0, false), (0, 3));
-        assert_eq!(visible_window(&lines, 0.0, false), (0, 3), "starts at the top");
-        let mid = visible_window(&lines, 6.0, false);
+        assert_eq!(visible_window(&lines[..3], SUBTITLE_MAX_LINES, 0.0, false), (0, 3));
+        assert_eq!(visible_window(&lines, SUBTITLE_MAX_LINES, 0.0, false), (0, 3), "starts at the top");
+        let mid = visible_window(&lines, SUBTITLE_MAX_LINES, 6.0, false);
         assert!(mid.0 > 0 && mid.1 < 8 && mid.1 - mid.0 == SUBTITLE_MAX_LINES, "{mid:?}");
-        assert_eq!(visible_window(&lines, 600.0, false), (5, 8), "never past the end");
-        assert_eq!(visible_window(&lines, 0.0, true), (5, 8), "end jumps to the tail");
+        assert_eq!(visible_window(&lines, SUBTITLE_MAX_LINES, 600.0, false), (5, 8), "never past the end");
+        assert_eq!(visible_window(&lines, SUBTITLE_MAX_LINES, 0.0, true), (5, 8), "end jumps to the tail");
     }
 
     #[test]

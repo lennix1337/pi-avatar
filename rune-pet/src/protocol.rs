@@ -132,6 +132,69 @@ pub struct Board {
     pub pending: u32,
     pub said: String,
     pub panel: String,
+    #[serde(deserialize_with = "lenient")]
+    pub todo: Vec<Todo>,
+    #[serde(deserialize_with = "lenient")]
+    pub today: Today,
+    #[serde(deserialize_with = "lenient")]
+    pub quota: Vec<Quota>,
+    #[serde(deserialize_with = "lenient")]
+    pub links: Vec<Link>,
+}
+
+/// Something that waits for him. `id` and `key` go back as they came.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Todo {
+    pub id: Value,
+    pub key: Value,
+    pub what: String,
+    #[serde(deserialize_with = "lenient")]
+    pub next: String,
+    #[serde(deserialize_with = "lenient")]
+    pub choices: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Today {
+    pub figures: Vec<Figure>,
+    #[serde(deserialize_with = "lenient")]
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Figure {
+    pub label: String,
+    /// A number or a text ready to show.
+    pub value: Value,
+    #[serde(deserialize_with = "lenient")]
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Quota {
+    pub name: String,
+    pub used: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub name: String,
+    pub url: String,
+}
+
+/// An optional field that came null or malformed is as if it had not come.
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = <Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +209,7 @@ pub enum Incoming {
     Stop,
     Board(Board),
     Heard(String),
+    Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
     Lost,
 }
@@ -224,6 +288,11 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         "audio" => sentence(&v).map(Incoming::Audio),
         "stop" => Some(Incoming::Stop),
         "board" => serde_json::from_value(v).ok().map(Incoming::Board),
+        "acted" => Some(Incoming::Acted {
+            id: v.get("id")?.clone(),
+            ok: flag(&v, "ok")?,
+            text: string(&v, "text").unwrap_or_default().to_string(),
+        }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
     }
@@ -259,6 +328,15 @@ pub fn mic_line(rate: u32, pcm: &[i16]) -> String {
 
 pub fn mic_off_line() -> String {
     "{\"t\":\"mic_off\"}\n".into()
+}
+
+/// He decided something from `board.todo`. `text` only goes with `responder`.
+pub fn act_line(todo: &Todo, action: &str, text: Option<&str>) -> String {
+    let mut act = serde_json::json!({ "t": "act", "id": todo.id, "key": todo.key, "action": action });
+    if let Some(text) = text {
+        act["text"] = text.into();
+    }
+    format!("{act}\n")
 }
 
 pub fn text_line(text: &str) -> String {
