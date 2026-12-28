@@ -71,7 +71,9 @@ def create_remote(cfg: Config):
     work = Work(r.board_url, r.assistant_file, Diary(r.profile_dir) if r.profile_dir else None, hands)
     token = json.loads(Path(r.assistant_file).read_text(encoding="utf-8"))["token"]
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
-    server.greeting = lambda: [work.for_body()] if work.board else []
+    look = cfg.profile / "personagem"   # a escolha vale em todos os corpos, também depois de um reinício
+    server.on_look = lambda name: look.write_text(name, encoding="utf-8")
+    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body()] if work.board else [])]
     work.on_change = server.broadcast
 
     def open_url(url: str) -> None:
