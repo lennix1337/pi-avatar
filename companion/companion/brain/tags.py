@@ -8,15 +8,14 @@ from dataclasses import dataclass, field
 from ..protocol import EMOTIONS, GESTURES
 
 LAUGHS = ("risadinha", "risada")
-TONES = (*EMOTIONS, "serious")   # "serious" existe só na voz: o rosto fica neutro
 
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 _COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
-_ALIASES = {"laughs": "laugh", "giggle": "laugh", "smirk": "smug", "tease": "teasing",
+_ALIASES = {"laughs": "laugh", "smirk": "smug", "tease": "teasing",
             "blush": "embarrassed", "shy": "embarrassed", "sleepy": "bored", "thinking": "confused",
-            "sigh": "bored", "lean": "lean_in", "lookaway": "look_away"}
+            "lean": "lean_in", "lookaway": "look_away"}
 
 
 @dataclass
@@ -43,11 +42,11 @@ def parse_segment(raw: str) -> Segment:
         tail = tail if tail in GESTURES else _ALIASES.get(tail, tail)
         if head in ("gesture", "gesto") and tail in GESTURES:
             gestures.append(tail)
-        elif head in ("emotion", "emocao", "emoção") and tail in TONES:
+        elif head in ("emotion", "emocao", "emoção") and tail in EMOTIONS:
             emotion = emotion or tail
         elif not tail and head in LAUGHS:
             laugh = head
-        elif not tail and head in TONES:
+        elif not tail and head in EMOTIONS:
             emotion = emotion or head
         elif not tail and head in GESTURES:
             gestures.append(head)
