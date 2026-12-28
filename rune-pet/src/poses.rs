@@ -661,9 +661,10 @@ impl PoseBlender {
         } else {
             (Pose::new(), 0.0)
         };
-        // A clip brings its own small movements; the made-up ones step back.
+        // A clip brings its own breath and small movements; the made-up ones step back.
         let clip = if forced_preview { 0.0 } else { self.motion.amount };
-        let breath_weight = (1.0 - walk_weight * 0.65) * (1.0 - 0.5 * clip);
+        let elsewhere = if forced_preview { 0.0 } else { self.motion.elsewhere };
+        let breath_weight = (1.0 - walk_weight * 0.65) * (1.0 - clip);
         let sec_weight = 1.0 - walk_weight;
         let made_up = sec_weight * (1.0 - clip);
 
@@ -749,7 +750,7 @@ impl PoseBlender {
             let sway = if matches!(bone, "hips" | "spine" | "chest") { 1.0 - 0.6 * clip } else { 1.0 };
             let extra: [f32; 3] = std::array::from_fn(|axis| {
                 add[axis] * breath_weight + sec[axis] * made_up
-                    + walk[axis] + gaze[axis] + accent[axis] * sec_weight
+                    + walk[axis] + gaze[axis] * (1.0 - 0.8 * elsewhere) + accent[axis] * sec_weight * (1.0 - 0.6 * clip)
                     + talk[axis] * sec_weight + live[axis] * sway
             });
             let extra = match bone {

@@ -11,6 +11,7 @@ EMOTIONS = (
 )
 GESTURES = (
     "wave", "cheer", "nod", "shake", "tilt", "laugh", "shrug", "lean_in", "look_away",
+    "clap", "point", "bow", "shy", "surprised", "hands_on_hips", "arms_crossed", "peace", "heart", "dance", "dance_sway",
 )
 POKE_KINDS = ("pat", "double", "drag", "drop")
 MOUTH_KEYS = ("aa", "ih", "ou", "ee", "oh")

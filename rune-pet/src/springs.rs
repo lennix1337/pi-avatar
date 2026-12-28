@@ -13,6 +13,8 @@ const STEP: f32 = 1.0 / 60.0;
 /// Steps run at once when the hair appears, so it starts hanging instead of falling.
 const SETTLE_STEPS: usize = 90;
 
+/// Least gravity of hair and skirts: without it a strand that an arm lifted would stay in the air.
+const FALL: f32 = 0.28;
 /// A light breeze, in the units of the springs' gravity: it leans her hair a little and comes and goes.
 const WIND: f32 = 0.05;
 
@@ -163,6 +165,7 @@ struct Group {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Spring {
+    name: Option<String>,
     joints: Vec<GltfJoint>,
     #[serde(default)]
     collider_groups: Vec<usize>,
@@ -213,6 +216,8 @@ impl SpringBone {
                     Some(Collider { node: c.node, from, to: s.tail.map_or(from, Vec3::from), radius: s.radius })
                 }));
             let colliders = first..out.colliders.len();
+            let name = spring.name.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let least = if name.contains("hair") || name.contains("skirt") { FALL } else { 0.0 };
             for (link, pair) in spring.joints.windows(2).enumerate() {
                 let (j, next) = (&pair[0], &pair[1]);
                 let (Some(_), Some(tail)) = (offset(j.node), offset(next.node)) else { continue };
@@ -221,8 +226,8 @@ impl SpringBone {
                     tail,
                     stiffness: j.stiffness,
                     // Without any drag it would ring for ever.
-                    drag: j.drag_force.clamp(0.1, 1.0),
-                    gravity: Vec3::from(j.gravity_dir) * j.gravity_power,
+                    drag: j.drag_force.clamp(0.12, 1.0),
+                    gravity: if j.gravity_power < least { Vec3::NEG_Y * least } else { Vec3::from(j.gravity_dir) * j.gravity_power },
                     radius: j.hit_radius,
                     colliders: colliders.clone(),
                     phase: strand as f32 * 0.7 + link as f32 * 0.5,

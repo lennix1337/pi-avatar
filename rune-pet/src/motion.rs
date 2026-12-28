@@ -37,6 +37,8 @@ pub const BONES: [&str; 54] = [
 const N: usize = BONES.len();
 const UPPER: usize = 9;
 const FPS: f32 = 30.0;
+/// In these her face turns on purpose: the eyes go with it instead of staying on him.
+const LOOKS_ELSEWHERE: [&str; 5] = ["look_away", "idle_look", "idle_skirt", "idle_stretch", "bow"];
 /// Between two idle variations, in seconds.
 const VARIATION: (f32, f32) = (8.0, 20.0);
 
@@ -87,6 +89,7 @@ const STILL: Frame = Frame { turns: [Quat::IDENTITY; N], hips: Vec3::ZERO };
 struct Clip {
     kind: Kind,
     upper: bool,
+    looks_elsewhere: bool,
     looped: bool,
     fade_in: f32,
     fade_out: f32,
@@ -141,7 +144,8 @@ impl Library {
             let clip = serde_json::from_value::<Entry>(entry).map_err(|e| e.to_string())
                 .and_then(|entry| read_clip(&std::fs::read(&file).map_err(|e| e.to_string())?, entry));
             match clip {
-                Ok(clip) => {
+                Ok(mut clip) => {
+                    clip.looks_elsewhere = LOOKS_ELSEWHERE.contains(&name.as_str());
                     out.names.insert(name, out.clips.len());
                     out.clips.push(clip);
                 }
@@ -377,6 +381,7 @@ fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
         stride: ((ahead - back) / 0.6).max(0.2),
         kind: entry.kind,
         upper: entry.body == "upper",
+        looks_elsewhere: false,
         looped: entry.looped,
         fade_in: entry.fade_in,
         fade_out: entry.fade_out,
@@ -447,6 +452,8 @@ pub struct Motion {
     started: bool,
     /// How much of her is a clip, for the made-up sway to step back.
     pub amount: f32,
+    /// How much her face follows a clip and not him.
+    pub elsewhere: f32,
 }
 
 fn turn_vector(q: Quat) -> Vec3 {
@@ -501,6 +508,7 @@ impl Motion {
             source: [0; N],
             started: false,
             amount: 0.0,
+            elsewhere: 0.0,
         }
     }
 
@@ -622,10 +630,14 @@ impl Motion {
                     };
                     // One loop alone goes on as it is.
                     if clip != last || self.talk.is_none() {
-                        self.talk = clip.map(|i| (mood, self.play(i)));
+                        // From anywhere in its loop, and for a while of its own.
+                        self.talk = clip.map(|i| {
+                            let t = self.rand() * self.library.clips[i].seconds;
+                            (mood, Playing { t, until: t + 7.0 + 7.0 * self.rand(), ..self.play(i) })
+                        });
                     } else if let Some((m, p)) = &mut self.talk {
                         *m = mood;
-                        p.until += self.library.clips[p.clip].seconds;
+                        p.until += 7.0;
                     }
                 }
             }
@@ -729,6 +741,8 @@ impl Motion {
         self.hips_speed = (hips - self.out.hips) * per_sec;
         self.out.hips = hips;
         let clip = f32::from(self.source[UPPER] != 0);
+        let away = [self.body, self.gesture].into_iter().flatten().any(|p| self.library.clips[p.clip].looks_elsewhere);
+        self.elsewhere += (f32::from(away) - self.elsewhere) * (1.0 - (-dt * 5.0).exp());
         self.amount += (clip - self.amount) * (1.0 - (-dt * 6.0).exp());
     }
 

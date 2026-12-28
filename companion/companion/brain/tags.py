@@ -35,7 +35,7 @@ def parse_segment(raw: str) -> Segment:
         nonlocal emotion, lang
         head, tail = match.group(1).lower(), (match.group(2) or "").lower()
         head = _ALIASES.get(head, head)
-        tail = _ALIASES.get(tail, tail)
+        tail = tail if tail in GESTURES else _ALIASES.get(tail, tail)
         if head in ("gesture", "gesto") and tail in GESTURES:
             gestures.append(tail)
         elif head in ("emotion", "emocao", "emoção") and tail in EMOTIONS:

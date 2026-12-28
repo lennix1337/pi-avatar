@@ -128,6 +128,8 @@ pub struct VrmModel {
     /// VRoid skirt bones and the thigh each one hangs from.
     skirt: Vec<(usize, &'static str)>,
     hair: Springs,
+    /// How far to open her hanging arms, in radians, so that the hands stay out of a wide skirt.
+    arms_open: f32,
     /// Of the hips at rest, before the fit.
     hip_height: f32,
     /// Decoded HD RGBA textures indexed by glTF texture index; cleared after GPU upload to save RAM.
@@ -536,6 +538,7 @@ impl VrmModel {
             materials,
             fit: (1.0, 0.0),
             hip_height,
+            arms_open: if vrm_ext.meta.as_ref().and_then(|m| m.name.as_deref()) == Some("Neve") { 0.2 } else { 0.0 },
             turned,
             title: vrm_ext.meta.as_ref().and_then(|m| m.name.clone()).unwrap_or_default(),
             skirt,
@@ -664,6 +667,12 @@ impl VrmModel {
         (rig.inv_parent_world_rest_rot * turn * rig.parent_world_rest_rot * rig.rest_local_rot).normalize()
     }
 
+    /// Only an arm that hangs opens; a raised one stays as it is.
+    fn open_arm(&self, turn: Quat, side: f32) -> Quat {
+        let hangs = ((-(turn * (Vec3::X * side)).y - 0.72) / 0.2).clamp(0.0, 1.0);
+        Quat::from_rotation_z(side * self.arms_open * hangs) * turn
+    }
+
     fn evaluate_world_matrices(
         &self,
         pose: &Pose,
@@ -686,6 +695,11 @@ impl VrmModel {
                 let Some(rig) = self.humanoid_bones.get(name) else { continue };
                 // Without that bone, the one below does its part.
                 let turn = if name == "chest" && no_upper_chest { turn * upper_chest } else { turn };
+                let turn = match name {
+                    "leftUpperArm" => self.open_arm(turn, 1.0),
+                    "rightUpperArm" => self.open_arm(turn, -1.0),
+                    _ => turn,
+                };
                 local_rotations[rig.node_index] = self.local_turn(rig, turn);
                 if let Some(side) = ["leftUpperLeg", "rightUpperLeg"].iter().position(|leg| *leg == name) {
                     let down = turn * Vec3::NEG_Y;
