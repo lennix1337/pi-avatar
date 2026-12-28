@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 
 from ..protocol import EMOTIONS, GESTURES
 
+LAUGHS = ("risadinha", "risada")
+TONES = (*EMOTIONS, "serious")   # "serious" existe só na voz: o rosto fica neutro
+
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 _COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
@@ -23,6 +26,7 @@ class Segment:
     emotion: str | None = None
     gestures: list[str] = field(default_factory=list)
     lang: str | None = None  # `[lang:en]`: idioma da frase, quando não é português
+    laugh: str | None = None  # `[risadinha]`: riso gravado que soa antes da frase
     commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`
 
 
@@ -30,17 +34,20 @@ def parse_segment(raw: str) -> Segment:
     emotion: str | None = None
     gestures: list[str] = []
     lang: str | None = None
+    laugh: str | None = None
 
     def take(match: re.Match[str]) -> str:
-        nonlocal emotion, lang
+        nonlocal emotion, lang, laugh
         head, tail = match.group(1).lower(), (match.group(2) or "").lower()
         head = _ALIASES.get(head, head)
         tail = tail if tail in GESTURES else _ALIASES.get(tail, tail)
         if head in ("gesture", "gesto") and tail in GESTURES:
             gestures.append(tail)
-        elif head in ("emotion", "emocao", "emoção") and tail in EMOTIONS:
+        elif head in ("emotion", "emocao", "emoção") and tail in TONES:
             emotion = emotion or tail
-        elif not tail and head in EMOTIONS:
+        elif not tail and head in LAUGHS:
+            laugh = head
+        elif not tail and head in TONES:
             emotion = emotion or head
         elif not tail and head in GESTURES:
             gestures.append(head)
@@ -52,4 +59,4 @@ def parse_segment(raw: str) -> Segment:
     text = _TAG.sub(take, _COMMAND.sub(" ", raw))
     text = _STRAY.sub(" ", text)
     text = re.sub(r"\s+", " ", text).strip()
-    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, commands=commands)
+    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, laugh=laugh, commands=commands)

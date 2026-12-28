@@ -20,6 +20,7 @@ done
 [ "${1:-}" = --service ] || exit 0
 mkdir -p "$HOME/.config/systemd/user"
 ln -sfn "$PWD/scripts/rika.service" "$HOME/.config/systemd/user/rika.service"
+ln -sfn "$PWD/scripts/voz.slice" "$HOME/.config/systemd/user/voz.slice"
 systemctl --user daemon-reload
 systemctl --user enable -q rika
 systemctl --user restart rika

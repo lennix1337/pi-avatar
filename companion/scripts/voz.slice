@@ -1,0 +1,6 @@
+[Unit]
+Description=Parte da máquina reservada para a voz da Rika
+
+[Slice]
+# Contra 100 de todo o resto: com a máquina cheia, a voz leva o que pedir. Calada, não segura nada.
+CPUWeight=10000
