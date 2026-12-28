@@ -22,6 +22,12 @@ pub fn companion() -> Option<String> {
     read()?.get("companion")?.as_str().map(str::to_string)
 }
 
+/// The key he holds to talk to her from anywhere.
+pub fn talk_key() -> String {
+    let set = read().and_then(|f| f.get("talk_key")?.as_str().map(str::to_string));
+    set.unwrap_or_else(|| "Ctrl+Alt+R".into())
+}
+
 /// The big mode: on or off, height as a fraction of the screen, and where he left her feet line
 /// (bottom centre of the frame, desktop pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]

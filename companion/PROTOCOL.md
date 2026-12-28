@@ -35,6 +35,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `stop` | | corta o áudio em curso e descarta a fila (ele falou por cima) |
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |
+| `open` | `url` | abre a URL no navegador padrão. O corpo só abre `http`/`https` igual a um `board.links[].url` ou a `board.panel` do último quadro; o resto é ignorado |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
 O `board` também pode trazer, todos opcionais:
@@ -43,6 +44,7 @@ O `board` também pode trazer, todos opcionais:
 - `today`: `{figures: [{label, value, tone}], note}`, os números do dia; `tone` é `good`, `warn`, `bad` ou vazio.
 - `quota`: `[{name, used}]`, cota de cada conta em %.
 - `links`: `[{name, url}]`, as telas dele.
+- `hands`: `{task, step}`, só enquanto ela mexe no PC dele. O corpo avisa em âmbar e oferece "Parar" (`halt`).
 
 Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 
@@ -51,9 +53,10 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `t` | Campos | Significado |
 | --- | --- | --- |
 | `hello` | `version`, `body` (`pet`, `painel`), `audio` (bool: toca som) | o corpo entrou; pode repetir quando `audio` muda |
-| `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms) | microfone aberto; o companion detecta a fala. Mandar só enquanto ele deixou o microfone ligado |
+| `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms), `to_her` (bool, opcional) | microfone aberto; o companion detecta a fala. `to_her: true` quando ele segura a tecla de falar: é com ela, mesmo sem dizer o nome. Mandar só enquanto ele deixou o microfone ligado |
 | `mic_off` | | microfone fechado; fecha a fala em curso |
 | `text` | `text` | mensagem digitada |
+| `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |
 | `see` | `jpeg` (base64, até 2 MiB) | uma imagem (tela ou câmera) que acompanha a próxima fala |
 

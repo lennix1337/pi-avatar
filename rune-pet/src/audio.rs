@@ -214,6 +214,31 @@ pub fn toggle_mic() {
     let _ = MIC_THREAD.send(on);
 }
 
+/// Shorter than this, the talk key is a tap that opens or closes the microphone.
+const TAP: Duration = Duration::from_millis(250);
+/// Since when he holds the talk key, and whether the microphone was already open.
+static HELD: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+fn held() -> MutexGuard<'static, Option<(Instant, bool)>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn talk_down() {
+    let open = mic() == Mic::On;
+    *held() = Some((Instant::now(), open));
+    if !open {
+        toggle_mic();
+    }
+}
+
+pub fn talk_up() {
+    let Some((since, was_open)) = held().take() else { return };
+    let tap = since.elapsed() < TAP;
+    if mic() == Mic::On && (was_open || !tap) {
+        toggle_mic();
+    }
+}
+
 fn run_mic(wanted: &Receiver<bool>) {
     let mut input: Option<(Stream, Arc<AtomicBool>)> = None;
     loop {
@@ -266,6 +291,7 @@ where
     let (channels, rate) = (config.channels as usize, config.sample_rate);
     let (mut sum, mut count, mut phase) = (0.0f32, 0u32, 0u32);
     let mut chunk: Vec<i16> = Vec::with_capacity(MIC_CHUNK);
+    let mut waiting: Vec<Vec<i16>> = Vec::new();
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -283,8 +309,14 @@ where
                     chunk.push(sample);
                 }
                 if chunk.len() >= MIC_CHUNK {
-                    companion::send(protocol::mic_line(MIC_RATE, &chunk));
-                    chunk.clear();
+                    waiting.push(std::mem::take(&mut chunk));
+                    let since = held().map(|(since, _)| since);
+                    // Until it is known whether this is a tap or a hold, the sound waits here.
+                    if since.is_none_or(|t| t.elapsed() >= TAP) {
+                        for chunk in waiting.drain(..) {
+                            companion::send(protocol::mic_line(MIC_RATE, &chunk, since.is_some()));
+                        }
+                    }
                 }
             }
         },

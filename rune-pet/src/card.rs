@@ -82,6 +82,8 @@ pub struct CardData {
     pub board: Option<Board>,
     pub mic: Mic,
     pub big: bool,
+    /// The talk key belongs to another program.
+    pub key_taken: bool,
     /// Her last words, and his since then.
     pub said: String,
     pub heard: Option<String>,
@@ -269,6 +271,17 @@ fn tone(name: &str) -> Color {
 fn sections(s: &CardState, board: &Board) -> Vec<El> {
     let d = &s.data;
     let mut out = Vec::new();
+    if let Some(hands) = &board.hands {
+        let mut now = block("hands").border(1.0, AMBER)
+            .child(row().key("hands-head").w_full().center_y().gap(8.0)
+                .child(text("Mexendo no seu PC").font(NAME).color(AMBER).grow(1.0))
+                .child(small_button("halt".into(), "Parar", AMBER).on_press(|_: &mut CardState| companion::halt())))
+            .child(text(hands.task.as_str()).key("task").font(NAME).color(INK).wrap().max_lines(2));
+        if !hands.step.is_empty() {
+            now = now.child(text(hands.step.as_str()).key("step").font(BODY).color(MUTED).wrap().max_lines(2));
+        }
+        out.push(now.child(text("Esc duas vezes também para.").key("hint").font(SMALL).color(MUTED)));
+    }
     if !board.title.is_empty() {
         let mut now = block("now").child(text(board.title.as_str()).key("title").font(NAME).color(INK).wrap().max_lines(2));
         if !board.step.is_empty() {
@@ -399,6 +412,10 @@ fn view(s: &CardState, _: &mut Cx<CardState>) -> El {
         card = card.child(text("Não consegui abrir o microfone.").key("mic-failed").font(BODY).color(AMBER));
     }
 
+    if d.key_taken {
+        card = card.child(text("O atalho de falar já é de outro programa.").key("key-taken").font(BODY).color(AMBER));
+    }
+
     let field = text_input(&s.draft, BODY).key(FIELD).single_line().grow(1.0).min_w(0.0)
         .color(INK).caret(ACCENT, ACCENT.alpha(0.3))
         .placeholder(if d.mic == Mic::On { "Ouvindo você" } else { "Escreva para a Rika" }, MUTED)
@@ -425,6 +442,7 @@ fn scene(s: &mut CardState) {
         board: Some(board),
         mic: Mic::On,
         big: false,
+        key_taken: false,
         said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.".into(),
         heard: Some("e quanto falta?".into()),
     };
@@ -432,7 +450,7 @@ fn scene(s: &mut CardState) {
 
 /// Every section, the first item open and the second already answered.
 fn scene_full(s: &mut CardState) {
-    let line = r#"{"t":"board","state":"esperando","title":"Corrigir a fila de e-mails do painel","step":"rodando os testes do envio","agents":[{"name":"revisor","task":"revisar o PR da fila"},{"name":"testes","task":"suíte de integração do servidor de mensagens"}],"pending":3,"panel":"https://exemplo.test/","todo":[{"id":"a1","key":"k1","what":"Publicar a versão 1.4 do painel?","next":"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.","choices":["Publica agora","Espera até amanhã"]},{"id":"a2","key":"k2","what":"Escolher o nome do domínio novo","next":"","choices":[]},{"id":"a3","key":"k3","what":"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro","next":"","choices":[]}],"today":{"figures":[{"label":"PRs","value":7,"tone":"good"},{"label":"falhas","value":1,"tone":"bad"},{"label":"tarefas","value":"12/15","tone":""},{"label":"custo","value":"R$ 38","tone":"warn"}],"note":"Dia calmo: a única falha já tem conserto a caminho."},"quota":[{"name":"principal","used":42},{"name":"reserva","used":81},{"name":"testes","used":96.4}],"links":[{"name":"Painel","url":"https://exemplo.test/"},{"name":"Métricas","url":"https://exemplo.test/m"},{"name":"Repositório","url":"https://exemplo.test/r"}]}"#;
+    let line = r#"{"t":"board","state":"esperando","title":"Corrigir a fila de e-mails do painel","step":"rodando os testes do envio","agents":[{"name":"revisor","task":"revisar o PR da fila"},{"name":"testes","task":"suíte de integração do servidor de mensagens"}],"pending":3,"panel":"https://exemplo.test/","todo":[{"id":"a1","key":"k1","what":"Publicar a versão 1.4 do painel?","next":"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.","choices":["Publica agora","Espera até amanhã"]},{"id":"a2","key":"k2","what":"Escolher o nome do domínio novo","next":"","choices":[]},{"id":"a3","key":"k3","what":"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro","next":"","choices":[]}],"today":{"figures":[{"label":"PRs","value":7,"tone":"good"},{"label":"falhas","value":1,"tone":"bad"},{"label":"tarefas","value":"12/15","tone":""},{"label":"custo","value":"R$ 38","tone":"warn"}],"note":"Dia calmo: a única falha já tem conserto a caminho."},"quota":[{"name":"principal","used":42},{"name":"reserva","used":81},{"name":"testes","used":96.4}],"hands":{"task":"Baixar a nota do contador","step":"abrindo o site da prefeitura"},"links":[{"name":"Painel","url":"https://exemplo.test/"},{"name":"Métricas","url":"https://exemplo.test/m"},{"name":"Repositório","url":"https://exemplo.test/r"}]}"#;
     let Some(protocol::Incoming::Board(board)) = protocol::parse_line(line) else { return };
     s.show(CardData { connected: true, board: Some(board), ..Default::default() });
     s.open = Some("\"a1\"".into());

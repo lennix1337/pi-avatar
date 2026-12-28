@@ -473,7 +473,7 @@ impl Conversation {
                 let lines = wrap_text(&text, self.line_width);
                 self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
             }
-            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Lost => {}
+            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Open(_) | Incoming::Lost => {}
         }
     }
 

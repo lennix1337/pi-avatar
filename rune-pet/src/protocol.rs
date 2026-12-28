@@ -140,6 +140,16 @@ pub struct Board {
     pub quota: Vec<Quota>,
     #[serde(deserialize_with = "lenient")]
     pub links: Vec<Link>,
+    /// Present while she operates his PC.
+    #[serde(deserialize_with = "lenient")]
+    pub hands: Option<Hands>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Hands {
+    pub task: String,
+    pub step: String,
 }
 
 /// Something that waits for him. `id` and `key` go back as they came.
@@ -209,6 +219,7 @@ pub enum Incoming {
     Stop,
     Board(Board),
     Heard(String),
+    Open(String),
     Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
     Lost,
@@ -288,6 +299,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         "audio" => sentence(&v).map(Incoming::Audio),
         "stop" => Some(Incoming::Stop),
         "board" => serde_json::from_value(v).ok().map(Incoming::Board),
+        "open" => Some(Incoming::Open(string(&v, "url")?.to_string())),
         "acted" => Some(Incoming::Acted {
             id: v.get("id")?.clone(),
             ok: flag(&v, "ok")?,
@@ -321,9 +333,18 @@ pub fn hello_line(audio: bool) -> String {
     format!("{}\n", serde_json::json!({ "t": "hello", "version": env!("CARGO_PKG_VERSION"), "body": "pet", "audio": audio }))
 }
 
-pub fn mic_line(rate: u32, pcm: &[i16]) -> String {
+/// `to_her`: he holds the talk key, so it is for her even without her name.
+pub fn mic_line(rate: u32, pcm: &[i16], to_her: bool) -> String {
     let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-    format!("{}\n", serde_json::json!({ "t": "mic", "rate": rate, "pcm": BASE64_STANDARD.encode(bytes) }))
+    let mut mic = serde_json::json!({ "t": "mic", "rate": rate, "pcm": BASE64_STANDARD.encode(bytes) });
+    if to_her {
+        mic["to_her"] = true.into();
+    }
+    format!("{mic}\n")
+}
+
+pub fn halt_line() -> String {
+    "{\"t\":\"halt\"}\n".into()
 }
 
 pub fn mic_off_line() -> String {

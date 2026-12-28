@@ -18,6 +18,7 @@ mod conversation;
 mod delight;
 mod harness;
 mod hit_mask;
+mod keys;
 mod pacing;
 mod pet_state;
 mod poses;
@@ -54,7 +55,7 @@ use crate::pet_state::{
 };
 pub use crate::poses::EvaluatedPose;
 use crate::poses::{BlenderInput, PoseBlender, PoseLibrary, load_pose_library};
-use crate::protocol::{Incoming, PokeKind};
+use crate::protocol::{Board, Hands, Incoming, PokeKind};
 use crate::renderer::{RenderMetrics, VrmCompositor};
 use crate::vrm::VrmModel;
 
@@ -63,6 +64,7 @@ const MEASURE_WARMUP_SEC: f64 = 1.0;
 const BOARD_POSE_SEC: f32 = 15.0;
 /// A click waits this long for its second half before it opens the card.
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
+const NOTE_SEC: f32 = 8.0;
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
 const BIG_IDLE_FPS: f64 = 30.0;
 /// Her head in the small window, where the gaze and the sparkles were tuned, in points.
@@ -127,6 +129,10 @@ pub struct PetAppState {
     frame: Option<Rect>,
     /// Her head in the window, in points.
     head: (f32, f32),
+    /// A link the companion asked to open, already checked.
+    open_url: Option<String>,
+    /// Seconds left of the note that more things wait for him (big mode).
+    note_sec: f32,
     card: CardData,
     card_sent: CardData,
     card_shown: bool,
@@ -185,6 +191,8 @@ impl PetAppState {
             stream: Stream::new(if rune::is_headless() { Stage::default() } else { Stage::load() }),
             frame: None,
             head: SMALL_HEAD,
+            open_url: None,
+            note_sec: 0.0,
             card: CardData::default(),
             card_sent: CardData::default(),
             card_shown: false,
@@ -221,6 +229,11 @@ impl PetAppState {
     /// Whether any speech bubble (subtitle or harness) is on screen.
     pub fn has_bubble(&self) -> bool {
         !self.is_big() && (self.subtitle().is_some() || self.bubble_text().is_some())
+    }
+
+    /// What she is doing on his PC, while she does it.
+    fn hands(&self) -> Option<&Hands> {
+        self.card.board.as_ref()?.hands.as_ref()
     }
 
     pub fn is_big(&self) -> bool {
@@ -415,6 +428,7 @@ impl PetAppState {
         self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big);
         let mut snap = self.pet.step(dt_sec);
 
+        self.note_sec = (self.note_sec - dt_sec).max(0.0);
         self.place_big();
         if big {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
@@ -564,6 +578,9 @@ impl PetAppState {
                 }
                 Incoming::Heard(text) => self.card.heard = Some(text.clone()),
                 Incoming::Board(board) => {
+                    if waiting(board) > self.card.board.as_ref().map_or(0, waiting) {
+                        self.note_sec = NOTE_SEC;
+                    }
                     if !board.said.is_empty() && self.card.board.as_ref().is_none_or(|b| b.said != board.said) {
                         self.card.said = board.said.clone();
                     }
@@ -574,6 +591,13 @@ impl PetAppState {
                     if let Some(card) = CARD.get() {
                         let (id, ok, text) = (id.clone(), *ok, text.clone());
                         card.update(move |c, _| c.acted(&id, ok, text));
+                    }
+                }
+                Incoming::Open(url) => {
+                    // Only what the board itself offers, and only the web.
+                    let known = self.card.board.as_ref().is_some_and(|b| b.panel == *url || b.links.iter().any(|l| l.url == *url));
+                    if known && (url.starts_with("https://") || url.starts_with("http://")) {
+                        self.open_url = Some(url.clone());
                     }
                 }
                 Incoming::Lost => {
@@ -612,6 +636,8 @@ impl PetAppState {
             self.set_big();
         }
         self.card.big = self.is_big();
+        self.card.key_taken = keys::taken();
+        keys::ARMED.store(self.conv.speaking() || audio::mouth().is_some() || self.hands().is_some(), Ordering::Relaxed);
         if self.card != self.card_sent {
             self.card_sent = self.card.clone();
             let data = self.card.clone();
@@ -668,6 +694,10 @@ impl PetAppState {
     pub fn evaluate_frame_pose(&self) -> EvaluatedPose {
         self.blender.evaluate(self.forced_preview && !self.preview_motion)
     }
+}
+
+fn waiting(board: &Board) -> u32 {
+    board.pending.max(board.todo.len() as u32)
 }
 
 const APP_NAME: &str = "Rika";
@@ -872,6 +902,7 @@ fn setup(s: &mut PetAppState, waker: Waker) {
             }
         } else if let Some(addr) = &cli.companion_addr {
             companion::start(addr.clone(), companion_waker);
+            keys::start(&config::talk_key());
         }
     }
 
@@ -938,6 +969,9 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
 
     s.take_messages();
     s.sync_card();
+    if let Some(url) = s.open_url.take() {
+        let _ = tx.open_url(&url);
+    }
     let tray_state = TrayState {
         paused: s.pet.is_paused(),
         mic: audio::mic() == audio::Mic::On,
@@ -991,6 +1025,14 @@ fn subtitle_bubble_height(lines: usize) -> f32 {
         + lines as f32 * SUBTITLE_LINE_PT
         + SUBTITLE_TAIL_GAP
         + SUBTITLE_TAIL_PT
+}
+
+/// A small dark label near her; amber all over when she is on his PC.
+fn chip(key: &'static str, words: String, font: f32, max_width: f32, solid: bool) -> El {
+    let (fill, ink) = if solid { (card::AMBER, card::BACK) } else { (card::BACK, card::AMBER) };
+    row().key(key).px(font * 0.8).py(font * 0.35).max_w(max_width).radius(font).fill(fill)
+        .border(1.0, card::AMBER)
+        .child(text(words).font(TextStyle::new(font, 600.0)).color(ink).min_w(0.0).truncate())
 }
 
 /// Width of a big subtitle line, in the units the text is wrapped with.
@@ -1238,6 +1280,20 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
             .child(tail);
         root = root.child(bubble_box);
     }
+
+    // Over the headroom of the big frame, under her feet in the small one.
+    let mut chips = col().key("chips").w(width).items_center().gap(4.0);
+    let font = if s.is_big() { (height * 0.023).max(12.0) } else { 11.0 };
+    if let Some(hands) = s.hands() {
+        let step = if hands.step.is_empty() { &hands.task } else { &hands.step };
+        chips = chips.child(chip("hands", format!("mexendo no PC: {step}"), font, width - 12.0, true));
+    }
+    if s.is_big() && s.note_sec > 0.0 && let Some(board) = &s.card.board {
+        let n = waiting(board);
+        let words = if n == 1 { "1 coisa espera você".to_string() } else { format!("{n} coisas esperam você") };
+        chips = chips.child(chip("waiting", words, font, width - 12.0, false).opacity(s.note_sec.min(1.0)));
+    }
+    root = root.child(chips.absolute(0.0, if s.is_big() { height * 0.012 } else { height - 26.0 }));
 
     if s.card.mic == audio::Mic::On {
         root = root.child(
@@ -1488,6 +1544,25 @@ fn scene_big_idle(s: &mut PetAppState) {
     big_scene(s, &[], None, 90);
 }
 
+const SCENE_HANDS: &str = r#"{"t":"board","state":"trabalhando","title":"Baixar a nota","pending":2,"hands":{"task":"Baixar a nota do contador","step":"abrindo o site da prefeitura"}}"#;
+
+fn hands_scene(s: &mut PetAppState) {
+    if let Some(Incoming::Board(board)) = protocol::parse_line(SCENE_HANDS) {
+        s.card.board = Some(board);
+    }
+    s.note_sec = NOTE_SEC;
+}
+
+fn scene_hands(s: &mut PetAppState) {
+    conversation_scene(s, &[SCENE_SPEAKING, r#"{"t":"say","id":"h1","text":"Deixa comigo!","emotion":"happy"}"#], Some(r#"{"t":"mouth","aa":0.7}"#), 90);
+    hands_scene(s);
+}
+
+fn scene_big_hands(s: &mut PetAppState) {
+    big_scene(s, &[], None, 90);
+    hands_scene(s);
+}
+
 fn scene_big_talk(s: &mut PetAppState) {
     let say = r#"{"t":"say","id":"b1","text":"Achei o erro da fila! Agora só falta você aprovar a versão nova.","emotion":"happy"}"#;
     big_scene(s, &[SCENE_SPEAKING, say], Some(r#"{"t":"mouth","aa":0.8}"#), 100);
@@ -1590,6 +1665,8 @@ fn main() {
             ("subtitle-long", scene_subtitle_long),
             ("big-idle", scene_big_idle),
             ("big-talk", scene_big_talk),
+            ("hands", scene_hands),
+            ("big-hands", scene_big_hands),
         ],
         setup: Some(setup),
         poll: Some(poll),
