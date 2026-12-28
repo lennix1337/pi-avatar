@@ -10,9 +10,9 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Pi Avatar"
+            VALUE "FileDescription", "Rika"
             VALUE "FileVersion", APP_VERSION_TEXT
-            VALUE "ProductName", "Pi Avatar"
+            VALUE "ProductName", "Rika"
             VALUE "ProductVersion", APP_VERSION_TEXT
             VALUE "OriginalFilename", "pi-avatar.exe"
         END

@@ -13,6 +13,9 @@ use crate::poses::Pose;
 pub const MAX_TEXTURE_DIM: u32 = 1024;
 pub const MAX_SKIN_JOINTS: usize = 160;
 
+/// How much of the thigh's lift the skirt takes back.
+const SKIRT_FALL: f32 = 1.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct VrmVertex {
@@ -55,6 +58,9 @@ pub struct VrmMaterial {
     pub emissive_factor: [f32; 3],
     pub base_color_texture: Option<usize>,
     pub emissive_texture: Option<usize>,
+    /// 0 unless the material is `MASK`.
+    pub alpha_cutoff: f32,
+    pub blend: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +117,10 @@ pub struct NodeConstraint {
 pub struct VrmModel {
     pub meshes: Vec<VrmMesh>,
     pub materials: Vec<VrmMaterial>,
+    /// Scale and lift of the whole model, set by [`VrmModel::fit_to_window`].
+    fit: (f32, f32),
+    /// VRoid skirt bones and the thigh each one hangs from.
+    skirt: Vec<(usize, &'static str)>,
     /// Decoded HD RGBA textures indexed by glTF texture index; cleared after GPU upload to save RAM.
     pub textures: HashMap<usize, DecodedTexture>,
     pub nodes: Vec<VrmNode>,
@@ -244,6 +254,12 @@ impl VrmModel {
             }
         }
 
+        let skirt = gltf.nodes.iter().enumerate().filter_map(|(i, n)| match n.name.as_deref()? {
+            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => Some((i, "leftUpperLeg")),
+            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => Some((i, "rightUpperLeg")),
+            _ => None,
+        }).collect();
+
         let mut expressions: HashMap<String, Vec<ExpressionBind>> = HashMap::new();
         let mut needed_morphs: HashMap<usize, Vec<usize>> = HashMap::new();
         if let Some(expr_block) = &vrm_ext.expressions {
@@ -301,6 +317,8 @@ impl VrmModel {
                 emissive_factor,
                 base_color_texture,
                 emissive_texture,
+                alpha_cutoff: if mat.alpha_mode.as_deref() == Some("MASK") { mat.alpha_cutoff.unwrap_or(0.5) } else { 0.0 },
+                blend: mat.alpha_mode.as_deref() == Some("BLEND"),
             });
         }
 
@@ -485,6 +503,8 @@ impl VrmModel {
         Ok(Self {
             meshes,
             materials,
+            fit: (1.0, 0.0),
+            skirt,
             textures,
             nodes,
             topo_order,
@@ -493,6 +513,33 @@ impl VrmModel {
             expressions,
             constraints,
         })
+    }
+
+    /// Any model stands as tall as the window was laid out for, soles on the taskbar line.
+    pub fn fit_to_window(&mut self, view_proj: Mat4) {
+        const TALL: f32 = 0.76;
+        const SOLES: f32 = 1.0 - crate::pet_state::FOOT_BOTTOM_MARGIN_DIP / crate::pet_state::PET_WINDOW_HEIGHT;
+        let mut skins = vec![Vec::new(); self.skins.len()];
+        for _ in 0..2 {
+            self.evaluate_skins(&Pose::new(), 0.0, 0.0, &mut skins);
+            let (mut top, mut bottom) = (f32::MAX, f32::MIN);
+            for mesh in &self.meshes {
+                let skin = &skins[mesh.skin_index.unwrap_or(0)];
+                for v in mesh.primitives.iter().flat_map(|p| &p.vertices) {
+                    let p = Vec3::from(v.position).extend(1.0);
+                    let world: Vec4 = (0..4).map(|i| skin[v.joints[i] as usize] * p * v.weights[i]).sum();
+                    let clip = view_proj * world;
+                    let y = 0.5 - clip.y / clip.w * 0.5;
+                    (top, bottom) = (top.min(y), bottom.max(y));
+                }
+            }
+            if bottom <= top {
+                return;
+            }
+            let metres = 2.0 / view_proj.y_axis.y * crate::renderer::CAMERA_Z;
+            self.fit.0 *= TALL / (bottom - top);
+            self.fit.1 += (bottom - SOLES) * metres;
+        }
     }
 
     /// Computes world positions of key humanoid bones for silhouette hit-testing & gaze targeting.
@@ -552,8 +599,16 @@ impl VrmModel {
             }
         }
 
-        let root_xform = Mat4::from_translation(Vec3::new(0.0, root_bob_y, 0.0))
-            * Mat4::from_rotation_y(root_yaw);
+        // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
+        for &(node, thigh) in &self.skirt {
+            let lifted = pose.get(thigh).map_or(0.0, |r| -r[0].min(0.0));
+            local_rotations[node] *= Quat::from_rotation_x(lifted * SKIRT_FALL);
+        }
+
+        let (scale, lift) = self.fit;
+        let root_xform = Mat4::from_translation(Vec3::new(0.0, root_bob_y + lift, 0.0))
+            * Mat4::from_rotation_y(root_yaw)
+            * Mat4::from_scale(Vec3::splat(scale));
         let root_rot = Quat::from_rotation_y(root_yaw);
 
         world.resize(node_count, Mat4::IDENTITY);
@@ -655,7 +710,6 @@ impl VrmModel {
         }
     }
 
-    #[cfg(test)]
     fn evaluate_skins(&self, pose: &Pose, root_yaw: f32, root_bob_y: f32, out: &mut [Vec<Mat4>]) {
         let mut scratch = RigScratch::default();
         self.evaluate_world_matrices(pose, root_yaw, root_bob_y, &mut scratch);
@@ -1002,6 +1056,7 @@ struct VrmMorphBind {
 
 #[derive(Deserialize)]
 struct GltfNode {
+    name: Option<String>,
     #[serde(default)]
     children: Vec<usize>,
     mesh: Option<usize>,
@@ -1082,6 +1137,8 @@ struct GltfMaterial {
     pbr_metallic_roughness: Option<GltfPbr>,
     emissive_factor: Option<[f32; 3]>,
     emissive_texture: Option<GltfTexInfo>,
+    alpha_mode: Option<String>,
+    alpha_cutoff: Option<f32>,
     extensions: Option<GltfMatExtensions>,
 }
 

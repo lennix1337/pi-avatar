@@ -2,13 +2,17 @@
 """Fake companion for the pet: a scripted ~20 s conversation speaking companion/PROTOCOL.md.
 
   python fake_companion.py serve [--port 47800] [--loop]   # TCP server the pet connects to
+  python fake_companion.py serve --remote                  # remote body: board, voice (a tone), heard, stop
   python fake_companion.py emit talk-20s.jsonl [--lead 2]  # timestamped stream for --companion-replay
 
-Both modes play the same script. The mouth is streamed at 30 Hz with a syllable-like envelope
-and a cycling vowel, like a real lip-sync feed. Lines the pet sends (hello, poke) are printed.
+`serve` and `emit` play the same script. The mouth is streamed at 30 Hz with a syllable-like envelope
+and a cycling vowel, like a real lip-sync feed. Lines the pet sends are printed, except the
+microphone and the text he types: only their sizes. Nothing is stored.
 Standard library only.
 """
 import argparse
+import array
+import base64
 import json
 import math
 import socket
@@ -73,10 +77,63 @@ def script():
     return ev
 
 
+RATE = 24000
+
+
+def audio(id, seconds, freq, silent=False):
+    """One sentence: a tone that opens and closes with the mouth."""
+    mouth = []
+    for _, m in mouth_frames(0.0, seconds, len(id)):
+        mouth.append([m.get(v, 0.0) for v in VOWELS])
+    pcm = array.array("h", (
+        int(2500 * max(mouth[min(int(i / RATE * MOUTH_HZ), len(mouth) - 1)]) * math.sin(2 * math.pi * freq * i / RATE))
+        for i in range(int(seconds * RATE))))
+    return {"t": "audio", "id": id, "rate": RATE, "fps": MOUTH_HZ, "seconds": seconds, "mouth": mouth,
+            "pcm": "" if silent else base64.b64encode(pcm.tobytes()).decode()}
+
+
+def remote_script():
+    """What a remote companion sends: a board, two sentences, one cut by `stop`, one played by another body."""
+    board = {"t": "board", "state": "trabalhando", "title": "Corrigir a fila de e-mails do painel", "step": "rodando os testes",
+             "agents": [{"name": "revisor", "task": "revisar o PR da fila", "step": ""}, {"name": "testes", "task": "suíte de integração", "step": ""}],
+             "pending": 0, "said": "", "panel": "http://127.0.0.1:9/"}
+    say = lambda id, text, emotion: {"t": "say", "id": id, "text": text, "emotion": emotion}
+    return [
+        (0.0, board),
+        (2.0, say("r1", "Oi! Agora a minha voz vem de outra máquina.", "happy")),
+        (2.0, audio("r1", 2.5, 330)),
+        (4.5, audio("r2", 2.0, 392)),
+        (6.6, {"t": "end", "id": "r1"}),
+        (8.0, {"t": "heard", "text": "e agora, o que você está fazendo?"}),
+        (10.0, say("r3", "Esta frase é cortada no meio porque você falou por cima.", "smug")),
+        (10.0, audio("r3", 6.0, 262)),
+        (12.0, {"t": "stop"}),
+        (12.0, {"t": "end", "id": "r3"}),
+        (14.0, say("r4", "Esta sai em outro corpo, aqui só a boca se mexe.", "relaxed")),
+        (14.0, audio("r4", 3.0, 330, silent=True)),
+        (17.0, {"t": "end", "id": "r4"}),
+        (19.0, {**board, "state": "esperando", "pending": 2, "said": "Preciso de duas respostas suas."}),
+        (30.0, {**board, "state": "sem-sinal"}),
+        (40.0, {**board, "state": "livre", "title": "", "step": "", "agents": []}),
+    ]
+
+
 def emit(path, lead):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         for t, m in script():
             f.write(json.dumps({"at": round(t + lead, 3), **m}, separators=(",", ":")) + "\n")
+
+
+def describe(line):
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return f"{len(line)} bytes (blank or invalid)"
+    if m.get("t") == "mic":
+        return f"mic: {len(base64.b64decode(m['pcm']))} bytes at {m['rate']} Hz"
+    if m.get("t") == "text":
+        return f"text: {len(m['text'].encode())} bytes"
+    return line.decode("utf-8", "replace")
 
 
 def reader(conn):
@@ -91,10 +148,10 @@ def reader(conn):
         buf += chunk
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
-            print("pet ->", line.decode("utf-8", "replace"), flush=True)
+            print(f"{time.monotonic():.2f} pet ->", describe(line), flush=True)
 
 
-def serve(port, loop):
+def serve(port, loop, script):
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
@@ -111,9 +168,10 @@ def serve(port, loop):
                     wait = start + t - time.monotonic()
                     if wait > 0:
                         time.sleep(wait)
+                    print(f"{time.monotonic():.2f} -> {m['t']}", flush=True) if m["t"] != "mouth" else None
                     conn.sendall((json.dumps(m, separators=(",", ":")) + "\n").encode())
                 if not loop:
-                    time.sleep(2.0)
+                    time.sleep(2.0 if script is not remote_script else 30.0)
                     break
         except OSError:
             print("pet disconnected", flush=True)
@@ -129,12 +187,13 @@ def main():
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=47800)
     s.add_argument("--loop", action="store_true")
+    s.add_argument("--remote", action="store_true", help="play the remote-body script")
     e = sub.add_parser("emit")
     e.add_argument("path")
     e.add_argument("--lead", type=float, default=0.0, help="seconds of quiet before the script starts")
     a = ap.parse_args()
     if a.cmd == "serve":
-        serve(a.port, a.loop)
+        serve(a.port, a.loop, remote_script if a.remote else script)
     else:
         emit(a.path, a.lead)
 

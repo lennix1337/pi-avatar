@@ -198,6 +198,20 @@ mod imp {
         primary_work_area()
     }
 
+    /// `(monitor_handle, monitor_rect_px, work_area_px, dpi_scale)` of the monitor hosting `win`.
+    pub fn window_monitor(win: &rune::WindowHandle) -> Option<(isize, Rect, Rect, f64)> {
+        let hwnd = hwnd_of(win)?;
+        // SAFETY: reading monitor info for our live window.
+        unsafe {
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            (GetMonitorInfoW(mon, &mut info) != 0).then(|| {
+                (mon as isize, rect_from_win32(info.rcMonitor), rect_from_win32(info.rcWork), monitor_scale_factor(mon))
+            })
+        }
+    }
+
     /// Returns `(work_area_physical_px, dpi_scale)` for the monitor containing `(screen_x, screen_y)`.
     pub fn monitor_work_area_and_scale_at(screen_x: i32, screen_y: i32) -> (Rect, f64) {
         // SAFETY: querying nearest monitor work area and effective DPI for a desktop point.
@@ -626,6 +640,10 @@ mod imp {
         None
     }
 
+    pub fn window_monitor(_win: &rune::WindowHandle) -> Option<(isize, Rect, Rect, f64)> {
+        None
+    }
+
     pub fn query_window_candidate(
         _id: u64,
         _ignore_pid: u32,
@@ -658,5 +676,5 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    query_window_candidate, window_rect_px, window_work_area_and_scale,
+    query_window_candidate, window_monitor, window_rect_px, window_work_area_and_scale,
 };

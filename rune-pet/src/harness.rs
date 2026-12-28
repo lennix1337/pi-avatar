@@ -6,6 +6,8 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
+use crate::protocol::{Board, BoardState};
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessState {
@@ -103,6 +105,20 @@ pub fn evaluate_mood(state: &HarnessState) -> Option<MoodPresentation> {
     } else {
         None
     }
+}
+
+/// The same moods, from what the companion says she is doing.
+pub fn board_mood(board: &Board) -> Option<MoodPresentation> {
+    let agents = board.agents.len() as u32;
+    let (mood, bubble_text) = match board.state {
+        BoardState::SemSinal => (HarnessMood::Worried, "Sem sinal".to_string()),
+        BoardState::Esperando if board.pending == 1 => (HarnessMood::Wave, "1 coisa espera você".to_string()),
+        BoardState::Esperando if board.pending > 1 => (HarnessMood::Wave, format!("{} coisas esperam você", board.pending)),
+        BoardState::Trabalhando if agents > 1 => (HarnessMood::Working, format!("Trabalhando com {agents}")),
+        BoardState::Trabalhando => (HarnessMood::Working, "Trabalhando".to_string()),
+        BoardState::Esperando | BoardState::Livre => return None,
+    };
+    Some(MoodPresentation { bubble_text, ..mood_preset(mood, agents) })
 }
 
 pub struct HarnessWatcher {

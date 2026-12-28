@@ -1,21 +1,26 @@
 //! Non-blocking companion client: a background thread owns the TCP connection (reconnecting every
-//! 2 s), parses lines into an inbox the UI thread drains, and sends `hello`/`poke`. The UI thread
+//! 2 s), parses lines into an inbox the UI thread drains (her voice goes straight to the player),
+//! and writes what this body sends. The UI thread
 //! only ever takes a short mutex or pushes to a channel, so a dead or slow companion never costs
 //! a frame.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::audio;
 use crate::protocol::{self, Incoming, MAX_LINE_BYTES, PokeKind};
 
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47800";
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 const READ_SLICE: Duration = Duration::from_millis(40);
+/// A blank line this often: a connection to a machine that vanished fails instead of hanging.
+const KEEPALIVE: Duration = Duration::from_secs(15);
 /// A stalled UI thread must not let a flood of `mouth` frames grow memory without bound.
 const INBOX_CAP: usize = 2048;
 
@@ -55,7 +60,8 @@ impl LineBuffer {
         for &b in bytes {
             if b == b'\n' {
                 if !self.discarding && !self.buf.is_empty() {
-                    lines.push(String::from_utf8_lossy(&self.buf).into_owned());
+                    let line = std::mem::take(&mut self.buf);
+                    lines.push(String::from_utf8_lossy(&line).into_owned());
                 }
                 self.buf.clear();
                 self.discarding = false;
@@ -94,9 +100,10 @@ impl Inbox {
 
 pub struct Link {
     pub inbox: Inbox,
-    outbox: Sender<PokeKind>,
+    outbox: Sender<String>,
 }
 
+static CONNECTED: AtomicBool = AtomicBool::new(false);
 static LINK: OnceLock<Arc<Link>> = OnceLock::new();
 
 /// Messages that arrived since the last call (empty without a companion).
@@ -104,14 +111,37 @@ pub fn drain() -> Vec<Incoming> {
     LINK.get().map(|l| l.inbox.drain()).unwrap_or_default()
 }
 
-/// Tells the companion the user poked the avatar. A no-op without a connection.
-pub fn send_poke(kind: PokeKind) {
-    if let Some(link) = LINK.get() {
-        let _ = link.outbox.send(kind);
+pub fn connected() -> bool {
+    CONNECTED.load(Ordering::Relaxed)
+}
+
+/// Queues a protocol line. A no-op without a connection.
+pub fn send(line: String) {
+    if let Some(link) = LINK.get()
+        && connected()
+    {
+        let _ = link.outbox.send(line);
     }
 }
 
-fn new_link() -> (Arc<Link>, Receiver<PokeKind>) {
+/// Tells the companion the user poked the avatar.
+pub fn send_poke(kind: PokeKind) {
+    send(protocol::poke_line(kind));
+}
+
+fn deliver(link: &Link, msg: Incoming) {
+    match msg {
+        Incoming::Audio(sentence) => audio::play(sentence),
+        msg => {
+            if msg == Incoming::Stop {
+                audio::stop();
+            }
+            link.inbox.push(msg);
+        }
+    }
+}
+
+fn new_link() -> (Arc<Link>, Receiver<String>) {
     let (tx, rx) = channel();
     (Arc::new(Link { inbox: Inbox::default(), outbox: tx }), rx)
 }
@@ -127,10 +157,10 @@ pub fn start(addr: String, waker: Waker) {
         .spawn(move || client_loop(&addr, &link, &outbox_rx, &waker));
 }
 
-fn client_loop(addr: &str, link: &Link, outbox: &Receiver<PokeKind>, waker: &Waker) {
+fn client_loop(addr: &str, link: &Link, outbox: &Receiver<String>, waker: &Waker) {
     let mut timer = ReconnectTimer::default();
     loop {
-        // Pokes sent while nobody listens are dropped, not replayed on the next connection.
+        // What was sent while nobody listens is dropped, not replayed on the next connection.
         let wait = timer.wait(Instant::now());
         let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
@@ -145,26 +175,31 @@ fn client_loop(addr: &str, link: &Link, outbox: &Receiver<PokeKind>, waker: &Wak
         else {
             continue;
         };
+        CONNECTED.store(true, Ordering::Relaxed);
         run_session(stream, link, outbox, waker);
+        CONNECTED.store(false, Ordering::Relaxed);
         // Whatever the companion was doing stops when it goes away.
         link.inbox.push(Incoming::State { listening: false, thinking: false, speaking: false });
         link.inbox.push(Incoming::End { id: String::new() });
+        link.inbox.push(Incoming::Lost);
         waker();
     }
 }
 
 /// Serves one connection until it drops: `hello`, then read lines into the inbox and write the
-/// pokes queued by the UI.
-pub fn run_session(mut stream: TcpStream, link: &Link, outbox: &Receiver<PokeKind>, waker: &Waker) {
+/// lines queued by the UI and the microphone.
+pub fn run_session(mut stream: TcpStream, link: &Link, outbox: &Receiver<String>, waker: &Waker) {
     let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     if stream.set_read_timeout(Some(READ_SLICE)).is_err() {
         return;
     }
-    if stream.write_all(protocol::hello_line().as_bytes()).is_err() {
+    if stream.write_all(protocol::hello_line(audio::audible()).as_bytes()).is_err() {
         return;
     }
     let mut lines = LineBuffer::default();
-    let mut chunk = [0u8; 4096];
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut last_write = Instant::now();
     loop {
         match stream.read(&mut chunk) {
             Ok(0) => return,
@@ -172,7 +207,7 @@ pub fn run_session(mut stream: TcpStream, link: &Link, outbox: &Receiver<PokeKin
                 let mut any = false;
                 for line in lines.push(&chunk[..n]) {
                     if let Some(msg) = protocol::parse_line(&line) {
-                        link.inbox.push(msg);
+                        deliver(link, msg);
                         any = true;
                     }
                 }
@@ -185,14 +220,21 @@ pub fn run_session(mut stream: TcpStream, link: &Link, outbox: &Receiver<PokeKin
         }
         loop {
             match outbox.try_recv() {
-                Ok(kind) => {
-                    if stream.write_all(protocol::poke_line(kind).as_bytes()).is_err() {
+                Ok(line) => {
+                    if stream.write_all(line.as_bytes()).is_err() {
                         return;
                     }
+                    last_write = Instant::now();
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
+        }
+        if last_write.elapsed() >= KEEPALIVE {
+            if stream.write_all(b"\n").is_err() {
+                return;
+            }
+            last_write = Instant::now();
         }
     }
 }
@@ -230,7 +272,7 @@ pub fn start_replay(path: &Path, waker: Waker) -> std::io::Result<()> {
             if let Some(wait) = due.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
-            link.inbox.push(msg);
+            deliver(&link, msg);
             waker();
         }
     });
@@ -324,7 +366,7 @@ mod tests {
         let waker: Waker = Arc::new(move || {
             w.fetch_add(1, Ordering::SeqCst);
         });
-        link.outbox.send(PokeKind::Pat).unwrap();
+        link.outbox.send(protocol::poke_line(PokeKind::Pat)).unwrap();
         let stream = TcpStream::connect(addr).unwrap();
         let session_link = link.clone();
         let session = std::thread::spawn(move || run_session(stream, &session_link, &rx, &waker));
