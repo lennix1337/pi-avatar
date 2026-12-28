@@ -117,6 +117,11 @@ pub struct ConvFrame {
     pub lids: f32,
     /// Smoothed `aa, ih, ou, ee, oh`.
     pub mouth: [f32; 5],
+    pub emotion: EmotionKind,
+    pub listening: bool,
+    pub thinking: bool,
+    /// The newest gesture that a clip plays, and how many there have been.
+    pub gesture: Option<(GestureKind, u32)>,
 }
 
 // ------------------------------------------------------------------------------- visemes
@@ -344,6 +349,7 @@ fn gesture_duration(kind: GestureKind) -> f32 {
         GestureKind::Shrug => 1.5,
         GestureKind::LeanIn => 2.2,
         GestureKind::LookAway => 2.0,
+        GestureKind::Clip(_) => 0.0,
     }
 }
 
@@ -377,6 +383,9 @@ pub struct Conversation {
     accent: f32,
     brow: f32,
     gestures: Vec<ActiveGesture>,
+    /// Gestures played by a clip, and for how long: only the face is made here.
+    clips: Vec<(GestureKind, f32)>,
+    clip_gesture: Option<(GestureKind, u32)>,
     subtitle: Option<Subtitle>,
     heard: Option<Subtitle>,
     /// Room for the subtitle: width of a line and how many show at once.
@@ -413,6 +422,8 @@ impl Conversation {
             accent: 0.0,
             brow: 0.0,
             gestures: Vec::new(),
+            clips: Vec::new(),
+            clip_gesture: None,
             subtitle: None,
             heard: None,
             line_width: SUBTITLE_WIDTH_PT,
@@ -426,6 +437,14 @@ impl Conversation {
             wave_delta: Offsets::from_pose_delta(poses, "wave"),
             cheer_delta: Offsets::from_pose_delta(poses, "cheer"),
         }
+    }
+
+    pub fn set_clips(&mut self, clips: Vec<(GestureKind, f32)>) {
+        self.clips = clips;
+    }
+
+    fn duration(&self, kind: GestureKind) -> f32 {
+        self.clips.iter().find(|c| c.0 == kind).map_or_else(|| gesture_duration(kind), |c| c.1)
     }
 
     fn rand01(&mut self) -> f32 {
@@ -465,6 +484,9 @@ impl Conversation {
                     self.gestures.remove(0);
                 }
                 self.gestures.push(ActiveGesture { kind, age: 0.0 });
+                if self.clips.iter().any(|c| c.0 == kind) {
+                    self.clip_gesture = Some((kind, self.clip_gesture.map_or(1, |c| c.1 + 1)));
+                }
             }
             Incoming::End { .. } => {
                 self.speaking = false;
@@ -570,7 +592,9 @@ impl Conversation {
         for g in &mut self.gestures {
             g.age += dt;
         }
-        self.gestures.retain(|g| g.age < gesture_duration(g.kind));
+        let mut gestures = std::mem::take(&mut self.gestures);
+        gestures.retain(|g| g.age < self.duration(g.kind));
+        self.gestures = gestures;
 
         for slot in [&mut self.subtitle, &mut self.heard] {
             if let Some(s) = slot {
@@ -596,16 +620,21 @@ impl Conversation {
         o.add(CHEST, [m.chest_pitch, 0.0, 0.0]);
         o.shoulders(m.shoulder_lift);
 
+        // The clips listen and think with the whole body; only a touch of this stays.
+        let own = if self.clips.is_empty() { 1.0 } else { 0.3 };
+
         // Listening: attentive, leaning in a little, head slightly tilted and lifted.
-        o.add(HEAD, [-0.03 * wl, 0.0, 0.05 * wl + 0.012 * wl * (t * 1.1).sin()]);
-        o.add(CHEST, [0.07 * wl, 0.0, 0.0]);
-        o.add(SPINE, [0.02 * wl, 0.0, 0.0]);
+        let lean = wl * own;
+        o.add(HEAD, [-0.03 * lean, 0.0, 0.05 * lean + 0.012 * lean * (t * 1.1).sin()]);
+        o.add(CHEST, [0.07 * lean, 0.0, 0.0]);
+        o.add(SPINE, [0.02 * lean, 0.0, 0.0]);
 
         // Thinking: eyes up and to one side, head following a little; the side drifts slowly.
         let side = 0.55 + 0.45 * (t * 0.8).sin();
         o.eyes(-0.09 * wt, 0.13 * wt * side);
-        o.add(HEAD, [-0.07 * wt, 0.15 * wt * side, -0.06 * wt]);
-        o.add(NECK, [0.0, 0.05 * wt * side, 0.0]);
+        let turn = wt * own;
+        o.add(HEAD, [-0.07 * turn, 0.15 * turn * side, -0.06 * turn]);
+        o.add(NECK, [0.0, 0.05 * turn * side, 0.0]);
 
         // Speaking: head bobs on syllable energy, gentle sway, eyes wander, small hand talk.
         let bob = self.accent * 0.14 * ws;
@@ -626,17 +655,19 @@ impl Conversation {
 
         let mut mouth = self.visemes.current();
         for g in &self.gestures {
-            self.gesture_into(*g, &mut o, &mut expr, &mut mouth);
+            let mut unused = Offsets::default();
+            let body = if self.clips.iter().any(|c| c.0 == g.kind) { &mut unused } else { &mut o };
+            self.gesture_into(*g, body, &mut expr, &mut mouth);
         }
         for x in expr.iter_mut().chain(mouth.iter_mut()) {
             *x = x.clamp(0.0, 1.0);
         }
 
-        ConvFrame { active: self.is_active(), speaking: self.speaking, offsets: o, expr, lids: m.lids.clamp(0.0, 1.0), mouth }
+        ConvFrame { active: self.is_active(), speaking: self.speaking, offsets: o, expr, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
     }
 
     fn gesture_into(&self, g: ActiveGesture, o: &mut Offsets, expr: &mut [f32; 5], mouth: &mut [f32; 5]) {
-        let dur = gesture_duration(g.kind);
+        let dur = self.duration(g.kind);
         let age = g.age;
         match g.kind {
             GestureKind::Wave => {
@@ -706,6 +737,7 @@ impl Conversation {
                 o.add(NECK, [0.0, 0.10 * e, 0.0]);
                 o.eyes(0.02 * e, 0.12 * e);
             }
+            GestureKind::Clip(_) => {}
         }
     }
 }

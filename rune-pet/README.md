@@ -71,7 +71,8 @@ pwsh scripts\measure-companion.ps1              # FPS/RAM: ocioso, sem companion
   microfone enquanto dura, e o áudio vai com `to_her`. Um toque curto liga ou desliga o microfone, como o botão do cartão. Aberto, ele fica aberto
   também nas próximas vezes (`"mic": true` em `pet.json`), ela só responde ao nome, e o silêncio não sai do PC.
 - **Parar**: Esc duas vezes em 480 ms, de qualquer programa, corta a voz e manda `halt`. Só vale enquanto ela fala ou
-  mexe no PC (`board.hands`). Nesse caso há também um selo âmbar perto dela e "Parar" no topo do cartão.
+  mexe no PC (`board.hands`). Com um programa de administrador ou travado na frente o Windows esconde as teclas; enquanto ela
+  mexe no PC, o Esc vira um atalho registrado e chega mesmo assim (`src/keys.rs`). Nesse caso há também um selo âmbar perto dela e "Parar" no topo do cartão.
 - **Cartão** (`src/card.rs`, um overlay do Rune): um clique nela abre e fecha, e Esc fecha. Mostra o que ela está fazendo,
   "Precisa de você" (o item aberto tem as respostas prontas, um campo, "Já fiz" e "Retirar", que viram `act`), a equipe,
   os números do dia, a cota, as telas e a última fala. O que o `board` não traz não aparece. Enter envia o texto. Aberto, ela fica parada e o balão some.
@@ -89,9 +90,19 @@ o cartão diz por quê. O espaço dela na janela é medido em cada modelo com to
 é cortado além da cintura no modo grande. Para conferir, a cena `fit` desenha a janela inteira:
 
 ```powershell
-$env:RIKA_CHARACTER = "avatar"; $env:RIKA_FIT = "big 0.45 gesture wave 1.2"   # modo, tamanho, pose|gesture|walk|lip, nome, segundos
+$env:RIKA_CHARACTER = "avatar"; $env:RIKA_FIT = "big 0.45 gesture wave 1.2"   # modo, tamanho, pose|gesture|talk|walk|lip|film, nome, segundos
 .\target\release\pi-avatar.exe --snap fit.png --scene fit --scale 1
 ```
+
+### Movimentos
+
+`src/motion.rs` toca os clipes de `../models/anim` (VRMA e `index.json`). Cada osso tem uma fonte por quadro: a pose parada, o
+clipe do corpo, o da fala ou o gesto. Quando a fonte muda, o osso continua do ângulo e da velocidade que tinha e chega ao novo
+movimento com início e fim suaves, então dá para interromper a qualquer hora. Parada, ela varia a cada 8 a 20 s; falando, o
+clipe segue a emoção; o andar segue o chão, não o relógio. Humor do trabalho vira um gesto e um jeito de ficar, nunca uma pose
+parada. O quadril é medido em alturas de quadril, por isso os clipes servem em qualquer modelo. Sem a pasta, valem as poses de
+`poses.json`; carregada, em queda e pousando, sempre. `film` roda o pet do primeiro quadro com uma história (`working`,
+`waiting`, `greeting`, `drag`…): `$env:RIKA_FIT = "big 0.45 film working 3"`.
 
 ### Uma só
 
@@ -102,7 +113,7 @@ Há um pet por sessão do Windows: abrir de novo só faz a que já está rodando
 
 Pela bandeja ou pelo botão do cartão ela aparece da cintura para cima no canto inferior direito, com 45% da altura da
 tela (`src/stream.rs`). Não anda nem sobe em janelas: respira, balança, segue o cursor e olha em volta, e se mexe mais com
-o volume da voz. O cabelo usa as molas do próprio modelo (`src/springs.rs`). A legenda é branca com contorno, em duas linhas.
+o volume da voz. Cabelo, saia, mangas e acessórios usam as molas do próprio modelo, com uma brisa leve (`src/springs.rs`), nos dois modos. A legenda é branca com contorno, em duas linhas.
 Arrastar muda o lugar e Ctrl+roda sobre ela muda o tamanho, de 30% a 80%. Modo, tamanho e lugar ficam em `pet.json`
 (`mode`, `size`, `x`, `y`). Entre os dois modos ela cresce ou encolhe em 0,6 s: a janela é uma tela transparente fixa,
 com lugar para o maior tamanho e os braços abertos, e só a câmera se move. Se um gesto passaria da borda do monitor, ela

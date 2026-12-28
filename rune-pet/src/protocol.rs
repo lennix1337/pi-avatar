@@ -26,9 +26,10 @@ impl Visemes {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmotionKind {
+    #[default]
     Neutral,
     Happy,
     Angry,
@@ -74,6 +75,8 @@ pub enum GestureKind {
     Shrug,
     LeanIn,
     LookAway,
+    /// Any other that has a clip, by its place in the library.
+    Clip(usize),
 }
 
 impl GestureKind {
@@ -88,7 +91,7 @@ impl GestureKind {
             "shrug" => Self::Shrug,
             "lean_in" => Self::LeanIn,
             "look_away" => Self::LookAway,
-            _ => return None,
+            other => Self::Clip(crate::motion::library().gesture(other)?),
         })
     }
 }
