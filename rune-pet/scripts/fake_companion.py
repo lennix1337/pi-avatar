@@ -3,6 +3,7 @@
 
   python fake_companion.py serve [--port 47800] [--loop]   # TCP server the pet connects to
   python fake_companion.py serve --remote                  # remote body: board, voice (a tone), heard, stop
+  python fake_companion.py serve --remote --mute           # the same with a silent voice
   python fake_companion.py emit talk-20s.jsonl [--lead 2]  # timestamped stream for --companion-replay
 
 `serve` and `emit` play the same script. The mouth is streamed at 30 Hz with a syllable-like envelope
@@ -78,6 +79,7 @@ def script():
 
 
 RATE = 24000
+VOLUME = 2500
 
 
 def audio(id, seconds, freq, silent=False):
@@ -86,7 +88,7 @@ def audio(id, seconds, freq, silent=False):
     for _, m in mouth_frames(0.0, seconds, len(id)):
         mouth.append([m.get(v, 0.0) for v in VOWELS])
     pcm = array.array("h", (
-        int(2500 * max(mouth[min(int(i / RATE * MOUTH_HZ), len(mouth) - 1)]) * math.sin(2 * math.pi * freq * i / RATE))
+        int(VOLUME * max(mouth[min(int(i / RATE * MOUTH_HZ), len(mouth) - 1)]) * math.sin(2 * math.pi * freq * i / RATE))
         for i in range(int(seconds * RATE))))
     return {"t": "audio", "id": id, "rate": RATE, "fps": MOUTH_HZ, "seconds": seconds, "mouth": mouth,
             "pcm": "" if silent else base64.b64encode(pcm.tobytes()).decode()}
@@ -97,6 +99,15 @@ def remote_script():
     board = {"t": "board", "state": "trabalhando", "title": "Corrigir a fila de e-mails do painel", "step": "rodando os testes",
              "agents": [{"name": "revisor", "task": "revisar o PR da fila", "step": ""}, {"name": "testes", "task": "suíte de integração", "step": ""}],
              "pending": 0, "said": "", "panel": "http://127.0.0.1:9/"}
+    full = {**board, "state": "esperando", "pending": 2,
+            "todo": [
+                {"id": "a1", "key": "k1", "what": "Publicar a versão 1.4 do painel?", "next": "Os testes passaram. Publicar leva dois minutos e dá para voltar.",
+                 "choices": ["Publica agora", "Espera até amanhã"]},
+                {"id": "a2", "key": "k2", "what": "Conferir a nota do contador", "next": "", "choices": []}],
+            "today": {"figures": [{"label": "PRs", "value": 7, "tone": "good"}, {"label": "falhas", "value": 1, "tone": "bad"}, {"label": "tarefas", "value": "12/15", "tone": ""}],
+                      "note": "A única falha já tem conserto a caminho."},
+            "quota": [{"name": "principal", "used": 42}, {"name": "reserva", "used": 81}],
+            "links": [{"name": "Painel", "url": "http://127.0.0.1:9/"}, {"name": "Métricas", "url": "http://127.0.0.1:9/m"}]}
     say = lambda id, text, emotion: {"t": "say", "id": id, "text": text, "emotion": emotion}
     return [
         (0.0, board),
@@ -112,9 +123,9 @@ def remote_script():
         (14.0, say("r4", "Esta sai em outro corpo, aqui só a boca se mexe.", "relaxed")),
         (14.0, audio("r4", 3.0, 330, silent=True)),
         (17.0, {"t": "end", "id": "r4"}),
-        (19.0, {**board, "state": "esperando", "pending": 2, "said": "Preciso de duas respostas suas."}),
-        (30.0, {**board, "state": "sem-sinal"}),
-        (40.0, {**board, "state": "livre", "title": "", "step": "", "agents": []}),
+        (19.0, {**full, "said": "Preciso de duas respostas suas."}),
+        (45.0, {**board, "state": "sem-sinal"}),
+        (50.0, {**board, "state": "livre", "title": "", "step": "", "agents": []}),
     ]
 
 
@@ -136,6 +147,24 @@ def describe(line):
     return line.decode("utf-8", "replace")
 
 
+def answer(conn, line):
+    """Every `act` works after a second; the item leaves the board two seconds later."""
+    m = json.loads(line) if b'"act"' in line else {}
+    if m.get("t") != "act":
+        return
+    send = lambda msg: conn.sendall((json.dumps(msg, separators=(",", ":")) + "\n").encode())
+    board = next(b for _, b in remote_script() if "todo" in b)
+    DECIDED.add(m["id"])
+    time.sleep(1.0)
+    send({"t": "acted", "id": m["id"], "ok": True, "text": "Entregue. Ela já está cuidando disso."})
+    time.sleep(2.0)
+    left = [t for t in board["todo"] if t["id"] not in DECIDED]
+    send({**board, "todo": left, "pending": len(left)})
+
+
+DECIDED = set()
+
+
 def reader(conn):
     buf = b""
     while True:
@@ -149,6 +178,7 @@ def reader(conn):
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
             print(f"{time.monotonic():.2f} pet ->", describe(line), flush=True)
+            threading.Thread(target=answer, args=(conn, line), daemon=True).start()
 
 
 def serve(port, loop, script):
@@ -191,7 +221,11 @@ def main():
     e = sub.add_parser("emit")
     e.add_argument("path")
     e.add_argument("--lead", type=float, default=0.0, help="seconds of quiet before the script starts")
+    s.add_argument("--mute", action="store_true", help="the voice of --remote is silence; the mouth still moves")
     a = ap.parse_args()
+    if getattr(a, "mute", False):
+        global VOLUME
+        VOLUME = 0
     if a.cmd == "serve":
         serve(a.port, a.loop, remote_script if a.remote else script)
     else:
