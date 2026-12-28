@@ -1028,6 +1028,9 @@ fn setup(s: &mut PetAppState, waker: Waker) {
         } else if let Some(addr) = &cli.companion_addr {
             companion::start(addr.clone(), companion_waker);
             keys::start(&config::talk_key());
+            if config::mic_open() {
+                audio::open_mic(true);
+            }
         }
     }
 

@@ -28,6 +28,17 @@ pub fn talk_key() -> String {
     set.unwrap_or_else(|| "Ctrl+Alt+R".into())
 }
 
+/// He left the microphone open: it opens again with her.
+pub fn mic_open() -> bool {
+    read().and_then(|f| f.get("mic")?.as_bool()).unwrap_or(false)
+}
+
+pub fn save_mic(open: bool) {
+    change(|file| {
+        file.insert("mic".into(), open.into());
+    });
+}
+
 /// Changes the file, keeping everything else in it.
 fn change(edit: impl FnOnce(&mut Map<String, Value>)) {
     let (Some(path), Some(mut file)) = (path(), read()) else { return };
