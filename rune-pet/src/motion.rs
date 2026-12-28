@@ -487,7 +487,12 @@ impl Motion {
             next_variation: 3.0,
             work: None,
             runs: 0,
-            seed: 0x5EED,
+            // Another order each time she comes up; the captures stay the same.
+            seed: if cfg!(test) || rune::is_headless() {
+                0x5EED
+            } else {
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos())
+            },
             out: STILL,
             speed: [Vec3::ZERO; N],
             hips_speed: Vec3::ZERO,
@@ -581,7 +586,8 @@ impl Motion {
                     self.body = home.map(|i| self.play(i));
                     self.next_variation = VARIATION.0 + self.rand() * (VARIATION.1 - VARIATION.0);
                 } else if at_home && !(wish.talking || wish.listening || wish.thinking) {
-                    self.next_variation -= if wish.pose == "sleep" { 0.0 } else { dt };
+                    let asleep = wish.pose == "sleep" || wish.work == Some(HarnessMood::Sleep);
+                    self.next_variation -= if asleep { 0.0 } else { dt };
                     if self.next_variation <= 0.0 {
                         self.next_variation = VARIATION.0;
                         let mood = match wish.work {
@@ -724,6 +730,12 @@ impl Motion {
         self.out.hips = hips;
         let clip = f32::from(self.source[UPPER] != 0);
         self.amount += (clip - self.amount) * (1.0 - (-dt * 6.0).exp());
+    }
+
+    /// Clips are there and none of them is a gesture right now.
+    pub fn at_ease(&self) -> bool {
+        let gesture = |p: Option<Playing>| p.is_some_and(|p| self.library.clips[p.clip].kind == Kind::Gesture);
+        !self.library.is_empty() && !gesture(self.gesture) && !gesture(self.body)
     }
 
     /// She is doing more than standing.

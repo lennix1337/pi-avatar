@@ -334,6 +334,8 @@ pub struct PoseBlender {
     own_walk: f32,
     /// Asleep on her feet: her head hangs, over the standing clip.
     droop: f32,
+    /// Her smile keeps the eyes open.
+    soft_smile: f32,
 }
 
 impl PoseBlender {
@@ -390,6 +392,7 @@ impl PoseBlender {
             stream: None,
             motion,
             droop: 0.0,
+            soft_smile: 0.0,
             own_walk: if motion::library().walks() { 0.0 } else { 1.0 },
         }
     }
@@ -565,6 +568,9 @@ impl PoseBlender {
 
         let droop = f32::from(input.eyes_closed && input.target_pose != "sleep_sit");
         self.droop += (droop - self.droop) * (1.0 - (-dt_sec * 1.8).exp());
+
+        let soft = f32::from(self.motion.at_ease() && input.petting_intensity < 0.1);
+        self.soft_smile += (soft - self.soft_smile) * (1.0 - (-dt_sec * 7.0).exp());
 
         let sway_lerp = (dt_sec * 10.0).min(1.0);
         self.carry_sway_current += (input.carry_sway.clamp(-1.0, 1.0) - self.carry_sway_current) * sway_lerp;
@@ -772,14 +778,17 @@ impl PoseBlender {
                     *weight = (*weight + add).min(1.0);
                 }
             }
-            if conv.speaking {
-                // Her full smile shuts her eyes. While she talks, most of it goes to the soft one.
-                let joy = expressions.get("happy").copied().unwrap_or(0.0);
-                expressions.insert("happy", joy * 0.2);
-                if let Some(soft) = expressions.get_mut("relaxed") {
-                    *soft = (*soft + joy * 0.6).min(1.0);
-                }
+        }
+        let soft = if forced_preview { 0.0 } else if conv.active && conv.speaking { 1.0 } else { self.soft_smile };
+        if soft > 0.0 {
+            // Her full smile shuts her eyes: it is for a gesture or a caress. Else most of it goes to the soft one.
+            let joy = expressions.get("happy").copied().unwrap_or(0.0);
+            expressions.insert("happy", joy * (1.0 - 0.8 * soft));
+            if let Some(relaxed) = expressions.get_mut("relaxed") {
+                *relaxed = (*relaxed + joy * 0.6 * soft).min(1.0);
             }
+        }
+        if conv.active {
             let w = |name: &str| expressions.get(name).copied().unwrap_or(0.0);
             let keep = mouth_attenuation(w("happy"), w("sad"), w("surprised"));
             for (name, v) in VISEME_NAMES.iter().zip(conv.mouth) {
