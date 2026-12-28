@@ -7,6 +7,7 @@ from importlib import resources
 from pathlib import Path
 
 from ..config import Config
+from ..remote.openers import openers
 from .initiative import Trigger, time_of_day
 from .memory import Memory
 
@@ -20,6 +21,8 @@ def load_persona(cfg: Config) -> str:
         text = Path(cfg.persona_path).read_text(encoding="utf-8")
     else:
         text = resources.files("companion.brain").joinpath("persona.md").read_text(encoding="utf-8")
+    if cfg.persona_path == "coordenadora":
+        text = text.replace("{openers}", " ".join(f"[{mood}] {opener}" for opener, mood in openers(cfg.user_name).items()))
     user = cfg.user_name or "quem usa este computador"
     return text.replace("{name}", cfg.name).replace("{user}", user)
 

@@ -1,73 +1,94 @@
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
-import { AmbientLight, AnimationMixer, DirectionalLight, Object3D, PerspectiveCamera, Scene, Timer, WebGLRenderer } from 'three';
+import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation';
+import { AmbientLight, DirectionalLight, Object3D, PerspectiveCamera, Quaternion, Scene, Timer, Vector3, WebGLRenderer } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
+import { criarMovimentos } from './movimentos.js';
 
-const { sin, exp, random, PI, min, max } = Math;
+const { sin, exp, random, abs, PI, min, max } = Math;
 const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], lids: 0, head: [0, 0, 0], chest_pitch: 0 };
-const vai = (t, voltas = 1) => sin(t * PI * 2 * voltas) * sin(t * PI), arco = (t) => sin(t * PI);
-/** Gestos curtos somados à animação de repouso: osso → [x, y, z] em radianos, com `t` de 0 a 1. */
-const GESTOS = {
-  nod: [0.9, (t) => ({ head: [0.22 * Math.abs(vai(t, 1)), 0, 0] })],
-  shake: [1, (t) => ({ head: [0, 0.3 * vai(t, 1.5), 0] })],
-  tilt: [1.4, (t) => ({ head: [0, 0.05 * arco(t), 0.24 * arco(t)] })],
-  laugh: [1.3, (t) => ({ head: [-0.12 * arco(t), 0, 0.05 * vai(t, 2)], chest: [0.05 * vai(t, 4), 0, 0], spine: [0.05 * arco(t), 0, 0] })],
-  shrug: [1.3, (t) => ({ leftShoulder: [0, 0, 0.22 * arco(t)], rightShoulder: [0, 0, -0.22 * arco(t)], head: [0, 0, 0.14 * arco(t)], leftLowerArm: [0, -0.5 * arco(t), 0], rightLowerArm: [0, 0.5 * arco(t), 0] })],
-  lean_in: [1.8, (t) => ({ spine: [0.14 * arco(t), 0, 0], neck: [-0.06 * arco(t), 0, 0] })],
-  look_away: [1.8, (t) => ({ head: [0.04 * arco(t), -0.42 * arco(t), 0] })],
-  wave: [2.2, (t, k = min(1, arco(t) * 2)) => ({ rightUpperArm: [-0.3 * k, -0.2 * k, -2.35 * k], rightLowerArm: [0, -0.6 * k, (-0.35 + 0.35 * sin(t * PI * 9)) * k], head: [0, 0, -0.08 * k] })],
-  cheer: [1.8, (t, k = min(1, arco(t) * 2)) => ({ leftUpperArm: [-0.2 * k, 0, 2.3 * k], rightUpperArm: [-0.2 * k, 0, -2.3 * k], head: [-0.1 * k, 0, 0], spine: [-0.05 * k, 0, 0] })],
-};
+/** Nestes clipes o rosto vira de propósito: os olhos vão junto em vez de ficar presos no cursor. */
+const OLHAR_SOLTO = new Set(['look_away', 'idle_look', 'idle_skirt', 'idle_stretch', 'bow']);
+/** Saia larga: quanto abrir os braços caídos, em radianos, para as mãos não entrarem no tecido. */
+const ABRE_BRACOS = { Neve: 0.2 };
+/** Gravidade mínima de cabelo e saia: sem ela, a mecha que um braço levanta fica parada no ar. */
+const QUEDA = 0.28;
+const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360);
 
-/** Desenha a Rika na tela dada. `boca()` devolve os cinco visemas do instante. */
-export async function criarCorpo(tela, { modelo, reserva, repouso, boca, calmo }) {
-  const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(22, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6);
+/** Desenha a Rika na tela dada. `boca()` devolve os cinco visemas do instante; `animacao(arquivo)`, o endereço de um arquivo de models/anim. */
+export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo }) {
+  const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6);
   luz.position.set(0.6, 1.6, 2); cena.add(luz, new AmbientLight(0xbfe6ff, 0.9));
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
-  const { userData: { vrmAnimations } } = await carregador.loadAsync(repouso), alvo = new Object3D(); cena.add(alvo);
-  let vrm, osso, mixer, cabeca;
+  const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), vento = []; cena.add(alvo);
+  let vrm, osso, cabeca, abre = 0, fichas = {}, afasta = 1;
+  const movimentos = criarMovimentos({ catalogo: () => fichas, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   async function vestir(endereco) {
     const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
     if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
     VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
-    vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' })); cena.add(vrm.scene);
-    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); mixer = new AnimationMixer(vrm.scene);
-    const clipe = createVRMAnimationClip(vrmAnimations[0], vrm), quadril = osso('hips'), caminho = `${quadril.name}.position`;
-    // A animação foi feita em outro corpo: o quadril parte da altura dela, senão ela flutua.
-    const trilho = clipe.tracks.find((f) => f.name === caminho);
-    if (trilho) { const sobra = quadril.position.toArray().map((v, i) => v - trilho.values[i]); for (let i = 0; i < trilho.values.length; i += 1) trilho.values[i] += sobra[i % 3]; }
-    mixer.clipAction(clipe).play(); mixer.update(0); vrm.update(0);
-    cabeca = osso('head').getWorldPosition(new Object3D().position); vrm.lookAt.target = alvo; limpos.clear();
-    camera.position.set(0, cabeca.y - 0.13, 2.35); camera.lookAt(0, cabeca.y - 0.17, 0);
+    vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
+    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
+    await movimentos.vestir(vrm); cena.add(vrm.scene); arejar(); vrm.update(0);
+    cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
+  }
+  /** Cabelo e saia: juntas de mesmo peso dividem um vetor, e o vento só muda esses poucos vetores por quadro. */
+  function arejar() {
+    vento.length = 0; const porPeso = new Map();
+    for (const { settings, bone } of vrm.springBoneManager?.joints ?? []) {
+      const solta = /hair|skirt|ribbon|sash|cape/i.test(bone.name), chave = `${settings.gravityPower}|${solta}`;
+      if (!porPeso.has(chave)) { const dir = new Vector3(0, -max(settings.gravityPower, solta ? QUEDA : 0), 0); porPeso.set(chave, dir); if (solta) vento.push(dir); }
+      settings.gravityDir = porPeso.get(chave); settings.gravityPower = 1;
+      // Sem arrasto nenhum, o casaco dela balançava sem parar.
+      settings.dragForce = max(settings.dragForce, 0.12);
+    }
   }
   const limpos = new Map(); await vestir(modelo).catch(() => vestir(reserva));
 
-  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, desvio = { x: 0, y: 0 }, olhos = { x: 0, y: 0 };
-  let humor = NEUTRA, estado = {}, gesto, piscar = 2, sacada = 0, chamada, ultimo = 0;
-  const some = (nome, [x, y, z]) => { const o = osso(nome); if (o) { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
+  const cara = structuredClone(NEUTRA), mira = { x: 0, y: 0, ate: 0 }, relance = { x: 0, y: 0 }, tremor = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, pescoco = { x: 0, y: 0, vx: 0, vy: 0 };
+  let humor = NEUTRA, estado = {}, piscar = 2, sacada = 0, micro = 0, chamada, ultimo = 0, enfase = 0, voz = 0;
+  const some = (nome, x, y, z) => { const o = osso(nome); if (o) { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
 
   function mexer(dt, agora) {
-    const suave = (de, para, ritmo) => de + (para - de) * (1 - exp(-dt * ritmo));
+    const suave = (de, para, ritmo) => de + (para - de) * (1 - exp(-dt * ritmo)), quieto = calmo();
     // O mixer só reescreve o osso cujo valor mudou: sem desfazer, a soma do quadro anterior ficaria e a cabeça giraria sem parar.
     for (const [o, antes] of limpos) o.quaternion.copy(antes);
-    limpos.clear(); mixer.update(calmo() ? 0 : dt);
+    limpos.clear(); movimentos.mover(dt, quieto);
+    const emCena = movimentos.emCena(), solto = emCena.reduce((m, c) => max(m, OLHAR_SOLTO.has(c.nome) ? c.peso : 0), 0);
     cara.expr = cara.expr.map((v, i) => suave(v, humor.expr?.[i] ?? 0, 7)); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, humor.lids ?? 0, 7); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
-    if ((sacada -= dt) < 0) { sacada = 0.6 + random() * 2.6; desvio.x = (random() - 0.5) * 0.3; desvio.y = (random() - 0.5) * 0.16; }
-    const segue = agora < mira.ate, pensa = estado.thinking && !estado.speaking, x = pensa ? 0.5 : segue ? mira.x : desvio.x, y = pensa ? 0.45 : segue ? mira.y : desvio.y;
-    olhos.x = suave(olhos.x, x, 9); olhos.y = suave(olhos.y, y, 9);
-    alvo.position.set(olhos.x * 1.6, cabeca.y + olhos.y * 1.1, 2.2);
-    some('head', [cara.head[0] - olhos.y * 0.16 + (estado.listening ? 0.05 : 0), cara.head[1] + olhos.x * 0.24, cara.head[2] + (estado.listening ? 0.07 : 0)]);
-    some('neck', [0, olhos.x * 0.1, 0]); some('chest', [cara.chest_pitch, 0, 0]);
-    if (gesto) { const t = (agora - gesto.inicio) / gesto.dura; if (t >= 1) gesto = undefined; else for (const [nome, giro] of Object.entries(gesto.mover(t))) some(nome, giro); }
+
+    // Olhar: os olhos saltam para o alvo e o pescoço chega depois, com inércia.
+    if ((sacada -= dt) < 0) { sacada = 1.4 + random() * 3.4; const volta = random() < 0.55; relance.x = volta ? 0 : (random() - 0.5) * 0.4; relance.y = volta ? 0 : (random() - 0.5) * 0.2; if (abs(relance.x - olhos.x) > 0.16 && piscar > 0.4) piscar = 0; }
+    if ((micro -= dt) < 0) { micro = 0.25 + random() * 0.9; const k = quieto ? 0 : 0.022; tremor.x = (random() - 0.5) * k; tremor.y = (random() - 0.5) * k; }
+    const segue = agora < mira.ate, pensa = estado.thinking && !estado.speaking, x = pensa ? 0.34 : segue ? mira.x : relance.x, y = pensa ? 0.3 : segue ? mira.y : relance.y;
+    olhos.x = suave(olhos.x, x + tremor.x, 24); olhos.y = suave(olhos.y, y + tremor.y, 24);
+    const mola = 4.2, passo = (eixo, para) => { const v = `v${eixo}`; pescoco[v] += (mola * mola * (para - pescoco[eixo]) - 2 * mola * pescoco[v]) * dt; pescoco[eixo] += pescoco[v] * dt; };
+    passo('x', x * (1 - solto)); passo('y', y * (1 - solto));
+    some('head', cara.head[0] - pescoco.y * 0.2 + (estado.listening ? 0.03 : 0), cara.head[1] + pescoco.x * 0.3, cara.head[2]);
+    some('neck', -pescoco.y * 0.06, pescoco.x * 0.13, 0);
+
     const visemas = boca(), fala = visemas.reduce((a, b) => a + b, 0), rosto = vrm.expressionManager;
+    // A cabeça acentua as sílabas fortes da própria voz.
+    voz = suave(voz, fala, 14); enfase = suave(enfase, max(0, voz - 0.35), 5); some('chest', cara.chest_pitch + enfase * 0.02, 0, 0); if (!quieto) some('head', enfase * 0.075, 0, 0);
+    if (abre) for (const [lado, s] of [['left', 1], ['right', -1]]) { frente.set(s, 0, 0).applyQuaternion(osso(`${lado}UpperArm`).quaternion); const caido = min(1, max(0, (-frente.y - 0.72) / 0.2)); if (caido) some(`${lado}UpperArm`, 0, 0, s * abre * caido); }
+
+    alvo.position.set(olhos.x * 1.6, cabeca + olhos.y * 1.1, 2.2);
+    if (solto) { const c = osso('head'); c.getWorldPosition(nuca); frente.set(0, 0, 2.2).applyQuaternion(c.getWorldQuaternion(giro)).add(nuca); alvo.position.lerp(frente, solto); }
+    const agito = quieto ? 0 : 0.045 + 0.035 * sin(agora * 0.37) * sin(agora * 0.83 + 1); for (const v of vento) { v.x = agito * sin(agora * 1.27) + agito * 0.6; v.z = agito * 0.7 * sin(agora * 0.91 + 2); }
+
     // Rosto cheio de alegria já abre a boca do modelo; falando, ela cede lugar aos visemas.
     CARAS.forEach((nome, i) => rosto.setValue(nome, cara.expr[i] * (fala > 0.05 ? 0.55 : 0.8)));
     VOGAIS.forEach((nome, i) => rosto.setValue(nome, visemas[i]));
-    piscar -= dt; if (piscar < -0.16) piscar = 1.4 + random() * 4.2;
+    piscar -= dt; if (piscar < -0.16) piscar = random() < 0.16 ? 0.09 : 1.6 + random() * 4.2;
     rosto.setValue('blink', cara.expr[0] > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0));
-    vrm.update(dt);
-    return fala > 0 || gesto || segue;
+    vrm.update(dt); enquadrar(emCena, suave);
+    return fala > 0 || emCena.length > 0 || segue;
+  }
+  /** A câmera recua o quanto for preciso para as mãos do gesto ficarem na tela. */
+  function enquadrar(emCena, suave) {
+    const falta = emCena.reduce((m, { saindo, alcance: [alto, largo] }) => (saindo ? m : max(m, (alto + 0.21) / MEIA_TELA, min(1.35, (largo + 0.03) / (MEIA_TELA * camera.aspect)))), 1);
+    afasta = suave(afasta, falta, falta > afasta ? 6 : 2.2);
+    camera.position.set(0, cabeca - 0.17 + 0.04 * afasta, LONGE * afasta); camera.lookAt(0, cabeca - 0.17, 0);
   }
   let vivo = false;
   function quadro(ms) {
@@ -80,11 +101,14 @@ export async function criarCorpo(tela, { modelo, reserva, repouso, boca, calmo }
   let naTela = true;
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela) chamada = requestAnimationFrame(quadro); };
   document.addEventListener('visibilitychange', ligar); new IntersectionObserver(([e]) => { naTela = e.isIntersecting; ligar(); }).observe(tela); ligar();
+  // O catálogo e os clipes chegam depois da primeira imagem; os da conversa vêm antes, para a fala não esperar.
+  const catalogo = fetch(animacao('index.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then(async (f) => { fichas = f; movimentos.estado(estado); return f; });
+  catalogo.then(async (f) => { for (const n of Object.keys(f).filter((o) => f[o].kind === 'talk' || o === 'listen' || o === 'think')) await movimentos.trazer(n).catch(() => {}); });
   return {
     vestir,
-    humor: (nome) => { humor = { ...NEUTRA, ...poses.emotions[nome] }; },
-    gesto: (nome) => { if (GESTOS[nome]) gesto = { inicio: performance.now() / 1000, dura: GESTOS[nome][0], mover: GESTOS[nome][1] }; },
-    estado: (novo) => { estado = novo; },
+    humor: (nome) => { humor = { ...NEUTRA, ...poses.emotions[nome] }; movimentos.humor(nome); },
+    gesto: async (nome) => { await catalogo; movimentos.gesto(nome); },
+    estado: (novo) => { estado = novo; movimentos.estado(novo); },
     olhar: (x, y) => Object.assign(mira, { x, y, ate: performance.now() / 1000 + 2.5 }),
   };
 }
