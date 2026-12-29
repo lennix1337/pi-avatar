@@ -95,7 +95,13 @@ class RemoteVoice(VoiceIO):
     async def start(self) -> None:
         self._spawn(self._warm())
         if self.natural:
-            self._spawn(self.natural.load())
+            self._spawn(self._load_natural())
+
+    async def _load_natural(self) -> None:
+        await self.natural.load()
+        # A primeira boca carrega as contas dela e leva um segundo: aqui, não no meio da primeira frase.
+        hum = 0.2 * np.sin(np.arange(NATURAL_RATE // 2, dtype=np.float32) * 0.05)
+        await asyncio.get_running_loop().run_in_executor(self._ear_pool, Follower("Oi, tudo bem?", NATURAL_RATE, FPS).mouth, hum)
 
     async def _warm(self) -> None:
         await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm, self.fillers)
