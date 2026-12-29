@@ -54,7 +54,7 @@ class Work:
                  on_change: Callable[[dict[str, Any]], None] = lambda board: None, open_url: Callable[[str], None] = lambda url: None):
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
-        self.game = None   # `Game`, quando há um mundo do Minecraft para ela entrar
+        self.game = None   # `Games`, quando há jogo para ela
         self.instant = None   # `Instant`, quando um corpo mexe no PC dele na hora
         self.eyes = None   # `Eyes`, quando um corpo pode mostrar a tela dele
         self.screen: Callable[[], str] = lambda: ""
@@ -90,6 +90,8 @@ class Work:
     def _take(self, board: dict[str, Any]) -> None:
         if self.hands and self.hands.task:
             board = {**board, "hands": {"task": self.hands.task, "step": self.hands.step}}
+        if self.game and "links" in board:
+            board = {**board, "links": self.game.links(board["links"])}
         if board == self.board:
             return
         before, self.board = self.board, board
