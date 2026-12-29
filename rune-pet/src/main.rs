@@ -432,6 +432,12 @@ impl PetAppState {
         ice::Place { stand: self.pet.anchor(), floor: stream::Lens::small().floor, k: self.view.k }
     }
 
+    /// Where she stands on the desktop in metres, right and up, and the time of the ice.
+    pub fn ice_grain(&self) -> [f32; 3] {
+        let (x, y) = self.pet.anchor();
+        [x / self.view.k, -y / self.view.k, self.pet.ice().clock]
+    }
+
     pub fn has_ice(&self) -> bool {
         !self.pet.ice().is_empty()
     }

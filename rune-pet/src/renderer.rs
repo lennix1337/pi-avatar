@@ -51,7 +51,8 @@ pub fn window_view_proj() -> Mat4 {
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
     srgb_encode: u32,
-    _pad: [u32; 3],
+    /// For her ice: where she stands on the desktop, in metres, and the time.
+    ice: [f32; 3],
 }
 
 #[repr(C)]
@@ -390,7 +391,7 @@ impl VrmCompositor {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<PropVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32],
                 })],
             },
             primitive: wgpu::PrimitiveState::default(),
@@ -425,7 +426,7 @@ impl VrmCompositor {
             contents: bytemuck::bytes_of(&FrameUniforms {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 srgb_encode: 0,
-                _pad: [0; 3],
+                ice: [0.0; 3],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -716,7 +717,7 @@ impl Compositor<PetAppState> for VrmCompositor {
         let frame_u = FrameUniforms {
             view_proj,
             srgb_encode,
-            _pad: [0; 3],
+            ice: f.rt.state.ice_grain(),
         };
         f.write_buffer(&gpu.frame_uniform_buf, 0, bytemuck::bytes_of(&frame_u));
 
