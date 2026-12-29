@@ -14,11 +14,12 @@ export function criarDanca({ livre, dancar }) {
     conta += passo + Math.max(-0.35 * passo, Math.min(0.35 * passo, falta * dt * 3)); return conta;
   };
   return {
-    ouvir({ period, ago }) { batida = period > 0 ? { em: agora() - ago, periodo: period, ate: agora() + VALE } : undefined; },
+    /** Sem música, a conta segue no último tempo até ela sair do passo: parar a conta congelaria o corpo. */
+    ouvir({ period, ago }) { if (period > 0) batida = { em: agora() - ago, periodo: period, ate: agora() + VALE }; else if (batida) batida.ate = 0; },
     passar() {
       if (!batida || agora() > batida.ate || agora() < pode || !livre()) return;
       const nome = Object.keys(DANCAS)[vez++ % 5], segundos = BATIDAS * batida.periodo; pode = agora() + segundos + DESCANSO;
-      dancar(nome, { segundos, ponto: () => (contar() / DANCAS[nome]) % 1 });
+      dancar(nome, { segundos, ponto: () => (contar() / DANCAS[nome]) % 1, toca: () => agora() < batida.ate });
     },
   };
 }

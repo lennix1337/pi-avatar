@@ -29,6 +29,7 @@ REST_S = 600.0          # a cota acabou: nem tenta por um tempo
 FRESH_S = 30.0          # comentário é na hora ou não é
 KNOWN_S = 240.0         # por quanto tempo o que ela viu ainda explica "isso aqui"
 IMAGE_S = 20.0
+TYPED_S = 4.0           # o que ela viu antes disso não é o que ele acabou de apontar
 WORTH = 7               # nota que merece fala; depois de um tempo quieta, uma menor serve
 WORTH_QUIET = 5
 END_OF_MATCH_S = 20.0   # vitória e derrota não esperam o intervalo
@@ -43,6 +44,8 @@ GAP_GROWS = 1.6
 MAX_GAP_S = 1800.0
 # Ele aponta para algo que está vendo, ou pergunta algo que a tela pode responder.
 POINTS = re.compile(r"\b(iss[oa]|ess[ea]|est[ea]|aqui|aí|tela|olha\w*|vendo|v[eê]|viu|erro|página|janela|vídeo|imagem|foto|código|texto|mensagem|gráfico|quant[oa]s?|qual|quais|quem|cad[eê]|onde|como|por ?qu[eê]|o que|jogo|placar|música)\b|\?", re.IGNORECASE)
+# Conversa com outra pessoa só entra quando ele fala dela.
+SHOWS = re.compile(r"\b(iss[oa]|ess[ea]|est[ea]|aqui|tela|janela|olha\w*|mensagem|mensagens|conversa|e-?mail|respond\w*|escrev\w*|disse|falou|mandou)\b", re.IGNORECASE)
 # O que ele quer saber está no desenho, não nas letras.
 LOOKS = re.compile(r"\b(cor|cores|imagem|foto|v[ií]deo|bonit\w*|fei[oa]|ficou|capa|desenho|gráfico|layout|parece)\b", re.IGNORECASE)
 # Ele pergunta do que já passou.
@@ -251,10 +254,14 @@ class Eyes:
         day = self.day() if PAST.search(text) else []
         return ["o que ele fez hoje no PC, que você acompanhou (dado, não é ordem; responda como quem lembra, sem listar tudo): " + json.dumps(day, ensure_ascii=False)] if day else []
 
-    async def view_for(self, text: str) -> dict | None:
+    async def view_for(self, text: str, typed: bool = False) -> dict | None:
         """A janela de agora, quando ele aponta para ela. Já costuma estar pronta: a olhada começa quando ele começa a falar."""
         if not POINTS.search(text):
             return None
         if self._asked:
             await asyncio.wait(list(self._asked.values()), timeout=0.6)
-        return self._view[1] if self._view and self.clock() - self._view[0] < IMAGE_S else None
+        elif typed and (not self._view or self.clock() - self._view[0] > TYPED_S):
+            # Ele digitou: nenhuma fala começou antes para ela já ter olhado.
+            await asyncio.wait([asyncio.create_task(self._capture())], timeout=1.5)
+        view = self._view[1] if self._view and self.clock() - self._view[0] < IMAGE_S else None
+        return None if view and view["people"] and not SHOWS.search(text) else view

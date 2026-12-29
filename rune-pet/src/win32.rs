@@ -526,14 +526,40 @@ mod imp {
         out
     }
 
-    /// The window he works in, and what it says it is. None for the desktop itself and for her.
+    /// The window he works in. When it is hers that is in front, because he types to her, it is the one right behind.
+    unsafe fn his_window() -> HWND {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, WS_EX_TOOLWINDOW};
+        // SAFETY: read-only queries; every handle comes from Windows just before it is used.
+        unsafe {
+            let mut window = GetForegroundWindow();
+            let (mut pid, me) = (0, std::process::id());
+            GetWindowThreadProcessId(window, &mut pid);
+            if window.is_null() || pid != me {
+                return window;
+            }
+            for _ in 0..400 {
+                window = GetWindow(window, GW_HWNDNEXT);
+                if window.is_null() {
+                    break;
+                }
+                GetWindowThreadProcessId(window, &mut pid);
+                let tool = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+                if pid != me && !tool && IsWindowVisible(window) != 0 && IsIconic(window) == 0 && !is_window_cloaked(window) && !is_excluded_window_class(window) {
+                    break;
+                }
+            }
+            window
+        }
+    }
+
+    /// The window he works in, and what it says it is. None for the desktop itself.
     pub fn front_window() -> Option<FrontWindow> {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
         use windows_sys::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo, GetWindowTextW};
         const ES_PASSWORD: u32 = 0x20;
         // SAFETY: read-only queries into sized buffers; `program_name` closes the handle.
         unsafe {
-            let front = GetForegroundWindow();
+            let front = his_window();
             let mut pid = 0;
             let thread = GetWindowThreadProcessId(front, &mut pid);
             if front.is_null() || pid == std::process::id() || is_excluded_window_class(front) || IsIconic(front) != 0 {
@@ -606,7 +632,7 @@ mod imp {
         let mut pid = 0;
         // SAFETY: the handle is closed by `program_name`.
         unsafe {
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            GetWindowThreadProcessId(his_window(), &mut pid);
             let path = program_path(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
             (stem(&path), crate::eyes::is_game(&path))
         }

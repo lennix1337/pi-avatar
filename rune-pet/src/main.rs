@@ -96,6 +96,8 @@ struct Pc {
     game: bool,
     /// Nobody is at the PC: nothing was touched for a while and nothing plays for him to watch.
     away: bool,
+    /// Not a hand on anything for so long that even a film or a game plays to an empty chair.
+    gone: bool,
     full_for: u32,
     told_memory: Option<Instant>,
     told_disk: Option<Instant>,
@@ -113,8 +115,9 @@ impl Pc {
         self.call = win32::in_call();
         (self.app, self.game) = win32::front_program();
         let still = win32::local_idle_and_hour().map_or(0, |(idle, _)| idle);
-        self.away = still > AWAY_SEC && (still > WATCHING_SEC || reading::playing().is_none());
-        eyes::set_alone(self.away && !self.call && !self.game);
+        self.gone = still > WATCHING_SEC;
+        self.away = still > AWAY_SEC && (self.gone || reading::playing().is_none());
+        eyes::set_alone(self.away && !self.call && (self.gone || !self.game));
         self.deaf_for = if self.away { 0 } else if audio::deaf() { self.deaf_for + 1 } else { 0 };
         if self.deaf_for >= DEAF_LOOKS && due(self.told_deaf, 24) {
             self.told_deaf = Some(Instant::now());
@@ -761,7 +764,7 @@ impl PetAppState {
         for line in pc.lines.drain(..) {
             companion::send(line);
         }
-        let busy = if pc.call { "call" } else if pc.game { "game" } else if self.manners.hide { "full" } else if pc.away { "away" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
+        let busy = if pc.call { "call" } else if pc.game && !pc.gone { "game" } else if self.manners.hide && !pc.gone { "full" } else if pc.away { "away" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
         let told = (busy, pc.app.clone());
         drop(pc);
         if told != self.told {
