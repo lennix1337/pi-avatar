@@ -41,6 +41,12 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
 MAX_WRITTEN = 1500
+OWN_ODDS = 0.45     # entre um assunto dele e uma coisa dela
+CONTINUE_ODDS = 0.7
+STARTS = (
+    "uma aposta com ele, com um prazo e um prêmio bobo", "um ranking seu, com o primeiro lugar já decidido e defendido", "uma opinião firme e discutível sobre um gosto (música, jogo, cor, palavra, filme)",
+    "uma coleção sua de coisas que existem em palavras (palavras bonitas, desculpas, nomes de cor)", "uma coisa que você decidiu aprender, e por onde começou", "uma história curta que você está inventando, em capítulos, e o primeiro deles",
+)
 MAX_SUBJECTS = 40   # assuntos já puxados, para não voltar a eles
 LAST_LINES = 8   # falas dela que um carinho não pode repetir
 USER_TALKING_EXPIRY_S = 15.0
@@ -342,6 +348,8 @@ class Companion:
 
     def _own_subject(self, hour: int) -> Trigger | None:
         """Um assunto dele, que ela ainda não puxou, no lugar de uma bobagem qualquer."""
+        if self.rng.random() < OWN_ODDS:
+            return self._own_life()
         told = self.memory.data.subjects
         found = self.work.subject(hour, [f for f in self.memory.data.facts if self.cfg.user_name and f.startswith(self.cfg.user_name)], told, self.rng)
         if not found:
@@ -350,6 +358,15 @@ class Companion:
         self.memory.data.subjects = [*told, key][-MAX_SUBJECTS:]
         self.memory.save()
         return Trigger("silence", f"ninguém falou durante um tempo. Puxe este assunto em uma ou duas frases curtas, com a sua opinião ou uma ideia concreta, como quem estava pensando nisso; não leia como relatório nem invente dado: {subject}")
+
+    def _own_life(self) -> Trigger:
+        """Ela puxa uma coisa dela: continua uma que já existe ou começa outra, que a memória passa a guardar."""
+        own, today = self.memory.data.own, self.eyes.topics() if self.eyes else []
+        rules = ("Uma ou duas frases curtas, específicas, com uma imagem que só você teria. Sua vida é no PC dele: nada de ter comido, viajado ou encontrado gente. Invente só sobre você: não diga que algo aconteceu com ele, no PC, num programa ou num arquivo se não estiver no dado. Não peça opinião por educação"
+                 + (f". Se couber, ligue ao que ele fez hoje (dado): {json.dumps(today, ensure_ascii=False)}" if today else ""))
+        if own and self.rng.random() < CONTINUE_ODDS:
+            return Trigger("silence", f"ninguém falou durante um tempo. Continue esta coisa sua, com um passo novo: avançou, deu errado, mudou de ideia ou cobrou a aposta (sem inventar o que ele fez): {json.dumps(self.rng.choice(own), ensure_ascii=False)}. {rules}")
+        return Trigger("silence", f"ninguém falou durante um tempo. Comece uma coisa sua que dê para continuar nos próximos dias: {self.rng.choice(STARTS)}. {rules}")
 
     # --- contexto de tempo -------------------------------------------
     def _time_context(self, force: bool = False) -> list[str]:
