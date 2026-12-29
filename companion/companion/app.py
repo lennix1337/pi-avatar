@@ -17,6 +17,7 @@ from .brain.chunker import SentenceChunker
 from .brain.initiative import NEAR_S, Harness, Initiative, Trigger, line_key, read_harness
 from .brain.llm import LLM, LLMError, QUOTA_ERROR
 from .brain.memory import Memory
+from .brain.movimentos import Body
 from .brain.reflexes import Reflexes
 from .brain.reminders import Reminders
 from .brain.sense import Sense
@@ -88,6 +89,7 @@ class Companion:
         self._image: str | None = None
         self.reflexes, self._ready_line = Reflexes(self.rng), ""
         self.reminders = Reminders(memory.path.with_name("lembretes.json"))
+        self.body = Body(memory.path.with_name("movimentos.json"), self.rng, self._send)
         self._interrupt_note: str | None = None
         self._last_user_wall = 0.0
         self._last_band: str | None = None
@@ -240,7 +242,7 @@ class Companion:
                 self.sense.received()
                 day_note = f"é o primeiro encontro de hoje: {day.reason}"
         context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context(text) if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
-        context += [*([day_note] if day_note else []), *self.reminders.context()]
+        context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context()]
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
@@ -381,7 +383,7 @@ class Companion:
             return
         trig = game or news or (None if quiet else self.sense.notice()) or (self.eyes and (self.eyes.stuck() or self.eyes.comment(night=quiet))) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
         if trig and trig.kind == "silence" and self.work:
-            trig = self._own_subject(lt.tm_hour) or trig
+            trig = self.body.whim() or self._own_subject(lt.tm_hour) or trig
         if trig:
             context = [*self._time_context(force=True), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
             if trig.kind == "back" and self.eyes and (day := self.eyes.day()):
@@ -484,7 +486,7 @@ class Companion:
             self._need_seed = False
             lt = self.localtime()
             seed = persona.seed_block(self.memory, self.cfg, persona.clock_line(lt.tm_hour, lt.tm_min, lt.tm_wday, lt.tm_mday, lt.tm_mon))
-            prompt = f"{seed}\n{prompt}"
+            prompt = f"{seed}\n{self.body.memory()}{prompt}"
         self._session_turns += 1
         return prompt
 
@@ -500,6 +502,7 @@ class Companion:
         self._said, self._partial = [], ""
         self._emotion = "neutral"   # o tom de uma resposta não sobra para a seguinte
         self._chain, self._last_id = [], None
+        self.body.begin(may_show=bool(user_text))
         self._halted = False
         self._set_state(listening=False, thinking=True, speaking=False)
         queue: asyncio.Queue = asyncio.Queue()
@@ -616,6 +619,8 @@ class Companion:
         emotion = seg.emotion or self._emotion
         self._emotion = emotion
         speak = None
+        if self.body.ride(seg):
+            return   # o movimento veio depois da última frase: vai junto com ela, não depois
         if seg.text or seg.laugh:
             extra = {**({"on_first_audio": on_audio} if on_audio else {}), **({"lang": seg.lang} if seg.lang and self.work else {}),
                      **({"laugh": seg.laugh} if seg.laugh and self.work else {})}
@@ -624,22 +629,25 @@ class Companion:
         prev = self._chain[-1] if self._chain else None
         self._chain.append(asyncio.create_task(self._present(prev, seg, emotion, speak)))
 
+    def _gesture(self, seg: Segment) -> None:
+        if not self.body.perform(seg):
+            for g in seg.gestures:
+                self._send(protocol.gesture(g))
+
     async def _present(self, prev: asyncio.Task | None, seg: Segment, emotion: str, speak: asyncio.Future | None) -> None:
         """Mostra a frase (gestos, legenda, estado) quando a anterior termina, que é quando ela começa a soar."""
         try:
             if prev is not None:
                 await prev
             if speak is None:
-                for g in seg.gestures:
-                    self._send(protocol.gesture(g))
+                self._gesture(seg)
                 if seg.emotion:
                     self._send(protocol.emotion(seg.emotion, 0.8))
                 return
             sid = self._next_id()
             # O corpo faz o gesto quando a frase soa: vai depois de `say`, e a voz segura os dois.
             self._send(protocol.say(sid, seg.text, emotion))
-            for g in seg.gestures:
-                self._send(protocol.gesture(g))
+            self._gesture(seg)
             self._set_state(thinking=False, speaking=True)
             self._partial = seg.text
             await speak
@@ -669,6 +677,8 @@ class Companion:
             if self._reminder_cuts >= 2:
                 self.reminders.done()
                 self._reminder_cuts = 0
+        if not spoken and trigger and self.body.moved:
+            self.initiative.on_companion_spoke(self.clock(), initiated=trigger.kind in INITIATED_KINDS)   # sem palavras, mas foi a vez dela
         if not spoken and not failed:
             if cancelled and user_text:
                 # ele falou por cima antes dela dizer qualquer coisa: a próxima fala se junta a esta

@@ -6,6 +6,7 @@ import poses from '../../poses.json';
 import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
 import { criarCabelo } from './cabelo.js';
+import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js';
 import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 import { criarPresenca, mola } from './presenca.js';
@@ -65,6 +66,8 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   const guardar = (o) => { if (!limpos.has(o)) limpos.set(o, o.quaternion.clone()); };
   const some = (nome, x, y, z) => { const o = osso(nome); if (o) { guardar(o); o.rotation.x += x; o.rotation.y += y; o.rotation.z += z; } };
 
+  const livre = criarCorpoLivre({ osso: (nome) => osso(nome), guardar });
+
   /** Ela é uma só: `aqui` diz se está nesta página; `espera`, quanto falta para sair da área de trabalho; `lugar` vai de 0 (fora) a 1. */
   const vinda = { aqui: true, espera: 0, lugar: 1, neve: { tempo: 9, peso: 1, ficha: { fx: [{ kind: 'swirl', bone: 'chest', at: [0, -0.05, 0.05], from: 0, until: 1.5, count: 70, size: 0.42 }, { kind: 'dust', bone: 'chest', at: [0, 0, 0.1], from: 0.15, until: 1.5, count: 110, size: 0.6 }] } } };
   /** Salta para dentro da página e para fora dela; devolve quanto as mãos já podem segurar. */
@@ -81,9 +84,10 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const suave = (de, para, ritmo) => de + (para - de) * (1 - exp(-dt * ritmo)), quieto = calmo();
     // O mixer só reescreve o osso cujo valor mudou: sem desfazer, a soma do quadro anterior ficaria e a cabeça giraria sem parar.
     for (const [o, antes] of limpos) o.quaternion.copy(antes);
-    limpos.clear(); movimentos.mover(dt, quieto); const segura = passar(dt);
+    limpos.clear(); livre.desfazer(); movimentos.mover(dt, quieto); const segura = passar(dt);
     // Nos clipes em que o rosto vira de propósito, os olhos vão junto em vez de ficar presos no cursor.
-    const emCena = movimentos.emCena(), solto = emCena.reduce((m, c) => max(m, c.ficha.turns ? c.peso : 0), 0);
+    const emCena = movimentos.emCena(), inventados = emCena.filter((c) => c.livre); livre.tronco(inventados);
+    const solto = emCena.reduce((m, c) => max(m, c.ficha.turns ? c.peso : 0), 0);
     const doGesto = emCena.findLast((c) => c.ficha.face && !c.saindo), humor = presenca.feicao(agora), feicao = doGesto ? { ...NEUTRA, ...poses.emotions[doGesto.ficha.face] } : carinho > 0.5 ? { ...NEUTRA, ...poses.emotions.happy } : humor;
     // Com os traços à parte, cada emoção usa os dela; sem eles, vale a mistura das cinco expressões do formato VRM.
     const comTracos = Boolean(tracos.BRW_Angry), dele = comTracos ? feicao.shapes ?? {} : {};
@@ -110,6 +114,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     if (abre) for (const [lado, s] of [['left', 1], ['right', -1]]) { frente.set(s, 0, 0).applyQuaternion(osso(`${lado}UpperArm`).quaternion); const caido = min(1, max(0, (-frente.y - 0.72) / 0.2)); if (caido) some(`${lado}UpperArm`, 0, 0, s * abre * caido); }
 
     if (tela.dataset.orbe) segurar(emCena, suave, agora, quieto, segura);
+    livre.bracos(inventados);
     alvo.position.set(olhos.x * 1.6, cabeca + olhos.y * 1.1, 2.2);
     if (solto) { const c = osso('head'); c.getWorldPosition(nuca); frente.set(0, 0, 2.2).applyQuaternion(c.getWorldQuaternion(giro)).add(nuca); alvo.position.lerp(frente, solto); }
     cabelo.mover(agora, quieto);
@@ -142,14 +147,14 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   }
   /** As duas mãos ficam no orbe; falando, a direita se solta para gesticular, e um gesto pedido solta as duas. Nos movimentos com o orbe, o clipe leva as mãos e o orbe junto. */
   function segurar(emCena, suave, agora, quieto, segura) {
-    const solta = (c) => (c.papel === 'gesto' && c.ficha.arms !== false) || (c.papel === 'acaso' && (c.alcance[0] > 0 || c.ficha.orb)), gesto = emCena.reduce((m, c) => max(m, solta(c) ? c.peso : 0), 0);
+    const solta = (c) => (c.papel === 'gesto' && c.ficha.arms !== false) || (c.papel === 'acaso' && (c.alcance[0] > 0 || c.ficha.orb)), gesto = (nome) => emCena.reduce((m, c) => max(m, c.livre ? livre.ocupa(c, nome) : solta(c) ? c.peso : 0), 0);
     direita = suave(direita, estado.speaking && !quieto ? 1 : 0, 3);
     const quer = PARADO.map((v, i) => v + (FALANDO[i] - v) * direita); for (const c of emCena) if (c.ficha.orb || (c.papel === 'gesto' && c.ficha.arms !== false)) (c.ficha.orb ? chaves(c.ficha.orb, c.tempo) : DE_LADO).forEach((v, i) => { quer[i] += (v - quer[i]) * c.peso; });
     quer.forEach((v, i) => { luzDele[i] = v; }); gelo = emCena.reduce((m, c) => (c.ficha.ice ? max(m, chaves(c.ficha.ice, c.tempo)[0] * c.peso) : m), 0);
     orbe.set(luzDele[0], cabeca - ORBE.abaixo + luzDele[1], ORBE.frente + luzDele[2]);
     for (const [nome, s] of [['left', 1], ['right', -1]]) {
       for (const o of ossosDoAbraco(nome)) if (osso(o)) guardar(osso(o));
-      const peso = segura * (1 - gesto) * (s < 0 ? 1 - direita : 1); if (peso > 0.001) envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio * luzDele[3], peso, onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
+      const peso = segura * (1 - gesto(nome)) * (s < 0 ? 1 - direita : 1); if (peso > 0.001) envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio * luzDele[3], peso, onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
     }
     const { forca = 1, cor } = brilho?.() ?? {}; if (cor) clarao.color.setRGB(...cor);
     clarao.position.copy(orbe); clarao.intensity = 0.13 * forca * (0.4 + 0.6 * luzDele[3]); luz.intensity = 1.7; ambiente.intensity = 0.75;
@@ -177,6 +182,11 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     ultimo = ms; tempo.update(ms); vivo = mexer(min(tempo.getDelta(), 0.05), ms / 1000); pintor.render(cena, camera);
     // Fora daqui, nada se mexe nem é desenhado.
     if (!vinda.aqui && vinda.lugar === 0) cancelAnimationFrame(chamada);
+  }
+  /** O ponto da página, em pixels, no plano um pouco à frente dela. */
+  function noEspaco(x, y) {
+    const r = tela.getBoundingClientRect(); dedo.set((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(camera).sub(camera.position);
+    return dedo.multiplyScalar((0.35 - camera.position.z) / dedo.z).add(camera.position).clone();
   }
   /** Esconde o contorno que ficaria fino demais: serrilha a borda e desenha cada malha outra vez. */
   function contornar() {
@@ -212,6 +222,11 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     acenar: (forca) => presenca.acenar(relogio(), forca),
     escutar: (nivel, dt) => presenca.escutar(nivel, dt, relogio()),
     gesto: async (nome) => { await catalogo; movimentos.gesto(nome); },
+    /** Um movimento que o cérebro descreveu em números; `alvo()` devolve o ponto da página, em pixels, que a mão de `aim` aponta. */
+    compor: (m, alvo) => { const roteiro = lerMovimento(m); if (!roteiro) { console.warn('movimento malformado, ignorado:', m.id); return; } if (alvo) roteiro.alvo = () => noEspaco(...alvo()); else roteiro.mira = undefined; if (vinda.aqui) movimentos.compor(roteiro); },
+    /** Mostra um ponto da página: aponta, encosta, espia ou só olha. */
+    mostrar: (how, alvo) => { const onde = noEspaco(...alvo()), roteiro = roteiroDeMostrar(how, onde.x / 0.7, (onde.y - cabeca) / 0.6); roteiro.alvo = () => noEspaco(...alvo()); if (vinda.aqui) movimentos.compor(roteiro); },
+    interromper: () => movimentos.interromper(),
     dancar: async (nome, compasso) => { await catalogo; movimentos.dancar(nome, compasso); },
     estado: (novo) => { estado = novo; movimentos.estado(novo); },
     sabe: (nome) => Boolean(fichas[nome]) && (fichas[nome].kind !== 'orb' || Boolean(tela.dataset.orbe)),

@@ -136,13 +136,14 @@ class BodyServer:
     def send(self, msg: dict[str, Any]) -> None:
         if msg.get("t") == "mouth":
             return  # a boca vai dentro de `audio`
-        if msg.get("t") in ("say", "gesture") and self.hold_caption(msg):
+        if msg.get("t") in ("say", "gesture", "move", "show") and self.hold_caption(msg):
             return
         self.broadcast(msg)
 
     def broadcast(self, msg: dict[str, Any], but: Body | None = None) -> None:
         text = json.dumps(msg, ensure_ascii=False, separators=(",", ":"))
-        for body in list(self.bodies):
+        # Só o corpo em que ela está procura o que mostrar e responde.
+        for body in [self.home] if msg.get("t") == "show" and self.home else list(self.bodies):
             if body is not but:
                 body.send(text)
 

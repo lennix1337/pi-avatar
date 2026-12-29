@@ -67,5 +67,14 @@ def gesture(name: str) -> dict[str, Any]:
     return {"t": "gesture", "name": name}
 
 
+def move(id: str, seconds: float, keys: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
+    """Um movimento que ela inventou, já em números (brain/corpo.py)."""
+    return {"t": "move", "id": id, "seconds": seconds, "loop": False, **more, "keys": keys}
+
+
+def show(id: int, to: dict[str, Any], how: str) -> dict[str, Any]:
+    return {"t": "show", "id": id, "to": to, "how": how}
+
+
 def end(id: str) -> dict[str, Any]:
     return {"t": "end", "id": id}

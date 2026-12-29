@@ -2,6 +2,7 @@ import { criarCorpo } from './corpo.js';
 import { Microfone, Voz, verTela } from './som.js';
 import { criarVida } from './vida.js';
 import { criarDanca } from './danca.js';
+import { acharTexto, criarAnel } from './mostrar.js';
 
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
@@ -57,15 +58,33 @@ function passou({ clientX, clientY, timeStamp }) {
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
 
-const SO_DELA = new Set(['state', 'say', 'emotion', 'gesture', 'beat', 'end', 'heard']);
+/** O que está escrito na página, o cursor, a parte aberta ou um ponto dela: devolve onde fica agora, em pixels, e o elemento, se houver. */
+const meio = (e) => () => { const { left, top, width, height } = e.getBoundingClientRect(); return [left + width / 2, top + height / 2]; };
+function alvoDe({ text, cursor, window: janela, at } = {}) {
+  if (typeof text === 'string') { const e = acharTexto(text); return e && { onde: meio(e), e }; }
+  if (cursor) return ponteiro && { onde: () => ponteiro };
+  if (janela) { const e = $('.fora .tela') ?? $('main') ?? document.body; return { onde: meio(e) }; }
+  return Array.isArray(at) && at.every(Number.isFinite) ? { onde: () => [at[0] * innerWidth, at[1] * innerHeight] } : undefined;
+}
+let ponteiro; const anel = criarAnel(() => calmo.matches);
+function mostrar({ id, to, how }) {
+  const alvo = corpo && alvoDe(to);
+  if (!alvo) { enviar({ t: 'did', id, ok: false, why: corpo ? 'não achei' : 'ainda não cheguei aqui' }); return; }
+  if (alvo.e) { const r = alvo.e.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) alvo.e.scrollIntoView({ block: 'center' }); anel.mostrar(alvo.e); }
+  const [x, y] = alvo.onde(); olharPara(x, y, 2.6); corpo.mostrar(how, alvo.onde); enviar({ t: 'did', id, ok: true });
+}
+
+const SO_DELA = new Set(['state', 'say', 'emotion', 'gesture', 'move', 'show', 'beat', 'end', 'heard']);
 const recebe = {
   state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', Boolean(m.listening)); palco.classList.toggle('pensando', Boolean(m.thinking && !m.speaking)); palco.classList.toggle('falando', Boolean(m.speaking)); convidar(); },
   say: (m) => { dizer(m.text); sentir(m.emotion); },
   emotion: (m) => sentir(m.name),
   gesture: (m) => corpo?.gesto(m.name),
+  move: (m) => { const alvo = m.aim && alvoDe(m.aim.to); corpo?.compor(m, alvo?.onde); if (alvo) olharPara(...alvo.onde(), Math.min(4, m.seconds)); },
+  show: mostrar,
   beat: (m) => danca.ouvir(m),
   audio: (m) => acertar(m.words, voz.tocar(m)),
-  stop: () => voz.calar(),
+  stop: () => { voz.calar(); corpo?.interromper(); },
   end: () => { calarLegenda(2500); sentir('neutral'); },
   // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.
   heard: (m) => { dizer(m.text, true); corpo?.acenar(1); },
@@ -74,7 +93,7 @@ const recebe = {
     const fora = palco.classList.contains('ausente'); if (fora !== you) return;
     palco.classList.toggle('ausente', !you); corpo?.presente(you, SALTO);
     recebe.state(you ? conversa : {});
-    if (!you) { saiu = performance.now(); calarLegenda(0); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
+    if (!you) { saiu = performance.now(); calarLegenda(0); anel.tirar(); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
   },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
@@ -116,7 +135,7 @@ campo?.addEventListener('input', () => mirar(campo, 1.6)); campo?.form.addEventL
 palco.addEventListener('entregue', ({ detail }) => enviar({ t: 'wrote', text: detail }));
 for (const sinal of ['pointermove', 'keydown', 'scroll']) addEventListener(sinal, vida.presente, { passive: true });
 addEventListener('pointerdown', (e) => { if (!botoes.som.contains(e.target)) ligarSom(); });
-addEventListener('pointermove', (e) => { olharPara(e.clientX, e.clientY); passou(e); }, { passive: true });
+addEventListener('pointermove', (e) => { ponteiro = [e.clientX, e.clientY]; olharPara(e.clientX, e.clientY); passou(e); }, { passive: true });
 for (const sinal of ['focus', 'blur']) addEventListener(sinal, olhar);
 document.addEventListener('visibilitychange', () => { olhar(); if (!document.hidden) vida.voltou(); else { vida.saiu(); if (!microfone.ligado) voz.calar(); } });
 
