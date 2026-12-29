@@ -115,9 +115,13 @@ class Work:
         self._news = []
         return Trigger("day", GOOD_DAY)
 
+    def answer(self) -> Trigger | None:
+        """O resultado do que ele pediu."""
+        return self._answers.pop(0) if self._answers else None
+
     def news(self) -> Trigger | None:
-        if self._answers:
-            return self._answers.pop(0)
+        if answer := self.answer():
+            return answer
         now = time.monotonic()
         self._news = [(at, line) for at, line in self._news if now - at < NEWS_OLD_S]
         if not self._news or now - self._news_at < NEWS_EVERY_S:
