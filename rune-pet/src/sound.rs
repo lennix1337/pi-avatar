@@ -25,7 +25,7 @@ pub enum Order {
 pub fn obey(id: u64, order: Order) {
     let _ = std::thread::Builder::new().name("sound".into()).spawn(move || {
         let ok = run(order).unwrap_or(false);
-        companion::send(protocol::sound_line(id, ok));
+        companion::send(protocol::did_line(id, ok));
     });
 }
 

@@ -68,7 +68,7 @@ class BodyServer:
         self.on_look: Callable[[str], None] | None = None   # ele escolheu outra personagem em um dos corpos
         self.on_halt: Callable[[], None] | None = None
         self.on_glance: Callable[[dict[str, Any]], None] | None = None
-        self.on_sound: Callable[[dict[str, Any]], None] | None = None
+        self.on_did: Callable[[dict[str, Any]], None] | None = None
         self.on_act: Callable[[Body, dict[str, Any]], None] | None = None
         self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
@@ -240,9 +240,9 @@ class BodyServer:
         elif kind == "glance":
             if self.on_glance:
                 self.on_glance(msg)
-        elif kind == "sound":
-            if self.on_sound:
-                self.on_sound(msg)
+        elif kind == "did":
+            if self.on_did:
+                self.on_did(msg)
         elif kind == "halt":
             if self.on_halt:
                 self.on_halt()

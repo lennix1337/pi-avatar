@@ -280,6 +280,12 @@ fn people(title: &str, program: &str) -> bool {
 }
 
 /// Not for her eyes, by what the window is called.
+/// The song that plays, for "what song is this?". Nothing with her eyes closed.
+pub fn music() -> Option<String> {
+    let p = Some(()).filter(|()| open()).and_then(|()| reading::playing())?;
+    (p.is_music() && !private(&p.title, "")).then(|| if p.artist.is_empty() { p.title } else { format!("{}, de {}", p.title, p.artist) })
+}
+
 fn private(title: &str, program: &str) -> bool {
     const PROGRAMS: [&str; 9] = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "protonpass", "authenticator", "consent", "credentialuibroker"];
     const WORDS: [&str; 44] = [
