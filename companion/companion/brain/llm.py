@@ -17,7 +17,9 @@ from typing import AsyncIterator, Callable
 
 log = logging.getLogger("companion.llm")
 QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
-SPARE_S = 600   # por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
+SPARE_S = 600   # sem cota: por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
+DOWN_S = 120    # o mesmo, quando o provedor caiu ou travou
+FIRST_S = 8.0   # sem nem uma palavra até aqui, o provedor travou: o normal é perto de 1 s
 NO_THINKING = Path(__file__).with_name("sem-pensar.mjs")
 
 
@@ -223,9 +225,11 @@ class PiRpcLLM(LLM):
                     spoke = True
                     yield chunk
         except LLMError as exc:
-            if spoke or not self.spare or self._in_use == self.spare or not QUOTA_ERROR.search(str(exc)):
+            if spoke or not self.spare or self._in_use == self.spare:
                 raise
-            self._spare_until = time.monotonic() + SPARE_S
+            quota = QUOTA_ERROR.search(str(exc))
+            log.warning("o modelo reserva assume: %s", "sem cota" if quota else "o primeiro não respondeu")
+            self._spare_until = time.monotonic() + (SPARE_S if quota else DOWN_S)
             async with aclosing(self._stream(prompt, image)) as chunks:
                 async for chunk in chunks:
                     yield chunk
@@ -246,7 +250,8 @@ class PiRpcLLM(LLM):
                     raise LLMError(str(resp.get("error")))
                 while True:
                     try:
-                        kind, value = await asyncio.wait_for(sink.get(), self.timeout)
+                        waits = min(FIRST_S, self.timeout) if self.first_token_s is None and self.spare and self._in_use != self.spare else self.timeout
+                        kind, value = await asyncio.wait_for(sink.get(), waits)
                     except asyncio.TimeoutError as exc:
                         raise LLMError("o Pi não respondeu a tempo") from exc
                     if kind == "delta":

@@ -143,8 +143,8 @@ ficam presos ao mundo, e `fit` marca os que esticam até a altura da janela.
 
 `src/sense.rs` olha o que ele faz: que uma tecla desceu (nunca qual), o cursor, o ponto de texto e se algo ocupa a tela inteira. Se ela
 cobre o que ele digita, ou o cursor para em cima dela enquanto ele trabalha, ela fica transparente ao clique na hora e vai para o lugar
-menos usado. Se ele vai atrás, é com ela: para e olha. Enquanto ele escreve, nada de acenar nem escalar; com filme ou jogo em tela cheia,
-ela some. Ela é uma só: quando ele olha o painel, `home` a tira daqui, e na volta ela desce planando. `film type` e `film reach` mostram.
+menos usado. Se ele vai atrás, é com ela: para e olha. Enquanto ele escreve, nada de acenar nem escalar; com jogo ou apresentação em tela cheia,
+ela some, e ao lado de um filme ela senta no canto (abaixo). Ela é uma só: quando ele olha o painel, `home` a tira daqui, e na volta ela desce planando. `film type` e `film reach` mostram.
 
 ### Ver a tela dele
 
@@ -153,6 +153,14 @@ Windows e `src/reflex.rs` reage sozinho: música, vídeo, erro no terminal, test
 pede a janela (`glance`) quando quer comentar ou quando ele começa a falar; aí o texto vem do `agent-desktop` das mãos dela, se ele
 estiver neste PC. Senha, banco, compra e navegação privada nunca são olhados, e a decisão é tomada aqui. "Não olhar a tela", na bandeja, desliga tudo.
 `pi-avatar.exe --time-eyes` mede cada parte e grava só os tempos em `%TEMP%\rika-olhos.txt`.
+
+### Assistir junto
+
+`src/sofa.rs` percebe que ele vê um vídeo ou joga e ela senta numa poltrona de gelo no canto, virada para a tela. Enquanto dura, e só aí,
+`src/film.rs` sente o filme cinco vezes por segundo: 40 por 24 pontos da imagem e o volume do que o PC toca viram um número, e quando ele
+salta ela se assusta na hora e avisa o cérebro (`moment`). Só números saem dali; os quatro quadrinhos dos últimos segundos ficam na memória
+e só vão quando o cérebro pede. `--time-film imagens.rgb som.f32` passa um filme gravado pelo mesmo caminho (quadros crus de 160 por 96, cinco por
+segundo, e som de dois canais a 48 000 em `f32`) e grava os momentos em `%TEMP%\rika-filme.txt`. `RIKA_FILM="0 0 2560 1440 full"` com `film lines` a mostra sentada.
 
 `--act "climb side 700"` ou `--act "fall gone air_flail land_sit 800"` repetem uma cena na tela com `--test-instance`; `--frames-file x.csv`
 grava o tempo de cada quadro.

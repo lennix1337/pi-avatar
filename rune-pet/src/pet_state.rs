@@ -38,6 +38,10 @@ const SEAT_HALF_DIP: f32 = 50.0;
 const PENDULUM_DIP: f32 = 105.0;
 const MAX_SWING: f32 = 0.62;
 pub const DRAG_THRESHOLD_DIP: f32 = 5.0;
+/// Her seat of ice among the windows, how high it is, and how long she leaves it alone after she had to make room.
+const SEAT: u64 = u64::MAX;
+const SEAT_DIP: f32 = 72.0;
+const SEAT_WAIT_SEC: f32 = 20.0;
 pub const IDLE_STRETCH_SEC: f32 = 45.0;
 pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0;
 /// Height of her hips in the small window until her model says its own.
@@ -90,6 +94,53 @@ pub enum PetMode {
     Stretch,
     Sleep,
 }
+
+/// Something of hers that he asks for by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trick {
+    /// Onto a window, any way.
+    Up,
+    Down,
+    /// Her soldiers of ice: they take her up, catch her on the way down, or just come.
+    Soldiers,
+    Pillar,
+    Steps,
+    Skate,
+    /// Down from a window on her skates; up first when she is on the floor.
+    Ramp,
+    Spirits,
+}
+
+impl Trick {
+    pub fn read(name: &str) -> Option<Self> {
+        Some(match name {
+            "up" => Self::Up,
+            "down" => Self::Down,
+            "soldiers" => Self::Soldiers,
+            "pillar" => Self::Pillar,
+            "steps" => Self::Steps,
+            "skate" => Self::Skate,
+            "ramp" => Self::Ramp,
+            "spirits" => Self::Spirits,
+            _ => return None,
+        })
+    }
+
+    /// The ice that takes her up.
+    fn climb(self) -> Option<&'static str> {
+        match self {
+            Self::Soldiers => Some("soldiers"),
+            Self::Pillar => Some("pillar"),
+            Self::Steps => Some("steps"),
+            _ => None,
+        }
+    }
+}
+
+/// She has this long to get to what he asked for: a walk to the window may come first.
+const WISH_SEC: f32 = 30.0;
+/// A breath between two things she does.
+const BREATH_SEC: f32 = 0.7;
 
 /// How she stands with something she goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -378,7 +429,12 @@ pub struct PetStateMachine {
     /// The window she sits on and how much of its edge is in sight.
     edge: Option<(u64, i32, i32)>,
     sit_window: Option<WindowCandidate>,
+    /// Hers, made of ice, to watch with him; and how long until she goes back to it after she was sent off.
+    seat: Option<WindowCandidate>,
+    seat_wait: f32,
     candidate_window: Option<WindowCandidate>,
+    /// What he asked for, and how much longer she may take.
+    wish: Option<(Trick, f32)>,
     window_candidates: Vec<WindowCandidate>,
     idle_since_interaction_sec: f32,
     did_idle_stretch: bool,
@@ -444,7 +500,10 @@ impl PetStateMachine {
             visit: 150.0,
             edge: None,
             sit_window: None,
+            seat: None,
+            seat_wait: 0.0,
             candidate_window: None,
+            wish: None,
             window_candidates: Vec::new(),
             idle_since_interaction_sec: 0.0,
             did_idle_stretch: false,
@@ -456,6 +515,69 @@ impl PetStateMachine {
     /// Free to be asked to stand somewhere else.
     pub fn can_move(&self) -> bool {
         !self.paused && !self.dragging && !self.airborne() && self.aside.is_none() && self.mode != PetMode::Land && self.behavior == ForcedBehavior::Auto
+    }
+
+    /// He asks for one of her tricks. Says why when she cannot.
+    pub fn trick(&mut self, what: Trick) -> Result<(), &'static str> {
+        if self.paused || self.dragging || self.behavior != ForcedBehavior::Auto {
+            return Err("agora não");
+        }
+        let up = self.surface == Surface::Window;
+        match what {
+            Trick::Up if up => return Err("já em cima"),
+            Trick::Down if !up => return Err("já no chão"),
+            Trick::Up | Trick::Pillar | Trick::Steps | Trick::Ramp if !up && self.perch(what).is_none() => return Err("sem janela"),
+            _ => {}
+        }
+        self.notify_user_activity();
+        self.wish = Some((what, WISH_SEC));
+        self.pursue();
+        Ok(())
+    }
+
+    /// The nearest window this can take her to; any of them when none is high enough for it.
+    fn perch(&self, what: Trick) -> Option<WindowCandidate> {
+        let rise = |w: &WindowCandidate| (self.taskbar_y() - sit_window_y(w.rect, self.scale) as f32) / self.hips_px();
+        let suits = |w: &&WindowCandidate| what.climb().is_none_or(|how| stunt::ice_climbs(rise(w)).iter().any(|c| c.0 == how));
+        let near = |a: &&WindowCandidate, b: &&WindowCandidate| self.beside(**a).total_cmp(&self.beside(**b));
+        let all = &self.window_candidates;
+        all.iter().filter(suits).min_by(near).or_else(|| all.iter().filter(|_| what != Trick::Soldiers).min_by(near)).copied()
+    }
+
+    /// The next step toward what he asked for.
+    fn pursue(&mut self) {
+        let Some((what, _)) = self.wish.filter(|_| self.can_move()) else { return };
+        let up = self.surface == Surface::Window;
+        match what {
+            Trick::Spirits => {
+                self.wish = None;
+                self.ice.add(Piece::new(Shape::Spirits, self.anchor(), 0.0, 14.0).mirrored(true).follows(Follow::Her));
+            }
+            Trick::Soldiers if up => self.begin_fall(Cause::Dropped),
+            _ if up => self.begin_fall(Cause::Hop),
+            Trick::Skate => {
+                self.wish = None;
+                let right = self.max_x() - self.x > self.x - self.min_x();
+                self.called = self.begin_walk("skate", if right { 1 } else { -1 }, 1300.0 * self.scale as f32);
+            }
+            _ => match self.perch(what) {
+                Some(win) => self.begin_climb_to_window(win),
+                None if what == Trick::Soldiers => self.muster(),
+                None => self.wish = None,
+            },
+        }
+    }
+
+    /// Her soldiers come out of the floor around her, for no more than to be there.
+    fn muster(&mut self) {
+        self.wish = None;
+        let stunt = Stunt::new(self.facing_dice()).then(self.moves, "ice_call");
+        let called = stunt.lasts();
+        self.enter_mode(PetMode::Climb, 99_999.0);
+        self.stunt = Some(stunt);
+        self.expression = "happy";
+        let man = |x: f32, after: f32| Piece::new(Shape::Soldier { act: Act::Catch, met: 0.0 }, (x, 0.0), called + after - 0.15, 6.5 - after).mirrored(x > 0.0);
+        self.place_ice(vec![man(-1.15, 0.0), man(1.15, 0.12), man(-2.2, 0.3), man(2.2, 0.42)]);
     }
 
     /// Her room on the floor, and where she is on it.
@@ -481,6 +603,7 @@ impl PetStateMachine {
     /// Out of his way, to there; from a window she first jumps off it.
     pub fn step_aside(&mut self, to: f32) {
         self.notify_user_activity();
+        self.seat_wait = SEAT_WAIT_SEC;
         if self.surface == Surface::Window {
             self.aside = Some(to);
             self.begin_fall(Cause::Hop);
@@ -546,6 +669,22 @@ impl PetStateMachine {
         } else if self.mode == PetMode::Sleep {
             self.rest();
         }
+    }
+
+    /// A seat of ice on the floor, its middle at `x`, for as long as there is something to watch.
+    pub fn set_seat(&mut self, x: Option<f32>) {
+        let was = std::mem::replace(&mut self.seat, x.map(|x| {
+            let (width, height) = (scaled_avatar_size(self.scale).0 + scaled_px(17.0, self.scale), scaled_px(SEAT_DIP, self.scale));
+            let rect = Rect { x: x as i32 - width / 2, y: self.work_area.bottom() - height, width, height };
+            WindowCandidate { id: SEAT, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [false; 2] }
+        }));
+        if self.seat.is_none() && was.is_some() && self.on_seat() && !self.airborne() {
+            self.begin_fall(Cause::Hop);
+        }
+    }
+
+    pub fn on_seat(&self) -> bool {
+        self.surface == Surface::Window && self.sit_window.is_some_and(|w| w.id == SEAT)
     }
 
     pub fn set_hips(&mut self, points: f32) {
@@ -806,6 +945,10 @@ impl PetStateMachine {
     }
 
     fn window_x_bounds(&self, rect: Rect) -> (f32, f32) {
+        if self.seat.is_some_and(|s| s.rect == rect) {
+            let middle = (rect.x as f32 + (rect.width as f32 - self.avatar_w()) * 0.5).clamp(self.min_x(), self.max_x());
+            return (middle, middle);
+        }
         // Her skirt stays on it.
         let pad = scaled_px(SEAT_HALF_DIP, self.scale) as f32 - self.avatar_w() * 0.5;
         let left = (rect.x as f32 + pad).clamp(self.min_x(), self.max_x());
@@ -904,17 +1047,32 @@ impl PetStateMachine {
         let floor = self.taskbar_y();
         if floor - self.y <= scaled_px(8.0, self.scale) as f32 {
             self.y = floor;
+            self.ice.shatter(|p| p.shape == Shape::Seat);
             self.enter_mode(PetMode::Idle, 2.5);
             return;
         }
         let drop = (floor - self.y) / self.hips_px();
         let dice = [self.rng.next_f32(), self.rng.next_f32()];
         self.ice.shatter(|_| true);
-        let mirror = self.facing_dice();
+        let wished = self.wish.map(|w| w.0);
+        // Asked for, she takes the side with the most room.
+        let mirror = if wished.is_some() { self.x - self.min_x() > self.max_x() - self.x } else { self.facing_dice() };
         let room = (if mirror { self.x - self.min_x() } else { self.max_x() - self.x }) / self.hips_px();
         let hard = self.fall_vx.abs() > 150.0 * self.scale as f32;
-        let help = self.with_ice(&stunt::ice_falls(drop, cause, hard, room), self.last_help);
+        let ice = stunt::ice_falls(drop, cause, hard, room);
+        let help = match wished {
+            None => self.with_ice(&ice, self.last_help),
+            Some(Trick::Soldiers) => ice.iter().map(|i| i.0).find(|h| *h == Help::Caught),
+            Some(Trick::Ramp | Trick::Skate) => ice.iter().map(|i| i.0).find(|h| *h == Help::Ramp),
+            Some(_) => None,
+        };
         self.last_help = help;
+        match wished {
+            Some(Trick::Down | Trick::Soldiers) => self.wish = None,
+            // Without room for the ramp she skates on the floor.
+            Some(Trick::Ramp | Trick::Skate) => self.wish = self.wish.filter(|_| help.is_none()).map(|w| (Trick::Skate, w.1)),
+            _ => {}
+        }
         let clip = match help {
             Some(Help::Spirits) => "air_glide",
             Some(Help::Caught) => "air_back",
@@ -997,6 +1155,11 @@ impl PetStateMachine {
         self.place_ice(ice);
     }
 
+    /// How high the edge she sits on is over the bottom of her window, in pixels.
+    pub fn edge_height(&self) -> Option<f32> {
+        (self.surface == Surface::Window && !self.airborne()).then(|| scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32)
+    }
+
     pub fn ice(&self) -> &Ice {
         &self.ice
     }
@@ -1041,7 +1204,7 @@ impl PetStateMachine {
             self.ice.shatter(|p| p.shape == Shape::Spirits && p.until > 50.0);
         }
         if self.surface != Surface::Window || self.dragging {
-            self.ice.shatter(|p| p.shape == Shape::Frost);
+            self.ice.shatter(|p| matches!(p.shape, Shape::Frost | Shape::Seat));
         } else if let Some(win) = self.sit_window {
             let (left, right) = (win.rect.x, win.rect.right());
             let (from, to) = self.edge.filter(|e| e.0 == win.id).map_or((left, right), |e| (e.1.max(left), e.2.min(right)));
@@ -1137,7 +1300,7 @@ impl PetStateMachine {
     fn begin_climb_to_window(&mut self, win: WindowCandidate) {
         let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
         let low = !stunt::climbs(rise).is_empty();
-        let hold = self.hold_of(win, rise).filter(|_| !low || self.rng.next_f32() < 0.6);
+        let hold = self.hold_of(win, rise).filter(|_| self.asked_ice(rise).is_none() && (!low || self.rng.next_f32() < 0.6));
         if let Some((x, right)) = hold {
             // The leap takes her over what the walk left.
             if (x - self.x).abs() > 1.6 * NEAR_HOLD_DIP * self.scale as f32 {
@@ -1159,11 +1322,18 @@ impl PetStateMachine {
         self.climb_under(win, rise);
     }
 
+    /// The ice he asked her to climb with, if it reaches that high.
+    fn asked_ice(&self, rise: f32) -> Option<&'static str> {
+        self.wish.and_then(|w| w.0.climb()).filter(|how| stunt::ice_climbs(rise).iter().any(|c| c.0 == *how))
+    }
+
     /// Up from right under it.
     fn climb_under(&mut self, win: WindowCandidate, rise: f32) {
         let low = !stunt::climbs(rise).is_empty();
         let mirror = self.facing_dice();
-        if low && let Some(how) = self.with_ice(&stunt::ice_climbs(rise), self.last_ice) {
+        if let Some(how) = self.asked_ice(rise) {
+            self.climb(win, how, mirror);
+        } else if low && let Some(how) = self.with_ice(&stunt::ice_climbs(rise), self.last_ice) {
             self.climb(win, how, mirror);
         } else if low {
             let how = stunt::choose(&stunt::climbs(rise), self.last_climb, self.rng.next_f32());
@@ -1177,6 +1347,22 @@ impl PetStateMachine {
 
     fn walk_to_window(&mut self, win: WindowCandidate, to: f32) {
         let far = (to - self.x).abs();
+        if win.id == SEAT {
+            // Narrow, and with the end of the screen behind it: the quickest of her ways that ends under it.
+            let (facing, k) = (if to > self.x { 1 } else { -1 }, self.scale as f32);
+            let ways: Vec<_> = ["run", "happy", "firm", "stroll", "tiptoe"].into_iter().filter(|g| *g != "run" || far > 500.0 * k)
+                .flat_map(|gait| [0.0, -60.0, 60.0].map(|more| (gait, (far + more * k).max(1.0))))
+                .filter_map(|(gait, px)| self.lands(gait, facing, px).map(|x| (gait, px, (x - to).abs())))
+                .collect();
+            let near = ways.iter().find(|w| w.2 < 0.8 * LEAP_ASIDE_DIP * k).or_else(|| ways.iter().min_by(|a, b| a.2.total_cmp(&b.2)));
+            if near.is_some_and(|n| n.2 < far && self.begin_walk(n.0, facing, n.1)) {
+                self.called = true;
+                self.heading = Some(win.id);
+            } else {
+                self.enter_mode(PetMode::Idle, 3.0);
+            }
+            return;
+        }
         let gait = match far / self.scale as f32 {
             f if f > 700.0 => "run",
             f if f > 300.0 => "happy",
@@ -1224,9 +1410,16 @@ impl PetStateMachine {
             _ => ahead,
         };
         self.enter_mode(PetMode::Climb, 99_999.0);
+        // To come down the ramp she had to get up here first.
+        self.wish = self.wish.filter(|w| w.0 == Trick::Ramp);
         self.last_climb = how;
         (self.surface, self.sit_window) = (Surface::Window, Some(win));
         self.ice.shatter(|_| true);
+        if win.id == SEAT {
+            let (middle, half) = (win.rect.x as f32 + win.rect.width as f32 * 0.5, self.work_area.x as f32 + self.work_area.width as f32 * 0.5);
+            let seat = Piece::new(Shape::Seat, (middle, self.work_area.bottom() as f32), 0.0, 99_999.0).mirrored(middle > half);
+            self.ice.add(Piece { tall: win.rect.height as f32, ..seat });
+        }
         if matches!(how, "pillar" | "steps" | "soldiers") {
             let (stunt, ice) = stunt::ice_climb(self.moves, how, ahead, rise, mirror);
             self.stunt = Some(stunt);
@@ -1275,6 +1468,14 @@ impl PetStateMachine {
             if self.mode == PetMode::Walk {
                 return;
             }
+        }
+        if let Some(seat) = self.seat {
+            self.notify_user_activity();
+            match self.surface {
+                Surface::Taskbar if self.seat_wait <= 0.0 => self.begin_climb_to_window(seat),
+                _ => self.rest(),
+            }
+            return;
         }
         if self.hold || self.calm {
             self.rest();
@@ -1402,6 +1603,7 @@ impl PetStateMachine {
         }
 
         let expected_id = self.sit_window.map(|w| w.id);
+        let tracked = if expected_id == Some(SEAT) { self.seat } else { tracked };
         let valid_tracked = tracked.filter(|live| {
             expected_id == Some(live.id)
                 && is_valid_sit_target(Some(*live), self.work_area, self.scale)
@@ -1668,6 +1870,11 @@ impl PetStateMachine {
         }
 
         self.state_elapsed += dt;
+        self.seat_wait = (self.seat_wait - dt).max(0.0);
+        self.wish = self.wish.map(|w| (w.0, w.1 - dt)).filter(|w| w.1 > 0.0);
+        if self.wish.is_some() && self.state_elapsed > BREATH_SEC && !matches!(self.mode, PetMode::Walk | PetMode::Carried) {
+            self.pursue();
+        }
 
         if let Some(walk) = &mut self.walk {
             let hips = self.hips * self.scale as f32;
@@ -1676,9 +1883,9 @@ impl PetStateMachine {
             self.facing = walk.facing;
             self.x = (self.x + ground * hips).clamp(left, right.max(left));
             if !going {
-                let to = self.heading.take().and_then(|id| self.window_candidates.iter().chain(&self.candidate_window).find(|w| w.id == id).copied());
+                let to = self.heading.take().and_then(|id| self.window_candidates.iter().chain(&self.candidate_window).chain(&self.seat).find(|w| w.id == id).copied());
                 self.enter_mode(PetMode::Idle, 2.5);
-                if let Some(win) = to.filter(|_| !self.hold) {
+                if let Some(win) = to.filter(|w| !self.hold || w.id == SEAT) {
                     let near = 1.6 * NEAR_HOLD_DIP * self.scale as f32;
                     let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
                     if self.beside(win) <= LEAP_ASIDE_DIP * self.scale as f32 || self.hold_of(win, rise).is_some_and(|h| (h.0 - self.x).abs() < near) {
@@ -1697,7 +1904,7 @@ impl PetStateMachine {
                     Some(win) if is_valid_sit_target(Some(win), self.work_area, self.scale) => {
                         self.y = sit_window_y(win.rect, self.scale) as f32;
                         self.enter_mode(PetMode::Sit, 4.5);
-                        if self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
+                        if win.id != SEAT && self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
                             // As high over her soles as the edge is.
                             let tall = scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32 - SOLE_DIP * self.scale as f32;
                             self.ice.add(Piece { tall, ..Piece::new(Shape::Frost, self.anchor(), 0.2, 9_999.0).follows(Follow::Her) });

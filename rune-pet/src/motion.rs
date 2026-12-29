@@ -87,6 +87,9 @@ struct Entry {
     /// How far the hands and the props go: above the head joint and sideways.
     #[serde(default)]
     reach: [f32; 2],
+    /// Needs room on both sides and behind: the edge of a window has it, her seat of ice does not.
+    #[serde(default)]
+    wide: bool,
 }
 
 fn quarter() -> f32 {
@@ -123,6 +126,7 @@ struct Clip {
     props: Vec<Arc<Prop>>,
     fx: Vec<Arc<Cloud>>,
     reach: [f32; 2],
+    wide: bool,
     seconds: f32,
     /// Its index says where it takes her.
     goes: bool,
@@ -482,6 +486,7 @@ fn read_clip(bytes: &[u8], entry: Entry, goes: bool) -> Result<Clip, String> {
         props: entry.props.into_iter().map(Arc::new).collect(),
         fx: entry.fx.into_iter().map(Arc::new).collect(),
         reach: entry.reach,
+        wide: entry.wide,
         looped: entry.looped,
         fade_in: entry.fade_in,
         fade_out: entry.fade_out,
@@ -499,6 +504,8 @@ fn read_clip(bytes: &[u8], entry: Entry, goes: bool) -> Result<Clip, String> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wish<'a> {
     pub pose: &'a str,
+    /// She sits between two arms of ice.
+    pub narrow: bool,
     /// The clip, and the moment of it, that go with where she is.
     pub cue: Option<Cue>,
     pub mood: EmotionKind,
@@ -693,7 +700,7 @@ impl Motion {
             // Seated for a while, she changes how she sits.
             Plan::Named(i) if over && self.library.names.get("sit_idle") == Some(&i) => {
                 let last = self.body.map(|b| b.clip);
-                let clip = self.pick(last, |c| c.kind == Kind::Rest && c.looped && (c.emotions.is_empty() || c.emotions.contains(&wish.mood))).unwrap_or(i);
+                let clip = self.pick(last, |c| c.kind == Kind::Rest && c.looped && !(wish.narrow && c.wide) && (c.emotions.is_empty() || c.emotions.contains(&wish.mood))).unwrap_or(i);
                 let rounds = 2.0 + 2.0 * self.rand();
                 let playing = self.play(clip);
                 self.body = Some(Playing { until: playing.until * rounds.floor(), ..playing });
@@ -705,7 +712,7 @@ impl Motion {
                 if !at_home && over {
                     self.body = home.map(|i| self.play(i));
                     self.next_variation = VARIATION.0 + self.rand() * (VARIATION.1 - VARIATION.0);
-                } else if at_home && !(wish.talking || wish.listening || wish.thinking) {
+                } else if at_home && self.gesture.is_none() && !(wish.talking || wish.listening || wish.thinking) {
                     let asleep = wish.pose == "sleep" || wish.work == Some(HarnessMood::Sleep);
                     self.next_variation -= if asleep { 0.0 } else { dt };
                     if self.next_variation <= 0.0 {

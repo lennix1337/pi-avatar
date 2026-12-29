@@ -17,6 +17,7 @@ from typing import Callable
 
 from ..brain.initiative import Trigger
 from ..brain.llm import QUOTA_ERROR, LLMError, PiRpcLLM
+from . import sofa
 
 log = logging.getLogger("companion.eyes")
 MAX_JPEG = 2 << 20
@@ -98,10 +99,11 @@ def read(text: str, at: float) -> Scene | None:
 class Eyes:
     def __init__(self, server, command: str, model: str, clock: Callable[[], float] = time.monotonic, llm=None):
         self.server, self.clock = server, clock
-        self.llm = llm or PiRpcLLM(command, model, RULES, "off", 15.0)
+        self.llm = llm or PiRpcLLM(command, model, RULES + sofa.RULES, "off", 15.0)
         self.scenes: deque[Scene] = deque(maxlen=400)
         self._helped: dict[str, float] = {}
         self._rest_until = float("-inf")
+        self._fresh = False   # a sessão do modelo já está limpa
         self._view: tuple[float, dict] | None = None
         self._asked: dict[int, asyncio.Future] = {}
         self._ids = 0
@@ -158,20 +160,43 @@ class Eyes:
             self._looking = asyncio.create_task(self._look())
         return self._looking
 
-    async def _capture(self) -> dict | None:
+    async def film(self) -> dict | None:
+        """Os últimos segundos do que eles assistem, e o agora."""
+        return await self._capture({"film": True})
+
+    async def ask(self, prompt: str, jpeg: str):
+        if not self._fresh:
+            await self.llm.new_session()
+        self._fresh = False
+        async for chunk in self.llm.stream(prompt, jpeg):
+            yield chunk
+        await self.llm.new_session()   # a próxima cena não espera por isto
+        self._fresh = True
+
+    @property
+    def resting(self) -> bool:
+        return self.clock() < self._rest_until
+
+    def failed(self, exc: LLMError) -> None:
+        log.warning("não consegui olhar: %s", exc)
+        if QUOTA_ERROR.search(str(exc)):
+            self._rest_until = self.clock() + REST_S
+
+    async def _capture(self, more: dict | None = None) -> dict | None:
         pet = next((b for b in self.server.bodies if b.kind == "pet"), None)
         if not pet:
             return None
         self._ids += 1
         mine = self._ids
         future = self._asked[mine] = asyncio.get_running_loop().create_future()
-        pet.send_json({"t": "glance", "id": mine})
+        pet.send_json({"t": "glance", "id": mine, **(more or {})})
         try:
             view = await asyncio.wait_for(future, ANSWER_S)
         except asyncio.TimeoutError:
             self._asked.pop(mine, None)
             return None
-        self._view = (self.clock(), view) if view else None
+        if not more:   # a tira do filme não é a janela de que ele fala
+            self._view = (self.clock(), view) if view else None
         return view
 
     async def _look(self) -> None:
@@ -186,12 +211,11 @@ class Eyes:
         window = ("É um jogo que ele está jogando agora. " if view["game"] else "") + json.dumps({"programa": view["app"], "título": view["title"], "texto": view["text"]}, ensure_ascii=False)
         before = "; antes disso: ".join(s.saw for s in list(self.scenes)[-2:][::-1]) or "nada ainda"
         try:
+            self._fresh = False
             await self.llm.new_session()
             text = "".join([chunk async for chunk in self.llm.stream(f"Atividades de hoje: {json.dumps(self.topics(), ensure_ascii=False)}.\nEla viu antes: {before}.\nA janela agora: {window}", image or None)])
         except LLMError as exc:
-            log.warning("não consegui olhar: %s", exc)
-            if QUOTA_ERROR.search(str(exc)):
-                self._rest_until = self.clock() + REST_S
+            self.failed(exc)
             return
         scene = read(text, at)
         if scene:
