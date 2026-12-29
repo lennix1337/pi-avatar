@@ -14,7 +14,9 @@ use crate::poses::{EvaluatedPose, Pose};
 use crate::springs::{SpringBone, SpringState, Springs};
 use crate::stream::{Figure, Lens};
 
-pub const MAX_TEXTURE_DIM: u32 = 2048;
+/// Larger pictures are halved: over a face as tall as half of his screen the difference cannot be seen, and the GPU, which
+/// reserves its memory in blocks that double, takes half of it.
+pub const MAX_TEXTURE_DIM: u32 = 1024;
 pub const MAX_SKIN_JOINTS: usize = 512;
 
 /// How much of the thigh's lift the skirt takes back.
@@ -1029,7 +1031,7 @@ fn decode_and_cap(png_bytes: &[u8], max_dim: u32) -> Result<DecodedTexture, Stri
         let scale = max_dim as f32 / w.max(h) as f32;
         let nw = (w as f32 * scale).round().max(1.0) as u32;
         let nh = (h as f32 * scale).round().max(1.0) as u32;
-        img.resize_exact(nw, nh, image::imageops::FilterType::Triangle)
+        img.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3)
     } else {
         img
     };
