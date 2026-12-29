@@ -54,6 +54,7 @@ class Work:
                  on_change: Callable[[dict[str, Any]], None] = lambda board: None, open_url: Callable[[str], None] = lambda url: None):
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
+        self.game = None   # `Game`, quando há um mundo do Minecraft para ela entrar
         self.eyes = None   # `Eyes`, quando um corpo pode mostrar a tela dele
         self.screen: Callable[[], str] = lambda: ""
         self.day_file: Path | None = None
@@ -177,6 +178,8 @@ class Work:
             if not self.hands:
                 return "[confused] Ainda não tenho mãos nesse PC."
             self._spawn(self._use_hands(his))
+        elif name == "jogo":
+            return await self.game.order(arg) if self.game else "[confused] Ainda não tenho um mundo para entrar."
         elif name == "abrir":
             link = next((x for x in self.board.get("links", []) if line_key(x["name"]) == line_key(arg)), None)
             if not link:
