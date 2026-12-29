@@ -281,6 +281,8 @@ struct Air {
     clip: &'static str,
     land: &'static str,
     cause: Cause,
+    /// The side she falls on: the same from the first moment to the last.
+    mirror: bool,
     t: f32,
     /// How far into the landing she is already, before she touches.
     landing: Option<f32>,
@@ -718,7 +720,7 @@ impl PetStateMachine {
         };
         self.enter_mode(PetMode::Fall, 99_999.0);
         (self.last_air, self.last_land) = (clip, land);
-        self.air = Some(Air { clip, land, cause, t: 0.0, landing: None, help, helped: false });
+        self.air = Some(Air { clip, land, cause, mirror, t: 0.0, landing: None, help, helped: false });
         if help == Some(Help::Spirits) {
             self.ice.add(Piece::new(Shape::Spirits, self.anchor(), 0.3, 99.0).follows(Follow::Her));
         }
@@ -893,7 +895,7 @@ impl PetStateMachine {
         self.y = floor;
         (self.fall_vx, self.fall_vy) = (0.0, 0.0);
         self.skip_catch_window_id = None;
-        let mirror = air.landing.is_some() && self.air_mirror();
+        let mirror = air.mirror;
         let dice = self.rng.next_f32();
         self.enter_mode(PetMode::Land, 99_999.0);
         self.stunt = Some(match window {
@@ -905,11 +907,6 @@ impl PetStateMachine {
             (self.surface, self.sit_window) = (Surface::Window, Some(window));
             self.x = self.x.clamp(left, right);
         }
-    }
-
-    /// The side she falls on: the same from the first moment to the last.
-    fn air_mirror(&self) -> bool {
-        (self.last_land.len() + self.last_air.len() + self.x as usize).is_multiple_of(2)
     }
 
     fn move_by(&mut self, by: [f32; 2]) {
@@ -1456,7 +1453,7 @@ impl PetStateMachine {
                 Some(t) => (air.land, t),
                 None => (air.clip, air.t),
             };
-            return self.moves.get_key_value(clip).map(|(clip, _)| Cue { clip, t, mirror: self.air_mirror(), whole: true });
+            return self.moves.get_key_value(clip).map(|(clip, _)| Cue { clip, t, mirror: air.mirror, whole: true });
         }
         self.walk.as_ref().map(Walk::cue)
     }
