@@ -26,6 +26,7 @@ mod film;
 mod free;
 mod gait;
 mod harness;
+mod heap;
 mod ice;
 mod hit_mask;
 mod keys;
@@ -51,6 +52,7 @@ mod stunt;
 mod target;
 mod vrm;
 mod vrm0;
+mod wardrobe;
 mod win32;
 
 use std::path::{Path, PathBuf};
@@ -185,7 +187,7 @@ struct CliConfig {
 
 static CLI: OnceLock<CliConfig> = OnceLock::new();
 static WINDOW_SLOT: OnceLock<Arc<Mutex<Option<WindowHandle>>>> = OnceLock::new();
-static FIRST: OnceLock<String> = OnceLock::new();
+static FIRST: OnceLock<Character> = OnceLock::new();
 /// Of the character the program starts with.
 static FIGURE: OnceLock<Figure> = OnceLock::new();
 static SHOW_ASKED: AtomicBool = AtomicBool::new(false);
@@ -242,6 +244,7 @@ pub struct PetAppState {
     notice_until: Option<Instant>,
     /// For the renderer to take.
     next_model: Option<NextModel>,
+    pub wardrobe: wardrobe::Wardrobe,
     /// Her head in the window, in points.
     head: (f32, f32),
     /// Where the cursor was, from her head, in metres.
@@ -381,6 +384,7 @@ impl PetAppState {
             chosen_here: false,
             notice_until: None,
             next_model: None,
+            wardrobe: wardrobe::Wardrobe::new(FIRST.get().map_or(wardrobe::BASE.into(), |c| wardrobe::name_of(&c.path))),
             head: SMALL_HEAD,
             passing: None,
             puff: None,
@@ -404,7 +408,7 @@ impl PetAppState {
             film: Vec::new(),
             open_url: None,
             note_sec: 0.0,
-            card: CardData::default(),
+            card: CardData { character: FIRST.get().map(|c| c.stem.clone()).unwrap_or_default(), ..CardData::default() },
             card_sent: CardData::default(),
             card_shown: false,
             card_at: None,
@@ -634,6 +638,7 @@ impl PetAppState {
             self.pet.set_hips(hips_in_points(&next.figure));
             self.blender.free.set_rig(next.figure.rig);
             self.stream.leaving = false;
+            self.wardrobe.dressed(&wardrobe::name_of(&next.next.path));
             self.next_model = Some(next.next);
         }
         self.place();
@@ -663,10 +668,19 @@ impl PetAppState {
     /// `ours`: he chose it here, so the companion hears about it once it is on. `again`: the file changed.
     fn choose(&mut self, stem: &str, ours: bool, again: bool) {
         self.refresh_characters();
-        let Some(who) = self.card.characters.iter().find(|c| c.stem == stem).cloned() else { return };
+        let Some(mut who) = self.card.characters.iter().find(|c| c.stem == stem).cloned() else { return };
+        who.path = wardrobe::file(&self.root, stem, self.wardrobe.asked()).unwrap_or(who.path);
         if again || self.card.character != stem {
             self.chosen_here = ours;
             characters::load(who, self.blender.poses().clone());
+        }
+    }
+
+    /// The next step of a change of clothes, if there is one.
+    fn dress(&mut self, dt: f32, free: bool) {
+        let seated = self.pet.snapshot().mode == PetMode::Sit;
+        if let Some(kind) = self.wardrobe.step(dt, free, seated) {
+            self.conv.handle(Incoming::Gesture(kind));
         }
     }
 
@@ -984,6 +998,7 @@ impl PetAppState {
         if let Some(kind) = self.moments.step(dt_sec, free, present, self.idle_and_hour.map(|x| x.1)) {
             self.conv.handle(Incoming::Gesture(kind));
         }
+        self.dress(dt_sec, free);
         let (mic, level, silent) = self.pretend_mic.unwrap_or_else(|| (audio::mic(), audio::level(), audio::silent()));
         self.ear.step(dt_sec, &ear::Now { mic, level, silent, listening: self.conv.listening(), thinking: self.conv.thinking(), speaking: self.conv.speaking() || audio::mouth().is_some() });
         self.conv.hears = self.ear.hears();
@@ -1221,6 +1236,11 @@ impl PetAppState {
                 }
             }
             Incoming::Look(stem) => self.choose(stem, false, false),
+            Incoming::Outfit(name) => {
+                let who = self.card.character.clone();
+                let own = characters::list(&self.root).into_iter().find(|c| c.stem == who).map(|c| c.path);
+                self.wardrobe.want(name, wardrobe::file(&self.root, &who, name), own);
+            }
             Incoming::Open(url) => {
                 // Only what the board itself offers, and only the web.
                 let known = self.card.board.as_ref().is_some_and(|b| b.panel == *url || b.links.iter().any(|l| l.url == *url));
@@ -1460,9 +1480,11 @@ fn find_avatar_root() -> PathBuf {
 /// The one he chose, else Neve, else whatever loads.
 fn first_character(root: &Path, poses: &poses::PoseMap) -> (Character, vrm::VrmModel, Figure) {
     let mut all = characters::list(root);
+    let outfit = std::env::var("RIKA_OUTFIT").ok().or_else(config::outfit).unwrap_or_default();
     let wanted = [std::env::var("RIKA_CHARACTER").ok(), config::character(), Some("neve".into())];
     all.sort_by_key(|c| wanted.iter().position(|w| w.as_deref() == Some(c.stem.as_str())).unwrap_or(wanted.len()));
     all.into_iter()
+        .flat_map(|c| [wardrobe::file(root, &c.stem, &outfit), Some(c.path.clone())].into_iter().flatten().map(move |path| Character { path, ..c.clone() }))
         .find_map(|c| {
             let read = characters::read(&c.path, poses).inspect_err(|why| eprintln!("{}: {why}", c.path.display())).ok()?;
             Some((c, read.0, read.1))
@@ -1593,7 +1615,6 @@ fn setup(s: &mut PetAppState, waker: Waker) {
 
     let _ = SHOW_WAKER.set(waker.clone());
     s.refresh_characters();
-    s.card.character = FIRST.get().cloned().unwrap_or_default();
     if s.is_big() {
         s.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
     }
@@ -2800,7 +2821,7 @@ fn main() {
     motion::load(&avatar_root);
     let (character, vrm_model, figure) = first_character(&avatar_root, &library.poses);
     let _ = FIGURE.set(figure);
-    let _ = FIRST.set(character.stem.clone());
+    let _ = FIRST.set(character.clone());
 
     let (work_area, scale) = win32::primary_work_area();
     // Where the first frame will put it: she must not appear elsewhere first.

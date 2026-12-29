@@ -1,0 +1,7 @@
+Title:   Outfits of Neve (pijama, inverno, festa)
+Author:  pi-avatar project, over ../neve.vrm
+License: the one of ../neve.vrm, see ../neve.vrm.LICENSE.txt
+
+Each file is ../neve.vrm with other clothes, and reads its face, hair and skin from there. The clothes are made by
+scripts/build-roupas.mjs: their shapes are measured on the body and their textures are drawn by code. The shoes of
+inverno and festa and the hair ornaments are those of Neve, repainted or not.

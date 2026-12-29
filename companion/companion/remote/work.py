@@ -216,6 +216,8 @@ class Work:
             return await self.instant.trick(arg) if self.instant else NO_BODY
         elif name == "arquivo":
             return await self.instant.file(arg) if self.instant else NO_BODY
+        elif name == "roupa":
+            return None if self.life and self.life.wear(arg.strip().lower()) else "[confused] Essa roupa eu não tenho. Tenho pijama, casaco de inverno, a de festa e a de sempre."
         elif name == "jogo":
             return await self.game.order(arg) if self.game else "[confused] Ainda não tenho um mundo para entrar."
         elif name == "abrir":

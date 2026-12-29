@@ -53,6 +53,8 @@ struct FrameUniforms {
     srgb_encode: u32,
     /// For her ice: where she stands on the desktop, in metres, and the time.
     ice: [f32; 3],
+    /// While she changes her clothes: how high the frost is, 1 when there is one, and the time.
+    frost: [f32; 4],
 }
 
 #[repr(C)]
@@ -154,16 +156,46 @@ struct GpuState {
     blit: SupersampleBlit,
     targets: Targets,
     frame_uniform_buf: wgpu::Buffer,
+    layouts: [wgpu::BindGroupLayout; 2],
+    body: Dressed,
+    /// What she is taking off, while the frost climbs.
+    before: Option<Before>,
+}
+
+/// One model on the GPU.
+struct Dressed {
     skin_buffers: Vec<wgpu::Buffer>,
     skin_bind_groups: Vec<wgpu::BindGroup>,
     material_bind_groups: Vec<wgpu::BindGroup>,
     meshes: Vec<GpuMesh>,
+    /// The pictures her clothes share, by their place in the file of her body.
+    shared: HashMap<usize, wgpu::TextureView>,
+}
+
+struct Before {
+    model: VrmModel,
+    body: Dressed,
+    frame: RigFrame,
+    morph_sig: [u32; MORPH_NAMES.len()],
+}
+
+/// Clothes that she does not have on yet.
+struct Folded {
+    name: String,
+    path: PathBuf,
+    model: VrmModel,
+    body: Dressed,
 }
 
 pub struct VrmCompositor {
     vrm_path: PathBuf,
     model: VrmModel,
     gpu: Option<GpuState>,
+    /// The outfit that is drawn, by its name.
+    wears: Option<String>,
+    /// The next one: on its way to the GPU, on a thread of its own, and ready to go on.
+    coming: Arc<Mutex<Option<Folded>>>,
+    folded: Option<Folded>,
     rig_frame: RigFrame,
     skin_raw_scratch: Vec<[[f32; 4]; 4]>,
     morph_scratch: Vec<VrmVertex>,
@@ -197,6 +229,9 @@ impl VrmCompositor {
             vrm_path,
             model,
             gpu: None,
+            wears: None,
+            coming: Arc::default(),
+            folded: None,
             rig_frame: RigFrame::default(),
             skin_raw_scratch: vec![Mat4::IDENTITY.to_cols_array_2d(); MAX_SKIN_JOINTS],
             morph_scratch: Vec::new(),
@@ -205,6 +240,54 @@ impl VrmCompositor {
             last_frame: Instant::now(),
             metrics,
             hit_mask,
+        }
+    }
+
+    /// New clothes go to the GPU while she is drawn as she is; when she turns, both are there until the frost has passed.
+    fn change_clothes(&mut self, f: &mut Frame<'_, PetAppState>) {
+        let Some(gpu) = &mut self.gpu else { return };
+        let wardrobe = &mut f.rt.state.wardrobe;
+        let worn = self.wears.get_or_insert_with(|| {
+            wardrobe.there = Arc::new(gpu.body.shared.keys().copied().collect());
+            crate::wardrobe::name_of(&self.vrm_path)
+        });
+        if let Some((name, next)) = wardrobe.take() {
+            let (device, queue, layouts, frame, there) = (f.device.clone(), f.queue.clone(), gpu.layouts.clone(), gpu.frame_uniform_buf.clone(), gpu.body.shared.clone());
+            // Of its own, so that what arrives for a GPU that is gone goes nowhere.
+            self.coming = Arc::default();
+            let (coming, NextModel { path, mut model }) = (self.coming.clone(), next);
+            let send = move || {
+                let body = dress(&device, &queue, &layouts, &frame, &mut model, &there);
+                *coming.lock().unwrap_or_else(|e| e.into_inner()) = Some(Folded { name, path, model: *model, body });
+            };
+            if rune::is_headless() {
+                send();
+            } else {
+                let _ = std::thread::Builder::new().name("clothes".into()).spawn(send);
+            }
+        }
+        if let Some(there) = self.coming.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.folded = Some(there);
+            wardrobe.arrived();
+        }
+        self.folded.take_if(|f| !wardrobe.expects(&f.name));
+        let frost = wardrobe.frost().is_some();
+        if wardrobe.on() != worn.as_str()
+            && let Some(Folded { name, path, model, body }) = self.folded.take_if(|f| f.name == wardrobe.on())
+        {
+            (*worn, self.vrm_path) = (name, path);
+            let (model, body) = (std::mem::replace(&mut self.model, model), std::mem::replace(&mut gpu.body, body));
+            let frame = std::mem::take(&mut self.rig_frame);
+            let morph_sig = std::mem::replace(&mut self.last_morph_sig, [u32::MAX; MORPH_NAMES.len()]);
+            wardrobe.there = Arc::new(gpu.body.shared.keys().copied().collect());
+            // The new cloth hangs before it is seen; her hair goes on swinging.
+            let pose = f.rt.state.evaluate_frame_pose();
+            self.model.evaluate_live_frame(&pose, 0.0, Vec3::ZERO, &mut self.rig_frame);
+            self.model.keep_swinging(&mut self.rig_frame, &model, &frame);
+            gpu.before = Some(Before { model, body, frame, morph_sig });
+        }
+        if !frost {
+            gpu.before = None;
         }
     }
 
@@ -232,6 +315,8 @@ impl VrmCompositor {
             return;
         }
 
+        // What was on its way was for the GPU before this one.
+        (self.coming, self.folded) = (Arc::default(), None);
         // Reload textures & static geometry from disk only if recovering from a lost GPU device.
         if !self.model.has_textures()
             && let Ok(mut reloaded) = VrmModel::load(&self.vrm_path)
@@ -448,163 +533,13 @@ impl VrmCompositor {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 srgb_encode: 0,
                 ice: [0.0; 3],
+                frost: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        let identity_skin: Vec<[[f32; 4]; 4]> =
-            vec![Mat4::IDENTITY.to_cols_array_2d(); MAX_SKIN_JOINTS];
-        let mut skin_buffers = Vec::with_capacity(self.model.skins.len().max(1));
-        let mut skin_bind_groups = Vec::with_capacity(self.model.skins.len().max(1));
-        for s_idx in 0..self.model.skins.len().max(1) {
-            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("vrm-skin-{s_idx}")),
-                contents: bytemuck::cast_slice(&identity_skin),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(&format!("vrm-skin-bg-{s_idx}")),
-                layout: &frame_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: frame_uniform_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: buf.as_entire_binding(),
-                    },
-                ],
-            });
-            skin_buffers.push(buf);
-            skin_bind_groups.push(bg);
-        }
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("vrm-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
-            ..Default::default()
-        });
-
-        let fallback_white = upload_texture(device, queue, &PackedTexture::plain([255; 4]));
-        let fallback_black = upload_texture(device, queue, &PackedTexture::plain([0, 0, 0, 255]));
-
-        let mut gpu_tex_views: HashMap<usize, wgpu::TextureView> = HashMap::new();
-        for (tex_idx, tex) in self.model.take_textures() {
-            gpu_tex_views.insert(tex_idx, upload_texture(device, queue, &tex));
-            // One at a time: what carries it over is used again for the next, instead of growing to hold them all.
-            queue.submit([]);
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        }
-        queue.submit([]);
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-
-        let mut material_bind_groups = Vec::with_capacity(self.model.materials.len());
-        for (m_idx, mat) in self.model.materials.iter().enumerate() {
-            let base_view = mat
-                .base_color_texture
-                .and_then(|id| gpu_tex_views.get(&id))
-                .unwrap_or(&fallback_white);
-            let emissive_view = mat
-                .emissive_texture
-                .and_then(|id| gpu_tex_views.get(&id))
-                .unwrap_or(&fallback_black);
-
-            let mat_u = MaterialUniforms {
-                base_color: mat.base_color_factor,
-                shade_color: [
-                    mat.shade_color_factor[0],
-                    mat.shade_color_factor[1],
-                    mat.shade_color_factor[2],
-                    1.0,
-                ],
-                emissive: [
-                    mat.emissive_factor[0],
-                    mat.emissive_factor[1],
-                    mat.emissive_factor[2],
-                    1.0,
-                ],
-                shading_toony: mat.shading_toony_factor,
-                shading_shift: mat.shading_shift_factor,
-                has_emissive_tex: u32::from(mat.emissive_texture.is_some()),
-                alpha_cutoff: mat.alpha_cutoff,
-            };
-            let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("vrm-mat-{m_idx}")),
-                contents: bytemuck::bytes_of(&mat_u),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(&format!("vrm-mat-bg-{m_idx}")),
-                layout: &mat_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: mat_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(base_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(emissive_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            material_bind_groups.push(bg);
-        }
-
-        let mut gpu_meshes = Vec::with_capacity(self.model.meshes.len());
-        for mesh in &mut self.model.meshes {
-            let mut gpu_prims = Vec::with_capacity(mesh.primitives.len());
-            for prim in &mut mesh.primitives {
-                let has_morphs = !prim.morph_targets.is_empty();
-                let usage = if has_morphs {
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST
-                } else {
-                    wgpu::BufferUsages::VERTEX
-                };
-                let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(&format!("vrm-vb-{}", mesh.name)),
-                    contents: bytemuck::cast_slice(&prim.vertices),
-                    usage,
-                });
-                let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(&format!("vrm-ib-{}", mesh.name)),
-                    contents: bytemuck::cast_slice(&prim.indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                let index_count = prim.indices.len() as u32;
-                prim.indices = Vec::new();
-                if !has_morphs {
-                    prim.vertices = Vec::new();
-                }
-                gpu_prims.push(GpuPrimitive {
-                    vertex_buffer,
-                    index_buffer,
-                    index_count,
-                    material_index: prim.material_index,
-                    has_morphs,
-                });
-            }
-            gpu_meshes.push(GpuMesh {
-                node_index: mesh.node_index,
-                skin_index: mesh.skin_index.unwrap_or(0),
-                primitives: gpu_prims,
-            });
-        }
-
+        let layouts = [frame_bgl, mat_bgl];
+        let body = dress(device, queue, &layouts, &frame_uniform_buf, &mut self.model, &HashMap::new());
         let far_frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("far-frame"),
             size: std::mem::size_of::<FrameUniforms>() as u64,
@@ -613,10 +548,10 @@ impl VrmCompositor {
         });
         let far_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("far-frame-bg"),
-            layout: &frame_bgl,
+            layout: &layouts[0],
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: far_frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: skin_buffers[0].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: body.skin_buffers[0].as_entire_binding() },
             ],
         });
         let targets = create_targets(device, format, size, &blit);
@@ -636,13 +571,159 @@ impl VrmCompositor {
             blit,
             targets,
             frame_uniform_buf,
-            skin_buffers,
-            skin_bind_groups,
-            material_bind_groups,
-            meshes: gpu_meshes,
+            layouts,
+            body,
+            before: None,
         });
         self.last_morph_sig = [u32::MAX; MORPH_NAMES.len()];
     }
+}
+
+/// Sends a model to the GPU: its textures one at a time, but for those that are `there`, then its meshes. It can run away from the thread that draws.
+fn dress(device: &wgpu::Device, queue: &wgpu::Queue, layouts: &[wgpu::BindGroupLayout; 2], frame_uniform_buf: &wgpu::Buffer, model: &mut VrmModel, there: &HashMap<usize, wgpu::TextureView>) -> Dressed {
+    let identity_skin: Vec<[[f32; 4]; 4]> =
+        vec![Mat4::IDENTITY.to_cols_array_2d(); MAX_SKIN_JOINTS];
+    let mut skin_buffers = Vec::with_capacity(model.skins.len().max(1));
+    let mut skin_bind_groups = Vec::with_capacity(model.skins.len().max(1));
+    for s_idx in 0..model.skins.len().max(1) {
+        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("vrm-skin-{s_idx}")),
+            contents: bytemuck::cast_slice(&identity_skin),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("vrm-skin-bg-{s_idx}")),
+            layout: &layouts[0],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buf.as_entire_binding(),
+                },
+            ],
+        });
+        skin_buffers.push(buf);
+        skin_bind_groups.push(bg);
+    }
+
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("vrm-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..Default::default()
+    });
+
+    // One thing at a time: what carries it over is used again for the next, instead of growing to hold them all.
+    let carried = || {
+        queue.submit([]);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    };
+    let fallback_white = upload_texture(device, queue, &PackedTexture::plain([255; 4]));
+    let fallback_black = upload_texture(device, queue, &PackedTexture::plain([0, 0, 0, 255]));
+
+    let mut gpu_tex_views: HashMap<usize, wgpu::TextureView> = model.shared.iter().filter_map(|(i, place)| Some((*i, there.get(place)?.clone()))).collect();
+    for (tex_idx, tex) in model.take_textures() {
+        gpu_tex_views.insert(tex_idx, upload_texture(device, queue, &tex));
+        carried();
+    }
+
+    let mut material_bind_groups = Vec::with_capacity(model.materials.len());
+    for (m_idx, mat) in model.materials.iter().enumerate() {
+        let base_view = mat
+            .base_color_texture
+            .and_then(|id| gpu_tex_views.get(&id))
+            .unwrap_or(&fallback_white);
+        let emissive_view = mat
+            .emissive_texture
+            .and_then(|id| gpu_tex_views.get(&id))
+            .unwrap_or(&fallback_black);
+
+        let mat_u = MaterialUniforms {
+            base_color: mat.base_color_factor,
+            shade_color: [
+                mat.shade_color_factor[0],
+                mat.shade_color_factor[1],
+                mat.shade_color_factor[2],
+                1.0,
+            ],
+            emissive: [
+                mat.emissive_factor[0],
+                mat.emissive_factor[1],
+                mat.emissive_factor[2],
+                1.0,
+            ],
+            shading_toony: mat.shading_toony_factor,
+            shading_shift: mat.shading_shift_factor,
+            has_emissive_tex: u32::from(mat.emissive_texture.is_some()),
+            alpha_cutoff: mat.alpha_cutoff,
+        };
+        let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("vrm-mat-{m_idx}")),
+            contents: bytemuck::bytes_of(&mat_u),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("vrm-mat-bg-{m_idx}")),
+            layout: &layouts[1],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: mat_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(emissive_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        material_bind_groups.push(bg);
+    }
+
+    let mut gpu_meshes = Vec::with_capacity(model.meshes.len());
+    for mesh in &mut model.meshes {
+        let mut gpu_prims = Vec::with_capacity(mesh.primitives.len());
+        for prim in &mut mesh.primitives {
+            let has_morphs = !prim.morph_targets.is_empty();
+            let vertex_buffer = crate::heap::buffer(device, queue, &format!("vrm-vb-{}", mesh.name), bytemuck::cast_slice(&prim.vertices), wgpu::BufferUsages::VERTEX);
+            let index_buffer = crate::heap::buffer(device, queue, &format!("vrm-ib-{}", mesh.name), bytemuck::cast_slice(&prim.indices), wgpu::BufferUsages::INDEX);
+            let index_count = prim.indices.len() as u32;
+            prim.indices = Vec::new();
+            if !has_morphs {
+                prim.vertices = Vec::new();
+            }
+            carried();
+            gpu_prims.push(GpuPrimitive {
+                vertex_buffer,
+                index_buffer,
+                index_count,
+                material_index: prim.material_index,
+                has_morphs,
+            });
+        }
+        gpu_meshes.push(GpuMesh {
+            node_index: mesh.node_index,
+            skin_index: mesh.skin_index.unwrap_or(0),
+            primitives: gpu_prims,
+        });
+    }
+    let shared = model.shared.iter().filter_map(|(i, place)| Some((*place, gpu_tex_views.get(i)?.clone()))).collect();
+    Dressed { skin_buffers, skin_bind_groups, material_bind_groups, meshes: gpu_meshes, shared }
 }
 
 /// Expressions whose weights reshape the face mesh: emotions, blink and lip-sync visemes.
@@ -676,6 +757,7 @@ impl Compositor<PetAppState> for VrmCompositor {
             FACE_HAS_FEATURES.store(self.model.has_features(), Ordering::Relaxed);
             self.vrm_path = next.path;
             self.rig_frame = RigFrame::default();
+            (self.wears, self.folded) = (None, None);
         }
         // The view is in desktop pixels; a headless capture may be drawn at another scale.
         let view = f.rt.state.view();
@@ -687,6 +769,8 @@ impl Compositor<PetAppState> for VrmCompositor {
             (view.reserve.1 * ratio).ceil().clamp(rh, f.size.1 as f32) as u32,
         );
         self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding() && !f.rt.state.ice_moves());
+
+        self.change_clothes(f);
 
         let pose_eval = f.rt.state.evaluate_frame_pose();
         self.wants_draw = f.rt.state.should_render();
@@ -703,8 +787,14 @@ impl Compositor<PetAppState> for VrmCompositor {
         }
         for (pose, drift) in f.rt.state.take_film() {
             self.model.evaluate_live_frame(&pose, 1.0 / 60.0, drift, &mut self.rig_frame);
+            if let Some(before) = self.gpu.as_mut().and_then(|g| g.before.as_mut()) {
+                before.model.evaluate_live_frame(&pose, 1.0 / 60.0, drift, &mut before.frame);
+            }
         }
         self.model.evaluate_live_frame(&pose_eval, dt, drift, &mut self.rig_frame);
+        if let Some(before) = self.gpu.as_mut().and_then(|g| g.before.as_mut()) {
+            before.model.evaluate_live_frame(&pose_eval, dt, drift, &mut before.frame);
+        }
 
         // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.
         // Its radii were tuned on the small window, 2.2 m tall.
@@ -732,6 +822,7 @@ impl Compositor<PetAppState> for VrmCompositor {
                 }
                 f.rt.state.draw_ice(|bone| self.model.bone_frame(&self.rig_frame, bone), &mut self.prop_scratch);
                 f.rt.state.draw_crew(|bone| self.model.bone_frame(&self.rig_frame, bone), &mut self.prop_scratch);
+                f.rt.state.wardrobe.draw(&mut self.prop_scratch);
                 hidden = self.prop_scratch.len().min(MAX_PROP_VERTICES);
             }
         }
@@ -752,7 +843,6 @@ impl Compositor<PetAppState> for VrmCompositor {
             }
             _ => {}
         }
-        let gpu = &*gpu;
         if all_vertices > 0 {
             f.write_buffer(&gpu.prop_vertices, 0, bytemuck::cast_slice(&self.prop_scratch));
         }
@@ -760,56 +850,39 @@ impl Compositor<PetAppState> for VrmCompositor {
             view_proj,
             srgb_encode,
             ice: f.rt.state.ice_grain(),
+            frost: match (&gpu.before, f.rt.state.wardrobe.frost()) {
+                (Some(_), Some(line)) => [line, 1.0, self.metrics.lock().map_or(0.0, |m| m.started_at.elapsed().as_secs_f32() % 600.0), 0.0],
+                _ => [0.0; 4],
+            },
         };
         f.write_buffer(&gpu.frame_uniform_buf, 0, bytemuck::bytes_of(&frame_u));
 
-        for (s_idx, skin_mats) in self.rig_frame.skins.iter().enumerate() {
-            if let Some(buf) = gpu.skin_buffers.get(s_idx) {
-                self.skin_raw_scratch.clear();
-                self.skin_raw_scratch
-                    .extend(skin_mats.iter().map(|m| m.to_cols_array_2d()));
-                f.write_buffer(buf, 0, bytemuck::cast_slice(&self.skin_raw_scratch));
-            }
-        }
-
         // Update morphed face vertices only when expression or blink weights actually changed.
-        let expr_names = MORPH_NAMES;
         let mut morph_sig = [0u32; MORPH_NAMES.len()];
-        for (i, name) in expr_names.iter().enumerate() {
+        for (i, name) in MORPH_NAMES.iter().enumerate() {
             let w = pose_eval.expressions.get(*name).copied().unwrap_or(0.0);
             morph_sig[i] = (w.clamp(0.0, 1.5) * 1000.0).round() as u32;
         }
-        if morph_sig != self.last_morph_sig {
-            self.last_morph_sig = morph_sig;
-            let mut weights_map: HashMap<&str, f32> = HashMap::new();
-            for name in expr_names {
-                if let Some(&w) = pose_eval.expressions.get(name)
-                    && w > 1e-4
-                {
-                    weights_map.insert(name, w);
-                }
+        let worn = (&self.model, &gpu.body, &self.rig_frame, &mut self.last_morph_sig);
+        for (model, body, frame, last) in std::iter::once(worn).chain(gpu.before.as_mut().map(|b| (&b.model, &b.body, &b.frame, &mut b.morph_sig))) {
+            for (skin_mats, buf) in frame.skins.iter().zip(&body.skin_buffers) {
+                self.skin_raw_scratch.clear();
+                self.skin_raw_scratch.extend(skin_mats.iter().map(|m| m.to_cols_array_2d()));
+                f.write_buffer(buf, 0, bytemuck::cast_slice(&self.skin_raw_scratch));
             }
-            for (mesh_idx, gpu_mesh) in gpu.meshes.iter().enumerate() {
-                let model_mesh = &self.model.meshes[mesh_idx];
-                for (prim_idx, gpu_prim) in gpu_mesh.primitives.iter().enumerate() {
-                    if !gpu_prim.has_morphs {
-                        continue;
-                    }
-                    let model_prim = &model_mesh.primitives[prim_idx];
-                    self.model.apply_morphs(
-                        gpu_mesh.node_index,
-                        model_prim,
-                        &weights_map,
-                        &mut self.morph_scratch,
-                    );
-                    f.write_buffer(
-                        &gpu_prim.vertex_buffer,
-                        0,
-                        bytemuck::cast_slice(&self.morph_scratch),
-                    );
+            if morph_sig == *last {
+                continue;
+            }
+            *last = morph_sig;
+            let weights: HashMap<&str, f32> = MORPH_NAMES.iter().filter_map(|name| Some((*name, *pose_eval.expressions.get(*name)?))).filter(|w| w.1 > 1e-4).collect();
+            for (gpu_mesh, model_mesh) in body.meshes.iter().zip(&model.meshes) {
+                for (gpu_prim, model_prim) in gpu_mesh.primitives.iter().zip(&model_mesh.primitives).filter(|p| p.0.has_morphs) {
+                    model.apply_morphs(gpu_mesh.node_index, model_prim, &weights, &mut self.morph_scratch);
+                    f.write_buffer(&gpu_prim.vertex_buffer, 0, bytemuck::cast_slice(&self.morph_scratch));
                 }
             }
         }
+        let gpu = &*gpu;
 
         // Pass 1: 3D VRM render pass (4x MSAA, 2x supersampled when she is not too large), in a
         // corner of targets that may be larger than she is right now.
@@ -842,25 +915,28 @@ impl Compositor<PetAppState> for VrmCompositor {
 
             pass.set_viewport(0.0, 0.0, rw * factor, rh * factor, 0.0, 1.0);
             // Everything solid first, then the see-through parts in the model's own order.
+            let worn = std::iter::once((&self.model, &gpu.body)).chain(gpu.before.as_ref().map(|b| (&b.model, &b.body)));
             for (pipeline, blend) in [(&gpu.pipeline, false), (&gpu.blend_pipeline, true)] {
                 pass.set_pipeline(pipeline);
-                for gpu_mesh in &gpu.meshes {
-                    let skin_bg = &gpu.skin_bind_groups[gpu_mesh.skin_index];
-                    pass.set_bind_group(0, skin_bg, &[]);
-                    for prim in &gpu_mesh.primitives {
-                        if self.model.materials.get(prim.material_index).is_some_and(|m| m.blend) != blend {
-                            continue;
-                        }
-                        if let Some(mat_bg) = gpu.material_bind_groups.get(prim.material_index) {
-                            pass.set_bind_group(1, mat_bg, &[]);
-                            pass.set_vertex_buffer(0, prim.vertex_buffer.slice(..));
-                            pass.set_index_buffer(prim.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..prim.index_count, 0, 0..1);
+                for (old, (model, body)) in (0u32..).zip(worn.clone()) {
+                    for gpu_mesh in &body.meshes {
+                        let skin_bg = &body.skin_bind_groups[gpu_mesh.skin_index];
+                        pass.set_bind_group(0, skin_bg, &[]);
+                        for prim in &gpu_mesh.primitives {
+                            if model.materials.get(prim.material_index).is_some_and(|m| m.blend) != blend {
+                                continue;
+                            }
+                            if let Some(mat_bg) = body.material_bind_groups.get(prim.material_index) {
+                                pass.set_bind_group(1, mat_bg, &[]);
+                                pass.set_vertex_buffer(0, prim.vertex_buffer.slice(..));
+                                pass.set_index_buffer(prim.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                                pass.draw_indexed(0..prim.index_count, 0, old..old + 1);
+                            }
                         }
                     }
                 }
             }
-            if all_props > 0 && let Some(bind_group) = gpu.skin_bind_groups.first() {
+            if all_props > 0 && let Some(bind_group) = gpu.body.skin_bind_groups.first() {
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.set_vertex_buffer(0, gpu.prop_vertices.slice(..));
                 for (pipeline, range) in gpu.prop_pipelines.iter().zip([0..hidden as u32, hidden as u32..all_props as u32]) {
@@ -887,7 +963,7 @@ impl Compositor<PetAppState> for VrmCompositor {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if let Some(material) = gpu.material_bind_groups.first() {
+            if let Some(material) = gpu.body.material_bind_groups.first() {
                 pass.set_pipeline(&gpu.frost_pipeline);
                 pass.set_bind_group(0, &strip.frame_bg, &[]);
                 pass.set_bind_group(1, material, &[]);
@@ -930,7 +1006,7 @@ impl Compositor<PetAppState> for VrmCompositor {
             pass.set_bind_group(0, &gpu.targets.blit_bg, &[]);
             pass.set_viewport(rx, ry, rw, rh, 0.0, 1.0);
             pass.draw(0..3, 0..1);
-            if let (true, Some(material)) = (all_vertices > frosted, gpu.material_bind_groups.first()) {
+            if let (true, Some(material)) = (all_vertices > frosted, gpu.body.material_bind_groups.first()) {
                 pass.set_pipeline(&gpu.far_pipeline);
                 pass.set_bind_group(0, &gpu.far_bg, &[]);
                 pass.set_bind_group(1, material, &[]);
@@ -1165,7 +1241,7 @@ fn create_strip(device: &wgpu::Device, gpu: &GpuState, size: (u32, u32)) -> Stri
         layout: &gpu.frost_pipeline.get_bind_group_layout(0),
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: gpu.skin_buffers[0].as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: gpu.body.skin_buffers[0].as_entire_binding() },
         ],
     });
     let blit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1183,7 +1259,7 @@ fn create_strip(device: &wgpu::Device, gpu: &GpuState, size: (u32, u32)) -> Stri
 /// `texture` is ready for the GPU: every level, in blocks.
 fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &PackedTexture) -> wgpu::TextureView {
     let whole = |v: u32, level: usize| (v >> level).max(1).next_multiple_of(4);
-    let made = device.create_texture(&wgpu::TextureDescriptor {
+    let made = crate::heap::texture(device, &wgpu::TextureDescriptor {
         label: Some("vrm-tex"),
         size: wgpu::Extent3d { width: texture.width, height: texture.height, depth_or_array_layers: 1 },
         mip_level_count: texture.levels.len() as u32,
