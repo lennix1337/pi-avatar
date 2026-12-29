@@ -35,6 +35,7 @@ mod reflex;
 mod protocol;
 mod renderer;
 mod sense;
+mod sound;
 mod springs;
 mod stream;
 mod stunt;
@@ -1051,6 +1052,7 @@ impl PetAppState {
                 }
             }
             Incoming::Glance(id) => eyes::ask(*id),
+            Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Home { here } => self.elsewhere = !here,
             Incoming::Lost => {
                 self.elsewhere = false;
@@ -2385,6 +2387,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--time-mic") {
         return audio::time_mic();
+    }
+    if std::env::args().any(|a| a == "--time-sound") {
+        return sound::time();
     }
     if std::env::args().any(|a| a == "--time-beat") {
         return beat::time();

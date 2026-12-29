@@ -55,6 +55,7 @@ class Work:
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
         self.game = None   # `Game`, quando há um mundo do Minecraft para ela entrar
+        self.sound = None  # `Sound`, quando um corpo mexe no som do PC dele
         self.eyes = None   # `Eyes`, quando um corpo pode mostrar a tela dele
         self.screen: Callable[[], str] = lambda: ""
         self.day_file: Path | None = None
@@ -182,6 +183,8 @@ class Work:
             if not self.hands:
                 return "[confused] Ainda não tenho mãos nesse PC."
             self._spawn(self._use_hands(his))
+        elif name == "som":
+            return await self.sound.order(arg) if self.sound else "[confused] Não alcanço o som desse PC."
         elif name == "jogo":
             return await self.game.order(arg) if self.game else "[confused] Ainda não tenho um mundo para entrar."
         elif name == "abrir":

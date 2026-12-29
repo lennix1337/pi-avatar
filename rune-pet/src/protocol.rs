@@ -231,11 +231,13 @@ pub enum Incoming {
     Board(Board),
     Heard(String),
     Open(String),
-    /// Take the shape of this character, if it is here.
     /// The brain asks to see what is in front of him.
     Glance(u64),
+    /// He asked for something of the sound of this PC.
+    Sound(u64, crate::sound::Order),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
+    /// Take the shape of this character, if it is here.
     Look(String),
     Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
@@ -324,6 +326,21 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             text: string(&v, "text").unwrap_or_default().to_string(),
         }),
         "glance" => Some(Incoming::Glance(v.get("id")?.as_u64()?)),
+        "sound" => {
+            use crate::sound::Order;
+            let value = v.get("value").and_then(Value::as_i64).map(|n| n.clamp(-100, 100) as i32);
+            let order = match string(&v, "do")? {
+                "pause" => Order::Pause,
+                "play" => Order::Play,
+                "next" => Order::Next,
+                "previous" => Order::Previous,
+                "mute" => Order::Mute(value? != 0),
+                "by" => Order::By(value?),
+                "to" => Order::To(value?),
+                _ => return None,
+            };
+            Some(Incoming::Sound(v.get("id")?.as_u64()?, order))
+        }
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
@@ -366,6 +383,11 @@ pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
         line["jpeg"] = BASE64_STANDARD.encode(jpeg).into();
     }
     format!("{line}\n")
+}
+
+/// Whether the sound did what he asked.
+pub fn sound_line(id: u64, ok: bool) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sound", "id": id, "ok": ok }))
 }
 
 /// The beat of what plays here, for her other body to dance to; no period when the music is over.

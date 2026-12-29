@@ -62,6 +62,7 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
 def create_remote(cfg: Config):
     from .remote.bodies import BodyServer
     from .remote.diary import Diary
+    from .remote.sound import Sound
     from .remote.eyes import Eyes
     from .remote.game import Game
     from .remote.hands import Hands
@@ -87,6 +88,8 @@ def create_remote(cfg: Config):
             server.last_used.send_json({"t": "open", "url": url})
 
     work.open_url = open_url
+    work.sound = Sound(server)
+    server.on_sound = work.sound.done
     if r.eyes_model:
         work.eyes = Eyes(server, cfg.pi_command, r.eyes_model)
         server.on_glance = work.eyes.shown
