@@ -828,7 +828,7 @@ impl Compositor<PetAppState> for VrmCompositor {
         }
 
         // Pass 1b: down to her place on the canvas.
-        let window = [rw / tw as f32, rh / th as f32, view.presence, if gpu.targets.supersampled { 0.5f32 } else { 0.0 }];
+        let window = [rw / tw as f32, rh / th as f32, view.presence * f.rt.state.veil(), if gpu.targets.supersampled { 0.5f32 } else { 0.0 }];
         f.write_buffer(&gpu.blit.uniform, 0, bytemuck::cast_slice(&window));
         {
             let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

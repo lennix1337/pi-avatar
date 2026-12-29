@@ -7,7 +7,11 @@ const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), 
 const calmo = matchMedia('(prefers-reduced-motion: reduce)'), querSom = () => localStorage.rikaSom !== 'nao';
 let personagem = localStorage.rikaPersonagem ?? 'neve', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, nasceu = 0, vista, telaAberta = palco.dataset.tela ?? '';
 
-const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); };
+const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); olhando = undefined; olhar(); };
+/** Ela é uma só: está aqui enquanto ele olha para o painel, e na área de trabalho no resto do tempo. */
+let olhando;
+function olhar() { const agora = !document.hidden && document.hasFocus(); if (agora !== olhando) { olhando = agora; enviar({ t: 'seen', on: agora }); } }
+const ausente = Object.assign(document.createElement('p'), { className: 'rika-fora', textContent: 'Estou na sua área de trabalho' }); palco.append(ausente);
 /** Quanto a voz dela leva por letra e em cada pausa, em segundos, e o passo de `--vez` no estilo da página. */
 const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24;
 /** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
@@ -60,6 +64,7 @@ const recebe = {
   // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.
   heard: (m) => { dizer(m.text, true); corpo?.acenar(1); },
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
+  home: ({ you }) => { const estava = palco.classList.contains('ausente'); palco.classList.toggle('ausente', !you); if (you && estava) corpo?.gesto('wave'); },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
@@ -68,7 +73,7 @@ function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
   canal.onopen = () => { espera = 1000; document.body.classList.add('rika-viva'); ola(); };
   canal.onmessage = ({ data }) => { const m = JSON.parse(data); recebe[m.t]?.(m); };
-  canal.onclose = () => { document.body.classList.remove('rika-viva'); desligarMicrofone(); voz.calar(); recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
+  canal.onclose = () => { document.body.classList.remove('rika-viva'); palco.classList.remove('ausente'); desligarMicrofone(); voz.calar(); recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
 }
 
 async function ligarSom() { if (querSom() && !voz.ligada && await voz.ligar()) { marcar(botoes.som, true); ola(); } }
@@ -100,7 +105,8 @@ palco.addEventListener('entregue', ({ detail }) => enviar({ t: 'wrote', text: de
 for (const sinal of ['pointermove', 'keydown', 'scroll']) addEventListener(sinal, vida.presente, { passive: true });
 addEventListener('pointerdown', (e) => { if (!botoes.som.contains(e.target)) ligarSom(); });
 addEventListener('pointermove', (e) => { olharPara(e.clientX, e.clientY); passou(e); }, { passive: true });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) vida.voltou(); else { vida.saiu(); if (!microfone.ligado) voz.calar(); } });
+for (const sinal of ['focus', 'blur']) addEventListener(sinal, olhar);
+document.addEventListener('visibilitychange', () => { olhar(); if (!document.hidden) vida.voltou(); else { vida.saiu(); if (!microfone.ligado) voz.calar(); } });
 
 conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;

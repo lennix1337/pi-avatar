@@ -36,6 +36,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |
 | `open` | `url` | abre a URL no navegador padrão. O corpo só abre `http`/`https` igual a um `board.links[].url` ou a `board.panel` do último quadro; o resto é ignorado |
+| `home` | `you` (bool), `body` | onde ela está agora: um corpo só. `you: false` esconde a personagem neste corpo, sem cortar a conversa |
 | `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
@@ -58,6 +59,9 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `mic_off` | | microfone fechado; fecha a fala em curso |
 | `text` | `text` | mensagem digitada, para ela responder e, se for o caso, encaminhar |
 | `wrote` | `text` | ele escreveu no painel e o pedido já foi entregue ao trabalho; ela só responde na hora |
+| `seen` | `on` (bool) | painel: ele está olhando para esta página (visível e com o foco). Ela vem para cá; 4 s depois de ele sair, volta para a área de trabalho |
+| `sense` | `busy` (`typing`, `call`, `full` ou vazio), `app` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa. Tecla nunca é lida nem enviada, só o nome do programa |
+| `sense` | `event` (`back`, `long_work`, `memory`, `disk`), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
 | `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |
 | `look` | `name` | ele escolheu este personagem no corpo, que já trocou |

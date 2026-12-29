@@ -491,6 +491,139 @@ mod imp {
         1
     }
 
+    /// What `sense` needs to know this frame. The keys themselves are never read.
+    pub fn look_at_desktop() -> crate::sense::Look {
+        use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromWindow};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
+        let mut out = crate::sense::Look { cursor: cursor_position_px().unwrap_or_default(), ..Default::default() };
+        // SAFETY: read-only queries into sized structures.
+        unsafe {
+            let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            GetLastInputInfo(&mut last);
+            out.input = last.dwTime;
+            out.pressed = GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0;
+            let front = GetForegroundWindow();
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(front, &mut pid);
+            if front.is_null() || pid == std::process::id() || is_excluded_window_class(front) {
+                return out;
+            }
+            out.front = window_extended_rect(front);
+            let mut gui: GUITHREADINFO = std::mem::zeroed();
+            gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            if GetGUIThreadInfo(thread, &mut gui) != 0 && !gui.hwndCaret.is_null() && gui.rcCaret.bottom > gui.rcCaret.top {
+                let mut at = POINT { x: gui.rcCaret.left, y: gui.rcCaret.top };
+                ClientToScreen(gui.hwndCaret, &mut at);
+                out.caret = Some(Rect { x: at.x, y: at.y, width: gui.rcCaret.right - gui.rcCaret.left, height: gui.rcCaret.bottom - gui.rcCaret.top });
+            }
+            if let (Some(window), Some((_, bounds, work, _))) = (out.front, monitor_info(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST))) {
+                // A maximised window leaves the taskbar; with a taskbar that hides itself only the missing frame tells.
+                let framed = (GetWindowLongPtrW(front, GWL_STYLE) as u32) & windows_sys::Win32::UI::WindowsAndMessaging::WS_CAPTION == windows_sys::Win32::UI::WindowsAndMessaging::WS_CAPTION;
+                out.full = window.x <= bounds.x && window.y <= bounds.y && window.right() >= bounds.right() && window.bottom() >= bounds.bottom() && (work != bounds || !framed);
+            }
+        }
+        out
+    }
+
+    /// The program of the window he works in, as `brave`.
+    pub fn front_program() -> String {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let mut pid = 0;
+        // SAFETY: the handle is closed by `program_name`.
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            program_name(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))
+        }
+    }
+
+    unsafe fn program_name(process: windows_sys::Win32::Foundation::HANDLE) -> String {
+        use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+        if process.is_null() {
+            return String::new();
+        }
+        let (mut path, mut len) = ([0u16; 512], 512u32);
+        let ok = unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) };
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(process) };
+        let path = if ok == 0 { String::new() } else { String::from_utf16_lossy(&path[..len as usize]) };
+        std::path::Path::new(&path).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+    }
+
+    /// Another program listens to his microphone since less than some hours ago: he is in a call.
+    pub fn in_call() -> bool {
+        use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_QWORD, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
+        const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        const LONGEST: u64 = 6 * 3600 * 10_000_000;
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| (t.as_secs() + 11_644_473_600) * 10_000_000);
+        [APPS.to_string(), format!(r"{APPS}\NonPackaged")].iter().any(|path| {
+            let mut key: HKEY = std::ptr::null_mut();
+            // SAFETY: reads named values of his own registry into sized buffers and closes the key.
+            unsafe {
+                if RegOpenKeyExW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, KEY_READ, &mut key) != 0 {
+                    return false;
+                }
+                let mut found = false;
+                for i in 0.. {
+                    let (mut name, mut len) = ([0u16; 512], 512u32);
+                    if RegEnumKeyExW(key, i, name.as_mut_ptr(), &mut len, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                        break;
+                    }
+                    let time = |value: &str| {
+                        let (mut at, mut size) = (0u64, 8u32);
+                        let ok = RegGetValueW(key, name.as_ptr(), wide(value).as_ptr(), RRF_RT_REG_QWORD, std::ptr::null_mut(), (&mut at as *mut u64).cast(), &mut size) == 0;
+                        ok.then_some(at)
+                    };
+                    let hers = String::from_utf16_lossy(&name[..len as usize]).to_lowercase().contains("pi-avatar");
+                    if !hers && time("LastUsedTimeStop") == Some(0) && time("LastUsedTimeStart").is_some_and(|t| t > 0 && now.saturating_sub(t) < LONGEST) {
+                        found = true;
+                        break;
+                    }
+                }
+                RegCloseKey(key);
+                found
+            }
+        })
+    }
+
+    /// Memory in use, in percent, and what is free where Windows lives, in gigabytes.
+    pub fn health() -> (u32, u64) {
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: sized out structures.
+        unsafe {
+            let mut memory: MEMORYSTATUSEX = std::mem::zeroed();
+            memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            GlobalMemoryStatusEx(&mut memory);
+            let mut free = u64::MAX;
+            GetDiskFreeSpaceExW([u16::from(b'C'), u16::from(b':'), 0].as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut());
+            (memory.dwMemoryLoad, free >> 30)
+        }
+    }
+
+    /// The program that holds the most memory, all its processes together, and how much, in gigabytes.
+    pub fn hungriest() -> Option<(String, f32)> {
+        use windows_sys::Win32::System::ProcessStatus::{K32EnumProcesses, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let (mut ids, mut used) = (vec![0u32; 2048], 0u32);
+        let mut all = std::collections::HashMap::<String, u64>::new();
+        // SAFETY: sized buffers; `program_name` closes each handle.
+        unsafe {
+            K32EnumProcesses(ids.as_mut_ptr(), (ids.len() * 4) as u32, &mut used);
+            for id in &ids[..used as usize / 4] {
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, *id);
+                if process.is_null() {
+                    continue;
+                }
+                let mut memory: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+                memory.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                K32GetProcessMemoryInfo(process, &mut memory, memory.cb);
+                *all.entry(program_name(process)).or_default() += memory.WorkingSetSize as u64;
+            }
+        }
+        all.into_iter().filter(|p| !p.0.is_empty()).max_by_key(|p| p.1).map(|(name, bytes)| (name, bytes as f32 / (1u64 << 30) as f32))
+    }
+
     /// Finds top Z-order real visible windows on `work_area` with unoccluded top edges suitable
     /// for sitting (foreground window first if valid).
     pub fn find_sit_candidates(
@@ -676,6 +809,26 @@ mod imp {
         None
     }
 
+    pub fn look_at_desktop() -> crate::sense::Look {
+        Default::default()
+    }
+
+    pub fn front_program() -> String {
+        String::new()
+    }
+
+    pub fn in_call() -> bool {
+        false
+    }
+
+    pub fn health() -> (u32, u64) {
+        (0, u64::MAX)
+    }
+
+    pub fn hungriest() -> Option<(String, f32)> {
+        None
+    }
+
     pub fn point_monitor(_x: i32, _y: i32) -> Option<(isize, Rect, Rect, f64)> {
         None
     }
@@ -724,5 +877,6 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
+    front_program, health, hungriest, in_call, look_at_desktop,
     keep_errors, only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
 };
