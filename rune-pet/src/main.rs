@@ -2420,6 +2420,9 @@ fn init_state() -> PetAppState {
 }
 
 fn main() {
+    // She is drawn whole every time, so the copy Rune keeps of the last frame, as large as the window, would serve nothing.
+    // SAFETY: the first line of the program: no other thread reads the environment yet.
+    unsafe { std::env::set_var("RUNE_WHOLE_FRAMES", "1") };
     win32::ensure_dpi_awareness();
     if std::env::args().any(|a| a == "--time-eyes") {
         return eyes::time();
