@@ -8,6 +8,7 @@ from .initiative import Trigger
 
 EXPIRES_S = 600.0        # um aviso velho não é mais notícia
 CALL_MIN = (10, 240)     # menos que isso não deixa o que anotar; mais que isso é um programa que esqueceu o microfone aberto
+EARLY_S = 900.0          # quem abriu a chamada até quinze minutos antes da reunião já está nela
 HUNG_UP_S = 30.0         # o microfone solto por menos que isso é só uma pausa na mesma chamada
 BUSY = {"typing": "digitando", "call": "em uma chamada", "full": "com um filme ou uma apresentação em tela cheia", "game": "jogando", "away": "longe do PC há mais de dez minutos"}
 NOTICES = {
@@ -79,8 +80,15 @@ class Sense:
         """O pet vê ele no PC. Vale mais que o aviso de volta, que não existe quando o PC ou o pet acabou de ligar."""
         return bool(self.app) and self.busy != "away"
 
-    def received(self) -> None:
+    def joining(self, left: float) -> bool:
+        """A chamada em que ele está começou perto desta reunião, que começa em `left` segundos."""
+        return self.busy == "call" and self.clock() - self._call[0] <= EARLY_S - left
+
+    def received(self) -> bool:
+        """Ela já o recebeu. Verdadeiro se ele tinha acabado de voltar."""
+        back = any(n[1].kind == "back" for n in self._notices)
         self._forget("back")
+        return back
 
     def notice(self) -> Trigger | None:
         now = self.clock()
