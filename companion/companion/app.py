@@ -36,6 +36,7 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
                  "drop": ("surprised", None)}
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
+LAST_LINES = 8   # falas dela que um carinho não pode repetir
 USER_TALKING_EXPIRY_S = 15.0
 
 
@@ -223,7 +224,8 @@ class Companion:
         if gesture:
             self._send(protocol.gesture(gesture))
         if self.rng.random() <= POKE_ODDS[kind] and self.initiative.poke_reply_allowed(now):
-            await self._start_turn("poke", persona.poke_turn(kind, self._time_context()))
+            mine = [m.text for m in self.memory.data.recent if m.role == "companion"][-LAST_LINES:]
+            await self._start_turn("poke", persona.poke_turn(kind, self._time_context(), mine))
 
     # --- iniciativa ---------------------------------------------------
     async def _initiative_loop(self) -> None:

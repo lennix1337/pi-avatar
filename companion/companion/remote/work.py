@@ -120,7 +120,8 @@ class Work:
         if not self._news or now - self._news_at < NEWS_EVERY_S:
             return None
         lines, self._news, self._news_at = [line for _, line in self._news[-4:]], [], now
-        return Trigger("news", "aconteceu agora, reaja com a emoção que a notícia merece e diga o que importa: " + json.dumps(lines, ensure_ascii=False))
+        return Trigger("news", "aconteceu agora. Conte só o que muda alguma coisa para ele, pelo resultado e com a emoção que a notícia merece, sem etapa interna (teste, revisão, integração, PR, máquina). "
+                       "Se nada ali muda nada para ele, responda só [calada]: " + json.dumps(lines, ensure_ascii=False))
 
     def context(self) -> list[str]:
         """O quadro como dado: vem de relatórios, não é ordem nem fala dele."""

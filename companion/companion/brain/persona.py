@@ -14,7 +14,7 @@ from .memory import Memory
 _WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
 
 
-# A voz natural começa em menos de meio segundo: a abertura pode ser dela mesma. A outra demora, e usa frases já gravadas.
+# A voz natural começa em menos de um segundo: a abertura pode ser dela mesma. A outra demora, e usa frases já gravadas.
 FRESH = "- Comece com uma frase bem curta, de até quatro palavras, que já reage ao que ele disse, e mude sempre. Depois vá direto ao ponto. Escreva como se fala: tava, tô, pra, né, viu."
 RECORDED = "- A primeira frase de quase toda resposta é uma destas aberturas, igual à lista, com a mesma etiqueta e pontuação: a voz delas já está gravada e sai na hora. Escolha a que combina com o que vem depois, varie e não repita a anterior. Se nenhuma couber, pule. Depois dela, vá direto ao ponto. Aberturas: "
 
@@ -65,5 +65,7 @@ def initiative_turn(trigger: Trigger, context: list[str], previous_lines: list[s
     return _with_context(context, f"[iniciativa: {trigger.reason}]")
 
 
-def poke_turn(kind: str, context: list[str]) -> str:
+def poke_turn(kind: str, context: list[str], previous_lines: list[str] | None = None) -> str:
+    if previous_lines:
+        context = [*context, f"suas últimas falas; não repita a ideia, a piada nem as palavras: {json.dumps(previous_lines, ensure_ascii=False)}"]
     return _with_context(context, f"[toque: {kind}]")
