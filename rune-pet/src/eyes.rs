@@ -31,6 +31,7 @@ const LETTERS: usize = 3500;
 const TREE_WAIT: Duration = Duration::from_millis(1500);
 
 static OPEN: AtomicBool = AtomicBool::new(true);
+static ALONE: AtomicBool = AtomicBool::new(false);
 static ASK: OnceLock<Sender<u64>> = OnceLock::new();
 
 pub fn open() -> bool {
@@ -40,6 +41,11 @@ pub fn open() -> bool {
 pub fn set_open(open: bool) {
     OPEN.store(open, Ordering::Relaxed);
     config::save_eyes(open);
+}
+
+/// Nobody is there: what changes on the screen is news to no one.
+pub fn set_alone(alone: bool) {
+    ALONE.store(alone, Ordering::Relaxed);
 }
 
 /// The brain wants to see.
@@ -76,6 +82,9 @@ fn run(asked: &Receiver<u64>) {
         let front = win32::front_window().filter(|w| !w.secret && !private(&w.title, &w.program));
         if let Some(id) = id {
             companion::send(protocol::glance_line(id, &front.map(|w| glance(&w)).unwrap_or_default()));
+            continue;
+        }
+        if ALONE.load(Ordering::Relaxed) {
             continue;
         }
         let now = began.elapsed().as_secs_f64();

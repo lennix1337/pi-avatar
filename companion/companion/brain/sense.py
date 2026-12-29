@@ -7,7 +7,7 @@ from typing import Callable
 from .initiative import Trigger
 
 EXPIRES_S = 600.0        # um aviso velho não é mais notícia
-BUSY = {"typing": "digitando", "call": "em uma chamada", "full": "com um filme ou uma apresentação em tela cheia", "game": "jogando"}
+BUSY = {"typing": "digitando", "call": "em uma chamada", "full": "com um filme ou uma apresentação em tela cheia", "game": "jogando", "away": "longe do PC há mais de dez minutos"}
 NOTICES = {
     "back": "ele voltou para o PC depois de {minutes} minutos fora. Receba em uma frase curta e, se algo do quadro mudou ou espera por ele, diga só o mais importante",
     "long_work": "ele está no PC há {minutes} minutos sem parar. Puxe a orelha dele com carinho para uma pausa curta, com uma ideia concreta; sem sermão de saúde",
@@ -40,7 +40,7 @@ class Sense:
             self.app, self.app_since = app, self.clock()
 
     def do_not_disturb(self, voice) -> bool:
-        """Ela não puxa conversa enquanto ele digita, está em chamada ou vê algo em tela cheia. O microfone do painel é a conversa com ela."""
+        """Ela não puxa conversa enquanto ele digita, saiu, está em chamada ou vê algo em tela cheia. O microfone do painel é a conversa com ela."""
         return bool(self.busy) and not (self.busy == "call" and getattr(voice, "listening", False))
 
     @property

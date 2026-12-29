@@ -103,6 +103,7 @@ pub struct Link {
     outbox: Sender<String>,
 }
 
+static STANDING: Mutex<String> = Mutex::new(String::new());
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 static LINK: OnceLock<Arc<Link>> = OnceLock::new();
 
@@ -122,6 +123,12 @@ pub fn send(line: String) {
     {
         let _ = link.outbox.send(line);
     }
+}
+
+/// A line that stays true until the next one: a companion that starts later hears it too.
+pub fn stand(line: String) {
+    STANDING.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&line);
+    send(line);
 }
 
 /// As if the companion had said it.
@@ -210,7 +217,8 @@ pub fn run_session(mut stream: TcpStream, link: &Link, outbox: &Receiver<String>
     if stream.set_read_timeout(Some(READ_SLICE)).is_err() {
         return;
     }
-    if stream.write_all(protocol::hello_line(audio::audible()).as_bytes()).is_err() {
+    let standing = STANDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if stream.write_all((protocol::hello_line(audio::audible()) + &standing).as_bytes()).is_err() {
         return;
     }
     let mut lines = LineBuffer::default();
