@@ -17,6 +17,11 @@ const LONGEST: i32 = 1400;
 /// Mean difference of a pixel, out of 255: what is still the same picture, and what is a new one.
 const SAME: f32 = 2.0;
 const NEW: f32 = 6.0;
+/// In a game she looks less often and at a smaller picture: his frames come first.
+const EVERY_IN_GAME: u32 = 3;
+const GAME_WIDTH: i32 = 1280;
+/// A picture this dark is one that Windows would not give.
+const BLACK: u64 = 2;
 /// So many looks without rest are a film or a game: it counts as something new now and then.
 const RESTLESS: u32 = 16;
 /// A tree with fewer letters than this says nothing (a game, a film): then what is written on the picture counts.
@@ -76,6 +81,16 @@ fn run(asked: &Receiver<u64>) {
         let now = began.elapsed().as_secs_f64();
         turn += 1;
         let heard = if turn % 2 == 0 { reflexes.hears(now, reading::playing().filter(|p| !private(&p.title, ""))) } else { None };
+        if let Some(w) = front.as_ref().filter(|w| w.game) {
+            if turn % EVERY_IN_GAME == 0 && let Some((rgb, size)) = picture(w) {
+                // A game never comes to rest: what is worth a look is for the brain to space out.
+                companion::send(protocol::scene_line());
+                if let Some(reflex) = reflexes.reads(now, &w.program, &reading::words(&rgb, size)) {
+                    companion::send(protocol::reflex_line(&reflex));
+                }
+            }
+            continue;
+        }
         let seen = front.filter(|w| !people(&w.title, &w.program)).filter(|w| win32::grab(w.rect, SMALL).is_some_and(|small| watch.sees(small))).and_then(|w| {
             companion::send(protocol::scene_line());
             let size = (w.rect.width, w.rect.height);
@@ -97,11 +112,25 @@ pub struct Glance {
     pub title: String,
     pub text: String,
     pub jpeg: Option<Vec<u8>>,
+    pub game: bool,
     /// He talks with somebody there: only for when he shows it himself.
     pub people: bool,
 }
 
+/// The whole of a game, small; nothing when the screen comes back black.
+fn picture(w: &win32::FrontWindow) -> Option<(Vec<u8>, (i32, i32))> {
+    let k = (GAME_WIDTH as f32 / w.rect.width as f32).min(1.0);
+    let size = ((w.rect.width as f32 * k) as i32, (w.rect.height as f32 * k) as i32);
+    let rgb = win32::grab(w.rect, size)?;
+    (rgb.iter().map(|v| u64::from(*v)).sum::<u64>() / rgb.len().max(1) as u64 > BLACK).then_some((rgb, size))
+}
+
 fn glance(w: &win32::FrontWindow) -> Glance {
+    let about = Glance { app: w.program.clone(), title: reflex::scrub(&w.title), game: w.game, ..Default::default() };
+    if w.game {
+        // Only the picture on the screen: nothing asks the game itself.
+        return picture(w).map(|(rgb, size)| Glance { jpeg: jpeg(&rgb, size), ..about }).unwrap_or_default();
+    }
     let k = (LONGEST as f32 / w.rect.width.max(w.rect.height) as f32).min(1.0);
     let size = ((w.rect.width as f32 * k) as i32, (w.rect.height as f32 * k) as i32);
     let jpeg = win32::grab(w.rect, size).and_then(|rgb| jpeg(&rgb, size));
@@ -110,7 +139,7 @@ fn glance(w: &win32::FrontWindow) -> Glance {
         let size = (w.rect.width, w.rect.height);
         text = win32::grab(w.rect, size).map(|rgb| reading::words(&rgb, size).join("\n")).unwrap_or_default();
     }
-    Glance { app: w.program.clone(), title: reflex::scrub(&w.title), text: reflex::scrub(&text).chars().take(LETTERS).collect(), jpeg, people: people(&w.title, &w.program) }
+    Glance { text: reflex::scrub(&text).chars().take(LETTERS).collect(), jpeg, people: people(&w.title, &w.program), ..about }
 }
 
 /// The names in the window's own tree, from the `agent-desktop` her hands use, when it is on this PC.
@@ -224,6 +253,14 @@ impl Watch {
     }
 }
 
+/// A program that a game shop installed, but for the ones that are no game.
+pub fn is_game(path: &str) -> bool {
+    const SHOPS: [&str; 5] = [r"\steamapps\common\", r"\xboxgames\", r"\epic games\", r"\riot games\", r"\gog galaxy\games\"];
+    const OTHERS: [&str; 7] = ["wallpaper", "vtube studio", "steamworks", "steamvr", "launcher", "soundpad", "obs studio"];
+    let path = path.to_lowercase();
+    SHOPS.iter().any(|s| path.contains(s)) && !OTHERS.iter().any(|o| path.contains(o))
+}
+
 /// Where he talks with other people. What they write is theirs too.
 fn people(title: &str, program: &str) -> bool {
     const PLACES: [&str; 14] = ["whatsapp", "telegram", "signal", "messenger", "discord", "slack", "teams", "outlook", "thunderbird", "gmail", "e-mail", "caixa de entrada", "inbox", "direct"];
@@ -256,6 +293,7 @@ mod tests {
         for (title, program) in [("main.rs - pi-avatar - Visual Studio Code", "code"), ("Banco de dados - DBeaver", "dbeaver"), ("Como fazer macarronada - YouTube - Brave", "brave")] {
             assert!(!private(title, program), "{title}");
         }
+        assert!(is_game(r"E:\SteamLibrary\steamapps\common\Palworld\Pal\Binaries\Win64\Palworld-Win64-Shipping.exe") && !is_game(r"C:\Program Files\Brave\brave.exe"));
         assert!(people("(3) WhatsApp - Brave", "brave") && people("Caixa de entrada (2) - Gmail", "chrome") && !people("cart.ts - loja", "code"));
     }
 }

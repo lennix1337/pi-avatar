@@ -260,7 +260,8 @@ class Companion:
 
     async def on_reflex(self, kind: str, artist: str) -> None:
         """O pet já fez o gesto; a fala sai pronta, sem modelo, se ela pode falar agora."""
-        if not self.eyes or not self.eyes.may_speak() or self.busy or self.sense.do_not_disturb(self.voice) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
+        playing = self.sense.playing
+        if not self.eyes or not self.eyes.may_speak(end_of_match=playing and kind in ("won", "lost")) or self.busy or (self.sense.do_not_disturb(self.voice) and not playing) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
             return
         line = self.reflexes.line(kind, artist)
         if line:
@@ -313,9 +314,11 @@ class Companion:
         lt = self.localtime()
         free = not (self.busy or (self.work and not self.server.connected) or self.sense.do_not_disturb(self.voice))
         if self.eyes:
-            self.eyes.tick(free)
+            self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
         # Jogando, a tela cheia não a cala: ela está no jogo com ele.
         game = self.work.game.news() if self.work and self.work.game and not self.busy else None
+        if self.eyes and self.sense.playing and not self.busy:
+            game = game or self.eyes.comment(night=self.initiative.is_quiet(lt.tm_hour, self.clock()))
         if not (free or game):
             return
         news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S)) or self.work.news()

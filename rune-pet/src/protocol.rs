@@ -361,7 +361,7 @@ pub fn scene_line() -> String {
 
 /// What she was asked to look at; empty when it was not for her eyes.
 pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
-    let mut line = serde_json::json!({ "t": "glance", "id": id, "app": g.app, "title": g.title, "text": g.text, "people": g.people });
+    let mut line = serde_json::json!({ "t": "glance", "id": id, "app": g.app, "title": g.title, "text": g.text, "people": g.people, "game": g.game });
     if let Some(jpeg) = &g.jpeg {
         line["jpeg"] = BASE64_STANDARD.encode(jpeg).into();
     }

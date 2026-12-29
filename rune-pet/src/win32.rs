@@ -553,10 +553,12 @@ mod imp {
             let bounds = monitor_info(windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST))?.1;
             let (x, y) = (window.x.max(bounds.x), window.y.max(bounds.y));
             let rect = Rect { x, y, width: window.right().min(bounds.right()) - x, height: window.bottom().min(bounds.bottom()) - y };
+            let path = program_path(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
             (rect.width > 80 && rect.height > 80).then(|| FrontWindow {
                 rect,
                 title: String::from_utf16_lossy(&title[..len]),
-                program: program_name(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)),
+                program: stem(&path),
+                game: crate::eyes::is_game(&path),
                 secret,
             })
         }
@@ -598,18 +600,27 @@ mod imp {
         }
     }
 
-    /// The program of the window he works in, as `brave`.
-    pub fn front_program() -> String {
+    /// The program of the window he works in, as `brave`, and whether it is a game.
+    pub fn front_program() -> (String, bool) {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
         let mut pid = 0;
         // SAFETY: the handle is closed by `program_name`.
         unsafe {
             GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-            program_name(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))
+            let path = program_path(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
+            (stem(&path), crate::eyes::is_game(&path))
         }
     }
 
     unsafe fn program_name(process: windows_sys::Win32::Foundation::HANDLE) -> String {
+        stem(&unsafe { program_path(process) })
+    }
+
+    fn stem(path: &str) -> String {
+        std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+    }
+
+    unsafe fn program_path(process: windows_sys::Win32::Foundation::HANDLE) -> String {
         use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
         if process.is_null() {
             return String::new();
@@ -617,8 +628,7 @@ mod imp {
         let (mut path, mut len) = ([0u16; 512], 512u32);
         let ok = unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) };
         unsafe { windows_sys::Win32::Foundation::CloseHandle(process) };
-        let path = if ok == 0 { String::new() } else { String::from_utf16_lossy(&path[..len as usize]) };
-        std::path::Path::new(&path).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+        if ok == 0 { String::new() } else { String::from_utf16_lossy(&path[..len as usize]) }
     }
 
     /// Another program listens to his microphone since less than some hours ago: he is in a call.
@@ -885,8 +895,8 @@ mod imp {
         Default::default()
     }
 
-    pub fn front_program() -> String {
-        String::new()
+    pub fn front_program() -> (String, bool) {
+        (String::new(), false)
     }
 
     pub fn front_window() -> Option<FrontWindow> {
@@ -958,6 +968,7 @@ pub struct FrontWindow {
     pub rect: Rect,
     pub title: String,
     pub program: String,
+    pub game: bool,
     /// He is typing a password in it.
     pub secret: bool,
 }
