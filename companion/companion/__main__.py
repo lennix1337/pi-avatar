@@ -83,6 +83,7 @@ def create_remote(cfg: Config):
             server.last_used.send_json({"t": "open", "url": url})
 
     work.open_url = open_url
+    work.screen = lambda: server.last_used.screen if server.last_used else ""
     deciding: set[asyncio.Task] = set()
 
     async def decide(body, msg) -> None:
