@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { add, along, clamp, cross, dot, lerp, mixSkins, mul, nearest, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, along, clamp, cross, dot, lerp, mixSkins, mul, nearest, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs, sign } = Math;
 const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");

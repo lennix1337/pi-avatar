@@ -157,16 +157,6 @@ export function bow({ centre, normal, up, size, skin, tails, lift = 0.16, boxes,
 export const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export const mix = (a, b, t) => a.map((x, k) => lerp(x, b[k], clamp(t)));
 export const blend = (a, b, t) => `#${mix(rgb(a), rgb(b), t).map((x) => round(x).toString(16).padStart(2, "0")).join("")}`;
-export const luma = (p) => (0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]) / 255;
-export const ramp = (...stops) => {
-  const list = stops.map(([x, hex]) => [x, rgb(hex)]);
-  return (l) => {
-    const i = list.findIndex(([x]) => l < x);
-    if (i === 0) return list[0][1];
-    if (i < 0) return list.at(-1)[1];
-    return mix(list[i - 1][1], list[i][1], (l - list[i - 1][0]) / (list[i][0] - list[i - 1][0]));
-  };
-};
 export const svg = (w, h, content, box = `0 0 ${w} ${h}`) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${box}" preserveAspectRatio="none">${content}</svg>`);
 const stop = ([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`;
 export const down = (id, ...stops) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">${stops.map(stop).join("")}</linearGradient>`;

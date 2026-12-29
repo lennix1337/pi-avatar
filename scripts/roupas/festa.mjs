@@ -1,12 +1,12 @@
 // Party: an aurora dress over tulle, with petals of ice at the waist, puffed sleeves, long gloves, a crown of crystals and a great bow behind.
-import { across, add, along, bow, blur, clamp, crease, cross, dice, dome, down, glow, GOLD, inside, lerp, mix, mixSkins, mul, rgb, sheet, smooth, snowflake, spark, star, sub, svg, trim, tube, unit, wrap } from "../pano.mjs";
+import { across, add, along, bow, blur, clamp, crease, cross, dice, dome, down, glow, GOLD, inside, lerp, mix, mixSkins, mul, rgb, sheet, smooth, snowflake, spark, svg, trim, tube, unit, wrap } from "../pano.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, abs, round } = Math;
 const AURORA = [[0, "#e9fbff"], [0.16, "#b4ecf6"], [0.4, "#74cfe8"], [0.62, "#6aa0ee"], [0.82, "#7f6ade"], [1, "#4b3aa6"]];
 const [ICE, AQUA, TEAL, NIGHT] = ["#f3fcff", "#8fdcec", "#2f86ab", "#33277e"];
 
 export default async function festa(kit) {
-  const { sharp, chest, WAIST_Y, HIPS, waistRing, ringAt, skirtPoint, skirtSkin, sleeve, armAt, direction, calf, crown, HEAD, ribbons, picture } = kit;
+  const { sharp, chest, HIPS, waistRing, ringAt, skirtPoint, skirtSkin, sleeve, armAt, direction, calf, crown, HEAD, ribbons, picture } = kit;
   const random = dice(41);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
@@ -23,6 +23,8 @@ export default async function festa(kit) {
   tulle(0.445, -0.014, 34, 0.030, "Tulle");
   tulle(0.418, -0.006, 28, 0.026, "Tulle");
   const FLUTES = 14;
+  // One more in front that stays with the hips: seated, it closes the lap between her knees.
+  wear(sheet(60, 8, (u, v) => { const theta = (u - 0.5) * 0.9 * PI, d = 0.03 + 0.29 * v; return { pos: skirtPoint(theta, d, 0.010 * smooth(0, 0.4, v) * sin(u * 2 * PI * 11), 0.55), uv: [u * 0.45, 0.004 + 0.74 * v], skin: [[HIPS, 1]] }; }, outward), "Tulle");
   const skirt = ring(FLUTES * 14, 14, (theta) => 0.385 - 0.012 * cos(theta), (u, v, d) => 0.018 * grow(d) + 0.050 * max(0, d - 0.02) * (0.5 + 0.5 * cos(u * 2 * PI * FLUTES)) ** 0.8);
   wear(skirt, "Skirt");
   wear(inside(skirt, 0.0015), "SkirtInside");

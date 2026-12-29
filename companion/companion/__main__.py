@@ -60,6 +60,7 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
 
 
 def create_remote(cfg: Config):
+    from .brain.avisos import Avisos
     from .games import Games
     from .remote.bodies import BodyServer
     from .remote.diary import Diary
@@ -81,7 +82,7 @@ def create_remote(cfg: Config):
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
     look = cfg.profile / "personagem"   # a escolha vale em todos os corpos, também depois de um reinício
     server.on_look = lambda name: look.write_text(name, encoding="utf-8")
-    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body()] if work.board else [])]
+    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body(), work.crew.message] if work.board else [])]
     work.on_change = server.broadcast
 
     def open_url(url: str) -> None:
@@ -96,6 +97,7 @@ def create_remote(cfg: Config):
     if r.game_server or r.games_port:
         work.game = Games(cfg, Game(r.game_server, cfg.name) if r.game_server else None, lambda url: work.open_url(url))
     work.day_file = cfg.profile / "dia"
+    work.avisos = Avisos(cfg.profile / "avisos.json")
     work.at_panel = lambda: any(b.kind == "painel" and b.used_at and time.monotonic() - b.used_at < NEAR_S for b in server.bodies)
     work.screen = lambda: server.last_used.screen if server.last_used else ""
     deciding: set[asyncio.Task] = set()
@@ -149,6 +151,10 @@ async def amain(args: argparse.Namespace) -> None:
     companion = Companion(cfg, llm, voice, server, memory, summarizer, harness, work=work)
     if work:
         server.on_halt = companion.halt
+        said = server.greeting
+        server.greeting = lambda: [*said(), *companion.life.hello()]
+        if work.game:
+            work.game.life = companion.life
         server.on_did = lambda msg: companion.body.did(msg) or work.instant.done(msg)
         work.shorten = summarizer.complete if summarizer else None
     reader = asyncio.create_task(_stdin_loop(voice, cfg.name)) if isinstance(voice, FakeVoice) else None

@@ -627,8 +627,17 @@ mod imp {
 
     /// What is on this piece of the desktop, made this small: red, green, blue.
     pub fn grab(from: Rect, size: (i32, i32)) -> Option<Vec<u8>> {
+        copy(from, size, windows_sys::Win32::Graphics::Gdi::HALFTONE)
+    }
+
+    /// The same from single points of it, three hundred times cheaper: for what is looked at many times in a second.
+    pub fn glimpse(from: Rect, size: (i32, i32)) -> Option<Vec<u8>> {
+        copy(from, size, windows_sys::Win32::Graphics::Gdi::COLORONCOLOR)
+    }
+
+    fn copy(from: Rect, size: (i32, i32), mode: windows_sys::Win32::Graphics::Gdi::STRETCH_BLT_MODE) -> Option<Vec<u8>> {
         use windows_sys::Win32::Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+            BI_RGB, BITMAPINFO, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
         };
         // SAFETY: every handle made here is released here; `bits` holds width * height pixels of four bytes while the bitmap lives.
         unsafe {
@@ -646,7 +655,7 @@ mod imp {
             let mut out = None;
             if !bitmap.is_null() && !bits.is_null() {
                 let before = SelectObject(memory, bitmap);
-                SetStretchBltMode(memory, HALFTONE);
+                SetStretchBltMode(memory, mode);
                 if StretchBlt(memory, 0, 0, size.0, size.1, screen, from.x, from.y, from.width, from.height, SRCCOPY) != 0 {
                     windows_sys::Win32::Graphics::Gdi::GdiFlush();
                     let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (size.0 * size.1 * 4) as usize);
@@ -972,6 +981,10 @@ mod imp {
         None
     }
 
+    pub fn glimpse(_from: Rect, _size: (i32, i32)) -> Option<Vec<u8>> {
+        None
+    }
+
     pub fn in_call() -> bool {
         false
     }
@@ -1047,6 +1060,6 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    front_program, front_window, grab, window_named, health, hungriest, in_call, look_at_desktop,
+    front_program, front_window, glimpse, grab, window_named, health, hungriest, in_call, look_at_desktop,
     keep_errors, only_one, place_window, point_monitor, edge_in_sight, query_window_candidate, take_ctrl_wheel,
 };

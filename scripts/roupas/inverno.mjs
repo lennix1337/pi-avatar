@@ -1,5 +1,5 @@
 // Winter: a wool coat with fur at the hem and cuffs, a thick knitted scarf whose ends swing, and a woollen hat with a ball of fur.
-import { across, add, along, ball, blend, blur, clamp, crease, cross, dice, dome, down, fluff, fluffBoxes, glow, inBox, inside, lerp, mixSkins, mul, roll, sheet, SILVER, smooth, snowflake, sub, svg, trim, tube, unit, wrap } from "../pano.mjs";
+import { across, add, along, ball, blend, blur, clamp, crease, cross, dice, dome, down, fluff, fluffBoxes, glow, inside, lerp, mixSkins, mul, roll, sheet, SILVER, smooth, snowflake, sub, svg, trim, tube, unit, wrap } from "../pano.mjs";
 
 const { PI, sin, cos, hypot, min, max, abs, round } = Math;
 const [WOOL, NIGHT, DEEP, LIGHT] = ["#4f74c4", "#2c4490", "#1b2a63", "#8fb1ee"];

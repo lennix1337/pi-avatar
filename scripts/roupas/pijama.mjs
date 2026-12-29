@@ -6,7 +6,7 @@ const [CLOTH, SHADE, DEEP, PIPING] = ["#c3d2fb", "#7f8fd6", "#5a62b4", "#fbfaff"
 const PIPE = ["#221a55", "#40358a", "#8a80d8"];
 
 export default function pijama(kit) {
-  const { sharp, trunk, direction, ringAt, measure, WAIST_Y, top, sleeve, trouser, pieces, spineZ, ribbons, neckline } = kit;
+  const { sharp, trunk, direction, ringAt, measure, top, sleeve, trouser, pieces, spineZ, ribbons, neckline } = kit;
   const random = dice(11);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));

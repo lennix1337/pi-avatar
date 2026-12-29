@@ -13,7 +13,7 @@ _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 # O corpo inventado e o que ela mostra (corpo.py). Sem os dois-pontos, ou cortado no meio, também não é lido em voz alta.
 _BODY = re.compile(r"\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))", re.IGNORECASE)
-_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|som|magia)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
+_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|magia|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 _ALIASES = {"laughs": "laugh", "smirk": "smug", "tease": "teasing",
             "blush": "embarrassed", "shy": "embarrassed", "sleepy": "bored", "thinking": "confused",
@@ -30,7 +30,7 @@ class Segment:
     laugh: str | None = None  # `[risadinha]`: riso gravado que soa antes da frase
     moves: list[str] = field(default_factory=list)   # `[corpo:mão direita no queixo, cabeça tomba]`
     show: str | None = None   # `[mostrar:Publicar]`, `[mostrar:Publicar|encostar]`
-    commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`, `[jogo:seguir]`, `[quieta:60]`, `[largar:a aposta]`, `[lembrar:+20|Olha o bolo!]`, `[som:pausar]`
+    commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`, `[jogo:seguir]`, `[quieta:60]`, `[largar:a aposta]`, `[lembrar:+20|Olha o bolo!]`, `[avisos:não|venda]`, `[som:pausar]`
 
 
 def parse_segment(raw: str) -> Segment:

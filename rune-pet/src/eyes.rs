@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::reflex::{self, Reflexes};
-use crate::{companion, config, protocol, reading, win32};
+use crate::{companion, config, protocol, reading, sofa, win32};
 
 /// Between two small looks that only tell whether something changed.
 const EVERY: Duration = Duration::from_millis(1500);
@@ -32,7 +32,7 @@ const TREE_WAIT: Duration = Duration::from_millis(1500);
 
 static OPEN: AtomicBool = AtomicBool::new(true);
 static ALONE: AtomicBool = AtomicBool::new(false);
-static ASK: OnceLock<Sender<u64>> = OnceLock::new();
+static ASK: OnceLock<Sender<(u64, bool)>> = OnceLock::new();
 
 pub fn open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -53,10 +53,10 @@ pub fn set_alone(alone: bool) {
     ALONE.store(alone, Ordering::Relaxed);
 }
 
-/// The brain wants to see.
-pub fn ask(id: u64) {
+/// The brain wants to see. `film`: what just happened in what they watch, and nothing else of the window.
+pub fn ask(id: u64, film: bool) {
     if let Some(ask) = ASK.get() {
-        let _ = ask.send(id);
+        let _ = ask.send((id, film));
     }
 }
 
@@ -69,32 +69,38 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("eyes".into()).spawn(move || run(&rx));
 }
 
-fn run(asked: &Receiver<u64>) {
+fn run(asked: &Receiver<(u64, bool)>) {
     let (mut watch, mut reflexes, began) = (Watch::default(), Reflexes::default(), Instant::now());
-    let mut turn = 0u32;
+    let (mut turn, mut judge, mut plays) = (0u32, sofa::Judge::default(), None);
     loop {
-        let id = match asked.recv_timeout(EVERY) {
-            Ok(id) => Some(id),
+        let ask = match asked.recv_timeout(EVERY) {
+            Ok(ask) => Some(ask),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if !open() || !companion::connected() {
-            if let Some(id) = id {
+            if let Some((id, _)) = ask {
                 companion::send(protocol::glance_line(id, &Glance::default()));
             }
+            judge.ends();
             continue;
         }
         let front = front();
-        if let Some(id) = id {
-            companion::send(protocol::glance_line(id, &front.map(|w| glance(&w)).unwrap_or_default()));
+        if let Some((id, film)) = ask {
+            companion::send(protocol::glance_line(id, &front.map(|w| if film { strip(&w) } else { glance(&w) }).unwrap_or_default()));
             continue;
         }
         if ALONE.load(Ordering::Relaxed) {
+            judge.ends();
             continue;
         }
         let now = began.elapsed().as_secs_f64();
         turn += 1;
-        let heard = if turn % 2 == 0 { reflexes.hears(now, reading::playing().filter(|p| !private(&p.title, ""))) } else { None };
+        let heard = if turn % 2 == 0 {
+            plays = reading::playing().filter(|p| !private(&p.title, ""));
+            reflexes.hears(now, plays.clone())
+        } else { None };
+        judge.looks(now, front.as_ref(), plays.as_ref());
         if let Some(w) = front.as_ref().filter(|w| w.game) {
             if turn % EVERY_IN_GAME == 0 && let Some((rgb, size)) = picture(w) {
                 // A game never comes to rest: what is worth a look is for the brain to space out.
@@ -105,7 +111,9 @@ fn run(asked: &Receiver<u64>) {
             }
             continue;
         }
-        let seen = front.filter(|w| !people(&w.title, &w.program)).filter(|w| win32::grab(w.rect, SMALL).is_some_and(|small| watch.sees(small))).and_then(|w| {
+        // A film never comes to rest and has nothing to read: `sofa` feels it.
+        let film = sofa::scene().is_some();
+        let seen = front.filter(|w| !film && !people(&w.title, &w.program)).filter(|w| win32::grab(w.rect, SMALL).is_some_and(|small| watch.sees(small))).and_then(|w| {
             companion::send(protocol::scene_line());
             let size = (w.rect.width, w.rect.height);
             win32::grab(w.rect, size).and_then(|rgb| reflexes.reads(now, &w.program, &reading::words(&rgb, size)))
@@ -129,6 +137,28 @@ pub struct Glance {
     pub game: bool,
     /// He talks with somebody there: only for when he shows it himself.
     pub people: bool,
+    /// Windows gives no picture of the film.
+    pub hidden: bool,
+}
+
+/// What they watch now, and over it the last seconds in small, the oldest first.
+fn strip(w: &win32::FrontWindow) -> Glance {
+    const WIDE: i32 = sofa::SHOT.0 * sofa::SHOTS as i32;
+    let Some(watching) = sofa::watching() else { return Glance::default() };
+    let about = Glance { app: w.program.clone(), title: watching.title, game: w.game, hidden: watching.hidden, ..Default::default() };
+    let size = (WIDE, (WIDE as f32 * w.rect.height as f32 / w.rect.width as f32) as i32);
+    let Some(now) = win32::grab(w.rect, size).filter(|_| !watching.hidden) else { return about };
+    let shots = sofa::shots();
+    let row = (sofa::SHOT.0 * 3) as usize;
+    let mut rgb = Vec::with_capacity(now.len() + row * sofa::SHOTS * sofa::SHOT.1 as usize);
+    for y in 0..sofa::SHOT.1 as usize {
+        for i in 0..sofa::SHOTS {
+            let line = shots.get(i).and_then(|s| s.get(y * row..(y + 1) * row));
+            rgb.extend_from_slice(line.unwrap_or(&[0; (sofa::SHOT.0 * 3) as usize]));
+        }
+    }
+    rgb.extend_from_slice(&now);
+    Glance { jpeg: jpeg(&rgb, (WIDE, size.1 + sofa::SHOT.1)), ..about }
 }
 
 /// The whole of a game, small; nothing when the screen comes back black.
@@ -278,7 +308,7 @@ pub fn is_game(path: &str) -> bool {
 }
 
 /// Where he talks with other people. What they write is theirs too.
-fn people(title: &str, program: &str) -> bool {
+pub fn people(title: &str, program: &str) -> bool {
     const PLACES: [&str; 14] = ["whatsapp", "telegram", "signal", "messenger", "discord", "slack", "teams", "outlook", "thunderbird", "gmail", "e-mail", "caixa de entrada", "inbox", "direct"];
     let (title, program) = (title.to_lowercase(), program.to_lowercase());
     PLACES.iter().any(|p| program.contains(p) || title.contains(p))
