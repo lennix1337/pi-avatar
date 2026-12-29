@@ -254,6 +254,8 @@ pub enum Incoming {
     Audio(Sentence),
     Stop,
     Board(Board),
+    /// Who works for him now, as the spirits around her.
+    Crew(Vec<crate::crew::Member>),
     Heard(String),
     Open(String),
     /// The brain asks to see what is in front of him.
@@ -360,6 +362,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         "audio" => sentence(&v).map(Incoming::Audio),
         "stop" => Some(Incoming::Stop),
         "board" => serde_json::from_value(v).ok().map(Incoming::Board),
+        "crew" => Some(Incoming::Crew(v.get("spirits")?.as_array()?.iter().take(64).filter_map(crate::crew::Member::read).collect())),
         "look" => Some(Incoming::Look(string(&v, "name")?.to_string())),
         "open" => Some(Incoming::Open(string(&v, "url")?.to_string())),
         "acted" => Some(Incoming::Acted {
@@ -509,6 +512,11 @@ pub fn look_line(name: &str) -> String {
 
 pub fn text_line(text: &str) -> String {
     format!("{}\n", serde_json::json!({ "t": "text", "text": text }))
+}
+
+/// He touched one of the crew.
+pub fn crewtap_line(id: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "crewtap", "id": id }))
 }
 
 pub fn poke_line(kind: PokeKind) -> String {

@@ -889,7 +889,10 @@ impl PetAppState {
             Scene::Fetch => {
                 let (dx, side) = (g.ball.at.0 - self.her_middle(), usize::from(g.ball.at.0 < self.her_middle()));
                 if g.did {
-                    if g.t > PICK_SEC + 0.5 && self.pet.is_ready() {
+                    if g.t > PICK_SEC + 0.3 && matches!(g.held, Held::One(_)) {
+                        self.hand_over(g, Held::Both);
+                    }
+                    if g.t > PICK_SEC + 0.55 && self.pet.is_ready() {
                         g.go(if self.play.rand() < 0.7 { Scene::Throw } else { Scene::Offer });
                     }
                 } else if self.pet.is_sporting() {

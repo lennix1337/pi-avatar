@@ -15,7 +15,7 @@ log = logging.getLogger("companion.bodies")
 MAX_LINE = 4 << 20
 MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto em vez de acumular áudio
 # Som de microfone não conta: aberto o dia todo, ele faria a voz dela sair sempre no mesmo corpo. Conta a fala que era com ela.
-HIS_ACTIONS = ("text", "wrote", "poke", "see", "act", "halt")
+HIS_ACTIONS = ("text", "wrote", "poke", "crewtap", "see", "act", "halt")
 
 STAYS_S = 4.0   # trocar de janela por um instante não a faz ir e voltar
 HIDDEN_S = 0.8  # com a aba escondida não há o que esperar, só o tempo de passar por ela
@@ -234,7 +234,7 @@ class BodyServer:
                 body.seen_at = 0.0
                 self._settle(wait=HIDDEN_S if msg.get("hidden") else STAYS_S)
             return
-        if kind in ("poke", "wrote", "sense", "played"):
+        if kind in ("poke", "crewtap", "wrote", "sense", "played"):
             if self.on_message:
                 self.on_message(msg)
         elif kind == "screen":

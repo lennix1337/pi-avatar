@@ -1133,6 +1133,11 @@ impl PetStateMachine {
         self.place_ice(ice);
     }
 
+    /// How high the edge she sits on is over the bottom of her window, in pixels.
+    pub fn edge_height(&self) -> Option<f32> {
+        (self.surface == Surface::Window && !self.airborne()).then(|| scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32)
+    }
+
     pub fn ice(&self) -> &Ice {
         &self.ice
     }

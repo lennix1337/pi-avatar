@@ -136,7 +136,7 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | --- | --- | --- |
 | `mood` | `name`, `level` (0..1) | o humor que dura horas: `calma` (o normal), `alegre`, `empolgada`, `carinhosa`, `manhosa` (quer atenção), `chateada`, `brava`, `sonolenta`. Muda o que ela faz parada, como anda, a cara de descanso. A emoção de uma fala vale por cima, enquanto dura |
 | `outfit` | `name` | a roupa: `padrao`, `pijama`, `inverno`, `festa`. Vem de `models/roupas/index.json`; nome que o corpo não tem, fica a de antes. Ela troca com um gesto de gelo, nunca num corte seco |
-| `crew` | `spirits`: `[{id, name, color, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. Lista vazia: ninguém |
+| `crew` | `spirits`: `[{id, name, color, look, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. `look` (0 a 9) é o enfeite e o jeito de voar, também fixos por nome; sem ele, o corpo escolhe. `task` cabe em uma linha. Lista vazia: ninguém |
 | `room` | `items`: `[{id, kind, label, at}]` | painel: as lembranças no quarto dela. `kind`: `trofeu`, `floco`, `livro`, `jogo`, `quadro`, `planta`, `presente`. `label` é uma frase curta para quando ele aponta; `at`, segundos desde 1970 |
 
 ### corpo → cérebro
@@ -157,6 +157,10 @@ Ele pede (`trick` com `snowball`) ou, raramente, ela convida quando ele está pa
 | `hush` | `for` (segundos) | ele pediu silêncio: a brincadeira em curso acaba e ela não convida enquanto durar; `0` libera. Vai também quando o corpo entra |
 
 `count` em `played` são as trocas seguidas da bola (as dela e as dele) ou quantas vezes ela pegou o ponteiro.
+
+### De onde vem a turma
+
+O quadro só lista quem trabalha agora. Quem está lá é `working`; quem some dele fica `done` por 12 s e sai da lista; quem já trabalhou e é citado pelo nome numa pendência (`todo`) é `waiting`; das 22h às 7h, quem trabalhou nas últimas 16 h é `sleeping`. Sem sinal por um minuto, a lista esvazia. A primeira `crew` de uma conexão só mostra quem já estava lá; nas seguintes, quem chega em `working` sai das mãos dela (`crew_hand`) e quem passa a `done` traz uma luz para ela (`crew_light`). Os corpos mostram seis e contam o resto.
 
 ### Dentro do cérebro
 

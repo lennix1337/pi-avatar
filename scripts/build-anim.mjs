@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
 import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } from "./anim/act.mjs";
 import { actions } from "./anim/actions.mjs";
+import { crew } from "./anim/crew.mjs";
 import { idles, sits, talks } from "./anim/daily.mjs";
 import { SHAPES } from "./anim/props.mjs";
 import { gaits } from "./anim/gaits.mjs";
@@ -321,6 +322,7 @@ const CLIPS = {
     },
   },
   ...actions(pose, { seated }),
+  ...crew(pose),
   ...sits(seated),
   sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 30, 6, 11], [3.4, 33, 7, 13], [6.2, 36, 7, 15], [6.9, 29, 5, 10], [8.4, 31, 6, 11]], torso: [[0, 13, 5, 7], [5, 15, 5, 8], [7, 13, 5, 7]] }), 5, 2) },
 };

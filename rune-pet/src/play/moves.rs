@@ -185,10 +185,10 @@ pub fn pick_up(side: usize) -> Arc<Move> {
     let s = if side == 0 { 1.0 } else { -1.0 };
     let (near, far) = (SIDE[side], SIDE[1 - side]);
     let knee = hand("hips", [0.13, -0.22, 0.22], [-0.3, -0.7, 0.6], [-0.2, -0.6, -0.8], open());
-    // Longer than she needs: with the ball in hand her arm stays up until the next movement takes it.
+    // Longer than she needs: with the ball in both hands her arms stay up until the next movement takes it.
     Arc::new(act(1.7, (0.16, 0.35), false, None, None, vec![
         json!({ "at": super::PICK_SEC - 0.04, "torso": [44, 0, -9.0 * s], "look": [-8, 14.0 * s, 0], "hips": [6.0 * s, -36, -6], near: hand("chest", [0.13, -0.52, 0.30], [0.15, -0.9, 0.4], [-0.6, -0.1, 0.8], cup()), far: knee }),
-        json!({ "at": super::PICK_SEC + 0.4, "torso": [4, 0, 0], "look": [2, 0, 0], "hips": [0, -2, 0], near: hand("chest", [0.2, -0.12, 0.26], [0.0, 0.2, 1.0], [-0.1, 1.0, 0.0], cup()), far: null }),
+        json!({ "at": super::PICK_SEC + 0.4, "torso": [4, 0, 0], "look": [2, 0, 0], "hips": [0, -2, 0], near: with_it(), far: with_it() }),
     ]))
 }
 
