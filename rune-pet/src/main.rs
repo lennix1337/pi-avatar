@@ -82,12 +82,18 @@ const LIVELY_SEC: f32 = 1.5;
 /// What is left of her while he reaches for something behind.
 const GLASS: f32 = 0.3;
 
+/// Nothing touched for this long is an empty chair; a film or a song is watched for longer without a hand on anything.
+const AWAY_SEC: u32 = 600;
+const WATCHING_SEC: u32 = 2700;
+
 /// His PC, looked at every few seconds from another thread.
 #[derive(Default)]
 struct Pc {
     call: bool,
     app: String,
     game: bool,
+    /// Nobody is at the PC: nothing was touched for a while and nothing plays for him to watch.
+    away: bool,
     full_for: u32,
     told_memory: Option<Instant>,
     told_disk: Option<Instant>,
@@ -101,6 +107,9 @@ impl Pc {
         let due = |at: Option<Instant>, hours: u64| at.is_none_or(|t| t.elapsed().as_secs() > hours * 3600);
         self.call = win32::in_call();
         (self.app, self.game) = win32::front_program();
+        let still = win32::local_idle_and_hour().map_or(0, |(idle, _)| idle);
+        self.away = still > AWAY_SEC && (still > WATCHING_SEC || reading::playing().is_none());
+        eyes::set_alone(self.away && !self.call && !self.game);
         let (memory, disk) = win32::health();
         self.full_for = if memory >= MEMORY { self.full_for + 1 } else { 0 };
         // For half a minute, not for a moment.
@@ -742,11 +751,11 @@ impl PetAppState {
         for line in pc.lines.drain(..) {
             companion::send(line);
         }
-        let busy = if pc.call { "call" } else if pc.game { "game" } else if self.manners.hide { "full" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
+        let busy = if pc.call { "call" } else if pc.game { "game" } else if self.manners.hide { "full" } else if pc.away { "away" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
         let told = (busy, pc.app.clone());
         drop(pc);
-        if told != self.told || !companion::connected() {
-            companion::send(protocol::sense_line(told.0, &told.1));
+        if told != self.told {
+            companion::stand(protocol::sense_line(told.0, &told.1));
             self.told = told;
         }
     }

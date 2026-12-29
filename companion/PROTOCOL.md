@@ -61,7 +61,7 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `text` | `text` | mensagem digitada, para ela responder e, se for o caso, encaminhar |
 | `wrote` | `text` | ele escreveu no painel e o pedido já foi entregue ao trabalho; ela só responde na hora |
 | `seen` | `on` (bool) | painel: ele está olhando para esta página (visível e com o foco). Ela vem para cá; 4 s depois de ele sair, volta para a área de trabalho |
-| `sense` | `busy` (`typing`, `call`, `full`, `game` ou vazio), `app` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa; num jogo (`game`), só torce. Tecla nunca é lida nem enviada, só o nome do programa |
+| `sense` | `busy` (`typing`, `call`, `full`, `game`, `away` ou vazio), `app` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa; num jogo (`game`), só torce; sem ninguém no PC (`away`), guarda as novidades para a volta. Tecla nunca é lida nem enviada, só o nome do programa |
 | `sense` | `event` (`back`, `long_work`, `memory`, `disk`), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
 | `sense` | `event`: `scene` | pet: a janela na frente dele mudou e parou de mudar |
 | `sense` | `event`: `reflex`, `kind`, `title`, `artist` | pet: algo que ele notou sozinho, sem modelo (`music`, `video`, `broke`, `worked`, `won`, `lost`, `offline`); o gesto já foi feito |

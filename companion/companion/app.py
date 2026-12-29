@@ -260,10 +260,15 @@ class Companion:
         self.memory.add("user", text)
         await self._start_turn("wrote", persona.wrote_turn(text, [*self._time_context(), *self.work.context()]))
 
+    def _leave_him(self) -> bool:
+        """Ocupado ou fora do PC. Quem acabou de falar com ela está ali, mesmo sem tocar no teclado."""
+        here = self.sense.busy == "away" and self.initiative.heard_within(self.clock(), NEAR_S)
+        return self.sense.do_not_disturb(self.voice) and not here
+
     async def on_reflex(self, kind: str, artist: str) -> None:
         """O pet já fez o gesto; a fala sai pronta, sem modelo, se ela pode falar agora."""
         playing = self.sense.playing
-        if not self.eyes or not self.eyes.may_speak(end_of_match=playing and kind in ("won", "lost")) or self.busy or (self.sense.do_not_disturb(self.voice) and not playing) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
+        if not self.eyes or not self.eyes.may_speak(end_of_match=playing and kind in ("won", "lost")) or self.busy or (self._leave_him() and not playing) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
             return
         line = self.reflexes.line(kind, artist)
         if line:
@@ -314,7 +319,7 @@ class Companion:
 
     async def initiative_tick(self) -> None:
         lt = self.localtime()
-        free = not (self.busy or (self.work and not self.server.connected) or self.sense.do_not_disturb(self.voice))
+        free = not (self.busy or (self.work and not self.server.connected) or self._leave_him())
         if self.eyes:
             self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
         # Jogando, a tela cheia não a cala: ela está no jogo com ele.
