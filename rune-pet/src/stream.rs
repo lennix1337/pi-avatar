@@ -3,8 +3,9 @@
 //! the big mode has.
 //!
 //! The window never changes size when she does: it is a clear canvas with room for the largest
-//! size and the widest pose, standing on her anchor (bottom centre). Only the lens moves inside it,
-//! so nothing is ever cut and the two modes are one drawing.
+//! size and the widest pose. Only the lens moves inside it, so nothing is ever cut and the two modes are one
+//! drawing. In the small mode the canvas also stays where it is while she walks, climbs and falls on it: a window
+//! only stands on whole pixels, and it never moves in the same instant as what is drawn in it.
 
 use glam::{Mat4, Vec3};
 
@@ -31,6 +32,8 @@ const CURSOR_HOLD_SEC: f32 = 3.0;
 pub struct Figure {
     pub half: f32,
     pub top: f32,
+    /// Height of her hips at rest: the unit her clips measure ground in.
+    pub hips: f32,
     waist: f32,
     crown: f32,
 }
@@ -41,7 +44,7 @@ impl Figure {
 
     pub fn of(hips: f32, crown: f32) -> Self {
         let torso = crown - hips;
-        Self { half: 1.0, top: crown + 0.4, waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
+        Self { half: 1.0, top: crown + 0.4, hips, waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
     }
 }
 
@@ -107,6 +110,9 @@ pub struct View {
     /// The mode's frame around her: 220x280 points when small. Texts and the card go by it.
     pub frame: Rect,
     pub lens: Lens,
+    /// Where she stands (bottom centre of the frame) in the canvas, to a fraction of a pixel: the lens takes it, so
+    /// she glides while the window stays where it is.
+    pub stand: (f32, f32),
     /// Pixels per metre.
     pub k: f32,
     /// Size of the drawing at its largest until this movement ends.
@@ -124,21 +130,32 @@ impl View {
     pub fn small(figure: &Figure) -> Self {
         let frame = Rect { x: 0, y: 0, width: PET_WINDOW_WIDTH as i32, height: PET_WINDOW_HEIGHT as i32 };
         let k = PET_WINDOW_HEIGHT / SMALL_HEIGHT;
-        Self { canvas: frame, frame, lens: Lens::small(), k, reserve: (0.0, 0.0), half: figure.half, top: figure.top, mix: 0.0, presence: 1.0 }
+        let stand = (PET_WINDOW_WIDTH * 0.5, PET_WINDOW_HEIGHT);
+        Self { canvas: frame, frame, lens: Lens::small(), stand, k, reserve: (0.0, 0.0), half: figure.half, top: figure.top, mix: 0.0, presence: 1.0 }
     }
 
-    /// The part of the canvas she can draw on, as `x, y, width, height`.
+    /// The part of the canvas she can draw on, as `x, y, width, height`: whole pixels.
     pub fn region(&self) -> (f32, f32, f32, f32) {
-        let width = (2.0 * self.half * self.k).ceil().min(self.canvas.width as f32);
-        let height = ((self.top - self.lens.floor) * self.k).ceil().min(self.canvas.height as f32);
-        ((self.canvas.width as f32 * 0.5 - width * 0.5).round(), self.canvas.height as f32 - height, width, height)
+        let (width, height) = ((2.0 * self.half * self.k).ceil(), ((self.top - self.lens.floor) * self.k).ceil());
+        let (left, top) = ((self.stand.0 - width * 0.5).round(), (self.stand.1 - height).round());
+        let (right, bottom) = ((left + width).min(self.canvas.width as f32), (top + height).min(self.canvas.height as f32));
+        let (left, top) = (left.max(0.0), top.max(0.0));
+        (left, top, (right - left).max(1.0), (bottom - top).max(1.0))
     }
 
     /// The camera for that region.
     pub fn view_proj(&self) -> Mat4 {
-        let (x, _, width, height) = self.region();
-        let left = (x - self.canvas.width as f32 * 0.5) / self.k;
-        self.lens.view_proj(left, left + width / self.k, self.lens.floor, self.lens.floor + height / self.k)
+        let (x, y, width, height) = self.region();
+        let (left, bottom) = ((x - self.stand.0) / self.k, self.lens.floor + (self.stand.1 - y - height) / self.k);
+        self.lens.view_proj(left, left + width / self.k, bottom, bottom + height / self.k)
+    }
+
+    /// The same view drawn `ratio` times larger on a canvas of `size` pixels.
+    pub fn scaled(mut self, ratio: f32, size: (u32, u32)) -> Self {
+        self.k *= ratio;
+        self.stand = (self.stand.0 * ratio, self.stand.1 * ratio);
+        self.canvas = Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 };
+        self
     }
 }
 
@@ -159,6 +176,8 @@ pub struct Stream {
     /// Leftmost, rightmost and highest reach of her hands, in metres.
     pub reach: [f32; 3],
     last_anchor: Option<(f32, f32)>,
+    /// Left top corner of the canvas in the small mode.
+    corner: Option<(i32, i32)>,
     clock: f32,
     cursor: (i32, i32),
     cursor_still: f32,
@@ -192,6 +211,7 @@ impl Stream {
             aside: 0.0,
             reach: [0.0; 3],
             last_anchor: None,
+            corner: None,
             clock: 0.0,
             cursor: (0, 0),
             cursor_still: 0.0,
@@ -275,6 +295,32 @@ impl Stream {
         (2 * (self.figure.half * largest).ceil() as i32, height.ceil() as i32)
     }
 
+    /// Where the canvas stays while she moves about in the small mode. It only moves when she would leave it.
+    fn rest_corner(&mut self, screen: &Screen, size: (i32, i32), at: (f32, f32), k: f32) -> (i32, i32) {
+        let (half, tall) = (self.figure.half * k, (self.figure.top - Lens::small().floor) * k);
+        let b = screen.bounds;
+        // A row of the screen left free: a window over all of it would send the taskbar away.
+        let holds = |(x, y): (i32, i32)| {
+            let (left, top) = (at.0 - half, at.1 - tall);
+            left.max(b.x as f32 + 1.0) >= x as f32 && (at.0 + half).min(b.right() as f32) <= (x + size.0) as f32
+                && top.max(b.y as f32 + 1.0) >= y as f32 && at.1 <= (y + size.1) as f32
+        };
+        if let Some(corner) = self.corner.filter(|c| holds(*c)) {
+            return corner;
+        }
+        let x = if size.0 >= b.width {
+            b.x + 1
+        } else {
+            (at.0 as i32 - size.0 / 2).clamp(b.x, b.right() - size.0)
+        };
+        let floor = at.1.ceil() as i32;
+        let y = (b.y + 1).max(floor - size.1).min(b.y + b.height);
+        // Tall enough for the whole screen it hangs from the top, else it stands on her floor.
+        let y = if y + size.1 >= floor { y } else { floor - size.1 };
+        self.corner = Some((x, y));
+        (x, y)
+    }
+
     /// This frame. `small` is the bottom centre of the small mode's window.
     pub fn view(&mut self, screen: &Screen, small: (f32, f32)) -> View {
         let t = self.mix();
@@ -296,11 +342,17 @@ impl Stream {
         let ends = if self.switching() { (a.0.max(b.0), a.1.max(b.1)) } else if self.stage.big { b } else { a };
         let (width, height) = self.canvas_size(screen.bounds.height as f32, scale);
         let (x, y) = (anchor.0.round() as i32, anchor.1.round() as i32);
+        let mut corner = (x - width / 2, y - height);
+        if t < 1.0 {
+            let rest = self.rest_corner(screen, (width, height), small, ks);
+            corner = (rest.0 + ((corner.0 - rest.0) as f32 * t) as i32, rest.1 + ((corner.1 - rest.1) as f32 * t) as i32);
+        }
         let (fh, aspect) = (k * lens.height, PET_WINDOW_WIDTH / PET_WINDOW_HEIGHT);
         let fw = fh * (aspect + (ASPECT - aspect) * t);
         let (fw, fh) = (fw.round() as i32, fh.round() as i32);
         View {
-            canvas: Rect { x: x - width / 2, y: y - height, width, height },
+            canvas: Rect { x: corner.0, y: corner.1, width, height },
+            stand: (anchor.0 - corner.0 as f32, anchor.1 - corner.1 as f32),
             frame: Rect { x: x - fw / 2, y: y - fh, width: fw, height: fh },
             lens,
             k,

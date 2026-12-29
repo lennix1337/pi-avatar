@@ -4,7 +4,9 @@
 //! pixels** matching Win32 `MONITORINFO::rcWork`, `DWMWA_EXTENDED_FRAME_BOUNDS`, and Rune
 //! `WindowHandle::set_position`. Logical DIP constants are scaled by `scale` (`dpi / 96.0`).
 
+use crate::gait::{Cue, Moves, Walk};
 use crate::hit_mask::ClickZone;
+use crate::protocol::EmotionKind;
 
 pub const PET_WINDOW_WIDTH: f32 = 220.0;
 pub const PET_WINDOW_HEIGHT: f32 = 280.0;
@@ -14,17 +16,14 @@ pub const FOOT_BOTTOM_MARGIN_DIP: f32 = 5.8;
 /// Logical DIP distance from the bottom of the 220x280 window up to the seated hips/thighs
 /// in `sit` pose so the avatar rests flush on a window's top edge with calves dangling naturally.
 pub const SEAT_BOTTOM_MARGIN_DIP: f32 = 107.0;
-pub const WALK_SPEED_DIP: f32 = 68.0;
 pub const CLIMB_SPEED_DIP: f32 = 280.0;
 pub const GRAVITY_DIP: f32 = 1500.0;
 pub const MAX_FALL_SPEED_DIP: f32 = 960.0;
 pub const DRAG_THRESHOLD_DIP: f32 = 5.0;
 pub const IDLE_STRETCH_SEC: f32 = 45.0;
 pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0;
-/// Horizontal distance (in logical DIP) travelled per full 2-step walk cycle (matches VRM leg
-/// geometry at `HIP_SWING_RAD = 0.30` so planted feet do not slide).
-pub const STRIDE_CYCLE_DIP: f32 = 120.0;
-pub const WALK_RAMP_SEC: f32 = 0.28;
+/// Height of her hips in the small window until her model says its own.
+const HIPS_DIP: f32 = 113.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -92,11 +91,11 @@ pub struct PetSnapshot {
     pub surface: Surface,
     pub x: i32,
     pub y: i32,
-    pub dx_px: f32,
-    pub walk_speed_factor: f32,
     pub facing: i8,
     pub pose: &'static str,
     pub expression: &'static str,
+    /// The clip and moment of it that go with where she is; it wins over `pose`.
+    pub cue: Option<Cue>,
     pub walking: bool,
     pub dragging: bool,
     pub paused: bool,
@@ -232,27 +231,6 @@ pub fn facing_to_yaw_rad(facing: i8) -> f32 {
     }
 }
 
-pub fn compute_walk_phase_delta(dx_px: f32, scale: f64) -> f32 {
-    let stride_px = (STRIDE_CYCLE_DIP as f64 * sanitized_scale(scale)) as f32;
-    (dx_px.abs() / stride_px.max(1.0)) * std::f32::consts::TAU
-}
-
-/// Smooth ease-in / ease-out envelope (`0..=1`) for walk velocity so starts and stops never snap.
-pub fn walk_ease_factor(elapsed: f32, duration: f32, ramp_sec: f32) -> f32 {
-    let ramp = ramp_sec.max(1e-4);
-    let smoothstep = |t: f32| {
-        let x = t.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    let in_f = smoothstep(elapsed / ramp);
-    if duration > 1000.0 {
-        return in_f;
-    }
-    let rem = (duration - elapsed).max(0.0);
-    let out_f = smoothstep(rem / ramp);
-    in_f.min(out_f)
-}
-
 #[derive(Clone, Debug)]
 pub struct SimpleRng {
     state: u64,
@@ -280,6 +258,30 @@ impl SimpleRng {
     }
 }
 
+/// What sets the way she walks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Feeling {
+    pub mood: EmotionKind,
+    pub working: bool,
+    pub drowsy: bool,
+    pub night: bool,
+}
+
+/// How often each walk comes, by what she feels.
+fn walks(f: Feeling) -> &'static [(&'static str, f32)] {
+    use EmotionKind::*;
+    match f.mood {
+        _ if f.night => &[("tiptoe", 6.0), ("stroll", 2.0), ("drag", 1.0)],
+        _ if f.drowsy => &[("drag", 5.0), ("stroll", 3.0)],
+        Happy | Excited | Teasing => &[("happy", 5.0), ("skip", 3.0), ("stroll", 1.0), ("run", 1.0)],
+        Sad | Bored => &[("drag", 5.0), ("stroll", 2.0)],
+        Angry | Serious => &[("firm", 6.0), ("stroll", 1.0)],
+        Embarrassed => &[("tiptoe", 2.0), ("stroll", 3.0)],
+        _ if f.working => &[("firm", 3.0), ("stroll", 4.0), ("happy", 1.0)],
+        _ => &[("stroll", 6.0), ("happy", 3.0), ("firm", 1.0), ("skip", 1.0), ("tiptoe", 0.6), ("run", 0.4)],
+    }
+}
+
 pub struct PetStateMachine {
     work_area: Rect,
     scale: f64,
@@ -291,8 +293,14 @@ pub struct PetStateMachine {
     surface: Surface,
     x: f32,
     y: f32,
-    last_dx_px: f32,
-    walk_speed_factor: f32,
+    moves: &'static Moves,
+    /// Height of her hips, in points: the unit of the clips.
+    hips: f32,
+    walk: Option<Walk>,
+    /// She is on her way because he called: nothing holds her back.
+    called: bool,
+    last_walk: &'static str,
+    feeling: Feeling,
     facing: i8,
     pose: &'static str,
     expression: &'static str,
@@ -315,13 +323,12 @@ pub struct PetStateMachine {
     idle_since_interaction_sec: f32,
     did_idle_stretch: bool,
     click_count: u32,
-    turn_slowdown_sec: f32,
     /// Stay in place (talking, reacting to a mood, card open): no walks, climbs or naps.
     hold: bool,
 }
 
 impl PetStateMachine {
-    pub fn new(work_area: Rect, scale: f64, seed: u64) -> Self {
+    pub fn new(work_area: Rect, scale: f64, seed: u64, moves: &'static Moves) -> Self {
         let scale = sanitized_scale(scale);
         let (avatar_w, _) = scaled_avatar_size(scale);
         let min_x = work_area.x as f32;
@@ -340,8 +347,12 @@ impl PetStateMachine {
             surface: Surface::Taskbar,
             x: init_x,
             y: init_y,
-            last_dx_px: 0.0,
-            walk_speed_factor: 0.0,
+            moves,
+            hips: HIPS_DIP,
+            walk: None,
+            called: false,
+            last_walk: "",
+            feeling: Feeling::default(),
             facing: 0,
             pose: "idle",
             expression: "neutral",
@@ -364,7 +375,6 @@ impl PetStateMachine {
             idle_since_interaction_sec: 0.0,
             did_idle_stretch: false,
             click_count: 0,
-            turn_slowdown_sec: 0.0,
             hold: false,
         }
     }
@@ -375,8 +385,80 @@ impl PetStateMachine {
             return;
         }
         self.notify_user_activity();
-        if matches!(self.mode, PetMode::Walk | PetMode::Sleep) {
+        if let Some(walk) = &mut self.walk {
+            if !self.called {
+                walk.stop();
+            }
+        } else if self.mode == PetMode::Sleep {
             self.rest();
+        }
+    }
+
+    pub fn set_hips(&mut self, points: f32) {
+        self.hips = points;
+    }
+
+    pub fn set_feeling(&mut self, feeling: Feeling) {
+        self.feeling = feeling;
+    }
+
+    /// Where the middle of her window's bottom is, to a fraction of a pixel.
+    pub fn anchor(&self) -> (f32, f32) {
+        let (width, height) = scaled_avatar_size(self.scale);
+        (self.x + width as f32 * 0.5, self.y + height as f32)
+    }
+
+    fn hips_px(&self) -> f32 {
+        self.hips * self.scale as f32
+    }
+
+    /// Sets off, one way or the other. False when there is no room or no clip for it.
+    fn begin_walk(&mut self, name: &str, facing: i8, far_px: f32) -> bool {
+        let hips = self.hips_px();
+        let room = [self.x - self.min_x(), self.max_x() - self.x].map(|px| px / hips);
+        let (ahead, behind) = if facing > 0 { (room[1], room[0]) } else { (room[0], room[1]) };
+        let Some(walk) = Walk::new(self.moves, name, facing, far_px / hips, ahead, behind) else { return false };
+        self.last_walk = walk.name();
+        self.facing = walk.facing;
+        self.enter_mode(PetMode::Walk, 99_999.0);
+        self.walk = Some(walk);
+        if matches!(name, "happy" | "skip" | "run") {
+            self.expression = "happy";
+        }
+        true
+    }
+
+    /// For the captures: from `x`, this way, this far.
+    pub fn show_walk(&mut self, x: f32, name: &str, facing: i8, far_px: f32) {
+        self.x = x;
+        self.begin_walk(name, facing, far_px);
+    }
+
+    /// A stroll of her own, the way she feels like.
+    fn wander(&mut self) {
+        let facing = if self.rng.next_f32() < 0.5 { -1 } else { 1 };
+        let far = (160.0 + 420.0 * self.rng.next_f32().powi(2)) * self.scale as f32;
+        let all = walks(self.feeling);
+        let weight = |w: &(&str, f32)| if self.last_walk.ends_with(w.0) { w.1 * 0.25 } else { w.1 };
+        let mut at = self.rng.next_f32() * all.iter().map(weight).sum::<f32>();
+        let name = all.iter().find(|w| { at -= weight(w); at <= 0.0 }).unwrap_or(&all[0]).0;
+        // Quick feet want somewhere to go.
+        let far = if matches!(name, "run" | "skip") { far * 1.8 } else { far };
+        if !self.begin_walk(name, facing, far) {
+            self.enter_mode(PetMode::Idle, 3.0);
+        }
+    }
+
+    /// He calls: she comes running along the floor, and stops short of `x`.
+    pub fn come_to(&mut self, x: f32) {
+        if self.behavior != ForcedBehavior::Auto || self.surface != Surface::Taskbar || self.dragging || self.paused || !matches!(self.mode, PetMode::Idle | PetMode::Walk | PetMode::Wave | PetMode::Stretch | PetMode::Sleep) {
+            return;
+        }
+        let away = x - self.anchor().0;
+        let far = away.abs() - 150.0 * self.scale as f32;
+        if far > 260.0 * self.scale as f32 {
+            self.notify_user_activity();
+            self.called = self.begin_walk("run", if away > 0.0 { 1 } else { -1 }, far);
         }
     }
 
@@ -421,8 +503,8 @@ impl PetStateMachine {
                 self.sit_window = None;
                 self.y = self.taskbar_y();
                 self.climb_target = None;
-                self.facing = -1;
-                self.enter_mode(PetMode::Walk, 99_999.0);
+                let name = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
+                self.begin_walk(&name, -1, f32::MAX);
             }
             ForcedBehavior::ForceArmsUp => {
                 self.surface = Surface::Taskbar;
@@ -464,10 +546,6 @@ impl PetStateMachine {
         scaled_avatar_size(self.scale).0 as f32
     }
 
-    fn walk_speed(&self) -> f32 {
-        (WALK_SPEED_DIP as f64 * self.scale) as f32
-    }
-
     fn climb_speed(&self) -> f32 {
         (CLIMB_SPEED_DIP as f64 * self.scale) as f32
     }
@@ -497,9 +575,8 @@ impl PetStateMachine {
         self.mode = next;
         self.state_elapsed = 0.0;
         self.state_duration = duration;
-        if next != PetMode::Walk {
-            self.walk_speed_factor = 0.0;
-        }
+        self.walk = None;
+        self.called = false;
         if next != PetMode::Carried {
             self.carry_sway = 0.0;
         }
@@ -528,9 +605,6 @@ impl PetStateMachine {
             PetMode::Walk => {
                 self.pose = "idle";
                 self.expression = "neutral";
-                if self.facing == 0 {
-                    self.facing = if self.rng.next_f32() < 0.5 { -1 } else { 1 };
-                }
             }
             PetMode::Climb => {
                 self.pose = "jump";
@@ -678,9 +752,7 @@ impl PetStateMachine {
             let dur = 3.0 + self.rng.next_f32() * 3.0;
             self.enter_mode(PetMode::Idle, dur);
         } else if r < 0.68 {
-            self.facing = if self.rng.next_f32() < 0.5 { -1 } else { 1 };
-            let dur = 2.6 + self.rng.next_f32() * 2.6;
-            self.enter_mode(PetMode::Walk, dur);
+            self.wander();
         } else if r < 0.76 {
             let dur = 2.0 + self.rng.next_f32() * 1.4;
             self.enter_mode(PetMode::Wave, dur);
@@ -885,8 +957,8 @@ impl PetStateMachine {
                 self.enter_mode(PetMode::Idle, 3.0);
                 self.expression = "happy";
             }
-        } else if self.mode == PetMode::Walk {
-            self.enter_mode(PetMode::Idle, 2.5);
+        } else if let Some(walk) = &mut self.walk {
+            walk.stop();
             self.expression = "happy";
         }
     }
@@ -972,7 +1044,6 @@ impl PetStateMachine {
     }
 
     pub fn step(&mut self, dt_sec: f32) -> PetSnapshot {
-        self.last_dx_px = 0.0;
         if self.paused {
             return self.snapshot();
         }
@@ -987,46 +1058,18 @@ impl PetStateMachine {
         if self.behavior == ForcedBehavior::Auto {
             self.idle_since_interaction_sec += dt;
         }
-        if self.turn_slowdown_sec > 0.0 {
-            self.turn_slowdown_sec = (self.turn_slowdown_sec - dt).max(0.0);
-        }
 
         self.state_elapsed += dt;
-        let prev_x = self.x;
 
-        if self.mode == PetMode::Walk {
-            let left_bound = self.min_x();
-            let right_bound = self.max_x();
-            let env_ease = walk_ease_factor(self.state_elapsed, self.state_duration, WALK_RAMP_SEC);
-            let turn_zone = scaled_px(32.0, self.scale) as f32;
-            let dist_to_edge = if self.facing < 0 {
-                (self.x - left_bound).max(0.0)
-            } else {
-                (right_bound - self.x).max(0.0)
-            };
-            let edge_ease = if dist_to_edge < turn_zone && turn_zone > 1.0 {
-                0.35 + 0.65 * (dist_to_edge / turn_zone)
-            } else {
-                1.0
-            };
-            let turn_ease = if self.turn_slowdown_sec > 0.0 {
-                0.20 + 0.80 * (1.0 - (self.turn_slowdown_sec / 0.22).clamp(0.0, 1.0))
-            } else {
-                1.0
-            };
-            let speed_factor = (env_ease * edge_ease * turn_ease).clamp(0.0, 1.0);
-            self.walk_speed_factor = speed_factor;
-            self.x += (self.facing as f32) * self.walk_speed() * speed_factor * dt;
-            if self.x <= left_bound {
-                self.x = left_bound;
-                self.facing = 1;
-                self.turn_slowdown_sec = 0.22;
-            } else if self.x >= right_bound {
-                self.x = right_bound;
-                self.facing = -1;
-                self.turn_slowdown_sec = 0.22;
+        if let Some(walk) = &mut self.walk {
+            let hips = self.hips * self.scale as f32;
+            let (left, right) = (self.work_area.x as f32, self.work_area.right() as f32 - scaled_avatar_size(self.scale).0 as f32);
+            let (ground, going) = walk.step(dt, [(self.x - left) / hips, (right - self.x) / hips]);
+            self.facing = walk.facing;
+            self.x = (self.x + ground * hips).clamp(left, right.max(left));
+            if !going {
+                self.enter_mode(PetMode::Idle, 2.5);
             }
-            self.last_dx_px = self.x - prev_x;
         } else if self.mode == PetMode::Fall {
             let gravity = GRAVITY_DIP * self.scale as f32;
             let max_fall = MAX_FALL_SPEED_DIP * self.scale as f32;
@@ -1070,7 +1113,6 @@ impl PetStateMachine {
                 return self.snapshot();
             }
             self.y = next_y;
-            self.last_dx_px = self.x - prev_x;
         } else if self.mode == PetMode::Climb
             && let Some((tx, ty)) = self.climb_target
         {
@@ -1098,7 +1140,6 @@ impl PetStateMachine {
             let arc_lift = 4.0 * t * (1.0 - t) * arc_h;
             self.x = sx + (tx - sx) * smooth_t;
             self.y = (sy + (ty - sy) * smooth_t - arc_lift).max(self.work_area.y as f32);
-            self.last_dx_px = self.x - prev_x;
         } else if self.mode == PetMode::Land && self.state_elapsed >= self.state_duration {
             self.enter_mode(PetMode::Idle, 2.6);
             return self.snapshot();
@@ -1129,11 +1170,10 @@ impl PetStateMachine {
             surface: self.surface,
             x: self.x.round() as i32,
             y: self.y.round() as i32,
-            dx_px: self.last_dx_px,
-            walk_speed_factor: self.walk_speed_factor,
             facing: self.facing,
             pose: self.pose,
             expression: self.expression,
+            cue: self.walk.as_ref().map(Walk::cue),
             walking: !self.paused && self.mode == PetMode::Walk,
             dragging: self.dragging,
             paused: self.paused,
@@ -1155,6 +1195,13 @@ mod tests {
         width: 1920,
         height: 1040,
     };
+
+    /// With the clips of the repository.
+    fn pet(work: Rect, scale: f64, seed: u64) -> PetStateMachine {
+        static MOVES: std::sync::OnceLock<Moves> = std::sync::OnceLock::new();
+        let index = || std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../models/anim/pet/index.json")).unwrap();
+        PetStateMachine::new(work, scale, seed, MOVES.get_or_init(|| serde_json::from_slice(&index()).unwrap()))
+    }
 
     fn make_window(id: u64, rect: Rect) -> WindowCandidate {
         WindowCandidate {
@@ -1238,7 +1285,7 @@ mod tests {
 
     #[test]
     fn taskbar_never_enters_midair_sit_mode() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 0x2026_1123);
+        let mut sm = pet(WORK_100, 1.0, 0x2026_1123);
         for _ in 0..4000 {
             let snap = sm.step(0.1);
             assert!(
@@ -1254,7 +1301,7 @@ mod tests {
         let live = make_window(77, win_rect);
 
         // Case 1: window minimizes mid-climb
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 12345);
+        let mut sm = pet(WORK_100, 1.0, 12345);
         sm.set_prefer_sit_first(true);
         sm.sync_window_targets(None, Some(live));
         let mut climbed = false;
@@ -1275,7 +1322,7 @@ mod tests {
         assert_eq!(sm.tracked_window_id(), None);
 
         // Case 2: reaches sit, then window closes -> returns to taskbar on next frame
-        let mut sm2 = PetStateMachine::new(WORK_100, 1.0, 12345);
+        let mut sm2 = pet(WORK_100, 1.0, 12345);
         sm2.set_prefer_sit_first(true);
         sm2.sync_window_targets(None, Some(live));
         for _ in 0..300 {
@@ -1309,7 +1356,7 @@ mod tests {
 
     #[test]
     fn idle_stays_alive_for_60fps_breathing_and_pause_stops_rendering() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 42);
+        let mut sm = pet(WORK_100, 1.0, 42);
         sm.set_forced_behavior(ForcedBehavior::ForceIdle);
         let snap = sm.step(1.0);
         assert!(snap.should_render, "unpaused idle renders smooth 60fps breathing/gaze");
@@ -1321,29 +1368,33 @@ mod tests {
     }
 
     #[test]
-    fn walk_eases_in_moves_along_taskbar_and_bounces_at_edges() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 7);
+    fn walk_covers_the_ground_of_its_clip_stays_on_the_floor_and_turns_at_the_edges() {
+        let mut sm = pet(WORK_100, 1.0, 7);
         sm.set_forced_behavior(ForcedBehavior::ForceWalk);
-        let start_x = sm.snapshot().x;
-        let s0 = sm.step(0.05);
-        assert!(s0.walk_speed_factor < 0.5, "walk must ease in smoothly from rest");
-        let s1 = sm.step(0.4);
-        assert!(s1.walking);
-        assert!(s1.walk_speed_factor > 0.9, "walk reaches full cruise speed after ramp");
-        assert!(s1.dx_px.abs() > 10.0, "actual dx_px reported for stride sync");
-        assert!(s1.x < start_x, "starts walking left away from right edge");
-        assert_eq!(s1.y, floor_window_y(WORK_100, 1.0), "stays on exact taskbar floor");
-
-        for _ in 0..220 {
-            sm.step(0.2);
+        let (mut turned, mut before) = (false, sm.anchor().0);
+        for _ in 0..60 * 60 {
+            let snap = sm.step(1.0 / 60.0);
+            let now = sm.anchor().0;
+            assert!((now - before).abs() < 3.0, "no jump: {before} -> {now}");
+            assert_eq!(snap.y, floor_window_y(WORK_100, 1.0));
+            assert!(snap.x >= WORK_100.x && snap.x + 220 <= WORK_100.right());
+            turned |= snap.facing == 1;
+            before = now;
         }
-        assert_eq!(sm.snapshot().facing, 1);
-        assert!(sm.snapshot().x >= WORK_100.x);
+        assert!(turned && sm.snapshot().mode == PetMode::Walk);
+
+        let (cycle, seconds) = (&sm.moves["walk_stroll"], sm.moves["walk_stroll"].seconds);
+        let (from, facing) = (sm.anchor().0, sm.snapshot().facing);
+        if sm.snapshot().cue.is_some_and(|c| c.clip == "walk_stroll" && c.t % seconds < seconds * 0.5) {
+            sm.step(seconds * 0.25);
+            let walked = (sm.anchor().0 - from) * f32::from(facing) / sm.hips;
+            assert!((walked - cycle.reach() * 0.25).abs() < 1e-3);
+        }
     }
 
     #[test]
     fn double_click_triggers_cheer_arms_up_pose() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 1);
+        let mut sm = pet(WORK_100, 1.0, 1);
         sm.on_double_click();
         let snap = sm.snapshot();
         assert_eq!(snap.pose, "cheer");
@@ -1352,7 +1403,7 @@ mod tests {
 
     #[test]
     fn drag_and_drop_returns_to_taskbar_or_snaps_only_to_valid_window() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 1);
+        let mut sm = pet(WORK_100, 1.0, 1);
         let init = sm.snapshot();
         sm.start_drag(init.x as f32 + 50.0, init.y as f32 + 50.0);
         sm.move_drag(400.0, 200.0);
@@ -1374,7 +1425,7 @@ mod tests {
     #[test]
     fn single_click_reacts_on_taskbar_and_preserves_seated_window() {
         // On taskbar: clicking head triggers playful reaction and stops walk
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 5);
+        let mut sm = pet(WORK_100, 1.0, 5);
         sm.on_click(crate::hit_mask::ClickZone::Head);
         let snap = sm.snapshot();
         assert_eq!(snap.mode, PetMode::React);
@@ -1383,7 +1434,7 @@ mod tests {
 
         // On window: clicking stays seated on the window (never knocks pet off)
         let win = make_window(55, Rect { x: 300, y: 420, width: 800, height: 500 });
-        let mut sm2 = PetStateMachine::new(WORK_100, 1.0, 5);
+        let mut sm2 = pet(WORK_100, 1.0, 5);
         let init2 = sm2.snapshot();
         sm2.start_drag(init2.x as f32 + 50.0, init2.y as f32 + 50.0);
         sm2.move_drag(500.0 + 50.0, sit_window_y(win.rect, 1.0) as f32 + 50.0);
@@ -1397,7 +1448,7 @@ mod tests {
 
     #[test]
     fn drag_carries_with_sway_falls_with_gravity_and_lands_with_crouch_or_catches_window() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 11);
+        let mut sm = pet(WORK_100, 1.0, 11);
         let init = sm.snapshot();
         sm.start_drag(init.x as f32 + 80.0, init.y as f32 + 80.0);
         assert_eq!(sm.snapshot().mode, PetMode::Carried);
@@ -1436,7 +1487,7 @@ mod tests {
 
         // Drop above a valid visible window -> catches the window while falling and sits on it
         let lower_win = make_window(88, Rect { x: 400, y: 560, width: 700, height: 400 });
-        let mut sm_catch = PetStateMachine::new(WORK_100, 1.0, 11);
+        let mut sm_catch = pet(WORK_100, 1.0, 11);
         let i2 = sm_catch.snapshot();
         sm_catch.start_drag(i2.x as f32 + 60.0, i2.y as f32 + 60.0);
         sm_catch.move_drag(650.0, 220.0);
@@ -1457,7 +1508,7 @@ mod tests {
 
     #[test]
     fn dpi_and_monitor_change_updates_taskbar_floor_and_seated_window_height() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 19);
+        let mut sm = pet(WORK_100, 1.0, 19);
         let win = make_window(42, Rect { x: 300, y: 500, width: 900, height: 500 });
         let init = sm.snapshot();
         sm.start_drag(init.x as f32 + 40.0, init.y as f32 + 40.0);
@@ -1484,7 +1535,7 @@ mod tests {
 
     #[test]
     fn long_idle_stretches_then_sleeps_and_wakes_on_interaction() {
-        let mut sm = PetStateMachine::new(WORK_100, 1.0, 23);
+        let mut sm = pet(WORK_100, 1.0, 23);
         let mut saw_stretch = false;
         let mut saw_sleep = false;
         for _ in 0..1500 {

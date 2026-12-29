@@ -12,6 +12,7 @@ use glam::{EulerRot, Quat, Vec3};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::gait::{Cue, Move, Moves};
 use crate::harness::HarnessMood;
 use crate::poses::Pose;
 use crate::props::{Keys, Prop, Shown, at_time};
@@ -120,8 +121,8 @@ struct Clip {
     props: Vec<Prop>,
     reach: [f32; 2],
     seconds: f32,
-    /// Ground covered by one round of a walk, in hip heights.
-    stride: f32,
+    /// Its index says where it takes her.
+    goes: bool,
     /// Bones the file moves.
     has: [bool; N],
     frames: Vec<Frame>,
@@ -134,6 +135,23 @@ impl Clip {
         let (i, k) = (f as usize, f.fract());
         let (a, b) = (&self.frames[i], &self.frames[(i + 1).min(last)]);
         Frame { turns: std::array::from_fn(|n| a.turns[n].lerp(b.turns[n], k)), hips: a.hips.lerp(b.hips, k) }
+    }
+}
+
+/// Seen in a mirror: left and right change places.
+fn mirrored(f: &Frame) -> Frame {
+    static OTHER: OnceLock<[usize; N]> = OnceLock::new();
+    let other = OTHER.get_or_init(|| std::array::from_fn(|i| {
+        let name = BONES[i];
+        let twin = name.strip_prefix("left").map(|b| format!("right{b}")).or_else(|| name.strip_prefix("right").map(|b| format!("left{b}")));
+        twin.and_then(|t| BONES.iter().position(|b| *b == t)).unwrap_or(i)
+    }));
+    Frame {
+        turns: std::array::from_fn(|i| {
+            let q = f.turns[other[i]];
+            Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
+        }),
+        hips: Vec3::new(-f.hips.x, f.hips.y, f.hips.z),
     }
 }
 
@@ -150,6 +168,10 @@ pub struct Acting {
 pub struct Library {
     clips: Vec<Clip>,
     names: HashMap<String, usize>,
+    /// The ones that take her somewhere: walks, for now.
+    moves: Moves,
+    /// How far the hands go in those, above the head joint and sideways.
+    moves_reach: (f32, f32),
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
@@ -177,7 +199,7 @@ impl Library {
             }
             let file = dir.join(format!("{name}.vrma"));
             let clip = serde_json::from_value::<Entry>(entry).map_err(|e| e.to_string())
-                .and_then(|entry| read_clip(&std::fs::read(&file).map_err(|e| e.to_string())?, entry));
+                .and_then(|entry| read_clip(&std::fs::read(&file).map_err(|e| e.to_string())?, entry, false));
             match clip {
                 Ok(clip) => {
                     out.names.insert(name, out.clips.len());
@@ -186,7 +208,37 @@ impl Library {
                 Err(why) => eprintln!("{}: {why}", file.display()),
             }
         }
+        out.load_moves(&dir.join("pet"));
         out
+    }
+
+    fn load_moves(&mut self, dir: &Path) {
+        let Ok(text) = std::fs::read(dir.join("index.json")) else { return };
+        let index: std::collections::BTreeMap<String, Value> = serde_json::from_slice(&text).unwrap_or_else(|e| {
+            eprintln!("pet/index.json: {e}");
+            Default::default()
+        });
+        for (name, mut entry) in index {
+            let file = dir.join(format!("{name}.vrma"));
+            let read = serde_json::from_value::<Move>(entry.clone()).map_err(|e| e.to_string()).and_then(|way| {
+                entry["kind"] = "move".into();
+                let entry: Entry = serde_json::from_value(entry).map_err(|e| e.to_string())?;
+                Ok((way, read_clip(&std::fs::read(&file).map_err(|e| e.to_string())?, entry, true)?))
+            });
+            match read {
+                Ok((way, clip)) => {
+                    self.moves_reach = (self.moves_reach.0.max(clip.reach[0]), self.moves_reach.1.max(clip.reach[1]));
+                    self.names.insert(name.clone(), self.clips.len());
+                    self.clips.push(clip);
+                    self.moves.insert(name, way);
+                }
+                Err(why) => eprintln!("{}: {why}", file.display()),
+            }
+        }
+    }
+
+    pub fn moves(&self) -> &Moves {
+        &self.moves
     }
 
     pub fn is_empty(&self) -> bool {
@@ -201,17 +253,13 @@ impl Library {
             .collect()
     }
 
-    pub fn walks(&self) -> bool {
-        self.names.contains_key("walk")
-    }
-
     pub fn gesture(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied().filter(|i| self.clips[*i].kind == Kind::Gesture)
     }
 
-    /// How far the props go, above the head joint and sideways: the hands are measured with the body.
+    /// How far the props go, and the hands of the moves, above the head joint and sideways: the rest is measured with the body.
     pub fn props_reach(&self) -> (f32, f32) {
-        self.clips.iter().filter(|c| !c.props.is_empty()).fold((0.0, 0.0), |(up, aside), c| (up.max(c.reach[0]), aside.max(c.reach[1])))
+        self.clips.iter().filter(|c| !c.props.is_empty()).fold(self.moves_reach, |(up, aside), c| (up.max(c.reach[0]), aside.max(c.reach[1])))
     }
 
     /// The clip for a pose of the pet.
@@ -229,7 +277,7 @@ impl Library {
     /// The widest and highest moments of every clip, to know how much room she needs.
     pub fn extremes(&self) -> Vec<ClipPose> {
         let mut out = Vec::new();
-        for clip in &self.clips {
+        for clip in self.clips.iter().filter(|c| !c.goes) {
             // Reach of the hands on a body of unit proportions is enough to pick the moments.
             let reach = |f: &Frame| {
                 let trunk = f.turns[0] * f.turns[9] * f.turns[10] * f.turns[11];
@@ -268,7 +316,7 @@ pub struct ClipPose {
 
 // -------------------------------------------------------------------------------- the file
 
-fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
+fn read_clip(bytes: &[u8], entry: Entry, goes: bool) -> Result<Clip, String> {
     let bad = || "arquivo fora do formato".to_string();
     if bytes.len() < 28 || &bytes[..4] != b"glTF" {
         return Err(bad());
@@ -397,8 +445,9 @@ fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
             }
         }
     }
-    // She stays where the pet puts her: only the sway around the clip's own middle is kept.
-    let middle = frames.iter().map(|f| f.hips).sum::<Vec3>() / count as f32;
+    // She stays where the pet puts her: only the sway around the clip's own middle is kept. A clip that goes
+    // somewhere already has its way taken out.
+    let middle = if goes { Vec3::ZERO } else { frames.iter().map(|f| f.hips).sum::<Vec3>() / count as f32 };
     for f in &mut frames {
         f.hips -= Vec3::new(middle.x, 0.0, middle.z);
     }
@@ -410,14 +459,8 @@ fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
             }
         }
     }
-    // The foot goes back this far while it carries her, which is about 60% of the round.
-    let ankle = |f: &Frame| {
-        let thigh = f.turns[0] * f.turns[1];
-        (thigh * Vec3::NEG_Y + thigh * f.turns[2] * Vec3::NEG_Y).z * 0.47
-    };
-    let (back, ahead) = frames.iter().map(ankle).fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
     Ok(Clip {
-        stride: ((ahead - back) / 0.6).max(0.2),
+        goes,
         kind: entry.kind,
         upper: entry.body == "upper",
         looks_elsewhere: entry.turns,
@@ -443,8 +486,8 @@ fn read_clip(bytes: &[u8], entry: Entry) -> Result<Clip, String> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wish<'a> {
     pub pose: &'a str,
-    /// She walks, and this is the ground covered since the last frame, in hip heights.
-    pub walking: Option<f32>,
+    /// The clip, and the moment of it, that go with where she is.
+    pub cue: Option<Cue>,
     pub mood: EmotionKind,
     pub talking: bool,
     pub listening: bool,
@@ -463,13 +506,15 @@ struct Playing {
     until: f32,
     /// Tells two runs of one clip apart.
     run: u32,
+    mirror: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Plan {
     Nothing,
     Named(usize),
-    Walk,
+    /// Led by the pet: the clip, and whether it is mirrored.
+    Led(usize, bool),
     /// Standing, with this as what she comes back to.
     Idle(Option<usize>),
 }
@@ -568,7 +613,7 @@ impl Motion {
         self.runs += 1;
         let c = &self.library.clips[clip];
         let until = if c.looped { c.seconds } else { (c.seconds - c.fade_out).max(c.seconds * 0.5) };
-        Playing { clip, t: 0.0, until, run: self.runs }
+        Playing { clip, t: 0.0, until, run: self.runs, mirror: false }
     }
 
     /// By weight, and not the one that just played when there is another.
@@ -601,9 +646,9 @@ impl Motion {
     fn choose(&mut self, dt: f32, wish: &Wish) {
         let named = |name: &str| self.library.names.get(name).copied();
         let home = if wish.listening { named("listen") } else if wish.thinking { named("think") } else { None }.or_else(|| self.home());
-        let walk = if matches!(wish.mood, EmotionKind::Happy | EmotionKind::Excited) { named("walk_happy") } else { None }.or_else(|| named("walk"));
-        let plan = if wish.walking.is_some() {
-            if walk.is_some() { Plan::Walk } else { Plan::Nothing }
+        let led = wish.cue.and_then(|cue| Some(Plan::Led(named(cue.clip)?, cue.mirror)));
+        let plan = if let Some(led) = led {
+            led
         } else if matches!(wish.pose, "idle" | "sleep") || wish.work.is_some() {
             // The clip that sleeps needs a seat; standing, she nods off where she is.
             Plan::Idle(home)
@@ -612,11 +657,6 @@ impl Motion {
         };
         for p in [self.body.as_mut(), self.talk.as_mut().map(|t| &mut t.1), self.gesture.as_mut()].into_iter().flatten() {
             p.t += dt;
-        }
-        if let (Some(ground), Plan::Walk, Some(p)) = (wish.walking, self.plan, &mut self.body) {
-            // Her feet follow the ground, not the clock.
-            let c = &self.library.clips[p.clip];
-            p.t += ground / c.stride * c.seconds - dt;
         }
         // A gesture the pet began is played to its end, unless she has to move.
         let unfinished = self.body.is_some_and(|b| b.t < b.until && self.library.clips[b.clip].kind == Kind::Gesture);
@@ -627,9 +667,13 @@ impl Motion {
             self.body = match plan {
                 Plan::Nothing => None,
                 Plan::Named(i) => Some(self.play(i)),
-                Plan::Walk => walk.map(|i| self.play(i)),
+                Plan::Led(i, mirror) => Some(Playing { until: f32::MAX, mirror, ..self.play(i) }),
                 Plan::Idle(home) => home.map(|i| self.play(i)),
             };
+        }
+        if let (Plan::Led(..), Some(cue), Some(p)) = (plan, wish.cue, &mut self.body) {
+            // Her body follows the ground, not the clock.
+            p.t = cue.t;
         }
         let over = self.body.is_some_and(|b| b.t >= b.until);
         match plan {
@@ -752,7 +796,10 @@ impl Motion {
         ];
         for (p, upper_only) in layers.into_iter().flatten() {
             let clip = &self.library.clips[p.clip];
-            let (now, later) = (clip.at(p.t), clip.at(p.t + dt));
+            let (mut now, mut later) = (clip.at(p.t), clip.at(p.t + dt));
+            if p.mirror {
+                (now, later) = (mirrored(&now), mirrored(&later));
+            }
             let from = if clip.upper || upper_only { UPPER } else { 0 };
             for i in (from..N).filter(|i| clip.has[*i]) {
                 goal.turns[i] = now.turns[i];

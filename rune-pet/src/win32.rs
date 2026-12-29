@@ -16,7 +16,7 @@ mod imp {
     use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo, DwmGetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
@@ -266,6 +266,22 @@ mod imp {
                     scale,
                 )
             }
+        }
+    }
+
+    /// The screen's refresh: its period and how long ago one began, in seconds.
+    pub fn refresh() -> Option<(f64, f64)> {
+        use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+        // SAFETY: sized out structures; the compositor's own clock is the performance counter.
+        unsafe {
+            let mut info: DWM_TIMING_INFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<DWM_TIMING_INFO>() as u32;
+            let (mut now, mut per_sec) = (0i64, 0i64);
+            if DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut info) != 0 || QueryPerformanceFrequency(&mut per_sec) == 0 || QueryPerformanceCounter(&mut now) == 0 {
+                return None;
+            }
+            let (period, vblank) = (info.qpcRefreshPeriod, info.qpcVBlank);
+            Some((period as f64 / per_sec as f64, (now - vblank as i64) as f64 / per_sec as f64))
         }
     }
 
@@ -549,8 +565,13 @@ mod imp {
         CTRL_WHEEL.swap(0, Ordering::Relaxed) as f32 / 120.0
     }
 
-    /// Moves and sizes the window in one step, in desktop pixels, without activating it.
-    pub fn place_window(win: &rune::WindowHandle, r: Rect) {
+    /// Moves and sizes the window in one step, in desktop pixels, without activating it. `with_frame`: right after a
+    /// refresh, so that the drawing that goes with the new place is ready for the next one.
+    pub fn place_window(win: &rune::WindowHandle, r: Rect, with_frame: bool) {
+        if with_frame {
+            // SAFETY: waits for the compositor; no arguments. If there is none, there is nothing to wait for.
+            unsafe { DwmFlush() };
+        }
         if let Some(hwnd) = hwnd_of(win) {
             // SAFETY: our own live window, on the UI thread.
             unsafe {
@@ -648,6 +669,10 @@ mod imp {
         None
     }
 
+    pub fn refresh() -> Option<(f64, f64)> {
+        None
+    }
+
     pub fn cursor_position_px() -> Option<(i32, i32)> {
         None
     }
@@ -666,7 +691,7 @@ mod imp {
         true
     }
 
-    pub fn place_window(_win: &rune::WindowHandle, _r: Rect) {}
+    pub fn place_window(_win: &rune::WindowHandle, _r: Rect, _with_frame: bool) {}
 
     pub fn query_window_candidate(
         _id: u64,
@@ -698,7 +723,7 @@ mod imp {
 
 pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
-    find_sit_candidates, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
+    find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
     keep_errors, only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
 };

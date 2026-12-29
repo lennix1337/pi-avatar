@@ -638,6 +638,7 @@ impl VrmModel {
         for yaw in [1i8, -1].map(crate::pet_state::facing_to_yaw_rad) {
             visit(&idle, None, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
         }
+        figure.hips = self.hip_height * self.fit.0;
         figure.half = half + Figure::MARGIN;
         figure.top = top + Figure::MARGIN;
         figure
@@ -1532,7 +1533,7 @@ mod tests {
     }
 
     #[test]
-    fn shoe_soles_align_with_foot_margin_and_stay_grounded_across_walk_cycle() {
+    fn shoe_soles_align_with_foot_margin_and_stay_grounded() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let vrm = VrmModel::load(&root.join("models/avatar.vrm")).unwrap();
         let poses = load_poses(&root.join("poses.json")).unwrap();
@@ -1566,41 +1567,7 @@ mod tests {
             crate::pet_state::FOOT_BOTTOM_MARGIN_DIP
         );
 
-        // 2. Across 24 phases of the walk cycle, the planted foot stays near y = 0.0 (no floating).
-        let yaw = crate::pet_state::facing_to_yaw_rad(1);
-        for step in 0..24 {
-            let phase = (step as f32 / 24.0) * std::f32::consts::TAU;
-            let (walk_off, bob_y) = crate::poses::compute_walk_offsets(phase);
-            let mut combined = poses["idle"].clone();
-            for (bone, val) in walk_off {
-                let entry = combined.entry(bone).or_insert([0.0; 3]);
-                entry[0] += val[0];
-                entry[1] += val[1];
-                entry[2] += val[2];
-            }
-            vrm.evaluate_skins(&combined, yaw, bob_y, &mut skins);
-            let mut min_world_y = f32::INFINITY;
-            for mesh in &vrm.meshes {
-                let s = &skins[mesh.skin_index.unwrap_or(0)];
-                for prim in &mesh.primitives {
-                    for v in &prim.vertices {
-                        let p = Vec4::new(v.position[0], v.position[1], v.position[2], 1.0);
-                        let wp = (s[v.joints[0] as usize] * v.weights[0]
-                            + s[v.joints[1] as usize] * v.weights[1]
-                            + s[v.joints[2] as usize] * v.weights[2]
-                            + s[v.joints[3] as usize] * v.weights[3])
-                            * p;
-                        min_world_y = min_world_y.min(wp.y);
-                    }
-                }
-            }
-            assert!(
-                min_world_y >= -0.035 && min_world_y <= 0.045,
-                "walk phase {phase:.2}: lowest shoe vertex y={min_world_y:.4}m drifted off ground"
-            );
-        }
-
-        // 3. Standing interaction & idle poses stay grounded (neither floating nor sinking into taskbar).
+        // 2. Standing interaction & idle poses stay grounded (neither floating nor sinking into taskbar).
         for (label, pose_name, bob_y) in [
             ("stretch", "stretch", 0.008f32),
             ("sleep", "sleep", 0.0),

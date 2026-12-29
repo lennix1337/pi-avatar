@@ -20,7 +20,7 @@ use crate::PetAppState;
 use crate::conversation::FEATURES;
 use crate::hit_mask::AvatarHitMask;
 use crate::pacing::{FpsSummary, FpsTracker};
-use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, Rect};
+use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH};
 use crate::poses::FACE_HAS_FEATURES;
 use crate::props::{PropVertex, Shapes};
 use crate::stream::Lens;
@@ -646,10 +646,9 @@ impl Compositor<PetAppState> for VrmCompositor {
             self.rig_frame = RigFrame::default();
         }
         // The view is in desktop pixels; a headless capture may be drawn at another scale.
-        let mut view = f.rt.state.view();
+        let view = f.rt.state.view();
         let ratio = f.size.1 as f32 / view.canvas.height.max(1) as f32;
-        view.k *= ratio;
-        view.canvas = Rect { x: 0, y: 0, width: f.size.0 as i32, height: f.size.1 as i32 };
+        let view = view.scaled(ratio, f.size);
         let (rx, ry, rw, rh) = view.region();
         let reserve = (
             (view.reserve.0 * ratio).ceil().clamp(rw, f.size.0 as f32) as u32,
