@@ -14,7 +14,7 @@ from . import protocol
 from .brain import persona
 from .brain.chunker import SentenceChunker
 from .brain.initiative import Harness, Initiative, Trigger, line_key, read_harness
-from .brain.llm import LLM, LLMError
+from .brain.llm import LLM, LLMError, QUOTA_ERROR
 from .brain.memory import Memory
 from .brain.tags import Segment, parse_segment
 from .config import Config
@@ -31,7 +31,6 @@ FAILURES = (
     "[bored] Perdi o fio. Culpa da internet. Manda de novo.",
 )
 NO_QUOTA = "[sad] Fiquei sem cota pra conversar agora. O que você escrever no painel ainda chega em mim."
-QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
 POKE_ODDS = {"pat": 0.7, "double": 1.0, "drag": 0.5, "drop": 0.8}
 POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag": ("surprised", None),
                  "drop": ("surprised", None)}

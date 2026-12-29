@@ -41,8 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
 def make_llms(cfg: Config, fake: bool) -> tuple[LLM, LLM | None]:
     if fake:
         return FakeLLM(), FakeLLM()
-    chat = PiRpcLLM(cfg.pi_command, cfg.model, persona.load_persona(cfg), cfg.thinking, cfg.llm_timeout_s)
-    summarizer = PiRpcLLM(cfg.pi_command, cfg.summarizer_model or cfg.model, SUMMARIZER_SYSTEM, "off", 90.0)
+    chat = PiRpcLLM(cfg.pi_command, cfg.model, persona.load_persona(cfg), cfg.thinking, cfg.llm_timeout_s, spare=cfg.spare_model)
+    summarizer = PiRpcLLM(cfg.pi_command, cfg.summarizer_model or cfg.model, SUMMARIZER_SYSTEM, "off", 90.0, spare=cfg.spare_model)
     return chat, summarizer
 
 
