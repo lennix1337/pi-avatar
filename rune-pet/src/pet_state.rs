@@ -10,6 +10,8 @@ use crate::protocol::EmotionKind;
 use crate::ice::{Follow, Ice, Piece, Shape, Act};
 use crate::stunt::{self, Cause, Help, Stunt};
 
+pub mod sport;
+
 pub const PET_WINDOW_WIDTH: f32 = 220.0;
 pub const PET_WINDOW_HEIGHT: f32 = 280.0;
 /// Logical DIP distance from the bottom of the 220x280 window up to the standing shoe soles
@@ -105,6 +107,8 @@ pub enum Trick {
     /// Down from a window on her skates; up first when she is on the floor.
     Ramp,
     Spirits,
+    /// A game with a snowball: `play.rs` begins it.
+    Snowball,
 }
 
 impl Trick {
@@ -118,6 +122,7 @@ impl Trick {
             "skate" => Self::Skate,
             "ramp" => Self::Ramp,
             "spirits" => Self::Spirits,
+            "snowball" => Self::Snowball,
             _ => return None,
         })
     }
@@ -406,6 +411,8 @@ pub struct PetStateMachine {
     skip_catch_window_id: Option<u64>,
     stunt: Option<Stunt>,
     air: Option<Air>,
+    /// She plays: this wins over any other step of hers.
+    sport: Option<sport::Sport>,
     /// The window she is walking to, to climb it.
     heading: Option<u64>,
     /// Where she goes as soon as she is on the floor.
@@ -479,6 +486,7 @@ impl PetStateMachine {
             skip_catch_window_id: None,
             stunt: None,
             air: None,
+            sport: None,
             heading: None,
             aside: None,
             calm: false,
@@ -937,6 +945,7 @@ impl PetStateMachine {
         self.heading = None;
         self.stunt = None;
         self.air = None;
+        self.sport = None;
 
         match next {
             PetMode::Idle => {
@@ -1809,6 +1818,10 @@ impl PetStateMachine {
             self.pursue();
         }
 
+        if self.sport.is_some() {
+            self.step_sport(dt);
+            return self.snapshot();
+        }
         if let Some(walk) = &mut self.walk {
             let hips = self.hips * self.scale as f32;
             let (left, right) = (self.work_area.x as f32, self.work_area.right() as f32 - scaled_avatar_size(self.scale).0 as f32);
@@ -1874,7 +1887,7 @@ impl PetStateMachine {
         if self.dragging {
             return self.moves.get_key_value(self.carry.clip).map(|(clip, _)| Cue { clip, t: self.carry.t, mirror: false, whole: true });
         }
-        if let Some(cue) = self.stunt.as_ref().and_then(Stunt::cue) {
+        if let Some(cue) = self.sport_cue().or_else(|| self.stunt.as_ref().and_then(Stunt::cue)) {
             return Some(cue);
         }
         if let Some(air) = self.air {

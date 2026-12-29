@@ -212,6 +212,8 @@ class Work:
             return await self.instant.sound(arg) if self.instant else "[confused] Não alcanço o som desse PC."
         elif name == "magia":
             return await self.instant.trick(arg) if self.instant else NO_BODY
+        elif name == "arquivo":
+            return await self.instant.file(arg) if self.instant else NO_BODY
         elif name == "jogo":
             return await self.game.order(arg) if self.game else "[confused] Ainda não tenho um mundo para entrar."
         elif name == "abrir":

@@ -13,6 +13,7 @@ from typing import Callable
 
 from . import protocol
 from .brain import persona
+from .brain.brincar import Playing
 from .brain.chunker import SentenceChunker
 from .brain.initiative import NEAR_S, Harness, Initiative, Trigger, line_key, read_harness
 from .brain.llm import LLM, LLMError, QUOTA_ERROR
@@ -26,6 +27,7 @@ from .config import Config
 from .server import PetServer
 from .voiceapi import FirstAudioFn, Utterance, VoiceIO
 from .remote.eyes import ENOUGH_TEXT, LOOKS
+from .remote.instant import NO_FILE
 from .remote.work import Work
 
 log = logging.getLogger("companion")
@@ -102,13 +104,14 @@ class Companion:
         self._harness_mtime = 0.0
         self._harness: Harness | None = None
         self.sense = Sense(self.clock)
+        self.playing = Playing(self.clock, self.rng)
         self.turn_log: list[dict] = []  # para benchmark e testes
 
     # --- ciclo de vida ------------------------------------------------
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
         self.server.on_message = self._on_pet_message
-        self.server.on_connect = lambda: self._send_state(force=True)
+        self.server.on_connect = self._body_came
         self.voice.on_speech_start = self._speech_start_threadsafe
         self.voice.on_speech_nothing = self._nothing_said
         await self.server.start()
@@ -162,6 +165,14 @@ class Companion:
     def _send_state(self, force: bool = False) -> None:
         if force or self._state:
             self._send(protocol.state(*self._state))
+
+    def _body_came(self) -> None:
+        self._send_state(force=True)
+        self._send_hush()
+
+    def _send_hush(self) -> None:
+        """O silêncio que ele pediu vale também para as brincadeiras do corpo."""
+        self._send(protocol.hush(self.memory.data.quiet_until - self.memory.clock()))
 
     def _set_state(self, listening: bool | None = None, thinking: bool | None = None, speaking: bool | None = None) -> None:
         cur = self._state
@@ -242,7 +253,7 @@ class Companion:
                 self.sense.received()
                 day_note = f"é o primeiro encontro de hoje: {day.reason}"
         context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context(text) if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
-        context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context()]
+        context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context(), *self.playing.context()]
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
@@ -280,6 +291,8 @@ class Companion:
             self._spawn(self.on_reflex(str(msg.get("kind")), str(msg.get("artist") or "")))
         elif kind == "sense":
             self.sense.hear(msg)
+        elif kind == "played":
+            self._spawn(self.on_played(msg))
         elif kind == "wrote" and self.work and isinstance(msg.get("text"), str) and msg["text"].strip():
             self._spawn(self.on_wrote(msg["text"].strip()[:MAX_WRITTEN]))
 
@@ -323,6 +336,16 @@ class Companion:
         if self.rng.random() <= POKE_ODDS[kind] and self.initiative.poke_reply_allowed(now):
             mine = [m.text for m in self.memory.data.recent if m.role == "companion"][-LAST_LINES:]
             await self._start_turn("poke", persona.poke_turn(kind, self._time_context(), mine, self._poke_angle() if self.work and kind == "pat" else ""))
+
+    async def on_played(self, msg: dict) -> None:
+        """Acabou uma brincadeira: fica no humor, e só de vez em quando vira fala."""
+        if (life := getattr(self, "life", None)) and msg.get("result") != "returned":
+            life.feel("brincou")
+        self.initiative.on_user_activity(self.clock())
+        trigger = self.playing.hear(msg)
+        if trigger and not (self.memory.hushed or self.busy or self._leave_him()):
+            context = [*self._time_context(), *self.playing.context()]
+            await self._start_turn("played", persona.initiative_turn(trigger, context, self.memory.data.initiative_lines), trigger=trigger)
 
     def _poke_angle(self) -> str:
         self._last_angle = self.rng.choice([a for a in persona.POKE_ANGLES if a != self._last_angle])
@@ -423,6 +446,7 @@ class Companion:
             minutes = re.search(r"\d+", arg)
             self.memory.hush(min(int(minutes[0]), HUSH_MAX) if minutes else HUSH_MIN)
             log.info("silêncio pedido: %s", arg or HUSH_MIN)
+            self._send_hush()
         elif name == "largar":
             self.memory.drop(arg or "o último assunto que você puxou")
         else:
@@ -545,6 +569,8 @@ class Companion:
                     for name, arg in value.commands:
                         acted = True
                         problem = problem or await self.work.command(name, arg, user_text)
+                    if problem == NO_FILE:
+                        self.playing.holding = ""
                     if problem:
                         await self._say_segment(parse_segment(problem))
                         break

@@ -250,6 +250,10 @@ pub enum Incoming {
     Launch(u64, crate::launch::Launch),
     /// He asked for one of her tricks.
     Trick(u64, crate::pet_state::Trick),
+    /// What he wants done with the file in her arms.
+    File(u64, crate::play::parcel::Errand),
+    /// For so many seconds he wants quiet: no games.
+    Hush(f32),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
     /// For so many seconds he can speak without calling her; below zero, always.
@@ -369,6 +373,8 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             Some(Incoming::Launch(v.get("id")?.as_u64()?, what))
         }
         "trick" => Some(Incoming::Trick(v.get("id")?.as_u64()?, crate::pet_state::Trick::read(string(&v, "name")?)?)),
+        "file" => Some(Incoming::File(v.get("id")?.as_u64()?, crate::play::parcel::Errand::read(string(&v, "do")?)?)),
+        "hush" => Some(Incoming::Hush(v.get("for")?.as_f64()?.clamp(0.0, 90_000.0) as f32)),
         "attend" => Some(Incoming::Attend(v.get("for")?.as_f64()? as f32)),
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
@@ -432,6 +438,15 @@ pub fn beat_line(period: f32, ago: f32) -> String {
 /// She already reacted on her own: words for it, if she feels like it.
 pub fn reflex_line(r: &crate::reflex::Reflex) -> String {
     format!("{}\n", serde_json::json!({ "t": "sense", "event": "reflex", "kind": r.kind, "title": r.title, "artist": r.artist }))
+}
+
+/// A game is over, or a file changed hands. `kind`: what sort of file, and never more of it than that.
+pub fn played_line(what: &str, result: &str, count: u32, kind: Option<&str>) -> String {
+    let mut line = serde_json::json!({ "t": "played", "what": what, "result": result, "count": count });
+    if let Some(kind) = kind {
+        line["kind"] = kind.into();
+    }
+    format!("{line}\n")
 }
 
 /// Something about his day or his PC that she may speak of.

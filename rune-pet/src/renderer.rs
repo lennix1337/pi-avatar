@@ -147,6 +147,10 @@ struct GpuState {
     prop_vertices: wgpu::Buffer,
     /// Only while there is frost.
     strip: Option<Strip>,
+    far_pipeline: wgpu::RenderPipeline,
+    /// The camera for the whole canvas, for what flies about it.
+    far_frame: wgpu::Buffer,
+    far_bg: wgpu::BindGroup,
     blit: SupersampleBlit,
     targets: Targets,
     frame_uniform_buf: wgpu::Buffer,
@@ -396,7 +400,8 @@ impl VrmCompositor {
 
         let prop_shader = device.create_shader_module(wgpu::include_wgsl!("props.wgsl"));
         // The last one has no depth: nothing is in front of the frost on its strip.
-        let [hidden_props, open_props, frost_pipeline] = [Some(wgpu::CompareFunction::LessEqual), Some(wgpu::CompareFunction::Always), None].map(|compare| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        // And what flies over the desktop has soft borders of its own: it goes straight on the canvas.
+        let [hidden_props, open_props, frost_pipeline, far_pipeline] = [(Some(wgpu::CompareFunction::LessEqual), MSAA_SAMPLES), (Some(wgpu::CompareFunction::Always), MSAA_SAMPLES), (None, MSAA_SAMPLES), (None, 1)].map(|(compare, samples)| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("prop-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -417,7 +422,7 @@ impl VrmCompositor {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState { count: MSAA_SAMPLES, mask: !0, alpha_to_coverage_enabled: false },
+            multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false },
             fragment: Some(wgpu::FragmentState {
                 module: &prop_shader,
                 entry_point: Some("fs_main"),
@@ -600,6 +605,20 @@ impl VrmCompositor {
             });
         }
 
+        let far_frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("far-frame"),
+            size: std::mem::size_of::<FrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let far_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("far-frame-bg"),
+            layout: &frame_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: far_frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: skin_buffers[0].as_entire_binding() },
+            ],
+        });
         let targets = create_targets(device, format, size, &blit);
 
         self.gpu = Some(GpuState {
@@ -611,6 +630,9 @@ impl VrmCompositor {
             frost_pipeline,
             prop_vertices,
             strip: None,
+            far_pipeline,
+            far_frame,
+            far_bg,
             blit,
             targets,
             frame_uniform_buf,
@@ -714,6 +736,10 @@ impl Compositor<PetAppState> for VrmCompositor {
         }
         let all_props = self.prop_scratch.len().min(MAX_PROP_VERTICES);
         let frost = f.rt.state.draw_frost(&mut self.prop_scratch).and_then(|part| view.pixels(part));
+        let frosted = self.prop_scratch.len().min(MAX_PROP_VERTICES);
+        if f.rt.state.draws_far() {
+            f.rt.state.draw_far(&mut self.prop_scratch);
+        }
         self.prop_scratch.truncate(MAX_PROP_VERTICES);
         let all_vertices = self.prop_scratch.len();
 
@@ -865,13 +891,18 @@ impl Compositor<PetAppState> for VrmCompositor {
                 pass.set_bind_group(0, &strip.frame_bg, &[]);
                 pass.set_bind_group(1, material, &[]);
                 pass.set_vertex_buffer(0, gpu.prop_vertices.slice(..));
-                pass.draw(all_props as u32..all_vertices as u32, 0..1);
+                pass.draw(all_props as u32..frosted as u32, 0..1);
             }
         }
 
         // Pass 1b: down to her place on the canvas, over the frost.
         let window = [rw / tw as f32, rh / th as f32, view.presence * f.rt.state.veil(), if gpu.targets.supersampled { 0.5f32 } else { 0.0 }];
         f.write_buffer(&gpu.blit.uniform, 0, bytemuck::cast_slice(&window));
+        let whole = (0.0, 0.0, f.size.0 as f32, f.size.1 as f32);
+        if all_vertices > frosted {
+            let frame = FrameUniforms { view_proj: view.view_proj_of(whole).to_cols_array_2d(), ..frame_u };
+            f.write_buffer(&gpu.far_frame, 0, bytemuck::bytes_of(&frame));
+        }
         {
             let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("vrm-supersample-blit"),
@@ -898,6 +929,14 @@ impl Compositor<PetAppState> for VrmCompositor {
             pass.set_bind_group(0, &gpu.targets.blit_bg, &[]);
             pass.set_viewport(rx, ry, rw, rh, 0.0, 1.0);
             pass.draw(0..3, 0..1);
+            if let (true, Some(material)) = (all_vertices > frosted, gpu.material_bind_groups.first()) {
+                pass.set_pipeline(&gpu.far_pipeline);
+                pass.set_bind_group(0, &gpu.far_bg, &[]);
+                pass.set_bind_group(1, material, &[]);
+                pass.set_viewport(whole.0, whole.1, whole.2, whole.3, 0.0, 1.0);
+                pass.set_vertex_buffer(0, gpu.prop_vertices.slice(..));
+                pass.draw(frosted as u32..all_vertices as u32, 0..1);
+            }
         }
 
         // Pass 2: Composite Rune's crisp SDF + Parley UI overlay (speech bubble & sparkles) on top.

@@ -54,7 +54,7 @@ O `board` também pode trazer, todos opcionais:
 
 Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 
-`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`. O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
+`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (uma partida de bola de neve). O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
 
 `{"t":"attend","for":8.0}`: por quantos segundos ele pode falar sem chamá-la pelo nome; `0`, só chamando; `-1`, sempre. O corpo mostra isso junto do microfone. No `board`, `brief` é a tarefa em duas a quatro palavras, para o balão.
 
@@ -144,7 +144,19 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | `t` | Campos | Significado |
 | --- | --- | --- |
 | `played` | `what`, `result`, `count` | uma brincadeira acabou. `what`: `snowball`, `chase`, `file`; `result`: `caught`, `missed`, `hit`, `gave`, `returned`; `count`: quantas seguidas. O cérebro quase sempre só guarda no humor; comentar é raro |
+| `played` | `kind` (só com `file` e `gave`) | o tipo do que ele deixou nos braços dela, e nada mais: `picture`, `document`, `video`, `audio`, `archive`, `program`, `folder`, `several`, `other`. O nome, o caminho e o conteúdo nunca saem do PC |
 | `crewtap` | `id` | ele clicou num espírito: ela conta no que aquele agente está |
+
+### Brincar com ela (só no pet, no modo pequeno)
+
+Ele pede (`trick` com `snowball`) ou, raramente, ela convida quando ele está parado e perto. Ele agarra a bola com o mouse e joga; ela corre, pula e pega, erra ou leva no rosto, e devolve em direção ao ponteiro, onde um clique a pega. Sacudir o ponteiro perto dela começa a perseguição; o ponteiro dele nunca é movido nem preso. Um arquivo arrastado até o corpo dela fica nos braços dela, e ele o arrasta de volta quando quiser. Tudo acaba quando ele digita, entra em chamada, abre algo em tela cheia, chama outra coisa dela ou pede silêncio.
+
+| `t` (cérebro → pet) | Campos | Efeito |
+| --- | --- | --- |
+| `file` | `id`, `do` (`open`, `show`, `return`) | o arquivo que está nos braços dela: abre no programa de costume, mostra na pasta ou devolve. Responde com `did`; `why` é `sem arquivo`, `programa` (o que executa nunca é aberto assim), `sumiu` ou `não abriu` |
+| `hush` | `for` (segundos) | ele pediu silêncio: a brincadeira em curso acaba e ela não convida enquanto durar; `0` libera. Vai também quando o corpo entra |
+
+`count` em `played` são as trocas seguidas da bola (as dela e as dele) ou quantas vezes ela pegou o ponteiro.
 
 ### Dentro do cérebro
 
