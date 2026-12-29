@@ -69,7 +69,7 @@ const SPLIT = { torso: [["spine", 0.3, 0], ["chest", 0.35, 0.04], ["upperChest",
 export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => ({ frame, at, points, palm, pole });
 const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb" };
 /** The orb of light the panel draws: where its middle rests in front of her, and its radius, in metres. */
-export const ORB = { at: V(0, 0.908, 0.3), r: 0.19 };
+export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
 
 /**
  * Acts `seconds` of motion over `base`.
