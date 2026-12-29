@@ -244,7 +244,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     },
     // Quem muda de expressão pisca no meio.
     humor: (nome) => { if (nome !== 'neutral' && piscar > 0.3) piscar = 0; presenca.humor(nome, relogio()); movimentos.humor(nome); },
-    animo: presenca.animo,
+    animo: (nome, forca) => { presenca.animo(nome, forca); movimentos.descansar(nome); },
     acenar: (forca) => { morada?.chamar(); presenca.acenar(relogio(), forca); },
     escutar: (nivel, dt) => presenca.escutar(nivel, dt, relogio()),
     gesto: async (nome) => { morada?.chamar(); await catalogo; movimentos.gesto(nome); },

@@ -85,6 +85,7 @@ const recebe = {
   move: (m) => { const alvo = m.aim && alvoDe(m.aim.to); corpo?.compor(m, alvo?.onde); if (alvo) olharPara(...alvo.onde(), Math.min(4, m.seconds)); },
   show: mostrar,
   beat: (m) => danca.ouvir(m),
+  mood: (m) => { vida.humor(m.name, m.level); corpo?.animo(...vida.animo()); },
   audio: (m) => acertar(m.words, voz.tocar(m)),
   stop: () => { voz.calar(); corpo?.interromper(); },
   end: () => { calarLegenda(2500); sentir('neutral'); },

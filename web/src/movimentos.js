@@ -17,7 +17,7 @@ const BRINCA = 50;
  */
 export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   const guardados = new Map();
-  let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', postura, proxima = 12, brincou = 0, ultima, pedido = 0;
+  let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', descanso = 'neutral', postura, proxima = 12, brincou = 0, ultima, pedido = 0;
   const trazer = (nome) => { if (!guardados.has(nome)) guardados.set(nome, baixar(nome).catch((erro) => { guardados.delete(nome); throw erro; })); return guardados.get(nome); };
 
   async function preparar(nome) {
@@ -50,7 +50,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
 
-  const sortear = (nomes) => { const lista = nomes.map((n) => [n, (catalogo()[n].weight || 0.1) * (catalogo()[n].emotions.includes(humor) ? 4 : 1) * (n === ultima ? 0 : 1)]); let r = random() * lista.reduce((s, [, p]) => s + p, 0); return lista.find(([, p]) => (r -= p) <= 0)?.[0]; };
+  const sortear = (nomes) => { const lista = nomes.map((n) => [n, (catalogo()[n].weight || 0.1) * (catalogo()[n].emotions.includes(humor === 'neutral' ? descanso : humor) ? 4 : 1) * (n === ultima ? 0 : 1)]); let r = random() * lista.reduce((s, [, p]) => s + p, 0); return lista.find(([, p]) => (r -= p) <= 0)?.[0]; };
   const orbita = (nome) => catalogo()[nome].kind === 'orb';
   const dotipo = (tipo) => Object.keys(catalogo()).filter((n) => catalogo()[n].kind === tipo);
   const adotar = (nome) => {
@@ -67,6 +67,8 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       const repouso = await preparar(REPOUSO); for (const [, a] of repouso.acoes) a.play(); mixer.update(0);
     },
     trazer,
+    /** O humor de horas: pesa na escolha do que ela faz parada. */
+    descansar(nome) { descanso = nome; },
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
     /** Um movimento que ela inventou (`corpolivre.js`): entra na pilha como um gesto, sem clipe por baixo. */
