@@ -12,6 +12,7 @@ import numpy as np
 from ..voice.audio import FRAME, MIC_SR
 from ..voice.lipsync import LipSyncConfig, VISEMES, resample, viseme_track
 from .articulate import mouth_track
+from ..voice.turn import TurnEnd
 from ..voice.tts.base import style_for, to_float32
 
 log = logging.getLogger("companion.speech")
@@ -55,12 +56,13 @@ class Speech:
         self._ready: dict[str, tuple[np.ndarray, list[list[float]]]] = {}
         self.neural = neural
         self.voice, self.steps, self.threads = voice, steps, threads
-        self._tts = self._style = self._stt = None
+        self._tts = self._style = self._stt = self._turn = None
 
     def warm(self, texts: tuple[str, ...] = ("Oi.",)) -> None:
         """Carrega os modelos e deixa prontas as falas curtas que cobrem o silêncio."""
         self.recorded = {**self.recorded, **{text: "neutral" for text in texts}}
         self.transcribe(np.zeros(MIC_SR, np.float32))
+        self.ended(np.zeros(MIC_SR, np.float32))
         for text in [*texts, *self.recorded]:
             self.synth(text, "neutral")
 
@@ -118,6 +120,13 @@ class Speech:
         wav, _ = self._tts.synthesize(text, voice_style=self._style, lang=lang, speed=style_for(emotion).speed * 1.05,
                                       total_steps=self.steps)
         return resample(to_float32(wav), self._tts.sample_rate, OUT_RATE)
+
+    def ended(self, audio: np.ndarray) -> float | None:
+        """A chance de ele ter terminado a ideia; None sem o modelo."""
+        path = models_dir() / "smart-turn-v3.2.onnx"
+        if self._turn is None and path.exists():
+            self._turn = TurnEnd(path)
+        return self._turn(audio) if self._turn else None
 
     def transcribe(self, audio: np.ndarray) -> str:
         if self._stt is None:

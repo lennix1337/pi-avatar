@@ -140,8 +140,8 @@ class Segmenter:
             return ("drop", None)
         return ("end", Segment(np.concatenate(self._frames), self._t_start, t_end))
 
-    def push(self, frame: np.ndarray, prob: float, t: float, threshold: float | None = None) -> list[tuple[str, object]]:
-        """`t` is the clock time at the *end* of this frame."""
+    def push(self, frame: np.ndarray, prob: float, t: float, threshold: float | None = None, end_silence_ms: float | None = None) -> list[tuple[str, object]]:
+        """`t` is the clock time at the *end* of this frame; `end_silence_ms` is the patience for this pause alone."""
         c = self.cfg
         thr = c.threshold if threshold is None else threshold
         events: list[tuple[str, object]] = []
@@ -175,7 +175,7 @@ class Segmenter:
             self._t_last_speech = t
         else:
             self._silence += 1
-        ended = self._silence * FRAME_S * 1000 >= c.end_silence_ms
+        ended = self._silence * FRAME_S * 1000 >= (end_silence_ms or c.end_silence_ms)
         too_long = len(self._frames) * FRAME_S >= c.max_utterance_s
         if ended or too_long:
             events.append(self._close(self._t_last_speech))

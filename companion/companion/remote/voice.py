@@ -27,6 +27,10 @@ WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra n
 REPLY_S = 8.0               # depois que ela responde a ele, o tempo para emendar sem repetir o nome
 ANSWERING_S = 60.0          # enquanto a resposta não termina, ele ainda está na conversa
 EARLY_MS = 190              # nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
+END_MS = 450                # silêncio que encerra a fala quando não dá para saber se ele terminou
+DONE_MS = 320               # terminou a ideia: ela responde antes
+HALF = 0.5                  # abaixo disso, a entonação é de quem parou no meio
+THINKING_MS = 1600          # parou no meio: ela espera ele achar a palavra
 MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
 MAX_TEXT = 4000
@@ -48,11 +52,12 @@ class Mic:
 
     def __init__(self, vad):
         self.vad = vad
-        self.segmenter = Segmenter(SegmenterConfig(end_silence_ms=450))
+        self.segmenter = Segmenter(SegmenterConfig(end_silence_ms=END_MS))
         self.rest = np.zeros(0, np.float32)
         self.clock = 0.0
         self.to_her = False
         self.early: asyncio.Future | None = None
+        self.patience = END_MS
 
     def push(self, audio: np.ndarray, threshold: float | None) -> list[tuple[str, object]]:
         events: list[tuple[str, object]] = []
@@ -60,7 +65,7 @@ class Mic:
         while self.rest.size >= FRAME:
             frame, self.rest = self.rest[:FRAME], self.rest[FRAME:]
             self.clock += FRAME / MIC_SR
-            events += self.segmenter.push(frame, self.vad(frame), self.clock, threshold)
+            events += self.segmenter.push(frame, self.vad(frame), self.clock, threshold, self.patience)
         return events
 
 
@@ -80,8 +85,9 @@ class RemoteVoice(VoiceIO):
         self._ids = 0
         # Uma thread por modelo local; a voz neural é só rede, e a frase seguinte adianta. A fala dele é transcrita sem esperar a síntese da frase que ele acabou de cortar.
         self._mouth_pool, self._ear_pool = ThreadPoolExecutor(3 if speech.neural else 1), ThreadPoolExecutor(1)
+        self._turn_pool = ThreadPoolExecutor(1)
         self._captions = self._sounds = 0
-        self._caption: dict | None = None
+        self._caption: list[dict] = []
         server.on_body = self._on_body
         server.hold_caption = self._hold_caption
         server.on_leave = self._on_leave
@@ -100,6 +106,7 @@ class RemoteVoice(VoiceIO):
             task.cancel()
         self._mouth_pool.shutdown(wait=False, cancel_futures=True)
         self._ear_pool.shutdown(wait=False, cancel_futures=True)
+        self._turn_pool.shutdown(wait=False, cancel_futures=True)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -143,9 +150,16 @@ class RemoteVoice(VoiceIO):
         """Transcreve na pausa, sem esperar a certeza de que ele terminou."""
         said = mic.segmenter.paused(EARLY_MS)
         if said is None:
-            mic.early = None
+            mic.early, mic.patience = None, END_MS
         elif mic.early is None:
             mic.early = asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, said)
+            self._spawn(self._judge(mic, mic.early, said))
+
+    async def _judge(self, mic: Mic, early: asyncio.Future, said: np.ndarray) -> None:
+        """Quanto esperar nesta pausa: a entonação diz se ele terminou."""
+        done = await asyncio.get_running_loop().run_in_executor(self._turn_pool, self.speech.ended, said)
+        if done is not None and mic.early is early:
+            mic.patience = DONE_MS if done >= HALF else THINKING_MS
 
     def _on_leave(self, body: Body) -> None:
         mic = self._mics.pop(body, None)
@@ -186,12 +200,12 @@ class RemoteVoice(VoiceIO):
             self._nothing()
 
     # --- falar --------------------------------------------------------
-    def _hold_caption(self, caption: dict) -> bool:
-        """A legenda espera o som da mesma frase: a síntese de uma frase longa leva segundos."""
-        self._captions += 1
+    def _hold_caption(self, msg: dict) -> bool:
+        """A legenda, o rosto e os gestos esperam o som da mesma frase: a síntese de uma frase longa leva segundos."""
+        self._captions += msg["t"] == "say"
         if self._captions <= self._sounds:
             return False
-        self._caption = caption
+        self._caption.append(msg)
         return True
 
     async def speak(self, text: str, emotion: str, on_mouth: MouthFn, on_first_audio: FirstAudioFn | None = None,
@@ -211,6 +225,8 @@ class RemoteVoice(VoiceIO):
                             on_first_audio(time.monotonic())
                     self._sound(pcm, mouth, seconds, rate, *words)
                     ends_at = max(ends_at, time.monotonic()) + seconds
+                if not ends_at:
+                    self._show_caption()   # sem som, o gesto e a legenda saem assim mesmo
                 await maker
                 await asyncio.sleep(max(0.0, ends_at - time.monotonic()))
         finally:
@@ -275,9 +291,9 @@ class RemoteVoice(VoiceIO):
 
     def _show_caption(self) -> None:
         self._sounds += 1
-        if self._caption:
-            self.server.broadcast(self._caption)
-            self._caption = None
+        held, self._caption = self._caption, []
+        for msg in held:
+            self.server.broadcast(msg)
 
     def _sound(self, pcm: bytes, mouth: list, seconds: float, rate: int, words: list | None = None) -> None:
         self._ids += 1
@@ -291,5 +307,5 @@ class RemoteVoice(VoiceIO):
         for task in list(self._speaking):
             if task is not asyncio.current_task():
                 task.cancel()
-        self._captions, self._caption = self._sounds, None
+        self._captions, self._caption = self._sounds, []
         self.server.broadcast({"t": "stop"})

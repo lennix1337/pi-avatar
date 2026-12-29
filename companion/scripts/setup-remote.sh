@@ -10,6 +10,7 @@ cache="${PI_AVATAR_MODELS:-$HOME/.cache/pi-avatar}"
 # URL direta: a listagem da API do Hugging Face devolve 429 a esta rede, os arquivos não.
 get() { [ -s "$2" ] || { mkdir -p "$(dirname "$2")"; curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 hf=https://huggingface.co
+get "$hf/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx" "$cache/smart-turn-v3.2.onnx"
 get https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad.onnx "$cache/silero_vad.onnx"
 for f in config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx; do
   get "$hf/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/$f" "$cache/parakeet/$f"
