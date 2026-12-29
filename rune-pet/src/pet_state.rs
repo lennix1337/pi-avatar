@@ -837,7 +837,7 @@ impl PetStateMachine {
     fn place_ice(&mut self, ice: Vec<Piece>) {
         let ((x, y), hips) = (self.anchor(), self.hips_px());
         for p in ice {
-            self.ice.add(Piece { at: (x + p.at.0 * hips, y - SOLE_DIP * self.scale as f32 - p.at.1 * hips), ..p });
+            self.ice.add(Piece { at: (x + p.at.0 * hips, y - SOLE_DIP * self.scale as f32 - p.at.1 * hips), tall: p.tall * hips, ..p });
         }
     }
 
@@ -879,11 +879,17 @@ impl PetStateMachine {
         }
         if self.skates() && self.surface == Surface::Taskbar && (her.1 - self.taskbar_y() - scaled_avatar_size(self.scale).1 as f32).abs() < 2.0 {
             self.skated += gone;
-            let every = 0.24 * self.hips_px();
-            if self.skated > every {
+            if self.skated > 0.12 * self.hips_px() {
+                let brakes = self.stunt.as_ref().and_then(Stunt::cue).is_some_and(|c| c.clip == "ice_brake");
+                // It goes on where the last one ended; the first one begins out of nothing.
+                let older = self.ice.last_trail().filter(|t| *t < 0.5).unwrap_or(99.0);
+                let fast = gone / dt.max(1e-3) / self.hips_px();
+                let trail = Shape::Trail { back: self.skated, older, spray: if brakes { (fast / 2.5).min(1.0) } else { 0.0 } };
+                self.ice.add(Piece::new(trail, (her.0, her.1 - sole), 0.0, 0.9).mirrored(her.0 < was.0));
                 self.skated = 0.0;
-                self.ice.add(Piece::new(Shape::Trail, (her.0, her.1 - sole), 0.0, 0.9));
             }
+        } else {
+            self.skated = 0.0;
         }
         self.visit -= dt;
         if self.visit < 0.0 && matches!(self.mode, PetMode::Idle | PetMode::Sit) {

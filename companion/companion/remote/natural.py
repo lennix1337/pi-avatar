@@ -24,7 +24,9 @@ RATE = 24000
 REVISION = "1d01f1defb43f71f35869675f0dd00be3a366ed1"
 LANGS = {"pt": "pt-BR", "en": None, "es": None, "fr": None, "it": None, "de": None}
 LOAD_S = 20.0
-FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
+# O primeiro pedaço sai cedo, e cada um só cresce quando o que já está tocando dá tempo de fazê-lo: com 0,3 e logo 0,6 s,
+# qualquer demora abria um buraco no meio da frase. Os maiores seguem a boca melhor.
+PIECES_S = (0.3, 0.3, 0.4, 0.6)
 
 
 class NaturalVoice:
@@ -102,15 +104,15 @@ class NaturalVoice:
         loop, out, stop = asyncio.get_running_loop(), asyncio.Queue(), False
 
         def make() -> None:
-            held, size = [], int(FIRST_S * RATE)
+            held, sent = [], 0
             try:
                 for chunk in () if stop else self._stream(text, lang, emotion):
                     if stop:
                         return
                     held.append(np.asarray(chunk, np.float32).reshape(-1))
-                    if sum(map(len, held)) >= size:
+                    if sum(map(len, held)) >= PIECES_S[min(sent, len(PIECES_S) - 1)] * RATE:
                         loop.call_soon_threadsafe(out.put_nowait, np.concatenate(held))
-                        held, size = [], int(NEXT_S * RATE)
+                        held, sent = [], sent + 1
                 if held:
                     loop.call_soon_threadsafe(out.put_nowait, np.concatenate(held))
             except Exception as exc:

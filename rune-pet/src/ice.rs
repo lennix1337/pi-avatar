@@ -16,6 +16,8 @@ const GROW: f32 = 0.3;
 const BREAK: f32 = 0.85;
 /// The soldiers leap and fall at this, in metres a second a second: ice is light.
 const FLOAT: f32 = 6.0;
+/// The ramp is there so long before her skates are.
+pub const LEAD: f32 = 0.42;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -35,7 +37,8 @@ pub enum Shape {
     Step,
     /// A soldier of ice; `met` is when, in his own time, she touches him.
     Soldier { act: Act, met: f32 },
-    /// A piece of the ramp, `slope` in radians.
+    /// One place of the ramp, `slope` in radians and `tall` over the floor. The ribbon runs from each to the next one,
+    /// whose seed is one more.
     Slab { slope: f32 },
     /// Where she lands softly.
     Snow,
@@ -45,8 +48,9 @@ pub enum Shape {
     Frost,
     /// Small lights that keep her company.
     Spirits,
-    /// What her skates leave on the floor.
-    Trail,
+    /// What her skates leave on the floor: from `at` so many pixels back, where she was `older` seconds before. `spray`:
+    /// how much of it they throw up, 1 when she brakes.
+    Trail { back: f32, older: f32, spray: f32 },
 }
 
 /// What a piece keeps up with while it lasts.
@@ -64,7 +68,7 @@ pub struct Piece {
     pub shape: Shape,
     /// On the desktop, in pixels.
     pub at: (f32, f32),
-    /// Pixels from `at` up, for the pillar and the frost.
+    /// Pixels from `at` up, for the pillar and the frost; down to the floor for the ramp.
     pub tall: f32,
     /// Its age; before 0 it is not there yet.
     pub t: f32,
@@ -133,6 +137,11 @@ impl Ice {
         self.has(|p| p.shape != Shape::Frost || p.t < 6.0 || p.t > p.until)
     }
 
+    /// How old her last mark on the floor is.
+    pub fn last_trail(&self) -> Option<f32> {
+        self.pieces.iter().rev().find(|p| matches!(p.shape, Shape::Trail { .. })).map(|p| p.t)
+    }
+
     /// The frost keeps to this edge.
     pub fn along(&mut self, span: (f32, f32), ends: [bool; 2]) {
         for p in self.pieces.iter_mut().filter(|p| p.shape == Shape::Frost) {
@@ -177,8 +186,14 @@ impl Ice {
                 Shape::Pillar => (1.75, p.tall / place.k + 0.4, 0.5),
                 Shape::Soldier { act: Act::Leap, met } => (1.7, 1.3, 1.9 + fallen(p.t - met)),
                 Shape::Soldier { .. } => (1.6, 2.0, 0.45),
-                Shape::Spirits => (1.0, 1.9, 0.2),
+                Shape::Spirits => (1.15, 1.95, 0.2),
+                Shape::Slab { .. } => {
+                    // Long way off, what flies towards him is drawn further out still.
+                    let far = place.local(p.at).abs() * 0.1;
+                    (1.0 + far.x, 0.9 + far.y, (p.tall / place.k).min(0.8) + 0.15)
+                }
                 Shape::Snow | Shape::Shield => (2.1, 1.4, 0.7),
+                Shape::Trail { .. } => (0.95, 0.8, 0.2),
                 _ => (0.8, 0.8, 0.5),
             });
             for (o, v) in out.iter_mut().zip([aside - at.x - half, at.x + aside - half, at.y + up - top, down - at.y + place.floor]) {
@@ -202,8 +217,8 @@ impl Ice {
     /// Everything but the frost, or only the frost.
     pub fn draw(&self, frost: bool, place: &Place, library: &Library, out: &mut Vec<PropVertex>) {
         let mut work = Work::default();
-        for p in self.pieces.iter().filter(|p| p.t >= 0.0 && (p.shape == Shape::Frost) == frost) {
-            work.piece(p, place, library);
+        for (i, p) in self.pieces.iter().enumerate().filter(|(_, p)| p.t >= 0.0 && (p.shape == Shape::Frost) == frost) {
+            work.piece(p, self.pieces.get(i + 1), place, library);
         }
         // Far ones first: they all let light through.
         work.tris.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -211,23 +226,35 @@ impl Ice {
     }
 }
 
-/// The blades under her boots.
+/// The blades under her boots: ice that holds the sole, curls up before the toes and ends in a spur at the heel.
 pub fn skates(feet: [(Vec3, Quat, f32); 2], strength: f32, out: &mut Vec<PropVertex>) {
+    // Heel to toe, and how far down it reaches from the sole there.
+    const SOLE: f32 = -0.104;
+    const BLADE: [(f32, f32, f32); 7] = [(-0.125, -0.092, -0.108), (-0.095, SOLE, -0.139), (-0.02, SOLE, -0.145), (0.09, SOLE, -0.145), (0.165, -0.1, -0.134), (0.205, -0.078, -0.105), (0.213, -0.045, -0.058)];
     let mut work = Work { alpha: strength, ..Work::default() };
     for (at, turn, scale) in feet {
         let p = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z) * scale;
-        let profile = [(-0.09, -0.075), (-0.1, -0.108), (0.13, -0.108), (0.165, -0.085), (0.15, -0.065)];
-        for x in [-0.008f32, 0.008] {
-            for i in 1..profile.len() - 1 {
-                let v = [profile[0], profile[i], profile[i + 1]].map(|(z, y)| p(x, y, z));
-                work.tri(if x > 0.0 { v } else { [v[0], v[2], v[1]] }, 0.9);
+        for w in BLADE.windows(2) {
+            let [(z0, top0, low0), (z1, top1, low1)] = [w[0], w[1]];
+            // Thick at the sole and sharp below, where it shines.
+            for s in [-1.0f32, 1.0] {
+                let v = [p(0.015 * s, top0, z0), p(0.004 * s, low0, z0), p(0.004 * s, low1, z1), p(0.015 * s, top1, z1)];
+                work.quad(if s > 0.0 { [v[0], v[1], v[2], v[3]] } else { [v[3], v[2], v[1], v[0]] }, 1.15);
+                let edge = [p(0.005 * s, low0 + 0.007, z0), p(0.005 * s, low0, z0), p(0.005 * s, low1, z1), p(0.005 * s, low1 + 0.007, z1)];
+                work.raw([edge[0], edge[1], edge[2]], LIGHT, [0.95; 3]);
+                work.raw([edge[0], edge[2], edge[3]], LIGHT, [0.95; 3]);
             }
         }
-        for w in profile.windows(2) {
-            let [a, b] = [w[0], w[1]];
-            work.quad([p(-0.008, a.1, a.0), p(0.008, a.1, a.0), p(0.008, b.1, b.0), p(-0.008, b.1, b.0)], 1.0);
+        // It grew there: points of it hold the boot at the heel and along both sides.
+        for (x, z, dx, dy, dz, r) in [
+            (0.0, -0.09, 0.0, 0.075, -0.045, 0.017), (0.03, -0.07, 0.016, 0.05, -0.03, 0.013), (-0.03, -0.07, -0.016, 0.05, -0.03, 0.013),
+            (0.046, 0.02, 0.012, 0.036, -0.012, 0.012), (-0.046, 0.02, -0.012, 0.036, -0.012, 0.012),
+            (0.044, 0.1, 0.012, 0.034, 0.014, 0.012), (-0.044, 0.1, -0.012, 0.034, 0.014, 0.012),
+        ] {
+            work.prism(p(x, SOLE - 0.012, z), p(x + dx, SOLE + dy, z + dz), r * scale, 0.0, 4, turn * Vec3::X, 1.0, 1.0);
         }
     }
+    work.tris.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(work.tris.iter().flat_map(|t| t.1));
 }
 
@@ -271,16 +298,23 @@ pub fn cloud(c: &Cloud, t: f32, weight: f32, bone: (Vec3, Quat, f32), out: &mut 
                 }
             }
             "spirits" => {
-                let (s, co) = (turn + t * (0.25 + 0.3 * y) * if z > 0.5 { 1.0 } else { -1.0 }).sin_cos();
-                let r = c.size * (0.55 + 0.45 * w);
-                let at = middle + Vec3::new(co * r, c.size * 0.55 * (t * (0.4 + 0.3 * z) + y * 20.0).sin(), s * r * 0.55);
-                let light = ends * (0.75 + 0.25 * (t * 2.2 + x * 30.0).sin());
-                work.glow(at, 0.06 + 0.03 * y, BODY.lerp(LIGHT, 0.4), light * 0.55);
-                work.glow(at, 0.022, Vec3::ONE, light);
+                let place = |t: f32| {
+                    let (s, co) = (turn + dart(t * (0.55 + 0.3 * y), x) * if z > 0.5 { 1.0 } else { -1.0 }).sin_cos();
+                    let r = c.size * (0.85 + 0.45 * w);
+                    // Lower on this side of her: never over her face.
+                    middle + Vec3::new(co * r, c.size * (0.6 * (t * (0.4 + 0.3 * z) + y * 20.0).sin() - 0.45 * s.max(0.0)), s * r * 0.55)
+                };
+                // A few of them have a face; the rest are their dust.
+                if i < 4 {
+                    work.spirit(place, t, i, 0.040 + 0.008 * w, 0.3, middle + Vec3::Y * 0.35, ends);
+                } else {
+                    work.star(place(t), 0.018 + 0.014 * w, x + t * 0.4, ends * (0.6 + 0.4 * (t * 3.1 + x * 30.0).sin()));
+                }
             }
             _ => {}
         }
     }
+    work.tris.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(work.tris.iter().flat_map(|t| t.1));
 }
 
@@ -302,11 +336,13 @@ struct Work {
     middle: Vec3,
     seed: u32,
     matter: f32,
+    /// Nothing that breaks falls through this.
+    ground: f32,
 }
 
 impl Default for Work {
     fn default() -> Self {
-        Self { tris: Vec::new(), alpha: 1.0, grown: 1.0, broken: 0.0, low: 0.0, high: 1.0, middle: Vec3::ZERO, seed: 1, matter: 0.0 }
+        Self { tris: Vec::new(), alpha: 1.0, grown: 1.0, broken: 0.0, low: 0.0, high: 1.0, middle: Vec3::ZERO, seed: 1, matter: 0.0, ground: f32::MIN }
     }
 }
 
@@ -326,6 +362,25 @@ fn hash(seed: u32, i: u32) -> f32 {
     h = (h ^ (h >> 16)).wrapping_mul(0x45D9_F3B);
     h = (h ^ (h >> 16)).wrapping_mul(0x45D9_F3B);
     ((h ^ (h >> 16)) >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// The same, running from one to the next.
+fn wave(seed: u32, x: f32) -> f32 {
+    let (i, k) = (x.floor(), smooth(x - x.floor()));
+    let at = |n: f32| hash(seed, n as i32 as u32);
+    at(i) + (at(i + 1.0) - at(i)) * k
+}
+
+/// Time as small living things spend it: a dash, then still in the air.
+fn dart(t: f32, own: f32) -> f32 {
+    let t = t + own * 9.0;
+    t - 0.46 * (t * 2.0).sin()
+}
+
+/// What shoots up past its height and settles.
+fn sprout(t: f32) -> f32 {
+    let t = t.max(0.0);
+    1.0 - (-t * 9.0).exp() * (t * 11.0).cos()
 }
 
 fn around(i: usize, sides: usize, turn: f32) -> (f32, f32) {
@@ -363,7 +418,8 @@ impl Work {
             let [r, s, q] = [0, 1, 2].map(|c| hash(self.seed, i * 3 + c));
             let away = (middle - self.middle).normalize_or(Vec3::Y) * 0.32 + Vec3::new(r - 0.5, s * 0.5, q - 0.5) * 0.7;
             let turn = Quat::from_axis_angle(Vec3::new(s - 0.5, r - 0.5, 0.3).normalize_or(Vec3::Z), b * (4.0 + 6.0 * q));
-            let shift = away * (1.0 - (-b * 2.6).exp()) - Vec3::Y * 0.75 * b * b;
+            let mut shift = away * (1.0 - (-b * 2.6).exp()) - Vec3::Y * 0.75 * b * b;
+            shift.y = shift.y.max((self.ground - middle.y).min(0.0));
             v = v.map(|p| middle + shift + turn * (p - middle) * (1.0 - b).max(0.0).powf(0.7) * (0.6 + 0.4 * (1.0 - b)));
             alpha *= (1.0 - b).powf(0.8);
         }
@@ -374,8 +430,13 @@ impl Work {
         if alpha.iter().all(|a| *a * self.alpha < 0.01) {
             return;
         }
+        self.blend(v, [color; 3], alpha);
+    }
+
+    /// From one colour to another.
+    fn blend(&mut self, v: [Vec3; 3], color: [Vec3; 3], alpha: [f32; 3]) {
         let depth = v[0].z + v[1].z + v[2].z;
-        let vertex = |i: usize| PropVertex { position: v[i].to_array(), color: [color.x, color.y, color.z, (alpha[i] * self.alpha).min(1.0)], matter: self.matter };
+        let vertex = |i: usize| PropVertex { position: v[i].to_array(), color: color[i].extend((alpha[i] * self.alpha).min(1.0)).to_array(), matter: self.matter };
         self.tris.push((depth, [vertex(0), vertex(1), vertex(2)]));
     }
 
@@ -423,6 +484,23 @@ impl Work {
         }
     }
 
+    /// A grain of ice in flight, drawn out along `way`.
+    fn speck(&mut self, at: Vec3, way: Vec3, r: f32, alpha: f32) {
+        let long = (way.with_z(0.0) + Vec3::X * 1e-4).normalize() * (r + way.length());
+        let thin = Vec3::new(-long.y, long.x, 0.0).normalize() * r;
+        for (a, b) in [(long, thin), (thin, -long), (-long, -thin), (-thin, long)] {
+            self.raw([at, at + a, at + b], LIGHT.lerp(Vec3::ONE, 0.5), [alpha, 0.0, 0.0]);
+        }
+    }
+
+    /// A soft patch of cold air.
+    fn puff(&mut self, at: Vec3, r: Vec3, alpha: f32) {
+        for i in 0..14 {
+            let [(s, c), (s2, c2)] = [around(i, 14, 0.0), around(i + 1, 14, 0.0)];
+            self.raw([at, at + Vec3::new(c, s, 0.0) * r, at + Vec3::new(c2, s2, 0.0) * r], MIST, [alpha, 0.0, 0.0]);
+        }
+    }
+
     fn star(&mut self, at: Vec3, r: f32, turn: f32, alpha: f32) {
         for i in 0..6 {
             let ((s, c), reach) = (around(i, 6, turn), if i % 2 == 0 { r } else { r * 0.62 });
@@ -450,7 +528,7 @@ impl Work {
         }
     }
 
-    fn piece(&mut self, p: &Piece, place: &Place, library: &Library) {
+    fn piece(&mut self, p: &Piece, next: Option<&Piece>, place: &Place, library: &Library) {
         let at = place.local(p.at);
         self.grown = (p.t / GROW).min(1.0);
         self.broken = ((p.t - p.until) / BREAK).max(0.0);
@@ -461,12 +539,16 @@ impl Work {
             Shape::Pillar => self.pillar(p, at, p.tall / place.k),
             Shape::Step => self.step_(p, at),
             Shape::Soldier { act, met } => self.soldier(p, at, act, met, library),
-            Shape::Slab { slope } => self.slab(p, at, slope),
+            Shape::Slab { slope } => {
+                if let Some(next) = next.filter(|n| matches!(n.shape, Shape::Slab { .. }) && n.seed == p.seed + 1) {
+                    self.slab(p, next, slope, place);
+                }
+            }
             Shape::Snow => self.snow(p, at),
             Shape::Shield => self.shield(p, at),
             Shape::Frost => self.frost(p, at, place.k),
             Shape::Spirits => self.spirits(p, at),
-            Shape::Trail => self.trail(p, at),
+            Shape::Trail { back, older, spray } => self.trail(p, at, back / place.k, older, spray, p.at.0 / place.k),
         }
     }
 
@@ -569,10 +651,7 @@ impl Work {
             let q = at + Vec3::new(side * wide * (0.05 + 0.8 * life * (0.6 + 0.4 * b)), 0.03 + 0.07 * b * life, 0.12 - 0.3 * c);
             // Low and long, one into the other.
             let (r, soft) = (Vec3::new(0.30 + 0.30 * life, 0.085 + 0.07 * life, 1.0), 0.15 * light * (std::f32::consts::PI * life).sin());
-            for i in 0..14 {
-                let [(s, c), (s2, c2)] = [around(i, 14, 0.0), around(i + 1, 14, 0.0)];
-                self.raw([q, q + Vec3::new(c, s, 0.0) * r, q + Vec3::new(c2, s2, 0.0) * r], MIST, [soft, 0.0, 0.0]);
-            }
+            self.puff(q, r, soft);
         }
     }
 
@@ -595,22 +674,87 @@ impl Work {
         self.dust(p, at - Vec3::Y * 0.08, 0.6, 0.35, 12);
     }
 
-    fn slab(&mut self, p: &Piece, at: Vec3, slope: f32) {
-        (self.low, self.high) = (at.y - 0.2, 0.2);
-        let along = Vec3::new(slope.cos(), slope.sin(), 0.0) * if p.mirror { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
-        let half = along * 0.2;
-        let ring = |w: Vec3, y: f32, z: f32| at + w + Vec3::new(0.0, y, z);
-        let deep = 0.07 + 0.07 * hash(p.seed, 5);
-        for (z0, z1, y0, y1) in [(0.26, -0.3, 0.0, 0.0), (-0.3, -0.12, 0.0, -deep), (-0.12, 0.2, -deep, -deep * 0.8), (0.2, 0.26, -deep * 0.8, 0.0)] {
-            let v = [ring(-half, y0, z0), ring(half, y0, z0), ring(half, y1, z1), ring(-half, y1, z1)];
-            if p.mirror { self.quad([v[1], v[0], v[3], v[2]], 0.95) } else { self.quad(v, 0.95) }
+    /// The ribbon from this place to the next: a frozen wave, with its crest behind her and points hanging in front.
+    fn slab(&mut self, p: &Piece, next: &Piece, slope: f32, place: &Place) {
+        let Shape::Slab { slope: slope2 } = next.shape else { return };
+        const LOOP: usize = 12;
+        let ahead = if p.mirror { -1.0 } else { 1.0 };
+        self.grown = 1.0;
+        // The place itself, the way on and the way up there, and its section: over the top from the front to the crest,
+        // and back underneath.
+        let joint = |p: &Piece, slope: f32| {
+            let (n, over) = (p.seed as f32, p.tall / place.k);
+            let at = place.local(p.at);
+            let way = Vec3::new(slope.cos() * ahead, slope.sin(), 0.0);
+            let up = (Vec3::new(-slope.sin() * ahead, slope.cos(), 0.0) + Vec3::Y * 0.5 - way * 0.35).normalize();
+            // A point that runs ahead, and all of it where she is.
+            let low = smooth(over / 0.3);
+            let size = smooth(p.t / 0.36) * (0.45 + 0.55 * smooth(n / 5.0)) * (0.35 + 0.65 * low);
+            let crest = size * low * (0.05 + (0.05 + 0.24 * wave(3, n * 0.31) * wave(4, n * 0.83) + 0.03 * hash(5, p.seed)) * sprout(p.t - LEAD + 0.12));
+            let deep = (size * (0.05 + 0.06 * wave(6, n * 0.4) + 0.03 * hash(7, p.seed))).min(over + 0.004);
+            let lip = 0.03 * hash(8, p.seed);
+            let section: [(f32, f32); LOOP] = [
+                (0.25 + lip, -0.2 * deep), (0.235 + lip, 0.03 * low), (0.18, 0.002), (0.0, 0.0), (-0.17, 0.002), (-0.255, 0.035 * low + 0.1 * crest), (-0.315, 0.7 * crest), (-0.285, crest),
+                (-0.36, 0.55 * crest), (-0.35, -0.3 * deep), (-0.13, -deep), (0.14, -0.9 * deep),
+            ];
+            (at, way, up, size, section.map(|(z, y)| at + Vec3::Z * z * size + if y > 0.0 { up * y * size.min(1.0) } else { Vec3::Y * y }))
+        };
+        let (a, b) = (joint(p, slope), joint(next, slope2));
+        self.middle = (a.0 + b.0) * 0.5 - Vec3::Y * 0.05;
+        self.ground = a.0.y - p.tall / place.k;
+        for i in 0..LOOP {
+            let j = (i + 1) % LOOP;
+            let v = [a.4[i], b.4[i], b.4[j], a.4[j]];
+            self.quad(if p.mirror { [v[1], v[0], v[3], v[2]] } else { v }, 0.95);
         }
-        if hash(p.seed, 9) > 0.45 {
-            let x = (hash(p.seed, 10) - 0.5) * 0.3;
-            let base = at + along * x - Vec3::Y * deep;
-            self.prism(base - Vec3::Y * (0.12 + 0.2 * hash(p.seed, 11)), base + Vec3::Y * 0.03, 0.0, 0.05, 5, Vec3::X, 1.0, 0.9);
+        let [r, s, q, c] = [0, 1, 2, 3].map(|i| hash(p.seed ^ 0x51AB, i));
+        let (over, size) = (p.tall / place.k, a.3);
+        // Points under its front edge, long ones here and there, never into the floor.
+        for (i, x, z, long) in [(0, r, 0.2, 0.05 + 0.07 * s), (1, q, 0.13, if c > 0.62 { 0.16 + 0.2 * q } else { 0.07 * r }), (2, s, -0.2, 0.06 + 0.12 * r)] {
+            let long = (long * smooth((p.t - 0.12 - 0.05 * i as f32) / 0.4)).min(over - 0.05);
+            if long > 0.02 {
+                let base = a.0.lerp(b.0, x) + Vec3::new(0.0, -0.03, z * size);
+                self.prism(base - Vec3::Y * long - a.1 * 0.12 * long, base, 0.0, 0.016 + 0.09 * long, 5, Vec3::X, 1.0, 0.95);
+            }
         }
-        self.dust(p, at, 0.4, 0.2, 4);
+        // Behind her, what her skates threw up has frozen on the crest.
+        if p.seed % 2 == 0 && size > 0.6 && over > 0.12 {
+            let grow = sprout(p.t - LEAD - 0.05 * q);
+            let long = grow * if c > 0.55 { 0.18 + 0.2 * r } else { 0.09 + 0.06 * r };
+            if long > 0.02 {
+                let base = a.4[6].lerp(b.4[6], s) - a.2 * 0.02;
+                let tip = (a.2 - a.1 * (0.5 + 0.5 * q) - Vec3::Z * 0.25 * s).normalize() * long;
+                self.prism(base, base + tip * 0.6, 0.024, 0.030, 5, Vec3::X, 1.0, 1.0);
+                self.prism(base + tip * 0.6, base + tip, 0.030, 0.0, 5, Vec3::X, 1.0, 1.0);
+            }
+        }
+        // Two cuts, from where she has passed.
+        let cut = [p, next].map(|p| smooth((p.t - LEAD) / 0.06) * (1.0 - self.broken * 3.0).max(0.0) * 0.8);
+        for z in [-0.075f32, 0.06] {
+            let [c, d] = [a.0, b.0].map(|at| at + Vec3::new(0.0, 0.005, z));
+            let w = Vec3::Z * 0.011;
+            self.raw([c - w, d + w, d - w], LIGHT, [cut[0], cut[1], cut[1]]);
+            self.raw([c - w, c + w, d + w], LIGHT, [cut[0], cut[0], cut[1]]);
+        }
+        // The spray of her skates, thrown up and left behind.
+        let since = p.t - LEAD;
+        for i in 0..15 {
+            let [r, s, q, c] = [0, 1, 2, 3].map(|n| hash(p.seed ^ 0x5F, i * 4 + n));
+            let t = since - 0.04 * r;
+            let life = t / (0.35 + 0.4 * q);
+            if (0.0..1.0).contains(&life) {
+                let v = a.2 * (0.4 + 1.5 * s * s) + a.1 * (0.5 - 0.9 * c) + Vec3::Z * 0.5 * (r - 0.4);
+                let at = a.0.lerp(b.0, r) + Vec3::new(0.0, 0.01, 0.14 * (q - 0.4)) + v * t - Vec3::Y * 1.9 * t * t;
+                if at.y > self.ground {
+                    self.speck(at, (v - Vec3::Y * 3.8 * t) * 0.026, 0.008 + 0.016 * c * c, (1.5 * (1.0 - life)).min(1.0));
+                }
+            }
+        }
+        if p.seed % 2 == 0 && (0.0..0.7).contains(&since) {
+            let k = since / 0.7;
+            self.puff(a.0 + a.2 * (0.05 + 0.16 * k) + Vec3::Z * 0.05, Vec3::new(0.12 + 0.2 * k, 0.05 + 0.12 * k, 1.0), 0.20 * (1.0 - k) * smooth(k * 6.0) * smooth(p.seed as f32 / 8.0));
+        }
+        self.dust(p, a.0, 0.4, 0.2, 1);
     }
 
     fn snow(&mut self, p: &Piece, at: Vec3) {
@@ -647,13 +791,13 @@ impl Work {
         if (0.0..1.3).contains(&hit) {
             for i in 0..64 {
                 let [a, b, c, d] = [0, 1, 2, 3].map(|n| hash(p.seed ^ 0x33, i * 4 + n));
-                let v = Vec3::new((a - 0.5) * 3.0, 1.2 + 1.9 * b, 0.4 * c);
+                let v = Vec3::new((a - 0.5) * 2.6, 1.2 + 1.9 * b, 0.4 * c);
                 let q = at + Vec3::new((a - 0.5) * 0.9, 0.12, 0.15) + v * hit - Vec3::Y * 2.4 * hit * hit;
                 if q.y > at.y {
                     if i % 4 == 0 {
                         self.star(q, 0.03 + 0.04 * d, a + hit, 0.9 * (1.0 - hit / 1.3));
                     } else {
-                        self.glow(q, 0.016 + 0.05 * d * d, Vec3::ONE, 0.95 * (1.0 - hit / 1.3));
+                        self.speck(q, (v - Vec3::Y * 4.8 * hit) * 0.007, 0.010 + 0.013 * d * d, (1.6 * (1.0 - hit / 1.3)).min(1.0));
                     }
                 }
             }
@@ -735,45 +879,187 @@ impl Work {
     }
 
     fn spirits(&mut self, p: &Piece, at: Vec3) {
-        let here = smooth(p.t / 0.7) * (1.0 - self.broken);
+        let gone = self.broken;
         self.broken = 0.0;
-        const COLOR: [Vec3; 3] = [Vec3::new(0.42, 0.80, 1.0), Vec3::new(0.72, 0.66, 1.0), Vec3::new(0.62, 1.0, 0.92)];
-        let many = if p.mirror { 3 } else { 6 };
+        // Those that visit her take their time; those that carry her down wind around her.
+        let (many, pace, tail) = if p.mirror { (3, 0.75, 0.35) } else { (6, 1.9, 0.5) };
         for i in 0..many {
             let [a, b, c] = [0, 1, 2].map(|n| hash(p.seed ^ 0x51, i * 3 + n));
-            // Each on its own ring around her, with a short tail.
+            let up = (i as f32 + 0.5 * b) / many as f32;
             let place = |t: f32| {
-                let (s, co) = (a * 6.28 + t * (0.9 + 0.7 * b) * if i % 2 == 0 { 1.0 } else { -1.0 }).sin_cos();
-                let r = 0.42 + 0.22 * c;
-                at + Vec3::new(co * r, 0.35 + 0.95 * b + 0.12 * (t * (1.1 + a) + c * 20.0).sin(), s * r * 0.6)
+                let turn = if p.mirror { a * 6.28 + dart(t * pace * (0.8 + 0.4 * b), a) * if i % 2 == 0 { 1.0 } else { -1.0 } } else { up * 9.0 + t * pace * (1.0 + 0.25 * b) };
+                let (s, co) = turn.sin_cos();
+                let r = 0.44 + 0.18 * c + 0.3 * gone * gone;
+                at + Vec3::new(co * r, 0.3 + (0.95 - 0.25 * s.max(0.0)) * up + 0.09 * (t * (1.5 + a) + c * 20.0).sin() + 0.35 * gone * gone, s * r * 0.6)
             };
-            let beat = 0.78 + 0.22 * (p.t * 2.6 + a * 30.0).sin();
-            let color = COLOR[i as usize % 3];
-            for tail in 1..7 {
-                self.glow(place(p.t - tail as f32 * 0.05), 0.034 * (1.0 - tail as f32 / 8.0), color, here * 0.32 * (1.0 - tail as f32 / 7.0));
-            }
-            let q = place(p.t);
-            self.glow(q, 0.115 * beat, color, here * 0.5);
-            self.glow(q, 0.04, Vec3::ONE, here);
+            // They come out of a spark and go back into one.
+            let here = smooth((p.t - 0.1) / 0.35) * (1.0 - smooth((gone - 0.15) / 0.4));
+            self.spirit(place, p.t, i, (0.044 + 0.012 * c) * here, tail * here, at + Vec3::Y * 1.35, here.sqrt());
+            let spark = (1.0 - (p.t - 0.2).abs() / 0.3).max(1.0 - (gone - 0.45).abs() / 0.4).max(0.0);
+            self.star(place(p.t) + Vec3::Z * 0.02, 0.17 * spark, a, spark);
         }
     }
 
-    fn trail(&mut self, p: &Piece, at: Vec3) {
-        let fade = (1.0 - self.broken) * smooth(p.t / 0.1);
-        self.broken = 0.0;
-        let lean = 0.05 * (hash(p.seed, 1) - 0.5);
-        for z in [-0.04f32, 0.07] {
-            let (a, b) = (Vec3::new(-0.13, 0.012 + lean * 0.1, z), Vec3::new(0.13, 0.012, z + lean));
-            let w = Vec3::new(0.0, 0.009, 0.014);
-            self.raw([at + a - w, at + b - w, at + b + w], LIGHT, [0.7 * fade, 0.7 * fade, 0.35 * fade]);
-            self.raw([at + a - w, at + b + w, at + a + w], LIGHT, [0.7 * fade, 0.35 * fade, 0.35 * fade]);
+    /// A small living light: a drop with ears, wings and a face, and where it has just been behind it. `look`: what it
+    /// looks at when it stays in one place.
+    fn spirit(&mut self, place: impl Fn(f32) -> Vec3, t: f32, who: u32, r: f32, tail: f32, look: Vec3, light: f32) {
+        const COLOR: [Vec3; 3] = [Vec3::new(0.10, 0.50, 1.0), Vec3::new(0.38, 0.28, 1.0), Vec3::new(0.06, 0.72, 0.80)];
+        const INK: Vec3 = Vec3::new(0.01, 0.03, 0.16);
+        if light <= 0.01 {
+            return;
         }
-        let v = [Vec3::new(-0.15, 0.0, -0.12), Vec3::new(0.15, 0.0, -0.12), Vec3::new(0.15, 0.0, 0.16), Vec3::new(-0.15, 0.0, 0.16)].map(|q| at + q);
-        self.raw([v[0], v[2], v[1]], BODY, [0.5 * fade; 3]);
-        self.raw([v[0], v[3], v[2]], BODY, [0.5 * fade; 3]);
+        let (color, own) = (COLOR[who as usize % 3], hash(who, 0x5E1F));
+        let at = place(t);
+        let speed = ((at - place(t - 0.05)) / 0.05).with_z(0.0);
+        let hurry = smooth(speed.length() / 0.9);
+        // Where it has just been.
+        const TAIL: usize = 9;
+        let was: [Vec3; TAIL + 1] = std::array::from_fn(|i| place(t - tail * i as f32 / TAIL as f32) - Vec3::Z * 0.004);
+        for i in 0..TAIL {
+            let along = (was[i] - was[i + 1]).with_z(0.0).normalize_or_zero();
+            let side = Vec3::new(-along.y, along.x, 0.0) * r;
+            let [(a, w), (b, w2)] = [i, i + 1].map(|i| { let k = 1.0 - i as f32 / TAIL as f32; (0.8 * light * k, side * 0.7 * k) });
+            for s in [-1.0, 1.0] {
+                self.raw([was[i], was[i] + w * s, was[i + 1]], color.lerp(LIGHT, 0.45), [a, 0.0, b]);
+                self.raw([was[i] + w * s, was[i + 1] + w2 * s, was[i + 1]], color.lerp(LIGHT, 0.45), [0.0, 0.0, b]);
+            }
+        }
+        let beat = 1.0 + 0.05 * (t * 5.0 + own * 30.0).sin();
+        self.glow(at - Vec3::Z * 0.003, r * 3.0 * beat, color.lerp(LIGHT, 0.25), 0.42 * light);
+        // It leans into its way, and gets longer with its speed.
+        let lean = (speed.x * 0.55).clamp(-0.7, 0.7) + 0.12 * (t * 2.1 + own * 20.0).sin();
+        let (sin, cos) = lean.sin_cos();
+        let (tall, wide) = (r * (1.0 + 0.16 * hurry) * beat, r * (1.0 - 0.10 * hurry) / beat);
+        let put = |x: f32, y: f32, z: f32| at + Vec3::new(x * wide * cos + y * tall * sin, y * tall * cos - x * wide * sin, z);
+        // Wings of thin ice behind it.
+        let flap = (t * (9.0 + 16.0 * hurry) + own * 9.0).sin();
+        for s in [-1.0f32, 1.0] {
+            for (up, long) in [(0.55 + 0.35 * flap, 1.75), (-0.35 + 0.22 * flap, 1.2)] {
+                let (us, uc) = f32::sin_cos(up);
+                let wing = |x: f32, y: f32| put(s * (0.55 + (x * uc - y * us) * long), 0.05 + (x * us + y * uc) * long, -0.002);
+                let v = [wing(0.0, 0.0), wing(0.55, 0.26), wing(1.0, 0.05), wing(0.5, -0.17)];
+                for v in [[v[0], v[1], v[2]], [v[0], v[2], v[3]]] {
+                    self.blend(v, [color.lerp(LIGHT, 0.15), color.lerp(LIGHT, 0.6), LIGHT], [0.9 * light, 0.6 * light, 0.95 * light]);
+                }
+            }
+        }
+        // The drop: its outline from the feet around, with two ears. Light inside, its own colour at the rim.
+        const SIDES: usize = 20;
+        let edge: [(f32, f32); SIDES] = std::array::from_fn(|i| {
+            let (s, c) = around(i, SIDES, 0.0);
+            let ear = match i { 8 | 12 => 1.62, 7 | 9 | 11 | 13 => 1.06, _ => 1.0 };
+            // Down to a small point that trails.
+            let point = if i == 0 { 1.45 } else { 1.0 };
+            (s * ear * (0.94 + 0.06 * c.abs()) - f32::from(i == 0) * 0.25 * (t * 4.0 + own * 9.0).sin(), -c * ear * point)
+        });
+        for i in 0..SIDES {
+            let [a, b] = [edge[i], edge[(i + 1) % SIDES]];
+            let ring = |k: f32, z: f32| [put(a.0 * k, a.1 * k, z), put(b.0 * k, b.1 * k, z)];
+            let (inner, outer, haze) = (ring(0.62, 0.0), ring(1.0, 0.0), ring(1.22, 0.0));
+            let pale = LIGHT.lerp(color, 0.10);
+            self.blend([put(0.0, 0.1, 0.0), inner[0], inner[1]], [Vec3::ONE, pale, pale], [light; 3]);
+            self.blend([inner[0], outer[0], outer[1]], [pale, color, color], [light, 0.9 * light, 0.9 * light]);
+            self.blend([inner[0], outer[1], inner[1]], [pale, color, pale], [light, 0.9 * light, light]);
+            self.raw([outer[0], haze[0], outer[1]], color, [0.6 * light, 0.0, 0.6 * light]);
+            self.raw([outer[1], haze[0], haze[1]], color, [0.6 * light, 0.0, 0.0]);
+        }
+        // Its face: ahead when it hurries, at her when it stays. It blinks, and now and then it is only happy.
+        let to = ((look - at).with_z(0.0) * 3.0).clamp_length_max(1.0) * (1.0 - hurry) + (speed * 1.2).clamp_length_max(1.0) * hurry;
+        let (fx, fy) = (0.24 * to.x, 0.05 + 0.16 * to.y);
+        let clock = t + own * 7.0;
+        let happy = (clock * (0.31 + 0.1 * own)).fract() < 0.28;
+        let open = if (clock * 0.43).fract() < 0.05 { 0.12 } else { 1.0 };
+        for s in [-1.0f32, 1.0] {
+            let (x, y) = (fx + 0.33 * s, fy);
+            if happy {
+                for k in [-1.0f32, 1.0] {
+                    let v = [put(x + 0.2 * k, y - 0.10, 0.003), put(x, y + 0.17, 0.003), put(x, y + 0.02, 0.003)];
+                    self.raw(v, INK, [0.95 * light; 3]);
+                }
+            } else {
+                for i in 0..8 {
+                    let [(s, c), (s2, c2)] = [around(i, 8, 0.0), around(i + 1, 8, 0.0)];
+                    self.raw([put(x, y, 0.003), put(x + 0.15 * c, y + 0.25 * s * open, 0.003), put(x + 0.15 * c2, y + 0.25 * s2 * open, 0.003)], INK, [0.95 * light; 3]);
+                }
+                let shine = [(0.0, 0.17), (0.09, 0.09), (0.0, 0.01)].map(|(dx, dy)| put(x + dx, y + dy * open, 0.004));
+                self.raw(shine, Vec3::ONE, [0.95 * light; 3]);
+            }
+            let cheek = [(-0.13, 0.0), (0.0, 0.07), (0.13, 0.0), (0.0, -0.07)].map(|(dx, dy)| put(x + 0.2 * s + dx, y - 0.32 + dy, 0.003));
+            self.raw([cheek[0], cheek[2], cheek[1]], Vec3::new(1.0, 0.32, 0.55), [0.55 * light; 3]);
+            self.raw([cheek[0], cheek[3], cheek[2]], Vec3::new(1.0, 0.32, 0.55), [0.55 * light; 3]);
+        }
+    }
+
+    /// The floor freezes where she passed, `back` metres of it, and thaws again. `x`: where that is on the desktop, so
+    /// that each piece goes on where the last one ended.
+    fn trail(&mut self, p: &Piece, at: Vec3, back: f32, older: f32, spray: f32, x: f32) {
+        self.broken = 0.0;
+        let ahead = if p.mirror { -1.0 } else { 1.0 };
+        let far = at - Vec3::X * back * ahead;
+        let fade = |t: f32| smooth(t / 0.12) * (1.0 - smooth((t - p.until * 0.6) / (p.until * 0.4 + BREAK)));
+        let (new, old) = (fade(p.t), fade(p.t + older));
+        let (x, x2) = (x, x - back * ahead);
+        // A thin film, thick where she went and nothing at its uneven border.
+        let rows = |at: Vec3, x: f32| {
+            let [a, b] = [0, 1].map(|n| 0.05 * wave(21 + n, x * 13.0) + 0.05 * wave(23 + n, x * 4.1));
+            [(-0.13 - a, 0.0), (-0.07, 0.68), (0.05, 0.75), (0.10 + b, 0.0)].map(|(z, thick)| (at + Vec3::new(0.0, 0.003, z), thick))
+        };
+        let (n, o) = (rows(at, x), rows(far, x2));
+        self.matter = ICE;
+        for i in 0..3 {
+            self.raw([n[i].0, n[i + 1].0, o[i].0], BODY.lerp(LIGHT, 0.4), [n[i].1 * new, n[i + 1].1 * new, o[i].1 * old]);
+            self.raw([n[i + 1].0, o[i + 1].0, o[i].0], BODY.lerp(LIGHT, 0.4), [n[i + 1].1 * new, o[i + 1].1 * old, o[i].1 * old]);
+        }
+        self.matter = 0.0;
+        // The cuts of the two blades: they come and go from one another as she pushes.
+        for s in [-1.0f32, 1.0] {
+            let line = |at: Vec3, x: f32| at + Vec3::new(0.0, 0.006, -0.01 + 0.03 * s + 0.045 * (x * 4.2 + 1.3 * s).sin());
+            let (c, d, w) = (line(at, x), line(far, x2), Vec3::Z * 0.012);
+            self.raw([c - w, c + w, d + w], LIGHT, [0.9 * new, 0.9 * new, 0.9 * old]);
+            self.raw([c - w, d + w, d - w], LIGHT, [0.9 * new, 0.9 * old, 0.9 * old]);
+        }
+        // Frost stands up along the border once she is past, and sinks back.
+        (self.low, self.high) = (at.y, 0.1);
+        for front in [false, true] {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|n| hash(p.seed ^ 0xF05, u32::from(front) * 4 + n));
+            if d < 0.35 {
+                continue;
+            }
+            let grow = sprout(p.t - 0.05 - 0.12 * a) * (1.0 - smooth((p.t - p.until * 0.8 - 0.3 * b) / 0.55));
+            let base = far.lerp(at, b) + Vec3::Z * if front { 0.08 + 0.03 * a } else { -0.12 - 0.05 * a };
+            // A few needles out of one root, leaning after her.
+            for i in 0..4 {
+                let q = hash(p.seed ^ 0xF06, i + 4 * u32::from(front));
+                let long = (0.025 + 0.02 * q + if d > 0.75 { 0.07 } else { 0.02 } * c) * grow * if front { 0.7 } else { 1.0 };
+                if long > 0.008 {
+                    let tip = Vec3::new((i as f32 - 1.5) * 0.5 + 0.3 * (q - 0.5) + 0.25 * ahead, 1.0, 0.0).normalize() * long;
+                    self.prism(base, base + tip, 0.003 + 0.08 * long, 0.0, 4, Vec3::X, 1.0, 1.0);
+                }
+            }
+        }
+        // What her blades throw up: a little behind her, a wall of it ahead when she brakes.
+        for i in 0..(5.0 + 24.0 * spray) as u32 {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|n| hash(p.seed ^ 0x77, i * 4 + n));
+            let t = p.t - 0.05 * a;
+            let life = t / (0.28 + 0.36 * b);
+            if (0.0..1.0).contains(&life) {
+                let v = Vec3::new(ahead * ((1.25 * c + 0.1) * spray - 0.45 * (1.0 - spray) * c), 0.45 + (0.35 + 1.4 * spray) * d, 0.5 * (a - 0.35));
+                let q = at + Vec3::new(-ahead * back * a, 0.012, 0.16 * (b - 0.4)) + v * t - Vec3::Y * 2.3 * t * t;
+                if q.y > at.y {
+                    self.speck(q, (v - Vec3::Y * 4.6 * t) * 0.02, 0.006 + 0.013 * a * a, 0.95 * (1.0 - life));
+                }
+            }
+        }
+        let k = p.t / 0.75;
+        if k < 1.0 {
+            let soft = (0.10 + 0.14 * spray) * (1.0 - k) * smooth(k * 6.0);
+            self.puff(at + Vec3::new(ahead * 0.35 * spray * k, 0.04 + (0.05 + 0.13 * spray) * k, 0.05), Vec3::new(0.12 + 0.2 * k, 0.04 + (0.05 + 0.12 * spray) * k, 1.0), soft);
+        }
         let [a, b] = [hash(p.seed, 3), hash(p.seed, 4)];
         let shine = (std::f32::consts::PI * (p.t / p.until).clamp(0.0, 1.0)).sin() * (0.5 + 0.5 * (p.t * 15.0 + a * 20.0).sin());
-        self.star(at + Vec3::new((a - 0.5) * 0.24, 0.03 + 0.12 * b * p.t, 0.1), 0.045, b, shine * 0.9);
+        if a > 0.5 {
+            self.star(at + Vec3::new((b - 0.5) * 0.24, 0.03 + 0.1 * b * p.t, 0.1), 0.04, b, shine * 0.9);
+        }
     }
 
     // ---------------------------------------------------------------------------- the soldiers
