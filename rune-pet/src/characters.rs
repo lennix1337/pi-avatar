@@ -87,6 +87,7 @@ pub fn read(path: &Path, poses: &PoseMap) -> Result<(VrmModel, Figure), String> 
     }
     model.fit_to_window(window_view_proj());
     let figure = model.figure(poses);
+    model.pack();
     Ok((model, figure))
 }
 

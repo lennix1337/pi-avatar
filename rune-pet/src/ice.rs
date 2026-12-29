@@ -171,7 +171,8 @@ impl Ice {
     /// Metres it takes beyond her: left, right, up and down of where she stands. `half` and `top` are her own.
     pub fn beyond(&self, place: &Place, half: f32, top: f32) -> [f32; 4] {
         let mut out = [0.0f32; 4];
-        for p in self.pieces.iter().filter(|p| p.t >= 0.0) {
+        // The frost has a strip of its own.
+        for p in self.pieces.iter().filter(|p| p.t >= 0.0 && p.shape != Shape::Frost) {
             let (at, (aside, up, down)) = (place.local(p.at), match p.shape {
                 Shape::Pillar => (1.75, p.tall / place.k + 0.4, 0.5),
                 Shape::Soldier { act: Act::Leap, met } => (1.7, 1.3, 1.9 + fallen(p.t - met)),
@@ -180,17 +181,28 @@ impl Ice {
                 Shape::Snow | Shape::Shield => (2.1, 1.4, 0.7),
                 _ => (0.8, 0.8, 0.5),
             });
-            let (left, right) = if p.shape == Shape::Frost { ((p.at.0 - p.span.0) / place.k + 0.25, (p.span.1 - p.at.0) / place.k + 0.25) } else { (aside, aside) };
-            for (o, v) in out.iter_mut().zip([left - at.x - half, at.x + right - half, at.y + up - top, down - at.y + place.floor]) {
+            for (o, v) in out.iter_mut().zip([aside - at.x - half, at.x + aside - half, at.y + up - top, down - at.y + place.floor]) {
                 *o = o.max(v);
             }
         }
         out
     }
 
-    pub fn draw(&self, place: &Place, library: &Library, out: &mut Vec<PropVertex>) {
+    /// Where the frost is, in metres of her world: left, right, bottom and top. It can be as long as a window is wide, so
+    /// it is drawn apart, on a strip no taller than it is.
+    pub fn strip(&self, place: &Place) -> Option<[f32; 4]> {
+        self.pieces.iter().filter(|p| p.t >= 0.0 && p.shape == Shape::Frost).map(|p| {
+            let (at, edge) = (place.local(p.at), p.tall / place.k);
+            // In pieces it flies about.
+            let [aside, up, down] = if p.t > p.until { [0.5, 0.5, 1.4] } else { [0.12, 0.14, 0.6] };
+            [at.x + (p.span.0 - p.at.0) / place.k - aside, at.x + (p.span.1 - p.at.0) / place.k + aside, at.y + edge - down, at.y + edge + up]
+        }).reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].max(b[3])])
+    }
+
+    /// Everything but the frost, or only the frost.
+    pub fn draw(&self, frost: bool, place: &Place, library: &Library, out: &mut Vec<PropVertex>) {
         let mut work = Work::default();
-        for p in self.pieces.iter().filter(|p| p.t >= 0.0) {
+        for p in self.pieces.iter().filter(|p| p.t >= 0.0 && (p.shape == Shape::Frost) == frost) {
             work.piece(p, place, library);
         }
         // Far ones first: they all let light through.

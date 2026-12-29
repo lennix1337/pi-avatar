@@ -152,9 +152,21 @@ impl View {
 
     /// The camera for that region.
     pub fn view_proj(&self) -> Mat4 {
-        let (x, y, width, height) = self.region();
+        self.view_proj_of(self.region())
+    }
+
+    /// The camera for any part of the canvas, in its pixels.
+    pub fn view_proj_of(&self, (x, y, width, height): (f32, f32, f32, f32)) -> Mat4 {
         let (left, bottom) = ((x - self.stand.0) / self.k, self.lens.floor + (self.stand.1 - y - height) / self.k);
         self.lens.view_proj(left, left + width / self.k, bottom, bottom + height / self.k)
+    }
+
+    /// The pixels of the canvas that show this much of her world: left, right, bottom and top in metres.
+    pub fn pixels(&self, [left, right, bottom, top]: [f32; 4]) -> Option<(f32, f32, f32, f32)> {
+        let (w, h) = (self.canvas.width as f32, self.canvas.height as f32);
+        let x = [left, right].map(|v| (self.stand.0 + v * self.k).round().clamp(0.0, w));
+        let y = [top, bottom].map(|v| (self.stand.1 - (v - self.lens.floor) * self.k).round().clamp(0.0, h));
+        (x[1] - x[0] >= 1.0 && y[1] - y[0] >= 1.0).then_some((x[0], y[0], x[1] - x[0], y[1] - y[0]))
     }
 
     /// The same view drawn `ratio` times larger on a canvas of `size` pixels.

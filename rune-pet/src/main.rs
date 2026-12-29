@@ -11,6 +11,7 @@
 
 mod animation;
 mod audio;
+mod bc7;
 mod beat;
 mod card;
 mod characters;
@@ -424,8 +425,15 @@ impl PetAppState {
             ice::skates([left, right], 1.0, out);
         }
         if !self.pet.ice().is_empty() {
-            self.pet.ice().draw(&self.ice_place(), motion::library(), out);
+            self.pet.ice().draw(false, &self.ice_place(), motion::library(), out);
         }
+    }
+
+    /// The frost on the edge she sits on, and the part of her world it takes.
+    pub fn draw_frost(&self, out: &mut Vec<props::PropVertex>) -> Option<[f32; 4]> {
+        let strip = self.pet.ice().strip(&self.ice_place()).filter(|_| self.view.mix == 0.0)?;
+        self.pet.ice().draw(true, &self.ice_place(), motion::library(), out);
+        Some(strip)
     }
 
     fn ice_place(&self) -> ice::Place {
@@ -436,6 +444,10 @@ impl PetAppState {
     pub fn ice_grain(&self) -> [f32; 3] {
         let (x, y) = self.pet.anchor();
         [x / self.view.k, -y / self.view.k, self.pet.ice().clock]
+    }
+
+    pub fn ice_moves(&self) -> bool {
+        self.pet.ice().moves()
     }
 
     pub fn has_ice(&self) -> bool {
@@ -887,7 +899,7 @@ impl PetAppState {
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
             // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.pet.ice().moves();
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.ice_moves();
             self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
             self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }

@@ -135,8 +135,9 @@ pub struct VrmModel {
     arms_open: f32,
     /// Of the hips at rest, before the fit.
     hip_height: f32,
-    /// Decoded HD RGBA textures indexed by glTF texture index; cleared after GPU upload to save RAM.
-    pub textures: HashMap<usize, DecodedTexture>,
+    /// The pictures of the file by glTF texture index, until `pack` or the GPU takes them.
+    textures: HashMap<usize, DecodedTexture>,
+    packed: HashMap<usize, PackedTexture>,
     pub nodes: Vec<VrmNode>,
     pub topo_order: Vec<usize>,
     pub skins: Vec<VrmSkin>,
@@ -170,6 +171,24 @@ impl RigFrame {
 }
 
 impl VrmModel {
+    /// Makes the textures ready for the GPU. It takes a moment: not on the thread that draws.
+    pub fn pack(&mut self) {
+        for (i, texture) in self.textures.drain() {
+            self.packed.insert(i, PackedTexture::of(texture));
+        }
+        self.textures.shrink_to_fit();
+    }
+
+    pub fn has_textures(&self) -> bool {
+        !self.textures.is_empty() || !self.packed.is_empty()
+    }
+
+    /// They go to the GPU and are not kept here.
+    pub fn take_textures(&mut self) -> HashMap<usize, PackedTexture> {
+        self.pack();
+        std::mem::take(&mut self.packed)
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("failed to read VRM {}: {e}", path.display()))?;
@@ -567,6 +586,7 @@ impl VrmModel {
             skirt,
             hair,
             textures,
+            packed: HashMap::new(),
             nodes,
             topo_order,
             skins,
@@ -945,6 +965,59 @@ impl VrmModel {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Every level of a texture in the blocks of `bc7.rs`: a quarter of the memory.
+#[derive(Clone, Debug)]
+pub struct PackedTexture {
+    pub width: u32,
+    pub height: u32,
+    pub levels: Vec<Vec<u8>>,
+}
+
+impl PackedTexture {
+    pub fn plain(color: [u8; 4]) -> Self {
+        Self::of(DecodedTexture { width: 4, height: 4, rgba: color.repeat(16) })
+    }
+
+    /// Each level is the one before at half its size, mixed in linear light so that outlines, eyes and hair stay sharp
+    /// without getting darker.
+    fn of(src: DecodedTexture) -> Self {
+        let (width, height) = (src.width.next_multiple_of(4), src.height.next_multiple_of(4));
+        let mut cur = if (width, height) == (src.width, src.height) {
+            src.rgba
+        } else {
+            let whole = image::RgbaImage::from_raw(src.width, src.height, src.rgba).unwrap_or_else(|| image::RgbaImage::new(width, height));
+            image::imageops::resize(&whole, width, height, image::imageops::FilterType::Triangle).into_raw()
+        };
+        let linear: [f32; 256] = std::array::from_fn(|v| {
+            let x = v as f32 / 255.0;
+            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        });
+        // Fine enough for the darkest: there one step of the result is 1.2 of these.
+        let back: Vec<u8> = (0..=4096).map(|i| {
+            let x = i as f32 / 4096.0;
+            ((if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+        }).collect();
+        let (mut w, mut h, mut levels) = (width as usize, height as usize, Vec::new());
+        loop {
+            levels.push(crate::bc7::encode(&cur, w as u32, h as u32));
+            if w == 1 && h == 1 {
+                return Self { width, height, levels };
+            }
+            let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+            let mut next = Vec::with_capacity(nw * nh * 4);
+            for y in 0..nh {
+                for x in 0..nw {
+                    let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
+                    let four = [(x0, y0), ((x0 + 1).min(w - 1), y0), (x0, (y0 + 1).min(h - 1)), ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1))].map(|(x, y)| (y * w + x) * 4);
+                    next.extend((0..3).map(|c| back[(four.iter().map(|at| linear[cur[at + c] as usize]).sum::<f32>() * 1024.0).round() as usize]));
+                    next.push(((four.iter().map(|at| u32::from(cur[at + 3])).sum::<u32>() + 2) / 4) as u8);
+                }
+            }
+            (w, h, cur) = (nw, nh, next);
         }
     }
 }
