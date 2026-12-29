@@ -433,6 +433,8 @@ fn hold_env(age: f32, dur: f32, fade_in: f32, fade_out: f32) -> f32 {
 
 pub struct Conversation {
     listening: bool,
+    /// She hears a voice that is for her, before the brain says so.
+    pub hears: bool,
     thinking: bool,
     speaking: bool,
     w_listen: f32,
@@ -475,6 +477,7 @@ impl Conversation {
         Self {
             emotions,
             listening: false,
+            hears: false,
             thinking: false,
             speaking: false,
             w_listen: 0.0,
@@ -574,7 +577,7 @@ impl Conversation {
                 let lines = wrap_text(&text, self.line_width);
                 self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
             }
-            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Open(_) | Incoming::Look(_) | Incoming::Home { .. } | Incoming::Glance(_) | Incoming::Sound(..) | Incoming::Launch(..) | Incoming::Show { .. } | Incoming::Lost => {}
+            Incoming::Audio(_) | Incoming::Board(_) | Incoming::Acted { .. } | Incoming::Open(_) | Incoming::Look(_) | Incoming::Home { .. } | Incoming::Attend(_) | Incoming::Glance(_) | Incoming::Sound(..) | Incoming::Launch(..) | Incoming::Show { .. } | Incoming::Lost => {}
         }
     }
 
@@ -618,6 +621,14 @@ impl Conversation {
         &self.emotions
     }
 
+    pub fn listening(&self) -> bool {
+        self.listening
+    }
+
+    pub fn thinking(&self) -> bool {
+        self.thinking
+    }
+
     pub fn speaking(&self) -> bool {
         self.speaking
     }
@@ -644,7 +655,7 @@ impl Conversation {
 
         let ease = |dt: f32, rate: f32| 1.0 - (-dt * rate).exp();
         let a = ease(dt, 6.0);
-        self.w_listen += (f32::from(self.listening) - self.w_listen) * a;
+        self.w_listen += (f32::from(self.listening || self.hears) - self.w_listen) * a;
         self.w_think += (f32::from(self.thinking) - self.w_think) * a;
         self.w_speak += (f32::from(self.speaking) - self.w_speak) * a;
 

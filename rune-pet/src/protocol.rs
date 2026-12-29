@@ -139,6 +139,8 @@ pub struct Board {
     pub state: BoardState,
     pub title: String,
     pub step: String,
+    /// The job in two to four words, when the brain has them.
+    pub brief: String,
     pub agents: Vec<Agent>,
     pub pending: u32,
     pub said: String,
@@ -248,6 +250,8 @@ pub enum Incoming {
     Launch(u64, crate::launch::Launch),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
+    /// For so many seconds he can speak without calling her; below zero, always.
+    Attend(f32),
     /// Take the shape of this character, if it is here.
     Look(String),
     Acted { id: Value, ok: bool, text: String },
@@ -362,6 +366,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             let what = string(&v, "site").map(|s| Launch::Site(s.into())).or_else(|| string(&v, "program").map(|s| Launch::Program(s.into())))?;
             Some(Incoming::Launch(v.get("id")?.as_u64()?, what))
         }
+        "attend" => Some(Incoming::Attend(v.get("for")?.as_f64()? as f32)),
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,

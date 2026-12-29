@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::motion::{Acting, BONES, ClipPose, Rest, turn_vector};
-use crate::props::{Cloud, Prop, Shown};
+use crate::props::{Cloud, Keys, Prop, Shown, at_time};
 use crate::protocol::EmotionKind;
 use crate::target::Target;
 
@@ -167,8 +167,12 @@ pub struct Move {
     torso: Track<3>,
     look: Track<3>,
     hips: Track<3>,
+    /// How far each shoulder rises, left and right, in degrees.
+    shoulders: Track<2>,
     arms: [Option<Arm>; 2],
     pub aim: Option<Aim>,
+    /// `[time, left, right]` lids.
+    eyes: Keys<3>,
     props: Vec<Arc<Prop>>,
     fx: Vec<Arc<Cloud>>,
 }
@@ -187,6 +191,8 @@ struct WireMove {
     keys: Vec<WireKey>,
     #[serde(default)]
     aim: Option<WireAim>,
+    #[serde(default)]
+    eyes: Option<Keys<3>>,
     #[serde(default)]
     props: Option<Vec<Prop>>,
     #[serde(default)]
@@ -208,6 +214,8 @@ struct WireKey {
     look: Option<[f32; 3]>,
     #[serde(default)]
     hips: Option<[f32; 3]>,
+    #[serde(default)]
+    shoulders: Option<[f32; 2]>,
     /// Absent, it stays as it was; null, it is given back.
     #[serde(default, deserialize_with = "given")]
     left: Option<Value>,
@@ -323,6 +331,20 @@ fn read_arm(side: usize, keys: &[WireKey], round: Option<f32>) -> Result<Option<
     Ok(Some(arm))
 }
 
+/// One line of the keys, from rest to the first that speaks of it.
+fn track<const W: usize>(keys: &[WireKey], round: Option<f32>, pick: fn(&WireKey) -> Option<[f32; W]>, most: [[f32; 2]; W]) -> Track<W> {
+    if keys.iter().all(|k| pick(k).is_none()) {
+        return Track::default();
+    }
+    let mut now = if round.is_some() { keys.iter().find_map(pick) } else { None }.unwrap_or([0.0; W]);
+    let mut out = if round.is_some() || keys[0].at <= 0.02 { Vec::new() } else { vec![(0.0, now)] };
+    for key in keys {
+        now = pick(key).unwrap_or(now);
+        out.push((key.at, std::array::from_fn(|c| now[c].clamp(most[c][0], most[c][1]))));
+    }
+    Track { keys: out, round }
+}
+
 impl Move {
     /// What was wrong with it, for the log; never what it says.
     pub fn read(v: &Value) -> Result<Self, &'static str> {
@@ -333,7 +355,7 @@ impl Move {
         if !(0.2..=MOST_SECONDS).contains(&wire.seconds) {
             return Err("duração");
         }
-        if wire.keys[0].at < 0.0 || wire.keys.windows(2).any(|k| k[1].at <= k[0].at) {
+        if wire.keys[0].at < 0.0 || wire.keys.windows(2).any(|k| k[1].at < k[0].at) {
             return Err("chaves fora de ordem");
         }
         let looped = wire.looped.unwrap_or(false);
@@ -341,15 +363,6 @@ impl Move {
         if looped && wire.keys.iter().any(|k| k.at >= wire.seconds + 1e-3) {
             return Err("chave depois do fim");
         }
-        let line = |pick: fn(&WireKey) -> Option<[f32; 3]>, most: [[f32; 2]; 3]| {
-            let mut now = if looped { wire.keys.iter().find_map(pick) } else { None }.unwrap_or_default();
-            let mut keys = if looped || wire.keys[0].at <= 0.02 { Vec::new() } else { vec![(0.0, now)] };
-            for key in &wire.keys {
-                now = pick(key).unwrap_or(now);
-                keys.push((key.at, std::array::from_fn(|c| now[c].clamp(most[c][0], most[c][1]))));
-            }
-            if wire.keys.iter().any(|k| pick(k).is_some()) { Track { keys, round } } else { Track::default() }
-        };
         let both = |most: f32| [-most, most];
         let half = wire.seconds * 0.5;
         let fade_in = wire.fade_in.unwrap_or(0.35).clamp(0.1, half.max(0.1));
@@ -361,9 +374,10 @@ impl Move {
             fade_out: wire.fade_out.unwrap_or(0.45).max((wire.seconds * 0.25).min(0.65)).clamp(0.1, half.max(0.1)),
             looped,
             face: wire.face.as_deref().and_then(EmotionKind::from_name),
-            torso: line(|k| k.torso, [[-35.0, 60.0], both(60.0), both(35.0)]),
-            look: line(|k| k.look, [[-45.0, 45.0], both(75.0), both(35.0)]),
-            hips: line(|k| k.hips, [both(15.0), [-42.0, 8.0], both(15.0)]),
+            torso: track(&wire.keys, round, |k| k.torso, [[-35.0, 60.0], both(60.0), both(35.0)]),
+            look: track(&wire.keys, round, |k| k.look, [[-45.0, 45.0], both(75.0), both(35.0)]),
+            hips: track(&wire.keys, round, |k| k.hips, [both(15.0), [-42.0, 8.0], both(15.0)]),
+            shoulders: track(&wire.keys, round, |k| k.shoulders, [[-10.0, 25.0]; 2]),
             arms: [read_arm(0, &wire.keys, round)?, read_arm(1, &wire.keys, round)?],
             aim: wire.aim.and_then(|a| {
                 let hand = match a.hand.as_str() {
@@ -373,6 +387,7 @@ impl Move {
                 };
                 Some(Aim { hand: Some(hand), to: Some(Target::read(&a.to)?), whole: false, touch: false })
             }),
+            eyes: wire.eyes.unwrap_or_default(),
             props: wire.props.unwrap_or_default().into_iter().map(Arc::new).collect(),
             fx: wire.fx.unwrap_or_default().into_iter().map(Arc::new).collect(),
         })
@@ -600,6 +615,9 @@ impl Free {
         let now = self.now.iter().map(|p| (p, Self::weight(&p.way, p.t) * (p.t / 0.2).min(1.0)));
         for (p, weight) in now.chain(self.leaving.iter().map(|(p, left)| (p, left / FADE_SEC))) {
             let t = if p.way.looped { p.t.rem_euclid(p.way.seconds) } else { p.t };
+            let [_, left, right] = at_time(&p.way.eyes, t);
+            out.features[2] = out.features[2].max(left.clamp(0.0, 1.0) * weight);
+            out.features[3] = out.features[3].max(right.clamp(0.0, 1.0) * weight);
             out.clouds.extend(p.way.fx.iter().filter(|c| (c.from..c.until).contains(&t)).map(|c| (c.clone(), t, weight)));
             out.props.extend(p.way.props.iter().map(|prop| Shown { prop: prop.clone(), t, weight }));
         }
@@ -679,6 +697,9 @@ impl Free {
         }
         q[HIPS] = Quat::from_rotation_y(heading.to_radians()) * q[HIPS];
         self.bend(q, |late| way.torso.at(t - late), |late| way.look.at(t - late), weight);
+        for (side, up) in way.shoulders.at(t - 0.05).into_iter().enumerate() {
+            q[SHOULDER[side]] = Quat::from_rotation_z((SIDE[side] * up * weight).to_radians()) * q[SHOULDER[side]];
+        }
 
         // A hand that goes up takes its shoulder and a little of the trunk with it.
         let w = self.world(q, *hips);
