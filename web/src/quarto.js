@@ -68,7 +68,8 @@ function moveis({ festa, pijama, fora, terceira }) {
   for (let i = 0; i < 6; i += 1) { const c = 0.018 + 0.04 * sorte(i + 30); p.push(peca(new ConeGeometry(0.0055, c, 5), '#a9dcff', { tipo: 'gelo', em: [0.4 + i * 0.055, 1.432 - c / 2, -0.93], gira: [PI, 0, 0] })); }
   const [lx, ly, lz] = LANTERNA; p.push(caixa(0.0035, 0.4, 0.0035, CLARO, { em: [lx, ly + 0.28, lz] }), peca(new OctahedronGeometry(0.03), fora ? '#41586c' : '#ffe2b0', { tipo: 'luz', em: [lx, ly, lz], estica: [1, 1.5, 1] }));
   for (let i = 0; i < 4; i += 1) { const g = i * PI / 2 + PI / 4; p.push(caixa(0.004, 0.13, 0.004, '#c99a55', { tipo: 'ouro', em: [lx + 0.04 * cos(g), ly, lz + 0.04 * sin(g)] })); } for (const [s, r] of [[1, 0.05], [-1, 0.044]]) p.push(peca(new CylinderGeometry(s > 0 ? 0.012 : r, s > 0 ? r : 0.03, 0.02, 4), '#c99a55', { tipo: 'ouro', em: [lx, ly + s * 0.072, lz] }));
-  if (festa) for (let i = 0; i < 13; i += 1) { const k = i / 12, em = [-0.78 + 1.5 * k, 1.675 - 0.1 * sin(k * PI) - 0.03 * abs(sin(k * PI * 3)), -0.93]; p.push(peca(new OctahedronGeometry(0.0145), ['#ffd38a', '#ff9ac2', '#8defff', '#c3b0ff'][i % 4], { tipo: 'luz', em, estica: [1, 1.4, 1] })); }
+  const varal = (i) => [-0.78 + 0.125 * i, 1.675 - 0.1 * sin(i / 12 * PI) - 0.03 * abs(sin(i / 4 * PI)), -0.93];
+  if (festa) for (let i = 0; i < 13; i += 1) { const em = varal(i), [x2, y2] = varal(i + 1), dx = x2 - em[0], dy = y2 - em[1]; if (i < 12) p.push(caixa(Math.hypot(dx, dy), 0.003, 0.003, CLARO, { em: [em[0] + dx / 2, em[1] + dy / 2 + 0.018, -0.93], gira: [0, 0, Math.atan2(dy, dx)] })); p.push(peca(new OctahedronGeometry(0.0145), ['#ffd38a', '#ff9ac2', '#8defff', '#c3b0ff'][i % 4], { tipo: 'luz', em, estica: [1, 1.4, 1] })); }
   // Ela saiu: a plaquinha que fica pendurada no lugar dela.
   if (fora) p.push(caixa(0.62, 0.092, 0.016, '#215a80', { em: [0, 1.4, -0.92], fio: true }), ...[-1, 1].map((s) => caixa(0.0035, 0.36, 0.0035, CLARO, { em: [s * 0.2, 1.63, -0.92] })), ...[-1, 1].map((s) => peca(new OctahedronGeometry(0.011), '#ffd38a', { tipo: 'ouro', em: [s * 0.2, 1.433, -0.908] })));
   return p;
@@ -118,7 +119,12 @@ void main() {
   gl_FragColor = vec4(luz, max(luz.r, max(luz.g, luz.b)));
 }` };
 
-const MASCARA = 'linear-gradient(#0000 9%, #000 20%, #000 58%, #0000 82%), linear-gradient(90deg, #0000, #000 9%, #000 91%, #0000)';
+/** A borda some na própria foto: máscara no estilo da página faria o navegador compor o quarto de novo a cada quadro dela. */
+function esfumar(g, l, a) {
+  g.globalCompositeOperation = 'destination-in';
+  for (const [x, y, cortes] of [[0, a, [0.09, 0.2, 0.58, 0.82]], [l, 0, [0, 0.09, 0.91, 1]]]) { const d = g.createLinearGradient(0, 0, x, y); cortes.forEach((c, i) => d.addColorStop(c, i % 3 ? '#000' : '#0000')); g.fillStyle = d; g.fillRect(0, 0, l, a); }
+  g.globalCompositeOperation = 'source-over';
+}
 
 /**
  * O quarto dela atrás do reator: um canto de gelo com a hora de verdade na janela e as lembranças na prateleira.
@@ -128,8 +134,8 @@ const MASCARA = 'linear-gradient(#0000 9%, #000 20%, #000 58%, #0000 82%), linea
  */
 export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo }) {
   const foto = document.createElement('canvas'), rascunho = document.createElement('canvas'), nome = document.createElement('p'), placa = palco.querySelector('.rika-fora'), camera = new PerspectiveCamera(22, 1, 0.1, 20), ponto = new Vector3();
-  Object.assign(foto, { className: 'quarto', role: 'img' }); Object.assign(foto.style, { zIndex: -1, pointerEvents: 'none', opacity: 0, transition: 'opacity .9s', maskImage: MASCARA, maskComposite: 'intersect', translate: '-50% 0' }); nome.className = 'rika-lembranca';
-  Object.assign(nome.style, { position: 'absolute', zIndex: 4, margin: 0, padding: '5px 10px', width: 'max-content', maxWidth: '230px', borderRadius: '4px', background: '#0a2030', boxShadow: '0 0 0 1px #2c86b8, 0 0 22px rgb(47 143 196 / .35)', color: '#e2f3fa', font: '500 14px/1.35 Texto, sans-serif', pointerEvents: 'none', opacity: 0, transition: 'opacity .15s' });
+  Object.assign(foto, { className: 'quarto', role: 'img' }); Object.assign(foto.style, { zIndex: -1, pointerEvents: 'none', opacity: 0, transition: 'opacity .9s', translate: '-50% 0' }); nome.className = 'rika-lembranca';
+  Object.assign(nome.style, { position: 'absolute', zIndex: 4, margin: 0, padding: '5px 10px', width: 'max-content', maxWidth: '230px', borderRadius: '4px', background: '#0a2030', boxShadow: '0 0 0 1px #2c86b8, 0 0 22px rgb(47 143 196 / .35)', color: '#e2f3fa', font: '500 14px/1.35 Texto, sans-serif', pointerEvents: 'none', display: 'none' });
   palco.prepend(foto); palco.append(nome);
   const vidro = new Mesh(new ShapeGeometry(forma(contorno(JANELA))), new ShaderMaterial({ ...VIDRO, uniforms: { t: { value: 0 }, aurora: { value: 0 }, neve: { value: 0 } }, transparent: true, depthWrite: false, blending: AdditiveBlending, premultipliedAlpha: true })); vidro.frustumCulled = false; vidro.visible = false; vidro.renderOrder = -5; cena.add(vidro);
   /** O que está na frente do vidro tapa a neve e a aurora: só profundidade, sem cor. */
@@ -171,7 +177,7 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
       });
       if (!seguiu) { feita.fim(); if (vez === pedido) fotografar(); return; }
     }
-    camera.clearViewOffset(); feita.fim(); foto.width = l; foto.height = a; foto.getContext('2d').drawImage(rascunho, 0, 0); rascunho.width = 0; foto.style.opacity = fora ? 0.72 : 1; tapar(); dispor();
+    camera.clearViewOffset(); feita.fim(); foto.width = l; foto.height = a; const f = foto.getContext('2d'); f.drawImage(rascunho, 0, 0); esfumar(f, l, a); rascunho.width = 0; foto.style.opacity = fora ? 0.58 : 1; tapar(); dispor();
   }
   /** Onde fica cada lembrança na tela, em pixels do palco. */
   const naTela = ([x, y, z]) => { ponto.set(x, y + enquadre().dy, z).project(camera); return [foto.offsetLeft - tela.clientWidth / 2 + (ponto.x + 1) / 2 * tela.clientWidth, foto.offsetTop + (1 - ponto.y) / 2 * tela.clientHeight]; };
@@ -194,7 +200,7 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
     get postos() { return arranjo.postos; },
     itens(lista) { itens = lista.filter((i) => i && typeof i.id === 'string' && LEMBRANCAS[i.kind] && Number.isFinite(i.at)); arranjo = arrumar(itens); if (itens.some((i) => i.id === apontada?.id) === false) this.apontar(); },
     tingir(m) { humor = m.humor ?? humor; roupa = m.roupa ?? roupa; conferir(); },
-    ausente(sim) { fora = sim; if (sim) { this.apontar(); foto.style.opacity = 0.72; } conferir(); },
+    ausente(sim) { fora = sim; if (sim) { this.apontar(); foto.style.opacity = 0.58; } conferir(); },
     /** Uma lembrança que ainda está nas mãos dela não aparece na prateleira. */
     esconder(id) { if (escondidas.has(id)) return false; escondidas.add(id); return true; },
     mostrar(id) { escondidas.delete(id); conferir(); },
@@ -211,7 +217,7 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
       const r = palco.getBoundingClientRect(), perto = x === undefined || !cabe() || foto.style.opacity === '0' ? undefined : arranjo.postos.filter((i) => !escondidas.has(i.id)).map((i) => { const [a, b] = naTela([i.em[0], i.em[1] + (i.onde === 'fio' ? -0.06 : 0.055), i.em[2]]); return [Math.hypot((x - r.left - a) / 0.9, y - r.top - b), i]; }).filter(([d]) => d < tela.clientHeight * 0.042 + 4).sort((a, b) => a[0] - b[0])[0]?.[1];
       clearTimeout(some); if (perto) some = setTimeout(() => this.apontar(), 5000);
       if (perto?.id === apontada?.id) return perto;
-      apontada = perto; nome.style.opacity = perto ? 1 : 0; if (!perto) return undefined;
+      apontada = perto; nome.style.display = perto ? '' : 'none'; if (!perto) return undefined;
       nome.textContent = perto.label; const [a, b] = naTela([perto.em[0], perto.em[1] + (perto.onde === 'fio' ? -0.13 : 0), perto.em[2]]), l = nome.offsetWidth, meio = min(innerWidth - r.left - l / 2 - 8, max(l / 2 + 8 - r.left, a)); Object.assign(nome.style, { left: `${meio}px`, top: `${b + 9}px`, translate: '-50% 0' });
       return perto;
     },

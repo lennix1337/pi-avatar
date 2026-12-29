@@ -139,7 +139,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
     vrm.update(dt); morada?.acompanhar(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve])]);
-    return vinda.lugar < 1 || fala > 0 || emCena.length > 0 || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;
+    return vinda.lugar < 1 || fala > 0 || emCena.some((c) => c.papel !== 'casa') || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
   const espiritos = { tempo: 0, peso: 0, falta: 90, ficha: { fx: [{ kind: 'spirits', bone: 'hips', at: [0, 0.03, 0.2], from: 0, until: 1e6, count: 6, size: 0.37 }] } }, frio = { tempo: 0, peso: 0, ficha: { fx: [...['left', 'right'].map((lado) => ({ kind: 'frost', bone: `${lado}LowerArm`, at: [lado === 'left' ? 0.17 : -0.17, 0, 0], from: 0, until: 1e6, count: 9, size: 0.075 }))] } };
