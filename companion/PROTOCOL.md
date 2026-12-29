@@ -56,7 +56,8 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `hello` | `version`, `body` (`pet`, `painel`), `audio` (bool: toca som) | o corpo entrou; pode repetir quando `audio` muda |
 | `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms), `to_her` (bool, opcional) | microfone aberto; o companion detecta a fala. `to_her: true` quando ele segura a tecla de falar: é com ela, mesmo sem dizer o nome. Mandar só enquanto ele deixou o microfone ligado |
 | `mic_off` | | microfone fechado; fecha a fala em curso |
-| `text` | `text` | mensagem digitada |
+| `text` | `text` | mensagem digitada, para ela responder e, se for o caso, encaminhar |
+| `wrote` | `text` | ele escreveu no painel e o pedido já foi entregue ao trabalho; ela só responde na hora |
 | `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |
 | `look` | `name` | ele escolheu este personagem no corpo, que já trocou |

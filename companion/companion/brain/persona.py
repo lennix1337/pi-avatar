@@ -58,6 +58,10 @@ def user_turn(text: str, context: list[str]) -> str:
     return _with_context(context, f"ele: {text}")
 
 
+def wrote_turn(text: str, context: list[str]) -> str:
+    return _with_context(context, f"[escrito: {json.dumps(text, ensure_ascii=False)}]")
+
+
 def initiative_turn(trigger: Trigger, context: list[str], previous_lines: list[str]) -> str:
     if previous_lines:
         previous = json.dumps(previous_lines, ensure_ascii=False)
@@ -65,7 +69,15 @@ def initiative_turn(trigger: Trigger, context: list[str], previous_lines: list[s
     return _with_context(context, f"[iniciativa: {trigger.reason}]")
 
 
-def poke_turn(kind: str, context: list[str], previous_lines: list[str] | None = None) -> str:
+# Um caminho por toque, sorteado aqui: deixado ao modelo, ele caía sempre em contar os carinhos.
+POKE_ANGLES = (
+    "só derreta, em duas ou três palavras", "finja que não gostou e se entregue no fim", "devolva o carinho com uma coisa específica que ele fez hoje",
+    "você estava concentrada numa tarefa do quadro e perdeu o fio", "peça mais, manhosa", "conte baixinho uma novidade boa do quadro, se houver",
+    "só um riso, [risadinha], sem palavra nenhuma", "faça uma pergunta curta e curiosa sobre ele",
+)
+
+
+def poke_turn(kind: str, context: list[str], previous_lines: list[str] | None = None, angle: str = "") -> str:
     if previous_lines:
-        context = [*context, f"suas últimas falas; não repita a ideia, a piada nem as palavras: {json.dumps(previous_lines, ensure_ascii=False)}"]
-    return _with_context(context, f"[toque: {kind}]")
+        context = [*context, f"suas últimas falas; não repita a ideia, a piada, o conselho nem as palavras: {json.dumps(previous_lines, ensure_ascii=False)}"]
+    return _with_context(context, f"[toque: {kind}; {angle}]" if angle else f"[toque: {kind}]")

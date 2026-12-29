@@ -96,7 +96,7 @@ class Work:
             self._told_at = answered
             # Só o que ele pediu: o que ela faz por conta própria fica no painel, sem voz.
             if board.get("about"):
-                self._answers = [Trigger("answer", f'você acabou de responder por escrito ao pedido "{board["about"]}"; conte a ele o que importa em uma ou duas frases, '
+                self._answers = [Trigger("answer", f'você acabou de responder por escrito ao pedido "{board["about"]}"; conte a ele o que importa em uma ou duas frases, só o que você ainda não disse em voz; se já disse tudo, responda só [calada]; '
                                                    f'sem ler a resposta: {json.dumps(board.get("answer", ""), ensure_ascii=False)}')]
         if before:
             self._news += [(time.monotonic(), line) for line in differences(before, board)]

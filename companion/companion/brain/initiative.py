@@ -136,6 +136,8 @@ class Initiative:
             self._greeted = True
             self._last_spoke = now  # o silêncio conta a partir do cumprimento
             return Trigger("greeting", f"você acabou de acordar no desktop dele; agora é {time_of_day(hour)}")
+        if self._last_spoke == float("-inf"):
+            self._last_spoke = now  # acabou de abrir: um reinício não é silêncio dele
         quiet = self.is_quiet(hour, now)
         trig = self._harness_trigger(now, harness, quiet)
         if trig:
