@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from contextlib import aclosing
 from pathlib import Path
 from typing import AsyncIterator, Callable
 
@@ -211,15 +212,17 @@ class PiRpcLLM(LLM):
     async def stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         spoke = False
         try:
-            async for chunk in self._stream(prompt, image):
-                spoke = True
-                yield chunk
+            async with aclosing(self._stream(prompt, image)) as chunks:
+                async for chunk in chunks:
+                    spoke = True
+                    yield chunk
         except LLMError as exc:
             if spoke or not self.spare or self._in_use == self.spare or not QUOTA_ERROR.search(str(exc)):
                 raise
             self._spare_until = time.monotonic() + SPARE_S
-            async for chunk in self._stream(prompt, image):
-                yield chunk
+            async with aclosing(self._stream(prompt, image)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
 
     async def _stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         async with self._lock:
