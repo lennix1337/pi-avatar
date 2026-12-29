@@ -46,7 +46,8 @@ SUMMARIZER_SYSTEM = (
     "facts: mantenha os fatos duráveis já registrados e acrescente só o que a pessoa disse sobre si "
     "(gostos, rotina, projetos, pessoas importantes), em até 40 frases curtas, sem duplicar. "
     "Correções mais recentes substituem o fato antigo. Piada, suposição ou fala da companheira não é fato sobre a pessoa. "
-    "jokes: piadas internas, apelidos e assuntos recorrentes entre os dois, no máximo 12. "
+    "jokes: só o que a pessoa começou, repetiu ou riu, contado como assunto (\"ele chama a loja de filha\"), no máximo 12. "
+    "Nunca guarde como piada uma frase da companheira, nem chame uma frase dela de bordão: ela passaria a repetir. Tire da lista atual as que forem isso. "
     "summary: até 600 caracteres sobre o andamento do relacionamento e dos assuntos em aberto. "
     "Não invente nada que não esteja na conversa."
 )
@@ -174,7 +175,7 @@ class Memory:
         if d.facts:
             parts.append("O que você sabe dele:\n" + "\n".join(f"- {f}" for f in d.facts))
         if d.jokes:
-            parts.append("Piadas internas e assuntos recorrentes:\n" + "\n".join(f"- {j}" for j in d.jokes))
+            parts.append("Assuntos que ele puxa (lembre, não repita a mesma graça):\n" + "\n".join(f"- {j}" for j in d.jokes))
         if d.summary:
             parts.append("Resumo do que já rolou entre vocês: " + d.summary)
         ago = self.seconds_since_seen()

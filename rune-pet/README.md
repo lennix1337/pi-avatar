@@ -1,6 +1,6 @@
 # Rika, o pet nativo
 
-Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/rika.vrm`, ou o que ele escolher, ver "Use o seu modelo") com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
+Desktop pet nativo em Rust (sem WebView e sem Electron) renderizando o avatar 3D VRM 1.0 (`../models/neve.vrm`, ou o que ele escolher, ver "Use o seu modelo") com o framework **Rune** (`anomalyco/rune`, rev `2312d60bf07a300a3142dace9d067b24f2454488`).
 
 ## Arquitetura e notas sobre o Rune
 

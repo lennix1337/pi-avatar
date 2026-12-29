@@ -952,10 +952,10 @@ fn find_avatar_root() -> PathBuf {
         .unwrap_or(manifest)
 }
 
-/// The one he chose, else Rika, else whatever loads.
+/// The one he chose, else Neve, else whatever loads.
 fn first_character(root: &Path, poses: &poses::PoseMap) -> (Character, vrm::VrmModel, Figure) {
     let mut all = characters::list(root);
-    let wanted = [std::env::var("RIKA_CHARACTER").ok(), config::character(), Some("rika".into())];
+    let wanted = [std::env::var("RIKA_CHARACTER").ok(), config::character(), Some("neve".into())];
     all.sort_by_key(|c| wanted.iter().position(|w| w.as_deref() == Some(c.stem.as_str())).unwrap_or(wanted.len()));
     all.into_iter()
         .find_map(|c| {
