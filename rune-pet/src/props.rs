@@ -48,9 +48,24 @@ pub struct Prop {
     pub keys: Keys<6>,
     #[serde(default)]
     turn: Value,
+    /// Degrees a second, about its own axis.
+    #[serde(default)]
+    spin: f32,
     /// Drawn over her even when it is behind.
     #[serde(default)]
     pub over: bool,
+}
+
+/// A cloud of light that a clip brings: ice dust, snow, breath.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Cloud {
+    pub kind: String,
+    pub bone: String,
+    pub at: [f32; 3],
+    pub from: f32,
+    pub until: f32,
+    pub count: u32,
+    pub size: f32,
 }
 
 /// One prop this frame.
@@ -87,7 +102,7 @@ impl Shapes {
             }
             // The camera looks straight ahead: flat to it is flat to the world.
             _ => Quat::IDENTITY,
-        };
+        } * Quat::from_rotation_z((shown.prop.spin * shown.t).to_radians());
         out.extend(mesh.iter().map(|v| {
             let [r, g, b, a] = v.color;
             PropVertex { position: (middle + turn * Vec3::from(v.position) * size * scale).to_array(), color: [r, g, b, a * strength] }

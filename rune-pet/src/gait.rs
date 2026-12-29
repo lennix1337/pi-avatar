@@ -17,6 +17,9 @@ pub struct Move {
     /// Where the cycle goes on after this one, in seconds.
     #[serde(default)]
     pub from: f32,
+    /// A landing starts this long before she touches.
+    #[serde(default)]
+    pub lead: f32,
 }
 
 impl Move {
@@ -35,6 +38,10 @@ impl Move {
     pub fn reach(&self) -> f32 {
         self.root.last().map_or(0.0, |k| k[1])
     }
+
+    pub fn rise(&self) -> f32 {
+        self.root.last().map_or(0.0, |k| k[2])
+    }
 }
 
 pub type Moves = BTreeMap<String, Move>;
@@ -46,6 +53,8 @@ pub struct Cue {
     pub t: f32,
     /// Made for the right of the screen; this shows it for the left.
     pub mirror: bool,
+    /// It needs her hands too: no gesture goes over it.
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,8 +128,12 @@ impl Walk {
         self.gait.name
     }
 
+    pub fn skates(&self) -> bool {
+        self.gait.name == "walk_skate"
+    }
+
     pub fn cue(&self) -> Cue {
-        Cue { clip: self.gait.part(self.part, self.facing < 0).0, t: self.t, mirror: self.facing < 0 }
+        Cue { clip: self.gait.part(self.part, self.facing < 0).0, t: self.t, mirror: self.facing < 0, whole: false }
     }
 
     /// Ground covered in `dt`, in hip heights along the screen, and whether she is still walking. `room`: how far the
@@ -167,7 +180,7 @@ impl Walk {
 
 #[test]
 fn a_cycle_covers_even_ground_for_as_long_as_it_goes_on() {
-    let cycle = Move { seconds: 1.2, root: vec![[0.0; 3], [1.2, 0.8415, 0.0]], from: 0.0 };
+    let cycle = Move { seconds: 1.2, root: vec![[0.0; 3], [1.2, 0.8415, 0.0]], from: 0.0, lead: 0.0 };
     for frame in 1..20_000 {
         let step = cycle.root(frame as f32 / 80.0)[0] - cycle.root((frame - 1) as f32 / 80.0)[0];
         assert!((step - 0.8415 / 96.0).abs() < 1e-3, "frame {frame}: {step}");

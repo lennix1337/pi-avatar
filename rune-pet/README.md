@@ -119,6 +119,25 @@ quadros é um número inteiro de atualizações do monitor (`src/pacing.rs`): a 
 `RIKA_WALK` escolhe o andar de `--force-walk` e das cenas `film walk`, `go-right`, `go-left` e `go-edge`. Com `RIKA_TRACE=x.jsonl` a
 cena grava, quadro a quadro, onde pés, quadril e mãos aparecem na área de trabalho: um pé de apoio não pode sair do lugar.
 
+### Subir, cair e ser carregada
+
+`src/stunt.rs` escolhe como ela sobe pela altura da borda: pulinho para sentar, salto com giro, salto que agarra a borda, escalada
+mão a mão e escorregão. Longe da janela ela anda até lá antes. A queda depende do motivo (ela quis, a janela sumiu, ele soltou) e da
+altura: curta, se debatendo, de costas ou planando com a saia; o pouso começa um instante antes do chão e pode ser leve, agachado,
+tropeçado ou sentado. Na mão dele ela pende como um pêndulo: balança, esperneia, se agarra e, parada, se acalma. Os clipes vêm de
+`scripts/anim/stunts.mjs`: a mão que segura fica presa ao mundo, e `fit` marca os que esticam até a altura da janela.
+
+### Gelo
+
+Perto de uma em cada três subidas e quedas é com magia, sem repetir a última. Sobe por uma coluna que cresce sob os pés, por degraus
+ou pelas costas de soldados de gelo que saltam em corrente e caem de polegar para cima. Desce por uma rampa de patins, com espíritos,
+na neve, sobre uma flor de gelo ou no colo de dois soldados. De vez em quando patina na barra de tarefas. `src/ice.rs` desenha tudo
+com triângulos no mesmo passe dos adereços; sem magia, nada é calculado. O gelo não entra na máscara de clique.
+
+Para as capturas: `RIKA_FIT="small 0.45 film climb 3"` com `RIKA_STUNT="soldiers 700"` (jeito e altura da borda), ou `film fall` com
+`RIKA_STUNT="dropped air_back land_sit 600"` (motivo, queda, pouso, altura). `RIKA_ICE` força uma ajuda (`Caught`, `Ramp`, `Snow`,
+`Shield`, `Spirits`) ou nenhuma (`no`).
+
 `src/moments.rs` faz ela reagir por conta própria ao quadro, ao carinho, à hora e ao silêncio, com os gestos de `moments.json`.
 `src/props.rs` desenha o que ela segura. Emoção ou traço que o programa não conhece em `poses.json` é ignorado.
 

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::gait::{Cue, Move, Moves};
 use crate::harness::HarnessMood;
 use crate::poses::Pose;
-use crate::props::{Keys, Prop, Shown, at_time};
+use crate::props::{Cloud, Keys, Prop, Shown, at_time};
 use crate::protocol::{EmotionKind, GestureKind};
 
 /// Legs first, so that the upper body is one range.
@@ -82,6 +82,8 @@ struct Entry {
     eyes: Keys<3>,
     #[serde(default)]
     props: Vec<Prop>,
+    #[serde(default)]
+    fx: Vec<Cloud>,
     /// How far the hands and the props go: above the head joint and sideways.
     #[serde(default)]
     reach: [f32; 2],
@@ -119,6 +121,7 @@ struct Clip {
     mouth: Keys<3>,
     eyes: Keys<3>,
     props: Vec<Prop>,
+    fx: Vec<Cloud>,
     reach: [f32; 2],
     seconds: f32,
     /// Its index says where it takes her.
@@ -161,6 +164,8 @@ pub struct Acting {
     pub face: Option<EmotionKind>,
     pub features: [f32; 4],
     pub props: Vec<Shown>,
+    /// Each with its moment and its strength.
+    pub clouds: Vec<(&'static Cloud, f32, f32)>,
 }
 
 /// All the clips, by name.
@@ -239,6 +244,11 @@ impl Library {
 
     pub fn moves(&self) -> &Moves {
         &self.moves
+    }
+
+    /// The first frame of a clip: its turns, in the order of `BONES`, and its hips.
+    pub fn turns(&self, name: &str) -> Option<([Quat; N], Vec3)> {
+        self.names.get(name).map(|i| self.clips[*i].at(0.0)).map(|f| (f.turns, f.hips))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -468,6 +478,7 @@ fn read_clip(bytes: &[u8], entry: Entry, goes: bool) -> Result<Clip, String> {
         mouth: entry.mouth,
         eyes: entry.eyes,
         props: entry.props,
+        fx: entry.fx,
         reach: entry.reach,
         looped: entry.looped,
         fade_in: entry.fade_in,
@@ -789,10 +800,11 @@ impl Motion {
         let grounded = matches!(self.plan, Plan::Idle(_)) && self.body.is_some();
         // On the edge of a window the pet itself says how high she sits.
         let seated = matches!(wish.pose, "sit" | "sleep_sit");
+        let free = !(matches!(self.plan, Plan::Led(..)) && wish.cue.is_some_and(|c| c.whole));
         let layers = [
             self.body.map(|p| (p, false)),
-            self.talk.map(|(_, p)| (p, !grounded)),
-            self.gesture.map(|p| (p, !grounded)),
+            self.talk.filter(|_| free).map(|(_, p)| (p, !grounded)),
+            self.gesture.filter(|_| free).map(|p| (p, !grounded)),
         ];
         for (p, upper_only) in layers.into_iter().flatten() {
             let clip = &self.library.clips[p.clip];
@@ -869,6 +881,7 @@ impl Motion {
                 out.features[first] = out.features[first].max(a * weight);
                 out.features[first + 1] = out.features[first + 1].max(b * weight);
             }
+            out.clouds.extend(clip.fx.iter().filter(|c| (c.from..c.until).contains(&t)).map(|c| (c, t, weight)));
             out.props.extend(clip.props.iter().map(|prop| Shown { prop, t, weight }));
         }
         out

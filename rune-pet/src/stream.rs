@@ -94,6 +94,9 @@ impl Lens {
     }
 }
 
+/// Metres below her floor that can still be hers.
+const UNDER: f32 = 0.32;
+
 /// The screen she is on.
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
@@ -119,6 +122,8 @@ pub struct View {
     pub reserve: (f32, f32),
     pub half: f32,
     pub top: f32,
+    /// Metres drawn beyond her own reach in the small mode: left, right, up and down.
+    pub beyond: [f32; 4],
     /// 0 small, 1 big.
     pub mix: f32,
     /// 0 while one character gives way to another.
@@ -131,13 +136,15 @@ impl View {
         let frame = Rect { x: 0, y: 0, width: PET_WINDOW_WIDTH as i32, height: PET_WINDOW_HEIGHT as i32 };
         let k = PET_WINDOW_HEIGHT / SMALL_HEIGHT;
         let stand = (PET_WINDOW_WIDTH * 0.5, PET_WINDOW_HEIGHT);
-        Self { canvas: frame, frame, lens: Lens::small(), stand, k, reserve: (0.0, 0.0), half: figure.half, top: figure.top, mix: 0.0, presence: 1.0 }
+        Self { canvas: frame, frame, lens: Lens::small(), stand, k, reserve: (0.0, 0.0), half: figure.half, top: figure.top, beyond: [0.0; 4], mix: 0.0, presence: 1.0 }
     }
 
     /// The part of the canvas she can draw on, as `x, y, width, height`: whole pixels.
     pub fn region(&self) -> (f32, f32, f32, f32) {
-        let (width, height) = ((2.0 * self.half * self.k).ceil(), ((self.top - self.lens.floor) * self.k).ceil());
-        let (left, top) = ((self.stand.0 - width * 0.5).round(), (self.stand.1 - height).round());
+        let [wide_left, wide_right, up, down] = self.beyond;
+        let (left, top) = ((self.stand.0 - (self.half + wide_left) * self.k).round(), (self.stand.1 - (self.top - self.lens.floor + up) * self.k).round());
+        let width = ((2.0 * self.half + wide_left + wide_right) * self.k).ceil();
+        let height = ((self.top - self.lens.floor + up + down) * self.k).ceil();
         let (right, bottom) = ((left + width).min(self.canvas.width as f32), (top + height).min(self.canvas.height as f32));
         let (left, top) = (left.max(0.0), top.max(0.0));
         (left, top, (right - left).max(1.0), (bottom - top).max(1.0))
@@ -178,6 +185,7 @@ pub struct Stream {
     last_anchor: Option<(f32, f32)>,
     /// Left top corner of the canvas in the small mode.
     corner: Option<(i32, i32)>,
+    beyond: [f32; 4],
     clock: f32,
     cursor: (i32, i32),
     cursor_still: f32,
@@ -212,6 +220,7 @@ impl Stream {
             reach: [0.0; 3],
             last_anchor: None,
             corner: None,
+            beyond: [0.0, 0.0, 0.0, UNDER],
             clock: 0.0,
             cursor: (0, 0),
             cursor_still: 0.0,
@@ -286,6 +295,11 @@ impl Stream {
         self.save_in = Some(SAVE_DELAY_SEC);
     }
 
+    /// What the small mode draws beyond her: her feet hang below her floor when she sits, falls or jumps.
+    pub fn reach_beyond(&mut self, beyond: [f32; 4]) {
+        self.beyond = [beyond[0], beyond[1], beyond[2], beyond[3].max(UNDER)];
+    }
+
     /// The canvas for a screen: the largest size with every arm open, less what would hang above the screen.
     pub fn canvas_size(&self, screen_height: f32, scale: f32) -> (i32, i32) {
         let big = Lens::big(&self.figure);
@@ -304,7 +318,7 @@ impl Stream {
         let holds = |(x, y): (i32, i32)| {
             let (left, top) = (at.0 - half, at.1 - tall);
             left.max(b.x as f32 + 1.0) >= x as f32 && (at.0 + half).min(b.right() as f32) <= (x + size.0) as f32
-                && top.max(b.y as f32 + 1.0) >= y as f32 && at.1 <= (y + size.1) as f32
+                && top.max(b.y as f32 + 1.0) >= y as f32 && (at.1 + UNDER * k).min(b.bottom() as f32) <= (y + size.1) as f32
         };
         if let Some(corner) = self.corner.filter(|c| holds(*c)) {
             return corner;
@@ -314,7 +328,7 @@ impl Stream {
         } else {
             (at.0 as i32 - size.0 / 2).clamp(b.x, b.right() - size.0)
         };
-        let floor = at.1.ceil() as i32;
+        let floor = (at.1 + UNDER * k).ceil() as i32;
         let y = (b.y + 1).max(floor - size.1).min(b.y + b.height);
         // Tall enough for the whole screen it hangs from the top, else it stands on her floor.
         let y = if y + size.1 >= floor { y } else { floor - size.1 };
@@ -338,7 +352,8 @@ impl Stream {
         if let Some(last) = self.last_anchor.replace(anchor) {
             self.drift += Vec3::new(anchor.0 - last.0, last.1 - anchor.1, 0.0) / k;
         }
-        let area = |k: f32, floor: f32| (2.0 * self.figure.half * k, (self.figure.top - floor) * k);
+        let beyond = self.beyond.map(|m| m * (1.0 - t));
+        let area = |k: f32, floor: f32| ((2.0 * self.figure.half + beyond[0] + beyond[1]) * k, (self.figure.top - floor + beyond[2] + beyond[3]) * k);
         let (now, a, b) = (area(k, lens.floor), area(ks, lenses.0.floor), area(goal, lenses.1.floor));
         let ends = if self.switching() { (a.0.max(b.0), a.1.max(b.1)) } else if self.stage.big { b } else { a };
         let (width, height) = self.canvas_size(screen.bounds.height as f32, scale);
@@ -360,6 +375,7 @@ impl Stream {
             reserve: (now.0.max(ends.0), now.1.max(ends.1)),
             half: self.figure.half,
             top: self.figure.top,
+            beyond,
             mix: t,
             presence: self.presence,
         }

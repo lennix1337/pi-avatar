@@ -94,7 +94,18 @@ impl Moments {
         if board.pending > before.pending {
             self.note("decide_no_orb");
         }
-        if board.agents.len() < before.agents.len() {
+        if let (Some(now), Some(then)) = (&board.down, &before.down) {
+            if now.iter().any(|d| !then.contains(d)) {
+                self.note("broke");
+            } else if then.iter().any(|d| !now.contains(d)) {
+                self.note("fixed");
+            }
+        }
+        // What is finished is known by name; without that list, one hand less at work tells it.
+        if match (&board.finished, &before.finished) {
+            (Some(now), Some(then)) => now.iter().any(|f| !then.contains(f)),
+            _ => board.agents.len() < before.agents.len(),
+        } {
             self.note("done");
         }
         match (was, is) {

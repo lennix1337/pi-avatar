@@ -149,6 +149,11 @@ pub struct Board {
     /// Present while she operates his PC.
     #[serde(deserialize_with = "lenient")]
     pub hands: Option<Hands>,
+    /// What does not work now, and what was finished in the last day. Absent from an older companion.
+    #[serde(deserialize_with = "lenient")]
+    pub down: Option<Vec<String>>,
+    #[serde(deserialize_with = "lenient")]
+    pub finished: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]

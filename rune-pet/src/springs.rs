@@ -58,9 +58,10 @@ pub struct SpringState {
 }
 
 impl Springs {
-    /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved.
+    /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved, and with a
+    /// `floor` nothing hangs lower than the ground.
     /// `turned`: bones whose resting pose is turned this frame, and by how much.
-    pub fn step(&self, nodes: &[VrmNode], turned: &[(usize, Quat)], state: &mut SpringState, world: &mut [Mat4], world_rotations: &mut [Quat], dt: f32, drift: Vec3) {
+    pub fn step(&self, nodes: &[VrmNode], turned: &[(usize, Quat)], state: &mut SpringState, world: &mut [Mat4], world_rotations: &mut [Quat], dt: f32, drift: Vec3, floor: bool) {
         let fresh = state.tips.len() != self.joints.len();
         if fresh {
             state.tips = vec![(Vec3::ZERO, Vec3::ZERO); self.joints.len()];
@@ -113,6 +114,12 @@ impl Springs {
                             tip += away.normalize_or(axis) * (reach - away.length());
                             tip = head + (tip - head).normalize_or(axis) * length;
                         }
+                    }
+                    let down = joint.radius * scale - head.y;
+                    if floor && tip.y - head.y < down && down.abs() < length {
+                        // It lies down on it, the way it was going.
+                        let flat = Vec3::new(tip.x - head.x, 0.0, tip.z - head.z).normalize_or(Vec3::NEG_Z);
+                        tip = head + flat * (length * length - down * down).sqrt() + Vec3::Y * down;
                     }
                     *previous = *current;
                     *current = tip;

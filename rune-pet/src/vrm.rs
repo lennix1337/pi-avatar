@@ -851,7 +851,13 @@ impl VrmModel {
     pub(crate) fn evaluate_live_frame(&self, live: &EvaluatedPose, dt: f32, drift: Vec3, out: &mut RigFrame) {
         self.evaluate_world_matrices(&live.pose, live.clip.as_ref(), live.root_yaw, live.root_bob_y, &mut out.scratch);
         let RigScratch { world, world_rotations, draped, .. } = &mut out.scratch;
-        self.hair.step(&self.nodes, draped, &mut out.hair, world, world_rotations, dt, drift);
+        if live.tilt != 0.0 {
+            let (turn, pivot) = (Quat::from_rotation_z(live.tilt), live.pivot.extend(0.0));
+            let about = Mat4::from_translation(pivot) * Mat4::from_quat(turn) * Mat4::from_translation(-pivot);
+            world.iter_mut().for_each(|m| *m = about * *m);
+            world_rotations.iter_mut().for_each(|q| *q = turn * *q);
+        }
+        self.hair.step(&self.nodes, draped, &mut out.hair, world, world_rotations, dt, drift, live.floor);
         self.finish_frame(out);
     }
 
