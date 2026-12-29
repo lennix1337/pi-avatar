@@ -469,7 +469,7 @@ impl PetAppState {
 
     fn step_crew(&mut self, dt: f32, free: bool) {
         let edge = self.pet.edge_height().map(|px| px / self.view.k + self.view.lens.floor);
-        let around = crew::Around { view: self.view, edge, close: self.manners.calm || self.manners.in_the_way, free };
+        let around = crew::Around { view: self.view, edge, close: self.manners.calm || self.manners.in_the_way, free, idle: !self.blender.busy() };
         if let Some(kind) = self.crew.step(dt, &around).and_then(protocol::GestureKind::from_name) {
             self.conv.handle(Incoming::Gesture(kind));
         }

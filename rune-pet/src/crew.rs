@@ -142,6 +142,8 @@ pub struct Around {
     pub close: bool,
     /// Her hands are free.
     pub free: bool,
+    /// She only stands or sits there, with nothing of ice to lean on.
+    pub idle: bool,
 }
 
 #[derive(Default)]
@@ -254,7 +256,7 @@ impl Crew {
             self.until_pat -= dt;
             if self.until_pat < 0.0 {
                 let near = self.spirits.iter().position(|s| s.who.state == State::Working && s.gone.is_none() && s.t > 8.0 && s.at.x < 0.0);
-                if let Some(i) = near.filter(|_| a.free) {
+                if let Some(i) = near.filter(|_| a.free && a.idle) {
                     gesture = Some("crew_pat");
                     self.patted = Some((i, 0.0));
                     self.until_pat = 90.0 + 120.0 * hash(self.clock as u32, 3);
