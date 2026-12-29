@@ -51,6 +51,8 @@ def read_harness(path: Path | None) -> Harness | None:
 class Trigger:
     kind: str     # greeting | silence | late | ci_red | merged | waiting | poke
     reason: str   # frase para o contexto do LLM
+    plain: str = ""      # o que ela diz quando o modelo falha: um aviso com hora não pode sumir
+    muffled: bool = False  # só a legenda, sem voz
 
 
 def time_of_day(hour: int) -> str:

@@ -21,7 +21,7 @@ from .brain.memory import Memory
 from .brain.movimentos import Body
 from .brain.reflexes import Reflexes
 from .brain.reminders import Reminders
-from .brain.sense import Sense
+from .brain.sense import NOTICES, Sense
 from .brain.tags import Segment, parse_segment
 from .config import Config
 from .server import PetServer
@@ -58,6 +58,7 @@ STARTS = (
 MAX_SUBJECTS = 40   # assuntos já puxados, para não voltar a eles
 LAST_LINES = 8   # falas dela que um carinho não pode repetir
 USER_TALKING_EXPIRY_S = 40.0   # mais que a fala mais longa que o microfone aceita (30 s) e a transcrição dela
+READ_MIN_S, READ_CPS = 6.0, 12.0   # quanto a legenda sem voz fica na tela
 PENDING_S = 25.0     # por quanto tempo um pedido cortado ainda se junta ao que ele diz depois
 
 
@@ -85,7 +86,7 @@ class Companion:
         self._need_seed = True
         self._session_turns = 0
         self._pending_user: tuple[str, float] | None = None   # o pedido que ele cortou, e quando
-        self._halted = False
+        self._halted = self._muffled = False
         self._reminder_cuts = 0
         self._image: str | None = None
         self.reflexes, self._ready_line = Reflexes(self.rng), ""
@@ -367,7 +368,7 @@ class Companion:
         free = not (self.busy or (self.work and not self.server.connected) or self._leave_him())
         if self.eyes:
             self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
-        if await self._remind():
+        if await self._remind() or await self._help(lt):
             return
         if self.memory.hushed:
             # Ele pediu silêncio: só volta o resultado do que ele mesmo pediu.
@@ -387,17 +388,20 @@ class Companion:
             game = game or self.eyes.comment(night=self.initiative.is_quiet(lt.tm_hour, self.clock()))
         if not (free or game):
             return
-        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S) or self.sense.here) or (self.work.news() if self.initiative.rested(self.clock()) else self.work.answer())
+        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S) or self.sense.here) or self.work.answer()
         if news and news.kind == "day":
             self.sense.received()   # o bom dia já é a recepção
         quiet = self.initiative.is_quiet(lt.tm_hour, self.clock())
         if not (game or news or self.initiative.rested(self.clock())):
             return
-        trig = game or news or (None if quiet else self.sense.notice()) or (self.eyes and (self.eyes.stuck() or self.eyes.comment(night=quiet))) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
+        room = not self.work or self.work.avisos.room()
+        trig = game or news or (None if quiet or not room else self.sense.notice()) or (self.eyes and (self.eyes.stuck() or self.eyes.comment(night=quiet))) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
         if trig and trig.kind == "silence" and self.work:
             trig = self.body.whim() or self._own_subject(lt.tm_hour) or trig
         if trig:
             context = [*self._time_context(force=True), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
+            if self.work and trig.kind in NOTICES:
+                self.work.avisos.spend()
             context += self.life.context()
             if trig.kind == "back":
                 self.life.feel("voltou")
@@ -407,6 +411,22 @@ class Companion:
                 context.append(f"ele mandou parar com isto, não volte ao assunto: {json.dumps(self.memory.data.avoid, ensure_ascii=False)}")
             prompt = persona.initiative_turn(trig, context, self.memory.data.initiative_lines)
             await self._start_turn(trig.kind, prompt, trigger=trig)
+
+    async def _help(self, lt: time.struct_time) -> bool:
+        """Reunião, prazo, conta, venda e defeito, na hora que `Avisos` decide. Em chamada ou silêncio, só a legenda; sem ele no PC, espera a volta."""
+        now, work = self.clock(), self.work
+        if not work or self.busy or not self.server.connected or not (self.initiative.heard_within(now, NEAR_S) or work.at_panel() or self.sense.here):
+            return False
+        free = not self._leave_him()
+        muffled = self.memory.hushed or self.initiative.is_quiet(lt.tm_hour, now) or (self.sense.busy == "call" and not free)
+        if free and not muffled and work.new_day(lt):
+            return False   # o primeiro encontro do dia já conta tudo isto
+        moments = work.avisos.due(work.board, self.sense.joining, free, muffled, self.sense.busy == "full", self.initiative.rested(now))
+        if not moments:
+            return False
+        trig = work.avisos.tell(moments, muffled, self.sense.received())
+        await self._start_turn("help", persona.initiative_turn(trig, [*self._time_context(force=True), *self.sense.context(), *work.context(), *self.life.context()], self.memory.data.initiative_lines), trigger=trig)
+        return True
 
     def _own_subject(self, hour: int) -> Trigger | None:
         """Um assunto dele, que ela ainda não puxou, no lugar de uma bobagem qualquer."""
@@ -519,12 +539,13 @@ class Companion:
         self._chain, self._last_id = [], None
         self.body.begin(may_show=bool(user_text))
         self._halted = False
+        self._muffled = bool(trigger and trigger.muffled)
         self._set_state(listening=False, thinking=True, speaking=False)
         queue: asyncio.Queue = asyncio.Queue()
         gen: asyncio.Task | None = None
         cancelled = False
         failed = False
-        acted = False
+        acted = worded = False
         try:
             prompt = prompt and await self._prepare_session(prompt)
             gen = asyncio.create_task(self._generate(prompt, queue, trigger is not None))
@@ -538,6 +559,9 @@ class Companion:
                     continue
                 filler_wait = None
                 tag, value = item
+                worded = worded or bool(tag == "seg" and value.text)
+                if tag != "seg" and not worded and trigger and trigger.plain:
+                    await self._say_segment(parse_segment(trigger.plain))   # o modelo falhou ou repetiu uma fala antiga
                 if tag == "done":
                     break
                 if tag == "error":
@@ -639,7 +663,7 @@ class Companion:
         if seg.text or seg.laugh:
             extra = {**({"on_first_audio": on_audio} if on_audio else {}), **({"lang": seg.lang} if seg.lang and self.work else {}),
                      **({"laugh": seg.laugh} if seg.laugh and self.work else {})}
-            coro = self.voice.speak(seg.text, emotion, self._on_mouth, **extra)
+            coro = asyncio.sleep(max(READ_MIN_S, len(seg.text) / READ_CPS)) if self._muffled else self.voice.speak(seg.text, emotion, self._on_mouth, **extra)
             speak = asyncio.ensure_future(coro)
         prev = self._chain[-1] if self._chain else None
         self._chain.append(asyncio.create_task(self._present(prev, seg, emotion, speak)))
@@ -661,9 +685,9 @@ class Companion:
                 return
             sid = self._next_id()
             # O corpo faz o gesto quando a frase soa: vai depois de `say`, e a voz segura os dois.
-            self._send(protocol.say(sid, seg.text, emotion))
+            (self.server.broadcast if self._muffled else self._send)(protocol.say(sid, seg.text, emotion))   # sem voz não há som para a legenda esperar
             self._gesture(seg)
-            self._set_state(thinking=False, speaking=True)
+            self._set_state(thinking=False, speaking=not self._muffled)
             self._partial = seg.text
             await speak
             self._said.append(seg.text)
@@ -692,6 +716,8 @@ class Companion:
             if self._reminder_cuts >= 2:
                 self.reminders.done()
                 self._reminder_cuts = 0
+        if kind == "help" and cancelled and not spoken and not self._halted:
+            self.work.avisos.undo()
         if not spoken and trigger and self.body.moved:
             self.initiative.on_companion_spoke(self.clock(), initiated=trigger.kind in INITIATED_KINDS)   # sem palavras, mas foi a vez dela
         if not spoken and not failed:

@@ -64,12 +64,11 @@ def tone_of(text: str) -> str:
     return "conversou"
 
 
-def _number(value: object) -> float | None:
-    digits = re.sub(r"[^\d,]", "", str(value)).replace(",", ".")
-    try:
-        return float(digits)
-    except ValueError:
-        return None
+def _sales(board: dict[str, Any]) -> int | None:
+    """Vendas de hoje: o cartão escreve "venda" quando é uma e "vendas" quando são mais. Sem o cartão do dia, não há número."""
+    today = board.get("today") or {}
+    value = next((str(f["value"]) for f in today.get("figures", []) if str(f["label"]).startswith("venda")), "0" if today.get("note") else "")
+    return int(value) if value.isdigit() else None
 
 
 def happened(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
@@ -77,12 +76,9 @@ def happened(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
     if "sem-sinal" in (before.get("state"), now.get("state")):
         return []   # os números somem e voltam: não é notícia
     out = []
-    old = {f["label"]: _number(f["value"]) for f in (before.get("today") or {}).get("figures", [])}
-    for f in (now.get("today") or {}).get("figures", []):
-        was, new = old.get(f["label"]), _number(f["value"])
-        if was is not None and new is not None and new > was and re.search(r"venda|pedido", f["label"], re.IGNORECASE):
-            out.append("venda")
-            break
+    was, new = _sales(before), _sales(now)
+    if was is not None and new is not None and new > was:
+        out.append("venda")
     if set(now.get("down") or []) - set(before.get("down") or []):
         out.append("erro")
     if "finished" in before and set(now.get("finished") or []) - set(before["finished"] or []):
