@@ -20,6 +20,8 @@ from .speech import models_dir
 
 log = logging.getLogger("companion.natural")
 RATE = 24000
+# Os pesos exatos da voz que ele aprovou. Sem isto, um lançamento do autor troca a voz dela no reinício seguinte.
+REVISION = "1d01f1defb43f71f35869675f0dd00be3a366ed1"
 LANGS = {"pt": "pt-BR", "en": None, "es": None, "fr": None, "it": None, "de": None}
 FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
 
@@ -44,7 +46,7 @@ class NaturalVoice:
         from pokka import PokkaTTS
 
         t0 = time.monotonic()
-        self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="pokka", backend="cpu")
+        self._engine = PokkaTTS.from_pretrained("bgub/pokka", variant="pokka", revision=REVISION, backend="cpu")
         self._tones = {f.stem: self._tone(f) for f in self.folder.glob("*.flac")}
         for f in sorted(self.folder.glob("risos/*.flac")):
             self._laughs.setdefault(f.stem.partition("-")[0], []).append(sf.read(f, dtype="float32")[0])
