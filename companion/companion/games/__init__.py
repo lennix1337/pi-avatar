@@ -60,6 +60,7 @@ class Games:
         self.seats: list[Seat] = []
         self.seat: Seat | None = None    # o jogo em que ela está: um por vez
         self.paused = ""                 # o jogo que ele mandou parar
+        self._opening = ""               # o que ela abriu na tela dele e ainda não ligou
         self._gone: dict[str, tuple[float, Seat]] = {}
         self._advice: tuple[str, float, int] | None = None   # o que ele disse, quando, e quantas jogadas ela fez depois
         self._line: tuple[str, float] | None = None          # a fala pronta, e até quando vale
@@ -146,6 +147,7 @@ class Games:
         elif verb == "jogar" and (self.seat or line_key(rest) in map(line_key, self.pages)):
             wanted = next((s for s in self.seats if line_key(s.name) == line_key(rest)), None)
             if not wanted and (page := next((p for title, (p, _) in self.pages.items() if line_key(title) == line_key(rest)), None)) is not None:
+                self._opening = line_key(rest)   # quando ele ligar, é nele que ela joga
                 self.open_url(f"{self.address}/{page}")
                 return None
             if not wanted and line_key(rest):
@@ -177,7 +179,8 @@ class Games:
                 seat.last, seat.standing = before.last, before.standing
             if self.paused == seat.name and self.clock() - at > BACK_S:
                 self.paused = ""
-            if not self.seat or self.seat.name == seat.name:
+            if not self.seat or self.seat.name == seat.name or line_key(seat.name) == self._opening:
+                self._opening = ""
                 self._sit(seat)
         if seat is self.seat:
             if command in ("actions/force", "startup"):
