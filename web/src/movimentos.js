@@ -34,17 +34,18 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     return prontos.get(nome);
   }
 
-  /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "acaso" cede a qualquer um. */
+  /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "casa", o que ela faz no quarto, e "mao", o que leva nas mãos, ficam por baixo dos gestos; "acaso" cede a qualquer um. */
   async function por(nome, papel, { vezes, ritmo = 1, inicio = 0, segundos, ponto, toca } = {}) {
     const ficha = catalogo()[nome], ehPostura = papel === 'postura', vez = ehPostura ? 0 : (pedido += 1); if (!ficha) return;
     const clipe = await preparar(nome).catch(() => undefined);
     // Enquanto o arquivo baixava, a postura mudou ou outro gesto foi pedido.
     if (!clipe || (ehPostura ? postura !== nome : vez !== pedido)) return;
     const mesmo = pilha.find((c) => c.nome === nome);
-    if (mesmo) { if (ehPostura) mesmo.saindo = false; return; }
-    for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
+    if (mesmo) { if (ehPostura || papel === 'casa') { mesmo.saindo = false; mesmo.fim = vezes ? mesmo.fim : Infinity; } return; }
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
     const entra = (pilha.length || comOrbe()) && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
+    // No quarto, sentada, o clipe de antes espera o novo chegar: no meio dos dois ela ficaria de pé.
+    for (const c of pilha) if (papel === 'casa' && c.papel === papel) c.fim = min(c.fim, c.tempo + entra + c.ficha.out); else if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto, toca }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
@@ -70,14 +71,18 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
     /** Um movimento que ela inventou (`corpolivre.js`): entra na pilha como um gesto, sem clipe por baixo. */
     compor(livre) {
+      const papel = livre.papel ?? 'gesto';
       // O que estava em cena só sai quando as mãos novas chegam: antes disso elas voltariam ao orbe no meio do caminho.
-      const { ficha, segundos, chega } = livre; pedido += 1; for (const c of pilha) if (c.papel !== 'postura') { if (chega) c.fim = min(c.fim, c.tempo + chega + c.ficha.out); else c.saindo = true; }
-      pilha.push({ nome: '', papel: 'gesto', ficha, livre, clipe: { acoes: [], duration: segundos }, entra: pilha.length || comOrbe() ? max(ficha.in, TROCA) : ficha.in, ritmo: 1, inicio: 0, p: 0, tempo: 0, fim: ficha.loop ? Infinity : segundos });
+      const { ficha, segundos, chega } = livre; pedido += 1; for (const c of pilha) if (!['postura', 'casa', papel === 'gesto' ? 'mao' : ''].includes(c.papel)) { if (chega) c.fim = min(c.fim, c.tempo + chega + c.ficha.out); else c.saindo = true; }
+      pilha.push({ nome: '', papel, ficha, livre, clipe: { acoes: [], duration: segundos }, entra: pilha.length || comOrbe() ? max(ficha.in, TROCA) : ficha.in, ritmo: 1, inicio: 0, p: 0, tempo: 0, fim: ficha.loop ? Infinity : segundos });
     },
     /** Ele falou por cima: o que ela inventou acaba com a fala. */
     interromper() { for (const c of pilha) if (c.livre) c.saindo = true; },
     /** Ela foi embora: o que estava fazendo acaba. */
     largar() { for (const c of pilha) c.saindo = true; postura = undefined; falando = false; },
+    /** O que ela faz no quarto (`morar.js`): dura até `desmorar` ou outro clipe de casa. */
+    morar(nome, como) { por(nome, 'casa', como); },
+    desmorar(so) { for (const c of pilha) if (so ? c.papel === so : c.papel === 'casa' || c.papel === 'mao') c.saindo = true; },
     /** Uma dança presa à música: `ponto()` diz de 0 a 1 onde ela está. */
     dancar(nome, compasso) { por(nome, 'gesto', compasso); },
     estado({ speaking, thinking, listening }) {
