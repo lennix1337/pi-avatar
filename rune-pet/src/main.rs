@@ -11,6 +11,7 @@
 
 mod animation;
 mod audio;
+mod beat;
 mod card;
 mod characters;
 mod companion;
@@ -238,6 +239,11 @@ pub struct PetAppState {
     conv: Conversation,
     /// What she does of her own accord.
     moments: moments::Moments,
+    dancer: beat::Dancer,
+    dancing: bool,
+    dance: Option<gait::Cue>,
+    /// A steady beat to show her dancing without music.
+    pretend_beat: Option<beat::Beat>,
     /// Seconds without input on this PC, and the hour.
     idle_and_hour: Option<(u32, u16)>,
 }
@@ -297,6 +303,10 @@ impl PetAppState {
             view: View::small(&figure),
             screen: Screen { bounds: work_area, work: work_area, scale },
             moments: moments::Moments::load(&root.join("models/anim"), seed),
+            dancer: beat::Dancer::default(),
+            dancing: false,
+            dance: None,
+            pretend_beat: None,
             idle_and_hour: None,
             root,
             next: None,
@@ -423,7 +433,7 @@ impl PetAppState {
         let snap = self.pet.snapshot();
         let m = self.manners;
         let flags: String = [(m.glass, 'g'), (m.in_the_way, 'w'), (m.calm, 'c'), (m.hide, 'h'), (m.wanted, 'q')].iter().filter(|f| f.0).map(|f| f.1).collect();
-        format!("{at:.4},{:.2},{:?},{},{:.2},{cost:.2},{flags}/{}/{}/{}\n", dt * 1000.0, snap.mode, snap.cue.map_or("", |c| c.clip), self.step_ms, self.told.0, self.told.1, snap.x)
+        format!("{at:.4},{:.2},{:?},{},{:.2},{cost:.2},{flags}/{}/{}/{}\n", dt * 1000.0, snap.mode, snap.cue.or(self.dance).map_or("", |c| c.clip), self.step_ms, self.told.0, self.told.1, snap.x)
     }
 
     pub fn take_film(&mut self) -> Vec<(EvaluatedPose, glam::Vec3)> {
@@ -749,6 +759,10 @@ impl PetAppState {
         let middle = (self.screen.work.x + self.screen.work.width / 2) as f32;
         match part[0] {
             "climb" => self.pet.show_climb(part.get(1).copied().unwrap_or("side"), middle, edge(2)),
+            "dance" if self.pretend_beat.is_none() => {
+                let period = 60.0 / part.get(1).and_then(|v| v.parse::<f32>().ok()).unwrap_or(120.0);
+                self.pretend_beat = Some(beat::Beat { at: Instant::now(), period });
+            }
             "fall" => {
                 let why = match part.get(1) { Some(&"hop") => stunt::Cause::Hop, Some(&"gone") => stunt::Cause::Gone, _ => stunt::Cause::Dropped };
                 self.pet.show_fall(why, part.get(2).copied().unwrap_or("air_flail"), part.get(3).copied().unwrap_or("land_sit"), middle, edge(4));
@@ -814,8 +828,13 @@ impl PetAppState {
             night: self.idle_and_hour.is_some_and(|(_, hour)| !(6..23).contains(&hour)),
         };
         self.pet.set_feeling(feeling);
-        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager());
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager() || self.dancing);
         let mut snap = self.pet.step(dt_sec);
+        let at_ease = matches!(snap.mode, PetMode::Idle | PetMode::Sit) && snap.cue.is_none() && mood_override.is_none() && !talking && !big && !self.card_shown && !self.drag_active && !self.manners.calm && !self.stream.away;
+        let dance = self.dancer.step(dt_sec, self.pretend_beat.or_else(beat::now), at_ease, snap.mode == PetMode::Sit);
+        self.dancing = dance.is_some() && snap.mode == PetMode::Idle;
+        self.dance = dance;
+        snap.cue = snap.cue.or(dance);
 
         self.note_sec = (self.note_sec - dt_sec).max(0.0);
         self.glide(dt_sec);
@@ -826,7 +845,7 @@ impl PetAppState {
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
             // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.has_ice();
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.has_ice();
             self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
             self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
@@ -1362,6 +1381,7 @@ fn setup(s: &mut PetAppState, waker: Waker) {
             companion::start(addr.clone(), companion_waker);
             keys::start(&config::talk_key());
             eyes::start();
+            beat::start();
             if config::mic_open() {
                 audio::open_mic(true);
             }
@@ -2104,7 +2124,8 @@ fn scene_fit(s: &mut PetAppState) {
         s.conv.step(1.0 / 60.0);
         s.stream.step(1.0 / 60.0, None, kind == "lip", s.conv.loudness());
         s.blender.set_conversation(s.conv.frame());
-        let cue = s.pet.step(1.0 / 60.0).cue;
+        // `dance` holds the clip by its name to a beat of 120 in a minute.
+        let cue = s.pet.step(1.0 / 60.0).cue.or_else(|| (kind == "dance").then(|| beat::on_beat(name, i as f32 / 30.0)).flatten());
         s.blender.step(BlenderInput {
             dt_sec: 1.0 / 60.0,
             target_pose: if kind == "pose" { pose } else { "idle" },
@@ -2337,6 +2358,9 @@ fn main() {
     win32::ensure_dpi_awareness();
     if std::env::args().any(|a| a == "--time-eyes") {
         return eyes::time();
+    }
+    if std::env::args().any(|a| a == "--time-beat") {
+        return beat::time();
     }
 
     let cli = parse_cli();
