@@ -5,13 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import tempfile
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import AsyncIterator, Callable
 
 log = logging.getLogger("companion.llm")
+QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
+SPARE_S = 600   # por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
 
 
 class LLMError(RuntimeError):
@@ -40,9 +44,10 @@ class LLM(ABC):
 
 class PiRpcLLM(LLM):
     def __init__(self, command: str | list[str], model: str, system_prompt: str, thinking: str = "off",
-                 timeout: float = 40.0, workdir: Path | None = None):
+                 timeout: float = 40.0, workdir: Path | None = None, spare: str = ""):
         self.command = command
-        self.model = model
+        self.model, self.spare = model, spare
+        self._in_use, self._spare_until = model, 0.0
         self.system_prompt = system_prompt
         self.thinking = thinking
         self.timeout = timeout
@@ -65,7 +70,7 @@ class PiRpcLLM(LLM):
         base = list(self.command) if isinstance(self.command, list) else [shutil.which(self.command) or self.command]
         args = [*base, "--mode", "rpc", "--no-session", "--no-tools", "--no-extensions", "--no-skills",
                 "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--offline",
-                "--model", self.model, "--thinking", self.thinking,
+                "--model", self._in_use, "--thinking", self.thinking,
                 "--system-prompt", str(prompt_file)]
         return args
 
@@ -193,9 +198,33 @@ class PiRpcLLM(LLM):
         except (asyncio.TimeoutError, LLMError, OSError):
             await self._restart()
 
+    async def _use(self, model: str) -> None:
+        if model == self._in_use:
+            return
+        provider, _, name = model.partition("/")
+        resp = await self._command({"type": "set_model", "provider": provider, "modelId": name})
+        if not resp.get("success"):
+            raise LLMError(str(resp.get("error")))
+        self._in_use = model
+        log.info("conversa com %s", model)
+
     async def stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
+        spoke = False
+        try:
+            async for chunk in self._stream(prompt, image):
+                spoke = True
+                yield chunk
+        except LLMError as exc:
+            if spoke or not self.spare or self._in_use == self.spare or not QUOTA_ERROR.search(str(exc)):
+                raise
+            self._spare_until = time.monotonic() + SPARE_S
+            async for chunk in self._stream(prompt, image):
+                yield chunk
+
+    async def _stream(self, prompt: str, image: str | None = None) -> AsyncIterator[str]:
         async with self._lock:
             await self._ready()
+            await self._use(self.spare if time.monotonic() < self._spare_until else self.model)
             sink: asyncio.Queue = asyncio.Queue()
             self._sink = sink
             finished = False
