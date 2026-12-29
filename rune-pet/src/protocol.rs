@@ -248,6 +248,8 @@ pub enum Incoming {
     Sound(u64, crate::sound::Order),
     /// He asked for a program or a site.
     Launch(u64, crate::launch::Launch),
+    /// He asked for one of her tricks.
+    Trick(u64, crate::pet_state::Trick),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
     /// For so many seconds he can speak without calling her; below zero, always.
@@ -366,6 +368,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             let what = string(&v, "site").map(|s| Launch::Site(s.into())).or_else(|| string(&v, "program").map(|s| Launch::Program(s.into())))?;
             Some(Incoming::Launch(v.get("id")?.as_u64()?, what))
         }
+        "trick" => Some(Incoming::Trick(v.get("id")?.as_u64()?, crate::pet_state::Trick::read(string(&v, "name")?)?)),
         "attend" => Some(Incoming::Attend(v.get("for")?.as_f64()? as f32)),
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),

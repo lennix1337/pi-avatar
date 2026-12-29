@@ -103,7 +103,7 @@ impl Stunt {
     }
 
     /// Seconds from now to its end.
-    fn lasts(&self) -> f32 {
+    pub fn lasts(&self) -> f32 {
         self.beats.iter().map(|b| (b.to - b.from) / b.pace).sum()
     }
 

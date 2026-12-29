@@ -11,6 +11,11 @@ STEP = 20   # "abaixa o volume", sem dizer quanto
 MEDIA = {"pausar": "pause", "tocar": "play", "proxima": "next", "próxima": "next", "anterior": "previous"}
 NOTHING_PLAYS = "[confused] Ué, não achei nada tocando aqui."
 NO_PET = "[confused] Não alcancei o som do seu PC agora."
+NO_BODY = "[embarrassed] Isso eu só faço solta na sua área de trabalho."
+TRICKS = {"subir": "up", "descer": "down", "soldados": "soldiers", "coluna": "pillar", "degraus": "steps", "patins": "skate", "rampa": "ramp", "espiritos": "spirits", "espíritos": "spirits"}
+# O que o pet responde quando não dá, e o que ela diz no lugar.
+WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminui uma?", "já em cima": "[teasing] Ué, eu já estou em cima.", "já no chão": "[teasing] Mas eu já estou no chão.",
+           "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro."}
 
 
 def parse(arg: str) -> dict | None:
@@ -45,12 +50,21 @@ class Instant:
         self.server = server
         self._ids = 0
         self._asked: dict[int, asyncio.Future] = {}
+        self._why = ""   # por que o último pedido não deu
 
     async def sound(self, arg: str) -> str | None:
         """Devolve a frase a dizer quando não deu certo."""
         what = parse(arg)
         ok = await self._ask({"t": "sound", **what}, ANSWER_S) if what else None
         return None if ok else NOTHING_PLAYS if ok is False and arg.strip().lower() in MEDIA else NO_PET
+
+    async def trick(self, arg: str) -> str | None:
+        """Uma façanha do corpo que ele pediu. Devolve a frase a dizer quando não dá."""
+        name = TRICKS.get(arg.strip().lower())
+        if not name:
+            return "[confused] Essa magia eu não conheço."
+        ok = await self._ask({"t": "trick", "name": name}, ANSWER_S)
+        return None if ok else WHY_NOT.get(self._why if ok is False else "", NO_BODY)
 
     async def open(self, name: str, his: str) -> bool:
         """Um programa instalado ou um site; `False` quando não achou, e aí é com as mãos."""
@@ -76,4 +90,5 @@ class Instant:
     def done(self, msg: dict) -> None:
         future = self._asked.get(msg.get("id"))
         if future and not future.done():
+            self._why = str(msg.get("why") or "")
             future.set_result(msg.get("ok") is True)

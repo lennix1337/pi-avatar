@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from ..brain.initiative import Trigger, line_key
 from .diary import Diary
+from .instant import NO_BODY
 
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
@@ -209,6 +210,8 @@ class Work:
             self._spawn(self._use_hands(his))
         elif name == "som":
             return await self.instant.sound(arg) if self.instant else "[confused] Não alcanço o som desse PC."
+        elif name == "magia":
+            return await self.instant.trick(arg) if self.instant else NO_BODY
         elif name == "jogo":
             return await self.game.order(arg) if self.game else "[confused] Ainda não tenho um mundo para entrar."
         elif name == "abrir":
