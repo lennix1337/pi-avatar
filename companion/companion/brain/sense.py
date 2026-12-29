@@ -11,6 +11,7 @@ BUSY = {"typing": "digitando", "call": "em uma chamada", "full": "com um filme o
 NOTICES = {
     "back": "ele voltou para o PC depois de {minutes} minutos fora. Receba em uma frase curta e, se algo do quadro mudou ou espera por ele, diga só o mais importante",
     "long_work": "ele está no PC há {minutes} minutos sem parar. Puxe a orelha dele com carinho para uma pausa curta, com uma ideia concreta; sem sermão de saúde",
+    "deaf": "o microfone que ele deixou aberto para falar com você não manda som nenhum há uns vinte minutos: o fone deve estar desligado ou no mudo do próprio botão. Avise em uma ou duas frases, com leveza, para ele conferir. Não tenha certeza da causa",
     "memory": "o PC dele está ficando sem memória: {detail}. Avise em uma frase e diga o que fechar. Não invente outro programa",
     "disk": "o disco do PC dele está quase cheio: {detail}. Avise em uma frase e ofereça limpar o que é seguro",
 }

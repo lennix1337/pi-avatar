@@ -85,6 +85,8 @@ const GLASS: f32 = 0.3;
 /// Nothing touched for this long is an empty chair; a film or a song is watched for longer without a hand on anything.
 const AWAY_SEC: u32 = 600;
 const WATCHING_SEC: u32 = 2700;
+/// Twenty minutes of one look every five seconds: a headset with a noise gate is silent for less than that.
+const DEAF_LOOKS: u32 = 240;
 
 /// His PC, looked at every few seconds from another thread.
 #[derive(Default)]
@@ -97,6 +99,9 @@ struct Pc {
     full_for: u32,
     told_memory: Option<Instant>,
     told_disk: Option<Instant>,
+    /// Looks in a row, with him here, in which the open microphone gave nothing.
+    deaf_for: u32,
+    told_deaf: Option<Instant>,
     lines: Vec<String>,
 }
 
@@ -110,6 +115,11 @@ impl Pc {
         let still = win32::local_idle_and_hour().map_or(0, |(idle, _)| idle);
         self.away = still > AWAY_SEC && (still > WATCHING_SEC || reading::playing().is_none());
         eyes::set_alone(self.away && !self.call && !self.game);
+        self.deaf_for = if self.away { 0 } else if audio::deaf() { self.deaf_for + 1 } else { 0 };
+        if self.deaf_for >= DEAF_LOOKS && due(self.told_deaf, 24) {
+            self.told_deaf = Some(Instant::now());
+            self.lines.push(protocol::notice_line("deaf", 0, ""));
+        }
         let (memory, disk) = win32::health();
         self.full_for = if memory >= MEMORY { self.full_for + 1 } else { 0 };
         // For half a minute, not for a moment.
@@ -2369,6 +2379,9 @@ fn main() {
     win32::ensure_dpi_awareness();
     if std::env::args().any(|a| a == "--time-eyes") {
         return eyes::time();
+    }
+    if std::env::args().any(|a| a == "--time-mic") {
+        return audio::time_mic();
     }
     if std::env::args().any(|a| a == "--time-beat") {
         return beat::time();
