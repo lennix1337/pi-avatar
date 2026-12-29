@@ -1,0 +1,11 @@
+{
+  "name": "rika-jogo",
+  "private": true,
+  "type": "module",
+  "description": "O corpo da Rika no Minecraft",
+  "dependencies": {
+    "mineflayer": "^4.37.1",
+    "mineflayer-collectblock": "^1.6.0",
+    "mineflayer-pathfinder": "^2.4.5"
+  }
+}

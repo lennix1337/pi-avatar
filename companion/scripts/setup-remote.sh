@@ -18,6 +18,8 @@ done
 for f in onnx/{tts.json,unicode_indexer.json,duration_predictor.onnx,text_encoder.onnx,vector_estimator.onnx,vocoder.onnx} voice_styles/F{1,2,3,4,5}.json; do
   get "$hf/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/$f" "$HOME/.cache/supertonic3/$f"
 done
+# O corpo do Minecraft pesa 550 MB: só vem quando há um mundo configurado.
+! grep -qs '"game_server": *"[^"]' "$HOME/.config/pi-avatar/companion.json" || npm --prefix jogo ci --silent --no-audit --no-fund
 [ "${1:-}" = --service ] || exit 0
 # Já foi um serviço do usuário.
 if [ -e "$HOME/.config/systemd/user/rika.service" ]; then systemctl --user disable -q --now rika; rm -f "$HOME/.config/systemd/user/"{rika.service,voz.slice}; systemctl --user daemon-reload; fi

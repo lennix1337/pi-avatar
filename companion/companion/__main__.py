@@ -63,6 +63,7 @@ def create_remote(cfg: Config):
     from .remote.bodies import BodyServer
     from .remote.diary import Diary
     from .remote.eyes import Eyes
+    from .remote.game import Game
     from .remote.hands import Hands
     from .remote.openers import openers
     from .remote.natural import NaturalVoice
@@ -89,6 +90,8 @@ def create_remote(cfg: Config):
     if r.eyes_model:
         work.eyes = Eyes(server, cfg.pi_command, r.eyes_model)
         server.on_glance = work.eyes.shown
+    if r.game_server:
+        work.game = Game(r.game_server, cfg.name)
     work.day_file = cfg.profile / "dia"
     work.at_panel = lambda: any(b.kind == "painel" and b.used_at and time.monotonic() - b.used_at < NEAR_S for b in server.bodies)
     work.screen = lambda: server.last_used.screen if server.last_used else ""
