@@ -286,12 +286,13 @@ impl Stream {
         self.save_in = Some(SAVE_DELAY_SEC);
     }
 
-    /// The canvas for a screen: the largest size with every arm open.
+    /// The canvas for a screen: the largest size with every arm open, less what would hang above the screen.
     pub fn canvas_size(&self, screen_height: f32, scale: f32) -> (i32, i32) {
         let big = Lens::big(&self.figure);
         let small = PET_WINDOW_HEIGHT * scale / SMALL_HEIGHT;
         let largest = (SIZES.1 * screen_height / big.height).max(small);
         let height = ((self.figure.top - big.floor) * largest).max((self.figure.top - Lens::small().floor) * small);
+        let height = height.min(screen_height + PET_WINDOW_HEIGHT * scale * 0.03);
         (2 * (self.figure.half * largest).ceil() as i32, height.ceil() as i32)
     }
 
