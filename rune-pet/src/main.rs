@@ -683,6 +683,13 @@ impl PetAppState {
             self.last_env_poll_t = now_sec;
             let (wa, scale) = (self.screen.work, self.screen.scale);
             self.pet.set_environment(wa, scale);
+            if let Some(id) = self.pet.tracked_window_id().filter(|_| self.pet.has_frost())
+                && let Some((from, to)) = win32::edge_in_sight(id, self.my_pid, self.pet.sit_anchor_center_x())
+            {
+                // Nor beyond where she can be drawn.
+                let c = self.view.canvas;
+                self.pet.see_edge(id, from.max(c.x), to.min(c.right()));
+            }
             if self.pet.tracked_window_id().is_none() {
                 self.cached_candidates = win32::find_sit_candidates(self.my_pid, wa, scale);
                 self.pet.sync_window_candidates(&self.cached_candidates);
@@ -787,7 +794,7 @@ impl PetAppState {
         let edge = |i: usize| part.get(i).and_then(|v| v.parse().ok()).unwrap_or(600);
         let middle = (self.screen.work.x + self.screen.work.width / 2) as f32;
         match part[0] {
-            "climb" => self.pet.show_climb(part.get(1).copied().unwrap_or("side"), middle, edge(2)),
+            "climb" => self.pet.show_climb(part.get(1).copied().unwrap_or("side"), middle, edge(2), part.get(3).and_then(|v| v.parse().ok()).unwrap_or(-200)),
             "dance" if self.pretend_beat.is_none() => {
                 let period = 60.0 / part.get(1).and_then(|v| v.parse::<f32>().ok()).unwrap_or(120.0);
                 self.pretend_beat = Some(beat::Beat { at: Instant::now(), period });
@@ -874,7 +881,7 @@ impl PetAppState {
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
             // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.has_ice();
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.pet.ice().moves();
             self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
             self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
@@ -2219,11 +2226,13 @@ impl Trace {
     }
 }
 
-/// `RIKA_STUNT` is `how pixels`, as in `slip 700`: the way up to an edge that high over her floor.
-fn stunt_of(default: &str) -> (&'static str, i32) {
+/// `RIKA_STUNT` is `how pixels from`, as in `pillar 700 60`: the way up to an edge that high over her floor, on a window
+/// that begins so many pixels right of her.
+fn stunt_of(default: &str) -> (&'static str, i32, i32) {
     let what: &'static str = Box::leak(std::env::var("RIKA_STUNT").unwrap_or_else(|_| default.into()).into_boxed_str());
-    let (how, edge) = what.split_once(' ').unwrap_or((what, "600"));
-    (how, edge.parse().unwrap_or(600))
+    let part: Vec<&'static str> = what.split(' ').collect();
+    let number = |i: usize, or: i32| part.get(i).and_then(|v| v.parse().ok()).unwrap_or(or);
+    (part[0], number(1, 600), number(2, -200))
 }
 
 /// The pet as it runs, from its first frame, with something happening at 0.5 s.
@@ -2246,8 +2255,8 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
             }
             ("climb", 12) => {
-                let (how, edge) = stunt_of("side 620");
-                s.pet.show_climb(how, 1000.0, edge);
+                let (how, edge, from) = stunt_of("side 620");
+                s.pet.show_climb(how, 1000.0, edge, from);
             }
             ("fall", 12) => {
                 let what = std::env::var("RIKA_STUNT").unwrap_or_default();

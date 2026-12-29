@@ -15,6 +15,11 @@ const SETTLE_STEPS: usize = 90;
 
 /// Least gravity of hair and skirts: without it a strand that an arm lifted would stay in the air.
 const FALL: f32 = 0.28;
+/// The most a long strand bends at her head and at each joint after it, in radians, and how much heavier than its
+/// model says it is: she falls and leaps, which the model never had to.
+const ROOT_BEND: f32 = 1.92;
+const BEND: f32 = 0.61;
+const LONG_WEIGHT: f32 = 1.5;
 /// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
 const HAIR_AIR: (f32, f32) = (0.07, 0.15);
 const CLOTH_AIR: (f32, f32) = (0.05, 0.03);
@@ -30,6 +35,10 @@ struct Joint {
     tail: Vec3,
     stiffness: f32,
     drag: f32,
+    /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
+    rush: f32,
+    /// The most it bends from the joint before it: hair curves, it does not fold.
+    bend: f32,
     gravity: Vec3,
     radius: f32,
     colliders: Range<usize>,
@@ -153,7 +162,8 @@ impl Springs {
                     let breeze = joint.air.0 + joint.air.1 * gust;
                     let wind = (breeze * Vec3::new(0.45 + 0.8 * wave.sin() + 0.35 * (wave * 2.3 + 1.0).sin(), 0.35 * (wave * 1.4 + 2.0).sin(), 0.8 * (wave * 0.73 + 2.0).sin())
                         + state.pushed(head)) * joint.loose;
-                    tip += (*current - *previous) * (1.0 - joint.drag) + (axis * joint.stiffness + joint.gravity + wind) * STEP;
+                    let going = *current - *previous;
+                    tip += going * (1.0 - joint.drag) / (1.0 + joint.rush * going.length() / length.max(1e-4)) + (axis * joint.stiffness + joint.gravity + wind) * STEP;
                     tip = head + (tip - head).normalize_or(axis) * length;
                     for i in joint.colliders.clone() {
                         let (from, line, inverse) = state.walls[i];
@@ -164,6 +174,12 @@ impl Springs {
                             tip += away.normalize_or(axis) * (reach - away.length());
                             tip = head + (tip - head).normalize_or(axis) * length;
                         }
+                    }
+                    let way = (tip - head).normalize_or(axis);
+                    let angle = axis.angle_between(way);
+                    if angle > joint.bend {
+                        let turn = Quat::from_axis_angle(axis.cross(way).normalize_or(axis.any_orthonormal_vector()), joint.bend);
+                        tip = head + turn * axis * length;
                     }
                     let down = joint.radius * scale - head.y;
                     if floor && tip.y - head.y < down && down.abs() < length {
@@ -292,7 +308,9 @@ impl SpringBone {
                     stiffness: j.stiffness * if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 },
                     // Without any drag it would ring for ever.
                     drag: if hair { mix(0.36, 0.17, long) } else { j.drag_force.clamp(0.12, 1.0) },
-                    gravity: if j.gravity_power < least { Vec3::NEG_Y * least } else { Vec3::from(j.gravity_dir) * j.gravity_power },
+                    rush: if hair { 3.0 } else { 0.0 },
+                    bend: if hair && long > 0.0 { if link == 0 { ROOT_BEND } else { BEND } } else { std::f32::consts::PI },
+                    gravity: if hair && long > 0.0 { Vec3::NEG_Y * j.gravity_power.max(least) * LONG_WEIGHT } else if j.gravity_power < least { Vec3::NEG_Y * least } else { Vec3::from(j.gravity_dir) * j.gravity_power },
                     radius: j.hit_radius,
                     colliders: colliders.clone(),
                     phase: tip * 1.9 + if hair { 0.0 } else { strand as f32 * 0.7 },

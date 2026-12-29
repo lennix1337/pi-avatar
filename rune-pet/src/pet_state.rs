@@ -363,6 +363,8 @@ pub struct PetStateMachine {
     slope: f32,
     /// Until a few small spirits come by.
     visit: f32,
+    /// The window she sits on and how much of its edge is in sight.
+    edge: Option<(u64, i32, i32)>,
     sit_window: Option<WindowCandidate>,
     candidate_window: Option<WindowCandidate>,
     window_candidates: Vec<WindowCandidate>,
@@ -428,6 +430,7 @@ impl PetStateMachine {
             skated: 0.0,
             slope: 0.0,
             visit: 150.0,
+            edge: None,
             sit_window: None,
             candidate_window: None,
             window_candidates: Vec::new(),
@@ -895,6 +898,10 @@ impl PetStateMachine {
         }
         if self.surface != Surface::Window || self.dragging {
             self.ice.shatter(|p| p.shape == Shape::Frost);
+        } else if let Some(win) = self.sit_window {
+            let (left, right) = (win.rect.x, win.rect.right());
+            let (from, to) = self.edge.filter(|e| e.0 == win.id).map_or((left, right), |e| (e.1.max(left), e.2.min(right)));
+            self.ice.along((from as f32, to as f32), [from == left, to == right]);
         }
         self.ice.step(dt, (her.0, her.1 - sole));
     }
@@ -1080,11 +1087,20 @@ impl PetStateMachine {
         }
     }
 
-    /// For the captures: up onto a window whose edge is this many pixels over her floor.
-    pub fn show_climb(&mut self, how: &'static str, x: f32, edge: i32) {
+    /// The stretch of the edge under her that is in sight, for what grows on it.
+    pub fn see_edge(&mut self, window: u64, from: i32, to: i32) {
+        self.edge = Some((window, from, to));
+    }
+
+    pub fn has_frost(&self) -> bool {
+        self.ice.has(|p| p.shape == Shape::Frost)
+    }
+
+    /// For the captures: up onto a window whose edge is this many pixels over her floor, `from` pixels right of her.
+    pub fn show_climb(&mut self, how: &'static str, x: f32, edge: i32, from: i32) {
         self.x = x;
         let side = matches!(how, "side" | "slip");
-        let left = if side { (self.anchor().0 + stunt::HOLD * self.hips_px()) as i32 } else { x as i32 - 200 };
+        let left = if side { (self.anchor().0 + stunt::HOLD * self.hips_px()) as i32 } else { self.anchor().0 as i32 + from };
         let rect = Rect { x: left, y: self.work_area.bottom() - edge, width: 700, height: edge };
         self.climb(WindowCandidate { id: 1, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true; 2] }, how, false);
     }
@@ -1257,12 +1273,9 @@ impl PetStateMachine {
             return;
         } else if moved != (0, 0) {
             let hips = self.hips_px();
-            match &mut self.stunt {
-                Some(stunt) if !stunt.holds => stunt.aim([moved.0 as f32 / hips, -moved.1 as f32 / hips]),
-                _ => {
-                    self.x += moved.0 as f32;
-                    self.y += moved.1 as f32;
-                }
+            if !self.stunt.as_mut().is_some_and(|s| s.aim([moved.0 as f32 / hips, -moved.1 as f32 / hips])) {
+                self.x += moved.0 as f32;
+                self.y += moved.1 as f32;
             }
         }
         self.sit_window = Some(live);
@@ -1535,7 +1548,9 @@ impl PetStateMachine {
                         self.y = sit_window_y(win.rect, self.scale) as f32;
                         self.enter_mode(PetMode::Sit, 4.5);
                         if self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
-                            self.ice.add(Piece::new(Shape::Frost, self.anchor(), 0.2, 9_999.0).follows(Follow::Her));
+                            // As high over her soles as the edge is.
+                            let tall = scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32 - SOLE_DIP * self.scale as f32;
+                            self.ice.add(Piece { tall, ..Piece::new(Shape::Frost, self.anchor(), 0.2, 9_999.0).follows(Follow::Her) });
                         }
                     }
                     Some(_) => self.begin_fall(Cause::Gone),
