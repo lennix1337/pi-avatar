@@ -67,6 +67,7 @@ class BodyServer:
         self.on_leave: Callable[[Body], None] | None = None
         self.on_look: Callable[[str], None] | None = None   # ele escolheu outra personagem em um dos corpos
         self.on_halt: Callable[[], None] | None = None
+        self.on_glance: Callable[[dict[str, Any]], None] | None = None
         self.on_act: Callable[[Body, dict[str, Any]], None] | None = None
         self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
@@ -233,6 +234,9 @@ class BodyServer:
             if self.on_look and isinstance(msg.get("name"), str) and 0 < len(msg["name"]) <= 80:
                 self.on_look(msg["name"])
                 self.broadcast({"t": "look", "name": msg["name"]}, but=body)
+        elif kind == "glance":
+            if self.on_glance:
+                self.on_glance(msg)
         elif kind == "halt":
             if self.on_halt:
                 self.on_halt()

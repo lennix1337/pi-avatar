@@ -54,6 +54,7 @@ class Work:
                  on_change: Callable[[dict[str, Any]], None] = lambda board: None, open_url: Callable[[str], None] = lambda url: None):
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
+        self.eyes = None   # `Eyes`, quando um corpo pode mostrar a tela dele
         self.screen: Callable[[], str] = lambda: ""
         self.day_file: Path | None = None
         self.at_panel: Callable[[], bool] = lambda: False

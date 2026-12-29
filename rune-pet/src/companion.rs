@@ -124,6 +124,13 @@ pub fn send(line: String) {
     }
 }
 
+/// As if the companion had said it.
+pub fn receive(msg: Incoming) {
+    if let Some(link) = LINK.get() {
+        link.inbox.push(msg);
+    }
+}
+
 /// Tells the companion the user poked the avatar.
 pub fn send_poke(kind: PokeKind) {
     send(protocol::poke_line(kind));

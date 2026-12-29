@@ -17,6 +17,7 @@ mod companion;
 mod config;
 mod conversation;
 mod delight;
+mod eyes;
 mod gait;
 mod harness;
 mod ice;
@@ -28,6 +29,8 @@ mod pacing;
 mod pet_state;
 mod poses;
 mod props;
+mod reading;
+mod reflex;
 mod protocol;
 mod renderer;
 mod sense;
@@ -1004,6 +1007,7 @@ impl PetAppState {
                     self.open_url = Some(url.clone());
                 }
             }
+            Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Home { here } => self.elsewhere = !here,
             Incoming::Lost => {
                 self.elsewhere = false;
@@ -1145,6 +1149,7 @@ struct TrayState {
     muted: bool,
     panel: bool,
     big: bool,
+    eyes: bool,
 }
 
 fn tray_menu(s: TrayState) -> Vec<TrayItem> {
@@ -1152,6 +1157,7 @@ fn tray_menu(s: TrayState) -> Vec<TrayItem> {
         TrayItem::action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
         TrayItem::action("panel", "Abrir painel").enabled(s.panel),
         TrayItem::action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
+        TrayItem::action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         TrayItem::action("character", "Trocar personagem"),
         TrayItem::action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         TrayItem::action("pause", if s.paused { "Retomar" } else { "Pausar" }),
@@ -1355,6 +1361,7 @@ fn setup(s: &mut PetAppState, waker: Waker) {
         } else if let Some(addr) = &cli.companion_addr {
             companion::start(addr.clone(), companion_waker);
             keys::start(&config::talk_key());
+            eyes::start();
             if config::mic_open() {
                 audio::open_mic(true);
             }
@@ -1401,6 +1408,7 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 TrayEvent::Menu(id) if id == "mic" => audio::toggle_mic(),
+                TrayEvent::Menu(id) if id == "eyes" => eyes::set_open(!eyes::open()),
                 TrayEvent::Menu(id) if id == "mode" => s.set_big(),
                 TrayEvent::Menu(id) if id == "character" => {
                     let all = &s.card.characters;
@@ -1450,6 +1458,7 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
         paused: s.pet.is_paused(),
         mic: audio::mic() == audio::Mic::On,
         muted: audio::muted(),
+        eyes: eyes::open(),
         big: s.is_big(),
         panel: s.card.board.as_ref().is_some_and(|b| !b.panel.is_empty()),
     };
@@ -2326,6 +2335,9 @@ fn init_state() -> PetAppState {
 
 fn main() {
     win32::ensure_dpi_awareness();
+    if std::env::args().any(|a| a == "--time-eyes") {
+        return eyes::time();
+    }
 
     let cli = parse_cli();
     let rune_args = cli.rune_args.clone();

@@ -232,6 +232,8 @@ pub enum Incoming {
     Heard(String),
     Open(String),
     /// Take the shape of this character, if it is here.
+    /// The brain asks to see what is in front of him.
+    Glance(u64),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
     Look(String),
@@ -321,6 +323,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             ok: flag(&v, "ok")?,
             text: string(&v, "text").unwrap_or_default().to_string(),
         }),
+        "glance" => Some(Incoming::Glance(v.get("id")?.as_u64()?)),
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
@@ -349,6 +352,25 @@ impl PokeKind {
 /// What he is busy with, and in which program.
 pub fn sense_line(busy: &str, app: &str) -> String {
     format!("{}\n", serde_json::json!({ "t": "sense", "busy": busy, "app": app }))
+}
+
+/// The window in front of him changed.
+pub fn scene_line() -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "event": "scene" }))
+}
+
+/// What she was asked to look at; empty when it was not for her eyes.
+pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
+    let mut line = serde_json::json!({ "t": "glance", "id": id, "app": g.app, "title": g.title, "text": g.text, "people": g.people });
+    if let Some(jpeg) = &g.jpeg {
+        line["jpeg"] = BASE64_STANDARD.encode(jpeg).into();
+    }
+    format!("{line}\n")
+}
+
+/// She already reacted on her own: words for it, if she feels like it.
+pub fn reflex_line(r: &crate::reflex::Reflex) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "event": "reflex", "kind": r.kind, "title": r.title, "artist": r.artist }))
 }
 
 /// Something about his day or his PC that she may speak of.

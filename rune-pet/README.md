@@ -135,6 +135,14 @@ cobre o que ele digita, ou o cursor para em cima dela enquanto ele trabalha, ela
 menos usado. Se ele vai atrás, é com ela: para e olha. Enquanto ele escreve, nada de acenar nem escalar; com filme ou jogo em tela cheia,
 ela some. Ela é uma só: quando ele olha o painel, `home` a tira daqui, e na volta ela desce planando. `film type` e `film reach` mostram.
 
+### Ver a tela dele
+
+`src/eyes.rs` compara uma miniatura da janela da frente a cada 1,5 s. Quando ela muda e para, `src/reading.rs` lê o texto pelo próprio
+Windows e `src/reflex.rs` reage sozinho: música, vídeo, erro no terminal, teste que passou, vitória. Nada disso usa modelo. O cérebro só
+pede a janela (`glance`) quando quer comentar ou quando ele começa a falar; aí o texto vem do `agent-desktop` das mãos dela, se ele
+estiver neste PC. Senha, banco, compra e navegação privada nunca são olhados, e a decisão é tomada aqui. "Não olhar a tela", na bandeja, desliga tudo.
+`pi-avatar.exe --time-eyes` mede cada parte e grava só os tempos em `%TEMP%\rika-olhos.txt`.
+
 `--act "climb side 700"` ou `--act "fall gone air_flail land_sit 800"` repetem uma cena na tela com `--test-instance`; `--frames-file x.csv`
 grava o tempo de cada quadro.
 

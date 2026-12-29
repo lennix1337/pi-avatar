@@ -8,7 +8,7 @@ use crate::pet_state::{Rect, WindowCandidate};
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 mod imp {
-    use super::{Rect, WindowCandidate};
+    use super::{FrontWindow, Rect, WindowCandidate};
     use crate::pet_state::is_valid_sit_target;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -526,6 +526,78 @@ mod imp {
         out
     }
 
+    /// The window he works in, and what it says it is. None for the desktop itself and for her.
+    pub fn front_window() -> Option<FrontWindow> {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo, GetWindowTextW};
+        const ES_PASSWORD: u32 = 0x20;
+        // SAFETY: read-only queries into sized buffers; `program_name` closes the handle.
+        unsafe {
+            let front = GetForegroundWindow();
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(front, &mut pid);
+            if front.is_null() || pid == std::process::id() || is_excluded_window_class(front) || IsIconic(front) != 0 {
+                return None;
+            }
+            let mut title = [0u16; 512];
+            let len = GetWindowTextW(front, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
+            let mut gui: GUITHREADINFO = std::mem::zeroed();
+            gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            let mut class = [0u16; 32];
+            let named = GetClassNameW(if GetGUIThreadInfo(thread, &mut gui) != 0 { gui.hwndFocus } else { std::ptr::null_mut() }, class.as_mut_ptr(), 32).max(0) as usize;
+            let secret = !gui.hwndFocus.is_null()
+                && (GetWindowLongPtrW(gui.hwndFocus, GWL_STYLE) as u32) & ES_PASSWORD != 0
+                && String::from_utf16_lossy(&class[..named]).to_lowercase().contains("edit");
+            // Only what is on the screen: a maximised window hangs a little over its edges.
+            let window = window_extended_rect(front)?;
+            let bounds = monitor_info(windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST))?.1;
+            let (x, y) = (window.x.max(bounds.x), window.y.max(bounds.y));
+            let rect = Rect { x, y, width: window.right().min(bounds.right()) - x, height: window.bottom().min(bounds.bottom()) - y };
+            (rect.width > 80 && rect.height > 80).then(|| FrontWindow {
+                rect,
+                title: String::from_utf16_lossy(&title[..len]),
+                program: program_name(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)),
+                secret,
+            })
+        }
+    }
+
+    /// What is on this piece of the desktop, made this small: red, green, blue.
+    pub fn grab(from: Rect, size: (i32, i32)) -> Option<Vec<u8>> {
+        use windows_sys::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+        };
+        // SAFETY: every handle made here is released here; `bits` holds width * height pixels of four bytes while the bitmap lives.
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return None;
+            }
+            let memory = CreateCompatibleDC(screen);
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of_val(&info.bmiHeader) as u32;
+            (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (size.0, -size.1);
+            (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount, info.bmiHeader.biCompression) = (1, 32, BI_RGB);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let mut out = None;
+            if !bitmap.is_null() && !bits.is_null() {
+                let before = SelectObject(memory, bitmap);
+                SetStretchBltMode(memory, HALFTONE);
+                if StretchBlt(memory, 0, 0, size.0, size.1, screen, from.x, from.y, from.width, from.height, SRCCOPY) != 0 {
+                    windows_sys::Win32::Graphics::Gdi::GdiFlush();
+                    let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (size.0 * size.1 * 4) as usize);
+                    out = Some(pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect());
+                }
+                SelectObject(memory, before);
+                DeleteObject(bitmap);
+            }
+            DeleteDC(memory);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            out
+        }
+    }
+
     /// The program of the window he works in, as `brave`.
     pub fn front_program() -> String {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -766,7 +838,7 @@ mod imp {
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    use super::{Rect, WindowCandidate};
+    use super::{FrontWindow, Rect, WindowCandidate};
 
     pub fn ensure_dpi_awareness() {}
 
@@ -815,6 +887,14 @@ mod imp {
 
     pub fn front_program() -> String {
         String::new()
+    }
+
+    pub fn front_window() -> Option<FrontWindow> {
+        None
+    }
+
+    pub fn grab(_from: Rect, _size: (i32, i32)) -> Option<Vec<u8>> {
+        None
     }
 
     pub fn in_call() -> bool {
@@ -873,10 +953,19 @@ mod imp {
     pub fn apply_tool_window_style(_win: &rune::WindowHandle) {}
 }
 
+/// See `front_window`.
+pub struct FrontWindow {
+    pub rect: Rect,
+    pub title: String,
+    pub program: String,
+    /// He is typing a password in it.
+    pub secret: bool,
+}
+
 pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    front_program, health, hungriest, in_call, look_at_desktop,
+    front_program, front_window, grab, health, hungriest, in_call, look_at_desktop,
     keep_errors, only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
 };
