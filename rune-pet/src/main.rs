@@ -75,6 +75,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 const NOTE_SEC: f32 = 8.0;
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
 const BIG_IDLE_FPS: f64 = 30.0;
+/// The cursor moves her hair from this far of her head, in metres.
+const PUFF_NEAR: f32 = 0.7;
 /// Her head in the small window, where the gaze and the sparkles were tuned, in points.
 const SMALL_HEAD: (f32, f32) = (110.0, 82.0);
 
@@ -151,6 +153,9 @@ pub struct PetAppState {
     next_model: Option<NextModel>,
     /// Her head in the window, in points.
     head: (f32, f32),
+    /// Where the cursor was, from her head, in metres.
+    passing: Option<glam::Vec2>,
+    puff: Option<(glam::Vec3, glam::Vec3)>,
     /// A link the companion asked to open, already checked.
     open_url: Option<String>,
     /// Seconds left of the note that more things wait for him (big mode).
@@ -231,6 +236,8 @@ impl PetAppState {
             notice_until: None,
             next_model: None,
             head: SMALL_HEAD,
+            passing: None,
+            puff: None,
             open_url: None,
             note_sec: 0.0,
             card: CardData::default(),
@@ -316,6 +323,11 @@ impl PetAppState {
 
     pub fn take_model(&mut self) -> Option<NextModel> {
         self.next_model.take()
+    }
+
+    /// Where the cursor pushed the air by her head and how hard, in metres.
+    pub fn take_puff(&mut self) -> Option<(glam::Vec3, glam::Vec3)> {
+        self.puff.take()
     }
 
     pub fn take_drift(&mut self) -> glam::Vec3 {
@@ -716,6 +728,16 @@ impl PetAppState {
             f64::from(canvas.x) + f64::from(rx + head_norm.x * rw),
             f64::from(canvas.y) + f64::from(ry + head_norm.y * rh),
         );
+        let passing = cursor_rel_logical.map(|(x, y)| glam::Vec2::new(x - self.head.0, self.head.1 - y) * self.scale as f32 / self.view.k);
+        if let (Some(now), Some(before)) = (passing, self.passing)
+            && now.length() < PUFF_NEAR
+            && dt_sec > 0.0
+            && now.distance_squared(before) > 1e-6
+        {
+            let speed = ((now - before) / dt_sec * 0.13).clamp_length_max(0.55);
+            self.puff = Some((now.extend(0.0), speed.extend(-0.3 * speed.length())));
+        }
+        self.passing = passing;
         let head_center_px = if self.is_big() { SMALL_HEAD } else { self.head };
         let cursor_rel_logical = cursor_rel_logical
             .filter(|_| !self.is_big() || self.stream.watches())

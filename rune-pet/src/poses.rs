@@ -762,7 +762,7 @@ impl PoseBlender {
         }
         let featured = FACE_HAS_FEATURES.load(Ordering::Relaxed);
         let (clip, own) = if forced_preview { (0.0, 1.0) } else { (self.clip_face_weight, 1.0 - self.clip_face_weight) };
-        let conv_expr = match (conv.active, featured) {
+        let conv_expr = match (conv.active || conv.feels, featured) {
             (false, _) => [0.0; 5],
             (true, false) => conv.expr,
             (true, true) => conv.accent,
@@ -777,7 +777,7 @@ impl PoseBlender {
             // The mouth of the emotion makes room for the voice.
             let room = 1.0 - 0.8 * (conv.mouth.iter().sum::<f32>() * 1.4 + open + round).min(1.0);
             for (i, name) in FEATURES.iter().enumerate() {
-                let own = if conv.active { conv.features[i] * own } else { 0.0 };
+                let own = if conv.active || conv.feels { conv.features[i] * own } else { 0.0 };
                 let weight = own + self.clip_face.features[i] * clip;
                 expressions.insert(*name, if name.starts_with("MTH") { weight * room } else { weight });
             }
