@@ -62,6 +62,7 @@ class Config:
     port: int = 47800
     pi_command: str = "pi"
     model: str = "anthropic/claude-sonnet-5-5"
+    spare_model: str = ""           # de outro provedor, para quando a cota do primeiro acaba; vazio = nenhum
     summarizer_model: str = ""      # vazio = o mesmo modelo da conversa
     thinking: str = "off"
     persona_path: str = ""          # vazio = persona embutida; "coordenadora" = a que fala pelo trabalho

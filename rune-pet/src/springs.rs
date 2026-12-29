@@ -59,7 +59,8 @@ pub struct SpringState {
 
 impl Springs {
     /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved.
-    pub fn step(&self, nodes: &[VrmNode], state: &mut SpringState, world: &mut [Mat4], world_rotations: &mut [Quat], dt: f32, drift: Vec3) {
+    /// `turned`: bones whose resting pose is turned this frame, and by how much.
+    pub fn step(&self, nodes: &[VrmNode], turned: &[(usize, Quat)], state: &mut SpringState, world: &mut [Mat4], world_rotations: &mut [Quat], dt: f32, drift: Vec3) {
         let fresh = state.tips.len() != self.joints.len();
         if fresh {
             state.tips = vec![(Vec3::ZERO, Vec3::ZERO); self.joints.len()];
@@ -89,7 +90,7 @@ impl Springs {
                 let Some(parent) = r.parent else { continue };
                 let (parent_world, parent_rotation) = (world[parent], world_rotations[parent]);
                 let head = parent_world.transform_point3(r.rest_translation);
-                let straight = parent_rotation * r.rest_rotation;
+                let straight = parent_rotation * r.rest_rotation * turned.iter().find(|t| t.0 == joint.node).map_or(Quat::IDENTITY, |t| t.1);
                 let scale = parent_world.x_axis.truncate().length();
                 let length = (joint.tail * r.rest_scale).length() * scale;
                 let axis = straight * joint.tail.normalize_or_zero();

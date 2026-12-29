@@ -19,6 +19,8 @@ pub const MAX_SKIN_JOINTS: usize = 512;
 
 /// How much of the thigh's lift the skirt takes back.
 const SKIRT_FALL: f32 = 1.0;
+/// The same for Neve's wide skirt, whose front hangs from the thighs: enough to rest on them.
+const WIDE_SKIRT_FALL: f32 = 0.5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -126,8 +128,8 @@ pub struct VrmModel {
     /// A VRM 0.x file: it faces -Z.
     turned: bool,
     pub title: String,
-    /// VRoid skirt bones and the thigh each one hangs from.
-    skirt: Vec<(usize, &'static str)>,
+    /// Skirt bones, the thigh each one hangs from and how much of its lift they take back.
+    skirt: Vec<(usize, &'static str, f32)>,
     hair: Springs,
     /// How far to open her hanging arms, in radians, so that the hands stay out of a wide skirt.
     arms_open: f32,
@@ -148,6 +150,8 @@ struct RigScratch {
     world: Vec<Mat4>,
     local_rotations: Vec<Quat>,
     world_rotations: Vec<Quat>,
+    /// How the front of the wide skirt drapes over raised thighs.
+    draped: Vec<(usize, Quat)>,
 }
 
 #[derive(Default)]
@@ -278,8 +282,10 @@ impl VrmModel {
         }
 
         let skirt = gltf.nodes.iter().enumerate().filter_map(|(i, n)| match n.name.as_deref()? {
-            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => Some((i, "leftUpperLeg")),
-            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => Some((i, "rightUpperLeg")),
+            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => Some((i, "leftUpperLeg", SKIRT_FALL)),
+            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => Some((i, "rightUpperLeg", SKIRT_FALL)),
+            "Skirt_0_0" | "Skirt_1_0" => Some((i, "leftUpperLeg", WIDE_SKIRT_FALL)),
+            "Skirt_6_0" | "Skirt_7_0" => Some((i, "rightUpperLeg", WIDE_SKIRT_FALL)),
             _ => None,
         }).collect();
 
@@ -697,7 +703,8 @@ impl VrmModel {
         root_bob_y: f32,
         scratch: &mut RigScratch,
     ) {
-        let RigScratch { world, local_rotations, world_rotations } = scratch;
+        let RigScratch { world, local_rotations, world_rotations, draped } = scratch;
+        draped.clear();
         let node_count = self.nodes.len();
         local_rotations.clear();
         local_rotations.extend(self.nodes.iter().map(|n| n.rest_rotation));
@@ -735,9 +742,13 @@ impl VrmModel {
         }
 
         // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
-        for &(node, thigh) in &self.skirt {
+        for &(node, thigh, fall) in &self.skirt {
             let lifted = lift_of[usize::from(thigh == "rightUpperLeg")];
-            local_rotations[node] *= Quat::from_rotation_x(if self.turned { -lifted } else { lifted } * SKIRT_FALL);
+            let turn = Quat::from_rotation_x(if self.turned { -lifted } else { lifted } * fall);
+            local_rotations[node] *= turn;
+            if fall < SKIRT_FALL {
+                draped.push((node, turn));
+            }
         }
 
         let (scale, lift) = self.fit;
@@ -839,8 +850,8 @@ impl VrmModel {
     /// The same, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window.
     pub(crate) fn evaluate_live_frame(&self, live: &EvaluatedPose, dt: f32, drift: Vec3, out: &mut RigFrame) {
         self.evaluate_world_matrices(&live.pose, live.clip.as_ref(), live.root_yaw, live.root_bob_y, &mut out.scratch);
-        let RigScratch { world, world_rotations, .. } = &mut out.scratch;
-        self.hair.step(&self.nodes, &mut out.hair, world, world_rotations, dt, drift);
+        let RigScratch { world, world_rotations, draped, .. } = &mut out.scratch;
+        self.hair.step(&self.nodes, draped, &mut out.hair, world, world_rotations, dt, drift);
         self.finish_frame(out);
     }
 

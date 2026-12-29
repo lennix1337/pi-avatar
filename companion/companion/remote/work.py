@@ -19,6 +19,8 @@ from .diary import Diary
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
 NEWS_EVERY_S = 300.0
+GOOD_DAY = ("é o primeiro encontro de vocês hoje. Cumprimente pela hora do dia e conte em até três frases curtas, só com o que está no quadro: "
+            "defeito agora, se houver; as vendas de hoje; o que ficou pronto; e quantas coisas esperam por ele, com a mais importante")
 NEWS_OLD_S = 1800.0
 BODY_FIELDS = ("state", "title", "step", "agents", "pending", "said", "panel", "todo", "today", "quota", "links", "hands", "down", "finished")
 DECIDED = {"responder": "Resposta enviada.", "feito": "Baixa dada.", "retirar": "Retirada."}
@@ -52,6 +54,8 @@ class Work:
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
         self.screen: Callable[[], str] = lambda: ""
+        self.day_file: Path | None = None
+        self.at_panel: Callable[[], bool] = lambda: False
         self.board: dict[str, Any] = {}
         self._answers: list[Trigger] = []
         self._news: list[tuple[float, str]] = []
@@ -98,6 +102,15 @@ class Work:
             self._news += [(time.monotonic(), line) for line in differences(before, board)]
         if {k: before.get(k) for k in BODY_FIELDS} != {k: board.get(k) for k in BODY_FIELDS}:
             self.on_change(self.for_body())
+
+    def good_day(self, lt: time.struct_time, heard: bool) -> Trigger | None:
+        """O primeiro encontro do dia, uma vez só, também depois de um reinício."""
+        today = f"{lt.tm_year}-{lt.tm_yday}"
+        if not self.day_file or lt.tm_hour < 5 or not self.board or not (heard or self.at_panel()) or (self.day_file.exists() and self.day_file.read_text() == today):
+            return None
+        self.day_file.write_text(today)
+        self._news = []
+        return Trigger("day", GOOD_DAY)
 
     def news(self) -> Trigger | None:
         if self._answers:

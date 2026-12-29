@@ -8,10 +8,12 @@ import importlib
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 
 from .app import FILLERS, Companion
 from .brain import persona
+from .brain.initiative import NEAR_S
 from .brain.llm import LLM, FakeLLM, PiRpcLLM
 from .brain.memory import SUMMARIZER_SYSTEM, Memory
 from .config import Config, ConfigError, load_config
@@ -41,8 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
 def make_llms(cfg: Config, fake: bool) -> tuple[LLM, LLM | None]:
     if fake:
         return FakeLLM(), FakeLLM()
-    chat = PiRpcLLM(cfg.pi_command, cfg.model, persona.load_persona(cfg), cfg.thinking, cfg.llm_timeout_s)
-    summarizer = PiRpcLLM(cfg.pi_command, cfg.summarizer_model or cfg.model, SUMMARIZER_SYSTEM, "off", 90.0)
+    chat = PiRpcLLM(cfg.pi_command, cfg.model, persona.load_persona(cfg), cfg.thinking, cfg.llm_timeout_s, spare=cfg.spare_model)
+    summarizer = PiRpcLLM(cfg.pi_command, cfg.summarizer_model or cfg.model, SUMMARIZER_SYSTEM, "off", 90.0, spare=cfg.spare_model)
     return chat, summarizer
 
 
@@ -83,6 +85,8 @@ def create_remote(cfg: Config):
             server.last_used.send_json({"t": "open", "url": url})
 
     work.open_url = open_url
+    work.day_file = cfg.profile / "dia"
+    work.at_panel = lambda: any(b.kind == "painel" and b.used_at and time.monotonic() - b.used_at < NEAR_S for b in server.bodies)
     work.screen = lambda: server.last_used.screen if server.last_used else ""
     deciding: set[asyncio.Task] = set()
 

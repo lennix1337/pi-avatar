@@ -355,12 +355,24 @@ const targetNames = face.skin.targetNames;
   const ears = face.skin.pos.filter((_, i) => ear(i));
   const reach = max(...ears.map((p) => abs(p[0])));
   const [low, high] = [min(...ears.map((p) => p[1])), max(...ears.map((p) => p[1]))];
+  const pointed = new Set();
   face.skin.pos = face.skin.pos.map((q, i) => {
     if (!ear(i)) return q;
     const pull = 0.82 * clamp((abs(q[0]) - reach + 0.030) / 0.018) * smooth(lerp(low, high, 0.3), lerp(low, high, 1.02), q[1]) ** 1.6;
+    if (pull > 0.12) pointed.add(i);
     const tip = [sign(q[0]) * (reach + 0.046), high + 0.016, -0.040];
     return q.map((x, k) => lerp(x, tip[k], pull));
   });
+  // The official ear is a shell without a back: the pointed part gets one, just inside it.
+  const { skin } = face;
+  const shell = [];
+  for (let i = 0; i < skin.idx.length; i += 3) if (skin.idx.slice(i, i + 3).every((v) => pointed.has(v))) shell.push(skin.idx.slice(i, i + 3));
+  const twin = new Map([...new Set(shell.flat())].map((v, i) => [v, skin.pos.length + i]));
+  for (const v of twin.keys()) {
+    skin.pos.push(sub(skin.pos[v], mul(skin.nor[v], 0.0006))); skin.nor.push(mul(skin.nor[v], -1)); skin.uv.push(skin.uv[v]); skin.skin.push(skin.skin[v]);
+    for (const t of skin.targets) { t.pos.push(t.pos[v]); t.nor.push(mul(t.nor[v], -1)); }
+  }
+  for (const [a, b, c] of shell) skin.idx.push(twin.get(a), twin.get(c), twin.get(b));
 }
 
 // ---------------------------------------------------------------- outfit
@@ -439,7 +451,7 @@ const pleatEdges = (() => {
   const total = widths.reduce((a, b) => a + b, 0);
   return widths.reduce((edges, w) => [...edges, edges.at(-1) + w / total], [0]);
 })();
-const pleatDrop = Array.from({ length: PLEATS }, () => (random() - 0.5) * 0.016);
+const pleatDrop = Array.from({ length: PLEATS }, () => (random() - 0.5) * 0.003);
 const pleatAt = (u) => {
   const x = ((u % 1) + 1) % 1;
   const k = max(0, pleatEdges.findLastIndex((e) => x >= e));
@@ -451,15 +463,26 @@ const ring = (columns, rows, length, extra, wave) => sheet(columns, rows, (u, v)
   const d = v * length(theta, u);
   return { pos: skirtPoint(theta, d, extra(d) + wave(u, v, d)), skin: skirtSkin(theta, d) };
 }, fromAxis);
-const skirtLength = (theta) => 0.315 + 0.065 * sin(theta - 0.25) - 0.02 * cos(theta);
+const skirtLength = (theta) => 0.335 + 0.012 * sin(theta - 0.25) - 0.02 * cos(theta);
 const pleatedLength = (theta, u) => {
   const [k, f] = pleatAt(u);
   return skirtLength(theta) + lerp(pleatDrop[k], pleatDrop[(k + 1) % PLEATS], smooth(0.75, 1, f));
 };
-const frillSkirt = ring(240, 16, (theta) => skirtLength(theta) + 0.052, (d) => -0.003 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.022 * d * sin(u * 2 * PI * 34) * v);
-const whiteSkirt = ring(PLEATS * 10, 14, pleatedLength, (d) => 0.001 + 0.013 * smooth(BELT_COVER, 0.09, d), (u, v, d) => (0.0055 * smooth(BELT_COVER, 0.032, d) + 0.055 * max(0, d - BELT_COVER)) * pleat(u));
+const frillSkirt = ring(240, 10, (theta) => skirtLength(theta) + 0.052, (d) => -0.003 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.022 * d * sin(u * 2 * PI * 34) * v);
+// The hem turns inwards and goes up again, so the cloth has an inside where the pleats open.
+const HEM = [[1, 0.0004], [0.94, 0.0004], [0.84, 0.0004]];
+const WHITE_ROWS = 10;
+const whiteSkirt = sheet(PLEATS * 10, WHITE_ROWS + HEM.length - 1, (u, x) => {
+  const row = round(x * (WHITE_ROWS + HEM.length - 1));
+  const [v, inside] = row < WHITE_ROWS ? [row / WHITE_ROWS, 0] : HEM[row - WHITE_ROWS];
+  const theta = (u + 0.5) * 2 * PI;
+  const d = v * pleatedLength(theta, u);
+  const fold = (0.0055 * smooth(BELT_COVER, 0.032, d) + 0.044 * max(0, d - BELT_COVER)) * pleat(u);
+  return { pos: skirtPoint(theta, d, 0.001 + 0.013 * smooth(BELT_COVER, 0.09, d) + fold - inside), uv: [u, 0.004 + v * 0.992], skin: skirtSkin(theta, d) };
+}, fromAxis);
 
-// The long back panel, open at the front: white outside, indigo lining.
+// The long back panel, open at the front: white outside, indigo lining. The two share one surface, each seen from its own side,
+// so no gap shows along the cut edge.
 const TAIL = 1.02;
 const TAIL_GAP = 0.024;
 const tailPoint = (u, v, extra) => {
@@ -468,12 +491,12 @@ const tailPoint = (u, v, extra) => {
   const d = 0.012 + v * (0.46 + 0.30 * smooth(0, 0.8, side));
   return { theta, d, pos: skirtPoint(theta, d, 0.0022 + TAIL_GAP * smooth(BELT_COVER, 0.06, d) + extra + max(0, d - BELT_COVER) * (0.075 + 0.09 * smooth(0.3, 0.75, d) + 0.03 * cos((u - 0.5) * 2 * PI * 6))) };
 };
-const tailSheet = (extra, outward) => sheet(84, 22, (u, v) => {
+const tailSheet = (extra, outward) => sheet(60, 18, (u, v) => {
   const { theta, d, pos } = tailPoint(u, v, extra);
   return { pos, skin: skirtSkin(theta, d) };
 }, outward);
-const tailOuter = tailSheet(0.0015, fromAxis);
-const tailInner = tailSheet(-0.0015, (p) => mul(fromAxis(p), -1));
+const tailOuter = tailSheet(0.0002, fromAxis);
+const tailInner = tailSheet(-0.0002, (p) => mul(fromAxis(p), -1));
 
 // The belt is a closed band: both edges roll back into the corset, and it covers the seam of the skirts.
 const beltAt = (y) => (y < WAIST_Y ? waistRing : measure([0, y, 0.034], 0.0075));
@@ -511,25 +534,25 @@ function sleeve(s) {
     const loose = 0.047 + 0.006 * sin(clamp((out - 0.21) / 0.1) * PI) + 0.040 * smooth(0.34, SLEEVE.hem, out) ** 1.15;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
-    const around = [-0.03, -0.015, 0.015, 0.03].map((x) => [slice(out + x).skin, loosely]);
+    const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
     return { out, middle, loosely, skin: mixSkins([[skin, 1], ...around.filter(([, w]) => w)]), r: lerp(fitted, max(loose, fitted), smooth(SLEEVE.cuff, 0.25, out)), open: smooth(0.25, SLEEVE.hem, out) };
   };
-  const ROWS = 40;
+  const ROWS = 30;
   const profile = Array.from({ length: ROWS + 1 }, (_, i) => row(i / ROWS));
-  const tube = (from, inset, inward) => sheet(56, ROWS - from + (from ? 0 : 1), (u, v) => {
+  const tube = (from, inset, inward) => sheet(48, ROWS - from + (from ? 0 : 1), (u, v) => {
     // The first ring of the outer tube is the rolled edge, tucked against the arm.
     const index = from ? from + round(v * (ROWS - from)) : max(0, round(v * (ROWS + 1)) - 1);
     const lip = !from && v === 0;
     const { out, middle, skin, loosely, r, open } = profile[index];
     const a = u * 2 * PI;
-    const flute = 0.0065 * open ** 2 * cos(a * 6) + 0.0018 * smooth(SLEEVE.cuff, 0.26, out) * (1 - open) * cos(a * 11 + 1);
-    const radius = (lip ? r - 0.0075 : r + flute) - inset * (1 - smooth(ROWS - 2, ROWS, index)); // both layers meet at the hem
+    const flute = 0.0065 * open ** 2 * cos(a * 6) + 0.0018 * smooth(SLEEVE.cuff, 0.26, out) * (1 - open) * cos(a * 9 + 1);
+    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)) * (1 - smooth(ROWS - 2, ROWS, index)); // wide at the elbow, where it bends; both layers meet at the hem
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = 0.8 * smooth(0.38, 0.47, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
     return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [[[`Sleeve_${s}_0`, 1]], free]]) };
-  }, (p) => mul([0, p[1] - profile[20].middle[0], p[2] - profile[20].middle[1]], inward ? -1 : 1));
-  return { outer: tube(0, 0, false), lining: tube(5, 0.0022, true) };
+  }, (p) => mul([0, p[1] - profile[ROWS / 2].middle[0], p[2] - profile[ROWS / 2].middle[1]], inward ? -1 : 1));
+  return { outer: tube(0, 0, false), lining: tube(4, 0.0055, true) };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -537,17 +560,24 @@ const sleeves = ["L", "R"].map(sleeve);
 const SHOES = [0.49, 0, 0.64, 0.13];
 const shoes = cloth.filter((p) => p.u[0] >= 0.5 && p.v[1] < 0.125).map((p) => crop(p, SHOES));
 const SHAFT_TOP = 0.36;
-const shafts = bodyPieces.filter((p) => p.y[1] > 0.7 && p.y[0] < 0.2 && p.y[0] > 0.1).map((leg) => {
+const shafts = bodyPieces.filter((p) => p.y[1] > 0.7 && p.y[0] < 0.2 && p.y[0] > 0.1).flatMap((leg) => {
   const cutLeg = subset(leg, (tri) => tri.every((v) => leg.pos[v][1] < SHAFT_TOP));
   const [u0, u1] = leg.x[1] > 0.05 ? [leg.u[1], leg.u[0]] : leg.u;
-  return crop(push(cutLeg, (p) => 0.007 + 0.012 * smooth(0.24, 0.35, p[1]) + 0.012 * (1 - smooth(0.14, 0.19, p[1]))), [u0, 0.905, u1, 1]);
+  const foot = min(...cutLeg.pos.map((p) => p[1]));
+  const wall = (part, inset) => {
+    const pushed = push(part, (p) => 0.007 - inset + 0.007 * smooth(0.24, 0.35, p[1]) + 0.012 * (1 - smooth(0.14, 0.19, p[1])));
+    // The cuff comes down over the opening of the shoe.
+    return crop({ ...pushed, pos: pushed.pos.map(([x, y, z]) => [x, y - 0.012 * (1 - smooth(foot, foot + 0.03, y)), z]) }, [u0, 0.905, u1, 1]);
+  };
+  const inner = wall(subset(cutLeg, (tri) => tri.some((v) => cutLeg.pos[v][1] > SHAFT_TOP - 0.06)), 0.0003);
+  return [wall(cutLeg, 0), { ...inner, nor: inner.nor.map((n) => mul(n, -1)), idx: inner.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) }];
 });
 
 // ---- bows, brooch, flower
 function dome(centre, normal, up, rx, ry, height, joint, box = [0, 0, 1, 1]) {
   const side = unit(cross(up, normal));
   const top = cross(normal, side);
-  return sheet(20, 6, (u, v) => {
+  return sheet(16, 4, (u, v) => {
     const a = u * 2 * PI;
     const s = sin((v * PI) / 2);
     const local = [cos(a) * rx * s, sin(a) * ry * s, height * cos((v * PI) / 2)];
@@ -568,14 +598,14 @@ function bow({ centre, normal, up, size, joint, tails, lift = 0.16 }) {
   const parts = [];
   for (const s of [-1, 1]) {
     for (const back of [0, 1]) {
-      parts.push(sheet(8, 12, (u, v) => {
+      parts.push(sheet(6, 8, (u, v) => {
         const open = 0.16 + 0.34 * sin(min(1, v * 1.15) * PI * 0.62) ** 1.1;
         const y = (u - 0.5) * 2 * open * (1 - 0.18 * smooth(0.8, 1, v));
         const puff = lift * sin(PI * v ** 0.8) * (1 - 0.5 * (2 * u - 1) ** 2);
         return { pos: place(s * (0.06 + 0.94 * v), y + 0.10 * v - 0.06 * v * v, 0.05 + (back ? -0.35 : 1) * puff), uv: inBox(SMALL.loop, v, u), skin: [[joint, 1]] };
       }, () => (back ? mul(normal, -1) : normal)));
     }
-    parts.push(sheet(4, 12, (u, v) => {
+    parts.push(sheet(3, 8, (u, v) => {
       const w = 0.10 + 0.13 * v;
       return { pos: place(s * (0.05 + 0.34 * v + 0.05 * sin(v * 5)) + (u - 0.5) * 2 * w, -v * tails + (u - 0.5) * s * 0.18 * v, 0.03 + 0.05 * sin(v * 6)), uv: inBox(SMALL.tail, u, v), skin: [[joint, 1]] };
     }, () => normal));
@@ -625,7 +655,7 @@ function plait(path, turns, skinOf) {
       return { ...p, side, spot: add(p.at, add(mul(side, sin(a) * p.width * 0.52), mul(p.out, sin(2 * a) * p.width * 0.26))) };
     };
     const middle = [];
-    return sheet(8, round(turns * 11), (u, v) => {
+    return sheet(6, round(turns * 11), (u, v) => {
       const c = centre(v);
       const along = unit(sub(centre(min(1, v + 0.004)).spot, centre(max(0, v - 0.004)).spot));
       const side = unit(cross(c.out, along));
@@ -1093,14 +1123,14 @@ const shared = {
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   bodice: material("Bodice", "bodice", CLOTH),
   frillSkirt: material("FrillSkirt", "frillSkirt", CLOTH),
-  whiteSkirt: material("WhiteSkirt", "whiteSkirt", CLOTH),
+  whiteSkirt: material("WhiteSkirt", "whiteSkirt", { ...CLOTH, twoSided: false }),
   tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false }),
   lining: material("BackPanelLining", "lining", { ...CLOTH, twoSided: false, outline: 0 }),
   belt: material("Belt", "belt", { ...CLOTH, alpha: "OPAQUE" }),
   sleeves: material("Sleeves", "sleeves", { ...CLOTH, alpha: "OPAQUE", twoSided: false, outline: 0.0005 }),
   sleeveLining: material("SleeveLining", "sleeveLining", { ...CLOTH, alpha: "OPAQUE", twoSided: false, outline: 0 }),
   shoes: material("Shoes", "shoes", { ...CLOTH, alpha: "OPAQUE" }),
-  shaft: material("BootShaft", "shaft", CLOTH),
+  shaft: material("BootShaft", "shaft", { ...CLOTH, twoSided: false }),
   small: material("RibbonAndFlower", "small", { ...CLOTH, outline: 0.0005 }),
   hairFront: material("HairFront", "hairFront", { ...HAIR, normal: "hairFrontNormal", outlineMap: "hairTips" }),
   hairLilac: material("HairLilac", "hairFront", { ...HAIR, tint: "#e0d2fb", normal: "hairFrontNormal", outlineMap: "hairTips" }),
@@ -1117,9 +1147,9 @@ const covers = await (async () => {
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
 const hidden = (v) => {
   const [x, y] = body.pos[v];
-  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.36;
+  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.33;
   if (y < SHAFT_TOP - 0.05) return true;
-  return y > 0.90 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.uv[v]));
+  return y > 0.955 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.uv[v]));
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
 // A few inner locks carry the lilac accent.
