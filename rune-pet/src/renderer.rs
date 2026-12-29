@@ -667,6 +667,9 @@ impl Compositor<PetAppState> for VrmCompositor {
         let dt = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
         let drift = f.rt.state.take_drift();
+        if let Some((at, push)) = f.rt.state.take_puff() {
+            self.rig_frame.blow(at, push);
+        }
         self.model.evaluate_live_frame(&pose_eval, dt, drift, &mut self.rig_frame);
 
         // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.

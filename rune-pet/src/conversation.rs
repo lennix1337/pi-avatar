@@ -109,6 +109,8 @@ impl Offsets {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ConvFrame {
     pub active: bool,
+    /// Her face still has something of what she said, also after `active`.
+    pub feels: bool,
     pub speaking: bool,
     pub offsets: Offsets,
     /// Additive weights for `happy, angry, sad, relaxed, surprised`.
@@ -219,6 +221,17 @@ pub struct EmotionProfile {
 }
 
 impl EmotionProfile {
+    /// What stays on her face for a while after the words: never a feature that at half strength looks broken.
+    fn trace(self, k: f32) -> Self {
+        let mut out = self.scaled(k);
+        for (name, value) in FEATURES.iter().zip(&mut out.features) {
+            if ["EYE_Joy", "EYE_Joy_L", "EYE_Spread", "MTH_Surprised"].contains(name) {
+                *value = 0.0;
+            }
+        }
+        out
+    }
+
     fn scaled(self, k: f32) -> Self {
         Self {
             expr: self.expr.map(|x| x * k),
@@ -391,6 +404,26 @@ const MAX_GESTURES: usize = 4;
 const SILENCE_TIMEOUT_SEC: f32 = 20.0;
 /// How long a bare `emotion` message (no speech) is held before returning to neutral.
 const EMOTION_HOLD_SEC: f32 = 6.0;
+/// How much of an emotion stays after it was said, and in how long that is lost.
+const TRACE: f32 = 0.5;
+const TRACE_SEC: f32 = 11.0;
+const NOD_SEC: f32 = 0.52;
+/// How much her body goes with her voice in each emotion.
+const fn liveliness(kind: EmotionKind) -> f32 {
+    match kind {
+        EmotionKind::Excited => 1.6,
+        EmotionKind::Happy => 1.25,
+        EmotionKind::Teasing | EmotionKind::Surprised => 1.2,
+        EmotionKind::Angry => 1.15,
+        EmotionKind::Smug | EmotionKind::Confused => 0.9,
+        EmotionKind::Neutral => 0.8,
+        EmotionKind::Embarrassed => 0.7,
+        EmotionKind::Relaxed => 0.6,
+        EmotionKind::Bored => 0.45,
+        EmotionKind::Sad => 0.4,
+        EmotionKind::Serious => 0.35,
+    }
+}
 /// How long his own words stay on the balloon.
 const HEARD_SEC: f32 = 4.0;
 
@@ -408,6 +441,9 @@ pub struct Conversation {
     emotion: EmotionKind,
     intensity: f32,
     emotion_ttl: f32,
+    lively: f32,
+    /// Since she nodded that she heard him.
+    nod: f32,
     mix: EmotionProfile,
     visemes: VisemeSmoother,
     energy_slow: f32,
@@ -447,6 +483,8 @@ impl Conversation {
             emotion: EmotionKind::Neutral,
             intensity: 1.0,
             emotion_ttl: 0.0,
+            lively: 0.8,
+            nod: f32::INFINITY,
             mix: EmotionProfile::default(),
             visemes: VisemeSmoother::default(),
             energy_slow: 0.0,
@@ -530,6 +568,7 @@ impl Conversation {
             }
             Incoming::Stop => self.visemes.set_target([0.0; 5]),
             Incoming::Heard(text) => {
+                self.nod = 0.0;
                 let lines = wrap_text(&text, self.line_width);
                 self.heard = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: Some(SUBTITLE_HOLD_SEC - HEARD_SEC) });
             }
@@ -552,7 +591,7 @@ impl Conversation {
             || !self.gestures.is_empty()
             || self.emotion_ttl > 0.0
             || self.w_listen + self.w_think + self.w_speak > 0.01
-            || self.mix.expr.iter().any(|x| *x > 0.01)
+            || (self.emotion_ttl > -1.0 && self.mix.expr.iter().any(|x| *x > 0.01))
     }
 
     /// Applies to the next line she says.
@@ -604,8 +643,11 @@ impl Conversation {
         let goal = if self.emotion_ttl > 0.0 {
             self.emotions.get(&self.emotion).copied().unwrap_or_default().scaled(self.intensity)
         } else {
-            EmotionProfile::default()
+            let left = TRACE * (self.emotion_ttl / TRACE_SEC).exp();
+            if left > 0.02 { self.emotions.get(&self.emotion).copied().unwrap_or_default().trace(self.intensity * left) } else { EmotionProfile::default() }
         };
+        self.lively += (liveliness(self.emotion) - self.lively) * ease(dt, 3.0);
+        self.nod += dt;
         self.mix.approach(&goal, ease(dt, 7.0));
 
         self.visemes.step(dt);
@@ -672,9 +714,18 @@ impl Conversation {
         o.add(HEAD, [-0.07 * turn, 0.15 * turn * side, -0.06 * turn]);
         o.add(NECK, [0.0, 0.05 * turn * side, 0.0]);
 
-        // Speaking: head bobs on syllable energy, gentle sway, eyes wander, small hand talk.
-        let bob = self.accent * 0.14 * ws;
-        o.add(HEAD, [bob, 0.04 * ws * (t * 0.9).sin() + 0.015 * ws * (t * 2.3).sin(), 0.03 * ws * (t * 1.7).sin() + 0.02 * ws * (t * 0.63).sin()]);
+        let p = self.nod / NOD_SEC;
+        if p < 1.8 {
+            let down = 0.13 * if p < 1.0 { (p * std::f32::consts::PI).sin() } else { 0.4 * ((p - 1.0) / 0.8 * std::f32::consts::PI).sin() };
+            o.add(HEAD, [down, 0.0, 0.0]);
+            o.add(NECK, [down * 0.4, 0.0, 0.0]);
+        }
+
+        // Speaking: head bobs on syllable energy, the trunk sways with it, eyes wander, small hand talk.
+        let lively = ws * self.lively;
+        let bob = self.accent * 0.14 * lively;
+        o.add(HEAD, [bob, 0.04 * lively * (t * 0.9).sin() + 0.015 * lively * (t * 2.3).sin(), 0.03 * lively * (t * 1.7).sin() + 0.02 * lively * (t * 0.63).sin()]);
+        o.add(CHEST, [0.0, 0.028 * lively * (t * 0.9 - 0.5).sin(), 0.016 * lively * (t * 1.7 - 0.5).sin()]);
         o.add(NECK, [bob * 0.5, 0.0, 0.0]);
         o.add(CHEST, [self.accent * 0.025 * ws, 0.0, 0.0]);
         o.shoulders(self.energy_fast * 0.02 * ws);
@@ -699,7 +750,7 @@ impl Conversation {
             *x = x.clamp(0.0, 1.0);
         }
 
-        ConvFrame { active: self.is_active(), speaking: self.speaking, offsets: o, expr, accent: std::array::from_fn(|i| (expr[i] - m.expr[i]).max(0.0)), features: m.features, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
+        ConvFrame { active: self.is_active(), feels: self.mix.expr.iter().any(|x| *x > 0.01), speaking: self.speaking, offsets: o, expr, accent: std::array::from_fn(|i| (expr[i] - m.expr[i]).max(0.0)), features: m.features, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
     }
 
     fn gesture_into(&self, g: ActiveGesture, o: &mut Offsets, expr: &mut [f32; 5], mouth: &mut [f32; 5]) {
@@ -953,13 +1004,16 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_emotion_returns_to_neutral_by_itself() {
+    fn a_bare_emotion_lets_her_go_and_fades_from_her_face() {
         let mut c = conv();
         c.handle(Incoming::Emotion { kind: EmotionKind::Sad, intensity: 1.0 });
         run(&mut c, 2.0);
         assert!(c.is_active());
         run(&mut c, 12.0);
         assert!(!c.is_active(), "conversation must release the avatar");
+        let sad = c.frame().expr[2];
+        assert!((0.05..0.45).contains(&sad), "a trace of it stays: {sad}");
+        run(&mut c, 40.0);
         assert!(c.frame().expr.iter().all(|x| *x < 0.02));
     }
 

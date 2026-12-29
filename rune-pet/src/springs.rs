@@ -15,8 +15,13 @@ const SETTLE_STEPS: usize = 90;
 
 /// Least gravity of hair and skirts: without it a strand that an arm lifted would stay in the air.
 const FALL: f32 = 0.28;
-/// A light breeze, in the units of the springs' gravity: it leans her hair a little and comes and goes.
-const WIND: f32 = 0.05;
+/// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
+const HAIR_AIR: (f32, f32) = (0.07, 0.15);
+const CLOTH_AIR: (f32, f32) = (0.05, 0.03);
+/// Air that something passing by her pushed: how far it reaches, in metres, and how long it lasts.
+const PUFF_REACH: f32 = 0.16;
+const PUFF_SEC: f32 = 1.1;
+const MAX_PUFFS: usize = 12;
 
 #[derive(Clone, Debug)]
 struct Joint {
@@ -28,8 +33,24 @@ struct Joint {
     gravity: Vec3,
     radius: f32,
     colliders: Range<usize>,
-    /// Along its strand, so that the breeze runs through her hair.
+    /// Along its strand, so that the breeze runs from root to tip.
     phase: f32,
+    /// How much of the air it takes: a tip more than a root.
+    loose: f32,
+    air: (f32, f32),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Puff {
+    /// From the middle of her head.
+    at: Vec3,
+    push: Vec3,
+    age: f32,
+}
+
+/// Calm most of the time, with a gust every ten or twenty seconds.
+fn gust(t: f32) -> f32 {
+    ((t * 0.41).sin() * (t * 0.173 + 2.0).sin() * 0.9 + 0.3 * (t * 0.97).sin() - 0.2).max(0.0).powf(1.3)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +76,26 @@ pub struct SpringState {
     clock: f32,
     /// The colliders in the world, this frame: start, line, one over its length squared.
     walls: Vec<(Vec3, Vec3, f32)>,
+    puffs: Vec<Puff>,
+    /// The middle of her head in the world, this frame.
+    pub head: Vec3,
+}
+
+impl SpringState {
+    /// Something passed at `at`, from the middle of her head, pushing the air with `push`.
+    pub fn blow(&mut self, at: Vec3, push: Vec3) {
+        if self.puffs.len() == MAX_PUFFS {
+            self.puffs.remove(0);
+        }
+        self.puffs.push(Puff { at, push, age: 0.0 });
+    }
+
+    fn pushed(&self, at: Vec3) -> Vec3 {
+        self.puffs.iter().map(|p| {
+            let away = (at - self.head - p.at).truncate().length_squared() / (PUFF_REACH * PUFF_REACH);
+            p.push * (-away - p.age * 3.2).exp()
+        }).sum()
+    }
 }
 
 impl Springs {
@@ -85,8 +126,13 @@ impl Springs {
         for pass in 0..steps.max(1) {
             state.clock += if steps > 0 { STEP } else { 0.0 };
             let t = state.clock;
-            let gust = 0.6 + 0.4 * (t * 0.37).sin() * (t * 0.23 + 1.0).sin();
-            for (joint, (previous, current)) in self.joints.iter().zip(&mut state.tips) {
+            let gust = gust(t);
+            if steps > 0 {
+                state.puffs.iter_mut().for_each(|p| p.age += STEP);
+                state.puffs.retain(|p| p.age < PUFF_SEC);
+            }
+            let mut tips = std::mem::take(&mut state.tips);
+            for (joint, (previous, current)) in self.joints.iter().zip(&mut tips) {
                 let r = &nodes[joint.node];
                 let Some(parent) = r.parent else { continue };
                 let (parent_world, parent_rotation) = (world[parent], world_rotations[parent]);
@@ -101,8 +147,10 @@ impl Springs {
                 }
                 let mut tip = *current;
                 if steps > 0 {
-                    let breeze = WIND * gust * (t * 1.9 - joint.phase).sin();
-                    let wind = Vec3::new(0.4 * WIND + breeze, 0.0, 0.5 * breeze);
+                    let wave = t * 1.55 - joint.phase - head.x * 4.0;
+                    let breeze = joint.air.0 + joint.air.1 * gust;
+                    let wind = (breeze * Vec3::new(0.45 + 0.8 * wave.sin() + 0.35 * (wave * 2.3 + 1.0).sin(), 0.35 * (wave * 1.4 + 2.0).sin(), 0.8 * (wave * 0.73 + 2.0).sin())
+                        + state.pushed(head)) * joint.loose;
                     tip += (*current - *previous) * (1.0 - joint.drag) + (axis * joint.stiffness + joint.gravity + wind) * STEP;
                     tip = head + (tip - head).normalize_or(axis) * length;
                     for i in joint.colliders.clone() {
@@ -128,6 +176,7 @@ impl Springs {
                 world_rotations[joint.node] = rotation;
                 world[joint.node] = Mat4::from_scale_rotation_translation(r.rest_scale * scale, rotation, head);
             }
+            state.tips = tips;
         }
     }
 }
@@ -225,20 +274,28 @@ impl SpringBone {
                 }));
             let colliders = first..out.colliders.len();
             let name = spring.name.as_deref().unwrap_or_default().to_ascii_lowercase();
-            let least = if name.contains("hair") || name.contains("skirt") { FALL } else { 0.0 };
+            let hair = name.contains("hair");
+            let least = if hair || name.contains("skirt") { FALL } else { 0.0 };
+            let last = spring.joints.len().saturating_sub(2) as f32;
+            // A short fringe stays firm, away from her face; a long strand gives at the tip and takes longer to stop.
+            let long = ((last - 1.0) / 3.0).clamp(0.0, 1.0);
+            let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
             for (link, pair) in spring.joints.windows(2).enumerate() {
                 let (j, next) = (&pair[0], &pair[1]);
                 let (Some(_), Some(tail)) = (offset(j.node), offset(next.node)) else { continue };
+                let tip = if last > 0.0 { link as f32 / last } else { 0.0 };
                 out.joints.push(Joint {
                     node: j.node,
                     tail,
-                    stiffness: j.stiffness,
+                    stiffness: j.stiffness * if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 },
                     // Without any drag it would ring for ever.
-                    drag: j.drag_force.clamp(0.12, 1.0),
+                    drag: if hair { mix(0.36, 0.17, long) } else { j.drag_force.clamp(0.12, 1.0) },
                     gravity: if j.gravity_power < least { Vec3::NEG_Y * least } else { Vec3::from(j.gravity_dir) * j.gravity_power },
                     radius: j.hit_radius,
                     colliders: colliders.clone(),
-                    phase: strand as f32 * 0.7 + link as f32 * 0.5,
+                    phase: tip * 1.9 + if hair { 0.0 } else { strand as f32 * 0.7 },
+                    loose: if hair { 0.35 + 0.65 * tip } else { 0.7 },
+                    air: if hair { HAIR_AIR } else { CLOTH_AIR },
                 });
             }
         }

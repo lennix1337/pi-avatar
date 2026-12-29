@@ -162,6 +162,13 @@ pub(crate) struct RigFrame {
     hair: SpringState,
 }
 
+impl RigFrame {
+    /// The air by her head moved: see `SpringState::blow`.
+    pub fn blow(&mut self, at: Vec3, push: Vec3) {
+        self.hair.blow(at, push);
+    }
+}
+
 impl VrmModel {
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path)
@@ -856,6 +863,9 @@ impl VrmModel {
             let about = Mat4::from_translation(pivot) * Mat4::from_quat(turn) * Mat4::from_translation(-pivot);
             world.iter_mut().for_each(|m| *m = about * *m);
             world_rotations.iter_mut().for_each(|q| *q = turn * *q);
+        }
+        if let Some(head) = self.humanoid_bones.get("head") {
+            out.hair.head = world[head.node_index].transform_point3(Vec3::Y * 0.1);
         }
         self.hair.step(&self.nodes, draped, &mut out.hair, world, world_rotations, dt, drift, live.floor);
         self.finish_frame(out);
