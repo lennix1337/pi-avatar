@@ -16,6 +16,12 @@ const SHAPES = {
   point: { Index: [2, 4, 2], Middle: [64, 88, 52], Ring: [70, 90, 55], Little: [72, 88, 54], Thumb: [32, 28, 30], spread: 0 },
   peace: { Index: [0, 3, 2], Middle: [0, 3, 2], Ring: [72, 90, 55], Little: [74, 88, 54], Thumb: [40, 34, 36], spread: 13 },
   chin: { Index: [22, 34, 20], Middle: [58, 70, 40], Ring: [64, 74, 44], Little: [66, 74, 44], Thumb: [4, 6, 4], spread: 0 },
+  three: { Index: [0, 3, 2], Middle: [0, 3, 2], Ring: [0, 4, 3], Little: [70, 86, 52], Thumb: [40, 34, 36], spread: 9 },
+  thumb: { Index: [70, 90, 55], Middle: [74, 92, 58], Ring: [76, 92, 58], Little: [78, 90, 56], Thumb: [-34, -8, -10, -20], spread: 0 },
+  pinch: { Index: [38, 48, 24], Middle: [58, 66, 38], Ring: [64, 70, 40], Little: [66, 70, 40], Thumb: [22, 18, 16, 26], spread: 0 },
+  paw: { Index: [34, 74, 46], Middle: [36, 76, 48], Ring: [38, 78, 48], Little: [40, 78, 48], Thumb: [22, 20, 18], spread: 2 },
+  grip: { Index: [40, 52, 30], Middle: [44, 56, 32], Ring: [48, 58, 34], Little: [50, 58, 34], Thumb: [18, 16, 14, 18], spread: 0 },
+  cup: { Index: [18, 26, 14], Middle: [20, 28, 15], Ring: [22, 29, 16], Little: [24, 30, 17], Thumb: [10, 10, 8, 10], spread: 0 },
   heart: { Index: [30, 50, 34], Middle: [33, 52, 36], Ring: [32, 62, 42], Little: [40, 64, 42], Thumb: [-92, 4, 4, 74], spread: 0 },
 };
 const SPREAD = { Index: 1, Middle: 0.2, Ring: -0.6, Little: -1.4, Thumb: 0 };
@@ -47,8 +53,8 @@ export function fingers(m, keys) {
 export function stand(m, { feet = STANCE, lift } = {}) {
   const y = rest().world.leftFoot.y;
   for (let i = 0; i < m.n; i += 1) for (const side of SIDES) {
-    const f = (typeof feet === "function" ? feet(i / FPS) : feet)[side], up = (lift?.(side, i / FPS) ?? 0) + (f.up ?? 0), tilt = (Math.asin(clamp(up / 0.115)) * 180) / Math.PI; // heel up, toes on the floor
-    plant(m, i, side, V(f.x, y + up, f.z + up * 0.35), deg(0, f.turn, 0).multiply(deg(tilt, 0, 0)), f.pole && V(...f.pole));
+    const f = (typeof feet === "function" ? feet(i / FPS) : feet)[side], up = (lift?.(side, i / FPS) ?? 0) + (f.up ?? 0), air = f.air ?? 0, tilt = (Math.asin(clamp(up / 0.115)) * 180) / Math.PI + Math.min(38, air * 420); // heel up, toes on the floor; in the air the toes hang
+    plant(m, i, side, V(f.x, y + up + air, f.z + up * 0.35), deg(0, f.turn, 0).multiply(deg(tilt, 0, 0)), f.pole && V(...f.pole));
     m.q[`${side}Toes`][i].copy(deg(-tilt, 0, 0));
   }
   return continuous(m);
@@ -61,16 +67,18 @@ const SPLIT = { torso: [["spine", 0.3, 0], ["chest", 0.35, 0.04], ["upperChest",
 
 /** Hand target. x grows away from the midline; vectors are in the frame of the named bone. */
 export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => ({ frame, at, points, palm, pole });
-const FRAME = { chest: "upperChest", head: "head", hips: "hips" };
+const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb" };
+/** The orb of light the panel draws: where its middle rests in front of her, and its radius, in metres. */
+export const ORB = { at: V(0, 0.908, 0.3), r: 0.19 };
 
 /**
  * Acts `seconds` of motion over `base`.
  * hips: [t, x, y, z] in cm; turns: { torso | look | bone: [t, x, y, z] } in degrees; left/right: [t, target | 0];
- * fingers: { left, right }: [t, shape]; lift: heel height by side and time.
+ * fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
  */
-export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0 }) {
+export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb }) {
   const n = Math.round(seconds * FPS) + (loop ? 0 : 1), period = loop ? seconds : undefined, m = still(n); m.loop = loop;
-  const move = hips && track(hips, period), spin = [];
+  const move = hips && track(hips, period), light = orb && track(orb, period), spin = [];
   for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) spin.push([bone, share, late, track(keys, period)]);
   const arms = Object.entries({ left, right }).filter(([, k]) => k).map(([side, keys]) => {
     const solid = keys.map((k, i) => [k[0], k[1] || keys.slice(i).find((x) => x[1])?.[1] || keys.slice(0, i).reverse().find((x) => x[1])[1]]), flat = (f) => track(solid.map(([t, s]) => [t, ...f(s)]), period);
@@ -88,7 +96,7 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
     const pose = { ...m, n: 1, p: [m.p[i]], q: Object.fromEntries(BONES.map((x) => [x, [m.q[x][i]]])) };
     for (const a of arms) {
       const side = a.side, bones = ["UpperArm", "LowerArm", "Hand"].map((x) => side + x), before = bones.map((x) => pose.q[x][0].clone());
-      const w = world(pose, 0), blendAt = (time) => { // the target frame itself may change between keys
+      const w = Object.assign(world(pose, 0), light && { orb: { p: V(...light(t)).add(ORB.at), q: new Quaternion() } }), blendAt = (time) => { // the target frame itself may change between keys
         const k = a.frames; let j = 0; while (j < k.length - 1 && k[j + 1][0] <= time) j += 1;
         const one = w[FRAME[k[j][1].frame]], two = w[FRAME[(k[j + 1] ?? k[loop ? 0 : j])[1].frame]], end = k[j + 1]?.[0] ?? (loop ? period + k[0][0] : k[j][0] + 1), f = one === two ? 0 : ease((time - k[j][0]) / (end - k[j][0]));
         return { p: one.p.clone().lerp(two.p, f), q: one.q.clone().slerp(two.q, f) };

@@ -8,6 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
+use crate::conversation::FEATURES;
 use crate::motion::ClipPose;
 use crate::poses::{EvaluatedPose, Pose};
 use crate::springs::{SpringBone, SpringState, Springs};
@@ -304,6 +305,15 @@ impl VrmModel {
                 }
                 if !binds.is_empty() {
                     expressions.insert(expr_name.clone(), binds);
+                }
+            }
+        }
+        for (node, mesh) in gltf.nodes.iter().enumerate().filter_map(|(i, n)| Some((i, gltf.meshes.get(n.mesh?)?))) {
+            let names = mesh.extras.as_ref().or_else(|| mesh.primitives.first()?.extras.as_ref()).map_or(&[][..], |e| &e.target_names);
+            for feature in FEATURES {
+                if let Some(index) = names.iter().position(|n| n.strip_suffix(feature).is_some_and(|before| before.ends_with("Fcl_"))) {
+                    expressions.entry(feature.to_string()).or_default().push(ExpressionBind { mesh_node: node, morph_index: index, weight: 1.0 });
+                    needed_morphs.entry(node).or_default().push(index);
                 }
             }
         }
@@ -620,6 +630,11 @@ impl VrmModel {
                 }
             });
         }
+        // What she holds up and the signs around her, measured on the body the clips were made with.
+        let head = height("head").unwrap_or(crown * 0.85);
+        let (above, aside) = crate::motion::library().props_reach();
+        half = half.max(aside * head / 1.318 * 1.08);
+        top = top.max(head + above * head / 1.318 * 1.04);
         for yaw in [1i8, -1].map(crate::pet_state::facing_to_yaw_rad) {
             visit(&idle, None, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
         }
@@ -826,6 +841,21 @@ impl VrmModel {
         let RigScratch { world, world_rotations, .. } = &mut out.scratch;
         self.hair.step(&self.nodes, &mut out.hair, world, world_rotations, dt, drift);
         self.finish_frame(out);
+    }
+
+    /// Her face has brows, eyes and mouths of its own to move.
+    pub fn has_features(&self) -> bool {
+        self.expressions.contains_key(FEATURES[0])
+    }
+
+    /// Where a bone is this frame, how it turns from its rest and how large she is.
+    pub(crate) fn bone_frame(&self, frame: &RigFrame, bone: &str) -> Option<(Vec3, Quat, f32)> {
+        let rig = self.humanoid_bones.get(bone).or_else(|| self.humanoid_bones.get("chest"))?;
+        let world = frame.scratch.world.get(rig.node_index)?;
+        let rest = rig.parent_world_rest_rot * rig.rest_local_rot;
+        // An older file faces the other way and is turned as a whole.
+        let about = Quat::from_rotation_y(if self.turned { std::f32::consts::PI } else { 0.0 });
+        Some((world.w_axis.truncate(), frame.scratch.world_rotations.get(rig.node_index)? * rest.inverse() * about, self.fit.0))
     }
 
     fn finish_frame(&self, out: &mut RigFrame) {
@@ -1253,14 +1283,29 @@ struct VrmRotationConstraint {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MorphNames {
+    target_names: Vec<String>,
+}
+
+/// Extras hold anything: only a list of names counts.
+fn morph_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<MorphNames>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+#[derive(Deserialize)]
 struct GltfMesh {
     name: Option<String>,
+    #[serde(default, deserialize_with = "morph_names")]
+    extras: Option<MorphNames>,
     #[serde(default)]
     primitives: Vec<GltfPrimitive>,
 }
 
 #[derive(Deserialize)]
 struct GltfPrimitive {
+    #[serde(default, deserialize_with = "morph_names")]
+    extras: Option<MorphNames>,
     attributes: HashMap<String, usize>,
     indices: Option<usize>,
     material: Option<usize>,

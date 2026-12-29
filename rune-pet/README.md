@@ -104,6 +104,9 @@ parada. O quadril é medido em alturas de quadril, por isso os clipes servem em 
 `poses.json`; carregada, em queda e pousando, sempre. `film` roda o pet do primeiro quadro com uma história (`working`,
 `waiting`, `greeting`, `drag`…): `$env:RIKA_FIT = "big 0.45 film working 3"`.
 
+`src/moments.rs` faz ela reagir por conta própria ao quadro, ao carinho, à hora e ao silêncio, com os gestos de `moments.json`.
+`src/props.rs` desenha o que ela segura. Emoção ou traço que o programa não conhece em `poses.json` é ignorado.
+
 ### Uma só
 
 Há um pet por sessão do Windows: abrir de novo só faz a que já está rodando dar sinal. Um build de teste usa

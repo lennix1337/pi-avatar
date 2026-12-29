@@ -113,6 +113,10 @@ pub struct ConvFrame {
     pub offsets: Offsets,
     /// Additive weights for `happy, angry, sad, relaxed, surprised`.
     pub expr: [f32; 5],
+    /// The part of `expr` that is not the emotion: brows that rise with the voice, a gesture's smile.
+    pub accent: [f32; 5],
+    /// The emotion in the face's own features, in the order of `FEATURES`.
+    pub features: [f32; FEATURES.len()],
     /// Eyelid floor in 0..1 (half-lidded looks); blends with the automatic blink by `max`.
     pub lids: f32,
     /// Smoothed `aa, ih, ou, ee, oh`.
@@ -178,11 +182,35 @@ pub fn mouth_attenuation(happy: f32, sad: f32, surprised: f32) -> f32 {
 
 pub type EmotionProfiles = HashMap<EmotionKind, EmotionProfile>;
 
+/// Brows, eyes and mouths that VRoid faces have apart from the five VRM expressions.
+pub const FEATURES: [&str; 21] = [
+    "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised",
+    "EYE_Angry", "EYE_Fun", "EYE_Joy", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Spread",
+    "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Small", "MTH_Close", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised",
+];
+
+/// By name in the file; a name this build does not know is left out.
+fn features<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; FEATURES.len()], D::Error> {
+    let named = <HashMap<String, f32> as serde::Deserialize>::deserialize(d)?;
+    Ok(FEATURES.map(|name| named.get(name).copied().unwrap_or(0.0)))
+}
+
+/// The emotions of `poses.json`. One this build does not know is left out, so that a newer file still works.
+pub fn emotion_profiles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<EmotionProfiles, D::Error> {
+    let named = <HashMap<String, serde_json::Value> as serde::Deserialize>::deserialize(d)?;
+    named.into_iter()
+        .filter_map(|(name, profile)| Some((EmotionKind::from_name(&name)?, profile)))
+        .map(|(kind, profile)| Ok((kind, serde_json::from_value(profile).map_err(serde::de::Error::custom)?)))
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
 #[serde(default)]
 pub struct EmotionProfile {
-    /// `happy, angry, sad, relaxed, surprised`.
+    /// `happy, angry, sad, relaxed, surprised`, for a face that has only these.
     pub expr: [f32; 5],
+    #[serde(rename = "shapes", deserialize_with = "features")]
+    pub features: [f32; FEATURES.len()],
     pub lids: f32,
     /// Head `[pitch, yaw, roll]`.
     pub head: [f32; 3],
@@ -194,6 +222,7 @@ impl EmotionProfile {
     fn scaled(self, k: f32) -> Self {
         Self {
             expr: self.expr.map(|x| x * k),
+            features: self.features.map(|x| x * k),
             lids: self.lids * k,
             head: self.head.map(|x| x * k),
             chest_pitch: self.chest_pitch * k,
@@ -201,9 +230,12 @@ impl EmotionProfile {
         }
     }
 
-    fn approach(&mut self, goal: &Self, alpha: f32) {
+    pub fn approach(&mut self, goal: &Self, alpha: f32) {
         let lerp = |a: &mut f32, b: f32| *a += (b - *a) * alpha;
         for (a, b) in self.expr.iter_mut().zip(goal.expr) {
+            lerp(a, b);
+        }
+        for (a, b) in self.features.iter_mut().zip(goal.features) {
             lerp(a, b);
         }
         for (a, b) in self.head.iter_mut().zip(goal.head) {
@@ -534,6 +566,10 @@ impl Conversation {
         self.energy_fast
     }
 
+    pub fn emotions(&self) -> &EmotionProfiles {
+        &self.emotions
+    }
+
     pub fn speaking(&self) -> bool {
         self.speaking
     }
@@ -663,7 +699,7 @@ impl Conversation {
             *x = x.clamp(0.0, 1.0);
         }
 
-        ConvFrame { active: self.is_active(), speaking: self.speaking, offsets: o, expr, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
+        ConvFrame { active: self.is_active(), speaking: self.speaking, offsets: o, expr, accent: std::array::from_fn(|i| (expr[i] - m.expr[i]).max(0.0)), features: m.features, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
     }
 
     fn gesture_into(&self, g: ActiveGesture, o: &mut Offsets, expr: &mut [f32; 5], mouth: &mut [f32; 5]) {

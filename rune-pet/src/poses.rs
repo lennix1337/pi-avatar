@@ -6,9 +6,12 @@ use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
 use crate::animation::AnimationLife;
-use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfiles, Offsets, mouth_attenuation};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfile, EmotionProfiles, FEATURES, Offsets, mouth_attenuation};
 use crate::harness::HarnessMood;
 use crate::motion::{self, ClipPose, Motion, Wish};
+use crate::props::Shown;
 use crate::pet_state::{compute_walk_phase_delta, facing_to_yaw_rad};
 
 pub type Pose = BTreeMap<String, [f32; 3]>;
@@ -16,11 +19,14 @@ pub type PoseMap = BTreeMap<String, Pose>;
 
 #[derive(serde::Deserialize)]
 pub struct PoseLibrary {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::conversation::emotion_profiles")]
     pub emotions: EmotionProfiles,
     #[serde(flatten)]
     pub poses: PoseMap,
 }
+
+/// The face on screen has the features of `FEATURES`; without them emotions use the five VRM expressions.
+pub static FACE_HAS_FEATURES: AtomicBool = AtomicBool::new(false);
 
 /// Height of her hips in the small window, in points.
 const HIPS_PT: f32 = 113.0;
@@ -36,6 +42,8 @@ pub struct EvaluatedPose {
     pub root_yaw: f32,
     pub root_bob_y: f32,
     pub expressions: HashMap<&'static str, f32>,
+    /// What she holds and the signs around her.
+    pub props: Vec<Shown>,
 }
 
 pub fn clamp01(t: f32) -> f32 {
@@ -336,6 +344,11 @@ pub struct PoseBlender {
     droop: f32,
     /// Her smile keeps the eyes open.
     soft_smile: f32,
+    faces: EmotionProfiles,
+    /// The face the clip in scene is made with, and how much it covers her own.
+    clip_face: EmotionProfile,
+    clip_face_weight: f32,
+    acting: motion::Acting,
 }
 
 impl PoseBlender {
@@ -393,6 +406,10 @@ impl PoseBlender {
             motion,
             droop: 0.0,
             soft_smile: 0.0,
+            faces: EmotionProfiles::default(),
+            clip_face: EmotionProfile::default(),
+            clip_face_weight: 0.0,
+            acting: motion::Acting::default(),
             own_walk: if motion::library().walks() { 0.0 } else { 1.0 },
         }
     }
@@ -406,6 +423,15 @@ impl PoseBlender {
     /// Body language of the big mode, on top of everything else.
     pub fn set_stream(&mut self, offsets: Option<Offsets>) {
         self.stream = offsets;
+    }
+
+    pub fn set_faces(&mut self, faces: EmotionProfiles) {
+        self.faces = faces;
+    }
+
+    /// Standing with nothing going on: she may do something of her own.
+    pub fn at_ease(&self) -> bool {
+        self.motion.at_ease()
     }
 
     pub fn busy(&self) -> bool {
@@ -565,6 +591,15 @@ impl PoseBlender {
             work: input.harness_mood,
             gesture: self.conv.gesture,
         });
+
+        self.acting = self.motion.acting();
+        let face = self.acting.face.and_then(|kind| self.faces.get(&kind));
+        if let Some(face) = face {
+            // From her own face it starts as it is; from another one it goes over.
+            let alpha = if self.clip_face_weight < 0.05 { 1.0 } else { 1.0 - (-dt_sec * 9.0).exp() };
+            self.clip_face.approach(face, alpha);
+        }
+        self.clip_face_weight += (f32::from(face.is_some()) - self.clip_face_weight) * (1.0 - (-dt_sec * 8.0).exp());
 
         let droop = f32::from(input.eyes_closed && input.target_pose != "sleep_sit");
         self.droop += (droop - self.droop) * (1.0 - (-dt_sec * 1.8).exp());
@@ -773,11 +808,26 @@ impl PoseBlender {
                 }
             }
         }
-        if conv.active {
-            for (name, add) in EXPRESSION_NAMES.iter().zip(conv.expr) {
-                if let Some(weight) = expressions.get_mut(*name) {
-                    *weight = (*weight + add).min(1.0);
-                }
+        let featured = FACE_HAS_FEATURES.load(Ordering::Relaxed);
+        let (clip, own) = if forced_preview { (0.0, 1.0) } else { (self.clip_face_weight, 1.0 - self.clip_face_weight) };
+        let conv_expr = match (conv.active, featured) {
+            (false, _) => [0.0; 5],
+            (true, false) => conv.expr,
+            (true, true) => conv.accent,
+        };
+        for (i, name) in EXPRESSION_NAMES.iter().enumerate() {
+            if let Some(weight) = expressions.get_mut(*name) {
+                *weight = ((*weight + conv_expr[i]) * own + if featured { 0.0 } else { self.clip_face.expr[i] * clip }).min(1.0);
+            }
+        }
+        let [open, round, left_lid, right_lid] = if forced_preview { [0.0; 4] } else { self.acting.features };
+        if featured {
+            // The mouth of the emotion makes room for the voice.
+            let room = 1.0 - 0.8 * (conv.mouth.iter().sum::<f32>() * 1.4 + open + round).min(1.0);
+            for (i, name) in FEATURES.iter().enumerate() {
+                let own = if conv.active { conv.features[i] * own } else { 0.0 };
+                let weight = own + self.clip_face.features[i] * clip;
+                expressions.insert(*name, if name.starts_with("MTH") { weight * room } else { weight });
             }
         }
         let soft = if forced_preview { 0.0 } else if conv.active && conv.speaking { 1.0 } else { self.soft_smile };
@@ -796,7 +846,14 @@ impl PoseBlender {
                 expressions.insert(*name, (v * keep).clamp(0.0, 1.0));
             }
         }
-        let happy = expressions.get("happy").copied().unwrap_or(0.0);
+        for (name, v) in [("aa", open), ("oh", round)].into_iter().filter(|x| x.1 > 0.0) {
+            let voice = expressions.get(name).copied().unwrap_or(0.0);
+            expressions.insert(name, voice.max(v * (1.0 - conv.mouth.iter().sum::<f32>()).clamp(0.0, 1.0)));
+        }
+        for (name, v) in [("blinkLeft", left_lid), ("blinkRight", right_lid)] {
+            expressions.insert(name, v);
+        }
+        let happy = ["happy", "EYE_Joy"].iter().map(|n| expressions.get(n).copied().unwrap_or(0.0)).fold(0.0, f32::max);
         let happy_suppress = 1.0 - smoothstep(0.25, 0.65, happy);
         let auto_blink = if forced_preview {
             0.0
@@ -812,8 +869,9 @@ impl PoseBlender {
             .max(self.eyes_closed_blend)
             .max(pet_squint)
             .max(if forced_preview { 0.0 } else { self.drowsiness * 0.22 })
-            .max(conv.lids)
-            .clamp(0.0, 1.0);
+            .max(conv.lids * own + self.clip_face.lids * clip)
+            .clamp(0.0, 1.0)
+            * (1.0 - left_lid.max(right_lid));
         expressions.insert("blink", blink);
 
         EvaluatedPose {
@@ -822,6 +880,7 @@ impl PoseBlender {
             root_yaw: self.facing_current,
             root_bob_y: walk_bob_y + sec_bob_y * made_up,
             expressions,
+            props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
         }
     }
 }

@@ -20,10 +20,12 @@ mod delight;
 mod harness;
 mod hit_mask;
 mod keys;
+mod moments;
 mod motion;
 mod pacing;
 mod pet_state;
 mod poses;
+mod props;
 mod protocol;
 mod renderer;
 mod springs;
@@ -158,6 +160,10 @@ pub struct PetAppState {
     card_toggled: Option<Instant>,
     /// Talking/listening/thinking layer fed by the companion process.
     conv: Conversation,
+    /// What she does of her own accord.
+    moments: moments::Moments,
+    /// Seconds without input on this PC, and the hour.
+    idle_and_hour: Option<(u32, u16)>,
 }
 
 impl PetAppState {
@@ -176,7 +182,10 @@ impl PetAppState {
         let snap = pet.snapshot();
         let mut conv = Conversation::new(&library.poses, library.emotions);
         conv.set_clips(motion::library().gestures());
-        let blender = PoseBlender::new(library.poses, snap.pose, snap.expression, snap.facing);
+        let mut blender = PoseBlender::new(library.poses, snap.pose, snap.expression, snap.facing);
+        blender.set_faces(conv.emotions().clone());
+        let root = find_avatar_root();
+        let seed = if rune::is_headless() { 7 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos()) };
 
         let mut harness = HarnessWatcher::new(state_file);
         let _ = harness.poll();
@@ -210,7 +219,9 @@ impl PetAppState {
             stream: Stream::new(if rune::is_headless() { Stage::default() } else { Stage::load() }, figure),
             view: View::small(&figure),
             screen: Screen { bounds: work_area, work: work_area, scale },
-            root: find_avatar_root(),
+            moments: moments::Moments::load(&root.join("models/anim"), seed),
+            idle_and_hour: None,
+            root,
             next: None,
             chosen_here: false,
             notice_until: None,
@@ -522,7 +533,8 @@ impl PetAppState {
         self.refresh_live_desktop_environment(now_sec);
         if self.sense_desktop && !rune::is_headless() && now_sec >= self.next_sense_t {
             self.next_sense_t = now_sec + 1.0;
-            self.ambient_drowsiness = win32::local_idle_and_hour()
+            self.idle_and_hour = win32::local_idle_and_hour();
+            self.ambient_drowsiness = self.idle_and_hour
                 .map_or(0.0, |(idle, hour)| idle_drowsiness(idle, hour));
         }
 
@@ -534,6 +546,11 @@ impl PetAppState {
 
         if let Some(mouth) = audio::mouth() {
             self.conv.handle(Incoming::Mouth(mouth));
+        }
+        let free = matches!(self.pet.snapshot().mode, PetMode::Idle | PetMode::Sit) && self.blender.at_ease() && !self.conv.is_active() && !self.card_shown && !self.drag_active && !self.pet.is_paused();
+        let present = self.idle_and_hour.is_none_or(|(idle, _)| idle < 60);
+        if let Some(kind) = self.moments.step(dt_sec, free, present, self.idle_and_hour.map(|x| x.1)) {
+            self.conv.handle(Incoming::Gesture(kind));
         }
         self.conv.step(dt_sec);
         let talking = self.conv.is_active();
@@ -554,7 +571,7 @@ impl PetAppState {
             !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land)
         });
         let big = self.is_big();
-        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big);
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager());
         let mut snap = self.pet.step(dt_sec);
 
         self.note_sec = (self.note_sec - dt_sec).max(0.0);
@@ -577,6 +594,11 @@ impl PetAppState {
             self.pet.on_petting();
             snap = self.pet.snapshot();
             companion::send_poke(PokeKind::Pat);
+            if !self.conv.is_active()
+                && let Some(kind) = self.moments.poke()
+            {
+                self.conv.handle(Incoming::Gesture(kind));
+            }
         }
 
         let target_pose = mood_override.map_or(snap.pose, |(_, pose, _, _)| pose);
@@ -707,6 +729,7 @@ impl PetAppState {
                     self.card.said = board.said.clone();
                 }
                 self.set_board_mood(board_mood(board));
+                self.moments.board(board);
                 self.card.board = Some(board.clone());
             }
             Incoming::Acted { id, ok, text } => {
@@ -1334,6 +1357,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                     if was_drag && s.is_big() {
                         s.stream.drop();
                         companion::send_poke(PokeKind::Drop);
+                        s.moments.dropped();
                     } else if was_drag {
                         if let Some((sx, sy)) = d.screen_point() {
                             let (wa, scale) = win32::monitor_work_area_and_scale_at(sx, sy);
@@ -1349,6 +1373,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         s.pet.sync_window_candidates(&cands);
                         s.pet.end_drag_with_candidates(&cands);
                         companion::send_poke(PokeKind::Drop);
+                        s.moments.dropped();
                         tx.wake_after(Duration::from_millis(16));
                     } else if !d.cancelled() && d.clicks == 1 {
                         let (lx, ly) = press_pt.unwrap_or((wx, wy));
@@ -1744,10 +1769,10 @@ fn scene_fit(s: &mut PetAppState) {
         s.conv.handle(gesture);
     }
     if matches!(kind, "lip" | "talk" | "listen" | "think") {
-        s.conv.handle(Incoming::State { listening: kind == "listen", thinking: kind == "think", speaking: matches!(kind, "lip" | "talk") });
         if let Some(kind) = protocol::EmotionKind::from_name(name) {
             s.conv.handle(Incoming::Emotion { kind, intensity: 1.0 });
         }
+        s.conv.handle(Incoming::State { listening: kind == "listen", thinking: kind == "think", speaking: matches!(kind, "lip" | "talk") });
     }
     for i in 0..(seconds * 60.0).round() as usize {
         if kind == "lip" {
@@ -2019,7 +2044,7 @@ fn main() {
         .window_options(options)
         .open_inactive()
         .srgb_blend(false)
-        .compositor(VrmCompositor::new(character.path, vrm_model, metrics, hit_mask))
+        .compositor(VrmCompositor::new(character.path, vrm_model, props::Shapes::load(&avatar_root.join("models/anim")), metrics, hit_mask))
         .on_window(move |win| {
             win32::apply_tool_window_style(win);
             if let Ok(mut guard) = win_slot_hook.lock() {

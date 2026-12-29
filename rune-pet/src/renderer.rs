@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -16,9 +17,12 @@ use rune::compose::{Compositor, DeviceKey, Frame};
 use wgpu::util::DeviceExt;
 
 use crate::PetAppState;
+use crate::conversation::FEATURES;
 use crate::hit_mask::AvatarHitMask;
 use crate::pacing::{FpsSummary, FpsTracker};
 use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, Rect};
+use crate::poses::FACE_HAS_FEATURES;
+use crate::props::{PropVertex, Shapes};
 use crate::stream::Lens;
 use crate::vrm::{DecodedTexture, MAX_SKIN_JOINTS, RigFrame, VrmModel, VrmVertex};
 
@@ -124,6 +128,8 @@ struct GpuState {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
+    prop_pipelines: [wgpu::RenderPipeline; 2],
+    prop_vertices: wgpu::Buffer,
     blit: SupersampleBlit,
     targets: Targets,
     frame_uniform_buf: wgpu::Buffer,
@@ -140,6 +146,8 @@ pub struct VrmCompositor {
     rig_frame: RigFrame,
     skin_raw_scratch: Vec<[[f32; 4]; 4]>,
     morph_scratch: Vec<VrmVertex>,
+    shapes: Shapes,
+    prop_scratch: Vec<PropVertex>,
     last_morph_sig: [u32; MORPH_NAMES.len()],
     wants_draw: bool,
     last_frame: Instant,
@@ -157,10 +165,14 @@ impl VrmCompositor {
     pub fn new(
         vrm_path: PathBuf,
         model: VrmModel,
+        shapes: Shapes,
         metrics: Arc<Mutex<RenderMetrics>>,
         hit_mask: Arc<Mutex<AvatarHitMask>>,
     ) -> Self {
+        FACE_HAS_FEATURES.store(model.has_features(), Ordering::Relaxed);
         Self {
+            shapes,
+            prop_scratch: Vec::new(),
             vrm_path,
             model,
             gpu: None,
@@ -364,6 +376,45 @@ impl VrmCompositor {
         let pipeline = make_pipeline("vrm-pipeline", "fs_main", None);
         let blend_pipeline = make_pipeline("vrm-blend-pipeline", "fs_blend", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
 
+        let prop_shader = device.create_shader_module(wgpu::include_wgsl!("props.wgsl"));
+        let prop_pipelines = [wgpu::CompareFunction::LessEqual, wgpu::CompareFunction::Always].map(|compare| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("prop-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &prop_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<PropVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(compare),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: MSAA_SAMPLES, mask: !0, alpha_to_coverage_enabled: false },
+            fragment: Some(wgpu::FragmentState {
+                module: &prop_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        }));
+        let prop_vertices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("prop-vertices"),
+            size: (MAX_PROP_VERTICES * std::mem::size_of::<PropVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let blit = create_blit_pipeline(device, format);
 
         let frame_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -554,6 +605,8 @@ impl VrmCompositor {
             format,
             pipeline,
             blend_pipeline,
+            prop_pipelines,
+            prop_vertices,
             blit,
             targets,
             frame_uniform_buf,
@@ -567,9 +620,18 @@ impl VrmCompositor {
 }
 
 /// Expressions whose weights reshape the face mesh: emotions, blink and lip-sync visemes.
-const MORPH_NAMES: [&str; 11] = [
-    "happy", "angry", "sad", "relaxed", "surprised", "blink", "aa", "ih", "ou", "ee", "oh",
-];
+const MORPH_NAMES: [&str; 13 + FEATURES.len()] = {
+    const BASE: [&str; 13] = ["happy", "angry", "sad", "relaxed", "surprised", "blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh"];
+    let mut all = [""; 13 + FEATURES.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < BASE.len() { BASE[i] } else { FEATURES[i - BASE.len()] };
+        i += 1;
+    }
+    all
+};
+/// Room for the triangles of what she holds: the busiest clip uses a third of it.
+const MAX_PROP_VERTICES: usize = 24_000;
 
 impl Compositor<PetAppState> for VrmCompositor {
     fn render(&mut self, f: &mut Frame<'_, PetAppState>) {
@@ -579,6 +641,7 @@ impl Compositor<PetAppState> for VrmCompositor {
             // The one before goes with its GPU memory.
             self.gpu = None;
             self.model = *next.model;
+            FACE_HAS_FEATURES.store(self.model.has_features(), Ordering::Relaxed);
             self.vrm_path = next.path;
             self.rig_frame = RigFrame::default();
         }
@@ -615,7 +678,26 @@ impl Compositor<PetAppState> for VrmCompositor {
             *guard = mask;
         }
 
+        // What she holds, in two groups: what her body may hide and what is always in front.
+        self.prop_scratch.clear();
+        let mut hidden = 0;
+        for over in [false, true] {
+            for shown in pose_eval.props.iter().filter(|s| s.prop.over == over) {
+                if let Some(bone) = self.model.bone_frame(&self.rig_frame, &shown.prop.bone) {
+                    self.shapes.draw(shown, bone, &mut self.prop_scratch);
+                }
+            }
+            if !over {
+                hidden = self.prop_scratch.len().min(MAX_PROP_VERTICES);
+            }
+        }
+        self.prop_scratch.truncate(MAX_PROP_VERTICES);
+        let all_props = self.prop_scratch.len();
+
         let gpu = self.gpu.as_ref().unwrap();
+        if all_props > 0 {
+            f.write_buffer(&gpu.prop_vertices, 0, bytemuck::cast_slice(&self.prop_scratch));
+        }
         let frame_u = FrameUniforms {
             view_proj,
             srgb_encode,
@@ -637,7 +719,7 @@ impl Compositor<PetAppState> for VrmCompositor {
         let mut morph_sig = [0u32; MORPH_NAMES.len()];
         for (i, name) in expr_names.iter().enumerate() {
             let w = pose_eval.expressions.get(*name).copied().unwrap_or(0.0);
-            morph_sig[i] = (w.clamp(0.0, 1.0) * 1000.0).round() as u32;
+            morph_sig[i] = (w.clamp(0.0, 1.5) * 1000.0).round() as u32;
         }
         if morph_sig != self.last_morph_sig {
             self.last_morph_sig = morph_sig;
@@ -718,6 +800,14 @@ impl Compositor<PetAppState> for VrmCompositor {
                             pass.draw_indexed(0..prim.index_count, 0, 0..1);
                         }
                     }
+                }
+            }
+            if all_props > 0 && let Some(bind_group) = gpu.skin_bind_groups.first() {
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.set_vertex_buffer(0, gpu.prop_vertices.slice(..));
+                for (pipeline, range) in gpu.prop_pipelines.iter().zip([0..hidden as u32, hidden as u32..all_props as u32]) {
+                    pass.set_pipeline(pipeline);
+                    pass.draw(range, 0..1);
                 }
             }
         }

@@ -7,15 +7,17 @@ const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChe
 const VARIA = [8, 20], REPOUSO = 'idle';
 /** Entrar por cima de braços já em movimento pede mais tempo do que sair do repouso. */
 const TROCA = 0.42;
+/** Brincadeira com o orbe chama atenção: entre duas passa pelo menos este tempo, em segundos. */
+const BRINCA = 50;
 
 /**
  * Camada de animação: uma pilha de clipes sobre o repouso, cada um entrando e saindo com peso próprio.
  * Pernas, tronco e braços são pesados à parte: o que um clipe não anima continua com o que está embaixo dele.
- * `baixar(nome)` devolve a animação VRMA; `catalogo()` devolve o index.json, ou `{}` enquanto ele não chega.
+ * `baixar(nome)` devolve a animação VRMA; `catalogo()` devolve o index.json, ou `{}` enquanto ele não chega; `comOrbe()` diz se ela segura o orbe.
  */
-export function criarMovimentos({ baixar, catalogo }) {
+export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   const guardados = new Map();
-  let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', postura, proxima = 12, ultima, pedido = 0;
+  let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', postura, proxima = 12, brincou = 0, ultima, pedido = 0;
   const trazer = (nome) => { if (!guardados.has(nome)) guardados.set(nome, baixar(nome).catch((erro) => { guardados.delete(nome); throw erro; })); return guardados.get(nome); };
 
   async function preparar(nome) {
@@ -43,11 +45,12 @@ export function criarMovimentos({ baixar, catalogo }) {
     for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
     const entra = pilha.length && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
-    const novo = { nome, papel, ficha, clipe, entra, p: 0, tempo: 0, fim: vezes ? (vezes * clipe.duration) / ritmo : Infinity }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
+    const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: vezes ? (vezes * clipe.duration) / ritmo : Infinity }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
 
   const sortear = (nomes) => { const lista = nomes.map((n) => [n, (catalogo()[n].weight || 0.1) * (catalogo()[n].emotions.includes(humor) ? 4 : 1) * (n === ultima ? 0 : 1)]); let r = random() * lista.reduce((s, [, p]) => s + p, 0); return lista.find(([, p]) => (r -= p) <= 0)?.[0]; };
+  const orbita = (nome) => catalogo()[nome].kind === 'orb';
   const dotipo = (tipo) => Object.keys(catalogo()).filter((n) => catalogo()[n].kind === tipo);
   const adotar = (nome) => {
     if (postura === nome) return;
@@ -64,7 +67,7 @@ export function criarMovimentos({ baixar, catalogo }) {
     },
     trazer,
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
-    gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk') por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
+    gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
     estado({ speaking, thinking, listening }) {
       falando = Boolean(speaking) && dotipo('talk').length > 0;
       if (falando) { if (catalogo()[postura]?.kind !== 'talk') conversa(); } else adotar(thinking && catalogo().think ? 'think' : listening && catalogo().listen ? 'listen' : undefined);
@@ -74,8 +77,9 @@ export function criarMovimentos({ baixar, catalogo }) {
       const repouso = prontos.get(REPOUSO);
       if (parado) { for (const c of pilha) for (const [, a] of c.clipe.acoes) a.stop(); pilha = []; postura = undefined; falando = false; for (const [, a] of repouso.acoes) a.setEffectiveWeight(1); mixer.update(0); return; }
       if (falando && (trocar -= dt) < 0) conversa();
+      brincou -= dt;
       if (pilha.length) proxima = VARIA[0] + random() * (VARIA[1] - VARIA[0]);
-      else if ((proxima -= dt) < 0) { const nome = sortear(dotipo('idle').filter((n) => n !== REPOUSO && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome) por(nome, 'acaso', { vezes: 1 }); }
+      else if ((proxima -= dt) < 0) { const nome = sortear([...dotipo('idle'), ...(comOrbe() && brincou < 0 ? dotipo('orb') : [])].filter((n) => n !== REPOUSO && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome && orbita(nome)) brincou = BRINCA + random() * BRINCA; if (nome) por(nome, 'acaso', { vezes: 1 }); }
       const resta = { pernas: 1, tronco: 1, bracos: 1 };
       for (let i = pilha.length - 1; i >= 0; i -= 1) {
         const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out) c.saindo = true;
@@ -87,7 +91,7 @@ export function criarMovimentos({ baixar, catalogo }) {
       for (const [parte, acao] of repouso.acoes) acao.setEffectiveWeight(resta[parte]);
       mixer.update(dt);
     },
-    /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso e alcance das mãos. */
-    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha }) => ({ nome, papel, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach })),
+    /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso, ponto do clipe em segundos e a ficha dele no catálogo. */
+    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
   };
 }
