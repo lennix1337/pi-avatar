@@ -245,6 +245,8 @@ pub struct PetAppState {
     veil: f32,
     /// The panel has her now.
     elsewhere: bool,
+    /// Seconds until she is out of sight, on her way there.
+    going: Option<f32>,
     next_move: f64,
     making_room: bool,
     typed_at: f64,
@@ -357,6 +359,7 @@ impl PetAppState {
             manners: sense::Manners::default(),
             veil: 1.0,
             elsewhere: false,
+            going: None,
             next_move: 0.0,
             making_room: false,
             typed_at: f64::NEG_INFINITY,
@@ -767,7 +770,13 @@ impl PetAppState {
         }
         let solid = if m.glass { GLASS } else { 1.0 };
         self.veil += (solid - self.veil) * (1.0 - (-dt * if m.glass { 26.0 } else { 7.0 }).exp());
-        let away = m.hide || self.elsewhere;
+        if self.elsewhere && !self.stream.away && self.going.is_none() {
+            self.going = Some(if self.is_big() { None } else { self.pet.depart() }.unwrap_or(0.0));
+        } else if !self.elsewhere && self.going.take().is_some() && !self.stream.away {
+            self.pet.stay();
+        }
+        self.going = self.going.map(|left| left - dt);
+        let away = m.hide || self.going.is_some_and(|left| left <= 0.0);
         if away != self.stream.away {
             self.stream.away = away;
             if !away && snap.mode != PetMode::Carried && !self.is_big() {
@@ -837,7 +846,10 @@ impl PetAppState {
             return false;
         }
 
-        self.refresh_live_desktop_environment(now_sec);
+        // While she is not here nothing of her moves: she would drag her window about, with what is drawn on it.
+        if !self.stream.away && self.going.is_none() {
+            self.refresh_live_desktop_environment(now_sec);
+        }
         self.mind_him(now_sec, dt_sec);
         if self.sense_desktop && !rune::is_headless() && now_sec >= self.next_sense_t {
             self.next_sense_t = now_sec + 1.0;
@@ -853,6 +865,15 @@ impl PetAppState {
                 self.pacer.set_refresh(win32::refresh().map(|(period, ago)| Refresh { period, at: now_sec - ago }));
             }
             let _ = self.harness.poll();
+        }
+        if self.stream.absent() {
+            self.conv.leave();
+            CONV_ACTIVE.store(false, Ordering::Relaxed);
+            self.glide(dt_sec);
+            // His clicks go through where she was.
+            let snap = self.pet.snapshot();
+            self.update_cursor_interactions(dt_sec, snap);
+            return false;
         }
 
         if let Some(mouth) = audio::mouth() {
@@ -1090,7 +1111,13 @@ impl PetAppState {
             Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
-            Incoming::Home { here } => self.elsewhere = !here,
+            Incoming::Home { here } => {
+                self.elsewhere = !here;
+                // Her card goes with her.
+                if !here && CARD_OPEN.load(Ordering::Relaxed) {
+                    self.toggle_card();
+                }
+            }
             Incoming::Lost => {
                 self.elsewhere = false;
                 self.told = ("", String::new(), String::new());
@@ -1099,7 +1126,8 @@ impl PetAppState {
             }
             _ => {}
         }
-        if !self.pet.is_paused() {
+        // What she says and does in the panel is not done again here.
+        if !self.pet.is_paused() && (!self.stream.away || matches!(msg, Incoming::State { .. })) {
             self.conv.handle(msg);
         }
     }
@@ -1107,6 +1135,7 @@ impl PetAppState {
     /// Running, to where he is on this screen.
     fn come_to_cursor(&mut self) {
         if !self.is_big()
+            && !self.stream.away
             && let Some((x, y)) = win32::cursor_position_px()
             && win32::point_monitor(x, y).is_some_and(|m| m.2 == self.pet.work_area())
         {
@@ -1570,11 +1599,11 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
             if s.step_animation(dt_sec, t) {
                 changed = true;
             }
-            if s.stream.absent() && !s.has_ice() {
+            if s.stream.absent() {
                 // The last frame already took her off the screen.
                 let drawn = std::mem::replace(&mut s.drawn_away, true);
                 tx.wake_after(Duration::from_millis(120));
-                return changed && !drawn;
+                return !drawn;
             }
             s.drawn_away = false;
             s.step_ms = began.elapsed().as_secs_f32() * 1000.0;
@@ -1804,6 +1833,10 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
             tx.wake_after(Duration::from_millis(16));
         });
 
+    // What is drawn around her comes and goes with her.
+    if s.view.presence <= 0.0 {
+        return window;
+    }
     // Live subtitles of the companion, then (only when it is silent) the harness mood bubble,
     // both rendered natively by Rune's SDF + Parley engine above the head.
     let (width, height) = s.window_size();
@@ -1933,7 +1966,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
     // With her to the fraction of a pixel: `stand` is the frame's bottom centre.
     let stand = s.view.stand;
     let at = (stand.0 / s.scale as f32 - width * 0.5, stand.1 / s.scale as f32 - height);
-    window.child(root.key("frame").absolute(at.0, at.1).size(width, height))
+    window.child(root.key("frame").absolute(at.0, at.1).size(width, height).opacity(s.view.presence))
 }
 
 fn idle_drowsiness(idle_secs: u32, hour: u16) -> f32 {
@@ -2313,6 +2346,14 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 let before = s.pretend.map_or(0, |l| l.input);
                 s.pretend = Some(sense::Look { cursor, input: before + u32::from(typing), front: Some(SCENE_WORK), caret, ..Default::default() });
             }
+            // Off to the panel in the middle of a sentence, and back.
+            ("panel", 0) => s.pretend = Some(sense::Look { cursor: (200, 300), front: Some(SCENE_WORK), ..Default::default() }),
+            ("panel", 30) => {
+                line(s, &board("trabalhando", 0));
+                line(s, r#"{"t":"say","id":"g","text":"Vou ali no painel.","emotion":"happy"}"#);
+            }
+            ("panel", 90) => line(s, r#"{"t":"home","you":false}"#),
+            ("panel", 240) => line(s, r#"{"t":"home","you":true}"#),
             ("working", 30) => line(s, &board("trabalhando", 0)),
             ("working-start", 0) => line(s, &board("trabalhando", 0)),
             ("waiting", 30) => line(s, &board("esperando", 1)),

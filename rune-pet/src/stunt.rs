@@ -197,6 +197,16 @@ pub fn climb(moves: &'static Moves, how: &str, ahead: f32, rise: f32, gap: f32, 
     }
 }
 
+/// Off the desktop: gathered, unless she sits, and up with a turn. And when her feet leave it.
+pub fn depart(moves: &'static Moves, seated: bool, mirror: bool) -> (Stunt, f32) {
+    let mut stunt = Stunt::new(mirror);
+    if !seated {
+        stunt.add(moves, "climb_gather", 1.0, None, 1.7);
+    }
+    let up = stunt.lasts();
+    (stunt.leap(moves, "climb_twirl", 0.0, 2.2), up)
+}
+
 /// Why she is in the air.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {

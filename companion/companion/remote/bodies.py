@@ -18,6 +18,8 @@ MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto 
 HIS_ACTIONS = ("text", "wrote", "poke", "see", "act", "halt")
 
 STAYS_S = 4.0   # trocar de janela por um instante não a faz ir e voltar
+HIDDEN_S = 0.8  # com a aba escondida não há o que esperar, só o tempo de passar por ela
+RELOAD_S = 2.5  # a página que recarrega volta logo
 
 Peer = Callable[[str], Awaitable[bool]]
 
@@ -84,7 +86,7 @@ class BodyServer:
     @property
     def speaker(self) -> Body | None:
         """O corpo que toca som: onde ela está; sem som ali, o último em que ele mexeu, entre os que têm."""
-        if self.home and self.home.audio:
+        if self.home in self.bodies and self.home.audio:
             return self.home
         return max((b for b in self.bodies if b.audio), key=lambda b: b.used_at, default=None)
 
@@ -100,12 +102,12 @@ class BodyServer:
         pets = [b for b in self.bodies if b.kind == "pet"]
         return max(pets or self.bodies, key=lambda b: b.used_at, default=None)
 
-    def _settle(self, wait: bool = False) -> None:
+    def _settle(self, wait: float = 0.0) -> None:
         if self._settling:
             self._settling.cancel()
             self._settling = None
         if wait:
-            self._settling = asyncio.get_running_loop().call_later(STAYS_S, self._settle)
+            self._settling = asyncio.get_running_loop().call_later(wait, self._settle)
             return
         chosen = self._chosen()
         if chosen is self.home:
@@ -197,7 +199,7 @@ class BodyServer:
             log.info("conexão encerrada: %s", type(exc).__name__)
         finally:
             self.bodies.remove(body)
-            self._settle()
+            self._settle(wait=RELOAD_S if body.seen_at and self.bodies else 0.0)
             if self.on_leave:
                 self.on_leave(body)
             log.info("%s saiu", body.kind)
@@ -215,16 +217,20 @@ class BodyServer:
                     body.send_json(first)
                 if self.on_connect:
                     self.on_connect()
-                self._settle()
+                if not self._settling:   # a página recarregada ainda vai dizer que ele a olha
+                    self._settle()
                 body.send_json(self._home_for(body))
             return
         if kind in HIS_ACTIONS:
             body.used_at = time.monotonic()
         if kind == "seen":
             on = msg.get("on") is True
-            if on != bool(body.seen_at):
-                body.seen_at = time.monotonic() if on else 0.0
-                self._settle(wait=not on)
+            if on and not body.seen_at:
+                body.seen_at = time.monotonic()
+                self._settle()
+            elif not on and (body.seen_at or self._settling):
+                body.seen_at = 0.0
+                self._settle(wait=HIDDEN_S if msg.get("hidden") else STAYS_S)
             return
         if kind in ("poke", "wrote", "sense"):
             if self.on_message:

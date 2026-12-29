@@ -478,6 +478,27 @@ impl PetStateMachine {
         }
     }
 
+    /// Off to the panel, with a leap into the snow. Says in how many seconds she is far enough up to go out of sight.
+    pub fn depart(&mut self) -> Option<f32> {
+        if self.paused || self.dragging || !matches!(self.mode, PetMode::Idle | PetMode::Walk | PetMode::Sit | PetMode::Sleep) {
+            return None;
+        }
+        let mirror = self.facing_dice();
+        let (stunt, up) = stunt::depart(self.moves, self.mode == PetMode::Sit, mirror);
+        self.enter_mode(PetMode::Climb, 99_999.0);
+        self.sit_window = None;
+        self.surface = Surface::Taskbar;
+        self.ice.shatter(|_| true);
+        self.stunt = Some(stunt);
+        self.ice.add(Piece::new(Shape::Flurry, self.anchor(), (up - 0.25).max(0.0), 0.95).follows(Follow::Her));
+        Some(up + 0.3)
+    }
+
+    /// He looked back before she was gone.
+    pub fn stay(&mut self) {
+        self.begin_fall(Cause::Dropped);
+    }
+
     /// Back on his desktop: down from above, slowly.
     pub fn arrive(&mut self) {
         if self.dragging {
@@ -489,6 +510,7 @@ impl PetStateMachine {
         if let Some(air) = &mut self.air {
             (air.clip, air.land, air.help) = ("air_glide", "land_soft", None);
         }
+        self.ice.add(Piece::new(Shape::Flurry, self.anchor(), 0.0, 1.1).mirrored(true).follows(Follow::Her));
     }
 
     /// He works: she keeps still where she is, without waves or climbs.

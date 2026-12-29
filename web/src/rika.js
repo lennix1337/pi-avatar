@@ -11,8 +11,10 @@ let personagem = localStorage.rikaPersonagem ?? 'neve', corpo, canal, espera = 1
 const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); olhando = undefined; olhar(); };
 /** Ela é uma só: está aqui enquanto ele olha para o painel, e na área de trabalho no resto do tempo. */
 let olhando;
-function olhar() { const agora = !document.hidden && document.hasFocus(); if (agora !== olhando) { olhando = agora; enviar({ t: 'seen', on: agora }); } }
+function olhar() { const agora = document.hidden ? 'escondida' : document.hasFocus() ? 'olhando' : 'sem foco'; if (agora !== olhando) { olhando = agora; enviar({ t: 'seen', on: agora === 'olhando', hidden: document.hidden }); } }
 const ausente = Object.assign(document.createElement('p'), { className: 'rika-fora', textContent: 'Estou na sua área de trabalho' }); palco.append(ausente);
+/** Do salto dela na área de trabalho até surgir aqui, em segundos; e, em ms, depois de quanto tempo fora ela acena ao voltar. */
+const SALTO = 0.7, CUMPRIMENTA = 600_000; let saiu = 0, conversa = {};
 /** Quanto a voz dela leva por letra e em cada pausa, em segundos, e o passo de `--vez` no estilo da página. */
 const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24;
 /** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
@@ -55,6 +57,7 @@ function passou({ clientX, clientY, timeStamp }) {
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
 
+const SO_DELA = new Set(['state', 'say', 'emotion', 'gesture', 'beat', 'end', 'heard']);
 const recebe = {
   state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', Boolean(m.listening)); palco.classList.toggle('pensando', Boolean(m.thinking && !m.speaking)); palco.classList.toggle('falando', Boolean(m.speaking)); convidar(); },
   say: (m) => { dizer(m.text); sentir(m.emotion); },
@@ -67,7 +70,12 @@ const recebe = {
   // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.
   heard: (m) => { dizer(m.text, true); corpo?.acenar(1); },
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
-  home: ({ you }) => { const estava = palco.classList.contains('ausente'); palco.classList.toggle('ausente', !you); if (you && estava) corpo?.gesto('wave'); },
+  home: ({ you }) => {
+    const fora = palco.classList.contains('ausente'); if (fora !== you) return;
+    palco.classList.toggle('ausente', !you); corpo?.presente(you, SALTO);
+    recebe.state(you ? conversa : {});
+    if (!you) { saiu = performance.now(); calarLegenda(0); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
+  },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
@@ -75,8 +83,9 @@ const recebe = {
 function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
   canal.onopen = () => { espera = 1000; document.body.classList.add('rika-viva'); ola(); };
-  canal.onmessage = ({ data }) => { const m = JSON.parse(data); recebe[m.t]?.(m); };
-  canal.onclose = () => { document.body.classList.remove('rika-viva'); palco.classList.remove('ausente'); desligarMicrofone(); voz.calar(); recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
+  // Enquanto ela está na área de trabalho, o que diz e faz acontece só lá.
+  canal.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.t === 'state') conversa = m; if (!(palco.classList.contains('ausente') && SO_DELA.has(m.t))) recebe[m.t]?.(m); };
+  canal.onclose = () => { document.body.classList.remove('rika-viva'); recebe.home({ you: true }); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
 }
 
 async function ligarSom() { if (querSom() && !voz.ligada && await voz.ligar()) { marcar(botoes.som, true); ola(); } }
@@ -115,5 +124,5 @@ conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
 criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
-  .then((c) => { corpo = c; palco.classList.add('com-rika'); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
+  .then((c) => { corpo = c; if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));
