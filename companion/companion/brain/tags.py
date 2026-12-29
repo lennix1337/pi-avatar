@@ -11,7 +11,7 @@ LAUGHS = ("risadinha", "risada")
 
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
-_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
+_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 _ALIASES = {"laughs": "laugh", "smirk": "smug", "tease": "teasing",
             "blush": "embarrassed", "shy": "embarrassed", "sleepy": "bored", "thinking": "confused",
@@ -26,7 +26,7 @@ class Segment:
     gestures: list[str] = field(default_factory=list)
     lang: str | None = None  # `[lang:en]`: idioma da frase, quando não é português
     laugh: str | None = None  # `[risadinha]`: riso gravado que soa antes da frase
-    commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`, `[jogo:seguir]`
+    commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`, `[jogo:seguir]`, `[quieta:60]`, `[largar:a aposta]`
 
 
 def parse_segment(raw: str) -> Segment:

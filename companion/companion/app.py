@@ -41,6 +41,8 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
 MAX_WRITTEN = 1500
+UNTIL = re.compile(r"\b(até|às|hora|horas|minuto|minutos|meia)\b", re.IGNORECASE)   # pedido com prazo precisa do relógio
+HUSH_MIN, HUSH_MAX = 60, 24 * 60
 OWN_ODDS = 0.45     # entre um assunto dele e uma coisa dela
 CONTINUE_ODDS = 0.7
 STARTS = (
@@ -219,7 +221,9 @@ class Companion:
         self.initiative.on_user_activity(now)
         if self.work:
             self.work.begin_turn()
-        context = [*self._time_context(), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
+        context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
+        if self.memory.hushed:
+            context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
             context += self.eyes.past(text)
         if utt.image:
@@ -274,7 +278,7 @@ class Companion:
     async def on_reflex(self, kind: str, artist: str) -> None:
         """O pet já fez o gesto; a fala sai pronta, sem modelo, se ela pode falar agora."""
         playing = self.sense.playing
-        if not self.eyes or not self.eyes.may_speak(end_of_match=playing and kind in ("won", "lost")) or self.busy or (self._leave_him() and not playing) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
+        if self.memory.hushed or not self.eyes or not self.eyes.may_speak(end_of_match=playing and kind in ("won", "lost")) or self.busy or (self._leave_him() and not playing) or self.initiative.is_quiet(self.localtime().tm_hour, self.clock()):
             return
         line = self.reflexes.line(kind, artist)
         if line:
@@ -328,6 +332,11 @@ class Companion:
         free = not (self.busy or (self.work and not self.server.connected) or self._leave_him())
         if self.eyes:
             self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
+        if self.memory.hushed:
+            # Ele pediu silêncio: só volta o resultado do que ele mesmo pediu.
+            if not self.busy and self.work and (trig := self.work.answer()):
+                await self._start_turn(trig.kind, persona.initiative_turn(trig, [], []), trigger=trig)
+            return
         # Jogando, a tela cheia não a cala: ela está no jogo com ele.
         game = self.work.game.news() if self.work and self.work.game and not self.busy else None
         if self.eyes and self.sense.playing and not self.busy:
@@ -343,6 +352,8 @@ class Companion:
             context = [*self._time_context(force=True), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
             if trig.kind == "back" and self.eyes and (day := self.eyes.day()):
                 context.append(f"antes de sair, ele estava em (dado): {json.dumps(day[-1], ensure_ascii=False)}")
+            if self.memory.data.avoid:
+                context.append(f"ele mandou parar com isto, não volte ao assunto: {json.dumps(self.memory.data.avoid, ensure_ascii=False)}")
             prompt = persona.initiative_turn(trig, context, self.memory.data.initiative_lines)
             await self._start_turn(trig.kind, prompt, trigger=trig)
 
@@ -358,6 +369,18 @@ class Companion:
         self.memory.data.subjects = [*told, key][-MAX_SUBJECTS:]
         self.memory.save()
         return Trigger("silence", f"ninguém falou durante um tempo. Puxe este assunto em uma ou duas frases curtas, com a sua opinião ou uma ideia concreta, como quem estava pensando nisso; não leia como relatório nem invente dado: {subject}")
+
+    def _obey(self, name: str, arg: str) -> bool:
+        """Silêncio e assunto encerrado valem no código, não na boa vontade do modelo."""
+        if name == "quieta":
+            minutes = re.search(r"\d+", arg)
+            self.memory.hush(min(int(minutes[0]), HUSH_MAX) if minutes else HUSH_MIN)
+            log.info("silêncio pedido: %s", arg or HUSH_MIN)
+        elif name == "largar":
+            self.memory.drop(arg or "o último assunto que você puxou")
+        else:
+            return False
+        return True
 
     def _own_life(self) -> Trigger:
         """Ela puxa uma coisa dela: continua uma que já existe ou começa outra, que a memória passa a guardar."""
@@ -461,6 +484,8 @@ class Companion:
                     timing["first_sentence_s"] = self.clock() - t0
                     log.info("%s: 1º token %.1f s, 1ª frase %.1f s", kind, getattr(self.llm, "first_token_s", None) or 0, timing["first_sentence_s"])
                     self.turn_log.append(timing)
+                if user_text or kind == "wrote":
+                    value.commands = [c for c in value.commands if not self._obey(*c)]
                 if self.work and user_text:
                     problem = None
                     for name, arg in value.commands:

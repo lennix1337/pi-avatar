@@ -16,6 +16,7 @@ log = logging.getLogger("companion.memory")
 MAX_FACTS = 40
 MAX_JOKES = 12
 MAX_OWN = 16
+MAX_AVOID = 12
 MAX_INITIATIVE_LINES = 12
 MAX_SUMMARY_CHARS = 700
 
@@ -35,6 +36,8 @@ class MemoryData:
     initiative_lines: list[str] = field(default_factory=list)
     subjects: list[str] = field(default_factory=list)   # o que ela já puxou por conta própria
     own: list[str] = field(default_factory=list)        # gostos, apostas e histórias dela, que continuam
+    avoid: list[str] = field(default_factory=list)      # assuntos que ele mandou parar
+    quiet_until: float = 0.0  # epoch: até lá ela só responde
     summary: str = ""
     recent: list[Message] = field(default_factory=list)
     unsummarized: int = 0     # mensagens ainda não resumidas (as últimas N de `recent`)
@@ -52,7 +55,7 @@ SUMMARIZER_SYSTEM = (
     "jokes: só o que a pessoa começou, repetiu ou riu, contado como assunto (\"ele chama a loja de filha\"), no máximo 12. "
     "Nunca guarde como piada uma frase da companheira, nem chame uma frase dela de bordão: ela passaria a repetir. Tire da lista atual as que forem isso. "
     "own: a vida da própria companheira, no máximo 16 frases curtas na terceira pessoa: gostos e opiniões que ela defendeu, apostas e promessas com a pessoa, coleções, planos e histórias dela em andamento, com o ponto em que pararam. "
-    "Guarde a ideia, nunca a frase. Atualize a história que avançou em vez de criar outra; se ela mudou de ideia, registre a nova e o motivo. Tire o que terminou, o que nunca voltou e o que a pessoa pediu para parar. Reação do momento, comentário sobre o trabalho e elogio não entram. "
+    "Guarde a ideia, nunca a frase. Atualize a história que avançou em vez de criar outra; se ela mudou de ideia, registre a nova e o motivo. Tire o que terminou, o que nunca voltou e o que a pessoa pediu para parar (a lista avoid, que você só lê). Reação do momento, comentário sobre o trabalho e elogio não entram. "
     "summary: até 600 caracteres sobre o andamento do relacionamento e dos assuntos em aberto. "
     "Não invente nada que não esteja na conversa."
 )
@@ -109,6 +112,8 @@ class Memory:
         if isinstance(lines, list):
             d.initiative_lines = [line for line in lines[-MAX_INITIATIVE_LINES:] if isinstance(line, str)]
         d.subjects = [str(x) for x in raw.get("subjects", [])]
+        d.avoid = [str(x) for x in raw.get("avoid", [])]
+        d.quiet_until = float(raw.get("quiet_until", 0.0))
         d.summary = str(raw.get("summary", ""))
         d.unsummarized = int(raw.get("unsummarized", 0))
         d.last_seen = float(raw.get("last_seen", 0.0))
@@ -137,6 +142,25 @@ class Memory:
         self.data.initiative_lines = (self.data.initiative_lines + lines)[-MAX_INITIATIVE_LINES:]
         self.add("companion", text, interrupted)
 
+    def drop(self, subject: str) -> None:
+        """Ele mandou parar com isto: sai da vida dela agora e não volta."""
+        words = lambda text: set(re.findall(r"\w{5,}", text.casefold()))
+        parts = [w for part in re.split(r"\be\b|,|;", subject) if (w := words(part))]
+        def about(line: str) -> bool:
+            return any(2 * len(w & words(line)) >= len(w) for w in parts)
+        d = self.data
+        d.own = [o for o in d.own if not about(o)]
+        d.avoid = _dedupe([*d.avoid, subject[:120]], MAX_AVOID)
+        self.save()
+
+    def hush(self, minutes: int) -> None:
+        self.data.quiet_until = self.clock() + 60 * minutes if minutes else 0.0
+        self.save()
+
+    @property
+    def hushed(self) -> bool:
+        return self.clock() < self.data.quiet_until
+
     def needs_summary(self, min_messages: int | None = None) -> bool:
         return self.data.unsummarized >= (self.summarize_after if min_messages is None else min_messages)
 
@@ -151,7 +175,7 @@ class Memory:
         if not fresh:
             return False
         prompt = (
-            "MEMÓRIA ATUAL\n" + json.dumps({"facts": d.facts, "jokes": d.jokes, "own": d.own, "summary": d.summary}, ensure_ascii=False)
+            "MEMÓRIA ATUAL\n" + json.dumps({"facts": d.facts, "jokes": d.jokes, "own": d.own, "avoid": d.avoid, "summary": d.summary}, ensure_ascii=False)
             + "\n\nMENSAGENS NOVAS\n" + render_transcript(fresh, "a pessoa", "a companheira")
         )
         try:
@@ -187,6 +211,8 @@ class Memory:
             parts.append("Assuntos que ele puxa (lembre, não repita a mesma graça):\n" + "\n".join(f"- {j}" for j in d.jokes))
         if d.own:
             parts.append("O que você já contou de você (seja coerente; pode mudar de ideia, desde que diga que mudou):\n" + "\n".join(f"- {o}" for o in d.own))
+        if d.avoid:
+            parts.append("Ele mandou parar com isto. Não volte ao assunto, nem para brincar que parou:\n" + "\n".join(f"- {a}" for a in d.avoid))
         if d.summary:
             parts.append("Resumo do que já rolou entre vocês: " + d.summary)
         ago = self.seconds_since_seen()
