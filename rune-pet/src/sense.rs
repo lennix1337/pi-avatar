@@ -27,6 +27,8 @@ pub struct Her {
     pub scale: f32,
     /// She can be asked to move: not in his hand, not in the air.
     pub free: bool,
+    /// What is under his pointer is hers too: the ball they play with.
+    pub toy: bool,
 }
 
 /// What it asks of her now.
@@ -109,7 +111,7 @@ impl Sense {
         while self.keys.front().is_some_and(|t| now - t > 6.0) {
             self.keys.pop_front();
         }
-        let on_her = inside(her.body, look.cursor, 0);
+        let on_her = her.toy || inside(her.body, look.cursor, 0);
         if look.pressed && !before.pressed && !on_her {
             self.click = Some(look.cursor);
             self.used_at = Some(now);
@@ -237,7 +239,7 @@ impl Sense {
 mod tests {
     use super::*;
 
-    const HER: Her = Her { body: Rect { x: 500, y: 800, width: 100, height: 200 }, head: (550.0, 830.0), scale: 1.0, free: true };
+    const HER: Her = Her { body: Rect { x: 500, y: 800, width: 100, height: 200 }, head: (550.0, 830.0), scale: 1.0, free: true, toy: false };
     const FRONT: Option<Rect> = Some(Rect { x: 0, y: 0, width: 1920, height: 1000 });
 
     /// He clicks a field, then types `keys` letters, ten a second.

@@ -1,0 +1,5 @@
+{
+  "pijama": { "file": "pijama.glb", "label": "Pijama" },
+  "inverno": { "file": "inverno.glb", "label": "Casaco de inverno" },
+  "festa": { "file": "festa.glb", "label": "Vestido de festa" }
+}

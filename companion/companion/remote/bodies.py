@@ -234,7 +234,7 @@ class BodyServer:
                 body.seen_at = 0.0
                 self._settle(wait=HIDDEN_S if msg.get("hidden") else STAYS_S)
             return
-        if kind in ("poke", "crewtap", "wrote", "sense"):
+        if kind in ("poke", "crewtap", "wrote", "sense", "played"):
             if self.on_message:
                 self.on_message(msg)
         elif kind == "screen":

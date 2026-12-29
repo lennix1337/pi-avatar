@@ -18,22 +18,28 @@ const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * si
  */
 export function criarCabelo() {
   let juntas = [], sopros = [], antes = 0;
+  /** Dá peso e soltura às molas `novas`; a mecha inteira de cada uma sai de `fisica`. */
+  function soltar(fisica, novas) {
+    const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), fundo = (j) => { let n = 0; for (let o = j.bone.parent; dono.has(o); o = o.parent) n += 1; return n; };
+    const altura = (j) => { let n = 0; for (let o = dono.get(j.child); o; o = dono.get(o.child)) n += 1; return n; };
+    for (const j of novas) {
+      const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0;
+      const peso = max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = max(s.dragForce, ARRASTO);
+      // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
+      if (cabelo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
+      if (solta) juntas.push({ v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9, peso, cabelo });
+    }
+  }
   return {
     vestir(vrm) {
       juntas = []; sopros = [];
       const fisica = vrm.springBoneManager; if (!fisica) return;
-      const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), fundo = (j) => { let n = 0; for (let o = j.bone.parent; dono.has(o); o = o.parent) n += 1; return n; };
-      const altura = (j) => { let n = 0; for (let o = dono.get(j.child); o; o = dono.get(o.child)) n += 1; return n; };
-      for (const j of dono.values()) {
-        const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0;
-        const peso = max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = max(s.dragForce, ARRASTO);
-        // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
-        if (cabelo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
-        if (solta) juntas.push({ v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9, peso, cabelo });
-      }
+      soltar(fisica, [...fisica.joints]);
       const passo = fisica.update.bind(fisica);
       fisica.update = (dt) => { const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); };
     },
+    /** Panos que chegaram com uma roupa; os da que saiu deixam de contar. */
+    juntar(vrm, novas) { const vivas = new Set([...vrm.springBoneManager.joints].map((j) => j.settings.gravityDir)); juntas = juntas.filter((j) => vivas.has(j.v)); soltar(vrm.springBoneManager, novas); },
     soprar({ x, y, raio = 0.16, vx = 0, vy = 0, vz = 0 }) { if (sopros.length > 11) sopros.shift(); sopros.push({ x, y, raio, vx, vy, vz, idade: 0 }); },
     mover(t, quieto) {
       const dt = min(0.05, max(0, t - antes)); antes = t;

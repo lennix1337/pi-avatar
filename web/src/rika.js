@@ -2,6 +2,7 @@ import { criarCorpo } from './corpo.js';
 import { Microfone, Voz, verTela } from './som.js';
 import { criarVida } from './vida.js';
 import { criarDanca } from './danca.js';
+import { criarLar } from './lar.js';
 import { acharTexto, criarAnel } from './mostrar.js';
 import { criarEtiqueta } from './etiqueta.js';
 
@@ -41,6 +42,7 @@ const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); 
 
 const vida = criarVida({ momentos: () => momentos, sabe: (nome) => corpo?.sabe(nome), ocupada: () => !corpo || document.hidden || corpo.ocupada(), fazer: (nome) => corpo.gesto(nome) });
 const danca = criarDanca({ livre: () => corpo && !document.hidden && !corpo.ocupada() && !palco.classList.contains('ausente'), dancar: (nome, compasso) => corpo.dancar(nome, compasso) });
+const lar = criarLar({ palco, tela, calmo: () => calmo.matches, livre: () => corpo && !corpo.ocupada() && !palco.matches('.falando, .ouvindo, .pensando') });
 /** Sem cartão do dia ainda não houve venda. */
 const vendas = (hoje) => (hoje ? Number(hoje.figures?.find(({ label }) => /^vendas?$/.test(label))?.value) || 0 : undefined);
 
@@ -55,9 +57,9 @@ function passou({ clientX, clientY, timeStamp }) {
   if (dt < 0.2) corpo?.passar(x, y, (x - rastro.x) / dt, (y - rastro.y) / dt);
   rastro = { x, y, quando: timeStamp };
 }
-/** Apontar para um espírito da turma diz quem é e o que faz. */
+/** Apontar para um espírito da turma diz quem é e o que faz; para uma lembrança do quarto, o que ela lembra. */
 const etiqueta = criarEtiqueta(); let turma = [];
-function apontar({ clientX, clientY }) { const r = tela.getBoundingClientRect(); etiqueta.mostrar(palco.classList.contains('ausente') ? undefined : corpo?.turma.apontar((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2), r); }
+function apontar({ clientX, clientY, target }) { const r = tela.getBoundingClientRect(); const x = (clientX - r.left) / r.width * 2 - 1, y = 1 - (clientY - r.top) / r.height * 2, quem = (palco.classList.contains('ausente') ? undefined : corpo?.turma.apontar(x, y)) ?? (target === tela ? lar.apontar(x, y) : undefined); etiqueta.mostrar(quem, r); return quem; }
 /** O orbe acompanha: séria, ele firma e escurece. */
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
@@ -101,6 +103,7 @@ const recebe = {
     recebe.state(you ? conversa : {});
     if (!you) { saiu = performance.now(); calarLegenda(0); anel.tirar(); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
   },
+  outfit: ({ name }) => { localStorage.rikaRoupa = name; corpo?.roupa(name); },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
@@ -109,8 +112,8 @@ function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
   canal.onopen = () => { espera = 1000; document.body.classList.add('rika-viva'); ola(); };
   // Enquanto ela está na área de trabalho, o que diz e faz acontece só lá.
-  canal.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.t === 'state') conversa = m; if (!(palco.classList.contains('ausente') && SO_DELA.has(m.t))) recebe[m.t]?.(m); };
-  canal.onclose = () => { document.body.classList.remove('rika-viva'); corpo?.turma.perder(); recebe.home({ you: true }); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
+  canal.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.t === 'state') conversa = m; if (!(palco.classList.contains('ausente') && SO_DELA.has(m.t))) { recebe[m.t]?.(m); lar.receber(m); } };
+  canal.onclose = () => { document.body.classList.remove('rika-viva'); corpo?.turma.perder(); recebe.home({ you: true }); lar.receber({ t: 'home', you: true }); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
 }
 
 async function ligarSom() { if (querSom() && !voz.ligada && await voz.ligar()) { marcar(botoes.som, true); ola(); } }
@@ -131,7 +134,7 @@ if (isSecureContext && navigator.mediaDevices?.getDisplayMedia) botoes.ver.addEv
 }); else botoes.ver.remove();
 
 maos.addEventListener('click', () => enviar({ t: 'halt' }));
-tela.addEventListener('click', (e) => { apontar(e); const id = corpo?.turma.tocar(); if (id) { enviar({ t: 'crewtap', id }); return; } enviar({ t: 'poke', kind: 'pat' }); if (!corpo?.ocupada()) vida.tocada(); });
+tela.addEventListener('click', (e) => { const quem = apontar(e), id = corpo?.turma.tocar(); if (id) { enviar({ t: 'crewtap', id }); return; } if (quem) return; enviar({ t: 'poke', kind: 'pat' }); if (!corpo?.ocupada()) vida.tocada(); });
 // A página do painel sabe mais do que o quadro que o cérebro manda: quando ela conta, vale só ela.
 palco.addEventListener('fatos', ({ detail }) => { daPagina = true; vida.fatos(detail); const nova = $('.precisa > .nova'); if (nova && nova !== vista) { vista = nova; mirar(nova, 2.2); } });
 palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); const aberta = $('.fora .tela'); if (aberta) mirar(aberta, 1.8); });
@@ -148,6 +151,6 @@ document.addEventListener('visibilitychange', () => { olhar(); if (!document.hid
 conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
-criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
-  .then((c) => { corpo = c; if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
+criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), roupa: localStorage.rikaRoupa, animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
+  .then((c) => { corpo = c; lar.entrar(c); if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));
