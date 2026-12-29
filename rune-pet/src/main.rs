@@ -19,6 +19,7 @@ mod companion;
 mod config;
 mod conversation;
 mod delight;
+mod ear;
 mod eyes;
 mod gait;
 mod harness;
@@ -50,11 +51,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rune::tok::type_;
 use rune::{
     App, AppSpec, Color, Cx, El, Phase, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, Waker,
     DisplayTarget, FileDialogOptions, NativeDisplayId, OverlayHandle, OverlayPlacement, TextStyle, WindowHandle,
-    WindowOptions, col, el, icon, row, text,
+    WindowOptions, col, el, row, text,
 };
 
 use crate::card::{CARD_HEIGHT, CARD_OPEN, CARD_WIDTH, CardData, CardState};
@@ -205,6 +205,9 @@ pub struct PetAppState {
     last_canvas: Option<Rect>,
     /// How much of her skates is there, from 0 to 1.
     skates: f32,
+    ear: ear::Ear,
+    /// A microphone made up for the captures: how it is, how loud, and whether it gives nothing.
+    pretend_mic: Option<(audio::Mic, f32, bool)>,
     last_harness_poll_t: f64,
     last_env_poll_t: f64,
     sense_desktop: bool,
@@ -247,6 +250,8 @@ pub struct PetAppState {
     elsewhere: bool,
     /// Seconds until she is out of sight, on her way there.
     going: Option<f32>,
+    /// Since the bubble began to say what it says now.
+    bubble_sec: f32,
     next_move: f64,
     making_room: bool,
     typed_at: f64,
@@ -321,6 +326,8 @@ impl PetAppState {
             my_pid: std::process::id(),
             last_canvas: None,
             skates: 0.0,
+            ear: ear::Ear::new(),
+            pretend_mic: None,
             last_harness_poll_t: -10.0,
             last_env_poll_t: -10.0,
             sense_desktop: forced == ForcedBehavior::Auto,
@@ -360,6 +367,7 @@ impl PetAppState {
             veil: 1.0,
             elsewhere: false,
             going: None,
+            bubble_sec: 0.0,
             next_move: 0.0,
             making_room: false,
             typed_at: f64::NEG_INFINITY,
@@ -386,16 +394,17 @@ impl PetAppState {
         self.preview_mood.as_ref().or(self.board_mood.as_ref()).or_else(|| self.harness.current())
     }
 
-    pub fn bubble_text(&self) -> Option<(&str, [u8; 3])> {
+    /// What is going on, in words, with what is being done for it now.
+    pub fn bubble_text(&self) -> Option<(&str, &str, [u8; 3])> {
         if self.conv.is_active() || self.card_shown || self.is_big() {
             // The conversation owns the bubble (subtitles), and the open card says it all.
             return None;
         }
         if let Some(m) = self.active_mood() {
-            return Some((m.bubble_text.as_str(), m.accent_rgb));
+            return Some((m.bubble_text.as_str(), m.detail.as_str(), m.accent_rgb));
         }
         if self.pet.snapshot().sleeping_local {
-            return Some(("Zzz...", [139, 92, 246]));
+            return Some(("Zzz...", "", [139, 92, 246]));
         }
         None
     }
@@ -884,6 +893,9 @@ impl PetAppState {
         if let Some(kind) = self.moments.step(dt_sec, free, present, self.idle_and_hour.map(|x| x.1)) {
             self.conv.handle(Incoming::Gesture(kind));
         }
+        let (mic, level, silent) = self.pretend_mic.unwrap_or_else(|| (audio::mic(), audio::level(), audio::silent()));
+        self.ear.step(dt_sec, &ear::Now { mic, level, silent, listening: self.conv.listening(), thinking: self.conv.thinking(), speaking: self.conv.speaking() || audio::mouth().is_some() });
+        self.conv.hears = self.ear.hears();
         self.conv.step(dt_sec);
         let talking = self.conv.is_active();
         CONV_ACTIVE.store(talking, Ordering::Relaxed);
@@ -919,15 +931,16 @@ impl PetAppState {
         snap.cue = snap.cue.or(dance);
 
         self.note_sec = (self.note_sec - dt_sec).max(0.0);
+        self.bubble_sec = (self.bubble_sec + dt_sec) % 11_000.0;
         self.glide(dt_sec);
         if big || self.is_switching() {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
-            let lively = talking || self.blender.busy() || self.is_gliding() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
+            let lively = talking || self.blender.busy() || self.is_gliding() || self.ear.moves() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
             // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.ice_moves() || self.skates % 1.0 != 0.0;
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.ice_moves() || self.skates % 1.0 != 0.0 || self.ear.moves();
             self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
             self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
@@ -1111,6 +1124,7 @@ impl PetAppState {
             Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
+            Incoming::Attend(seconds) => self.ear.attend(*seconds),
             Incoming::Home { here } => {
                 self.elsewhere = !here;
                 // Her card goes with her.
@@ -1144,6 +1158,9 @@ impl PetAppState {
     }
 
     fn set_board_mood(&mut self, mood: Option<MoodPresentation>) {
+        if mood.as_ref().map(|m| &m.bubble_text) != self.board_mood.as_ref().map(|m| &m.bubble_text) {
+            self.bubble_sec = 0.0;
+        }
         if mood.as_ref().map(|m| m.mood) != self.board_mood.as_ref().map(|m| m.mood) {
             self.board_pose_sec = BOARD_POSE_SEC;
         }
@@ -1667,8 +1684,10 @@ fn big_subtitle(view: &SubtitleView, width: f32, height: f32) -> El {
 
 /// Word-wrapped subtitle pill with its tail; the whole thing fades with `view.opacity`.
 fn subtitle_bubble(view: &SubtitleView) -> El {
-    let ink = Color { r: 0.09, g: 0.11, b: 0.15, a: 1.0 };
-    let paper = Color { r: 0.99, g: 0.99, b: 1.0, a: 0.96 };
+    // It fades by its colours: this window does not draw a see-through group.
+    let fade = view.opacity;
+    let ink = Color { r: 0.09, g: 0.11, b: 0.15, a: fade };
+    let paper = Color { r: 0.99, g: 0.99, b: 1.0, a: 0.96 * fade };
     let accent = if view.his { HIS_ACCENT } else { SUBTITLE_ACCENT };
     let mut lines = col().key("subtitle-lines").items_center();
     for (i, line) in view.lines.iter().enumerate() {
@@ -1686,25 +1705,44 @@ fn subtitle_bubble(view: &SubtitleView) -> El {
         .max_w(PET_WINDOW_WIDTH - 20.0)
         .radius(12.0)
         .fill(paper)
-        .border(1.2, rgb_u8(accent, 0.75))
-        .shadow(2.0, 8.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 })
+        .border(1.2, rgb_u8(accent, 0.75 * fade))
+        .shadow(2.0, 8.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 * fade })
         .child(lines);
     let tail = el()
         .key("subtitle-tail")
         .size(8.0, SUBTITLE_TAIL_PT)
         .radius(2.5)
         .fill(paper)
-        .border(1.0, rgb_u8(accent, 0.6));
+        .border(1.0, rgb_u8(accent, 0.6 * fade));
     col()
         .key("subtitle-wrap")
         .w_full()
         .items_center()
         .pt(SUBTITLE_TOP_PAD)
         .gap(SUBTITLE_TAIL_GAP)
-        .opacity(view.opacity)
         .child(pill)
         .child(tail)
 }
+
+/// One short line, whatever happens: what she works on, or what waits for him, in turns with what is being done for it at
+/// this moment. `clock` turns them; `lively` makes the dot breathe.
+fn work_bubble(words: &str, detail: &str, accent: [u8; 3], clock: f32, lively: bool) -> El {
+    const WORDS_SEC: f32 = 7.0;
+    const DETAIL_SEC: f32 = 4.0;
+    let t = clock % (WORDS_SEC + DETAIL_SEC);
+    let (says, age, left) = if detail.is_empty() { (words, 1.0, 1.0) } else if t < WORDS_SEC { (words, t, WORDS_SEC - t) } else { (detail, t - WORDS_SEC, WORDS_SEC + DETAIL_SEC - t) };
+    let seen = (age.min(left) / 0.22).clamp(0.0, 1.0);
+    let breath = if lively { 0.55 + 0.45 * (clock * 3.2).sin() } else { 1.0 };
+    let paper = Color { r: 0.99, g: 0.99, b: 1.0, a: 0.95 };
+    let label = text(says.to_string()).key("bubble-text").font(TextStyle::new(11.0, 600.0)).color(Color { r: 0.09, g: 0.11, b: 0.15, a: seen }).max_w(BUBBLE_ROOM).truncate();
+    let dot = el().key("bubble-dot").size(6.0, 6.0).radius(3.0).fill(rgb_u8(accent, breath));
+    let pill = row().key("speech-bubble").center().gap(6.0).px(9.0).py(4.0).radius(11.0).fill(paper).border(1.2, rgb_u8(accent, 0.75)).child(dot).child(label);
+    let tail = el().key("bubble-tail").size(8.0, 5.0).radius(2.5).fill(paper).border(1.0, rgb_u8(accent, 0.6));
+    col().key("bubble-wrap").w_full().items_center().pt(4.0).gap(2.0).child(pill).child(tail)
+}
+
+/// As wide as the words of the bubble get.
+const BUBBLE_ROOM: f32 = 178.0;
 
 fn rgb_u8(c: [u8; 3], a: f32) -> Color {
     Color {
@@ -1843,60 +1881,18 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
     if s.is_switching() {
         // Between the two modes she goes alone.
     } else if s.is_big() {
-        root = root.children(s.subtitle().map(|sub| big_subtitle(&sub, width, height)));
+        // In the place of her words, until there are some.
+        root = match (s.subtitle(), s.ear.bubble((height * 0.027 / 11.5).max(1.4))) {
+            (Some(sub), _) => root.child(big_subtitle(&sub, width, height)),
+            (None, Some(ear)) => root.child(col().key("ear-wrap").absolute(0.0, height * 0.87).w(width).items_center().child(ear)),
+            _ => root,
+        };
     } else if let Some(sub) = s.subtitle() {
         root = root.child(subtitle_bubble(&sub));
-    } else if let Some((msg, accent)) = s.bubble_text() {
-        let dot = el()
-            .key("bubble-dot")
-            .size(7.0, 7.0)
-            .radius(3.5)
-            .fill(rgb_u8(accent, 1.0));
-        let label = text(msg)
-            .key("bubble-text")
-            .font(type_::LABEL)
-            .color(Color {
-                r: 0.09,
-                g: 0.11,
-                b: 0.15,
-                a: 1.0,
-            });
-        let pill = row()
-            .key("speech-bubble")
-            .center()
-            .gap(6.0)
-            .px(10.0)
-            .py(5.0)
-            .radius(12.0)
-            .fill(Color {
-                r: 0.99,
-                g: 0.99,
-                b: 1.0,
-                a: 0.95,
-            })
-            .border(1.2, rgb_u8(accent, 0.75))
-            .child(dot)
-            .child(label);
-        let tail = el()
-            .key("bubble-tail")
-            .size(8.0, 5.0)
-            .radius(2.5)
-            .fill(Color {
-                r: 0.99,
-                g: 0.99,
-                b: 1.0,
-                a: 0.95,
-            })
-            .border(1.0, rgb_u8(accent, 0.6));
-        let bubble_box = col()
-            .key("bubble-wrap")
-            .w_full()
-            .items_center()
-            .pt(4.0)
-            .gap(2.0)
-            .child(pill)
-            .child(tail);
-        root = root.child(bubble_box);
+    } else if let Some(ear) = s.ear.bubble(1.0) {
+        root = root.child(col().key("ear-wrap").w_full().items_center().pt(8.0).child(ear));
+    } else if let Some((msg, detail, accent)) = s.bubble_text() {
+        root = root.child(work_bubble(msg, detail, accent, s.bubble_sec, s.active_mood().is_some_and(|m| m.mood == HarnessMood::Working)));
     }
 
     // Over the headroom of the big frame, under her feet in the small one.
@@ -1916,16 +1912,11 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
     }
     root = root.child(chips.absolute(0.0, if s.is_big() { height * 0.012 } else { height - 26.0 }));
 
-    if s.card.mic == audio::Mic::On {
-        root = root.child(
-            row().key("mic-open")
-                .absolute(if s.is_big() { width * 0.76 } else { width - 62.0 }, if s.is_big() { height * 0.36 } else { 70.0 })
-                .size(24.0, 24.0)
-                .center()
-                .radius(12.0)
-                .fill(card::AMBER)
-                .child(icon(&card::MIC_ICON, 15.0).color(card::BACK)),
-        );
+    // Whether she hears him, always in the same place by her head.
+    let k = if s.is_big() { (height / 300.0).clamp(1.8, 3.2) } else { 1.0 };
+    if let Some(mark) = s.ear.mark(k).filter(|_| !s.is_switching()) {
+        let (x, y) = if s.is_big() { (width * 0.74, height * 0.32) } else { (width - 72.0, 60.0) };
+        root = root.child(mark.absolute(x, y));
     }
 
     // Delightful touch: floating pastel sparkles on head-pat / joyful double-click.
@@ -2345,6 +2336,21 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 let caret = (story == "type").then_some(Rect { x, y: y - 60, width: 2, height: 18 });
                 let before = s.pretend.map_or(0, |l| l.input);
                 s.pretend = Some(sense::Look { cursor, input: before + u32::from(typing), front: Some(SCENE_WORK), caret, ..Default::default() });
+            }
+            // The microphone, from closed to answered.
+            ("ear", _) => {
+                let voice = |i: usize| 0.35 + 0.4 * ((i as f32 * 0.31).sin() * (i as f32 * 0.093).cos()).abs();
+                let mic = if i < 20 { audio::Mic::Off } else { audio::Mic::On };
+                let loud = (60..200).contains(&i) || (300..400).contains(&i);
+                s.pretend_mic = Some((mic, if loud { voice(i) } else { 0.0 }, i >= 620));
+                match i {
+                    0 => line(s, r#"{"t":"board","state":"trabalhando","title":"Corrigir a fila de e-mails do painel de vendas","brief":"Arrumando os e-mails","step":"Rodando os testes","agents":[],"pending":0,"said":"","panel":""}"#),
+                    240 => line(s, r#"{"t":"attend","for":8}"#),
+                    310 => line(s, r#"{"t":"state","listening":true}"#),
+                    405 => line(s, r#"{"t":"state","thinking":true}"#),
+                    520 => line(s, r#"{"t":"state"}"#),
+                    _ => {}
+                }
             }
             // Off to the panel in the middle of a sentence, and back.
             ("panel", 0) => s.pretend = Some(sense::Look { cursor: (200, 300), front: Some(SCENE_WORK), ..Default::default() }),

@@ -54,6 +54,8 @@ O `board` também pode trazer, todos opcionais:
 
 Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 
+`{"t":"attend","for":8.0}`: por quantos segundos ele pode falar sem chamá-la pelo nome; `0`, só chamando; `-1`, sempre. O corpo mostra isso junto do microfone. No `board`, `brief` é a tarefa em duas a quatro palavras, para o balão.
+
 ### corpo → companion
 
 | `t` | Campos | Significado |
