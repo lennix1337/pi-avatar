@@ -68,6 +68,10 @@ impl Reflexes {
         };
         self.known = lines.into_iter().collect();
         let (kind, gesture) = found?;
+        // The next match may end soon after this one.
+        if matches!(kind, "won" | "lost") && self.told.get(kind).is_some_and(|t| now - t > AGAIN / 5.0) {
+            self.told.remove(kind);
+        }
         self.once(now, kind)?;
         Some(Reflex { kind, gesture, title: String::new(), artist: String::new() })
     }

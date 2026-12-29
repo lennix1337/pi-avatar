@@ -87,6 +87,7 @@ const GLASS: f32 = 0.3;
 struct Pc {
     call: bool,
     app: String,
+    game: bool,
     full_for: u32,
     told_memory: Option<Instant>,
     told_disk: Option<Instant>,
@@ -98,7 +99,8 @@ impl Pc {
         const MEMORY: u32 = 92;
         const DISK_GB: u64 = 6;
         let due = |at: Option<Instant>, hours: u64| at.is_none_or(|t| t.elapsed().as_secs() > hours * 3600);
-        (self.call, self.app) = (win32::in_call(), win32::front_program());
+        self.call = win32::in_call();
+        (self.app, self.game) = win32::front_program();
         let (memory, disk) = win32::health();
         self.full_for = if memory >= MEMORY { self.full_for + 1 } else { 0 };
         // For half a minute, not for a moment.
@@ -740,7 +742,7 @@ impl PetAppState {
         for line in pc.lines.drain(..) {
             companion::send(line);
         }
-        let busy = if pc.call { "call" } else if self.manners.hide { "full" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
+        let busy = if pc.call { "call" } else if pc.game { "game" } else if self.manners.hide { "full" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
         let told = (busy, pc.app.clone());
         drop(pc);
         if told != self.told || !companion::connected() {
