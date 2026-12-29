@@ -7,6 +7,7 @@ import re
 # !/? já fecham uma frase no fim de um token; ponto espera contexto (abreviações, decimais).
 _END = re.compile(r"[.!?…]+[\"')\]]*(?=\s|\[)|[!?]+[\"')\]]*$|\n+")
 _TAG_ONLY = re.compile(r"\[[^\[\]]*\]")
+_LAUGH = re.compile(r"\[\s*risad(?:a|inha)\s*\]", re.IGNORECASE)   # um riso sozinho também é uma fala
 # "Dr. Silva" não termina a frase: o ponto de uma abreviação de tratamento espera a palavra seguinte.
 _ABBREVIATION = re.compile(r"(?:^|[^\w])(?:dr|dra|sr|sra|srta|prof|profa|eng|av|ex|ilmo|ilma|exmo|exma|sta|cel|gen|dep|sgt|maj|brig|alm|mons|pe|sto|fr|a\.m|p\.m)\.$", re.IGNORECASE)
 MIN_CHARS = 10   # frase mais curta que isso (sem etiquetas) espera a próxima, p.ex. "Hm." + "Então..."
@@ -33,7 +34,7 @@ class SentenceChunker:
 
     def flush(self) -> list[str]:
         rest, self._buf = self._buf.strip(), ""
-        return [rest] if _visible(rest) else []
+        return [rest] if _visible(rest) or _LAUGH.search(rest) else []
 
     def _take(self) -> str | None:
         buf = self._buf

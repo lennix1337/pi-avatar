@@ -15,7 +15,7 @@ log = logging.getLogger("companion.bodies")
 MAX_LINE = 4 << 20
 MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto em vez de acumular áudio
 # Som de microfone não conta: aberto o dia todo, ele faria a voz dela sair sempre no mesmo corpo. Conta a fala que era com ela.
-HIS_ACTIONS = ("text", "poke", "see", "act", "halt")
+HIS_ACTIONS = ("text", "wrote", "poke", "see", "act", "halt")
 
 Peer = Callable[[str], Awaitable[bool]]
 
@@ -182,7 +182,7 @@ class BodyServer:
             return
         if kind in HIS_ACTIONS:
             body.used_at = time.monotonic()
-        if kind == "poke":
+        if kind in ("poke", "wrote"):
             if self.on_message:
                 self.on_message(msg)
         elif kind == "screen":

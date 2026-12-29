@@ -111,14 +111,14 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : discretos(dt, suave))]);
     return fala > 0 || emCena.length > 0 || segue || carinho > 0.02 || agora - perto < PERTO_S;
   }
-  /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada e hálito visível de madrugada. */
-  const espiritos = { tempo: 0, peso: 0, falta: 90, ficha: { fx: [{ kind: 'spirits', bone: 'hips', at: [0, 0.03, 0.2], from: 0, until: 1e6, count: 6, size: 0.37 }] } }, frio = { tempo: 0, peso: 0, ficha: { fx: [...['left', 'right'].map((lado) => ({ kind: 'frost', bone: `${lado}LowerArm`, at: [lado === 'left' ? 0.17 : -0.17, 0, 0], from: 0, until: 1e6, count: 9, size: 0.075 }))] } }, halito = { tempo: 0, peso: 1, ficha: { fx: [{ kind: 'breath', bone: 'head', at: [0, -0.02, 0.11], from: 5, until: 6.9, count: 14, size: 0.2 }] } };
+  /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
+  const espiritos = { tempo: 0, peso: 0, falta: 90, ficha: { fx: [{ kind: 'spirits', bone: 'hips', at: [0, 0.03, 0.2], from: 0, until: 1e6, count: 6, size: 0.37 }] } }, frio = { tempo: 0, peso: 0, ficha: { fx: [...['left', 'right'].map((lado) => ({ kind: 'frost', bone: `${lado}LowerArm`, at: [lado === 'left' ? 0.17 : -0.17, 0, 0], from: 0, until: 1e6, count: 9, size: 0.075 }))] } };
   function discretos(dt, suave) {
     const hora = new Date().getHours(), noite = hora >= 23 || hora < 6, visita = (espiritos.falta -= dt) < 0; if (espiritos.falta < -25) espiritos.falta = 180 + random() * 180;
     espiritos.peso = suave(espiritos.peso, (estado.thinking && !estado.speaking) || visita ? 1 : 0, 1.6); espiritos.tempo += dt;
     if (!noite) return espiritos.peso > 0.01 ? [espiritos] : [];
-    frio.peso = suave(frio.peso, 1, 0.5); frio.tempo += dt; halito.tempo = (halito.tempo + dt) % 9;
-    return [espiritos, frio, halito].filter((c) => c.peso > 0.01);
+    frio.peso = suave(frio.peso, 1, 0.5); frio.tempo += dt;
+    return [espiritos, frio].filter((c) => c.peso > 0.01);
   }
   /** Boca e pálpebras que o próprio movimento pede: bocejo, bico, piscadela. Falando, a boca é da voz. */
   function expressao(emCena, fala) {
@@ -164,10 +164,12 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   }
   /** Esconde o contorno que ficaria fino demais: serrilha a borda e desenha cada malha outra vez. */
   function contornar() {
-    const [, , raio] = (tela.dataset.orbe ?? '').split(' ').map(Number), metro = (tela.clientHeight * min(devicePixelRatio, 2)) / (raio ? ORBE.raio / raio : 2 * MEIA_TELA);
+    const [, , raio] = (tela.dataset.orbe ?? '').split(' ').map(Number), metro = (tela.clientHeight * densidade()) / (raio ? ORBE.raio / raio : 2 * MEIA_TELA);
     vrm?.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isOutline) m.visible = m.outlineWidthFactor * metro > CONTORNO; });
   }
-  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(min(devicePixelRatio, 2)); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); contornar(); };
+  /** Em tela comum, desenha maior e reduz: fio de cabelo e contorno ficam lisos. */
+  function densidade() { return devicePixelRatio < 1.5 ? devicePixelRatio * 1.5 : min(devicePixelRatio, 2); }
+  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(densidade()); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); contornar(); };
   new ResizeObserver(medir).observe(tela); medir();
   let naTela = true;
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela) chamada = requestAnimationFrame(quadro); };

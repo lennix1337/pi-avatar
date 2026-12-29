@@ -83,10 +83,11 @@ maos.addEventListener('click', () => enviar({ t: 'halt' }));
 tela.addEventListener('click', () => { enviar({ t: 'poke', kind: 'pat' }); if (!corpo?.ocupada()) vida.tocada(); });
 // A página do painel sabe mais do que o quadro que o cérebro manda: quando ela conta, vale só ela.
 palco.addEventListener('fatos', ({ detail }) => { daPagina = true; vida.fatos(detail); const nova = $('.precisa > .nova'); if (nova && nova !== vista) { vista = nova; mirar(nova, 2.2); } });
-palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); });
+palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); const aberta = $('.fora .tela'); if (aberta) mirar(aberta, 1.8); });
 setInterval(() => { vida.passar(); corpo?.animo(...vida.animo()); }, 5000);
 // Ele escreve, ela lê.
 campo?.addEventListener('input', () => mirar(campo, 1.6)); campo?.form.addEventListener('submit', () => corpo?.acenar(0.8));
+palco.addEventListener('entregue', ({ detail }) => enviar({ t: 'wrote', text: detail }));
 for (const sinal of ['pointermove', 'keydown', 'scroll']) addEventListener(sinal, vida.presente, { passive: true });
 addEventListener('pointerdown', (e) => { if (!botoes.som.contains(e.target)) ligarSom(); });
 addEventListener('pointermove', (e) => { olharPara(e.clientX, e.clientY); passou(e); }, { passive: true });

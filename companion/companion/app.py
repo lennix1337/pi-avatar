@@ -36,6 +36,7 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
                  "drop": ("surprised", None)}
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
+MAX_WRITTEN = 1500
 LAST_LINES = 8   # falas dela que um carinho não pode repetir
 USER_TALKING_EXPIRY_S = 15.0
 
@@ -70,6 +71,7 @@ class Companion:
         self._last_band: str | None = None
         self._user_talking_since: float | None = None
         self._last_filler = ""
+        self._last_angle = ""
         self._summarizing: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -213,6 +215,16 @@ class Companion:
             self._send_state(force=True)
         elif kind == "poke" and msg.get("kind") in protocol.POKE_KINDS:
             self._spawn(self.on_poke(msg["kind"]))
+        elif kind == "wrote" and self.work and isinstance(msg.get("text"), str) and msg["text"].strip():
+            self._spawn(self.on_wrote(msg["text"].strip()[:MAX_WRITTEN]))
+
+    async def on_wrote(self, text: str) -> None:
+        """Ele escreveu no painel. O pedido já foi entregue à parte que trabalha: aqui ela só responde na hora."""
+        await self._join_turn()
+        self.initiative.on_user_activity(self.clock())
+        self._last_user_wall = time.time()
+        self.memory.add("user", text)
+        await self._start_turn("wrote", persona.wrote_turn(text, [*self._time_context(), *self.work.context()]))
 
     async def on_poke(self, kind: str) -> None:
         now = self.clock()
@@ -225,7 +237,11 @@ class Companion:
             self._send(protocol.gesture(gesture))
         if self.rng.random() <= POKE_ODDS[kind] and self.initiative.poke_reply_allowed(now):
             mine = [m.text for m in self.memory.data.recent if m.role == "companion"][-LAST_LINES:]
-            await self._start_turn("poke", persona.poke_turn(kind, self._time_context(), mine))
+            await self._start_turn("poke", persona.poke_turn(kind, self._time_context(), mine, self._poke_angle() if self.work and kind == "pat" else ""))
+
+    def _poke_angle(self) -> str:
+        self._last_angle = self.rng.choice([a for a in persona.POKE_ANGLES if a != self._last_angle])
+        return self._last_angle
 
     # --- iniciativa ---------------------------------------------------
     async def _initiative_loop(self) -> None:
