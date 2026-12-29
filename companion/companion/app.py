@@ -280,6 +280,8 @@ class Companion:
             self._send_state(force=True)
         elif kind == "poke" and msg.get("kind") in protocol.POKE_KINDS:
             self._spawn(self.on_poke(msg["kind"]))
+        elif kind == "crewtap" and self.work and (about := self.work.crew.about(msg.get("id"))):
+            self._spawn(self.on_crewtap(about))
         elif kind == "sense" and msg.get("event") == "scene":
             if self.eyes:
                 self.eyes.changed()
@@ -332,6 +334,14 @@ class Companion:
         if self.rng.random() <= POKE_ODDS[kind] and self.initiative.poke_reply_allowed(now):
             mine = [m.text for m in self.memory.data.recent if m.role == "companion"][-LAST_LINES:]
             await self._start_turn("poke", persona.poke_turn(kind, self._time_context(), mine, self._poke_angle() if self.work and kind == "pat" else ""))
+
+    async def on_crewtap(self, about: dict) -> None:
+        """Ele tocou num espírito da turma: ela conta no que aquele agente está."""
+        self.initiative.on_user_activity(self.clock())
+        if self.eyes:
+            self.eyes.he_reacted()
+        if self.sense.busy != "call" and not (self._turn and not self._turn.done()):
+            await self._start_turn("crewtap", persona.crew_turn(about, self._time_context()))
 
     def _poke_angle(self) -> str:
         self._last_angle = self.rng.choice([a for a in persona.POKE_ANGLES if a != self._last_angle])

@@ -709,6 +709,7 @@ impl Compositor<PetAppState> for VrmCompositor {
                     }
                 }
                 f.rt.state.draw_ice(|bone| self.model.bone_frame(&self.rig_frame, bone), &mut self.prop_scratch);
+                f.rt.state.draw_crew(|bone| self.model.bone_frame(&self.rig_frame, bone), &mut self.prop_scratch);
                 hidden = self.prop_scratch.len().min(MAX_PROP_VERTICES);
             }
         }

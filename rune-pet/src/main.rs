@@ -18,6 +18,7 @@ mod characters;
 mod companion;
 mod config;
 mod conversation;
+mod crew;
 mod delight;
 mod ear;
 mod eyes;
@@ -283,6 +284,7 @@ pub struct PetAppState {
     conv: Conversation,
     /// What she does of her own accord.
     moments: moments::Moments,
+    crew: crew::Crew,
     dancer: beat::Dancer,
     dancing: bool,
     dance: Option<gait::Cue>,
@@ -355,6 +357,7 @@ impl PetAppState {
             view: View::small(&figure),
             screen: Screen { bounds: work_area, work: work_area, scale },
             moments: moments::Moments::load(&root.join("models/anim"), seed),
+            crew: crew::Crew::default(),
             dancer: beat::Dancer::default(),
             dancing: false,
             dance: None,
@@ -456,6 +459,35 @@ impl PetAppState {
         }
     }
 
+    /// The spirits of the crew. `bone`: where one of hers is, for the ones that go to her hands or sleep on her.
+    pub fn draw_crew(&mut self, bone: impl Fn(&str) -> Option<(glam::Vec3, glam::Quat, f32)>, out: &mut Vec<props::PropVertex>) {
+        if !self.crew.is_empty() {
+            self.crew.feel(bone);
+            self.crew.draw(&self.view, out);
+        }
+    }
+
+    fn step_crew(&mut self, dt: f32, free: bool) {
+        let edge = self.pet.edge_height().map(|px| px / self.view.k + self.view.lens.floor);
+        let around = crew::Around { view: self.view, edge, close: self.manners.calm || self.manners.in_the_way, free };
+        if let Some(kind) = self.crew.step(dt, &around).and_then(protocol::GestureKind::from_name) {
+            self.conv.handle(Incoming::Gesture(kind));
+        }
+    }
+
+    /// The one of the crew that she looks at, in points of the frame: never so near her head that it would seem a caress.
+    fn crew_catches(&self) -> Option<(f32, f32)> {
+        const FAR: f32 = 74.0;
+        let at = self.crew.catches_her_eye(&self.view)?;
+        let k = self.view.k / self.scale as f32;
+        let (width, height) = self.window_size();
+        let (x, y) = self.as_small(width * 0.5 + at.x * k, height - (at.y - self.view.lens.floor) * k);
+        let head = if self.is_big() { SMALL_HEAD } else { self.head };
+        let off = glam::Vec2::new(x - head.0, y - head.1);
+        let off = off.normalize_or(glam::Vec2::X) * off.length().max(FAR);
+        Some((head.0 + off.x, head.1 + off.y))
+    }
+
     /// The frost on the edge she sits on, and the part of her world it takes.
     pub fn draw_frost(&self, out: &mut Vec<props::PropVertex>) -> Option<[f32; 4]> {
         let strip = self.pet.ice().strip(&self.ice_place()).filter(|_| self.view.mix == 0.0)?;
@@ -474,7 +506,7 @@ impl PetAppState {
     }
 
     pub fn ice_moves(&self) -> bool {
-        self.pet.ice().moves()
+        self.pet.ice().moves() || self.crew.roams()
     }
 
     pub fn has_ice(&self) -> bool {
@@ -596,7 +628,8 @@ impl PetAppState {
     }
 
     fn place(&mut self) {
-        self.stream.reach_beyond(if self.has_ice() { self.pet.ice().beyond(&self.ice_place(), self.view.half, self.view.top) } else { [0.0; 4] });
+        let (ice, crew) = (if self.has_ice() { self.pet.ice().beyond(&self.ice_place(), self.view.half, self.view.top) } else { [0.0; 4] }, self.crew.beyond());
+        self.stream.reach_beyond(std::array::from_fn(|i| ice[i].max(crew[i])));
         self.view = self.stream.view(&self.screen, self.pet.anchor());
         self.scale = self.screen.scale;
         if self.last_canvas != Some(self.view.canvas)
@@ -935,7 +968,7 @@ impl PetAppState {
             night: self.idle_and_hour.is_some_and(|(_, hour)| !(6..23).contains(&hour)),
         };
         self.pet.set_feeling(feeling);
-        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager() || self.dancing || self.show.is_some() || self.blender.free.is_playing());
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager() || self.crew.wants_her() || self.dancing || self.show.is_some() || self.blender.free.is_playing());
         let mut snap = self.pet.step(dt_sec);
         let at_ease = matches!(snap.mode, PetMode::Idle | PetMode::Sit) && snap.cue.is_none() && mood_override.is_none() && !talking && !big && !self.card_shown && !self.drag_active && !self.manners.calm && !self.stream.away && self.show.is_none() && !self.blender.free.is_playing();
         let dance = self.dancer.step(dt_sec, self.pretend_beat.or_else(beat::now), at_ease, snap.mode == PetMode::Sit);
@@ -946,6 +979,7 @@ impl PetAppState {
         self.note_sec = (self.note_sec - dt_sec).max(0.0);
         self.bubble_sec = (self.bubble_sec + dt_sec) % 11_000.0;
         self.glide(dt_sec);
+        self.step_crew(dt_sec, free);
         if big || self.is_switching() {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
             let lively = talking || self.blender.busy() || self.is_gliding() || self.ear.moves() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
@@ -1021,6 +1055,9 @@ impl PetAppState {
         snap: crate::pet_state::PetSnapshot,
     ) -> bool {
         if rune::is_headless() {
+            if let Some(at) = self.crew_catches() {
+                self.delight.update(dt_sec, Some(at), self.head, true);
+            }
             return false;
         }
         let win_opt = WINDOW_SLOT
@@ -1052,8 +1089,12 @@ impl PetAppState {
             .map(|g| g.clone())
             .unwrap_or_default();
 
+        let (left, top) = (f64::from(canvas.x) + f64::from(self.view.stand.0), f64::from(canvas.y) + f64::from(self.view.stand.1));
+        let on_her_plane = cursor_px.map(|(x, y)| glam::Vec2::new((f64::from(x) - left) as f32, (top - f64::from(y)) as f32) / self.view.k + glam::Vec2::Y * self.view.lens.floor);
+        self.crew.point(on_her_plane, &self.view);
+
         // A failed platform update leaves the applied state unchanged and is retried next frame.
-        let keep_capture = self.drag_active || self.press_origin_px.is_some();
+        let keep_capture = self.drag_active || self.press_origin_px.is_some() || self.crew.is_pointed();
         let _ = self
             .click_through
             .apply(cursor_norm, keep_capture, &mask, |desired| {
@@ -1081,6 +1122,7 @@ impl PetAppState {
         let cursor_rel_logical = cursor_rel_logical
             .filter(|_| !self.is_big() || self.stream.watches())
             .map(|(x, y)| self.as_small(x, y));
+        let cursor_rel_logical = self.crew_catches().or(cursor_rel_logical);
         let harness_sleeping = self
             .active_mood()
             .is_some_and(|m| m.mood == HarnessMood::Sleep);
@@ -1121,6 +1163,9 @@ impl PetAppState {
                 self.moments.board(board);
                 self.card.board = Some(board.clone());
             }
+            Incoming::Crew(all) => if self.crew.tell(all.clone()) {
+                self.moments.leave_to_crew();
+            },
             Incoming::Acted { id, ok, text } => {
                 if let Some(card) = CARD.get() {
                     let (id, ok, text) = (id.clone(), *ok, text.clone());
@@ -1172,6 +1217,7 @@ impl PetAppState {
                 self.elsewhere = false;
                 self.told = ("", String::new(), String::new());
                 self.set_board_mood(None);
+                self.crew.lost();
                 self.card.board = None;
             }
             _ => {}
@@ -1777,6 +1823,16 @@ fn work_bubble(words: &str, detail: &str, accent: [u8; 3], clock: f32, lively: b
     col().key("bubble-wrap").w_full().items_center().pt(4.0).gap(2.0).child(pill).child(tail)
 }
 
+/// The same for the big mode, where her words go.
+fn big_label(words: &str, accent: [u8; 3], width: f32, height: f32) -> El {
+    let font = (height * 0.026).max(12.0);
+    let paper = Color { r: 0.99, g: 0.99, b: 1.0, a: 0.95 };
+    let label = text(words.to_string()).font(TextStyle::new(font, 600.0)).color(Color { r: 0.09, g: 0.11, b: 0.15, a: 1.0 }).max_w(width * 0.8).truncate();
+    let dot = el().key("crew-dot").size(font * 0.55, font * 0.55).radius(font * 0.3).fill(rgb_u8(accent, 1.0));
+    let pill = row().key("crew-pill").center().gap(font * 0.5).px(font * 0.8).py(font * 0.35).radius(font).fill(paper).border(1.5, rgb_u8(accent, 0.75)).child(dot).child(label);
+    col().key("crew-wrap").absolute(0.0, height * 0.88).w(width).items_center().child(pill)
+}
+
 /// As wide as the words of the bubble get.
 const BUBBLE_ROOM: f32 = 178.0;
 
@@ -1871,6 +1927,8 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
                         companion::send_poke(PokeKind::Drop);
                         s.moments.dropped();
                         tx.wake_after(Duration::from_millis(16));
+                    } else if !d.cancelled() && let Some(id) = s.crew.tap() {
+                        companion::send(protocol::crewtap_line(&id));
                     } else if !d.cancelled() && d.clicks == 1 {
                         let (lx, ly) = press_pt.unwrap_or((wx, wy));
                         // Points of the window to the drawing's area and to the frame.
@@ -1920,6 +1978,7 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
         // In the place of her words, until there are some.
         root = match (s.subtitle(), s.ear.bubble((height * 0.027 / 11.5).max(1.4))) {
             (Some(sub), _) => root.child(big_subtitle(&sub, width, height)),
+            (None, _) if let Some((words, color)) = s.crew.label() => root.child(big_label(&words, color, width, height)),
             (None, Some(ear)) => root.child(col().key("ear-wrap").absolute(0.0, height * 0.87).w(width).items_center().child(ear)),
             _ => root,
         };
@@ -1927,6 +1986,8 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
         root = root.child(subtitle_bubble(&sub));
     } else if let Some(ear) = s.ear.bubble(1.0) {
         root = root.child(col().key("ear-wrap").w_full().items_center().pt(8.0).child(ear));
+    } else if let Some((words, color)) = s.crew.label() {
+        root = root.child(work_bubble(&words, "", color, 1.0, false));
     } else if let Some((msg, detail, accent)) = s.bubble_text() {
         root = root.child(work_bubble(msg, detail, accent, s.bubble_sec, s.active_mood().is_some_and(|m| m.mood == HarnessMood::Working)));
     }
@@ -2333,6 +2394,8 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     // `lines`: what a file says, `seconds json` in each line; `RIKA_STUNT` seats her first, `RIKA_WINDOW` puts a window there.
     let said: Vec<(usize, String)> = std::env::var("RIKA_LINES").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().lines()
         .filter_map(|l| l.split_once(' ').and_then(|(at, l)| Some(((at.parse::<f32>().ok()? * 60.0) as usize, l.to_string())))).collect();
+    // The crew goes to her hands and her shoulders, and a capture draws only its last frame.
+    let mut double = said.iter().any(|l| l.1.contains("\"crew\"")).then(|| Trace::new(s, String::new()));
     let mut trace = std::env::var("RIKA_TRACE").ok().map(|path| Trace::new(s, path));
     for i in 0..(seconds * 60.0).round() as usize {
         match (story, i) {
@@ -2440,11 +2503,18 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
             trace.frame(s, i);
         } else if i + 1 < (seconds * 60.0).round() as usize {
             let frame = (s.evaluate_frame_pose(), s.take_drift());
+            if let Some(Trace { model, rig, .. }) = &mut double {
+                model.evaluate_live_frame(&frame.0, 1.0 / 60.0, frame.1, rig);
+                s.crew.feel(|bone| model.bone_frame(rig, bone));
+            }
             s.film.push(frame);
         }
     }
     if let Some(trace) = trace {
         trace.save();
+    }
+    if let Ok(name) = std::env::var("RIKA_POINT") {
+        s.crew.pretend_point(&name);
     }
     s.preview_motion = true;
     let snap = s.pet.snapshot();
