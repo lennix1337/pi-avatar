@@ -311,12 +311,12 @@ class Companion:
         lt = self.localtime()
         free = not (self.busy or (self.work and not self.server.connected) or self.sense.do_not_disturb(self.voice))
         if self.eyes:
-            self.eyes.tick(free and not self.initiative.is_quiet(lt.tm_hour, self.clock()))
+            self.eyes.tick(free)
         if not free:
             return
         news = None if not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S)) or self.work.news()
         quiet = self.initiative.is_quiet(lt.tm_hour, self.clock())
-        trig = news or (None if quiet else self.sense.notice() or (self.eyes and self.eyes.comment())) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
+        trig = news or (None if quiet else self.sense.notice()) or (self.eyes and self.eyes.comment(night=quiet)) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
         if trig and trig.kind == "silence" and self.work:
             trig = self._own_subject(lt.tm_hour) or trig
         if trig:
