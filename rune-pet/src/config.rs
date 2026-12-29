@@ -39,6 +39,17 @@ pub fn save_mic(open: bool) {
     });
 }
 
+/// She may look at his screen.
+pub fn eyes_open() -> bool {
+    read().and_then(|f| f.get("eyes")?.as_bool()).unwrap_or(true)
+}
+
+pub fn save_eyes(open: bool) {
+    change(|file| {
+        file.insert("eyes".into(), open.into());
+    });
+}
+
 /// Changes the file, keeping everything else in it.
 fn change(edit: impl FnOnce(&mut Map<String, Value>)) {
     let (Some(path), Some(mut file)) = (path(), read()) else { return };

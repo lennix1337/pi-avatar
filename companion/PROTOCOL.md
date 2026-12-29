@@ -36,6 +36,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |
 | `open` | `url` | abre a URL no navegador padrão. O corpo só abre `http`/`https` igual a um `board.links[].url` ou a `board.panel` do último quadro; o resto é ignorado |
+| `glance` | `id` | quer ver a janela na frente dele. O pet responde com `glance`; se a janela é de senha, dinheiro ou navegação privada, responde vazio |
 | `home` | `you` (bool), `body` | onde ela está agora: um corpo só. `you: false` esconde a personagem neste corpo, sem cortar a conversa |
 | `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
@@ -62,6 +63,9 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `seen` | `on` (bool) | painel: ele está olhando para esta página (visível e com o foco). Ela vem para cá; 4 s depois de ele sair, volta para a área de trabalho |
 | `sense` | `busy` (`typing`, `call`, `full` ou vazio), `app` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa. Tecla nunca é lida nem enviada, só o nome do programa |
 | `sense` | `event` (`back`, `long_work`, `memory`, `disk`), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
+| `sense` | `event`: `scene` | pet: a janela na frente dele mudou e parou de mudar |
+| `sense` | `event`: `reflex`, `kind`, `title`, `artist` | pet: algo que ele notou sozinho, sem modelo (`music`, `video`, `broke`, `worked`, `won`, `lost`, `offline`); o gesto já foi feito |
+| `glance` | `id`, `app`, `title`, `text`, `people` (bool), `jpeg` (base64, opcional) | pet: o que há na janela. `text` vem do `agent-desktop` ou do leitor de texto do Windows, sem e-mail, número comprido nem chave. `people`: conversa com outra pessoa, só para quando ele mostrar |
 | `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |
 | `look` | `name` | ele escolheu este personagem no corpo, que já trocou |

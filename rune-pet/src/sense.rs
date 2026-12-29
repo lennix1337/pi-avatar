@@ -201,10 +201,6 @@ impl Sense {
         (cost(best) + 8.0 < cost(here)).then_some(best)
     }
 
-    /// How much he uses the place where she would be.
-    pub fn traffic(&self, body: Rect) -> f32 {
-        self.trail.iter().filter(|p| inside(body, (p.0, p.1), 0)).map(|p| p.2).sum()
-    }
 
     pub fn made_room(&mut self, now: f64) {
         self.moved_at = Some(now);

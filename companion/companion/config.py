@@ -46,6 +46,7 @@ class RemoteConfig:
     hands_host: str = ""            # nome SSH do PC em que ela mexe; vazio = sem mãos
     hands_model: str = "anthropic/claude-haiku-5-5"
     hands_extensions: list = field(default_factory=lambda: ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"])
+    eyes_model: str = "anthropic/claude-haiku-5-5"   # olha a tela dele pelo pet e decide se vale comentar; vazio = sem olhos
     neural_voice: str = ""          # voz da Microsoft (ex.: pt-BR-ThalitaMultilingualNeural); vazio = só a local, nada sai da máquina
     pitch: int = 0                  # Hz acima do natural
     rate: int = 0                   # % acima do ritmo natural
