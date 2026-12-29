@@ -89,7 +89,6 @@ def create_remote(cfg: Config):
 
     work.open_url = open_url
     work.instant = Instant(server)
-    server.on_did = work.instant.done
     if r.eyes_model:
         work.eyes = Eyes(server, cfg.pi_command, r.eyes_model)
         server.on_glance = work.eyes.shown
@@ -146,6 +145,7 @@ async def amain(args: argparse.Namespace) -> None:
     companion = Companion(cfg, llm, voice, server, memory, summarizer, harness, work=work)
     if work:
         server.on_halt = companion.halt
+        server.on_did = lambda msg: companion.body.did(msg) or work.instant.done(msg)
     reader = asyncio.create_task(_stdin_loop(voice, cfg.name)) if isinstance(voice, FakeVoice) else None
     try:
         await companion.run()

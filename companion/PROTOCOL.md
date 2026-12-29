@@ -12,6 +12,7 @@ Campos desconhecidos são ignorados pelos dois lados; mensagem inválida é desc
 | `say` | `id`, `text`, `emotion` | começa a legenda (balão) com `text`; troca a expressão para `emotion` |
 | `mouth` | `aa`, `ih`, `ou`, `ee`, `oh` (0..1) | pesos de visema extraídos do PCM de saída, ~30 Hz no relógio do dispositivo de áudio; zero nas pausas do dispositivo ou se nada chegar por 150 ms |
 | `emotion` | `name`, `intensity` (0..1) | expressão VRM: `happy`, `angry`, `sad`, `relaxed`, `surprised`, `neutral`; nomes extras (`smug`, `teasing`, `embarrassed`, `bored`, `excited`, `confused`, `serious`) são mapeados pelo pet para combinações das expressões VRM e da pose em `poses.json` → `emotions` |
+| `move`, `show` | | um movimento que ela inventou e algo que ela mostra na tela; ver "Corpo livre" |
 | `gesture` | `name` | um dos nomes de `GESTURES` em `companion/protocol.py`: `wave`, `nod`, `trust_me`, `celebrate_sale`… Os corpos tocam o clipe de mesmo nome em `models/anim`; os `orb_*` só existem no painel, que desenha o orbe. Nome que o corpo não conhece é ignorado |
 | `end` | `id` | fim da fala: a legenda some depois de ~1,5 s, boca fecha |
 
@@ -104,17 +105,18 @@ Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cér
  "props":[],"fx":[]}
 ```
 
-- **Eixos e medidas**: os de `scripts/anim/act.mjs`. Graus em `torso` e `look` (arfagem, guinada, rolagem), centímetros em `hips`, metros em `wrist`. O x da mão cresce para fora do corpo, dos dois lados. `frame` é `chest`, `head` ou `hips`, com a orientação daquele osso.
+- **Eixos e medidas**: os de `scripts/anim/act.mjs`. Graus em `torso` e `look` (arfagem, guinada, rolagem; guinada positiva é para a esquerda dela, rolagem positiva tomba para a direita dela), centímetros em `hips`, metros em `wrist`. `shoulders` (opcional) é `[esquerdo, direito]`, graus que cada ombro sobe. O x da mão cresce para fora do corpo, dos dois lados. `frame` é `chest`, `head` ou `hips`, com a orientação daquele osso.
 - **Mão**: `wrist` é onde fica o pulso; `points`, para onde vão os dedos; `palm`, para onde olha a palma; `pole`, para onde vai o cotovelo. `fingers` traz graus por junta, da base à ponta; o quarto número do polegar é a oposição.
 - **Chaves**: `at` em segundos, em ordem. Campo ausente mantém o valor anterior; `null` numa mão a devolve ao movimento de baixo. Entre chaves, curva cúbica monótona; ombro, cotovelo e pulso chegam um pouco depois um do outro.
 - **Por baixo**: respiração, cabelo, olhar e fala continuam. Só o que as chaves citam é coberto. Um `move` novo, um gesto ou `stop` substitui o que está em cena, com passagem suave.
-- **`props` e `fx`**: a mesma forma do `index.json`.
+- **`props`, `fx` e `eyes`** (opcional: olhos fechados, piscada): a mesma forma do `index.json`.
+- **`loop`**: `true` repete a cada `seconds`, até outro movimento, um gesto ou `stop`. O cérebro ainda não manda `true`.
 - **Limites, no corpo**: o pulso não dobra mais que 80° nem o antebraço torce mais que 90°; alvo fora do alcance é trazido para perto; no máximo 12 chaves e 12 s. Mensagem malformada é ignorada com um aviso no registro.
 
 ### Alvos: `aim.to` e `show.to`
 
-`{"text":"..."}` é o que está escrito na tela (no painel, na página); `{"cursor":true}`; `{"window":true}`, a janela da frente; `{"at":[x,y]}`, partes da tela de 0 a 1. A mão de `aim` aponta para lá enquanto o movimento dura. Sem achar o alvo, o movimento toca sem `aim`.
+`{"text":"..."}` é o que está escrito na tela (no painel, na página); `{"cursor":true}`; `{"window":true}`, a janela da frente; `{"at":[x,y]}`, partes da tela de 0 a 1. A mão de `aim` aponta para lá enquanto o movimento dura; as chaves trazem uma pose para ela, que vale quando o corpo não acha o alvo.
 
 ### `show` (cérebro → corpo)
 
-`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Nada é clicado, e ela não cobre o que mostra nem o que ele digita.
+`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Nada é clicado, e ela não cobre o que mostra nem o que ele digita. Só o corpo em que ela está recebe `show`. `id` é um inteiro a partir de 1.000.001: não se confunde com o de `sound` e `launch`, que também respondem com `did`. No painel, ela não sai do lugar: aponta dali e um contorno de luz marca o que ela mostra.

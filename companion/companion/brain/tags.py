@@ -11,6 +11,8 @@ LAUGHS = ("risadinha", "risada")
 
 _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
+# O corpo inventado e o que ela mostra (corpo.py). Sem os dois-pontos, ou cortado no meio, também não é lido em voz alta.
+_BODY = re.compile(r"\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))", re.IGNORECASE)
 _COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|som)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 _ALIASES = {"laughs": "laugh", "smirk": "smug", "tease": "teasing",
@@ -26,6 +28,8 @@ class Segment:
     gestures: list[str] = field(default_factory=list)
     lang: str | None = None  # `[lang:en]`: idioma da frase, quando não é português
     laugh: str | None = None  # `[risadinha]`: riso gravado que soa antes da frase
+    moves: list[str] = field(default_factory=list)   # `[corpo:mão direita no queixo, cabeça tomba]`
+    show: str | None = None   # `[mostrar:Publicar]`, `[mostrar:Publicar|encostar]`
     commands: list[tuple[str, str]] = field(default_factory=list)  # `[encaminhar]`, `[pc]`, `[abrir:Vendas]`, `[decidir:2:feito]`, `[confirmar]`, `[jogo:seguir]`, `[quieta:60]`, `[largar:a aposta]`, `[lembrar:+20|Olha o bolo!]`, `[som:pausar]`
 
 
@@ -54,8 +58,11 @@ def parse_segment(raw: str) -> Segment:
             lang = tail
         return " "
 
+    body = [(m[1].lower(), text) for m in _BODY.finditer(raw) if (text := (m[2] or m[3] or "").strip())]
+    raw = _BODY.sub(" ", raw)
     commands = [(m[1].lower(), m[2] or "") for m in _COMMAND.finditer(raw)]
     text = _TAG.sub(take, _COMMAND.sub(" ", raw))
     text = _STRAY.sub(" ", text)
     text = re.sub(r"\s+", " ", text).strip()
-    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, laugh=laugh, commands=commands)
+    return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, laugh=laugh, moves=[text for name, text in body if name == "corpo"],
+                   show=next((text for name, text in body if name == "mostrar"), None), commands=commands)
