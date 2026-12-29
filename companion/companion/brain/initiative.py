@@ -86,6 +86,7 @@ class Initiative:
         self._last_spoke = float("-inf")      # última vez que ela falou (qualquer motivo)
         self._last_own = float("-inf")     # última vez que puxou assunto do nada
         self._unanswered = 0
+        self.pace = 1.0                       # o humor dela encurta ou estica o silêncio (vida.py)
         self._next_at: float | None = None
         self._silence_angle = 0
         self._greeted = not greets
@@ -119,7 +120,7 @@ class Initiative:
 
     def interval(self) -> float:
         base = self.cfg.silence_s * (self.cfg.backoff ** self._unanswered)
-        base = min(base, self.cfg.max_interval_s)
+        base = min(base * self.pace, self.cfg.max_interval_s)
         return base * (1 + self.rng.uniform(-self.cfg.jitter, self.cfg.jitter))
 
     # --- decisões -----------------------------------------------------

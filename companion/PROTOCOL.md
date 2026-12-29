@@ -125,3 +125,27 @@ Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cér
 ### `show` (cérebro → corpo)
 
 `{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Outros valores de `why`: `interrompida`, `não consegui chegar perto`, `não estou na tela`, `outro pedido`, `outro movimento`, `parada`. O texto é procurado só na janela da frente, e nunca em janela privada nem com os olhos dela fechados. Nada é clicado, e ela não cobre o que mostra nem o que ele digita. Só o corpo em que ela está recebe `show`. `id` é um inteiro a partir de 1.000.001: não se confunde com o de `sound` e `launch`, que também respondem com `did`. No painel, ela não sai do lugar: aponta dali e um contorno de luz marca o que ela mostra.
+
+## Vida dela
+
+O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto. O cérebro decide e guarda; os corpos só mostram. Tudo é opcional: corpo que não conhece a mensagem a ignora. As de estado vão também no `hello`.
+
+### cérebro → corpo
+
+| `t` | Campos | Efeito |
+| --- | --- | --- |
+| `mood` | `name`, `level` (0..1) | o humor que dura horas: `calma` (o normal), `alegre`, `empolgada`, `carinhosa`, `manhosa` (quer atenção), `chateada`, `brava`, `sonolenta`. Muda o que ela faz parada, como anda, a cara de descanso. A emoção de uma fala vale por cima, enquanto dura |
+| `outfit` | `name` | a roupa: `padrao`, `pijama`, `inverno`, `festa`. Vem de `models/roupas/index.json`; nome que o corpo não tem, fica a de antes. Ela troca com um gesto de gelo, nunca num corte seco |
+| `crew` | `spirits`: `[{id, name, color, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. Lista vazia: ninguém |
+| `room` | `items`: `[{id, kind, label, at}]` | painel: as lembranças no quarto dela. `kind`: `trofeu`, `floco`, `livro`, `jogo`, `quadro`, `planta`, `presente`. `label` é uma frase curta para quando ele aponta; `at`, segundos desde 1970 |
+
+### corpo → cérebro
+
+| `t` | Campos | Significado |
+| --- | --- | --- |
+| `played` | `what`, `result`, `count` | uma brincadeira acabou. `what`: `snowball`, `chase`, `file`; `result`: `caught`, `missed`, `hit`, `gave`, `returned`; `count`: quantas seguidas. O cérebro quase sempre só guarda no humor; comentar é raro |
+| `crewtap` | `id` | ele clicou num espírito: ela conta no que aquele agente está |
+
+### Dentro do cérebro
+
+`brain/vida.py` é o dono do humor, da roupa e das lembranças. As outras partes só avisam: `life.feel("venda")` e `life.remember("trofeu", "Primeira venda do ano")`. Os acontecimentos: `venda`, `pronto`, `erro`, `elogio`, `bronca`, `carinho`, `brincou`, `assistiu`, `ganhou`, `perdeu`, `ignorada`, `voltou`.

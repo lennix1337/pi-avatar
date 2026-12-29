@@ -55,6 +55,7 @@ class Games:
         self.minecraft, self.open_url, self.clock, self.rng, self.user = minecraft, open_url, clock, rng or random.Random(), cfg.user_name
         self.llm = llm or PiRpcLLM(cfg.pi_command, cfg.model, rules(cfg.name, cfg.user_name), cfg.thinking, 30.0, spare=cfg.spare_model)
         self.pages = pages() if r.games_port else {}
+        self.life = None   # `Life`
         self.server = NeuroServer(r.host, r.games_port, cfg.name, allowed, self._changed, {path: file for path, file in self.pages.values()}) if r.games_port else None
         self.address = f"http://{r.host}:{r.games_port}"
         self.scores = cfg.profile / "jogos.json"
@@ -368,3 +369,7 @@ class Games:
         tmp.write_text(json.dumps({**dict(list(scores.items())[-19:]), seat.name: mine}, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.scores)
         log.info("%s: %s contra %s", seat.name, end["resultado"], end["contra"])
+        if self.life and end["resultado"] != "empatei":
+            self.life.feel("ganhou" if end["resultado"] == "ganhei" else "perdeu")
+            if end["resultado"] == "ganhei":
+                self.life.remember("jogo", f"Minha primeira vitória no {seat.name}")

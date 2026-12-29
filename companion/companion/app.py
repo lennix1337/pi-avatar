@@ -16,6 +16,7 @@ from .brain import persona
 from .brain.chunker import SentenceChunker
 from .brain.initiative import NEAR_S, Harness, Initiative, Trigger, line_key, read_harness
 from .brain.llm import LLM, LLMError, QUOTA_ERROR
+from .brain.vida import Life, tone_of
 from .brain.memory import Memory
 from .brain.movimentos import Body
 from .brain.reflexes import Reflexes
@@ -91,6 +92,10 @@ class Companion:
         self.reflexes, self._ready_line = Reflexes(self.rng), ""
         self.reminders = Reminders(memory.path.with_name("lembretes.json"))
         self.body = Body(memory.path.with_name("movimentos.json"), self.rng, self._send)
+        self.life = Life(memory.path.with_name("vida.json"), self._send)
+        self._life_at = float("-inf")
+        if work:
+            work.life = self.life
         self._interrupt_note: str | None = None
         self._last_user_wall = 0.0
         self._last_band: str | None = None
@@ -237,13 +242,14 @@ class Companion:
         now, day_note, typed = self.clock(), "", self._user_talking_since is None
         self._user_talking_since = None
         self.initiative.on_user_activity(now)
+        self.life.feel(tone_of(text))
         if self.work:
             self.work.begin_turn()
             if GREETS.search(text) and (day := self.work.good_day(self.localtime(), True)):
                 self.sense.received()
                 day_note = f"é o primeiro encontro de hoje: {day.reason}"
         context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context(text) if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
-        context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context()]
+        context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context(), *self.life.context()]
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
@@ -319,6 +325,8 @@ class Companion:
         self._send(protocol.emotion(emotion, 0.8))
         if gesture:
             self._send(protocol.gesture(gesture))
+        if kind in ("pat", "double"):
+            self.life.feel("carinho")
         if self.memory.hushed or self.sense.busy == "call":
             return   # o carinho ela sente; a voz fica para depois
         if self.rng.random() <= POKE_ODDS[kind] and self.initiative.poke_reply_allowed(now):
@@ -353,6 +361,10 @@ class Companion:
 
     async def initiative_tick(self) -> None:
         lt = self.localtime()
+        if self.clock() - self._life_at >= 60:
+            self._life_at = self.clock()
+            self.life.tick()
+            self.initiative.pace = self.life.pace
         free = not (self.busy or (self.work and not self.server.connected) or self._leave_him())
         if self.eyes:
             self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
@@ -390,6 +402,9 @@ class Companion:
             context = [*self._time_context(force=True), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
             if self.work and trig.kind in NOTICES:
                 self.work.avisos.spend()
+            context += self.life.context()
+            if trig.kind == "back":
+                self.life.feel("voltou")
             if trig.kind == "back" and self.eyes and (day := self.eyes.day()):
                 context.append(f"antes de sair, ele estava em (dado): {json.dumps(day[-1], ensure_ascii=False)}")
             if self.memory.data.avoid:
@@ -410,7 +425,7 @@ class Companion:
         if not moments:
             return False
         trig = work.avisos.tell(moments, muffled, self.sense.received())
-        await self._start_turn("help", persona.initiative_turn(trig, [*self._time_context(force=True), *self.sense.context(), *work.context()], self.memory.data.initiative_lines), trigger=trig)
+        await self._start_turn("help", persona.initiative_turn(trig, [*self._time_context(force=True), *self.sense.context(), *work.context(), *self.life.context()], self.memory.data.initiative_lines), trigger=trig)
         return True
 
     def _own_subject(self, hour: int) -> Trigger | None:
@@ -726,6 +741,8 @@ class Companion:
         if cancelled and spoken:
             self._interrupt_note = f'você foi interrompida; só tinha dito: "{spoken}"'
         self.initiative.on_companion_spoke(self.clock(), initiated=bool(trigger and trigger.kind in INITIATED_KINDS))
+        if self.initiative.unanswered >= 2 and self.sense.here and not self.sense.busy:
+            self.life.feel("ignorada")   # ele está ali, livre, e ela falou sozinha mais de uma vez
         self._maybe_summarize()
 
     # --- memória ------------------------------------------------------

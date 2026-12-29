@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from ..brain.avisos import Avisos
 from ..brain.initiative import Trigger, line_key
+from ..brain.vida import happened
 from .diary import Diary
 from .instant import NO_BODY
 
@@ -57,6 +58,7 @@ class Work:
                  on_change: Callable[[dict[str, Any]], None] = lambda board: None, open_url: Callable[[str], None] = lambda url: None):
         self.board_url, self.assistant_file, self.diary, self.hands = board_url, assistant_file, diary, hands
         self.on_change, self.open_url = on_change, open_url
+        self.life = None   # `Life`: o que muda no trabalho também muda o humor dela
         self.game = None   # `Games`, quando há jogo para ela
         self.instant = None   # `Instant`, quando um corpo mexe no PC dele na hora
         self.eyes = None   # `Eyes`, quando um corpo pode mostrar a tela dele
@@ -110,6 +112,11 @@ class Work:
             if board.get("about"):
                 self._answers = [Trigger("answer", f'você acabou de responder por escrito ao pedido "{board["about"]}"; conte a ele o que importa em uma ou duas frases, só o que você ainda não disse em voz; se já disse tudo, responda só [calada]; '
                                                    f'sem ler a resposta: {json.dumps(board.get("answer", ""), ensure_ascii=False)}')]
+        if before and self.life:
+            for event in happened(before, board):
+                self.life.feel(event)
+                if event == "venda":
+                    self.life.remember("trofeu", f"Venda de {time.strftime('%d/%m')}")
         if {k: before.get(k) for k in BODY_FIELDS} != {k: board.get(k) for k in BODY_FIELDS}:
             self.on_change(self.for_body())
         title = board.get("title") or ""
