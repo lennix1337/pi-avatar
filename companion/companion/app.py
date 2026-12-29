@@ -364,10 +364,12 @@ class Companion:
             game = game or self.eyes.comment(night=self.initiative.is_quiet(lt.tm_hour, self.clock()))
         if not (free or game):
             return
-        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S) or self.sense.came_back()) or self.work.news()
+        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S) or self.sense.came_back()) or (self.work.news() if self.initiative.rested(self.clock()) else self.work.answer())
         if news and news.kind == "day":
             self.sense.received()   # o bom dia já é a recepção
         quiet = self.initiative.is_quiet(lt.tm_hour, self.clock())
+        if not (game or news or self.initiative.rested(self.clock())):
+            return
         trig = game or news or (None if quiet else self.sense.notice()) or (self.eyes and (self.eyes.stuck() or self.eyes.comment(night=quiet))) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
         if trig and trig.kind == "silence" and self.work:
             trig = self._own_subject(lt.tm_hour) or trig
