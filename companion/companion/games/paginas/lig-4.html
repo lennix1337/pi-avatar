@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lig 4</title>
+<style>
+  :root { --noite: #0b1730; --fundo: #13264a; --gelo: #cfeaff; --gelo-2: #7cc0f2; --brasa: #ff8a4c; --brasa-2: #d9481c; --texto: #eaf4ff; --fraco: #9db8d9; --casa: min(11.6vh, 11.5vw, 104px); }
+  * { box-sizing: border-box; margin: 0; }
+  body { min-height: 100vh; display: grid; place-items: center; padding: 16px; color: var(--texto); font: 400 17px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+         background: radial-gradient(120% 90% at 50% 108%, #2b5c96 0%, var(--fundo) 42%, var(--noite) 100%) fixed; }
+  main { display: flex; flex-wrap: wrap; gap: 40px; align-items: center; justify-content: center; }
+  aside { width: 268px; display: grid; gap: 22px; }
+  h1 { font: 700 46px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.02em; }
+  #aviso { min-height: 4.4em; font-size: 20px; line-height: 1.35; }
+  .placar { display: grid; gap: 10px; }
+  .placar div { display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 8px; border-radius: 999px; background: #ffffff0d; transition: background .3s, box-shadow .3s; }
+  .placar .vez { background: #ffffff1f; box-shadow: 0 0 0 2px #ffffff59; }
+  .placar b { margin-left: auto; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .placar .ficha { width: 34px; height: 34px; flex: none; }
+  .modos { display: grid; gap: 8px; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+  .modos button { padding: 11px 16px; border-radius: 12px; text-align: left; background: #ffffff14; }
+  .modos button:hover { background: #ffffff29; }
+  .modos .atual { background: var(--gelo); color: #10294d; font-weight: 600; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  label { display: flex; gap: 8px; align-items: center; color: var(--fraco); font-size: 15px; }
+  input { width: 18px; height: 18px; accent-color: var(--gelo-2); }
+
+  .mesa { position: relative; padding-top: calc(var(--casa) * 1.05); }
+  .tabuleiro { position: relative; display: grid; grid-template-columns: repeat(7, var(--casa)); padding: 12px; border-radius: 26px; background: linear-gradient(#3f7fc4, #22548f); box-shadow: inset 0 2px 0 #ffffff66, 0 26px 60px #02091a99; }
+  .casa { width: var(--casa); height: var(--casa); display: grid; place-items: center; }
+  .casa::before { content: ""; grid-area: 1/1; width: 84%; height: 84%; border-radius: 50%; background: var(--noite); box-shadow: inset 0 5px 10px #000a, 0 1px 0 #ffffff40; }
+  .casa .ficha { grid-area: 1/1; width: 84%; height: 84%; z-index: 1; }
+  .ficha { position: relative; border-radius: 50%; }
+  .ficha.rika { background: radial-gradient(circle at 35% 28%, #fff 0 12%, var(--gelo) 42%, var(--gelo-2) 100%); box-shadow: inset 0 0 0 4px #ffffffb3; }
+  .ficha.rika::after { content: "❄\fe0e"; position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(var(--casa) * .4); color: #3c86c9; }
+  .placar .ficha.rika::after { font-size: 18px; }
+  .ficha.outro { background: radial-gradient(circle at 35% 28%, #ffd9b8 0 8%, var(--brasa) 40%, var(--brasa-2) 100%); box-shadow: inset 0 0 0 4px #ffffff4d; }
+  .cai { animation: cai calc(.16s + var(--altura) * .06s) cubic-bezier(.5, 0, .9, .6); }
+  @keyframes cai { from { transform: translateY(calc(var(--altura) * -1 * var(--casa))); } 82% { transform: none; } 90% { transform: translateY(-7%); } }
+  .ultima::before { content: ""; position: absolute; inset: -7%; border-radius: 50%; border: 4px solid #fff; animation: pulsa 1.5s ease-in-out infinite; }
+  @keyframes pulsa { 50% { opacity: .25; transform: scale(1.06); } }
+  .acabou .casa .ficha:not(.quatro) { opacity: .32; }
+  .quatro { box-shadow: 0 0 0 5px #fff, 0 0 34px 8px #ffffffa6 !important; }
+  .mao { position: absolute; top: 0; left: 12px; width: var(--casa); height: var(--casa); display: grid; place-items: center; transition: transform .25s ease-out, opacity .2s; opacity: 0; pointer-events: none; }
+  .mao .ficha { width: 84%; height: 84%; }
+  .pensa .mao { opacity: 1; animation: procura 2.6s ease-in-out infinite alternate; }
+  @keyframes procura { from { transform: translateX(calc(var(--casa) * 1)); } to { transform: translateX(calc(var(--casa) * 5)); } }
+  .colunas { position: absolute; inset: 0 12px; display: grid; grid-template-columns: repeat(7, 1fr); z-index: 2; }
+  .colunas button { background: none; border-radius: 18px; }
+  .sua .colunas button:not(:disabled):hover { background: #ffffff1a; }
+  .colunas button:disabled { cursor: default; }
+  .numeros { display: grid; grid-template-columns: repeat(7, var(--casa)); padding: 8px 12px 0; text-align: center; color: var(--fraco); }
+  .numeros .dela { color: #fff; font-weight: 700; }
+  @media (max-width: 900px) { main { gap: 20px; } aside { width: 100%; max-width: 540px; gap: 14px; } #aviso { min-height: 2.8em; } }
+  @media (prefers-reduced-motion: reduce) { .cai, .ultima::before { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <aside>
+    <h1>Lig 4</h1>
+    <p id="aviso" role="status">Chamando a Rika…</p>
+    <div class="placar">
+      <div id="p-rika"><span class="ficha rika"></span><span id="n-rika">Rika</span><b id="v-rika">0</b></div>
+      <div id="p-outro"><span class="ficha outro"></span><span id="n-outro">Você</span><b id="v-outro">0</b></div>
+    </div>
+    <div class="modos">
+      <button id="contra">Jogar contra ela</button>
+      <button id="ver">Ver ela contra o PC</button>
+      <label><input type="checkbox" id="esperto" checked> O PC joga bem</label>
+    </div>
+  </aside>
+  <div>
+    <div class="mesa" id="mesa">
+      <div class="mao" id="mao"><span class="ficha rika"></span></div>
+      <div class="tabuleiro" id="tabuleiro"></div>
+      <div class="colunas" id="colunas"></div>
+    </div>
+    <div class="numeros" id="numeros"></div>
+  </div>
+</main>
+<script>
+// O jogo: `mesa[linha][coluna]`, linha 0 embaixo. R é a Rika, O é o outro.
+const L = 6, C = 7, $ = (id) => document.getElementById(id), espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+let mesa, vez, comeca = 'R', modo = 'contra', fim = true, ultima, partida = 0, nome = 'Rika';
+const vitorias = { R: 0, O: 0 };
+const livre = (c) => mesa.findIndex((l) => !l[c]);
+const livres = () => [...Array(C).keys()].filter((c) => livre(c) >= 0);
+const quatro = (q) => {
+  for (let l = 0; l < L; l++) for (let c = 0; c < C; c++) for (const [dl, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const casas = [0, 1, 2, 3].map((i) => [l + i * dl, c + i * dc]);
+    if (casas.every(([a, b]) => mesa[a]?.[b] === q)) return casas;
+  }
+};
+const testa = (q, c, olha) => { const l = livre(c); mesa[l][c] = q; const r = olha(); mesa[l][c] = null; return r; };
+const fecha = (q) => livres().filter((c) => testa(q, c, () => quatro(q)));
+const entrega = (q, o) => livres().filter((c) => testa(q, c, () => !quatro(q) && fecha(o).length));
+
+// A Rika: o protocolo aberto da Neuro, https://github.com/VedalAI/neuro-sdk
+const JOGO = document.title, ACAO = 'soltar_ficha';
+let ws, pedida = false, cansou;
+const manda = (command, data) => ws?.readyState === 1 && ws.send(JSON.stringify({ command, game: JOGO, ...(data && { data }) }));
+const conta = (message, silent = true) => manda('context', { message, silent });
+const outro = () => (modo === 'contra' ? 'ele, o dono do PC' : 'o computador');
+function conecta() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => {
+    manda('startup');
+    conta('Lig 4: tabuleiro de 7 colunas e 6 linhas. Cada um solta uma ficha por vez, e ela cai até o fundo da coluna. Ganha quem alinhar quatro na horizontal, na vertical ou na diagonal.');
+    if (fim && !partida) nova(); else if (!fim && vez === 'R') pede();
+  };
+  ws.onclose = () => { pedida = false; avisa(`${nome} não está ligada. Tentando de novo…`); setTimeout(conecta, 3000); };
+  ws.onmessage = ({ data }) => {
+    const { command, data: d } = JSON.parse(data);
+    if (command === 'startup') { nome = d.session.displayName; $('n-rika').textContent = nome; }
+    if (command === 'action') responde(d);
+  };
+}
+function pede() {
+  const lista = (t, x) => (x.length ? `\n${t}: ${x.map((c) => c + 1).join(', ')}.` : ''), ganha = fecha('R'), ruins = entrega('R', 'O');
+  const linhas = [...mesa].reverse().map((l) => l.map((x) => x ?? '.').join(' ')).join('\n');
+  pedida = true;
+  manda('actions/register', { actions: [{ name: ACAO, description: 'Solta a sua ficha em uma coluna, de 1 (esquerda) a 7 (direita).',
+    schema: { type: 'object', properties: { coluna: { type: 'integer', enum: livres().map((c) => c + 1) } }, required: ['coluna'] } }] });
+  manda('actions/force', { action_names: [ACAO], ephemeral_context: true, query: `É a sua vez contra ${outro()}. Solte uma ficha.`,
+    state: `R são as suas fichas, O são as do outro, ponto é vazio. A linha de baixo é o fundo.\n1 2 3 4 5 6 7\n${linhas}${lista('Você fecha quatro e ganha agora em', ganha)}${ganha.length ? '' : lista('O outro fecha quatro na próxima, se você não tampar, em', fecha('O')) + lista('Se você jogar nestas, o outro ganha em seguida', ruins) + lista('Colunas sem perigo agora', livres().filter((c) => !ruins.includes(c)))}` });
+  clearTimeout(cansou); cansou = setTimeout(() => pedida && avisa(`${nome} parou. Diga a ela: “joga!”`), 40000);
+}
+function responde({ id, name, data }) {
+  const diz = (success, message) => manda('action/result', { id, success, message });
+  let coluna; try { coluna = JSON.parse(data).coluna - 1; } catch { /* cai na recusa */ }
+  if (name !== ACAO || !pedida) return diz(false, 'Não é a sua vez.');
+  if (!livres().includes(coluna)) return diz(false, `Escolha uma coluna com espaço: ${livres().map((c) => c + 1).join(', ')}.`);
+  pedida = false;
+  manda('actions/unregister', { action_names: [ACAO] });
+  diz(true);
+  solta(coluna);
+}
+
+// A partida
+const avisa = (texto) => { $('aviso').textContent = texto; };
+function nova(m = modo) {
+  if (pedida) manda('actions/unregister', { action_names: [ACAO] });
+  modo = m; pedida = false; fim = false; ultima = null; partida += 1; comeca = comeca === 'R' ? 'O' : 'R'; vez = comeca;
+  mesa = Array.from({ length: L }, () => Array(C).fill(null));
+  conta(`Começou uma partida nova contra ${outro()}. ${vez === 'R' ? 'Você começa.' : 'O outro começa.'}`, false);
+  desenha(); segue();
+}
+async function segue() {
+  desenha();
+  if (vez === 'R') { avisa(ultima ? `${modo === 'ver' ? 'O PC jogou' : 'Você jogou'} na ${ultima[1] + 1}. ${nome} está pensando…` : `${nome} começa.`); return pede(); }
+  if (modo === 'contra') return avisa(ultima ? `${nome} jogou na coluna ${ultima[1] + 1}. Sua vez!` : 'Você começa. Escolha uma coluna.');
+  avisa(ultima ? `${nome} jogou na coluna ${ultima[1] + 1}.` : 'O PC começa.');
+  const esta = partida; await espera(1300); if (esta === partida && !fim) solta(doPC());
+}
+function doPC() {
+  const sorteia = (x) => x[Math.floor(Math.random() * x.length)], todas = livres();
+  if (!$('esperto').checked) return sorteia(todas);
+  const seguras = todas.filter((c) => !entrega('O', 'R').includes(c)), boas = seguras.length ? seguras : todas;
+  return fecha('O')[0] ?? fecha('R')[0] ?? sorteia(boas.flatMap((c) => Array(4 - Math.abs(3 - c)).fill(c)));
+}
+function solta(c) {
+  const l = livre(c), q = vez; mesa[l][c] = q; ultima = [l, c]; vez = q === 'R' ? 'O' : 'R';
+  if (q === 'O') conta(`O outro jogou na coluna ${c + 1}.`);
+  const linha = quatro(q);
+  if (!linha && livres().length) return segue();
+  fim = true;
+  if (linha) vitorias[q] += 1;
+  conta(`Fim da partida contra ${outro()}: ${!linha ? 'empate, o tabuleiro encheu' : q === 'R' ? 'você ganhou' : 'você perdeu, o outro fechou quatro'}.`, false);
+  desenha(linha);
+  avisa(!linha ? 'Empate! O tabuleiro encheu.' : q === 'R' ? `${nome} ganhou!` : modo === 'ver' ? `O PC ganhou da ${nome}.` : 'Você ganhou!');
+}
+
+// A tela
+function desenha(linha) {
+  const cor = (q) => (q === 'R' ? 'rika' : 'outro'), sua = !fim && vez === 'O' && modo === 'contra';
+  $('tabuleiro').innerHTML = [...Array(L).keys()].reverse().map((l) => [...Array(C).keys()].map((c) => {
+    const nova = ultima && ultima[0] === l && ultima[1] === c, q = mesa[l][c];
+    return `<div class="casa">${q ? `<span class="ficha ${cor(q)} ${nova ? 'cai ultima' : ''} ${linha?.some(([a, b]) => a === l && b === c) ? 'quatro' : ''}" style="--altura:${L - l}"></span>` : ''}</div>`;
+  }).join('')).join('');
+  $('mesa').className = `mesa ${fim ? 'acabou' : ''} ${!fim && vez === 'R' ? 'pensa' : ''} ${sua ? 'sua' : ''}`;
+  $('numeros').innerHTML = [...Array(C).keys()].map((c) => `<span class="${ultima?.[1] === c ? 'dela' : ''}">${c + 1}</span>`).join('');
+  [...$('colunas').children].forEach((b, c) => { b.disabled = !sua || livre(c) < 0; });
+  $('p-rika').className = !fim && vez === 'R' ? 'vez' : ''; $('p-outro').className = !fim && vez === 'O' ? 'vez' : '';
+  $('n-outro').textContent = modo === 'ver' ? 'PC' : 'Você'; $('v-rika').textContent = vitorias.R; $('v-outro').textContent = vitorias.O;
+  $('contra').className = modo === 'contra' ? 'atual' : ''; $('ver').className = modo === 'ver' ? 'atual' : '';
+  $('contra').textContent = modo === 'contra' && partida ? 'Nova partida contra ela' : 'Jogar contra ela'; $('ver').textContent = modo === 'ver' ? 'Nova partida, ela contra o PC' : 'Ver ela contra o PC';
+}
+$('colunas').innerHTML = [...Array(C).keys()].map((c) => `<button aria-label="Coluna ${c + 1}" disabled></button>`).join('');
+[...$('colunas').children].forEach((b, c) => { b.onclick = () => { if (!fim && vez === 'O' && modo === 'contra' && livre(c) >= 0) solta(c); }; });
+const troca = (m) => { if (m !== modo) vitorias.R = vitorias.O = 0; nova(m); };
+$('contra').onclick = () => troca('contra'); $('ver').onclick = () => troca('ver');
+mesa = Array.from({ length: L }, () => Array(C).fill(null)); desenha(); conecta();
+</script>
+</body>
+</html>

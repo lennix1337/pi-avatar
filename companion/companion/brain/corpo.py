@@ -21,6 +21,7 @@ ZERO: Vec = (0.0, 0.0, 0.0)
 MAX_KEYS, MAX_S, MIN_S = 12, 12.0, 1.3
 IN_S, OUT_S = 0.3, 0.5
 LIMIT = {"torso": (24.0, 26.0, 20.0), "look": (24.0, 34.0, 22.0), "hips": (4.5, 5.0, 4.0), "shoulders": (16.0, 16.0)}
+LOWEST = 14.0   # agachar desce mais do que um pulo sobe: os pés ficam no chão
 
 # Dobra dos dedos em graus, da base à ponta, como em act.mjs; no polegar, o quarto número é a oposição.
 SHAPES: dict[str, dict[str, Any]] = {
@@ -252,6 +253,7 @@ LITTLE, MUCH = re.compile(r"\b(?:pouco|pouquinho|leve|levinho|levemente|de leve|
 SLOW, FAST = re.compile(r"\b(?:devagar|devagarinho|lent[ao]s?|lentamente|calmamente|preguicos\w+)\b"), re.compile(r"\b(?:rapid[ao]s?|rapidinho|ligeir[ao]|depressa|acelerad\w+|frenetic\w+)\b")
 SECONDS, TIMES = re.compile(r"\b(\d+(?:[.,]\d+)?) ?(?:s|seg|segundos?)\b"), re.compile(r"\b(?:(\d+) ?x|x ?(\d+)|(\d+|uma|duas|tres|quatro|cinco|seis) vez(?:es)?)\b")
 NUMBER = {"uma": 1, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6}
+PEEK = re.compile(r"\b(?:espia\w*|olha\w*) (?:por )?(?:de)?baixo da mao\b")   # a mão faz sombra nos olhos
 LEFT, RIGHT = re.compile(r"\besquerd[ao]\b"), re.compile(r"\bdireit[ao]\b")
 UP, DOWN = re.compile(r"\b(?:cima|alto|ceu|teto|ergue\w*|erguid[ao]s?|levanta\w*|sobe\w*|empina\w*|acima)\b"), re.compile(r"\b(?:baixo|baixa\w*|abaixa\w*|chao|desce\w*|cai\w*|caem|caid[ao]s?|murch\w+|despenca\w*)\b")
 BACK, AHEAD = re.compile(r"\b(?:tras|recua\w*|afasta\w*)\b"), re.compile(r"\b(?:frente|adiante|chega\w*|avanca\w*|perto|debruca\w*)\b")
@@ -325,8 +327,8 @@ def read(description: str) -> Reading:
     parts = [p for p in re.split(r"\bdepois\b|\be entao\b|\bentao\b|\bem seguida\b|;|->|→|>|\|", _split_safe(description)) if p.strip(" ,.")]
     for part in parts:
         step = Step()
-        for raw in re.split(r",|\.(?!\d)|\benquanto\b|(?<!abre)(?<!fecha)(?<!vai) e (?=(?:as? |os? )?(?:maos?|bracos?|cabeca|tronco|ombros?|quadril|olhos?|corpo|dedos?|punhos?|rosto|queixo|depois|pisca|gira|acena|balanca|bate|inclina|tomba|vira|treme|pula|aponta|esfrega|cruza|levanta|abaixa|sorri)\b)", part):
-            clause = raw.strip(" .!")
+        for raw in re.split(r",|\.(?!\d)|\benquanto\b|(?<!abre)(?<!fecha)(?<!vai) e (?=(?:as? |os? )?(?:maos?|bracos?|cabeca|tronco|ombros?|quadril|olhos?|corpo|dedos?|punhos?|rosto|queixo|depois|pisca|gira|acena|balanca|bate|inclina|tomba|vira|treme|pula|aponta|esfrega|cruza|levanta|abaixa|sorri|espia|olha|agacha)\b)", part):
+            clause = PEEK.sub("mao na testa", raw.strip(" .!"))
             if not clause:
                 continue
             before = repr((step, out.face))
@@ -417,6 +419,12 @@ def _side_of(c: str) -> int:
 def _hands(c: str, k: float, step: Step, last_side: str, held: dict[str, Hand]) -> str:
     sides: list[str]
     named = [m for m in SIDED.finditer(c)]
+    towards = 0   # "aponta à esquerda" diz a mão e também para onde
+    if re.search(r"\baponta\w*", c) and (ways := [m for m in named if m[2]]):
+        towards = 1 if ways[-1][2] == "esquerd" else -1
+        for m in ways:
+            c = c.replace(m[0], "")
+        named = [m for m in named if m[1]] or ways
     if named:
         sides = list(dict.fromkeys("right" if (m[1] or m[2]) == "direit" else "left" for m in named))
         for m in named:
@@ -449,7 +457,7 @@ def _hands(c: str, k: float, step: Step, last_side: str, held: dict[str, Hand]) 
         shape = None
     if shape == "heart" and len(sides) == 1:
         shape = "pinch" if where != "heart" else "heart"
-    lateral = _side_of(c)
+    lateral = _side_of(c) or towards
     if where is None and lateral and move not in ("sway", "wave"):
         where = "side"
     step.both = len(sides) == 2
@@ -602,7 +610,10 @@ def _torso(c: str, k: float, step: Step) -> None:
         torso, look, hips = _add(torso, (0, 0, -10 * k * side)), _add(look, (0, 0, 4 * k * side)), _add(hips, (-1.8 * k * side, 0, 0))
     if re.search(r"\b(?:estufa\w*|empina\w*|ergue\w*|estica\w*|espreguica\w*|endireita\w*|abre\w*|ereta?|cresce\w*)\b", c) or (UP.search(c) and not move):
         torso, hips, look = _add(torso, (-8 * k, 0, 0)), _add(hips, (0, 0.8, 0.8 * k)), _add(look, (-3 * k, 0, 0))
-    elif re.search(r"\b(?:encolhe\w*|murch\w*|desaba\w*|fecha\w*|curvad\w+|derret\w*|agacha\w*)\b", c) or (DOWN.search(c) and not side):
+    elif "agacha" in c:
+        # Os pés ficam no chão: os joelhos dobram de verdade, e ela continua olhando para ele.
+        torso, hips, look = _add(torso, (16 * k, 0, 0)), _add(hips, (0, -13 * k, -3)), _add(look, (-8 * k, 0, 0))
+    elif re.search(r"\b(?:encolhe\w*|murch\w*|desaba\w*|fecha\w*|curvad\w+|derret\w*)\b", c) or (DOWN.search(c) and not side):
         torso, hips, look = _add(torso, (12 * k, 0, 0)), _add(hips, (0, -1.8 * k, -0.6)), _add(look, (7 * k, 0, 0))
     elif BACK.search(c):
         torso, hips, look = _add(torso, (-9 * k, 0, 0)), _add(hips, (0, -0.4, -1.8 * k)), _add(look, (3 * k, 0, 0))
@@ -625,7 +636,9 @@ def _hips(c: str, k: float, step: Step) -> None:
     elif side or re.search(r"\blado\b", c):
         side = side or 1
         hips, torso = _add(hips, (3 * k * side, -0.3, 0)), _add(torso, (0, 0, 5 * k * side))
-    elif re.search(r"\b(?:dobra\w*|flexiona\w*|agacha\w*)\b", c) or DOWN.search(c):
+    elif "agacha" in c:
+        hips, torso = _add(hips, (0, -13 * k, -3)), _add(torso, (12 * k, 0, 0))
+    elif re.search(r"\b(?:dobra\w*|flexiona\w*)\b", c) or DOWN.search(c):
         hips, torso = _add(hips, (0, -3.6 * k, -0.6)), _add(torso, (5 * k, 0, 0))
     elif UP.search(c) or "ponta" in c:
         hips, torso = _add(hips, (0, 2.2 * k, 0.6)), _add(torso, (-3 * k, 0, 0))
@@ -756,7 +769,7 @@ def _hand_json(hand: Hand | None) -> dict[str, Any] | None:
 
 
 def _clamped(name: str, values: tuple[float, ...]) -> list[float]:
-    return [round(max(-top, min(top, v)), 1) for v, top in zip(values, LIMIT[name])]
+    return [round(max(-LOWEST if name == "hips" and i == 1 else -top, min(top, v)), 1) for i, (v, top) in enumerate(zip(values, LIMIT[name]))]
 
 
 def _far(hand: Hand | None) -> bool:

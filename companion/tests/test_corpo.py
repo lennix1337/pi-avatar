@@ -7,12 +7,13 @@ from companion.brain.tags import parse_segment
 
 WORDS = ("mão direita", "mão esquerda", "mãos", "cabeça", "tronco", "ombros", "quadril", "olhos", "dedo", "punho", "no queixo", "na nuca", "nas costas", "acima", "pra frente", "de lado",
          "esquerda", "direita", "balança", "bate", "gira", "treme", "acena", "fechados", "pisca", "muito", "devagar", "rápido", "3x", "9 vezes", "0.2s", "2s", "40s", "com coração", "segura flor",
-         "depois", "depois", ",", ",", ",", "=", "xyz", '"Publicar"', "aponta", "abre e fecha", "volta")
+         "depois", "depois", ",", ",", ",", "=", "xyz", '"Publicar"', "aponta", "abre e fecha", "volta", "agacha")
 
 
 def test_no_description_makes_a_move_the_body_would_drop():
     """Movimento fora do contrato é ignorado no corpo sem ninguém ver: aqui é o único lugar em que isso aparece."""
     rng, made = random.Random(7), 0
+    low = lambda name, i, top: corpo.LOWEST if name == "hips" and i == 1 else top
     for _ in range(3000):
         text = " ".join(rng.choice(WORDS) for _ in range(rng.randint(1, 16)))
         move = compile_move(text)
@@ -22,7 +23,7 @@ def test_no_description_makes_a_move_the_body_would_drop():
         at = [k["at"] for k in move["keys"]]
         assert 1 <= len(at) <= 12 and at == sorted(set(at)) and 0 <= at[0] and at[-1] <= move["seconds"] <= 12, text
         for key in move["keys"]:
-            assert all(abs(v) <= top for name, tops in corpo.LIMIT.items() if name in key for v, top in zip(key[name], tops)), text
+            assert all(-low(name, i, top) <= v <= top for name, tops in corpo.LIMIT.items() if name in key for i, (v, top) in enumerate(zip(key[name], tops))), text
             for side in ("left", "right"):
                 hand = key.get(side)
                 assert hand is None or (hand["frame"] in ("chest", "head", "hips") and all(abs(v) < 0.6 for v in hand["wrist"]) and any(hand["points"]) and any(hand["palm"])), text

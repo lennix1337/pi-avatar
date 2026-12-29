@@ -49,13 +49,22 @@ export function fingers(m, keys) {
   return continuous(m);
 }
 
-/** Keeps both feet where the stance puts them, whatever the hips do. `feet` may be a function of time. */
+/** The ankle seen from what a foot rocks on, in metres: the back edge of the sole, and the joint of the toes. */
+const HEEL = [0.116, 0.055];
+export const BALL = [0.061, -0.105];
+/** How far the ankle goes when the foot tips over one of them. */
+const tip = (angle, [up, ahead]) => V(0, up, ahead).applyQuaternion(deg(angle, 0, 0)).sub(V(0, up, ahead));
+/**
+ * Keeps both feet where the stance puts them, whatever the hips do. `feet` may be a function of time.
+ * up: heel off the floor; ball, toe: degrees she stands up on her toes or back on her heel, turning exactly on them;
+ * air: the whole foot off the floor, its toes hanging unless `pitch` says how far they point down.
+ */
 export function stand(m, { feet = STANCE, lift } = {}) {
   const y = rest().world.leftFoot.y;
   for (let i = 0; i < m.n; i += 1) for (const side of SIDES) {
-    const f = (typeof feet === "function" ? feet(i / FPS) : feet)[side], up = (lift?.(side, i / FPS) ?? 0) + (f.up ?? 0), air = f.air ?? 0, tilt = (Math.asin(clamp(up / 0.115)) * 180) / Math.PI + Math.min(38, air * 420); // heel up, toes on the floor; in the air the toes hang
-    plant(m, i, side, V(f.x, y + up + air, f.z + up * 0.35), deg(0, f.turn, 0).multiply(deg(tilt, 0, 0)), f.pole && V(...f.pole));
-    m.q[`${side}Toes`][i].copy(deg(-tilt, 0, 0));
+    const f = (typeof feet === "function" ? feet(i / FPS) : feet)[side], up = (lift?.(side, i / FPS) ?? 0) + (f.up ?? 0), air = f.air ?? 0, { ball = 0, toe = 0 } = f, bent = (Math.asin(clamp(up / 0.115)) * 180) / Math.PI + ball, tilt = bent + (f.pitch ?? Math.min(38, air * 420)); // heel up, toes on the floor; in the air the toes hang
+    plant(m, i, side, V(f.x, y + up + air, f.z + up * 0.35).add(tip(ball, BALL).add(tip(-toe, HEEL)).applyQuaternion(deg(0, f.turn, 0))), deg(0, f.turn, 0).multiply(deg(tilt - toe, 0, 0)), f.pole && V(...f.pole));
+    m.q[`${side}Toes`][i].copy(deg(f.pitch === undefined ? -tilt : -bent, 0, 0));
   }
   return continuous(m);
 }

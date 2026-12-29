@@ -113,6 +113,7 @@ Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cér
 - **Por baixo**: respiração, cabelo, olhar e fala continuam. Só o que as chaves citam é coberto. Um `move` novo, um gesto ou `stop` substitui o que está em cena, com passagem suave.
 - **`props`, `fx` e `eyes`** (opcional: olhos fechados, piscada): a mesma forma do `index.json`.
 - **`loop`**: `true` repete a cada `seconds`, até outro movimento, um gesto ou `stop`. O cérebro ainda não manda `true`.
+- **Entrada e saída**: se a primeira chave tem `at` igual ou maior que `in`, ela mesma é a entrada; senão vale `in`. `out` dura pelo menos um quarto do movimento, até 0,65 s. Em repetição, para sozinho depois de 60 s.
 - **Limites, no corpo**: o pulso não dobra mais que 80° nem o antebraço torce mais que 90°; alvo fora do alcance é trazido para perto; no máximo 12 chaves e 12 s. Mensagem malformada é ignorada com um aviso no registro.
 
 ### Alvos: `aim.to` e `show.to`
@@ -121,4 +122,4 @@ Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cér
 
 ### `show` (cérebro → corpo)
 
-`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Nada é clicado, e ela não cobre o que mostra nem o que ele digita. Só o corpo em que ela está recebe `show`. `id` é um inteiro a partir de 1.000.001: não se confunde com o de `sound` e `launch`, que também respondem com `did`. No painel, ela não sai do lugar: aponta dali e um contorno de luz marca o que ela mostra.
+`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Outros valores de `why`: `interrompida`, `não consegui chegar perto`, `não estou na tela`, `outro pedido`, `outro movimento`, `parada`. O texto é procurado só na janela da frente, e nunca em janela privada nem com os olhos dela fechados. Nada é clicado, e ela não cobre o que mostra nem o que ele digita. Só o corpo em que ela está recebe `show`. `id` é um inteiro a partir de 1.000.001: não se confunde com o de `sound` e `launch`, que também respondem com `did`. No painel, ela não sai do lugar: aponta dali e um contorno de luz marca o que ela mostra.

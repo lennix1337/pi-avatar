@@ -112,6 +112,8 @@ class Companion:
         self.voice.on_speech_start = self._speech_start_threadsafe
         self.voice.on_speech_nothing = self._nothing_said
         await self.server.start()
+        if self.work and self.work.game:
+            await self.work.game.start()
         await self.llm.start()
         if self.eyes:
             await self.eyes.llm.start()
@@ -239,7 +241,7 @@ class Companion:
             if GREETS.search(text) and (day := self.work.good_day(self.localtime(), True)):
                 self.sense.received()
                 day_note = f"é o primeiro encontro de hoje: {day.reason}"
-        context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
+        context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context(text) if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
         context += [*([day_note] if day_note else []), *self.reminders.context(), *self.body.context()]
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
@@ -361,7 +363,14 @@ class Companion:
                 await self._start_turn(trig.kind, persona.initiative_turn(trig, [], []), trigger=trig)
             return
         # Jogando, a tela cheia não a cala: ela está no jogo com ele.
-        game = self.work.game.news() if self.work and self.work.game and not self.busy and self.sense.busy not in ("call", "away") else None
+        cheers = self.server.connected and (free or self.sense.playing) and not self.initiative.is_quiet(lt.tm_hour, self.clock()) if self.work else False
+        game = self.work.game.news(cheers) if self.work and self.work.game and not self.busy and self.sense.busy not in ("call", "away") else None
+        if game and game.kind == "play":   # a fala da jogada já vem pronta de quem joga
+            if self.eyes:
+                self.eyes.reflex()
+            self._ready_line = game.reason
+            await self._start_turn("play", "", trigger=game)
+            return
         if self.eyes and self.sense.playing and not self.busy:
             game = game or self.eyes.comment(night=self.initiative.is_quiet(lt.tm_hour, self.clock()))
         if not (free or game):
@@ -674,6 +683,11 @@ class Companion:
             if cancelled and user_text:
                 # ele falou por cima antes dela dizer qualquer coisa: a próxima fala se junta a esta
                 self._pending_user = None if self._halted else (user_text, self.clock())
+            return
+        if spoken and self.work and self.work.game:
+            self.work.game.spoke(cancelled)
+        if kind == "play":   # lance de jogo não enche a memória da conversa: placar e falas ficam com o jogo
+            self.initiative.on_companion_spoke(self.clock(), initiated=False)
             return
         if user_text:
             self.memory.add("user", user_text)
