@@ -39,6 +39,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `glance` | `id` | quer ver a janela na frente dele. O pet responde com `glance`; se a janela é de senha, dinheiro ou navegação privada, responde vazio |
 | `home` | `you` (bool), `body` | onde ela está agora: um corpo só. `you: false` esconde a personagem neste corpo, sem cortar a conversa |
 | `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
+| `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: mexe no som do PC. `value`: 1 ou 0 em `mute`, pontos em `by`, porcentagem em `to`. Responde com `sound` |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
 O `board` também pode trazer, todos opcionais:
@@ -57,6 +58,7 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | --- | --- | --- |
 | `hello` | `version`, `body` (`pet`, `painel`), `audio` (bool: toca som) | o corpo entrou; pode repetir quando `audio` muda |
 | `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms), `to_her` (bool, opcional) | microfone aberto; o companion detecta a fala. `to_her: true` quando ele segura a tecla de falar: é com ela, mesmo sem dizer o nome. Mandar só enquanto ele deixou o microfone ligado |
+| `sound` | `id`, `ok` (bool) | pet: se o pedido de som deu certo; `false` também quando não há nada tocando |
 | `mic_off` | | microfone fechado; fecha a fala em curso |
 | `text` | `text` | mensagem digitada, para ela responder e, se for o caso, encaminhar |
 | `wrote` | `text` | ele escreveu no painel e o pedido já foi entregue ao trabalho; ela só responde na hora |
