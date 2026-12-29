@@ -789,10 +789,11 @@ impl Motion {
         let grounded = matches!(self.plan, Plan::Idle(_)) && self.body.is_some();
         // On the edge of a window the pet itself says how high she sits.
         let seated = matches!(wish.pose, "sit" | "sleep_sit");
+        let free = !(matches!(self.plan, Plan::Led(..)) && wish.cue.is_some_and(|c| c.whole));
         let layers = [
             self.body.map(|p| (p, false)),
-            self.talk.map(|(_, p)| (p, !grounded)),
-            self.gesture.map(|p| (p, !grounded)),
+            self.talk.filter(|_| free).map(|(_, p)| (p, !grounded)),
+            self.gesture.filter(|_| free).map(|p| (p, !grounded)),
         ];
         for (p, upper_only) in layers.into_iter().flatten() {
             let clip = &self.library.clips[p.clip];

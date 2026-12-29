@@ -38,6 +38,11 @@ pub struct EvaluatedPose {
     pub clip: Option<ClipPose>,
     pub root_yaw: f32,
     pub root_bob_y: f32,
+    /// The whole of her turned about the point he holds her by, in metres of the world.
+    pub tilt: f32,
+    pub pivot: glam::Vec2,
+    /// She is on the ground: her skirt and hair lie on it.
+    pub floor: bool,
     pub expressions: HashMap<&'static str, f32>,
     /// What she holds and the signs around her.
     pub props: Vec<Shown>,
@@ -584,7 +589,7 @@ impl PoseBlender {
         for (value, target) in self.eyes.iter_mut().zip(input.eyes) {
             *value += (target - *value) * eye_alpha;
         }
-        self.life.step_landing(dt_sec, input.target_pose == "land");
+        self.life.step_landing(dt_sec, input.target_pose == "land" && input.cue.is_none());
         let idle = input.target_pose == "idle"
             && !input.walking
             && !input.cursor_attention
@@ -825,6 +830,9 @@ impl PoseBlender {
             pose: combined,
             root_yaw: self.facing_current,
             root_bob_y: sec_bob_y * made_up,
+            tilt: 0.0,
+            pivot: glam::Vec2::ZERO,
+            floor: false,
             expressions,
             props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
         }

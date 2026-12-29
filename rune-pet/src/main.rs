@@ -31,6 +31,7 @@ mod protocol;
 mod renderer;
 mod springs;
 mod stream;
+mod stunt;
 mod vrm;
 mod vrm0;
 mod win32;
@@ -561,7 +562,7 @@ impl PetAppState {
         };
         // In his hand or in the air she is not at work.
         let mood_override = mood_override.filter(|_| {
-            !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land)
+            !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land | PetMode::Climb)
         });
         let big = self.is_big();
         let feeling = Feeling {
@@ -611,7 +612,7 @@ impl PetAppState {
         let gaze_active = !snap.walking
             && !eyes_closed
             && !self.drag_active
-            && snap.mode != PetMode::Fall;
+            && !matches!(snap.mode, PetMode::Fall | PetMode::Climb);
 
         self.blender.step(BlenderInput {
             dt_sec,
@@ -621,7 +622,7 @@ impl PetAppState {
             cue: snap.cue,
             facing: snap.facing,
             eyes_closed,
-            carry_sway: snap.carry_sway,
+            carry_sway: snap.swing,
             head_yaw: if gaze_active { self.delight.head_yaw } else { 0.0 },
             head_pitch: if gaze_active { self.delight.head_pitch } else { 0.0 },
             neck_yaw: if gaze_active { self.delight.neck_yaw } else { 0.0 },
@@ -849,7 +850,12 @@ impl PetAppState {
     }
 
     pub fn evaluate_frame_pose(&self) -> EvaluatedPose {
-        self.blender.evaluate(self.forced_preview && !self.preview_motion)
+        let mut pose = self.blender.evaluate(self.forced_preview && !self.preview_motion);
+        let snap = self.pet.snapshot();
+        pose.tilt = snap.swing * (1.0 - self.view.mix);
+        pose.floor = snap.mode == PetMode::Land && snap.surface == pet_state::Surface::Taskbar;
+        pose.pivot = glam::Vec2::new(snap.hand.0, snap.hand.1) / self.view.k + glam::Vec2::new(0.0, self.view.lens.floor);
+        pose
     }
 }
 
@@ -1875,6 +1881,13 @@ impl Trace {
     }
 }
 
+/// `RIKA_STUNT` is `how pixels`, as in `slip 700`: the way up to an edge that high over her floor.
+fn stunt_of(default: &str) -> (&'static str, i32) {
+    let what: &'static str = Box::leak(std::env::var("RIKA_STUNT").unwrap_or_else(|_| default.into()).into_boxed_str());
+    let (how, edge) = what.split_once(' ').unwrap_or((what, "600"));
+    (how, edge.parse().unwrap_or(600))
+}
+
 /// The pet as it runs, from its first frame, with something happening at 0.5 s.
 fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     let line = |s: &mut PetAppState, text: &str| {
@@ -1892,6 +1905,30 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 let gait = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
                 let (at, facing) = match story { "go-right" => (900.0, 1), "go-left" => (1300.0, -1), _ => (1900.0, 1) };
                 s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
+            }
+            ("climb", 12) => {
+                let (how, edge) = stunt_of("wall 620");
+                s.pet.show_climb(how, 1000.0, edge);
+            }
+            ("fall", 12) => {
+                let what = std::env::var("RIKA_STUNT").unwrap_or_default();
+                let part: Vec<&'static str> = Box::leak(what.into_boxed_str()).split(' ').collect();
+                let &[why, clip, land, edge] = part.as_slice() else { return };
+                let why = match why { "hop" => stunt::Cause::Hop, "gone" => stunt::Cause::Gone, _ => stunt::Cause::Dropped };
+                s.pet.show_fall(why, clip, land, 1000.0, edge.parse().unwrap_or(600));
+            }
+            ("carry", 12..) => {
+                // Still, a slow way to the right, shaken, still again.
+                let t = (i - 12) as f32 / 60.0;
+                let along = match t {
+                    _ if t < 1.0 => 0.0,
+                    _ if t < 2.0 => 300.0 * (t - 1.0),
+                    _ => 300.0 + 170.0 * ((t.min(4.5) - 2.0) * 7.0).sin(),
+                };
+                if i == 12 {
+                    s.pet.start_drag(x, y - 200.0);
+                }
+                s.pet.move_drag(x + along, y - 500.0);
             }
             ("working", 30) => line(s, &board("trabalhando", 0)),
             ("working-start", 0) => line(s, &board("trabalhando", 0)),

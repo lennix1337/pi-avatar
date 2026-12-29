@@ -13,6 +13,7 @@ import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } fr
 import { actions } from "./anim/actions.mjs";
 import { SHAPES } from "./anim/props.mjs";
 import { gaits } from "./anim/gaits.mjs";
+import { stunts } from "./anim/stunts.mjs";
 
 const [cache, ...only] = process.argv.slice(2);
 if (!cache) { console.error("usage: node scripts/build-anim.mjs <cache dir> [clip ...]"); process.exit(2); }
@@ -375,7 +376,7 @@ fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(
 
 // What only the desktop pet does: its own folder and index, so that the panel and older pets never see it.
 // `root`: [time, ahead, up] in hip heights, the ground she covers while the clip plays.
-const petOut = path.join(out, "pet"), pet = gaits(BASE_LOOP);
+const petOut = path.join(out, "pet"), pet = { ...gaits(BASE_LOOP), ...stunts(BASE_LOOP, CLIPS.sit_idle.make()) };
 fs.mkdirSync(petOut, { recursive: true });
 for (const [name, { motion: m }] of Object.entries(pet)) {
   if (only.length && !only.some((x) => name.startsWith(x))) continue;

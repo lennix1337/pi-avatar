@@ -7,6 +7,7 @@
 use crate::gait::{Cue, Moves, Walk};
 use crate::hit_mask::ClickZone;
 use crate::protocol::EmotionKind;
+use crate::stunt::{self, Cause, Stunt};
 
 pub const PET_WINDOW_WIDTH: f32 = 220.0;
 pub const PET_WINDOW_HEIGHT: f32 = 280.0;
@@ -16,9 +17,15 @@ pub const FOOT_BOTTOM_MARGIN_DIP: f32 = 5.8;
 /// Logical DIP distance from the bottom of the 220x280 window up to the seated hips/thighs
 /// in `sit` pose so the avatar rests flush on a window's top edge with calves dangling naturally.
 pub const SEAT_BOTTOM_MARGIN_DIP: f32 = 107.0;
-pub const CLIMB_SPEED_DIP: f32 = 280.0;
 pub const GRAVITY_DIP: f32 = 1500.0;
 pub const MAX_FALL_SPEED_DIP: f32 = 960.0;
+/// With her skirt for a parasol.
+const GLIDE_SPEED_DIP: f32 = 210.0;
+/// The leap itself makes up for steps that ended this short of the window.
+const LEAP_ASIDE_DIP: f32 = 60.0;
+/// From his hand to where her weight hangs: how slowly she swings.
+const PENDULUM_DIP: f32 = 105.0;
+const MAX_SWING: f32 = 0.62;
 pub const DRAG_THRESHOLD_DIP: f32 = 5.0;
 pub const IDLE_STRETCH_SEC: f32 = 45.0;
 pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0;
@@ -101,7 +108,10 @@ pub struct PetSnapshot {
     pub paused: bool,
     pub eyes_closed: bool,
     pub sleeping_local: bool,
-    pub carry_sway: f32,
+    /// She hangs from his hand: how far her feet are to the right, in radians, and where he has her, in pixels from
+    /// the bottom centre of her window.
+    pub swing: f32,
+    pub hand: (f32, f32),
     pub should_render: bool,
 }
 
@@ -197,30 +207,6 @@ pub fn select_drop_window(
     })
 }
 
-/// Pure selection of a real visible window whose top edge catches a falling avatar during a step.
-pub fn select_fall_catch_window(
-    candidates: &[WindowCandidate],
-    x: f32,
-    prev_y: f32,
-    next_y: f32,
-    work_area: Rect,
-    scale: f64,
-    skip_id: Option<u64>,
-) -> Option<WindowCandidate> {
-    let (avatar_w, _) = scaled_avatar_size(scale);
-    let pad_x = scaled_px(12.0, scale) as f32;
-    candidates.iter().copied().find(|&win| {
-        if skip_id == Some(win.id) || !is_valid_sit_target(Some(win), work_area, scale) {
-            return false;
-        }
-        let target_y = sit_window_y(win.rect, scale) as f32;
-        x >= win.rect.x as f32 - pad_x
-            && x <= win.rect.right() as f32 - avatar_w as f32 + pad_x
-            && prev_y <= target_y + 2.0
-            && next_y >= target_y - 2.0
-    })
-}
-
 pub fn facing_to_yaw_rad(facing: i8) -> f32 {
     if facing == 0 {
         0.0
@@ -282,6 +268,31 @@ fn walks(f: Feeling) -> &'static [(&'static str, f32)] {
     }
 }
 
+/// On her way down.
+#[derive(Clone, Copy, Debug)]
+struct Air {
+    clip: &'static str,
+    land: &'static str,
+    cause: Cause,
+    t: f32,
+    /// How far into the landing she is already, before she touches.
+    landing: Option<f32>,
+}
+
+/// In his hand.
+#[derive(Clone, Copy, Debug, Default)]
+struct Carry {
+    clip: &'static str,
+    t: f32,
+    /// How long this way of hanging has lasted, and how long nothing shook her.
+    held: f32,
+    still: f32,
+    /// How much he shakes her, 0 to 1.
+    shaken: f32,
+    last_x: f32,
+    last_v: f32,
+}
+
 pub struct PetStateMachine {
     work_area: Rect,
     scale: f64,
@@ -310,13 +321,19 @@ pub struct PetStateMachine {
     dragging: bool,
     drag_offset: (f32, f32),
     last_drag_x: Option<f32>,
-    carry_sway: f32,
+    carry: Carry,
+    swing: f32,
+    swing_speed: f32,
     fall_vx: f32,
     fall_vy: f32,
     skip_catch_window_id: Option<u64>,
-    climb_start: Option<(f32, f32)>,
-    climb_target: Option<(f32, f32)>,
-    climb_duration: f32,
+    stunt: Option<Stunt>,
+    air: Option<Air>,
+    /// The window she is walking to, to climb it.
+    heading: Option<u64>,
+    last_climb: &'static str,
+    last_air: &'static str,
+    last_land: &'static str,
     sit_window: Option<WindowCandidate>,
     candidate_window: Option<WindowCandidate>,
     window_candidates: Vec<WindowCandidate>,
@@ -362,13 +379,18 @@ impl PetStateMachine {
             dragging: false,
             drag_offset: (0.0, 0.0),
             last_drag_x: None,
-            carry_sway: 0.0,
+            carry: Carry::default(),
+            swing: 0.0,
+            swing_speed: 0.0,
             fall_vx: 0.0,
             fall_vy: 0.0,
             skip_catch_window_id: None,
-            climb_start: None,
-            climb_target: None,
-            climb_duration: 0.0,
+            stunt: None,
+            air: None,
+            heading: None,
+            last_climb: "",
+            last_air: "",
+            last_land: "",
             sit_window: None,
             candidate_window: None,
             window_candidates: Vec::new(),
@@ -466,7 +488,6 @@ impl PetStateMachine {
     pub fn stand(&mut self) {
         self.surface = Surface::Taskbar;
         self.sit_window = None;
-        self.climb_target = None;
         self.dragging = false;
         self.y = self.taskbar_y();
         self.enter_mode(PetMode::Idle, 2.5);
@@ -495,23 +516,20 @@ impl PetStateMachine {
                 self.surface = Surface::Taskbar;
                 self.sit_window = None;
                 self.y = self.taskbar_y();
-                self.climb_target = None;
-                self.enter_mode(PetMode::Idle, 99_999.0);
+                        self.enter_mode(PetMode::Idle, 99_999.0);
             }
             ForcedBehavior::ForceWalk => {
                 self.surface = Surface::Taskbar;
                 self.sit_window = None;
                 self.y = self.taskbar_y();
-                self.climb_target = None;
-                let name = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
+                        let name = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
                 self.begin_walk(&name, -1, f32::MAX);
             }
             ForcedBehavior::ForceArmsUp => {
                 self.surface = Surface::Taskbar;
                 self.sit_window = None;
                 self.y = self.taskbar_y();
-                self.climb_target = None;
-                self.enter_mode(PetMode::Cheer, 99_999.0);
+                        self.enter_mode(PetMode::Cheer, 99_999.0);
             }
         }
     }
@@ -533,21 +551,11 @@ impl PetStateMachine {
     }
 
     pub fn sit_anchor_center_x(&self) -> i32 {
-        let (avatar_w, _) = scaled_avatar_size(self.scale);
-        let anchor_x = if self.mode == PetMode::Climb {
-            self.climb_target.map(|(tx, _)| tx).unwrap_or(self.x)
-        } else {
-            self.x
-        };
-        anchor_x.round() as i32 + avatar_w / 2
+        self.anchor().0.round() as i32
     }
 
     fn avatar_w(&self) -> f32 {
         scaled_avatar_size(self.scale).0 as f32
-    }
-
-    fn climb_speed(&self) -> f32 {
-        (CLIMB_SPEED_DIP as f64 * self.scale) as f32
     }
 
     fn taskbar_y(&self) -> f32 {
@@ -577,9 +585,9 @@ impl PetStateMachine {
         self.state_duration = duration;
         self.walk = None;
         self.called = false;
-        if next != PetMode::Carried {
-            self.carry_sway = 0.0;
-        }
+        self.heading = None;
+        self.stunt = None;
+        self.air = None;
 
         match next {
             PetMode::Idle => {
@@ -651,54 +659,181 @@ impl PetStateMachine {
         }
     }
 
-    fn begin_fall_to_taskbar(&mut self, gentle_hop: bool) {
-        let prev_win_id = self.sit_window.map(|w| w.id);
-        self.sit_window = None;
+    /// Down from where she is. A step of a few pixels is only a step.
+    fn begin_fall(&mut self, cause: Cause) {
+        let left = self.sit_window.take().map(|w| w.id);
         self.surface = Surface::Taskbar;
-        self.climb_start = None;
-        self.climb_target = None;
-        self.climb_duration = 0.0;
-        let tx = self.x.clamp(self.min_x(), self.max_x());
-        let ty = self.taskbar_y();
-        self.x = tx;
-        self.facing = 0;
-        let low_drop = scaled_px(8.0, self.scale) as f32;
-        let drop_dist = (ty - self.y).max(0.0);
-        if drop_dist <= low_drop && !gentle_hop {
-            self.y = ty;
-            self.fall_vx = 0.0;
-            self.fall_vy = 0.0;
-            self.skip_catch_window_id = None;
-            if drop_dist > 2.0 {
-                self.enter_mode(PetMode::Land, 0.28);
-            } else {
-                self.enter_mode(PetMode::Idle, 2.5);
+        self.x = self.x.clamp(self.min_x(), self.max_x());
+        self.skip_catch_window_id = left.filter(|_| cause == Cause::Hop);
+        let floor = self.taskbar_y();
+        if floor - self.y <= scaled_px(8.0, self.scale) as f32 {
+            self.y = floor;
+            self.enter_mode(PetMode::Idle, 2.5);
+            return;
+        }
+        let drop = (floor - self.y) / self.hips_px();
+        let dice = [self.rng.next_f32(), self.rng.next_f32()];
+        let clip = stunt::choose(stunt::falls(drop, cause), self.last_air, dice[0]);
+        let land = stunt::choose(stunt::landings(clip, drop), self.last_land, dice[1]);
+        self.enter_mode(PetMode::Fall, 99_999.0);
+        (self.last_air, self.last_land) = (clip, land);
+        self.air = Some(Air { clip, land, cause, t: 0.0, landing: None });
+        let mirror = self.facing_dice();
+        match cause {
+            Cause::Hop => {
+                self.stunt = Some(Stunt::new(mirror).then(self.moves, "off_hop"));
+                self.fall_vy = -70.0 * self.scale as f32;
+                self.expression = "happy";
             }
-        } else {
-            if gentle_hop {
-                self.fall_vy = -(130.0 * self.scale as f32);
-                self.skip_catch_window_id = prev_win_id;
-            } else {
+            Cause::Gone => {
+                self.stunt = Some(Stunt::new(mirror).then(self.moves, "off_gone"));
                 self.fall_vy = 0.0;
-                self.skip_catch_window_id = None;
             }
-            self.enter_mode(PetMode::Fall, 8.0);
+            Cause::Dropped => self.fall_vy = 0.0,
         }
     }
 
+    /// Neither standing nor sitting anywhere yet.
+    fn airborne(&self) -> bool {
+        matches!(self.mode, PetMode::Fall | PetMode::Climb)
+    }
+
+    fn facing_dice(&mut self) -> bool {
+        self.rng.next_f32() < 0.5
+    }
+
+    /// Where a fall from here ends: the nearest window under her, or her floor.
+    fn below(&self) -> (f32, Option<WindowCandidate>) {
+        let pad = scaled_px(12.0, self.scale) as f32;
+        let under = |w: &&WindowCandidate| {
+            self.skip_catch_window_id != Some(w.id)
+                && self.x >= w.rect.x as f32 - pad
+                && self.x <= w.rect.right() as f32 - self.avatar_w() + pad
+                && sit_window_y(w.rect, self.scale) as f32 >= self.y - 2.0
+        };
+        let nearest = self.window_candidates.iter().filter(under).min_by_key(|w| sit_window_y(w.rect, self.scale)).copied();
+        nearest.map_or((self.taskbar_y(), None), |w| (sit_window_y(w.rect, self.scale) as f32, Some(w)))
+    }
+
+    fn step_fall(&mut self, dt: f32) {
+        let Some(mut air) = self.air else { return self.begin_fall(Cause::Dropped) };
+        if let Some(stunt) = &mut self.stunt {
+            let (by, going) = stunt.step(dt);
+            self.move_by(by);
+            if !going {
+                self.stunt = None;
+            }
+            return;
+        }
+        let scale = self.scale as f32;
+        let (gravity, fastest) = if air.clip == "air_glide" { (GRAVITY_DIP * 0.5, GLIDE_SPEED_DIP) } else { (GRAVITY_DIP, MAX_FALL_SPEED_DIP) };
+        let (gravity, fastest) = (gravity * scale, fastest * scale);
+        self.fall_vy = (self.fall_vy + gravity * dt).min(fastest);
+        self.fall_vx *= (1.0 - 3.5 * dt).max(0.0);
+        air.t += dt;
+        if air.clip == "air_glide" {
+            // Like a leaf, from side to side.
+            self.x += (air.t * 2.3).sin() * 34.0 * scale * dt;
+        }
+        self.x = (self.x + self.fall_vx * dt).clamp(self.min_x(), self.max_x());
+        let (floor, window) = self.below();
+        let left = floor - self.y;
+        let land = if window.is_some() { "perch_land" } else { air.land };
+        let lead = self.moves.get(land).map_or(0.0, |m| m.lead);
+        let speed = self.fall_vy.max(1.0);
+        let soon = if speed >= fastest { left / speed } else { ((speed * speed + 2.0 * gravity * left.max(0.0)).sqrt() - speed) / gravity };
+        if self.fall_vy > 0.0 && soon <= lead {
+            air.landing = Some(air.landing.map_or(lead - soon, |t| (t + dt).min(lead)));
+        }
+        self.y += self.fall_vy * dt;
+        self.air = Some(air);
+        if self.fall_vy <= 0.0 || self.y < floor {
+            return;
+        }
+        self.y = floor;
+        (self.fall_vx, self.fall_vy) = (0.0, 0.0);
+        self.skip_catch_window_id = None;
+        let mirror = air.landing.is_some() && self.air_mirror();
+        let dice = self.rng.next_f32();
+        self.enter_mode(PetMode::Land, 99_999.0);
+        self.stunt = Some(match window {
+            Some(_) => Stunt::new(mirror).then(self.moves, land).from(lead),
+            None => stunt::land(self.moves, land, air.cause, mirror, dice),
+        });
+        if let Some(window) = window {
+            let (left, right) = self.window_x_bounds(window.rect);
+            (self.surface, self.sit_window) = (Surface::Window, Some(window));
+            self.x = self.x.clamp(left, right);
+        }
+    }
+
+    /// The side she falls on: the same from the first moment to the last.
+    fn air_mirror(&self) -> bool {
+        (self.last_land.len() + self.last_air.len() + self.x as usize).is_multiple_of(2)
+    }
+
+    fn move_by(&mut self, by: [f32; 2]) {
+        let hips = self.hips_px();
+        self.x = (self.x + by[0] * hips).clamp(self.min_x(), self.max_x());
+        self.y -= by[1] * hips;
+    }
+
+    /// Up onto a window: from where she is when it is over her, else she walks there first.
     fn begin_climb_to_window(&mut self, win: WindowCandidate) {
-        let (win_min_x, win_max_x) = self.window_x_bounds(win.rect);
-        let target_x = win_min_x + (win_max_x - win_min_x) * self.rng.next_f32();
-        let target_y = sit_window_y(win.rect, self.scale) as f32;
-        let dist = (target_x - self.x).hypot(target_y - self.y);
-        let dur = (dist / self.climb_speed().max(1.0)).clamp(0.32, 1.45);
-        self.surface = Surface::Window;
-        self.sit_window = Some(win);
-        self.climb_start = Some((self.x, self.y));
-        self.climb_target = Some((target_x, target_y));
-        self.climb_duration = dur;
-        self.facing = if target_x >= self.x { 1 } else { -1 };
-        self.enter_mode(PetMode::Climb, dur + 0.5);
+        if self.beside(win) > LEAP_ASIDE_DIP * self.scale as f32 {
+            let (left, right) = self.window_x_bounds(win.rect);
+            let inside = (right - left).min(260.0 * self.scale as f32) * (0.2 + 0.8 * self.rng.next_f32());
+            let to = if self.x < left { left + inside } else { right - inside };
+            let far = (to - self.x).abs();
+            let gait = match far / self.scale as f32 {
+                f if f > 700.0 => "run",
+                f if f > 300.0 => "happy",
+                _ => "stroll",
+            };
+            if self.begin_walk(gait, if to > self.x { 1 } else { -1 }, far) {
+                self.heading = Some(win.id);
+            } else {
+                self.enter_mode(PetMode::Idle, 3.0);
+            }
+            return;
+        }
+        let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
+        let how = stunt::choose(&stunt::climbs(rise), self.last_climb, self.rng.next_f32());
+        self.climb(win, how);
+    }
+
+    /// How far she is from being right under the window.
+    fn beside(&self, win: WindowCandidate) -> f32 {
+        let (left, right) = self.window_x_bounds(win.rect);
+        (self.x.clamp(left, right) - self.x).abs()
+    }
+
+    fn climb(&mut self, win: WindowCandidate, how: &'static str) {
+        let (left, right) = self.window_x_bounds(win.rect);
+        let ahead = (self.x.clamp(left, right) - self.x) / self.hips_px();
+        let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
+        let mirror = self.facing_dice();
+        self.enter_mode(PetMode::Climb, 99_999.0);
+        self.last_climb = how;
+        (self.surface, self.sit_window) = (Surface::Window, Some(win));
+        self.stunt = Some(stunt::climb(self.moves, how, ahead, rise, mirror));
+    }
+
+    /// For the captures: up onto a window whose edge is this many pixels over her floor.
+    pub fn show_climb(&mut self, how: &'static str, x: f32, edge: i32) {
+        self.x = x;
+        let rect = Rect { x: x as i32 - 200, y: self.work_area.bottom() - edge, width: 700, height: 400 };
+        self.climb(WindowCandidate { id: 1, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false }, how);
+    }
+
+    /// For the captures: down from there, in this way.
+    pub fn show_fall(&mut self, cause: Cause, clip: &'static str, land: &'static str, x: f32, edge: i32) {
+        self.x = x;
+        self.y = (self.work_area.bottom() - edge) as f32 - scaled_avatar_size(self.scale).1 as f32 + scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32;
+        self.begin_fall(cause);
+        if let Some(air) = &mut self.air {
+            (air.clip, air.land) = (clip, land);
+        }
     }
 
     fn pick_next_mode(&mut self) {
@@ -716,7 +851,7 @@ impl PetStateMachine {
         if self.surface == Surface::Window {
             // While perched on a verified real window, stay seated or hop back down to the taskbar.
             if !is_valid_sit_target(self.sit_window, self.work_area, self.scale) {
-                self.begin_fall_to_taskbar(false);
+                self.begin_fall(Cause::Gone);
                 return;
             }
             let r = self.rng.next_f32();
@@ -724,7 +859,7 @@ impl PetStateMachine {
                 let dur = 4.0 + self.rng.next_f32() * 3.0;
                 self.enter_mode(PetMode::Sit, dur);
             } else {
-                self.begin_fall_to_taskbar(true);
+                self.begin_fall(Cause::Hop);
             }
             return;
         }
@@ -788,37 +923,18 @@ impl PetStateMachine {
             {
                 let (win_min_x, win_max_x) = self.window_x_bounds(win.rect);
                 let target_y = sit_window_y(win.rect, self.scale) as f32;
-                if self.mode == PetMode::Climb {
-                    let tx = self
-                        .climb_target
-                        .map(|(x, _)| x)
-                        .unwrap_or(self.x)
-                        .clamp(win_min_x, win_max_x);
-                    self.climb_target = Some((tx, target_y));
-                } else {
+                if self.mode != PetMode::Climb {
                     self.x = self.x.clamp(win_min_x, win_max_x);
                     self.y = target_y;
                 }
             } else {
-                self.x = self.x.clamp(self.min_x(), self.max_x());
-                self.begin_fall_to_taskbar(false);
+                self.begin_fall(Cause::Gone);
             }
             return;
         }
 
         self.x = self.x.clamp(self.min_x(), self.max_x());
-        if self.mode == PetMode::Fall {
-            if self.y >= self.taskbar_y() {
-                self.y = self.taskbar_y();
-                self.fall_vx = 0.0;
-                self.fall_vy = 0.0;
-                self.enter_mode(PetMode::Land, 0.28);
-            }
-        } else if self.mode == PetMode::Climb {
-            if let Some((tx, _)) = self.climb_target {
-                self.climb_target = Some((tx.clamp(self.min_x(), self.max_x()), self.taskbar_y()));
-            }
-        } else {
+        if self.mode != PetMode::Fall || self.y >= self.taskbar_y() {
             self.y = self.taskbar_y();
         }
     }
@@ -856,26 +972,25 @@ impl PetStateMachine {
         });
 
         let Some(live) = valid_tracked else {
-            self.begin_fall_to_taskbar(false);
+            self.begin_fall(Cause::Gone);
             return;
         };
 
         let (win_min_x, win_max_x) = self.window_x_bounds(live.rect);
         let target_y = sit_window_y(live.rect, self.scale) as f32;
-        if self.mode == PetMode::Climb {
-            let next_tx = self
-                .climb_target
-                .map(|(tx, _)| tx)
-                .unwrap_or(self.x)
-                .clamp(win_min_x, win_max_x);
-            self.climb_target = Some((next_tx, target_y));
-        } else {
-            if let Some(prev) = self.sit_window {
-                let delta_x = (live.rect.x - prev.rect.x) as f32;
-                self.x += delta_x;
-            }
-            self.x = self.x.clamp(win_min_x, win_max_x);
+        let moved = self.sit_window.map_or((0, 0), |before| (live.rect.x - before.rect.x, live.rect.y - before.rect.y));
+        if self.mode != PetMode::Climb {
+            self.x = (self.x + moved.0 as f32).clamp(win_min_x, win_max_x);
             self.y = target_y;
+        } else if moved != (0, 0) {
+            let hips = self.hips_px();
+            match &mut self.stunt {
+                Some(stunt) if !stunt.holds => stunt.aim([moved.0 as f32 / hips, -moved.1 as f32 / hips]),
+                _ => {
+                    self.x += moved.0 as f32;
+                    self.y += moved.1 as f32;
+                }
+            }
         }
         self.sit_window = Some(live);
     }
@@ -898,6 +1013,9 @@ impl PetStateMachine {
             return;
         }
         self.notify_user_activity();
+        if self.airborne() {
+            return;
+        }
         self.click_count = self.click_count.wrapping_add(1);
 
         if self.surface == Surface::Window {
@@ -905,10 +1023,6 @@ impl PetStateMachine {
             self.enter_mode(PetMode::React, 1.4);
             self.pose = "sit";
             self.expression = "happy";
-            return;
-        }
-
-        if self.mode == PetMode::Fall || self.mode == PetMode::Climb {
             return;
         }
 
@@ -968,6 +1082,9 @@ impl PetStateMachine {
             return;
         }
         self.notify_user_activity();
+        if self.airborne() {
+            return;
+        }
         if self.surface == Surface::Window {
             self.enter_mode(PetMode::React, 1.6);
             self.pose = "sit";
@@ -986,15 +1103,13 @@ impl PetStateMachine {
         self.dragging = true;
         self.drag_offset = (screen_x - self.x, screen_y - self.y);
         self.last_drag_x = Some(screen_x);
-        self.carry_sway = 0.0;
         self.fall_vx = 0.0;
         self.fall_vy = 0.0;
         self.skip_catch_window_id = None;
         self.surface = Surface::Taskbar;
         self.sit_window = None;
-        self.climb_start = None;
-        self.climb_target = None;
         self.enter_mode(PetMode::Carried, 9999.0);
+        self.carry = Carry { clip: "carry_hang", last_x: self.x, ..Carry::default() };
     }
 
     pub fn move_drag(&mut self, screen_x: f32, screen_y: f32) {
@@ -1003,8 +1118,6 @@ impl PetStateMachine {
         }
         if let Some(prev_x) = self.last_drag_x {
             let dx = screen_x - prev_x;
-            let norm = (dx / (14.0 * self.scale.max(0.5) as f32)).clamp(-1.0, 1.0);
-            self.carry_sway = self.carry_sway * 0.65 + norm * 0.35;
             let max_throw = 240.0 * self.scale as f32;
             self.fall_vx = (dx * 16.0).clamp(-max_throw, max_throw);
         }
@@ -1028,7 +1141,6 @@ impl PetStateMachine {
         }
         self.dragging = false;
         self.last_drag_x = None;
-        self.carry_sway = 0.0;
         if let Some(win) = select_drop_window(candidates, self.x, self.y, self.work_area, self.scale) {
             let (win_min_x, win_max_x) = self.window_x_bounds(win.rect);
             self.surface = Surface::Window;
@@ -1037,9 +1149,59 @@ impl PetStateMachine {
             self.y = sit_window_y(win.rect, self.scale) as f32;
             self.fall_vx = 0.0;
             self.fall_vy = 0.0;
-            self.enter_mode(PetMode::Sit, 4.5);
+            self.enter_mode(PetMode::Land, 99_999.0);
+            self.stunt = Some(Stunt::new(false).then(self.moves, "perch_land").from(0.1));
         } else {
-            self.begin_fall_to_taskbar(false);
+            self.begin_fall(Cause::Dropped);
+        }
+    }
+
+    /// She hangs from his hand like a pendulum, and minds how he moves it.
+    fn step_carry(&mut self, dt: f32) {
+        let scale = self.scale as f32;
+        let mut c = self.carry;
+        let v = (self.x - c.last_x) / dt.max(1e-3);
+        let push = ((v - c.last_v) / dt.max(1e-3)).clamp(-9000.0 * scale, 9000.0 * scale);
+        c.last_v += (v - c.last_v) * (1.0 - (-dt * 30.0).exp());
+        c.last_x = self.x;
+        self.swing_speed -= (GRAVITY_DIP * self.swing.sin() + push / scale * self.swing.cos()) / PENDULUM_DIP * dt;
+
+        let shake = (v.abs() / (900.0 * scale)).min(1.0).max(self.swing_speed.abs() / 5.0).min(1.0);
+        c.shaken += (shake - c.shaken) * (1.0 - (-dt * if shake > c.shaken { 9.0 } else { 1.6 }).exp());
+        c.still = if c.shaken < 0.16 { c.still + dt } else { 0.0 };
+        c.held += dt;
+        let next = match c.clip {
+            _ if c.held < 1.1 => c.clip,
+            "carry_hang" | "carry_calm" if c.shaken > 0.5 => if self.rng.next_f32() < 0.5 { "carry_kick" } else { "carry_cling" },
+            "carry_kick" | "carry_cling" if c.shaken < 0.2 => "carry_hang",
+            // Shaken for long, she changes her mind about what helps.
+            "carry_kick" if c.held > 3.5 => "carry_cling",
+            "carry_hang" if c.still > 3.5 => "carry_calm",
+            same => same,
+        };
+        if next != c.clip {
+            (c.clip, c.t, c.held) = (next, 0.0, 0.0);
+            self.expression = match next {
+                "carry_kick" => "angry",
+                "carry_cling" => "surprised",
+                "carry_calm" => "relaxed",
+                _ => "neutral",
+            };
+        }
+        c.t += dt;
+        self.carry = c;
+    }
+
+    /// The swing itself: it goes on for a moment after he lets go.
+    fn step_swing(&mut self, dt: f32) {
+        if !self.dragging {
+            self.swing_speed -= self.swing * 60.0 * dt;
+        }
+        self.swing_speed *= (-dt * if self.dragging { 1.7 } else { 12.0 }).exp();
+        self.swing += self.swing_speed * dt;
+        if self.swing.abs() > MAX_SWING {
+            self.swing = self.swing.clamp(-MAX_SWING, MAX_SWING);
+            self.swing_speed *= -0.2;
         }
     }
 
@@ -1049,8 +1211,10 @@ impl PetStateMachine {
         }
         let dt = dt_sec.max(0.0);
         if self.dragging {
-            // Gently relax carry sway back toward 0 when held still
-            self.carry_sway *= (1.0 - 6.0 * dt).max(0.0);
+            self.step_carry(dt);
+        }
+        self.step_swing(dt);
+        if self.dragging {
             self.fall_vx *= (1.0 - 8.0 * dt).max(0.0);
             return self.snapshot();
         }
@@ -1068,81 +1232,34 @@ impl PetStateMachine {
             self.facing = walk.facing;
             self.x = (self.x + ground * hips).clamp(left, right.max(left));
             if !going {
+                let to = self.heading.take().and_then(|id| self.window_candidates.iter().chain(&self.candidate_window).find(|w| w.id == id).copied());
                 self.enter_mode(PetMode::Idle, 2.5);
+                if let Some(win) = to.filter(|_| !self.hold) {
+                    if self.beside(win) <= LEAP_ASIDE_DIP * self.scale as f32 {
+                        self.begin_climb_to_window(win);
+                    }
+                }
             }
         } else if self.mode == PetMode::Fall {
-            let gravity = GRAVITY_DIP * self.scale as f32;
-            let max_fall = MAX_FALL_SPEED_DIP * self.scale as f32;
-            let prev_y = self.y;
-            self.fall_vy = (self.fall_vy + gravity * dt).min(max_fall);
-            self.fall_vx *= (1.0 - 3.5 * dt).max(0.0);
-            self.x = (self.x + self.fall_vx * dt).clamp(self.min_x(), self.max_x());
-            let next_y = self.y + self.fall_vy * dt;
-
-            // Only catch real visible windows while descending
-            if self.fall_vy > 0.0
-                && let Some(win) = select_fall_catch_window(
-                    &self.window_candidates,
-                    self.x,
-                    prev_y,
-                    next_y,
-                    self.work_area,
-                    self.scale,
-                    self.skip_catch_window_id,
-                )
-            {
-                let (win_min_x, win_max_x) = self.window_x_bounds(win.rect);
-                self.surface = Surface::Window;
-                self.sit_window = Some(win);
-                self.x = self.x.clamp(win_min_x, win_max_x);
-                self.y = sit_window_y(win.rect, self.scale) as f32;
-                self.fall_vx = 0.0;
-                self.fall_vy = 0.0;
-                self.skip_catch_window_id = None;
-                self.enter_mode(PetMode::Sit, 4.5);
-                return self.snapshot();
-            }
-
-            let floor_y = self.taskbar_y();
-            if next_y >= floor_y {
-                self.y = floor_y;
-                self.fall_vx = 0.0;
-                self.fall_vy = 0.0;
-                self.skip_catch_window_id = None;
-                self.enter_mode(PetMode::Land, 0.30);
-                return self.snapshot();
-            }
-            self.y = next_y;
-        } else if self.mode == PetMode::Climb
-            && let Some((tx, ty)) = self.climb_target
-        {
-            let (sx, sy) = self.climb_start.unwrap_or((self.x, self.y));
-            let dur = self.climb_duration.max(0.25);
-            let t = (self.state_elapsed / dur).clamp(0.0, 1.0);
-            if t >= 1.0 {
-                self.x = tx;
-                self.y = ty;
-                self.climb_start = None;
-                self.climb_target = None;
-                if self.surface == Surface::Window {
-                    if is_valid_sit_target(self.sit_window, self.work_area, self.scale) {
-                        self.enter_mode(PetMode::Sit, 4.5);
-                    } else {
-                        self.begin_fall_to_taskbar(false);
-                    }
-                } else {
-                    self.enter_mode(PetMode::Idle, 2.8);
-                }
-                return self.snapshot();
-            }
-            let smooth_t = t * t * (3.0 - 2.0 * t);
-            let arc_h = scaled_px(42.0, self.scale) as f32;
-            let arc_lift = 4.0 * t * (1.0 - t) * arc_h;
-            self.x = sx + (tx - sx) * smooth_t;
-            self.y = (sy + (ty - sy) * smooth_t - arc_lift).max(self.work_area.y as f32);
-        } else if self.mode == PetMode::Land && self.state_elapsed >= self.state_duration {
-            self.enter_mode(PetMode::Idle, 2.6);
+            self.step_fall(dt);
             return self.snapshot();
+        } else if let Some(stunt) = &mut self.stunt {
+            let (by, going) = stunt.step(dt);
+            self.move_by(by);
+            if !going {
+                match self.sit_window.filter(|_| self.surface == Surface::Window) {
+                    Some(win) if is_valid_sit_target(Some(win), self.work_area, self.scale) => {
+                        self.y = sit_window_y(win.rect, self.scale) as f32;
+                        self.enter_mode(PetMode::Sit, 4.5);
+                    }
+                    Some(_) => self.begin_fall(Cause::Gone),
+                    None => self.enter_mode(PetMode::Idle, 2.6),
+                }
+            }
+            return self.snapshot();
+        } else if matches!(self.mode, PetMode::Climb | PetMode::Land) {
+            // Without the clips she is simply there.
+            self.enter_mode(if self.surface == Surface::Window { PetMode::Sit } else { PetMode::Idle }, 2.6);
         } else if self.mode == PetMode::React && self.state_elapsed >= self.state_duration {
             if self.surface == Surface::Window {
                 self.enter_mode(PetMode::Sit, 4.0);
@@ -1162,6 +1279,24 @@ impl PetStateMachine {
         self.snapshot()
     }
 
+    fn cue(&self) -> Option<Cue> {
+        if self.dragging {
+            return self.moves.get_key_value(self.carry.clip).map(|(clip, _)| Cue { clip, t: self.carry.t, mirror: false, whole: true });
+        }
+        if let Some(cue) = self.stunt.as_ref().and_then(Stunt::cue) {
+            return Some(cue);
+        }
+        if let Some(air) = self.air {
+            let (clip, t) = match air.landing {
+                Some(t) if self.below().1.is_some() => ("perch_land", t),
+                Some(t) => (air.land, t),
+                None => (air.clip, air.t),
+            };
+            return self.moves.get_key_value(clip).map(|(clip, _)| Cue { clip, t, mirror: self.air_mirror(), whole: true });
+        }
+        self.walk.as_ref().map(Walk::cue)
+    }
+
     pub fn snapshot(&self) -> PetSnapshot {
         let should_render = !self.paused;
         let sleeping_local = self.mode == PetMode::Sleep;
@@ -1173,13 +1308,14 @@ impl PetStateMachine {
             facing: self.facing,
             pose: self.pose,
             expression: self.expression,
-            cue: self.walk.as_ref().map(Walk::cue),
+            cue: self.cue(),
             walking: !self.paused && self.mode == PetMode::Walk,
             dragging: self.dragging,
             paused: self.paused,
             eyes_closed: sleeping_local,
             sleeping_local,
-            carry_sway: self.carry_sway,
+            swing: self.swing,
+            hand: (self.drag_offset.0 - self.avatar_w() * 0.5, scaled_avatar_size(self.scale).1 as f32 - self.drag_offset.1),
             should_render,
         }
     }
@@ -1305,7 +1441,7 @@ mod tests {
         sm.set_prefer_sit_first(true);
         sm.sync_window_targets(None, Some(live));
         let mut climbed = false;
-        for _ in 0..100 {
+        for _ in 0..400 {
             let s = sm.step(0.05);
             if s.surface == Surface::Window && s.mode == PetMode::Climb {
                 climbed = true;
@@ -1325,7 +1461,7 @@ mod tests {
         let mut sm2 = pet(WORK_100, 1.0, 12345);
         sm2.set_prefer_sit_first(true);
         sm2.sync_window_targets(None, Some(live));
-        for _ in 0..300 {
+        for _ in 0..600 {
             sm2.sync_window_targets(Some(live), Some(live));
             let s = sm2.step(0.05);
             if s.surface == Surface::Window && s.mode == PetMode::Sit {
@@ -1455,8 +1591,15 @@ mod tests {
         assert_eq!(sm.snapshot().pose, "carry");
 
         sm.move_drag(600.0, 160.0);
-        sm.move_drag(660.0, 160.0);
-        assert!(sm.snapshot().carry_sway.abs() > 0.1, "horizontal drag should produce carry sway");
+        for i in 0..8 {
+            sm.move_drag(660.0 + 20.0 * i as f32, 160.0);
+            sm.step(1.0 / 60.0);
+        }
+        assert!(sm.snapshot().swing < -0.1, "her feet stay behind his hand: {}", sm.snapshot().swing);
+        for _ in 0..400 {
+            sm.step(1.0 / 60.0);
+        }
+        assert!(sm.snapshot().swing.abs() < 0.02, "held still, she hangs still");
 
         // Drop high in the air with no windows -> Fall with gravity -> Land crouch -> Idle
         sm.end_drag_with_candidates(&[]);
@@ -1480,8 +1623,11 @@ mod tests {
             }
         }
         assert!(saw_land, "falling to taskbar must transition through Land crouch");
-        for _ in 0..30 {
+        for _ in 0..200 {
             sm.step(0.03);
+            if sm.snapshot().mode != PetMode::Land {
+                break;
+            }
         }
         assert_eq!(sm.snapshot().mode, PetMode::Idle);
 
@@ -1495,7 +1641,7 @@ mod tests {
         sm_catch.end_drag_with_candidates(&[lower_win]);
         assert_eq!(sm_catch.snapshot().mode, PetMode::Fall);
         let mut caught = false;
-        for _ in 0..80 {
+        for _ in 0..160 {
             let s = sm_catch.step(0.02);
             if s.surface == Surface::Window && s.mode == PetMode::Sit {
                 caught = true;
@@ -1526,7 +1672,7 @@ mod tests {
         let mon2 = Rect { x: 2880, y: 0, width: 1920, height: 1032 };
         sm.set_environment(mon2, 1.0);
         assert_eq!(sm.snapshot().surface, Surface::Taskbar);
-        for _ in 0..100 {
+        for _ in 0..200 {
             sm.step(0.03);
         }
         assert_eq!(sm.snapshot().y, floor_window_y(mon2, 1.0));

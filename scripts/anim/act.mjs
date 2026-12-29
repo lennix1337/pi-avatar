@@ -67,16 +67,16 @@ const SPLIT = { torso: [["spine", 0.3, 0], ["chest", 0.35, 0.04], ["upperChest",
 
 /** Hand target. x grows away from the midline; vectors are in the frame of the named bone. */
 export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => ({ frame, at, points, palm, pole });
-const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb" };
+const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb", wall: "wall" };
 /** The orb of light the panel draws: where its middle rests in front of her, and its radius, in metres. */
 export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
 
 /**
  * Acts `seconds` of motion over `base`.
  * hips: [t, x, y, z] in cm; turns: { torso | look | bone: [t, x, y, z] } in degrees; left/right: [t, target | 0];
- * fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
+ * frames: t → more frames for the hands, such as the wall she climbs; fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
  */
-export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb }) {
+export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb, frames }) {
   const n = Math.round(seconds * FPS) + (loop ? 0 : 1), period = loop ? seconds : undefined, m = still(n); m.loop = loop;
   const move = hips && track(hips, period), light = orb && track(orb, period), spin = [];
   for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) spin.push([bone, share, late, track(keys, period)]);
@@ -90,13 +90,13 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
     if (move) { const [x, y, z] = move(t); m.p[i].add(V(x / 100, y / 100, z / 100)); }
     for (const [bone, share, late, line] of spin) m.q[bone][i].premultiply(deg(...line(t - late).map((v) => v * share)));
     for (const a of arms) {
-      const up = clamp((a.at(t)[1] + 0.12) / 0.45) * a.on(t) * (a.frames[0][1].frame === "hips" ? 0 : 1);
+      const up = clamp((a.at(t)[1] + 0.12 + (frames && a.frames[0][1].frame === "wall" ? frames(t).wall.p.y - 1.2 : 0)) / 0.45) * a.on(t) * (a.frames[0][1].frame === "hips" ? 0 : 1);
       m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * up * 13)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
     }
     const pose = { ...m, n: 1, p: [m.p[i]], q: Object.fromEntries(BONES.map((x) => [x, [m.q[x][i]]])) };
     for (const a of arms) {
       const side = a.side, bones = ["UpperArm", "LowerArm", "Hand"].map((x) => side + x), before = bones.map((x) => pose.q[x][0].clone());
-      const w = Object.assign(world(pose, 0), light && { orb: { p: V(...light(t)).add(ORB.at), q: new Quaternion() } }), blendAt = (time) => { // the target frame itself may change between keys
+      const w = Object.assign(world(pose, 0), light && { orb: { p: V(...light(t)).add(ORB.at), q: new Quaternion() } }, frames?.(t)), blendAt = (time) => { // the target frame itself may change between keys
         const k = a.frames; let j = 0; while (j < k.length - 1 && k[j + 1][0] <= time) j += 1;
         const one = w[FRAME[k[j][1].frame]], two = w[FRAME[(k[j + 1] ?? k[loop ? 0 : j])[1].frame]], end = k[j + 1]?.[0] ?? (loop ? period + k[0][0] : k[j][0] + 1), f = one === two ? 0 : ease((time - k[j][0]) / (end - k[j][0]));
         return { p: one.p.clone().lerp(two.p, f), q: one.q.clone().slerp(two.q, f) };
