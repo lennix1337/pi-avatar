@@ -10,6 +10,7 @@ import difflib
 import logging
 import os
 import re
+import threading
 from collections import deque
 from pathlib import Path
 
@@ -23,8 +24,9 @@ WINDOW, STEP, FRAMES = 512, 160, 76   # do mel, e quantos quadros dele cabem em 
 BACK = (0, 1, 2, 4, 6)          # os resumos que a rede olha: o de agora e os de antes
 MAX_CALLS = 12                  # chamadas confirmadas que ficam guardadas, além do ensino
 LEARN_EVERY = 4                 # a cada tantas novas, o ouvido é afinado de novo
-SURE, MAYBE = 4.0, 1.0          # nota de qualquer voz: é o nome; pode ser, se o texto concordar
-HIS_SURE, HIS_MAYBE = 3.0, 0.0  # nota do jeito dele: a voz que ela conhece leva o benefício da dúvida
+# Escolhidas para errar por não ouvir: o som sozinho só chama com nota que quase não aparece em conversa comum.
+SURE, MAYBE = 9.0, 1.0          # nota de qualquer voz: é o nome; pode ser, se o texto concordar
+HIS_SURE, HIS_MAYBE = 8.0, 1.0  # nota do jeito dele: a voz que ela conhece leva o benefício da dúvida
 LEAD_S = 1.3                    # a rede olha isto para trás: as gravações curtas ganham o ruído do cômodo antes
 VARIANTS = 6                    # cada gravação dele vira esta quantidade: mais baixa, mais rápida, com ruído
 
@@ -93,6 +95,7 @@ class Name:
             self._net = {k: z[k].astype(np.float32) for k in z.files}
         self.general = self._net["c"]           # a cabeça que serve para qualquer voz
         self.file = folder / "jeito.npz" if folder else None
+        self._lock = threading.Lock()           # apagar vale mesmo com uma gravação ou um aprendizado no meio
         self.forget(keep=True)
         self._load()
 
@@ -137,14 +140,15 @@ class Name:
         return take[max(0, end - int(1.2 * MIC_SR)):end + MIC_SR // 4]
 
     def forget(self, keep: bool = False) -> None:
-        self.step = 0                           # até onde a aula foi
-        self.takes: list[np.ndarray] = []       # as chamadas do ensino
-        self.talk: list[np.ndarray] = []        # frases comuns dele, que não são chamada
-        self.calls: list[np.ndarray] = []       # chamadas confirmadas no dia a dia
-        self.his: np.ndarray | None = None      # a cabeça afinada com a voz dele
-        self._new = 0
-        if self.file and not keep:
-            self.file.unlink(missing_ok=True)
+        with self._lock:
+            self.step = 0                           # até onde a aula foi
+            self.takes: list[np.ndarray] = []       # as chamadas do ensino
+            self.talk: list[np.ndarray] = []        # frases comuns dele, que não são chamada
+            self.calls: list[np.ndarray] = []       # chamadas confirmadas no dia a dia
+            self.his: np.ndarray | None = None      # a cabeça afinada com a voz dele
+            self._new = 0
+            if self.file and not keep:
+                self.file.unlink(missing_ok=True)
 
     def _load(self) -> None:
         if not self.file or not self.file.exists():
@@ -154,12 +158,16 @@ class Name:
                 audio = z[name].astype(np.float32) / 32767
                 setattr(self, name, np.split(audio, np.cumsum(z[f"{name}_n"])[:-1]) if len(z[f"{name}_n"]) else [])
             self.step = int(z["step"])
-            # Afinada sobre outra rede, a cabeça não serve: refaz com as mesmas gravações.
+            # Afinada sobre outra rede, a cabeça não serve: é refeita ao abrir.
             if z["his"].size and np.array_equal(z["general"], self.general):
                 self.his = z["his"]
 
     def save(self) -> None:
-        if not self.file:
+        with self._lock:
+            self._save()
+
+    def _save(self) -> None:
+        if not self.file or not (self.takes or self.talk):
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(self.file.parent, 0o700)
@@ -175,9 +183,9 @@ class Name:
 
     def learn(self) -> None:
         """Afina a cabeça com as gravações dele. Presa à genérica: poucas tomadas a puxam, não a substituem."""
-        rng = np.random.default_rng(0)
+        rng, takes = np.random.default_rng(0), self.takes
         called, other = [], []
-        for take in [*self.takes, *self.calls]:
+        for take in [*takes, *self.calls]:
             for audio in self._variants(take, rng):
                 hidden, _ = self.track(audio)
                 at = int((hidden @ self.general).argmax())
@@ -198,9 +206,10 @@ class Name:
             w -= step * min(1.0, 3 / max(1e-9, np.abs(step).max()))
             if np.abs(step).max() < 1e-4:
                 break
-        self.his = w.astype(np.float32)
-        self._new = 0
-        self.save()
+        with self._lock:
+            if self.takes is takes:             # ele não mandou esquecer enquanto isso
+                self.his, self._new = w.astype(np.float32), 0
+                self._save()
 
     @staticmethod
     def _padded(take: np.ndarray) -> np.ndarray:

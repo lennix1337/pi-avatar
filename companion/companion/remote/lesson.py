@@ -14,7 +14,7 @@ TEACH = re.compile(rf"\b(?:aprend\w+|decor\w+|grav[ae]\w*|trein\w+|ensin\w+|reco
 FORGET = re.compile(r"\b(?:esque[cç]\w*|apag\w+|delet\w+)\b.{0,20}\b(?:minha voz|meu jeito)\b", re.IGNORECASE)
 STOP = re.compile(r"\b(?:par[ae]|parou|chega|cancela\w*|depois|agora não|deixa pra lá)\b", re.IGNORECASE)
 CALLS = (
-    "Primeiro, só o meu nome, do seu jeito.", "Agora: ei, Rika!", "Boa. Agora: ô, Rika!", "E: oi, Rika!", "Agora: alô, Rika!",
+    "Primeiro, só o meu nome, do seu jeito.", "Agora: ei, Rika!", "Agora: ô, Rika!", "E: oi, Rika!", "Agora: alô, Rika!",
     "Essa, bem baixinho: fala, Rika!", "Agora, de longe do microfone: escuta, Rika!", "Última: Rika, vem cá!",
 )
 TALK = (
@@ -26,7 +26,7 @@ RESUME = "[happy] Vamos de onde a gente parou!"
 PAUSE = "[happy] Tá, paramos aqui. Eu guardei até onde fomos: é só dizer continua a aula."
 DONE = "[happy] Pronto, guardei o seu jeito de me chamar!"
 FORGOT = "[sad] Tá bom, apaguei a sua voz. Se quiser, me ensina de novo."
-TRIES = 3            # tomadas ruins no mesmo pedido até ela seguir em frente
+TRIES = 2            # tomadas no mesmo pedido até ela seguir em frente
 FEWEST = 4           # chamadas boas sem as quais não há o que aprender
 WAIT_S = 9.0         # sem ele dizer nada, ela repete o pedido; na segunda vez, dá um tempo
 
@@ -62,8 +62,8 @@ class Lesson:
     def stops(text: str) -> bool:
         return len(text.split()) < 5 and bool(STOP.search(text))   # "para o" dentro de uma frase não é ordem
 
-    def take(self, audio: np.ndarray, text: str) -> str | None:
-        """O que ela diz agora; None quando a aula terminou e falta `finish`."""
+    def take(self, audio: np.ndarray, text: str) -> str:
+        """O que ela diz agora. Depois de `DONE`, falta afinar o ouvido (`Name.learn`)."""
         self._silent = 0
         if self.stops(text):
             return self.pause()
@@ -84,12 +84,7 @@ class Lesson:
         if self.name.step < len(CALLS + TALK):
             return f"[happy] {'Deixa essa pra lá.' if problem else ''} {self.ask}".replace("  ", " ")
         self.on = False
-        return None if len(self.name.takes) >= FEWEST else "[sad] Hoje não deu, o som não está chegando bem. Arruma o microfone e a gente tenta de novo."
-
-    def finish(self) -> str:
-        """Demora segundos: rode numa thread."""
-        self.name.learn()
-        return DONE
+        return DONE if len(self.name.takes) >= FEWEST else "[sad] Hoje não deu, o som não está chegando bem. Arruma o microfone e a gente tenta de novo."
 
     def _problem(self, audio: np.ndarray, calling: bool) -> str | None:
         size = MIC_SR // 50

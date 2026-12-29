@@ -18,7 +18,7 @@ from ..voice.vad import Segmenter, SegmenterConfig
 from ..voiceapi import FirstAudioFn, MouthFn, Utterance, VoiceIO
 from .bodies import Body, BodyServer
 from .follow import Follower
-from .lesson import FORGET, FORGOT, TEACH, WAIT_S, Lesson
+from .lesson import DONE, FEWEST, FORGET, FORGOT, TEACH, WAIT_S, Lesson
 from .natural import RATE as NATURAL_RATE, NaturalVoice
 from .speech import FPS, FRAME, MIC_SR, OUT_RATE
 from .wake import Ear, Name, Spoken
@@ -123,6 +123,8 @@ class RemoteVoice(VoiceIO):
         self._spawn(self._warm())
         if self.natural:
             self._spawn(self._load_natural())
+        if self.by_sound and self.name.his is None and len(self.name.takes) >= FEWEST:
+            self._spawn(asyncio.to_thread(self.name.learn))     # a rede mudou desde a aula: as mesmas gravações bastam
 
     async def _load_natural(self) -> None:
         await self.natural.load()
@@ -323,7 +325,9 @@ class RemoteVoice(VoiceIO):
         if over and self.on_speech_start:
             self.on_speech_start()      # mandou parar no meio do pedido: ela se cala antes de responder
         line = await loop.run_in_executor(self._turn_pool, self.lesson.take, audio, text)
-        self._teach(line or await asyncio.to_thread(self.lesson.finish))
+        self._teach(line)
+        if line == DONE:
+            await asyncio.to_thread(self.name.learn)
 
     def _wait_for_him(self) -> None:
         """Ela já pediu: se ele não disser nada, ela repete, e depois dá um tempo."""
