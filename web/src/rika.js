@@ -5,9 +5,9 @@ import { criarVida } from './vida.js';
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
 const calmo = matchMedia('(prefers-reduced-motion: reduce)'), querSom = () => localStorage.rikaSom !== 'nao';
-let personagem = localStorage.rikaPersonagem ?? 'rika', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false;
+let personagem = localStorage.rikaPersonagem ?? 'rika', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, telaAberta = palco.dataset.tela ?? '';
 
-const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada });
+const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); };
 /** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
 function dizer(texto, dele = false) {
   clearTimeout(some); legenda.classList.toggle('dele', dele);
@@ -38,7 +38,8 @@ const recebe = {
   heard: (m) => dizer(m.text, true),
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
-  open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; location.href = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; },
+  // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
+  open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
 };
 function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
@@ -68,6 +69,7 @@ maos.addEventListener('click', () => enviar({ t: 'halt' }));
 tela.addEventListener('click', () => { enviar({ t: 'poke', kind: 'pat' }); if (!corpo?.ocupada()) vida.tocada(); });
 // A página do painel sabe mais do que o quadro que o cérebro manda: quando ela conta, vale só ela.
 palco.addEventListener('fatos', ({ detail }) => { daPagina = true; vida.fatos(detail); });
+palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); });
 setInterval(() => vida.passar(), 5000);
 for (const sinal of ['pointermove', 'keydown', 'scroll']) addEventListener(sinal, vida.presente, { passive: true });
 addEventListener('pointerdown', (e) => { if (!botoes.som.contains(e.target)) ligarSom(); });

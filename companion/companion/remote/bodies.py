@@ -40,6 +40,7 @@ class Body:
         self.kind = "?"
         self.audio = False
         self.used_at = 0.0
+        self.screen = ""   # a tela que ele tem aberta no painel
 
     def send(self, text: str) -> None:
         if self._backlog() > MAX_QUEUE:
@@ -184,6 +185,8 @@ class BodyServer:
         if kind == "poke":
             if self.on_message:
                 self.on_message(msg)
+        elif kind == "screen":
+            body.screen = str(msg.get("name") or "")[:200]
         elif kind == "look":
             if self.on_look and isinstance(msg.get("name"), str) and 0 < len(msg["name"]) <= 80:
                 self.on_look(msg["name"])
