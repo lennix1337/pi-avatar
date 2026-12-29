@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::gait::{Cue, Move, Moves};
-use crate::ice::{Act, Follow, Piece, Shape};
+use crate::ice::{Act, Follow, LEAD, Piece, Shape};
 
 /// A leap to start a climb is at least this high, and so many rounds are enough for anybody to watch.
 const FIRST_LEAP: f32 = 0.34;
@@ -359,13 +359,14 @@ pub fn ramp(moves: &'static Moves, drop: f32, mirror: bool) -> Magic {
     let brake = 1.0 * ramp_run(drop) / (0.8 * ahead / seconds);
     stunt.add(moves, "ice_brake", 1.0, Some([side * ramp_run(drop), 0.0]), 1.0);
     stunt = stunt.within(brake * 1.3);
-    let count = (ahead.hypot(drop) / 0.34).ceil() as usize;
+    let count = (ahead.hypot(drop) / 0.15).ceil().min(60.0) as usize;
     let ice = (0..=count).map(|i| {
         let u = i as f32 / count as f32;
         // When she is there, and the ground under her.
         let (t, y) = (begin + seconds * u.powf(1.0 / 1.6), off - (drop + off) * (1.0 - (1.0 - u).powf(1.6)));
         let slope = -(drop + off) * 1.6 * (1.0 - u).powf(0.6) / ahead;
-        Piece::new(Shape::Slab { slope: slope.atan() }, (side * ahead * u, y), (t - 0.42).max(0.0), 0.42 + 0.55).mirrored(mirror)
+        let place = Piece::new(Shape::Slab { slope: slope.atan() }, (side * ahead * u, y), t - LEAD, LEAD + 0.6).mirrored(mirror);
+        Piece { tall: (drop + y).max(0.0), seed: i as u32, ..place }
     }).collect();
     (stunt, ice)
 }
