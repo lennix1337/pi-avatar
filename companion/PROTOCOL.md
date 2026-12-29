@@ -86,3 +86,35 @@ O som sai só no corpo em que ele mexeu por último (`hello` com `audio`, `mic`,
 {"t":"mouth","aa":0.62,"ih":0.0,"ou":0.08,"ee":0.0,"oh":0.12}
 {"t":"end","id":"u7"}
 ```
+
+## Corpo livre: movimentos que ela inventa
+
+Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cérebro compila em números e cada corpo só toca. Os corpos não conhecem nomes de lugares nem formas de mão: recebem tudo resolvido.
+
+### `move` (cérebro → corpo)
+
+```json
+{"t":"move","id":"m12","name":"espreguiça torto","seconds":2.4,"in":0.35,"out":0.45,"loop":false,"face":"smug",
+ "keys":[
+  {"at":0.6,"torso":[8,-10,0],"look":[4,12,-6],"hips":[0,-1.5,0],
+   "right":{"frame":"head","wrist":[0.16,0.2,0.08],"points":[0.1,1,0.05],"palm":[-0.25,0.1,0.95],"pole":[1,-0.4,0.1],
+            "fingers":{"Index":[2,5,3],"Middle":[4,6,4],"Ring":[6,8,5],"Little":[7,9,6],"Thumb":[-4,0,0,0],"spread":6}},
+   "left":null}],
+ "aim":{"hand":"right","to":{"text":"Publicar"}},
+ "props":[],"fx":[]}
+```
+
+- **Eixos e medidas**: os de `scripts/anim/act.mjs`. Graus em `torso` e `look` (arfagem, guinada, rolagem), centímetros em `hips`, metros em `wrist`. O x da mão cresce para fora do corpo, dos dois lados. `frame` é `chest`, `head` ou `hips`, com a orientação daquele osso.
+- **Mão**: `wrist` é onde fica o pulso; `points`, para onde vão os dedos; `palm`, para onde olha a palma; `pole`, para onde vai o cotovelo. `fingers` traz graus por junta, da base à ponta; o quarto número do polegar é a oposição.
+- **Chaves**: `at` em segundos, em ordem. Campo ausente mantém o valor anterior; `null` numa mão a devolve ao movimento de baixo. Entre chaves, curva cúbica monótona; ombro, cotovelo e pulso chegam um pouco depois um do outro.
+- **Por baixo**: respiração, cabelo, olhar e fala continuam. Só o que as chaves citam é coberto. Um `move` novo, um gesto ou `stop` substitui o que está em cena, com passagem suave.
+- **`props` e `fx`**: a mesma forma do `index.json`.
+- **Limites, no corpo**: o pulso não dobra mais que 80° nem o antebraço torce mais que 90°; alvo fora do alcance é trazido para perto; no máximo 12 chaves e 12 s. Mensagem malformada é ignorada com um aviso no registro.
+
+### Alvos: `aim.to` e `show.to`
+
+`{"text":"..."}` é o que está escrito na tela (no painel, na página); `{"cursor":true}`; `{"window":true}`, a janela da frente; `{"at":[x,y]}`, partes da tela de 0 a 1. A mão de `aim` aponta para lá enquanto o movimento dura. Sem achar o alvo, o movimento toca sem `aim`.
+
+### `show` (cérebro → corpo)
+
+`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Nada é clicado, e ela não cobre o que mostra nem o que ele digita.
