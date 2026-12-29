@@ -29,6 +29,7 @@ KNOWN_S = 240.0         # por quanto tempo o que ela viu ainda explica "isso aqu
 IMAGE_S = 20.0
 WORTH = 7               # nota que merece fala; depois de um tempo quieta, uma menor serve
 WORTH_QUIET = 5
+WORTH_NIGHT = 8        # de madrugada, só o que é bom mesmo
 QUIET_S = 600.0
 GAP_S = 120.0           # entre dois comentários; cada um sem reação dele aumenta o intervalo
 GAP_GROWS = 1.6
@@ -171,11 +172,11 @@ class Eyes:
             log.info("olhei em %.1f s, %s, nota %d", self.clock() - at, "com imagem" if image else "só texto", scene.worth)
 
     # --- o que fazer com o que viu ---------------------------------------
-    def comment(self) -> Trigger | None:
+    def comment(self, night: bool = False) -> Trigger | None:
         now = self.clock()
         scene = self.scenes[-1] if self.scenes else None
         quiet = now - self._spoke_at
-        if not scene or scene is self._told or now - scene.at > FRESH_S or quiet < self._gap or scene.worth < (WORTH_QUIET if quiet > QUIET_S else WORTH):
+        if not scene or scene is self._told or now - scene.at > FRESH_S or quiet < self._gap or scene.worth < (WORTH_NIGHT if night else WORTH_QUIET if quiet > QUIET_S else WORTH):
             return None
         self._told, self._spoke_at, self._gap = scene, now, min(self._gap * GAP_GROWS, MAX_GAP_S)
         hook = f" Uma reação possível, só se for melhor que a sua: {scene.hook}." if scene.hook else ""
