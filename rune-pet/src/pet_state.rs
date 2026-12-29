@@ -753,7 +753,7 @@ impl PetStateMachine {
     fn with_ice<T: Copy + PartialEq + std::fmt::Debug>(&mut self, all: &[(T, f32)], last: Option<T>) -> Option<T> {
         // For the captures: this one, or `no`.
         if let Ok(name) = std::env::var("RIKA_ICE") {
-            return all.iter().find(|w| format!("{:?}", w.0).contains(&name)).map(|w| w.0);
+            return all.iter().find(|w| format!("{:?}", w.0).trim_matches('"') == name).map(|w| w.0);
         }
         if all.is_empty() || self.rng.next_f32() > 0.34 {
             return None;

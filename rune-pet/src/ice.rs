@@ -148,7 +148,7 @@ impl Ice {
         for p in self.pieces.iter().filter(|p| p.t >= 0.0) {
             let (at, (aside, up, down)) = (place.local(p.at), match p.shape {
                 Shape::Pillar => (0.7, p.tall / place.k + 0.4, 0.2),
-                Shape::Soldier { act: Act::Leap, .. } => (1.4, 1.3, 1.9),
+                Shape::Soldier { act: Act::Leap, met } => (1.7, 1.3, 1.9 + fallen(p.t - met)),
                 Shape::Soldier { .. } => (1.3, 2.0, 0.2),
                 Shape::Spirits => (1.0, 1.9, 0.2),
                 Shape::Snow | Shape::Shield => (1.6, 1.4, 0.4),
@@ -272,6 +272,11 @@ impl Default for Work {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// How far a soldier is under the place where she steps on him, so long before or after it.
+fn fallen(t: f32) -> f32 {
+    0.5 * FLOAT * t * t + 0.7 * t.max(0.0)
 }
 
 /// A number in 0..1 that is always the same for the same two.
@@ -641,7 +646,7 @@ impl Work {
             let over = (p.t - p.until).max(0.0);
             let t = p.t.min(p.until) + (1.0 - (-over * 5.0).exp()) * 0.1;
             let after = (t - met).max(0.0);
-            let fall = 0.5 * FLOAT * (t - met).powi(2) + 0.7 * after;
+            let fall = fallen(t - met);
             let back = (bones[SPINE].0 + bones[UPPER].0) * 0.5 + Vec3::Y * 0.11;
             let side = if p.mirror { 1.0 } else { -1.0 };
             at - back - Vec3::Y * fall + Vec3::X * side * (0.16 * (met - p.t).max(0.0) + 0.3 * after)
