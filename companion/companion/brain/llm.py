@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -17,6 +18,7 @@ from typing import AsyncIterator, Callable
 log = logging.getLogger("companion.llm")
 QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE)
 SPARE_S = 600   # por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
+NO_THINKING = Path(__file__).with_name("sem-pensar.mjs")
 
 
 class LLMError(RuntimeError):
@@ -45,11 +47,12 @@ class LLM(ABC):
 
 class PiRpcLLM(LLM):
     def __init__(self, command: str | list[str], model: str, system_prompt: str, thinking: str = "off",
-                 timeout: float = 40.0, workdir: Path | None = None, spare: str = ""):
+                 timeout: float = 40.0, workdir: Path | None = None, spare: str = "", long_cache: bool = False):
         self.command = command
         self.model, self.spare = model, spare
         self._in_use, self._spare_until = model, 0.0
         self.system_prompt = system_prompt
+        self.long_cache = long_cache   # o provedor lembra a conversa por 1 h, e não 5 min: a volta depois de um silêncio não relê tudo
         self.thinking = thinking
         self.timeout = timeout
         self._tmp = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="pi-companion-"))
@@ -73,6 +76,8 @@ class PiRpcLLM(LLM):
                 "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--offline",
                 "--model", self._in_use, "--thinking", self.thinking,
                 "--system-prompt", str(prompt_file)]
+        if self.thinking == "off":
+            args += ["--extension", str(NO_THINKING)]
         return args
 
     async def start(self) -> None:
@@ -82,6 +87,7 @@ class PiRpcLLM(LLM):
         self._proc = await asyncio.create_subprocess_exec(
             *self.argv(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, cwd=self._tmp, limit=1 << 24,
+            env={**os.environ, "PI_CACHE_RETENTION": "long"} if self.long_cache else None,
         )
         self._reader = asyncio.create_task(self._read_loop(self._proc))
         self._idle.set()
