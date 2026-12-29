@@ -48,6 +48,13 @@ class Sense:
         """Num jogo ela não puxa assunto, mas torce junto."""
         return self.busy == "game"
 
+    def came_back(self) -> bool:
+        """Ele acabou de voltar ao PC e ela ainda não o recebeu."""
+        return any(n[1].kind == "back" and self.clock() - n[0] < EXPIRES_S for n in self._notices)
+
+    def received(self) -> None:
+        self._notices = [n for n in self._notices if n[1].kind != "back"]
+
     def notice(self) -> Trigger | None:
         now = self.clock()
         self._notices = [n for n in self._notices if now - n[0] < EXPIRES_S]
