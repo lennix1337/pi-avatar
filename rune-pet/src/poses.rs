@@ -460,14 +460,12 @@ impl PoseBlender {
         &mut self,
         pose_name: &'static str,
         expr_name: &'static str,
-        walking: bool,
-        facing: i8,
         eyes_closed: bool,
     ) {
         self.set_pose_target(pose_name, 0.0);
         self.set_expr_target(expr_name, 0.0);
-        self.walk_blend = if walking { 1.0 } else { 0.0 };
-        self.facing_current = facing_to_yaw_rad(facing);
+        self.walk_blend = 0.0;
+        self.facing_current = 0.0;
         self.eyes_closed_blend = if eyes_closed { 1.0 } else { 0.0 };
         self.carry_sway_current = 0.0;
         self.head_yaw = 0.0;

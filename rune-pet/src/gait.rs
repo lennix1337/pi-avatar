@@ -23,11 +23,13 @@ impl Move {
     /// Ahead and up at `t`. A cycle goes on for ever.
     pub fn root(&self, t: f32) -> [f32; 2] {
         let Some(last) = self.root.last() else { return [0.0; 2] };
-        let rounds = if last[0] > 0.0 && t > last[0] { ((t / last[0]).floor(), t % last[0]) } else { (0.0, t) };
-        let i = self.root.iter().rposition(|k| k[0] <= rounds.1).unwrap_or(0);
+        // The rest is taken from the same count of rounds: the two must not round apart where one ends.
+        let rounds = if last[0] > 0.0 && t > last[0] { (t / last[0]).floor() } else { 0.0 };
+        let t = t - rounds * last[0];
+        let i = self.root.iter().rposition(|k| k[0] <= t).unwrap_or(0);
         let (a, b) = (self.root[i], self.root[(i + 1).min(self.root.len() - 1)]);
-        let k = if b[0] > a[0] { ((rounds.1 - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0) } else { 0.0 };
-        [1, 2].map(|c| rounds.0 * last[c] + a[c] + (b[c] - a[c]) * k)
+        let k = if b[0] > a[0] { ((t - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0) } else { 0.0 };
+        [1, 2].map(|c| rounds * last[c] + a[c] + (b[c] - a[c]) * k)
     }
 
     pub fn reach(&self) -> f32 {
@@ -160,5 +162,14 @@ impl Walk {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_cycle_covers_even_ground_for_as_long_as_it_goes_on() {
+    let cycle = Move { seconds: 1.2, root: vec![[0.0; 3], [1.2, 0.8415, 0.0]], from: 0.0 };
+    for frame in 1..20_000 {
+        let step = cycle.root(frame as f32 / 80.0)[0] - cycle.root((frame - 1) as f32 / 80.0)[0];
+        assert!((step - 0.8415 / 96.0).abs() < 1e-3, "frame {frame}: {step}");
     }
 }

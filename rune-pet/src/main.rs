@@ -487,8 +487,6 @@ impl PetAppState {
         self.blender.apply_preview(
             pose_name,
             expr_name,
-            false,
-            0,
             eyes_closed,
         );
     }
