@@ -21,6 +21,7 @@ mod conversation;
 mod delight;
 mod ear;
 mod eyes;
+mod film;
 mod free;
 mod gait;
 mod harness;
@@ -40,6 +41,7 @@ mod protocol;
 mod renderer;
 mod sense;
 mod show;
+mod sofa;
 mod sound;
 mod springs;
 mod stream;
@@ -128,6 +130,7 @@ impl Pc {
         let still = win32::local_idle_and_hour().map_or(0, |(idle, _)| idle);
         self.gone = still > WATCHING_SEC;
         self.away = still > AWAY_SEC && (self.gone || reading::playing().is_none());
+        sofa::set_call(self.call);
         eyes::set_alone(self.away && !self.call && (self.gone || !self.game));
         self.deaf_for = if self.away { 0 } else if audio::deaf() { self.deaf_for + 1 } else { 0 };
         if self.deaf_for >= DEAF_LOOKS && due(self.told_deaf, 24) {
@@ -258,8 +261,11 @@ pub struct PetAppState {
     next_move: f64,
     making_room: bool,
     typed_at: f64,
-    /// What her brain knows of him: busy with what, in which program.
-    told: (&'static str, String, String),
+    /// What her brain knows of him: busy with what, in which program, with which music, and what they watch.
+    told: (&'static str, String, String, Option<sofa::Watching>),
+    /// How she sits and looks when they watch something.
+    couch: sofa::Couch,
+    watches: Option<sofa::Pose>,
     pc: Arc<Mutex<Pc>>,
     next_pc: f64,
     drawn_away: bool,
@@ -356,6 +362,8 @@ impl PetAppState {
             screen: Screen { bounds: work_area, work: work_area, scale },
             moments: moments::Moments::load(&root.join("models/anim"), seed),
             dancer: beat::Dancer::default(),
+            couch: sofa::Couch::default(),
+            watches: None,
             dancing: false,
             dance: None,
             pretend_beat: None,
@@ -381,7 +389,7 @@ impl PetAppState {
             next_move: 0.0,
             making_room: false,
             typed_at: f64::NEG_INFINITY,
-            told: ("", String::new(), String::new()),
+            told: ("", String::new(), String::new(), None),
             pc: Arc::default(),
             next_pc: 5.0,
             drawn_away: false,
@@ -729,7 +737,7 @@ impl PetAppState {
         // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
         if !self.drag_active && now_sec - self.last_env_poll_t >= 0.25 {
             self.last_env_poll_t = now_sec;
-            let (wa, scale) = (self.screen.work, self.screen.scale);
+            let (wa, scale) = (self.floor_of(self.screen), self.screen.scale);
             self.pet.set_environment(wa, scale);
             if let Some(id) = self.pet.tracked_window_id().filter(|_| self.pet.has_frost())
                 && let Some((from, to)) = win32::edge_in_sight(id, self.my_pid, self.pet.sit_anchor_center_x())
@@ -796,7 +804,7 @@ impl PetAppState {
             self.pet.stay();
         }
         self.going = self.going.map(|left| left - dt);
-        let away = m.hide || self.going.is_some_and(|left| left <= 0.0);
+        let away = m.hide && !self.beside_film() || self.going.is_some_and(|left| left <= 0.0);
         if away != self.stream.away {
             self.stream.away = away;
             if !away && snap.mode != PetMode::Carried && !self.is_big() {
@@ -831,12 +839,40 @@ impl PetAppState {
             companion::send(line);
         }
         let busy = if pc.call { "call" } else if pc.game && !pc.gone { "game" } else if self.manners.hide && !pc.gone { "full" } else if pc.away { "away" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
-        let told = (busy, pc.app.clone(), pc.music.clone());
+        let told = (busy, pc.app.clone(), pc.music.clone(), sofa::watching());
         drop(pc);
         if told != self.told {
-            companion::stand(protocol::sense_line(told.0, &told.1, &told.2));
+            companion::stand(protocol::sense_line(told.0, &told.1, &told.2, told.3.as_ref()));
             self.told = told;
         }
+    }
+
+    /// He watches a film that fills this screen, and she is with him.
+    fn beside_film(&self) -> bool {
+        sofa::scene().is_some_and(|s| s.full && s.sits() && s.rect == self.screen.bounds)
+    }
+
+    /// Her seat by the film, and where she looks from it.
+    fn watch_with_him(&mut self, dt: f32) {
+        let scene = sofa::scene().filter(|_| !self.stream.away && self.going.is_none() && !self.pet.is_paused());
+        if scene.is_none() && self.watches.is_none() && !self.pet.on_seat() {
+            return;
+        }
+        let (big, scale) = (self.is_big() || self.is_switching(), self.scale as f32);
+        let screen = Screen { work: self.floor_of(self.screen), ..self.screen };
+        // On the edge of a window she already has a good place.
+        let perched = self.pet.tracked_window_id().is_some() && !self.pet.on_seat();
+        let seat = scene.filter(|_| !big && !perched && !self.drag_active);
+        let seat = self.couch.seat(seat, &screen, self.pet.anchor().0, win32::cursor_position_px().filter(|_| !rune::is_headless()));
+        self.pet.set_seat(seat);
+        let head = (self.view.frame.x as f32 + self.head.0 * scale, self.view.frame.y as f32 + self.head.1 * scale);
+        self.watches = self.couch.step(dt, scene, head, scale, self.conv.speaking() || self.conv.listening(), self.pet.on_seat());
+        sofa::stands(if scene.is_some() { self.pet.body_at(self.pet.floor().0) } else { Rect::default() });
+    }
+
+    /// The lowest she can stand: under a film that fills the screen there is no taskbar.
+    fn floor_of(&self, screen: Screen) -> Rect {
+        if self.beside_film() { screen.bounds } else { screen.work }
     }
 
     pub fn veil(&self) -> f32 {
@@ -871,12 +907,14 @@ impl PetAppState {
             self.refresh_live_desktop_environment(now_sec);
         }
         self.mind_him(now_sec, dt_sec);
+        self.watch_with_him(dt_sec);
         self.step_show(dt_sec);
         self.step_aim(dt_sec);
         if self.sense_desktop && !rune::is_headless() && now_sec >= self.next_sense_t {
             self.next_sense_t = now_sec + 1.0;
             self.idle_and_hour = win32::local_idle_and_hour();
             self.ambient_drowsiness = self.idle_and_hour
+                .filter(|_| self.watches.is_none())
                 .map_or(0.0, |(idle, hour)| idle_drowsiness(idle, hour));
         }
 
@@ -901,7 +939,7 @@ impl PetAppState {
         if let Some(mouth) = audio::mouth() {
             self.conv.handle(Incoming::Mouth(mouth));
         }
-        let free = matches!(self.pet.snapshot().mode, PetMode::Idle | PetMode::Sit) && self.blender.at_ease() && !self.conv.is_active() && !self.card_shown && !self.drag_active && !self.pet.is_paused() && !self.manners.calm && !self.stream.away;
+        let free = matches!(self.pet.snapshot().mode, PetMode::Idle | PetMode::Sit) && self.blender.at_ease() && !self.conv.is_active() && !self.card_shown && !self.drag_active && !self.pet.is_paused() && !self.manners.calm && !self.stream.away && self.watches.is_none();
         let present = self.idle_and_hour.is_none_or(|(idle, _)| idle < 60);
         if let Some(kind) = self.moments.step(dt_sec, free, present, self.idle_and_hour.map(|x| x.1)) {
             self.conv.handle(Incoming::Gesture(kind));
@@ -986,6 +1024,7 @@ impl PetAppState {
             && !self.drag_active
             && !matches!(snap.mode, PetMode::Fall | PetMode::Climb)
             && self.blender.free.eyes().is_none();
+        let film = self.watches.filter(|_| !eyes_closed && !matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Fall | PetMode::Carried) && self.delight.cursor_proximity < 0.25);
 
         self.blender.step(BlenderInput {
             dt_sec,
@@ -994,14 +1033,15 @@ impl PetAppState {
             walking: snap.walking,
             cue: snap.cue,
             facing: snap.facing,
+            turn: film.map_or(0.0, |f| f.turn),
             eyes_closed,
             carry_sway: snap.swing,
-            head_yaw: if gaze_active { self.delight.head_yaw } else { 0.0 },
-            head_pitch: if gaze_active { self.delight.head_pitch } else { 0.0 },
-            neck_yaw: if gaze_active { self.delight.neck_yaw } else { 0.0 },
-            neck_pitch: if gaze_active { self.delight.neck_pitch } else { 0.0 },
+            head_yaw: film.map_or(if gaze_active { self.delight.head_yaw } else { 0.0 }, |f| f.head[1]),
+            head_pitch: film.map_or(if gaze_active { self.delight.head_pitch } else { 0.0 }, |f| f.head[0]),
+            neck_yaw: film.map_or(if gaze_active { self.delight.neck_yaw } else { 0.0 }, |f| f.neck[1]),
+            neck_pitch: film.map_or(if gaze_active { self.delight.neck_pitch } else { 0.0 }, |f| f.neck[0]),
             chest_yaw: if gaze_active { self.delight.chest_yaw } else { 0.0 },
-            eyes: if gaze_active { self.delight.eyes } else { self.blender.free.eyes().unwrap_or_default() },
+            eyes: if let Some(f) = film { f.eyes } else if gaze_active { self.delight.eyes } else { self.blender.free.eyes().unwrap_or_default() },
             cursor_attention: gaze_active && self.delight.cursor_proximity > 0.1,
             harness_mood: mood_override.map(|(mood, _, _, _)| mood),
             ambient_drowsiness: self.ambient_drowsiness,
@@ -1146,7 +1186,8 @@ impl PetAppState {
                 self.end_show("parada");
                 self.blender.free.end();
             }
-            Incoming::Glance(id) => eyes::ask(*id),
+            Incoming::Glance(id, film) => eyes::ask(*id, *film),
+            Incoming::Watch { sit } => sofa::set_sits(*sit),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
             Incoming::Trick(id, what) => {
@@ -1170,7 +1211,7 @@ impl PetAppState {
                 self.end_show("");
                 self.blender.free.end();
                 self.elsewhere = false;
-                self.told = ("", String::new(), String::new());
+                self.told = ("", String::new(), String::new(), None);
                 self.set_board_mood(None);
                 self.card.board = None;
             }
@@ -2336,6 +2377,14 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     let mut trace = std::env::var("RIKA_TRACE").ok().map(|path| Trace::new(s, path));
     for i in 0..(seconds * 60.0).round() as usize {
         match (story, i) {
+            // `RIKA_FILM` is where the film is, `x y w h`, and `full` when it fills the screen.
+            ("lines", 6) if std::env::var("RIKA_FILM").is_ok() => {
+                let what = std::env::var("RIKA_FILM").unwrap_or_default();
+                let n: Vec<i32> = what.split(' ').filter_map(|v| v.parse().ok()).collect();
+                let &[x, y, width, height] = n.as_slice() else { return };
+                sofa::pretend(sofa::Scene { game: false, rect: Rect { x, y, width, height }, full: what.ends_with("full") });
+                s.pet.set_environment(s.floor_of(s.screen), 1.0);
+            }
             ("walk", 0) => s.pet.set_forced_behavior(ForcedBehavior::ForceWalk),
             ("go-right" | "go-left" | "go-edge", 6) => {
                 let gait = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
@@ -2540,6 +2589,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--time-beat") {
         return beat::time();
+    }
+    if let [_, what, pictures, sound] = args.as_slice() && what == "--time-film" {
+        return sofa::time(pictures, sound);
     }
 
     let cli = parse_cli();

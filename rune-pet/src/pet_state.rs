@@ -38,6 +38,10 @@ const SEAT_HALF_DIP: f32 = 50.0;
 const PENDULUM_DIP: f32 = 105.0;
 const MAX_SWING: f32 = 0.62;
 pub const DRAG_THRESHOLD_DIP: f32 = 5.0;
+/// Her seat of ice among the windows, how high it is, and how long she leaves it alone after she had to make room.
+const SEAT: u64 = u64::MAX;
+const SEAT_DIP: f32 = 72.0;
+const SEAT_WAIT_SEC: f32 = 20.0;
 pub const IDLE_STRETCH_SEC: f32 = 45.0;
 pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0;
 /// Height of her hips in the small window until her model says its own.
@@ -425,6 +429,9 @@ pub struct PetStateMachine {
     /// The window she sits on and how much of its edge is in sight.
     edge: Option<(u64, i32, i32)>,
     sit_window: Option<WindowCandidate>,
+    /// Hers, made of ice, to watch with him; and how long until she goes back to it after she was sent off.
+    seat: Option<WindowCandidate>,
+    seat_wait: f32,
     candidate_window: Option<WindowCandidate>,
     /// What he asked for, and how much longer she may take.
     wish: Option<(Trick, f32)>,
@@ -493,6 +500,8 @@ impl PetStateMachine {
             visit: 150.0,
             edge: None,
             sit_window: None,
+            seat: None,
+            seat_wait: 0.0,
             candidate_window: None,
             wish: None,
             window_candidates: Vec::new(),
@@ -594,6 +603,7 @@ impl PetStateMachine {
     /// Out of his way, to there; from a window she first jumps off it.
     pub fn step_aside(&mut self, to: f32) {
         self.notify_user_activity();
+        self.seat_wait = SEAT_WAIT_SEC;
         if self.surface == Surface::Window {
             self.aside = Some(to);
             self.begin_fall(Cause::Hop);
@@ -659,6 +669,22 @@ impl PetStateMachine {
         } else if self.mode == PetMode::Sleep {
             self.rest();
         }
+    }
+
+    /// A seat of ice on the floor, its middle at `x`, for as long as there is something to watch.
+    pub fn set_seat(&mut self, x: Option<f32>) {
+        let was = std::mem::replace(&mut self.seat, x.map(|x| {
+            let (width, height) = (scaled_avatar_size(self.scale).0 + scaled_px(17.0, self.scale), scaled_px(SEAT_DIP, self.scale));
+            let rect = Rect { x: x as i32 - width / 2, y: self.work_area.bottom() - height, width, height };
+            WindowCandidate { id: SEAT, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [false; 2] }
+        }));
+        if self.seat.is_none() && was.is_some() && self.on_seat() && !self.airborne() {
+            self.begin_fall(Cause::Hop);
+        }
+    }
+
+    pub fn on_seat(&self) -> bool {
+        self.surface == Surface::Window && self.sit_window.is_some_and(|w| w.id == SEAT)
     }
 
     pub fn set_hips(&mut self, points: f32) {
@@ -919,6 +945,10 @@ impl PetStateMachine {
     }
 
     fn window_x_bounds(&self, rect: Rect) -> (f32, f32) {
+        if self.seat.is_some_and(|s| s.rect == rect) {
+            let middle = (rect.x as f32 + (rect.width as f32 - self.avatar_w()) * 0.5).clamp(self.min_x(), self.max_x());
+            return (middle, middle);
+        }
         // Her skirt stays on it.
         let pad = scaled_px(SEAT_HALF_DIP, self.scale) as f32 - self.avatar_w() * 0.5;
         let left = (rect.x as f32 + pad).clamp(self.min_x(), self.max_x());
@@ -1017,6 +1047,7 @@ impl PetStateMachine {
         let floor = self.taskbar_y();
         if floor - self.y <= scaled_px(8.0, self.scale) as f32 {
             self.y = floor;
+            self.ice.shatter(|p| p.shape == Shape::Seat);
             self.enter_mode(PetMode::Idle, 2.5);
             return;
         }
@@ -1168,7 +1199,7 @@ impl PetStateMachine {
             self.ice.shatter(|p| p.shape == Shape::Spirits && p.until > 50.0);
         }
         if self.surface != Surface::Window || self.dragging {
-            self.ice.shatter(|p| p.shape == Shape::Frost);
+            self.ice.shatter(|p| matches!(p.shape, Shape::Frost | Shape::Seat));
         } else if let Some(win) = self.sit_window {
             let (left, right) = (win.rect.x, win.rect.right());
             let (from, to) = self.edge.filter(|e| e.0 == win.id).map_or((left, right), |e| (e.1.max(left), e.2.min(right)));
@@ -1311,6 +1342,22 @@ impl PetStateMachine {
 
     fn walk_to_window(&mut self, win: WindowCandidate, to: f32) {
         let far = (to - self.x).abs();
+        if win.id == SEAT {
+            // Narrow, and with the end of the screen behind it: the quickest of her ways that ends under it.
+            let (facing, k) = (if to > self.x { 1 } else { -1 }, self.scale as f32);
+            let ways: Vec<_> = ["run", "happy", "firm", "stroll", "tiptoe"].into_iter().filter(|g| *g != "run" || far > 500.0 * k)
+                .flat_map(|gait| [0.0, -60.0, 60.0].map(|more| (gait, (far + more * k).max(1.0))))
+                .filter_map(|(gait, px)| self.lands(gait, facing, px).map(|x| (gait, px, (x - to).abs())))
+                .collect();
+            let near = ways.iter().find(|w| w.2 < 0.8 * LEAP_ASIDE_DIP * k).or_else(|| ways.iter().min_by(|a, b| a.2.total_cmp(&b.2)));
+            if near.is_some_and(|n| n.2 < far && self.begin_walk(n.0, facing, n.1)) {
+                self.called = true;
+                self.heading = Some(win.id);
+            } else {
+                self.enter_mode(PetMode::Idle, 3.0);
+            }
+            return;
+        }
         let gait = match far / self.scale as f32 {
             f if f > 700.0 => "run",
             f if f > 300.0 => "happy",
@@ -1363,6 +1410,11 @@ impl PetStateMachine {
         self.last_climb = how;
         (self.surface, self.sit_window) = (Surface::Window, Some(win));
         self.ice.shatter(|_| true);
+        if win.id == SEAT {
+            let (middle, half) = (win.rect.x as f32 + win.rect.width as f32 * 0.5, self.work_area.x as f32 + self.work_area.width as f32 * 0.5);
+            let seat = Piece::new(Shape::Seat, (middle, self.work_area.bottom() as f32), 0.0, 99_999.0).mirrored(middle > half);
+            self.ice.add(Piece { tall: win.rect.height as f32, ..seat });
+        }
         if matches!(how, "pillar" | "steps" | "soldiers") {
             let (stunt, ice) = stunt::ice_climb(self.moves, how, ahead, rise, mirror);
             self.stunt = Some(stunt);
@@ -1411,6 +1463,14 @@ impl PetStateMachine {
             if self.mode == PetMode::Walk {
                 return;
             }
+        }
+        if let Some(seat) = self.seat {
+            self.notify_user_activity();
+            match self.surface {
+                Surface::Taskbar if self.seat_wait <= 0.0 => self.begin_climb_to_window(seat),
+                _ => self.rest(),
+            }
+            return;
         }
         if self.hold || self.calm {
             self.rest();
@@ -1538,6 +1598,7 @@ impl PetStateMachine {
         }
 
         let expected_id = self.sit_window.map(|w| w.id);
+        let tracked = if expected_id == Some(SEAT) { self.seat } else { tracked };
         let valid_tracked = tracked.filter(|live| {
             expected_id == Some(live.id)
                 && is_valid_sit_target(Some(*live), self.work_area, self.scale)
@@ -1804,6 +1865,7 @@ impl PetStateMachine {
         }
 
         self.state_elapsed += dt;
+        self.seat_wait = (self.seat_wait - dt).max(0.0);
         self.wish = self.wish.map(|w| (w.0, w.1 - dt)).filter(|w| w.1 > 0.0);
         if self.wish.is_some() && self.state_elapsed > BREATH_SEC && !matches!(self.mode, PetMode::Walk | PetMode::Carried) {
             self.pursue();
@@ -1816,9 +1878,9 @@ impl PetStateMachine {
             self.facing = walk.facing;
             self.x = (self.x + ground * hips).clamp(left, right.max(left));
             if !going {
-                let to = self.heading.take().and_then(|id| self.window_candidates.iter().chain(&self.candidate_window).find(|w| w.id == id).copied());
+                let to = self.heading.take().and_then(|id| self.window_candidates.iter().chain(&self.candidate_window).chain(&self.seat).find(|w| w.id == id).copied());
                 self.enter_mode(PetMode::Idle, 2.5);
-                if let Some(win) = to.filter(|_| !self.hold) {
+                if let Some(win) = to.filter(|w| !self.hold || w.id == SEAT) {
                     let near = 1.6 * NEAR_HOLD_DIP * self.scale as f32;
                     let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
                     if self.beside(win) <= LEAP_ASIDE_DIP * self.scale as f32 || self.hold_of(win, rise).is_some_and(|h| (h.0 - self.x).abs() < near) {
@@ -1837,7 +1899,7 @@ impl PetStateMachine {
                     Some(win) if is_valid_sit_target(Some(win), self.work_area, self.scale) => {
                         self.y = sit_window_y(win.rect, self.scale) as f32;
                         self.enter_mode(PetMode::Sit, 4.5);
-                        if self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
+                        if win.id != SEAT && self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
                             // As high over her soles as the edge is.
                             let tall = scaled_px(SEAT_BOTTOM_MARGIN_DIP, self.scale) as f32 - SOLE_DIP * self.scale as f32;
                             self.ice.add(Piece { tall, ..Piece::new(Shape::Frost, self.anchor(), 0.2, 9_999.0).follows(Follow::Her) });

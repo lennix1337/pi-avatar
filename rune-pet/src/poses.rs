@@ -249,6 +249,8 @@ pub struct BlenderInput {
     /// See `PetSnapshot::cue`.
     pub cue: Option<Cue>,
     pub facing: i8,
+    /// All of her turned this much more, in radians.
+    pub turn: f32,
     pub eyes_closed: bool,
     pub carry_sway: f32,
     pub head_yaw: f32,
@@ -544,7 +546,7 @@ impl PoseBlender {
         self.walk_blend += (f32::from(input.walking) - self.walk_blend) * (1.0 - (-dt_sec * 6.0).exp());
 
         // A clip that takes her somewhere already faces the way she goes.
-        let target_yaw = if input.cue.is_some() { 0.0 } else { facing_to_yaw_rad(input.facing) };
+        let target_yaw = if input.cue.is_some() { 0.0 } else { facing_to_yaw_rad(input.facing) + input.turn };
         let yaw_lerp = (dt_sec * 8.0).min(1.0);
         self.facing_current += (target_yaw - self.facing_current) * yaw_lerp;
 

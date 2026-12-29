@@ -16,6 +16,8 @@ const GROW: f32 = 0.3;
 const BREAK: f32 = 0.85;
 /// The soldiers leap and fall at this, in metres a second a second: ice is light.
 const FLOAT: f32 = 6.0;
+/// How far her seat looks aside, to what they watch.
+pub const SEAT_TURN: f32 = 0.42;
 /// The ramp is there so long before her skates are.
 pub const LEAD: f32 = 0.42;
 
@@ -46,6 +48,8 @@ pub enum Shape {
     Shield,
     /// Along the edge she sits on.
     Frost,
+    /// A little sofa on the floor, `tall` pixels to where she sits; `mirror` when it looks to the left.
+    Seat,
     /// Small lights that keep her company.
     Spirits,
     /// Snow that winds up around her when she leaves the desktop; `mirror` when she comes back out of it.
@@ -134,9 +138,9 @@ impl Ice {
         self.pieces.iter().any(which)
     }
 
-    /// Something of it is on its way. Frost that has grown only glitters, for as long as she sits there.
+    /// Something of it is on its way. What she sits on has grown and only glitters, for as long as she sits there.
     pub fn moves(&self) -> bool {
-        self.has(|p| p.shape != Shape::Frost || p.t < 6.0 || p.t > p.until)
+        self.has(|p| !matches!(p.shape, Shape::Frost | Shape::Seat) || p.t < 6.0 || p.t > p.until)
     }
 
     /// How old her last mark on the floor is.
@@ -550,6 +554,7 @@ impl Work {
             Shape::Snow => self.snow(p, at),
             Shape::Shield => self.shield(p, at),
             Shape::Frost => self.frost(p, at, place.k),
+            Shape::Seat => self.seat(p, at, p.tall / place.k),
             Shape::Spirits => self.spirits(p, at),
             Shape::Flurry => self.flurry(p, at),
             Shape::Trail { back, older, spray } => self.trail(p, at, back / place.k, older, spray, p.at.0 / place.k),
@@ -915,6 +920,61 @@ impl Work {
                     self.star(base + Vec3::new(0.0, 0.01, 0.05), 0.035, a, shine * there);
                 }
                 (s, i) = (s + step, i + 1);
+            }
+        }
+    }
+
+    /// A love seat cut out of one block: a cushion of snow, two low arms and a back that rises in points, turned to what
+    /// they watch.
+    fn seat(&mut self, p: &Piece, at: Vec3, tall: f32) {
+        (self.low, self.high, self.middle, self.ground) = (at.y, tall + 0.35, at + Vec3::Y * tall * 0.6, at.y);
+        self.grown = (p.t / 0.55).min(1.0);
+        let turn = Quat::from_rotation_y(if p.mirror { -SEAT_TURN } else { SEAT_TURN });
+        let q = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z);
+        // Boxes with their edges cut off: half width, from and to in height, back and front.
+        let mut block = |x: f32, half: f32, (low, high): (f32, f32), (back, front): (f32, f32), clear: f32| {
+            const CUT: f32 = 0.03;
+            let ring = |y: f32, k: f32| [(-half + k, front), (half - k, front), (half, front - k), (half, back + k), (half - k, back), (-half + k, back), (-half, back + k), (-half, front - k)].map(|(dx, z)| q(x + dx, y, z));
+            let (foot, waist, top) = (ring(low, 0.012), ring(high - CUT, 0.012), ring(high, CUT));
+            // The upper face is smaller: its edge is the cut.
+            let shrink = |r: [Vec3; 8]| { let m = r.iter().sum::<Vec3>() / 8.0; r.map(|v| m + (v - m) * 0.93) };
+            let top = shrink(top);
+            for i in 0..8 {
+                let j = (i + 1) % 8;
+                self.quad([foot[i], foot[j], waist[j], waist[i]], clear);
+                self.quad([waist[i], waist[j], top[j], top[i]], clear);
+                self.tri([top[i], top[j], (top[0] + top[2] + top[4] + top[6]) * 0.25], clear);
+            }
+        };
+        block(0.0, 0.37, (0.03, tall - 0.05), (-0.40, 0.05), 1.0);
+        for s in [-1.0f32, 1.0] {
+            block(0.42 * s, 0.06, (0.0, tall + 0.12), (-0.43, 0.09), 0.95);
+        }
+        // The cushion: packed snow, soft and bright.
+        self.matter = SNOW;
+        for (y, k, light) in [(tall - 0.05, 0.0, 0.86), (tall - 0.015, 0.02, 1.0)] {
+            let r = [(-0.35 + k, 0.055 - k), (0.35 - k, 0.055 - k), (0.35 - k, -0.36 + k), (-0.35 + k, -0.36 + k)].map(|(x, z)| q(x, y, z));
+            self.put([r[0], r[1], r[2]], LIGHT * light, 0.95);
+            self.put([r[0], r[2], r[3]], LIGHT * light, 0.95);
+        }
+        self.matter = 0.0;
+        // The back, taller in the middle, each point in its own time.
+        for i in 0..7 {
+            let (x, c) = ((i as f32 - 3.0) / 3.0, hash(p.seed, 40 + i as u32));
+            let long = (0.74 - 0.30 * x * x + 0.10 * (c - 0.5)) * smooth((p.t - 0.18 - 0.05 * x.abs()) / 0.4);
+            let base = q(0.38 * x, tall - 0.12, -0.36 - 0.04 * (i % 2) as f32);
+            let way = turn * Vec3::new(0.16 * x, 1.0, -0.14).normalize();
+            self.prism(base, base + way * long * 0.78, 0.08, 0.088, 6, turn * Vec3::X, 0.75, 0.95);
+            self.prism(base + way * long * 0.78, base + way * long, 0.088, 0.0, 6, turn * Vec3::X, 0.75, 0.95);
+        }
+        self.mist(p, at, 0.8, 9);
+        self.dust(p, at + Vec3::Y * tall * 0.7, 1.0, tall + 0.3, 26);
+        // Now and then a corner of it catches the light.
+        if self.broken == 0.0 {
+            for i in 0..4u32 {
+                let [a, b] = [0, 1].map(|n| hash(p.seed, 70 + i * 2 + n));
+                let shine = (p.t * (0.35 + 0.4 * a) + b * 9.0).sin().max(0.0).powi(14);
+                self.star(q(0.5 * (2.0 * a - 1.0), tall * (0.35 + 0.8 * b), 0.1), 0.045, a, shine);
             }
         }
     }
