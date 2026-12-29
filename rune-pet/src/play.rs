@@ -180,6 +180,8 @@ pub struct Play {
     pub sheet: Cell<Option<(Spot, Spot)>>,
     bits: Vec<Fleck>,
     look: sense::Look,
+    /// His button went down since the last frame.
+    clicked: bool,
     /// Where his pointer was: seconds and place.
     trail: VecDeque<(f32, Spot)>,
     clock: f32,
@@ -202,7 +204,7 @@ pub struct Play {
 impl Play {
     pub fn new(seed: u32) -> Self {
         Self {
-            game: None, chase: chase::Chase::default(), parcel: None, over: false, body: Cell::new(UNSEEN), sheet: Cell::new(None), bits: Vec::new(), look: sense::Look::default(),
+            game: None, chase: chase::Chase::default(), parcel: None, over: false, body: Cell::new(UNSEEN), sheet: Cell::new(None), bits: Vec::new(), look: sense::Look::default(), clicked: false,
             trail: VecDeque::new(), clock: 0.0, spare: 0.0, part: 1.0, seed: seed | 1, snow_on_face: 0.0, stars: 0.0, count: None, next_own: OWN_EVERY.0, hushed: 0.0, way: None,
             walls: Walls::default(), walls_at: -10.0,
         }
@@ -228,6 +230,7 @@ impl Play {
     }
 
     pub fn sees(&mut self, look: sense::Look) {
+        self.clicked = look.pressed && !self.look.pressed;
         self.look = look;
     }
 
@@ -397,7 +400,9 @@ impl PetAppState {
         if !self.is_small() {
             return Err("no modo grande");
         }
-        if self.pet.is_paused() || self.drag_active || self.play.has_him() {
+        // Asked for, it wins over the quiet he wanted before.
+        self.play.hushed = 0.0;
+        if self.must_stop(f64::INFINITY) || self.play.has_him() {
             return Err("agora não");
         }
         if self.play.game.is_some() {
@@ -434,6 +439,18 @@ impl PetAppState {
             || self.pet.is_paused() || self.play.hushed > 0.0 || now - self.typed_at < 0.2
     }
 
+    /// He clicked on something that is not hers, and not because he reached for the ball.
+    fn works_again(&self) -> bool {
+        let (at, scale) = (self.play.pointer(), self.scale as f32);
+        if !self.play.clicked || self.play.has_him() || self.play.over {
+            return false;
+        }
+        let body = self.pet.body_at(self.pet.floor().0);
+        let on_her = at.0 >= body.x as f32 && at.0 <= body.right() as f32 && at.1 >= body.y as f32 && at.1 <= body.bottom() as f32;
+        let for_it = self.play.game.as_ref().is_some_and(|g| g.whole && (g.ball.at.0 - at.0).hypot(g.ball.at.1 - at.1) < 240.0 * scale);
+        !on_her && !for_it
+    }
+
     pub fn step_play(&mut self, dt: f32, now: f64) {
         self.play.clock = (self.play.clock + dt) % 36_000.0;
         self.play.hushed = (self.play.hushed - dt).max(0.0);
@@ -441,7 +458,7 @@ impl PetAppState {
         self.play.trail.retain(|p| p.0 <= clock && clock - p.0 < 0.3);
         self.play.trail.push_back((clock, pointer));
 
-        if self.play.is_on() && self.must_stop(now) {
+        if self.play.is_on() && (self.must_stop(now) || self.works_again()) {
             self.end_play();
         }
         if !self.play.moves() {

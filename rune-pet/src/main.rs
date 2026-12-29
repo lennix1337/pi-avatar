@@ -2404,7 +2404,8 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 if i == 0 && let Ok(what) = std::env::var("RIKA_WINDOW") {
                     let n: Vec<i32> = what.split(' ').filter_map(|v| v.parse().ok()).collect();
                     let &[x, y, width, height] = n.as_slice() else { return };
-                    s.pet.sync_window_candidates(&[WindowCandidate { id: 9, rect: Rect { x, y, width, height }, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true; 2] }]);
+                    s.cached_candidates = vec![WindowCandidate { id: 9, rect: Rect { x, y, width, height }, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true; 2] }];
+                    s.pet.sync_window_candidates(&s.cached_candidates);
                 }
                 if i == 0 && std::env::var("RIKA_STUNT").is_ok() {
                     let (how, edge, from) = stunt_of("hop 300");
