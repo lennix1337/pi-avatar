@@ -47,7 +47,7 @@ export function criarAderecos({ grupo = new Group(), formas, osso, camera }) {
     mostrar(cenas) {
       livres.push(...usados); usados = [];
       for (const o of livres) o.visible = false;
-      for (const { ficha, tempo, peso } of cenas) for (const { shape, bone, keys, turn = [0, 0, 0], over } of ficha.props ?? []) {
+      for (const { ficha, tempo, peso } of cenas) for (const { shape, bone, keys, turn = [0, 0, 0], over, spin } of ficha.props ?? []) {
         const [x, y, z, tamanho, forca] = chaves(keys, tempo), dono = osso(bone), tracos = formas()[shape];
         if (forca * peso < 0.01 || tamanho < 0.01 || !dono || !tracos) continue;
         if (!malhas.has(shape)) malhas.set(shape, malha(tracos));
@@ -55,6 +55,7 @@ export function criarAderecos({ grupo = new Group(), formas, osso, camera }) {
         o.geometry = malhas.get(shape); o.visible = true; o.renderOrder = over ? 52 : 51; o.material.depthTest = !over; o.material.opacity = forca * peso; o.frustumCulled = false;
         dono.getWorldQuaternion(giro); o.position.copy(dono.getWorldPosition(lugar)).add(lugar.set(x, y, z).applyQuaternion(giro));
         if (turn === 'camera') o.quaternion.copy(camera.quaternion); else o.quaternion.copy(giro).multiply(giro.setFromEuler(euler.set(...turn.map((g) => g * GRAU))));
+        if (spin) o.rotateZ(spin * tempo * GRAU);
         o.scale.setScalar(tamanho); usados.push(o);
       }
     },
