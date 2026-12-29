@@ -362,7 +362,7 @@ for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(turns[name] && { turns: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 

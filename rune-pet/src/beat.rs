@@ -94,35 +94,41 @@ impl Tempo {
 
 struct Heard {
     onsets: VecDeque<f32>,
+    /// Loudness of everything and of the band of voices, until `sofa` takes them.
+    levels: VecDeque<[f32; 2]>,
     until: Instant,
     broken: bool,
 }
 
-struct Ear {
+pub struct Ear {
     _stream: cpal::Stream,
     heard: Arc<Mutex<Heard>>,
 }
 
 impl Ear {
     /// Windows gives back what an output device plays when it is opened as an input.
-    fn open() -> Option<Self> {
+    pub fn open() -> Option<Self> {
         let device = cpal::default_host().default_output_device()?;
         let config = device.default_output_config().ok()?;
         if config.sample_format() != cpal::SampleFormat::F32 {
             return None;
         }
-        let heard = Arc::new(Mutex::new(Heard { onsets: VecDeque::with_capacity(KEPT), until: Instant::now(), broken: false }));
+        let heard = Arc::new(Mutex::new(Heard { onsets: VecDeque::with_capacity(KEPT), levels: VecDeque::new(), until: Instant::now(), broken: false }));
         let (to, failed) = (heard.clone(), heard.clone());
         let mut meter = Meter::new(config.sample_rate() as usize, config.channels() as usize);
         let stream = device.build_input_stream(
             config.config(),
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 let mut h = to.lock().unwrap_or_else(|e| e.into_inner());
-                meter.push(data, |onset| {
+                meter.push(data, |onset, level| {
                     if h.onsets.len() == KEPT {
                         h.onsets.pop_front();
                     }
                     h.onsets.push_back(onset);
+                    if h.levels.len() == KEPT {
+                        h.levels.pop_front();
+                    }
+                    h.levels.push_back(level);
                 });
                 h.until = Instant::now();
             },
@@ -133,8 +139,13 @@ impl Ear {
         Some(Self { _stream: stream, heard })
     }
 
-    fn broken(&self) -> bool {
+    pub fn broken(&self) -> bool {
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).broken
+    }
+
+    /// What came since the last time.
+    pub fn levels(&self) -> Vec<[f32; 2]> {
+        self.heard.lock().unwrap_or_else(|e| e.into_inner()).levels.drain(..).collect()
     }
 
     fn take(&self) -> (Vec<f32>, Instant) {
@@ -145,34 +156,43 @@ impl Ear {
 }
 
 /// How much louder the drums and the rest got, a hundred times a second.
-struct Meter {
+pub struct Meter {
     channels: usize,
     size: usize,
     low: f32,
     smooth: f32,
     sums: (f32, f32),
+    /// Voices are between these two: how fast each follows and where it is. And the sums of everything and of what is between.
+    voice: [(f32, f32); 2],
+    levels: [f32; 2],
     n: usize,
     before: (f32, f32),
 }
 
 impl Meter {
-    fn new(rate: usize, channels: usize) -> Self {
-        let smooth = 1.0 - (-std::f32::consts::TAU * 150.0 / rate as f32).exp();
-        Self { channels: channels.max(1), size: rate / RATE, low: 0.0, smooth, sums: (0.0, 0.0), n: 0, before: (0.0, 0.0) }
+    pub fn new(rate: usize, channels: usize) -> Self {
+        let follows = |hz: f32| 1.0 - (-std::f32::consts::TAU * hz / rate as f32).exp();
+        let voice = [(follows(300.0), 0.0), (follows(3000.0), 0.0)];
+        Self { channels: channels.max(1), size: rate / RATE, low: 0.0, smooth: follows(150.0), sums: (0.0, 0.0), voice, levels: [0.0; 2], n: 0, before: (0.0, 0.0) }
     }
 
-    fn push(&mut self, data: &[f32], mut onset: impl FnMut(f32)) {
+    pub fn push(&mut self, data: &[f32], mut onset: impl FnMut(f32, [f32; 2])) {
         for frame in data.chunks_exact(self.channels) {
             let x = frame.iter().sum::<f32>() / self.channels as f32;
             self.low += (x - self.low) * self.smooth;
             self.sums.0 += self.low * self.low;
             self.sums.1 += (x - self.low) * (x - self.low);
+            for (follows, at) in &mut self.voice {
+                *at += (x - *at) * *follows;
+            }
+            let voice = self.voice[1].1 - self.voice[0].1;
+            self.levels = [self.levels[0] + x * x, self.levels[1] + voice * voice];
             self.n += 1;
             if self.n == self.size {
                 let loud = |sum: f32| (1.0 + 1000.0 * (sum / self.size as f32).sqrt()).ln();
                 let (bass, rest) = (loud(self.sums.0), loud(self.sums.1));
-                onset((bass - self.before.0).max(0.0) * 1.5 + (rest - self.before.1).max(0.0));
-                (self.before, self.sums, self.n) = ((bass, rest), (0.0, 0.0), 0);
+                onset((bass - self.before.0).max(0.0) * 1.5 + (rest - self.before.1).max(0.0), self.levels.map(loud));
+                (self.before, self.sums, self.levels, self.n) = ((bass, rest), (0.0, 0.0), [0.0; 2], 0);
             }
         }
     }
@@ -330,7 +350,7 @@ mod tests {
             [x, x]
         }).collect();
         let mut out = Vec::new();
-        meter.push(&sound, |o| out.push(o));
+        meter.push(&sound, |o, _| out.push(o));
         out
     }
 

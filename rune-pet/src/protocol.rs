@@ -259,7 +259,9 @@ pub enum Incoming {
     Heard(String),
     Open(String),
     /// The brain asks to see what is in front of him.
-    Glance(u64),
+    Glance(u64, bool),
+    /// Whether he wants her beside a film that fills the screen.
+    Watch { sit: bool },
     /// He asked for something of the sound of this PC.
     Sound(u64, crate::sound::Order),
     /// He asked for a program or a site.
@@ -370,7 +372,8 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             ok: flag(&v, "ok")?,
             text: string(&v, "text").unwrap_or_default().to_string(),
         }),
-        "glance" => Some(Incoming::Glance(v.get("id")?.as_u64()?)),
+        "glance" => Some(Incoming::Glance(v.get("id")?.as_u64()?, flag(&v, "film")?)),
+        "watch" => Some(Incoming::Watch { sit: flag(&v, "sit")? }),
         "sound" => {
             use crate::sound::Order;
             let value = v.get("value").and_then(Value::as_i64).map(|n| n.clamp(-100, 100) as i32);
@@ -421,9 +424,23 @@ impl PokeKind {
     }
 }
 
-/// What he is busy with, in which program, and the song that plays.
-pub fn sense_line(busy: &str, app: &str, music: &str) -> String {
-    format!("{}\n", serde_json::json!({ "t": "sense", "busy": busy, "app": app, "music": music }))
+/// What he is busy with, in which program, the song that plays and what they watch.
+pub fn sense_line(busy: &str, app: &str, music: &str, watch: Option<&crate::sofa::Watching>) -> String {
+    let mut line = serde_json::json!({ "t": "sense", "busy": busy, "app": app, "music": music });
+    if let Some(w) = watch {
+        line["watch"] = serde_json::json!({ "kind": if w.game { "game" } else { "video" }, "title": w.title, "full": w.full, "hidden": w.hidden });
+    }
+    format!("{line}\n")
+}
+
+/// Something happened in what they watch. `talk`: somebody seems to be talking in it.
+pub fn moment_line(kind: &str, strength: f32, talk: bool) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "event": "moment", "kind": kind, "strength": (strength * 100.0).round() / 100.0, "talk": talk }))
+}
+
+/// Nobody talks in it now: what she has to say of the last moment fits here.
+pub fn lull_line() -> String {
+    "{\"t\":\"sense\",\"event\":\"lull\"}\n".into()
 }
 
 /// The window in front of him changed.
@@ -433,7 +450,7 @@ pub fn scene_line() -> String {
 
 /// What she was asked to look at; empty when it was not for her eyes.
 pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
-    let mut line = serde_json::json!({ "t": "glance", "id": id, "app": g.app, "title": g.title, "text": g.text, "people": g.people, "game": g.game });
+    let mut line = serde_json::json!({ "t": "glance", "id": id, "app": g.app, "title": g.title, "text": g.text, "people": g.people, "game": g.game, "hidden": g.hidden });
     if let Some(jpeg) = &g.jpeg {
         line["jpeg"] = BASE64_STANDARD.encode(jpeg).into();
     }

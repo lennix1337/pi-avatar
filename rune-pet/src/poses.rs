@@ -244,11 +244,15 @@ pub fn compute_pose_secondary_motion(pose_name: &str, time_sec: f32) -> Pose {
 pub struct BlenderInput {
     pub dt_sec: f32,
     pub target_pose: &'static str,
+    /// She sits between two arms of ice.
+    pub narrow: bool,
     pub target_expression: &'static str,
     pub walking: bool,
     /// See `PetSnapshot::cue`.
     pub cue: Option<Cue>,
     pub facing: i8,
+    /// All of her turned this much more, in radians.
+    pub turn: f32,
     pub eyes_closed: bool,
     pub carry_sway: f32,
     pub head_yaw: f32,
@@ -550,7 +554,7 @@ impl PoseBlender {
         self.walk_blend += (f32::from(input.walking) - self.walk_blend) * (1.0 - (-dt_sec * 6.0).exp());
 
         // A clip that takes her somewhere already faces the way she goes.
-        let target_yaw = if input.cue.is_some() { 0.0 } else { facing_to_yaw_rad(input.facing) };
+        let target_yaw = if input.cue.is_some() { 0.0 } else { facing_to_yaw_rad(input.facing) + input.turn };
         let yaw_lerp = (dt_sec * 8.0).min(1.0);
         self.facing_current += (target_yaw - self.facing_current) * yaw_lerp;
 
@@ -568,6 +572,7 @@ impl PoseBlender {
         }
         self.motion.step(dt_sec, &self.pose_current, &Wish {
             pose: input.target_pose,
+            narrow: input.narrow,
             cue: input.cue,
             mood: self.conv.emotion,
             talking: self.conv.speaking,
