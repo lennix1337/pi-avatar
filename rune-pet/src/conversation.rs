@@ -402,6 +402,10 @@ const MAX_GESTURES: usize = 4;
 /// Without any message for this long, a "speaking" conversation is considered over (a companion
 /// that died mid-sentence must not leave a subtitle on screen).
 const SILENCE_TIMEOUT_SEC: f32 = 20.0;
+/// How much of the lasting mood shows on her face at rest: always, and by its strength.
+const REST_FACE: (f32, f32) = (0.18, 0.3);
+/// So long after a line she still stands and walks by what it said.
+const LINGERS_SEC: f32 = 45.0;
 /// How long a bare `emotion` message (no speech) is held before returning to neutral.
 const EMOTION_HOLD_SEC: f32 = 6.0;
 /// How much of an emotion stays after it was said, and in how long that is lost.
@@ -443,6 +447,8 @@ pub struct Conversation {
     emotion: EmotionKind,
     intensity: f32,
     emotion_ttl: f32,
+    /// The mood of these hours, under what she says.
+    rest: (EmotionKind, f32),
     lively: f32,
     /// Since she nodded that she heard him.
     nod: f32,
@@ -486,6 +492,7 @@ impl Conversation {
             emotion: EmotionKind::Neutral,
             intensity: 1.0,
             emotion_ttl: 0.0,
+            rest: (EmotionKind::Neutral, 0.0),
             lively: 0.8,
             nod: f32::INFINITY,
             mix: EmotionProfile::default(),
@@ -546,6 +553,7 @@ impl Conversation {
                 self.subtitle = (!lines.is_empty()).then_some(Subtitle { lines, age: 0.0, ended_age: None });
             }
             Incoming::Mouth(v) => self.visemes.set_target(v.to_array()),
+            Incoming::Mood(kind, level) => self.rest = (kind, REST_FACE.0 + REST_FACE.1 * level),
             Incoming::Emotion { kind, intensity } => {
                 self.set_emotion(kind, intensity);
                 if !self.speaking {
@@ -584,6 +592,12 @@ impl Conversation {
     fn set_emotion(&mut self, kind: EmotionKind, intensity: f32) {
         self.emotion = kind;
         self.intensity = intensity.clamp(0.0, 1.0);
+    }
+
+    /// What moves her now: what she just said, then the mood of these hours.
+    fn feeling(&self) -> EmotionKind {
+        let said = self.emotion_ttl > 0.0 || self.emotion_ttl > -LINGERS_SEC && self.emotion != EmotionKind::Neutral;
+        if said { self.emotion } else { self.rest.0 }
     }
 
     /// She goes on with it elsewhere: only what she is doing now, listening or speaking, still holds here.
@@ -664,9 +678,9 @@ impl Conversation {
             self.emotions.get(&self.emotion).copied().unwrap_or_default().scaled(self.intensity)
         } else {
             let left = TRACE * (self.emotion_ttl / TRACE_SEC).exp();
-            if left > 0.02 { self.emotions.get(&self.emotion).copied().unwrap_or_default().trace(self.intensity * left) } else { EmotionProfile::default() }
+            if left > 0.02 && self.emotion != EmotionKind::Neutral { self.emotions.get(&self.emotion).copied().unwrap_or_default().trace(self.intensity * left) } else { self.emotions.get(&self.rest.0).copied().unwrap_or_default().trace(self.rest.1) }
         };
-        self.lively += (liveliness(self.emotion) - self.lively) * ease(dt, 3.0);
+        self.lively += (liveliness(self.feeling()) - self.lively) * ease(dt, 3.0);
         self.nod += dt;
         self.mix.approach(&goal, ease(dt, 7.0));
 
@@ -770,7 +784,7 @@ impl Conversation {
             *x = x.clamp(0.0, 1.0);
         }
 
-        ConvFrame { active: self.is_active(), feels: self.mix.expr.iter().any(|x| *x > 0.01), speaking: self.speaking, offsets: o, expr, accent: std::array::from_fn(|i| (expr[i] - m.expr[i]).max(0.0)), features: m.features, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.emotion, listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
+        ConvFrame { active: self.is_active(), feels: self.mix.expr.iter().any(|x| *x > 0.01), speaking: self.speaking, offsets: o, expr, accent: std::array::from_fn(|i| (expr[i] - m.expr[i]).max(0.0)), features: m.features, lids: m.lids.clamp(0.0, 1.0), mouth, emotion: self.feeling(), listening: self.listening, thinking: self.thinking, gesture: self.clip_gesture }
     }
 
     fn gesture_into(&self, g: ActiveGesture, o: &mut Offsets, expr: &mut [f32; 5], mouth: &mut [f32; 5]) {

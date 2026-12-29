@@ -1,6 +1,8 @@
 const { random } = Math, MINUTO = 60_000;
 /** Os últimos movimentos que não se repetem, e o respiro entre dois que ninguém pediu. */
 const LEMBRA = 6, RESPIRO = 20_000;
+/** A emoção em que cada humor descansa; a mesma tabela de `resting`, no pet. */
+const DESCANSO = { calma: 'neutral', alegre: 'happy', empolgada: 'excited', carinhosa: 'relaxed', sonolenta: 'relaxed', manhosa: 'embarrassed', chateada: 'sad', brava: 'angry' };
 const PASSOS = ['work', 'read', 'look', 'write', 'test', 'ship'], URGENTE = new Set(['sale', 'broke', 'decide', 'poke', 'poke_again']);
 
 /**
@@ -10,7 +12,7 @@ const PASSOS = ['work', 'read', 'look', 'write', 'test', 'ship'], URGENTE = new 
 export function criarVida({ momentos, sabe, ocupada, fazer }) {
   const agora = () => performance.now(), feitos = [], sabido = {};
   let marca = { nome: 'happy', quando: -Infinity };
-  let ultimo = -RESPIRO, contato = agora(), longe = contato, proxima = agora() + (3 + 3 * random()) * MINUTO, toques = 0, toque = 0, espera = [];
+  let humor, ultimo = -RESPIRO, contato = agora(), longe = contato, proxima = agora() + (3 + 3 * random()) * MINUTO, toques = 0, toque = 0, espera = [];
 
   function acontecer(momento) {
     const lista = (momentos()[momento] ?? []).filter(sabe), novos = lista.filter((n) => !feitos.includes(n)), nome = (novos.length ? novos : lista)[Math.floor(random() * (novos.length || lista.length))];
@@ -37,6 +39,7 @@ export function criarVida({ momentos, sabe, ocupada, fazer }) {
   function animo() {
     const t = agora(), idade = t - marca.quando, hora = new Date().getHours();
     if (sabido.falhas > 0 || sabido.estado === 'sem-sinal') return ['serious', 0.35];
+    if (humor) return humor;
     if (idade < 8 * MINUTO) return [marca.nome, 0.5 * (1 - idade / (8 * MINUTO))];
     if (hora >= 23 || hora < 6) return ['relaxed', 0.45];
     if (t - contato > 10 * MINUTO) return ['bored', 0.4];
@@ -45,6 +48,8 @@ export function criarVida({ momentos, sabe, ocupada, fazer }) {
 
   return {
     acontecer, passar, animo,
+    /** O humor de horas, que o cérebro guarda e vale nos dois corpos. */
+    humor(nome, nivel = 0.5) { if (DESCANSO[nome]) humor = [DESCANSO[nome], 0.18 + 0.3 * nivel]; },
     /** Ele mexeu no mouse, digitou ou falou. */
     presente() { contato = agora(); },
     /** A aba voltou à vista. */
