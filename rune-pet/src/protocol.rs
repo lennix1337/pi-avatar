@@ -104,6 +104,20 @@ impl GestureKind {
     }
 }
 
+/// The emotion a lasting mood rests in.
+fn resting(mood: &str) -> Option<EmotionKind> {
+    Some(match mood {
+        "calma" => EmotionKind::Neutral,
+        "alegre" => EmotionKind::Happy,
+        "empolgada" => EmotionKind::Excited,
+        "carinhosa" | "sonolenta" => EmotionKind::Relaxed,
+        "manhosa" => EmotionKind::Embarrassed,
+        "chateada" => EmotionKind::Sad,
+        "brava" => EmotionKind::Angry,
+        _ => return None,
+    })
+}
+
 /// One sentence of her voice. Empty `pcm`: another body is talking and only the mouth moves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sentence {
@@ -248,6 +262,8 @@ pub enum Incoming {
     Sound(u64, crate::sound::Order),
     /// He asked for a program or a site.
     Launch(u64, crate::launch::Launch),
+    /// What she feels for hours, and how much: her face at rest, her way of walking and what she does when idle.
+    Mood(EmotionKind, f32),
     /// He asked for one of her tricks.
     Trick(u64, crate::pet_state::Trick),
     /// What he wants done with the file in her arms.
@@ -372,6 +388,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             let what = string(&v, "site").map(|s| Launch::Site(s.into())).or_else(|| string(&v, "program").map(|s| Launch::Program(s.into())))?;
             Some(Incoming::Launch(v.get("id")?.as_u64()?, what))
         }
+        "mood" => Some(Incoming::Mood(resting(string(&v, "name")?)?, unit(&v, "level", 0.5)?)),
         "trick" => Some(Incoming::Trick(v.get("id")?.as_u64()?, crate::pet_state::Trick::read(string(&v, "name")?)?)),
         "file" => Some(Incoming::File(v.get("id")?.as_u64()?, crate::play::parcel::Errand::read(string(&v, "do")?)?)),
         "hush" => Some(Incoming::Hush(v.get("for")?.as_f64()?.clamp(0.0, 90_000.0) as f32)),
