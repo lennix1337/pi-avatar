@@ -70,6 +70,7 @@ pub struct RenderMetrics {
     pub started_at: Instant,
     pub total_frames: u64,
     pub tracker: FpsTracker,
+    pub frames: Vec<String>,
 }
 
 impl RenderMetrics {
@@ -78,6 +79,7 @@ impl RenderMetrics {
             started_at: Instant::now(),
             total_frames: 0,
             tracker: FpsTracker::new(warmup_sec),
+            frames: Vec::new(),
         }
     }
 
@@ -636,6 +638,7 @@ const MAX_PROP_VERTICES: usize = 24_000;
 
 impl Compositor<PetAppState> for VrmCompositor {
     fn render(&mut self, f: &mut Frame<'_, PetAppState>) {
+        let began = Instant::now();
         let key = f.device_key();
         let srgb_encode = u32::from(f.srgb_blend());
         if let Some(next) = f.rt.state.take_model() {
@@ -669,6 +672,9 @@ impl Compositor<PetAppState> for VrmCompositor {
         let drift = f.rt.state.take_drift();
         if let Some((at, push)) = f.rt.state.take_puff() {
             self.rig_frame.blow(at, push);
+        }
+        for (pose, drift) in f.rt.state.take_film() {
+            self.model.evaluate_live_frame(&pose, 1.0 / 60.0, drift, &mut self.rig_frame);
         }
         self.model.evaluate_live_frame(&pose_eval, dt, drift, &mut self.rig_frame);
 
@@ -869,6 +875,10 @@ impl Compositor<PetAppState> for VrmCompositor {
 
         if let Ok(mut m) = self.metrics.lock() {
             m.record();
+            if f.rt.state.logs_frames() {
+                let (at, cost) = (m.started_at.elapsed().as_secs_f64(), began.elapsed().as_secs_f32() * 1000.0);
+                m.frames.push(f.rt.state.frame_line(at, dt, cost));
+            }
         }
     }
 

@@ -37,6 +37,8 @@ struct Joint {
     phase: f32,
     /// How much of the air it takes: a tip more than a root.
     loose: f32,
+    /// How much of her own way it is left behind by: a skirt goes with her, or a fall would turn it over her head.
+    left: f32,
     air: (f32, f32),
 }
 
@@ -107,9 +109,9 @@ impl Springs {
         if fresh {
             state.tips = vec![(Vec3::ZERO, Vec3::ZERO); self.joints.len()];
         }
-        for (a, b) in &mut state.tips {
-            *a -= drift;
-            *b -= drift;
+        for (joint, (a, b)) in self.joints.iter().zip(&mut state.tips) {
+            *a -= drift * joint.left;
+            *b -= drift * joint.left;
         }
         state.pending = (state.pending + dt).min(0.1);
         let steps = if fresh { SETTLE_STEPS } else { (state.pending / STEP + 0.01) as usize };
@@ -294,6 +296,7 @@ impl SpringBone {
                     radius: j.hit_radius,
                     colliders: colliders.clone(),
                     phase: tip * 1.9 + if hair { 0.0 } else { strand as f32 * 0.7 },
+                    left: if hair { 0.8 } else if name.contains("skirt") { 0.3 } else { 0.6 },
                     loose: if hair { 0.35 + 0.65 * tip } else { 0.7 },
                     air: if hair { HAIR_AIR } else { CLOTH_AIR },
                 });

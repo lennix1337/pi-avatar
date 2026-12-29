@@ -71,6 +71,9 @@ const MEASURE_WARMUP_SEC: f64 = 1.0;
 /// How long she holds the pose of a new board mood before she goes back to living.
 const BOARD_POSE_SEC: f32 = 15.0;
 /// A click waits this long for its second half before it opens the card.
+/// Falling she crosses many pixels in each frame.
+const FAST_FPS: f64 = 120.0;
+const LIVELY_SEC: f32 = 1.5;
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 const NOTE_SEC: f32 = 8.0;
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
@@ -88,6 +91,10 @@ struct CliConfig {
     measure_secs: Option<u64>,
     stay_open_ms: Option<u64>,
     stats_file: Option<PathBuf>,
+    /// Every frame of a measurement: when, how far apart, what she was doing and what it cost.
+    frames_file: Option<PathBuf>,
+    /// `climb side 600`, `fall gone air_flail land_sit 700`: again and again, on no real window.
+    act: Option<String>,
     /// Companion address to connect to (`None` with `--no-companion`).
     companion_addr: Option<String>,
     /// Timestamped JSON lines to play instead of connecting (`--companion-replay`).
@@ -156,6 +163,13 @@ pub struct PetAppState {
     /// Where the cursor was, from her head, in metres.
     passing: Option<glam::Vec2>,
     puff: Option<(glam::Vec3, glam::Vec3)>,
+    next_act: f64,
+    /// Until her frames may come slower.
+    lively_sec: f32,
+    /// What the last step cost.
+    step_ms: f32,
+    /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    film: Vec<(EvaluatedPose, glam::Vec3)>,
     /// A link the companion asked to open, already checked.
     open_url: Option<String>,
     /// Seconds left of the note that more things wait for him (big mode).
@@ -238,6 +252,10 @@ impl PetAppState {
             head: SMALL_HEAD,
             passing: None,
             puff: None,
+            next_act: 1.0,
+            step_ms: 0.0,
+            lively_sec: 0.0,
+            film: Vec::new(),
             open_url: None,
             note_sec: 0.0,
             card: CardData::default(),
@@ -328,6 +346,20 @@ impl PetAppState {
     /// Where the cursor pushed the air by her head and how hard, in metres.
     pub fn take_puff(&mut self) -> Option<(glam::Vec3, glam::Vec3)> {
         self.puff.take()
+    }
+
+    pub fn logs_frames(&self) -> bool {
+        CLI.get().is_some_and(|c| c.frames_file.is_some())
+    }
+
+    /// `at,ms since the last one,mode,clip,step ms,drawing ms`
+    pub fn frame_line(&self, at: f64, dt: f32, cost: f32) -> String {
+        let snap = self.pet.snapshot();
+        format!("{at:.4},{:.2},{:?},{},{:.2},{cost:.2}\n", dt * 1000.0, snap.mode, snap.cue.map_or("", |c| c.clip), self.step_ms)
+    }
+
+    pub fn take_film(&mut self) -> Vec<(EvaluatedPose, glam::Vec3)> {
+        std::mem::take(&mut self.film)
     }
 
     pub fn take_drift(&mut self) -> glam::Vec3 {
@@ -531,6 +563,14 @@ impl PetAppState {
         if rune::is_headless() || self.is_big() {
             return;
         }
+        if let Some(act) = CLI.get().and_then(|c| c.act.as_deref()) {
+            self.pet.set_environment(self.screen.work, self.screen.scale);
+            if self.pet.snapshot().mode == PetMode::Idle && now_sec > self.next_act {
+                self.next_act = now_sec + 1.0;
+                self.act(act);
+            }
+            return;
+        }
         // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
         if !self.drag_active && now_sec - self.last_env_poll_t >= 0.25 {
             self.last_env_poll_t = now_sec;
@@ -549,6 +589,20 @@ impl PetAppState {
         });
         self.pet
             .sync_window_targets(tracked, self.cached_candidates.first().copied());
+    }
+
+    fn act(&mut self, what: &'static str) {
+        let part: Vec<&'static str> = what.split(' ').collect();
+        let edge = |i: usize| part.get(i).and_then(|v| v.parse().ok()).unwrap_or(600);
+        let middle = (self.screen.work.x + self.screen.work.width / 2) as f32;
+        match part[0] {
+            "climb" => self.pet.show_climb(part.get(1).copied().unwrap_or("side"), middle, edge(2)),
+            "fall" => {
+                let why = match part.get(1) { Some(&"hop") => stunt::Cause::Hop, Some(&"gone") => stunt::Cause::Gone, _ => stunt::Cause::Dropped };
+                self.pet.show_fall(why, part.get(2).copied().unwrap_or("air_flail"), part.get(3).copied().unwrap_or("land_sit"), middle, edge(4));
+            }
+            _ => {}
+        }
     }
 
     fn step_animation(&mut self, dt_sec: f32, now_sec: f64) -> bool {
@@ -618,7 +672,10 @@ impl PetAppState {
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
-            self.pacer.set_pace(TARGET_FPS, matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Carried | PetMode::Fall) || self.has_ice());
+            // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.has_ice();
+            self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
+            self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
         let mix = self.stream.mix();
         self.blender.set_stream((mix > 0.0).then(|| self.stream.offsets().scaled(mix)));
@@ -994,6 +1051,8 @@ fn parse_cli() -> CliConfig {
     let mut measure_secs = None;
     let mut stay_open_ms = None;
     let mut stats_file = None;
+    let mut frames_file = None;
+    let mut act = None;
     let mut companion_addr = Some(config::companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
     let mut companion_replay = None;
     let mut rune_args = Vec::new();
@@ -1027,6 +1086,8 @@ fn parse_cli() -> CliConfig {
                 }
             }
             "--test-instance" => test_instance = true,
+            "--frames-file" => frames_file = args.next().map(PathBuf::from),
+            "--act" => act = args.next(),
             "--no-companion" => companion_addr = None,
             "--companion-replay" => {
                 if let Some(v) = args.next() {
@@ -1049,6 +1110,8 @@ fn parse_cli() -> CliConfig {
         measure_secs,
         stay_open_ms,
         stats_file,
+        frames_file,
+        act,
         companion_addr,
         companion_replay,
         test_instance,
@@ -1091,6 +1154,9 @@ fn emit_measurement_report(print_stdout: bool) {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(path, &text);
+    }
+    if let Some(path) = CLI.get().and_then(|c| c.frames_file.as_ref()) {
+        let _ = std::fs::write(path, metrics.frames.concat());
     }
 }
 
@@ -1254,9 +1320,11 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
             changed
         }
         PaceDecision::Render { dt_sec, next_wake } => {
+            let began = std::time::Instant::now();
             if s.step_animation(dt_sec, t) {
                 changed = true;
             }
+            s.step_ms = began.elapsed().as_secs_f32() * 1000.0;
             tx.wake_after(next_wake);
             changed
         }
@@ -1955,7 +2023,7 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
             }
             ("climb", 12) => {
-                let (how, edge) = stunt_of("wall 620");
+                let (how, edge) = stunt_of("side 620");
                 s.pet.show_climb(how, 1000.0, edge);
             }
             ("fall", 12) => {
@@ -2005,6 +2073,9 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
         s.step_animation(1.0 / 60.0, f64::from(i as u32) / 60.0);
         if let Some(trace) = &mut trace {
             trace.frame(s, i);
+        } else if i + 1 < (seconds * 60.0).round() as usize {
+            let frame = (s.evaluate_frame_pose(), s.take_drift());
+            s.film.push(frame);
         }
     }
     if let Some(trace) = trace {

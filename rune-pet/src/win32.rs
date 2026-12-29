@@ -355,13 +355,7 @@ mod imp {
         EXCLUDED_CLASSES.iter().any(|&c| c == name)
     }
 
-    unsafe fn is_top_edge_occluded(
-        hwnd: HWND,
-        rect: Rect,
-        probe_x: i32,
-        ignore_pid: u32,
-    ) -> bool {
-        let probe_y = rect.y + 4;
+    unsafe fn is_occluded(hwnd: HWND, probe_x: i32, probe_y: i32, ignore_pid: u32) -> bool {
         let mut cur = unsafe { GetWindow(hwnd, GW_HWNDPREV) };
         let mut steps = 0usize;
         while !cur.is_null() && steps < 128 {
@@ -410,7 +404,7 @@ mod imp {
                 visible: false,
                 minimized: false,
                 cloaked: false,
-                occluded: false,
+                occluded: false, sides: [true; 2],
             });
         }
         let mut pid: u32 = 0;
@@ -437,7 +431,7 @@ mod imp {
                 visible,
                 minimized,
                 cloaked,
-                occluded: false,
+                occluded: false, sides: [true; 2],
             });
         }
         let Some(rect) = (unsafe { window_extended_rect(hwnd) }) else {
@@ -446,7 +440,11 @@ mod imp {
         let px = probe_x
             .unwrap_or(rect.x + rect.width / 2)
             .clamp(rect.x + 2, (rect.right() - 2).max(rect.x + 2));
-        let occluded = unsafe { is_top_edge_occluded(hwnd, rect, px, ignore_pid) };
+        let occluded = unsafe { is_occluded(hwnd, px, rect.y + 4, ignore_pid) };
+        // Both ends of a side and its middle: what she would climb has to be in sight.
+        let sides = [rect.x + 3, rect.right() - 3].map(|x| {
+            [0.02, 0.35, 0.65, 0.95].iter().all(|k| !unsafe { is_occluded(hwnd, x, rect.y + (rect.height as f32 * k) as i32, ignore_pid) })
+        });
         Some(WindowCandidate {
             id,
             rect,
@@ -455,6 +453,7 @@ mod imp {
             minimized: false,
             cloaked: false,
             occluded,
+            sides,
         })
     }
 

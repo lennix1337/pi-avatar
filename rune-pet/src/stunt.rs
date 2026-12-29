@@ -6,11 +6,13 @@ use std::collections::VecDeque;
 use crate::gait::{Cue, Move, Moves};
 use crate::ice::{Act, Follow, Piece, Shape};
 
-/// Highest leap to an edge she does without climbing the rest.
-const LEAP: f32 = 2.3;
 /// A leap to start a climb is at least this high, and so many rounds are enough for anybody to watch.
 const FIRST_LEAP: f32 = 0.34;
 const ROUNDS: f32 = 7.0;
+/// From her middle to the side of the window she holds on to.
+pub const HOLD: f32 = 0.188;
+/// A side that begins higher than this over her floor is out of reach.
+pub const GAP: f32 = 2.2;
 
 #[derive(Clone, Copy, Debug)]
 struct Beat {
@@ -138,9 +140,13 @@ pub fn choose(all: &[(&'static str, f32)], last: &str, dice: f32) -> &'static st
     }).unwrap_or(&all[0]).0
 }
 
-/// The ways up to a seat this much higher than where she sits on the floor's own level.
+/// High enough to climb a side.
+pub fn has_side(moves: &Moves, rise: f32) -> bool {
+    moves.get("side_over").is_some_and(|m| rise - m.rise() > FIRST_LEAP)
+}
+
+/// The ways up to a seat this much higher than where she sits on the floor's own level, from under it.
 pub fn climbs(rise: f32) -> Vec<(&'static str, f32)> {
-    let hang = rise - 0.988;
     let mut out = Vec::new();
     if rise < 0.75 {
         out.push(("hop", 3.0));
@@ -148,43 +154,35 @@ pub fn climbs(rise: f32) -> Vec<(&'static str, f32)> {
     if (0.1..2.0).contains(&rise) {
         out.push(("twirl", 2.0));
     }
-    if (0.15..LEAP).contains(&hang) {
-        out.push(("leap", 2.0));
-    }
-    if hang > FIRST_LEAP + 0.57 {
-        out.extend([("wall", 3.0), ("slip", 1.5)]);
-    }
-    if out.is_empty() {
-        out.push(("hop", 1.0));
-    }
     out
 }
 
-/// Up to a window: `ahead` and `rise` from where she stands to where she will sit.
-pub fn climb(moves: &'static Moves, how: &str, ahead: f32, rise: f32, mirror: bool) -> Stunt {
+/// Up to a window: `ahead` and `rise` from where she stands to where she will sit, or `ahead` to the side she climbs, which
+/// begins `gap` over her floor.
+pub fn climb(moves: &'static Moves, how: &str, ahead: f32, rise: f32, gap: f32, mirror: bool) -> Stunt {
     let stunt = Stunt::new(mirror);
     let lead = moves.get("perch_land").map_or(0.0, |m| m.lead);
-    let round = moves.get("climb_wall").map_or(1.0, Move::rise).max(0.1);
-    let over = moves.get("climb_over").map_or(0.0, Move::rise);
+    let round = moves.get("side_wall").map_or(1.0, Move::rise).max(0.1);
+    let over = moves.get("side_over").map_or(0.0, Move::rise);
     match how {
         "hop" => stunt.then(moves, "climb_perch").leap(moves, "climb_hop", ahead, rise).then(moves, "perch_land").from(lead),
         "twirl" => stunt.then(moves, "climb_gather").leap(moves, "climb_twirl", ahead, rise).then(moves, "perch_land").from(lead),
-        "leap" => stunt.then(moves, "climb_ready").leap(moves, "climb_leap", ahead, rise - over).then(moves, "climb_over"),
         _ => {
             let up = rise - over;
-            let rounds = ((up - FIRST_LEAP) / round).floor().clamp(0.0, ROUNDS);
-            let mut stunt = stunt.then(moves, "climb_ready").leap(moves, "climb_leap", ahead, up - rounds * round);
+            let rounds = ((up - FIRST_LEAP.max(gap)) / round).floor().clamp(0.0, ROUNDS);
+            let pace = 1.0 + 0.05 * rounds;
+            let mut stunt = stunt.then(moves, "side_ready").leap(moves, "side_leap", ahead, up - rounds * round);
             let before = if how == "slip" { (rounds * 0.6).ceil() } else { rounds };
             if before > 0.0 {
-                stunt.add(moves, "climb_wall", before, None, 1.0);
+                stunt.add(moves, "side_wall", before, None, pace);
             }
             if how == "slip" {
-                stunt.add(moves, "climb_slip", 1.0, None, 1.0);
+                stunt.add(moves, "side_slip", 1.0, None, 1.0);
                 if rounds > before {
-                    stunt.add(moves, "climb_wall", rounds - before, None, 1.0);
+                    stunt.add(moves, "side_wall", rounds - before, None, pace);
                 }
             }
-            stunt.then(moves, "climb_over")
+            stunt.then(moves, "side_over")
         }
     }
 }
@@ -204,10 +202,10 @@ pub enum Cause {
 pub fn falls(drop: f32, cause: Cause) -> &'static [(&'static str, f32)] {
     match cause {
         _ if drop < 0.7 => &[("air_drop", 1.0)],
-        Cause::Hop if drop < 2.0 => &[("air_drop", 3.0), ("air_glide", 2.0)],
-        Cause::Hop => &[("air_glide", 4.0), ("air_drop", 2.0), ("air_flail", 1.0)],
-        _ if drop < 2.0 => &[("air_drop", 2.0), ("air_back", 2.0), ("air_flail", 1.0)],
-        _ => &[("air_flail", 3.0), ("air_back", 2.0), ("air_glide", 1.0)],
+        Cause::Hop if drop < 3.6 => &[("air_drop", 3.0), ("air_glide", 2.0)],
+        Cause::Hop => &[("air_flip", 4.0), ("air_glide", 3.0), ("air_drop", 1.0)],
+        _ if drop < 2.0 => &[("air_drop", 2.0), ("air_flail", 1.0)],
+        _ => &[("air_flail", 4.0), ("air_back", 1.5)],
     }
 }
 
@@ -215,8 +213,9 @@ pub fn falls(drop: f32, cause: Cause) -> &'static [(&'static str, f32)] {
 pub fn landings(air: &str, drop: f32) -> &'static [(&'static str, f32)] {
     match air {
         "air_glide" => &[("land_soft", 1.0)],
+        "air_flip" => &[("land_hero", 3.0), ("land_crouch", 1.0)],
         "air_back" => &[("land_sit", 1.0)],
-        "air_flail" => &[("land_sit", 2.0), ("land_stumble", 2.0), ("land_crouch", 1.0)],
+        "air_flail" => &[("land_sit", 2.0), ("land_crouch", 2.0), ("land_stumble", 1.0)],
         _ if drop < 1.2 => &[("land_soft", 1.0)],
         _ => &[("land_crouch", 3.0), ("land_soft", 1.0), ("land_stumble", 1.0)],
     }
