@@ -705,7 +705,7 @@ impl Motion {
                 if !at_home && over {
                     self.body = home.map(|i| self.play(i));
                     self.next_variation = VARIATION.0 + self.rand() * (VARIATION.1 - VARIATION.0);
-                } else if at_home && !(wish.talking || wish.listening || wish.thinking) {
+                } else if at_home && self.gesture.is_none() && !(wish.talking || wish.listening || wish.thinking) {
                     let asleep = wish.pose == "sleep" || wish.work == Some(HarnessMood::Sleep);
                     self.next_variation -= if asleep { 0.0 } else { dt };
                     if self.next_variation <= 0.0 {

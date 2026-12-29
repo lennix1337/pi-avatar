@@ -10,6 +10,7 @@ import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js
 import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 import { criarPresenca, mola } from './presenca.js';
+import { criarTurma } from './turma.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math;
 /** Os traços do rosto que os modelos do VRoid têm à parte (sobrancelha, olho, boca), os que as emoções usam. */
@@ -47,6 +48,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), dedo = new Vector3(), cabelo = criarCabelo(), presenca = criarPresenca(); cena.add(alvo);
   let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO];
   const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
+  const turma = criarTurma({ grupo: aderecos.grupo, osso: (nome) => osso(nome), camera, altura: () => pintor.domElement.height, cabeca: () => cabeca, gesto: (nome) => { if (vinda.aqui && !(estado.speaking || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo))) movimentos.gesto(nome); } });
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe), baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   async function vestir(endereco) {
     const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
@@ -127,7 +129,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : cara.shapes[t] * (t.startsWith('MTH') ? cede : 1);
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
-    vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve])]);
+    vrm.update(dt); turma.mover(dt, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve])]);
     return vinda.lugar < 1 || fala > 0 || emCena.length > 0 || segue || carinho > 0.02 || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
@@ -219,6 +221,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     // Quem muda de expressão pisca no meio.
     humor: (nome) => { if (nome !== 'neutral' && piscar > 0.3) piscar = 0; presenca.humor(nome, relogio()); movimentos.humor(nome); },
     animo: (nome, forca) => { presenca.animo(nome, forca); movimentos.descansar(nome); },
+    turma,
     acenar: (forca) => presenca.acenar(relogio(), forca),
     escutar: (nivel, dt) => presenca.escutar(nivel, dt, relogio()),
     gesto: async (nome) => { await catalogo; movimentos.gesto(nome); },
