@@ -33,7 +33,8 @@ const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.5
 const behind = hand("hips", [0.17, -0.04, -0.13], [0.35, -0.75, -0.5], [0, -0.6, -0.8], [0.7, 0, -1]);
 
 // A closed curve comes back to its first key by itself.
-const line = (all, loop) => { const keys = loop ? all.filter((k) => k[0] < loop - 1e-6) : all; return along(keys, loop); };
+const closed = (keys, loop) => (loop && keys[0][0] === 0 ? keys.filter((k) => Math.abs(k[0] - loop) > 1e-6) : keys);
+const line = (keys, loop) => along(closed(keys, loop), loop);
 const along = (keys, loop) => { const n = keys[0].length - 1, all = Array.from({ length: n }, (_, c) => M.curve(keys.map((k) => [k[0], k[c + 1]]), loop)); return (t) => all.map((f) => f(t)); };
 
 /** The clips, given the shared standing loop and the seated one the pet rests in on a window. */
@@ -48,7 +49,7 @@ export function stunts(standing, sitting) {
     const span = loop ? seconds : undefined, way = root.length > 1 ? line(root, undefined) : () => [root[0][1], root[0][2]];
     const lifted = (t) => (fit ? 0 : way(t)[1]), m = act(standing, seconds, { hips, turns, left, right, fingers, loop, lean: 0, plant: false, frames: (t) => ({ wall: { p: M.V(0, -lifted(t), 0), q: new M.Quaternion() } }) });
     const swing = Object.fromEntries(SIDES.map((s) => [s, legs[s] && line(legs[s], span)])), about = yaw && line(yaw, span);
-    const step = Object.fromEntries(SIDES.map((s) => { const keys = feet[s]; if (!keys) return [s, null]; const solid = keys.map((k, i) => [k[0], ...(k[1] === 0 && k.length === 2 ? (keys.slice(i).find((x) => x.length > 2) ?? keys.slice(0, i).reverse().find((x) => x.length > 2)).slice(1) : k.slice(1))]); return [s, { at: line(solid, span), on: M.curve(keys.map((k) => [k[0], k.length > 2 ? 1 : 0]), span) }]; }));
+    const step = Object.fromEntries(SIDES.map((s) => { const keys = feet[s]; if (!keys) return [s, null]; const solid = keys.map((k, i) => [k[0], ...(k[1] === 0 && k.length === 2 ? (keys.slice(i).find((x) => x.length > 2) ?? keys.slice(0, i).reverse().find((x) => x.length > 2)).slice(1) : k.slice(1))]); return [s, { at: line(solid, span), on: M.curve(closed(keys, span).map((k) => [k[0], k.length > 2 ? 1 : 0]), span) }]; }));
     for (let i = 0; i < m.n; i += 1) {
       const t = i / FPS;
       for (const s of SIDES) {

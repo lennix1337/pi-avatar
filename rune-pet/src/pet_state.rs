@@ -939,7 +939,6 @@ impl PetStateMachine {
         }
         let rise = (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px();
         let magic = self.with_ice(&stunt::ice_climbs(rise), self.last_ice);
-        self.last_ice = magic;
         let how = magic.unwrap_or_else(|| stunt::choose(&stunt::climbs(rise), self.last_climb, self.rng.next_f32()));
         self.climb(win, how);
     }
@@ -962,6 +961,7 @@ impl PetStateMachine {
         if matches!(how, "pillar" | "steps" | "soldiers") {
             let (stunt, ice) = stunt::ice_climb(self.moves, how, ahead, rise, mirror);
             self.stunt = Some(stunt);
+            self.last_ice = Some(how);
             self.place_ice(ice);
         } else {
             self.stunt = Some(stunt::climb(self.moves, how, ahead, rise, mirror));
@@ -1412,7 +1412,7 @@ impl PetStateMachine {
                     Some(win) if is_valid_sit_target(Some(win), self.work_area, self.scale) => {
                         self.y = sit_window_y(win.rect, self.scale) as f32;
                         self.enter_mode(PetMode::Sit, 4.5);
-                        if self.rng.next_f32() < if self.last_ice.is_some() { 0.8 } else { 0.2 } {
+                        if self.rng.next_f32() < if self.last_ice == Some(self.last_climb) { 0.8 } else { 0.2 } {
                             self.ice.add(Piece::new(Shape::Frost, self.anchor(), 0.2, 9_999.0).follows(Follow::Her));
                         }
                     }

@@ -551,20 +551,20 @@ impl Work {
     fn frost(&mut self, p: &Piece, at: Vec3) {
         // From the middle to both sides, on the edge she sits on.
         let y = at.y + 0.745;
-        let spread = smooth(p.t / 1.6) * 0.62;
+        let spread = smooth(p.t / 1.6) * 0.8;
         for i in 0..26u32 {
             let [a, b, c] = [0, 1, 2].map(|n| hash(p.seed, i * 3 + n));
-            let x = (i as f32 / 25.0 - 0.5) * 1.24 + 0.03 * (a - 0.5);
+            let x = (i as f32 / 25.0 - 0.5) * 1.5 + 0.03 * (a - 0.5);
             let there = smooth((spread - x.abs()) * 9.0);
             if there <= 0.0 {
                 continue;
             }
-            let thin = 1.0 - (x.abs() / 0.66).powi(2);
-            let (long, base) = ((0.03 + 0.075 * b) * thin.max(0.25) * there, Vec3::new(at.x + x, y, 0.13));
+            let thin = 1.0 - (x.abs() / 0.8).powi(2);
+            let (long, base) = ((0.03 + 0.075 * b) * thin.max(0.25) * there, Vec3::new(at.x + x, y, -0.1));
             // Mostly icicles, and a few small crystals above.
             let tip = if c > 0.7 { Vec3::new(0.02 * (a - 0.5), long * 0.75, 0.0) } else { Vec3::new(0.0, -long, 0.0) };
             self.prism(base + tip, base, 0.0, 0.018 + 0.01 * b, 4, Vec3::X, 1.0, 1.0);
-            let half = Vec3::new(0.027, 0.0, 0.0);
+            let half = Vec3::new(0.046, 0.0, 0.0);
             self.put([base - half - Vec3::Y * 0.008, base + half - Vec3::Y * 0.008, base + half + Vec3::Y * 0.007], LIGHT, 0.75 * there);
             self.put([base - half - Vec3::Y * 0.008, base + half + Vec3::Y * 0.007, base - half + Vec3::Y * 0.007], LIGHT, 0.75 * there);
             let shine = ((p.t * (0.5 + a) + b * 9.0).sin()).max(0.0).powi(12);
