@@ -442,6 +442,12 @@ impl PoseBlender {
         self.free.play(way);
     }
 
+    /// The same, with her eyes still on what they were on.
+    pub fn play_on(&mut self, way: Arc<Move>) {
+        self.motion.drop_gesture();
+        self.free.play_on(way);
+    }
+
     pub fn set_conversation(&mut self, frame: ConvFrame) {
         self.conv = frame;
     }

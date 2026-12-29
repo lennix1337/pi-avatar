@@ -524,6 +524,11 @@ impl Free {
         self.now.is_some()
     }
 
+    /// From the metres of the protocol to hers.
+    pub fn size(&self) -> f32 {
+        self.rig.size()
+    }
+
     /// Something of it is still to be seen.
     pub fn is_moving(&self) -> bool {
         self.now.is_some() || self.rest.is_some()
@@ -534,6 +539,18 @@ impl Free {
         self.seen.get_mut().roll = [0.0; 2];
         (self.at, self.aimed) = (None, 0.0);
         self.now = Some(Playing { way, t: 0.0 });
+    }
+
+    /// The same, still looking at what she looked at.
+    pub fn play_on(&mut self, way: Arc<Move>) {
+        let (at, aimed) = (self.at, self.aimed);
+        self.play(way);
+        (self.at, self.aimed) = (at, aimed);
+    }
+
+    /// This very movement is the one in scene.
+    pub fn plays(&self, way: &Arc<Move>) -> bool {
+        self.now.as_ref().is_some_and(|p| Arc::ptr_eq(&p.way, way))
     }
 
     /// What she does now gives way: from the angle and speed each bone has.

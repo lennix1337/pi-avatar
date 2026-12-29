@@ -76,5 +76,10 @@ def show(id: int, to: dict[str, Any], how: str) -> dict[str, Any]:
     return {"t": "show", "id": id, "to": to, "how": how}
 
 
+def hush(seconds: float) -> dict[str, Any]:
+    """Ele quer silêncio por este tempo; 0: já pode."""
+    return {"t": "hush", "for": round(max(0.0, seconds))}
+
+
 def end(id: str) -> dict[str, Any]:
     return {"t": "end", "id": id}

@@ -8,6 +8,8 @@ use glam::{Quat, Vec3};
 use crate::motion::Library;
 use crate::props::{Cloud, PropVertex};
 
+pub mod toys;
+
 /// What `props.wgsl` makes of a triangle.
 const ICE: f32 = 1.0;
 const SNOW: f32 = 2.0;

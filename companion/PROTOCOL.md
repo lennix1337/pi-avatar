@@ -54,7 +54,7 @@ O `board` também pode trazer, todos opcionais:
 
 Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 
-`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`. O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
+`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (uma partida de bola de neve). O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
 
 `{"t":"attend","for":8.0}`: por quantos segundos ele pode falar sem chamá-la pelo nome; `0`, só chamando; `-1`, sempre. O corpo mostra isso junto do microfone. No `board`, `brief` é a tarefa em duas a quatro palavras, para o balão.
 
@@ -146,7 +146,7 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | `t` | Campos | Efeito |
 | --- | --- | --- |
 | `mood` | `name`, `level` (0..1) | o humor que dura horas: `calma` (o normal), `alegre`, `empolgada`, `carinhosa`, `manhosa` (quer atenção), `chateada`, `brava`, `sonolenta`. Muda o que ela faz parada, como anda, a cara de descanso. A emoção de uma fala vale por cima, enquanto dura |
-| `outfit` | `name` | a roupa: `padrao`, `pijama`, `inverno`, `festa`. Vem de `models/roupas/index.json`; nome que o corpo não tem, fica a de antes. Ela troca com um gesto de gelo, nunca num corte seco |
+| `outfit` | `name` | a roupa: `padrao`, `pijama`, `inverno`, `festa`. Vem de `models/roupas/index.json`; nome que o corpo não tem, fica a de antes. Ela troca com um gesto de gelo, nunca num corte seco: gira (sentada, abre os braços) e a geada sobe dos pés. No meio de uma escalada, queda, fala, gesto ou arrasto, ou com ele digitando, espera acabar |
 | `crew` | `spirits`: `[{id, name, color, look, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. `look` (0 a 9) é o enfeite e o jeito de voar, também fixos por nome; sem ele, o corpo escolhe. `task` cabe em uma linha. Lista vazia: ninguém |
 | `room` | `items`: `[{id, kind, label, at}]` | painel: as lembranças no quarto dela. `kind`: `trofeu`, `floco`, `livro`, `jogo`, `quadro`, `planta`, `presente`. `label` é uma frase curta para quando ele aponta; `at`, segundos desde 1970 |
 
@@ -155,12 +155,30 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | `t` | Campos | Significado |
 | --- | --- | --- |
 | `played` | `what`, `result`, `count` | uma brincadeira acabou. `what`: `snowball`, `chase`, `file`; `result`: `caught`, `missed`, `hit`, `gave`, `returned`; `count`: quantas seguidas. O cérebro quase sempre só guarda no humor; comentar é raro |
+| `played` | `kind` (só com `file` e `gave`) | o tipo do que ele deixou nos braços dela, e nada mais: `picture`, `document`, `video`, `audio`, `archive`, `program`, `folder`, `several`, `other`. O nome, o caminho e o conteúdo nunca saem do PC |
 | `crewtap` | `id` | ele clicou num espírito: ela conta no que aquele agente está |
+
+### Brincar com ela (só no pet, no modo pequeno)
+
+Ele pede (`trick` com `snowball`) ou, raramente, ela convida quando ele está parado e perto. Ele agarra a bola com o mouse e joga; ela corre, pula e pega, erra ou leva no rosto, e devolve em direção ao ponteiro, onde um clique a pega. Sacudir o ponteiro perto dela começa a perseguição; o ponteiro dele nunca é movido nem preso. Um arquivo arrastado até o corpo dela fica nos braços dela, e ele o arrasta de volta quando quiser. Tudo acaba quando ele digita, entra em chamada, abre algo em tela cheia, chama outra coisa dela ou pede silêncio.
+
+| `t` (cérebro → pet) | Campos | Efeito |
+| --- | --- | --- |
+| `file` | `id`, `do` (`open`, `show`, `return`) | o arquivo que está nos braços dela: abre no programa de costume, mostra na pasta ou devolve. Responde com `did`; `why` é `sem arquivo`, `programa` (o que executa nunca é aberto assim), `sumiu` ou `não abriu` |
+| `hush` | `for` (segundos) | ele pediu silêncio: a brincadeira em curso acaba e ela não convida enquanto durar; `0` libera. Vai também quando o corpo entra |
+
+`count` em `played` são as trocas seguidas da bola (as dela e as dele) ou quantas vezes ela pegou o ponteiro.
 
 ### De onde vem a turma
 
 O quadro só lista quem trabalha agora. Quem está lá é `working`; quem some dele fica `done` por 12 s e sai da lista; quem já trabalhou e é citado pelo nome numa pendência (`todo`) é `waiting`; das 22h às 7h, quem trabalhou nas últimas 16 h é `sleeping`. Sem sinal por um minuto, a lista esvazia. A primeira `crew` de uma conexão só mostra quem já estava lá; nas seguintes, quem chega em `working` sai das mãos dela (`crew_hand`) e quem passa a `done` traz uma luz para ela (`crew_light`). Os corpos mostram seis e contam o resto.
 
 ### Dentro do cérebro
+
+#### Uma roupa nova
+
+Para os corpos é só dado, sem código: `models/roupas/<nome>.glb` e uma linha em `models/roupas/index.json`, `"<nome>": {"file": "<nome>.glb", "of": "neve"}` (`of`, de qual personagem ela é, vale `neve` se faltar). O arquivo é um VRM 1.0 inteiro cujo segundo `buffer` é `../neve.vrm`: rosto, cabelo e pele são lidos de lá, não copiados. Por isso as roupas são refeitas quando `neve.vrm` muda (`scripts/build-roupas.mjs`); uma que não confere com ele é recusada, e ela fica com a que está. Ossos novos vão no fim da lista. O cérebro só manda os nomes de `OUTFITS`, em `vida.py`.
+
+O corpo guarda a última roupa (`outfit` no `pet.json`; `rikaRoupa` no navegador) e já nasce com ela. `RIKA_OUTFIT` escolhe uma nas capturas do pet. `[roupa:pijama]` é a etiqueta de quando ele pede, e chama `life.wear`.
 
 `brain/vida.py` é o dono do humor, da roupa e das lembranças. As outras partes só avisam: `life.feel("venda")` e `life.remember("trofeu", "Primeira venda do ano")`. Os acontecimentos: `venda`, `pronto`, `erro`, `elogio`, `bronca`, `carinho`, `brincou`, `assistiu`, `ganhou`, `perdeu`, `ignorada`, `voltou`.

@@ -1,7 +1,7 @@
 //! Native VRM 1.0 (GLB) loader, humanoid normalized bone rig, and morph target evaluator.
 //! Pure Rust and testable without a GPU device.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
@@ -24,6 +24,8 @@ pub const MAX_SKIN_JOINTS: usize = 512;
 const SKIRT_FALL: f32 = 1.0;
 /// The same for Neve's wide skirt, whose front hangs from the thighs: enough to rest on them.
 const WIDE_SKIRT_FALL: f32 = 0.5;
+/// And for the skirts of her outfits, long enough to lie over her lap.
+const LAP_FALL: f32 = 0.22;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -128,6 +130,8 @@ pub struct VrmModel {
     pub materials: Vec<VrmMaterial>,
     /// Scale and lift of the whole model, set by [`VrmModel::fit_to_window`].
     fit: (f32, f32),
+    /// Clothes over the body of another file: she stays as tall as she is there, whatever is on her head.
+    outfit: bool,
     /// A VRM 0.x file: it faces -Z.
     turned: bool,
     pub title: String,
@@ -141,6 +145,8 @@ pub struct VrmModel {
     /// The pictures of the file by glTF texture index, until `pack` or the GPU takes them.
     textures: HashMap<usize, DecodedTexture>,
     packed: HashMap<usize, PackedTexture>,
+    /// Where in the file of her body each picture is, by glTF texture index: her clothes share the ones they do not change.
+    pub shared: HashMap<usize, usize>,
     pub nodes: Vec<VrmNode>,
     pub topo_order: Vec<usize>,
     pub skins: Vec<VrmSkin>,
@@ -193,12 +199,18 @@ impl VrmModel {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path)
-            .map_err(|e| format!("failed to read VRM {}: {e}", path.display()))?;
-        Self::from_glb_bytes(&bytes)
+        Self::load_beside(path, &HashSet::new())
     }
 
-    pub fn from_glb_bytes(bytes: &[u8]) -> Result<Self, String> {
+    /// `there`: the shared pictures that are on the GPU already and need no reading.
+    pub fn load_beside(path: &Path, there: &HashSet<usize>) -> Result<Self, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("failed to read VRM {}: {e}", path.display()))?;
+        Self::from_glb_bytes(bytes, path.parent(), there)
+    }
+
+    /// `beside`: where the files it points at are. An outfit keeps her face and hair in the file of her own body.
+    fn from_glb_bytes(bytes: Vec<u8>, beside: Option<&Path>, there: &HashSet<usize>) -> Result<Self, String> {
         if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
             return Err("o arquivo não é um VRM".into());
         }
@@ -209,7 +221,7 @@ impl VrmModel {
         let mut document: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len])
             .map_err(|e| format!("formato que ainda não leio: failed to parse glTF JSON: {e}"))?;
         let turned = crate::vrm0::upgrade(&mut document);
-        let gltf: GltfRoot = serde_json::from_value(document)
+        let mut gltf: GltfRoot = serde_json::from_value(document)
             .map_err(|e| format!("formato que ainda não leio: failed to parse glTF JSON: {e}"))?;
 
         let bin_header = 20 + json_len;
@@ -219,7 +231,28 @@ impl VrmModel {
         let bin_len =
             u32::from_le_bytes(bytes[bin_header..bin_header + 4].try_into().unwrap()) as usize;
         let bin_start = bin_header + 8;
-        let bin = bytes.get(bin_start..bin_start + bin_len).ok_or("o arquivo está cortado")?;
+        let mut bin = bytes;
+        bin.truncate(bin_start + bin_len);
+        if bin.len() < bin_start + bin_len {
+            return Err("o arquivo está cortado".into());
+        }
+        bin.drain(..bin_start);
+        let outfit = gltf.buffers.len() > 1;
+        let mut starts = vec![0];
+        for other in gltf.buffers.iter().skip(1) {
+            let name = other.uri.as_deref().ok_or("falta uma parte do arquivo")?;
+            let part = std::fs::read(beside.unwrap_or(Path::new("")).join(name)).map_err(|e| format!("não li {name}: {e}"))?;
+            if part.len() != other.byte_length {
+                return Err(format!("{name} mudou depois que esta roupa foi feita"));
+            }
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            starts.push(bin.len());
+            bin.extend(part);
+        }
+        for view in &mut gltf.buffer_views {
+            view.byte_offset = Some(view.byte_offset.unwrap_or(0) + starts.get(view.buffer).copied().unwrap_or(usize::MAX / 2));
+        }
+        let bin = bin.as_slice();
 
         // 1. Parse node hierarchy and topological traversal order.
         let node_count = gltf.nodes.len();
@@ -310,11 +343,12 @@ impl VrmModel {
             }
         }
 
+        let wide = if outfit { LAP_FALL } else { WIDE_SKIRT_FALL };
         let skirt = gltf.nodes.iter().enumerate().filter_map(|(i, n)| match n.name.as_deref()? {
             "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => Some((i, "leftUpperLeg", SKIRT_FALL)),
             "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => Some((i, "rightUpperLeg", SKIRT_FALL)),
-            "Skirt_0_0" | "Skirt_1_0" => Some((i, "leftUpperLeg", WIDE_SKIRT_FALL)),
-            "Skirt_6_0" | "Skirt_7_0" => Some((i, "rightUpperLeg", WIDE_SKIRT_FALL)),
+            "Skirt_0_0" | "Skirt_1_0" => Some((i, "leftUpperLeg", wide)),
+            "Skirt_6_0" | "Skirt_7_0" => Some((i, "rightUpperLeg", wide)),
             _ => None,
         }).collect();
 
@@ -395,7 +429,9 @@ impl VrmModel {
 
         needed_textures.sort_unstable();
         needed_textures.dedup();
-        let mut textures = HashMap::new();
+        let (mut textures, mut shared) = (HashMap::new(), HashMap::new());
+        // The same place in the file of her body, whether it is this one or the one this points at.
+        let body = if outfit { starts.get(1).copied() } else { None };
         for tex_idx in needed_textures {
             if let Some(tex) = gltf.textures.get(tex_idx)
                 && let Some(img_idx) = tex.source
@@ -403,6 +439,14 @@ impl VrmModel {
                 && let Some(bv_idx) = img.buffer_view
                 && let Some(slice) = buffer_view_slice(&gltf, bin, bv_idx)
             {
+                let at = gltf.buffer_views[bv_idx].byte_offset.unwrap_or(0);
+                let place = body.map_or(Some(at + bin_start), |start| at.checked_sub(start));
+                if let Some(place) = place {
+                    shared.insert(tex_idx, place);
+                    if there.contains(&place) {
+                        continue;
+                    }
+                }
                 let decoded = decode_and_cap(slice, MAX_TEXTURE_DIM)?;
                 textures.insert(tex_idx, decoded);
             }
@@ -582,6 +626,7 @@ impl VrmModel {
             meshes,
             materials,
             fit: (1.0, 0.0),
+            outfit,
             hip_height,
             arms_open: if vrm_ext.meta.as_ref().and_then(|m| m.name.as_deref()) == Some("Neve") { 0.2 } else { 0.0 },
             turned,
@@ -590,6 +635,7 @@ impl VrmModel {
             hair,
             textures,
             packed: HashMap::new(),
+            shared,
             nodes,
             topo_order,
             skins,
@@ -609,12 +655,13 @@ impl VrmModel {
             let (mut top, mut bottom) = (f32::MAX, f32::MIN);
             for mesh in &self.meshes {
                 let skin = &skins[mesh.skin_index.unwrap_or(0)];
+                let hat = self.wears_over(mesh);
                 for v in mesh.primitives.iter().flat_map(|p| &p.vertices) {
                     let p = Vec3::from(v.position).extend(1.0);
                     let world: Vec4 = (0..4).map(|i| skin[v.joints[i] as usize] * p * v.weights[i]).sum();
                     let clip = view_proj * world;
                     let y = 0.5 - clip.y / clip.w * 0.5;
-                    (top, bottom) = (top.min(y), bottom.max(y));
+                    (top, bottom) = (if hat { top } else { top.min(y) }, bottom.max(y));
                 }
             }
             if bottom <= top {
@@ -624,6 +671,11 @@ impl VrmModel {
             self.fit.0 *= TALL / (bottom - top);
             self.fit.1 += (bottom - SOLES) * metres;
         }
+    }
+
+    /// The clothes of an outfit, hat and all, do not count for how tall she is.
+    fn wears_over(&self, mesh: &VrmMesh) -> bool {
+        self.outfit && mesh.name == "Body"
     }
 
     /// Her joints at rest, for what is not a clip.
@@ -642,22 +694,23 @@ impl VrmModel {
     pub fn figure(&self, poses: &crate::poses::PoseMap) -> Figure {
         let mut skins = vec![Vec::new(); self.skins.len()];
         let mut room = RigScratch::default();
-        let mut visit = |pose: &Pose, clip: Option<&ClipPose>, yaw: f32, see: &mut dyn FnMut(Vec3)| {
+        let mut visit = |pose: &Pose, clip: Option<&ClipPose>, yaw: f32, see: &mut dyn FnMut(Vec3, bool)| {
             self.evaluate_world_matrices(pose, clip, yaw, 0.0, &mut room);
             self.skin_from_world(&room.world, &mut skins);
             for mesh in &self.meshes {
                 let skin = &skins[mesh.skin_index.unwrap_or(0)];
+                let hat = self.wears_over(mesh);
                 // One vertex in three is plenty for an outline with a margin.
                 for v in mesh.primitives.iter().flat_map(|p| &p.vertices).step_by(3) {
                     let p = Vec3::from(v.position).extend(1.0);
                     let at: Vec4 = (0..4).map(|i| skin[v.joints[i] as usize] * p * v.weights[i]).sum();
-                    see(at.truncate());
+                    see(at.truncate(), hat);
                 }
             }
         };
         let idle = poses.get("idle").cloned().unwrap_or_default();
         let mut crown = f32::MIN;
-        visit(&idle, None, 0.0, &mut |p| crown = crown.max(p.y));
+        visit(&idle, None, 0.0, &mut |p, hat| crown = if hat { crown } else { crown.max(p.y) });
         let mut bones = Vec::new();
         let mut scratch = RigScratch::default();
         self.evaluate_world_matrices(&idle, None, 0.0, 0.0, &mut scratch);
@@ -670,7 +723,7 @@ impl VrmModel {
         let clips = crate::motion::library().extremes();
         let still = poses.values().map(|pose| (pose, None));
         for (pose, clip) in still.chain(clips.iter().map(|clip| (&idle, Some(clip)))) {
-            visit(pose, clip, 0.0, &mut |p| {
+            visit(pose, clip, 0.0, &mut |p, _| {
                 for lens in &lenses {
                     let nearer = lens.eye_z / (lens.eye_z - p.z).max(0.5);
                     half = half.max((p.x * nearer).abs());
@@ -684,7 +737,7 @@ impl VrmModel {
         half = half.max(aside * head / 1.318 * 1.08);
         top = top.max(head + above * head / 1.318 * 1.04);
         for yaw in [1i8, -1].map(crate::pet_state::facing_to_yaw_rad) {
-            visit(&idle, None, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
+            visit(&idle, None, yaw, &mut |p, _| half = half.max(p.x.abs() * 1.3));
         }
         figure.hips = self.hip_height * self.fit.0;
         figure.rig = self.rig();
@@ -905,6 +958,11 @@ impl VrmModel {
         }
         self.hair.step(&self.nodes, draped, &mut out.hair, world, world_rotations, dt, drift, live.floor);
         self.finish_frame(out);
+    }
+
+    /// Her clothes changed while she moved: the hair goes on from where it was.
+    pub(crate) fn keep_swinging(&self, frame: &mut RigFrame, was: &VrmModel, before: &RigFrame) {
+        self.hair.follow(&mut frame.hair, &was.hair, &before.hair);
     }
 
     /// Her face has brows, eyes and mouths of its own to move.
@@ -1289,6 +1347,8 @@ struct GltfRoot {
     #[serde(default)]
     accessors: Vec<GltfAccessor>,
     #[serde(default)]
+    buffers: Vec<GltfBuffer>,
+    #[serde(default)]
     buffer_views: Vec<GltfBufferView>,
     extensions: Option<GltfRootExtensions>,
 }
@@ -1520,7 +1580,16 @@ struct GltfSparseValues {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GltfBuffer {
+    uri: Option<String>,
+    byte_length: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GltfBufferView {
+    #[serde(default)]
+    buffer: usize,
     byte_offset: Option<usize>,
     byte_length: usize,
     byte_stride: Option<usize>,
