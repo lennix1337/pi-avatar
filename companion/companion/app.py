@@ -18,6 +18,7 @@ from .brain.initiative import NEAR_S, Harness, Initiative, Trigger, line_key, re
 from .brain.llm import LLM, LLMError, QUOTA_ERROR
 from .brain.memory import Memory
 from .brain.reflexes import Reflexes
+from .brain.reminders import Reminders
 from .brain.sense import Sense
 from .brain.tags import Segment, parse_segment
 from .config import Config
@@ -41,8 +42,10 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
 MAX_WRITTEN = 1500
-UNTIL = re.compile(r"\b(até|às|hora|horas|minuto|minutos|meia)\b", re.IGNORECASE)   # pedido com prazo precisa do relógio
+UNTIL = re.compile(r"\b(até|às|hora|horas|minuto|minutos|meia|amanhã|lembr\w*|avisa\w*|timer|alarme|despert\w*|chama)\b", re.IGNORECASE)   # pedido com prazo precisa do relógio
 HUSH_MIN, HUSH_MAX = 60, 24 * 60
+NO_TIME = "[confused] Não peguei direito esse lembrete. Me diz de novo o que é e a hora?"
+LATE_S = 180.0       # atraso que ela precisa explicar
 OWN_ODDS = 0.45     # entre um assunto dele e uma coisa dela
 CONTINUE_ODDS = 0.7
 STARTS = (
@@ -80,6 +83,7 @@ class Companion:
         self._pending_user: str | None = None
         self._image: str | None = None
         self.reflexes, self._ready_line = Reflexes(self.rng), ""
+        self.reminders = Reminders(memory.path.with_name("lembretes.json"))
         self._interrupt_note: str | None = None
         self._last_user_wall = 0.0
         self._last_band: str | None = None
@@ -222,6 +226,7 @@ class Companion:
         if self.work:
             self.work.begin_turn()
         context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
+        context += self.reminders.context()
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
@@ -332,6 +337,8 @@ class Companion:
         free = not (self.busy or (self.work and not self.server.connected) or self._leave_him())
         if self.eyes:
             self.eyes.tick(free or (self.sense.playing and not self.busy and self.server.connected))
+        if await self._remind():
+            return
         if self.memory.hushed:
             # Ele pediu silêncio: só volta o resultado do que ele mesmo pediu.
             if not self.busy and self.work and (trig := self.work.answer()):
@@ -369,6 +376,18 @@ class Companion:
         self.memory.data.subjects = [*told, key][-MAX_SUBJECTS:]
         self.memory.save()
         return Trigger("silence", f"ninguém falou durante um tempo. Puxe este assunto em uma ou duas frases curtas, com a sua opinião ou uma ideia concreta, como quem estava pensando nisso; não leia como relatório nem invente dado: {subject}")
+
+    async def _remind(self) -> bool:
+        """O lembrete passa por cima de silêncio, digitação e tela cheia: foi ele que pediu. Sem ninguém no PC, espera a volta."""
+        due = self.reminders.due()
+        if not due or self.busy or (self.work and not self.server.connected) or (self.sense.busy == "away" and self._leave_him()):
+            return False
+        at, text = due
+        late = self.reminders.clock() - at > LATE_S
+        self._ready_line = f"[serious] Era pras {time.strftime('%H:%M', time.localtime(at))}, mas você não estava: {text}" if late else f"[excited] {text}"
+        self.reminders.done()
+        await self._start_turn("reminder", "", trigger=Trigger("reminder", text))
+        return True
 
     def _obey(self, name: str, arg: str) -> bool:
         """Silêncio e assunto encerrado valem no código, não na boa vontade do modelo."""
@@ -486,6 +505,9 @@ class Companion:
                     self.turn_log.append(timing)
                 if user_text or kind == "wrote":
                     value.commands = [c for c in value.commands if not self._obey(*c)]
+                if not all(self.reminders.order(arg) for name, arg in value.commands if name == "lembrar" and user_text):
+                    await self._say_segment(parse_segment(NO_TIME))
+                    break
                 if self.work and user_text:
                     problem = None
                     for name, arg in value.commands:
