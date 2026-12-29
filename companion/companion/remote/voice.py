@@ -28,6 +28,7 @@ CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
 REPLY_S = 8.0               # depois que ela responde a ele, o tempo para emendar sem repetir o nome
 ANSWERING_S = 60.0          # enquanto a resposta não termina, ele ainda está na conversa
+NAME_MS = 900               # sem o ouvido do som, confere com este tanto de fala se a frase começou pelo nome dela
 AGAIN_S = 8.0               # chamou e ela não ouviu: ele repete dentro deste tempo
 EARLY_MS = 190              # nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
 END_MS = 450                # silêncio que encerra a fala quando não dá para saber se ele terminou
@@ -62,7 +63,8 @@ class Mic:
         self.clock = 0.0
         self.to_her = False
         self.early: asyncio.Future | None = None
-        self.named = False               # nesta fala, o som já disse que ele chamou
+        self.named = False               # nesta fala, ele já chamou por ela
+        self.checked = False             # a transcrição do começo desta fala já foi pedida
         self.over = False                # esta fala começou por cima da dela
         self.patience = END_MS
 
@@ -90,10 +92,11 @@ class Mic:
 
 
 class RemoteVoice(VoiceIO):
-    def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",), names: tuple[str, ...] = (), natural: NaturalVoice | None = None, name: Name | None = None):
+    def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",), names: tuple[str, ...] = (), natural: NaturalVoice | None = None, name: Name | None = None, by_sound: bool = False):
         self.natural = natural
         self._called = Spoken(names) if names else None
         self.name = name if names else None
+        self.by_sound = by_sound and self.name is not None
         self.lesson = Lesson(self.name) if self.name else None
         self._waiting: asyncio.TimerHandle | None = None
         self._missed: tuple[float, np.ndarray] | None = None   # uma fala curta que quase foi o nome
@@ -163,6 +166,17 @@ class RemoteVoice(VoiceIO):
         """Por quanto tempo ele pode falar sem chamar por ela; abaixo de zero, sempre."""
         return {"t": "attend", "for": round(max(0.0, self._talking_until - time.monotonic()), 1) if self._called else -1}
 
+    def _turn_to_him(self, mic: Mic) -> None:
+        """Chamada pelo nome, ela já se vira para ele, sem esperar o fim da frase."""
+        mic.named = True
+        if self.on_speech_start and not mic.to_her and not self._in_talk:
+            self.on_speech_start()
+
+    async def _by_name(self, mic: Mic, said: np.ndarray) -> None:
+        text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, said)
+        if self._called.called(text, None) and mic.checked and not mic.named and mic.segmenter.in_turn:
+            self._turn_to_him(mic)
+
     def _on_body(self, body: Body, msg: dict) -> None:
         kind = msg["t"]
         if kind == "text" and isinstance(msg.get("text"), str) and msg["text"].strip():
@@ -174,14 +188,16 @@ class RemoteVoice(VoiceIO):
             if not 8000 <= rate <= 96000:
                 return
             audio = np.frombuffer(base64.b64decode(msg.get("pcm", "")), "<i2").astype(np.float32) / 32768
-            mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad(), Ear(self.name) if self.name else None))
+            mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad(), Ear(self.name) if self.by_sound else None))
             mic.to_her = msg.get("to_her") is True
             self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
-            if self.name and not mic.named and mic.segmenter.in_turn and self.name.heard(mic.note) == 2:
-                mic.named = True
-                log.info("o nome, pelo som: %.1f %.1f", *mic.note)
-                if self.on_speech_start and not mic.to_her and not self._in_talk:
-                    self.on_speech_start()      # ela já se vira para ele, sem esperar o fim da frase
+            if self.by_sound:
+                if not mic.named and mic.segmenter.in_turn and self.name.heard(mic.note) == 2:
+                    log.info("o nome, pelo som: %.1f %.1f", *mic.note)
+                    self._turn_to_him(mic)
+            elif self.on_speech_start and not mic.checked and not mic.to_her and not self._in_talk and (said := mic.segmenter.spoken(NAME_MS)) is not None:
+                mic.checked = True
+                self._spawn(self._by_name(mic, said))
             self._ahead(mic)
         elif kind == "mic_off":
             self._on_leave(body)
@@ -212,10 +228,10 @@ class RemoteVoice(VoiceIO):
             if self.teaching:
                 self._in_class(mic, kind, value)
                 continue
-            to_her = to_her or self._in_talk
-            sound = self.name.heard(mic.note) if self.name and mic else None
+            to_her = to_her or self._in_talk or bool(mic and mic.named and not self.by_sound)
+            sound = self.name.heard(mic.note) if self.by_sound and mic else None
             if kind != "start" and mic:
-                mic.named = False
+                mic.named = mic.checked = False
             if kind == "start" and to_her and self.on_speech_start:
                 self.on_speech_start()
             elif kind == "drop":
@@ -240,7 +256,7 @@ class RemoteVoice(VoiceIO):
         text = await (early or asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, audio))
         log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
         called = bool(self._called) and self._called.called(text, sound)
-        if self.name:
+        if self.by_sound:
             self._remember(called and sound == 2 and self._called.says(text) == 2, called, sound, call, audio.size / MIC_SR)
         if called and sound == 2:
             text = self._called.named(text)

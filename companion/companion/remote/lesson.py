@@ -24,7 +24,7 @@ TALK = (
 START = "[excited] Ebaa, aula! Eu peço, você fala, um de cada vez. Pra dar um tempo, é só dizer chega."
 RESUME = "[happy] Vamos de onde a gente parou!"
 PAUSE = "[happy] Tá, paramos aqui. Eu guardei até onde fomos: é só dizer continua a aula."
-DONE = "[happy] Pronto, decorei! Agora me chama do seu jeito, que eu te escuto melhor."
+DONE = "[happy] Pronto, guardei o seu jeito de me chamar!"
 FORGOT = "[sad] Tá bom, apaguei a sua voz. Se quiser, me ensina de novo."
 TRIES = 3            # tomadas ruins no mesmo pedido até ela seguir em frente
 FEWEST = 4           # chamadas boas sem as quais não há o que aprender
@@ -70,8 +70,9 @@ class Lesson:
         calling = self.name.step < len(CALLS)
         problem = self._problem(audio, calling) or (None if calling or len(text.split()) > 3 else "Foi muito curtinha. Repete a frase inteira?")
         if calling and not problem:
-            audio = self.name.inside(audio)
-            problem = None if audio is not None else "Hmm, não ouvi o meu nome aí. Fala de novo?"
+            # Na última tentativa vale assim mesmo: a voz que ela ainda não reconhece é a que mais precisa ser aprendida.
+            call = self.name.inside(audio, self._bad == TRIES - 1)
+            audio, problem = (call, None) if call is not None else (audio, "Hmm, não ouvi o meu nome aí. Fala de novo?")
         if problem and self._bad < TRIES - 1:
             self._bad += 1
             return f"[confused] {problem}"

@@ -53,7 +53,9 @@ class Spoken:
         return bool(self._before.search(text[:m.start()])) and not re.match(r"\s+(?:em|de|e)\b", text[m.end():])
 
     def called(self, text: str, sound: int | None) -> bool:
-        """O texto e o som juntos. Sem o ouvido (`sound` None), vale o texto."""
+        """O texto e o som juntos. Sem o ouvido do som (`sound` None), basta qualquer uma das palavras no texto."""
+        if sound is None:
+            return bool(self._like.search(text))
         says = self.says(text)
         return says == 2 or (says == 1 and sound != 0) or (says == 0 and (sound == 2 or sound == 1 and any(self._calls(text, m) for m in self._near.finditer(text))))
 
@@ -124,12 +126,12 @@ class Name:
             return 0
         return 2 if note[0] >= SURE or note[1] >= HIS_SURE else 1 if note[0] >= MAYBE or note[1] >= HIS_MAYBE else 0
 
-    def inside(self, take: np.ndarray) -> np.ndarray | None:
+    def inside(self, take: np.ndarray, anyway: bool = False) -> np.ndarray | None:
         """O pedaço da gravação em que está o nome. Na aula ele é esperado, então basta o talvez."""
         hidden, ends = self.track(self._padded(take))
         notes = hidden @ self.general
         at = int(notes.argmax())
-        if not self.heard((float(notes[at]),) * 2):
+        if not anyway and not self.heard((float(notes[at]),) * 2):
             return None
         end = int((ends[at] - LEAD_S) * MIC_SR)
         return take[max(0, end - int(1.2 * MIC_SR)):end + MIC_SR // 4]

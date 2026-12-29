@@ -111,7 +111,7 @@ def create_remote(cfg: Config):
 
     server.on_act = on_act
     voice = RemoteVoice(server, Speech(r.voice, r.steps, r.threads, NeuralVoice(r.neural_voice, r.pitch, r.rate) if r.neural_voice else None, openers(cfg.user_name)), SileroOnnx, FILLERS, tuple(r.names),
-                       NaturalVoice(r.natural_voice, FILLERS) if r.natural_voice else None, load_name(cfg.profile / "voz"))
+                       NaturalVoice(r.natural_voice, FILLERS) if r.natural_voice else None, load_name(cfg.profile / "voz"), r.name_by_sound)
     before = server.greeting
     server.greeting = lambda: [*before(), voice.attending()]
     return voice, server, work
