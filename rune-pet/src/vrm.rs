@@ -9,6 +9,7 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
 use crate::conversation::FEATURES;
+use crate::free::Rig;
 use crate::motion::ClipPose;
 use crate::poses::{EvaluatedPose, Pose};
 use crate::springs::{SpringBone, SpringState, Springs};
@@ -625,6 +626,18 @@ impl VrmModel {
         }
     }
 
+    /// Her joints at rest, for what is not a clip.
+    fn rig(&self) -> Rig {
+        let mut world = vec![Mat4::IDENTITY; self.nodes.len()];
+        for &i in &self.topo_order {
+            let n = &self.nodes[i];
+            let local = Mat4::from_scale_rotation_translation(n.rest_scale, n.rest_rotation, n.rest_translation);
+            world[i] = n.parent.map_or(local, |p| world[p] * local);
+        }
+        let facing = if self.turned { Vec3::new(-1.0, 1.0, -1.0) } else { Vec3::ONE };
+        Rig::new(|bone| Some(world[self.humanoid_bones.get(bone)?.node_index].w_axis.truncate() * facing), self.fit)
+    }
+
     /// How much room she needs, over every pose, once fitted.
     pub fn figure(&self, poses: &crate::poses::PoseMap) -> Figure {
         let mut skins = vec![Vec::new(); self.skins.len()];
@@ -674,6 +687,7 @@ impl VrmModel {
             visit(&idle, None, yaw, &mut |p| half = half.max(p.x.abs() * 1.3));
         }
         figure.hips = self.hip_height * self.fit.0;
+        figure.rig = self.rig();
         figure.half = half + Figure::MARGIN;
         figure.top = top + Figure::MARGIN;
         figure
@@ -719,8 +733,8 @@ impl VrmModel {
     }
 
     /// Only an arm that hangs opens; a raised one stays as it is.
-    fn open_arm(&self, turn: Quat, side: f32) -> Quat {
-        let hangs = ((-(turn * (Vec3::X * side)).y - 0.72) / 0.2).clamp(0.0, 1.0);
+    fn open_arm(&self, turn: Quat, side: f32, placed: f32) -> Quat {
+        let hangs = ((-(turn * (Vec3::X * side)).y - 0.72) / 0.2).clamp(0.0, 1.0) * (1.0 - placed);
         Quat::from_rotation_z(side * self.arms_open * hangs) * turn
     }
 
@@ -748,8 +762,8 @@ impl VrmModel {
                 // Without that bone, the one below does its part.
                 let turn = if name == "chest" && no_upper_chest { turn * upper_chest } else { turn };
                 let turn = match name {
-                    "leftUpperArm" => self.open_arm(turn, 1.0),
-                    "rightUpperArm" => self.open_arm(turn, -1.0),
+                    "leftUpperArm" => self.open_arm(turn, 1.0, clip.placed[0]),
+                    "rightUpperArm" => self.open_arm(turn, -1.0, clip.placed[1]),
                     _ => turn,
                 };
                 local_rotations[rig.node_index] = self.local_turn(rig, turn);

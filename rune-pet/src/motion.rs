@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use glam::{EulerRot, Quat, Vec3};
 use serde::Deserialize;
@@ -120,8 +120,8 @@ struct Clip {
     /// `[time, open, round]` and `[time, left, right]` lids.
     mouth: Keys<3>,
     eyes: Keys<3>,
-    props: Vec<Prop>,
-    fx: Vec<Cloud>,
+    props: Vec<Arc<Prop>>,
+    fx: Vec<Arc<Cloud>>,
     reach: [f32; 2],
     seconds: f32,
     /// Its index says where it takes her.
@@ -165,7 +165,7 @@ pub struct Acting {
     pub features: [f32; 4],
     pub props: Vec<Shown>,
     /// Each with its moment and its strength.
-    pub clouds: Vec<(&'static Cloud, f32, f32)>,
+    pub clouds: Vec<(Arc<Cloud>, f32, f32)>,
 }
 
 /// All the clips, by name.
@@ -302,7 +302,7 @@ impl Library {
             let steps: Vec<_> = clip.frames.iter().step_by(3).map(|f| (f, reach(f))).collect();
             let mut keep = |key: &dyn Fn(&[Vec3; 2]) -> f32| {
                 if let Some((frame, _)) = steps.iter().max_by(|a, b| key(&a.1).total_cmp(&key(&b.1))) {
-                    out.push(ClipPose { turns: named(frame, &clip.has), hips: frame.hips });
+                    out.push(ClipPose { turns: named(frame, &clip.has), hips: frame.hips, ..ClipPose::default() });
                 }
             };
             keep(&|h| h[0].x);
@@ -322,6 +322,8 @@ fn named(frame: &Frame, has: &[bool; N]) -> Vec<(&'static str, Quat)> {
 pub struct ClipPose {
     pub turns: Vec<(&'static str, Quat)>,
     pub hips: Vec3,
+    /// How much each hand, left and right, is where something put it: that arm stays as it is told.
+    pub placed: [f32; 2],
 }
 
 // -------------------------------------------------------------------------------- the file
@@ -477,8 +479,8 @@ fn read_clip(bytes: &[u8], entry: Entry, goes: bool) -> Result<Clip, String> {
         face: EmotionKind::from_name(&entry.face),
         mouth: entry.mouth,
         eyes: entry.eyes,
-        props: entry.props,
-        fx: entry.fx,
+        props: entry.props.into_iter().map(Arc::new).collect(),
+        fx: entry.fx.into_iter().map(Arc::new).collect(),
         reach: entry.reach,
         looped: entry.looped,
         fade_in: entry.fade_in,
@@ -558,22 +560,22 @@ pub struct Motion {
     pub elsewhere: f32,
 }
 
-fn turn_vector(q: Quat) -> Vec3 {
+pub(crate) fn turn_vector(q: Quat) -> Vec3 {
     let q = if q.w < 0.0 { -q } else { q };
     q.to_scaled_axis()
 }
 
 /// What is left of a bone's previous source: how far and how fast it was from the new one.
 #[derive(Clone, Copy, Debug, Default)]
-struct Rest {
-    from: Vec3,
-    speed: Vec3,
-    age: f32,
-    lasts: f32,
+pub(crate) struct Rest {
+    pub from: Vec3,
+    pub speed: Vec3,
+    pub age: f32,
+    pub lasts: f32,
 }
 
 impl Rest {
-    fn step(&mut self, dt: f32) -> Vec3 {
+    pub fn step(&mut self, dt: f32) -> Vec3 {
         self.age += dt;
         if self.age >= self.lasts {
             return Vec3::ZERO;
@@ -881,10 +883,22 @@ impl Motion {
                 out.features[first] = out.features[first].max(a * weight);
                 out.features[first + 1] = out.features[first + 1].max(b * weight);
             }
-            out.clouds.extend(clip.fx.iter().filter(|c| (c.from..c.until).contains(&t)).map(|c| (c, t, weight)));
-            out.props.extend(clip.props.iter().map(|prop| Shown { prop, t, weight }));
+            out.clouds.extend(clip.fx.iter().filter(|c| (c.from..c.until).contains(&t)).map(|c| (c.clone(), t, weight)));
+            out.props.extend(clip.props.iter().map(|prop| Shown { prop: prop.clone(), t, weight }));
         }
         out
+    }
+
+    /// Something else takes its place.
+    pub fn drop_gesture(&mut self) {
+        if let Some(gone) = self.gesture.take() {
+            self.leaving = Some((gone, FADE_SEC));
+        }
+    }
+
+    /// She does something of her own over the clips: they keep to the plain one until it is over, and a while after.
+    pub fn keep_plain(&mut self) {
+        self.next_variation = self.next_variation.max(4.0);
     }
 
     /// Clips are there and none of them is a gesture right now.
@@ -909,6 +923,6 @@ impl Motion {
                 (BONES[i], extra * self.out.turns[i])
             })
             .collect();
-        Some(ClipPose { turns, hips: self.out.hips })
+        Some(ClipPose { turns, hips: self.out.hips, ..ClipPose::default() })
     }
 }

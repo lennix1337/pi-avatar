@@ -43,6 +43,11 @@ pub fn set_open(open: bool) {
     config::save_eyes(open);
 }
 
+/// The window he works in, when she may look at it.
+pub fn front() -> Option<win32::FrontWindow> {
+    win32::front_window().filter(|w| open() && !w.secret && !private(&w.title, &w.program))
+}
+
 /// Nobody is there: what changes on the screen is news to no one.
 pub fn set_alone(alone: bool) {
     ALONE.store(alone, Ordering::Relaxed);
@@ -79,7 +84,7 @@ fn run(asked: &Receiver<u64>) {
             }
             continue;
         }
-        let front = win32::front_window().filter(|w| !w.secret && !private(&w.title, &w.program));
+        let front = front();
         if let Some(id) = id {
             companion::send(protocol::glance_line(id, &front.map(|w| glance(&w)).unwrap_or_default()));
             continue;

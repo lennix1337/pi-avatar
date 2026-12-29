@@ -20,6 +20,7 @@ mod config;
 mod conversation;
 mod delight;
 mod eyes;
+mod free;
 mod gait;
 mod harness;
 mod ice;
@@ -37,10 +38,12 @@ mod reflex;
 mod protocol;
 mod renderer;
 mod sense;
+mod show;
 mod sound;
 mod springs;
 mod stream;
 mod stunt;
+mod target;
 mod vrm;
 mod vrm0;
 mod win32;
@@ -282,6 +285,10 @@ pub struct PetAppState {
     pretend_beat: Option<beat::Beat>,
     /// Seconds without input on this PC, and the hour.
     idle_and_hour: Option<(u32, u16)>,
+    /// What she goes to show him.
+    show: Option<show::Show>,
+    /// What the movement in scene points at.
+    aim: Option<target::Hunt>,
 }
 
 impl PetAppState {
@@ -303,6 +310,7 @@ impl PetAppState {
         conv.set_clips(motion::library().gestures());
         let mut blender = PoseBlender::new(library.poses, snap.pose, snap.expression, snap.facing);
         blender.set_faces(conv.emotions().clone());
+        blender.free.set_rig(figure.rig);
         let root = find_avatar_root();
         let seed = if rune::is_headless() { 7 } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos()) };
 
@@ -345,6 +353,8 @@ impl PetAppState {
             dance: None,
             pretend_beat: None,
             idle_and_hour: None,
+            show: None,
+            aim: None,
             root,
             next: None,
             chosen_here: false,
@@ -569,6 +579,7 @@ impl PetAppState {
         {
             self.stream.figure = next.figure;
             self.pet.set_hips(hips_in_points(&next.figure));
+            self.blender.free.set_rig(next.figure.rig);
             self.stream.leaving = false;
             self.next_model = Some(next.next);
         }
@@ -851,6 +862,8 @@ impl PetAppState {
             self.refresh_live_desktop_environment(now_sec);
         }
         self.mind_him(now_sec, dt_sec);
+        self.step_show(dt_sec);
+        self.step_aim(dt_sec);
         if self.sense_desktop && !rune::is_headless() && now_sec >= self.next_sense_t {
             self.next_sense_t = now_sec + 1.0;
             self.idle_and_hour = win32::local_idle_and_hour();
@@ -910,9 +923,9 @@ impl PetAppState {
             night: self.idle_and_hour.is_some_and(|(_, hour)| !(6..23).contains(&hour)),
         };
         self.pet.set_feeling(feeling);
-        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager() || self.dancing);
+        self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager() || self.dancing || self.show.is_some() || self.blender.free.is_playing());
         let mut snap = self.pet.step(dt_sec);
-        let at_ease = matches!(snap.mode, PetMode::Idle | PetMode::Sit) && snap.cue.is_none() && mood_override.is_none() && !talking && !big && !self.card_shown && !self.drag_active && !self.manners.calm && !self.stream.away;
+        let at_ease = matches!(snap.mode, PetMode::Idle | PetMode::Sit) && snap.cue.is_none() && mood_override.is_none() && !talking && !big && !self.card_shown && !self.drag_active && !self.manners.calm && !self.stream.away && self.show.is_none() && !self.blender.free.is_playing();
         let dance = self.dancer.step(dt_sec, self.pretend_beat.or_else(beat::now), at_ease, snap.mode == PetMode::Sit);
         self.dancing = dance.is_some() && snap.mode == PetMode::Idle;
         self.dance = dance;
@@ -958,7 +971,8 @@ impl PetAppState {
         let gaze_active = !snap.walking
             && !eyes_closed
             && !self.drag_active
-            && !matches!(snap.mode, PetMode::Fall | PetMode::Climb);
+            && !matches!(snap.mode, PetMode::Fall | PetMode::Climb)
+            && self.blender.free.eyes().is_none();
 
         self.blender.step(BlenderInput {
             dt_sec,
@@ -974,7 +988,7 @@ impl PetAppState {
             neck_yaw: if gaze_active { self.delight.neck_yaw } else { 0.0 },
             neck_pitch: if gaze_active { self.delight.neck_pitch } else { 0.0 },
             chest_yaw: if gaze_active { self.delight.chest_yaw } else { 0.0 },
-            eyes: if gaze_active { self.delight.eyes } else { [0.0; 2] },
+            eyes: if gaze_active { self.delight.eyes } else { self.blender.free.eyes().unwrap_or_default() },
             cursor_attention: gaze_active && self.delight.cursor_proximity > 0.1,
             harness_mood: mood_override.map(|(mood, _, _, _)| mood),
             ambient_drowsiness: self.ambient_drowsiness,
@@ -1108,6 +1122,17 @@ impl PetAppState {
                     self.open_url = Some(url.clone());
                 }
             }
+            Incoming::Move(way) if !self.stream.away && !self.pet.is_paused() => self.play(way.clone()),
+            Incoming::Show { id, to, how } => {
+                self.show(*id, to.clone(), *how);
+                if self.elsewhere || self.stream.away || self.pet.is_paused() {
+                    self.end_show("não estou na tela");
+                }
+            }
+            Incoming::Stop => {
+                self.end_show("parada");
+                self.blender.free.end();
+            }
             Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
@@ -1119,6 +1144,8 @@ impl PetAppState {
                 }
             }
             Incoming::Lost => {
+                self.end_show("");
+                self.blender.free.end();
                 self.elsewhere = false;
                 self.told = ("", String::new(), String::new());
                 self.set_board_mood(None);
@@ -2303,6 +2330,9 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     let board = |state: &str, pending: u32| format!(r#"{{"t":"board","state":"{state}","title":"","step":"","agents":[],"pending":{pending},"said":"","panel":""}}"#);
     let (x, y) = s.pet.anchor();
     let mut self_at = (0, 0);
+    // `lines`: what a file says, `seconds json` in each line; `RIKA_STUNT` seats her first, `RIKA_WINDOW` puts a window there.
+    let said: Vec<(usize, String)> = std::env::var("RIKA_LINES").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().lines()
+        .filter_map(|l| l.split_once(' ').and_then(|(at, l)| Some(((at.parse::<f32>().ok()? * 60.0) as usize, l.to_string())))).collect();
     let mut trace = std::env::var("RIKA_TRACE").ok().map(|path| Trace::new(s, path));
     for i in 0..(seconds * 60.0).round() as usize {
         match (story, i) {
@@ -2311,6 +2341,18 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 let gait = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
                 let (at, facing) = match story { "go-right" => (900.0, 1), "go-left" => (1300.0, -1), _ => (1900.0, 1) };
                 s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
+            }
+            ("lines", _) => {
+                if i == 0 && let Ok(what) = std::env::var("RIKA_WINDOW") {
+                    let n: Vec<i32> = what.split(' ').filter_map(|v| v.parse().ok()).collect();
+                    let &[x, y, width, height] = n.as_slice() else { return };
+                    s.pet.sync_window_candidates(&[WindowCandidate { id: 9, rect: Rect { x, y, width, height }, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true; 2] }]);
+                }
+                if i == 0 && std::env::var("RIKA_STUNT").is_ok() {
+                    let (how, edge, from) = stunt_of("hop 300");
+                    s.pet.show_climb(how, 1000.0, edge, from);
+                }
+                said.iter().filter(|l| l.0 == i).for_each(|l| line(s, &l.1));
             }
             ("climb", 12) => {
                 let (how, edge, from) = stunt_of("side 620");
@@ -2392,7 +2434,7 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     s.preview_motion = true;
     let snap = s.pet.snapshot();
     let (x, y, w, h) = s.view.region();
-    eprintln!("region {x} {y} {w} {h} mouth {:?} {}", snap.mode, snap.pose);
+    eprintln!("region {x} {y} {w} {h} mouth {:?} {} canvas {} {}", snap.mode, snap.pose, s.view.canvas.x, s.view.canvas.y);
 }
 
 /// "a", lips shut, "o", "i": 60 frames a second, as the companion sends.
@@ -2476,6 +2518,10 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--time-launch") {
         return launch::time();
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, what, title, text] = args.as_slice() && what == "--time-find" {
+        return target::time(title, text);
     }
     if std::env::args().any(|a| a == "--time-beat") {
         return beat::time();
