@@ -28,19 +28,29 @@ struct Beat {
     mirror: bool,
 }
 
+impl Beat {
+    /// Ahead and up at `t`. A clip that was made going straight up still has to take her aside when its size says so.
+    fn at(&self, t: f32) -> [f32; 2] {
+        let [ahead, up] = self.way.root(t);
+        if self.size.is_none() || self.way.reach().abs() > 1e-3 {
+            return [ahead, up];
+        }
+        let k = ((t - self.from) / (self.to - self.from).max(1e-3)).clamp(0.0, 1.0);
+        [k * k * (3.0 - 2.0 * k), up]
+    }
+}
+
 /// A row of clips, one after the other.
 #[derive(Clone, Debug)]
 pub struct Stunt {
     beats: VecDeque<Beat>,
     t: f32,
     mirror: bool,
-    /// Off the floor: what she holds on to takes her along.
-    pub holds: bool,
 }
 
 impl Stunt {
     pub fn new(mirror: bool) -> Self {
-        Self { beats: VecDeque::new(), t: 0.0, mirror, holds: false }
+        Self { beats: VecDeque::new(), t: 0.0, mirror }
     }
 
     fn add(&mut self, moves: &'static Moves, name: &str, rounds: f32, size: Option<[f32; 2]>, pace: f32) {
@@ -101,11 +111,12 @@ impl Stunt {
         self.beats.front().map(|b| Cue { clip: b.clip, t: self.t, mirror: b.mirror, whole: true })
     }
 
-    /// The window moved before she took off: the leap goes to where it is now.
-    pub fn aim(&mut self, by: [f32; 2]) {
-        if let Some(size) = self.beats.iter_mut().find_map(|b| b.size.as_mut()) {
-            *size = [size[0] + by[0], size[1] + by[1]];
-        }
+    /// The window moved before her last leap: it goes to where the window is now. False when no leap is left, and what
+    /// she holds on to takes her along.
+    pub fn aim(&mut self, by: [f32; 2]) -> bool {
+        let Some(size) = self.beats.iter_mut().skip(1).rev().find_map(|b| b.size.as_mut()) else { return false };
+        *size = [size[0] + by[0], size[1] + by[1]];
+        true
     }
 
     /// How far it took her in `dt`: across the screen and up; and whether there is more.
@@ -113,7 +124,7 @@ impl Stunt {
         let (mut moved, mut left) = ([0.0; 2], dt);
         while let Some(beat) = self.beats.front().copied() {
             let now = (left * beat.pace).min(beat.to - self.t);
-            let (a, b) = (beat.way.root(self.t), beat.way.root(self.t + now));
+            let (a, b) = (beat.at(self.t), beat.at(self.t + now));
             for i in 0..2 {
                 moved[i] += (b[i] - a[i]) * beat.size.map_or(if i == 0 && beat.mirror { -1.0 } else { 1.0 }, |s| s[i]);
             }
@@ -123,7 +134,6 @@ impl Stunt {
                 return (moved, true);
             }
             self.beats.pop_front();
-            self.holds = true;
             self.t = self.beats.front().map_or(0.0, |b| b.from);
         }
         (moved, false)

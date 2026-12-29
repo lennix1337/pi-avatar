@@ -61,7 +61,7 @@ pub struct Piece {
     pub shape: Shape,
     /// On the desktop, in pixels.
     pub at: (f32, f32),
-    /// Pixels from `at` up, for the pillar.
+    /// Pixels from `at` up, for the pillar and the frost.
     pub tall: f32,
     /// Its age; before 0 it is not there yet.
     pub t: f32,
@@ -69,12 +69,15 @@ pub struct Piece {
     pub until: f32,
     pub mirror: bool,
     pub follow: Follow,
+    /// Where the edge begins and ends on the desktop, for the frost, and whether its corners are there.
+    pub span: (f32, f32),
+    pub ends: [bool; 2],
     pub seed: u32,
 }
 
 impl Piece {
     pub fn new(shape: Shape, at: (f32, f32), after: f32, lasts: f32) -> Self {
-        Self { shape, at, tall: 0.0, t: -after, until: lasts, mirror: false, follow: Follow::Nothing, seed: (at.0 as i32 as u32).wrapping_mul(2_654_435_761) ^ (at.1 as i32 as u32) }
+        Self { shape, at, tall: 0.0, t: -after, until: lasts, mirror: false, follow: Follow::Nothing, span: (at.0 - 90.0, at.0 + 90.0), ends: [false; 2], seed: (at.0 as i32 as u32).wrapping_mul(2_654_435_761) ^ (at.1 as i32 as u32) }
     }
 
     pub fn mirrored(self, mirror: bool) -> Self {
@@ -116,6 +119,22 @@ impl Ice {
         self.pieces.push(piece);
     }
 
+    pub fn has(&self, which: impl Fn(&Piece) -> bool) -> bool {
+        self.pieces.iter().any(which)
+    }
+
+    /// Something of it is on its way. Frost that has grown only glitters, for as long as she sits there.
+    pub fn moves(&self) -> bool {
+        self.has(|p| p.shape != Shape::Frost || p.t < 6.0 || p.t > p.until)
+    }
+
+    /// The frost keeps to this edge.
+    pub fn along(&mut self, span: (f32, f32), ends: [bool; 2]) {
+        for p in self.pieces.iter_mut().filter(|p| p.shape == Shape::Frost) {
+            (p.span, p.ends) = (span, ends);
+        }
+    }
+
     pub fn step(&mut self, dt: f32, her: (f32, f32)) {
         for p in &mut self.pieces {
             p.t += dt;
@@ -154,7 +173,8 @@ impl Ice {
                 Shape::Snow | Shape::Shield => (1.6, 1.4, 0.4),
                 _ => (0.8, 0.8, 0.5),
             });
-            for (o, v) in out.iter_mut().zip([aside - at.x - half, at.x + aside - half, at.y + up - top, down - at.y + place.floor]) {
+            let (left, right) = if p.shape == Shape::Frost { ((p.at.0 - p.span.0) / place.k + 0.25, (p.span.1 - p.at.0) / place.k + 0.25) } else { (aside, aside) };
+            for (o, v) in out.iter_mut().zip([left - at.x - half, at.x + right - half, at.y + up - top, down - at.y + place.floor]) {
                 *o = o.max(v);
             }
         }
@@ -421,7 +441,7 @@ impl Work {
             Shape::Slab { slope } => self.slab(p, at, slope),
             Shape::Snow => self.snow(p, at),
             Shape::Shield => self.shield(p, at),
-            Shape::Frost => self.frost(p, at),
+            Shape::Frost => self.frost(p, at, place.k),
             Shape::Spirits => self.spirits(p, at),
             Shape::Trail => self.trail(p, at),
         }
@@ -553,28 +573,50 @@ impl Work {
         self.dust(p, at + Vec3::Y * 0.2, 1.6, 0.5, 22);
     }
 
-    fn frost(&mut self, p: &Piece, at: Vec3) {
-        // From the middle to both sides, on the edge she sits on.
-        let y = at.y + 0.745;
-        let spread = smooth(p.t / 1.6) * 0.8;
-        for i in 0..26u32 {
-            let [a, b, c] = [0, 1, 2].map(|n| hash(p.seed, i * 3 + n));
-            let x = (i as f32 / 25.0 - 0.5) * 1.5 + 0.03 * (a - 0.5);
-            let there = smooth((spread - x.abs()) * 9.0);
-            if there <= 0.0 {
-                continue;
-            }
-            let thin = 1.0 - (x.abs() / 0.8).powi(2);
-            let (long, base) = ((0.03 + 0.075 * b) * thin.max(0.25) * there, Vec3::new(at.x + x, y, -0.1));
-            // Mostly icicles, and a few small crystals above.
-            let tip = if c > 0.7 { Vec3::new(0.02 * (a - 0.5), long * 0.75, 0.0) } else { Vec3::new(0.0, -long, 0.0) };
-            self.prism(base + tip, base, 0.0, 0.018 + 0.01 * b, 4, Vec3::X, 1.0, 1.0);
-            let half = Vec3::new(0.046, 0.0, 0.0);
-            self.put([base - half - Vec3::Y * 0.008, base + half - Vec3::Y * 0.008, base + half + Vec3::Y * 0.007], LIGHT, 0.75 * there);
-            self.put([base - half - Vec3::Y * 0.008, base + half + Vec3::Y * 0.007, base - half + Vec3::Y * 0.007], LIGHT, 0.75 * there);
-            let shine = ((p.t * (0.5 + a) + b * 9.0).sin()).max(0.0).powi(12);
-            if shine > 0.05 && self.broken == 0.0 {
-                self.star(base + Vec3::new(0.0, 0.01, 0.05), 0.035, a, shine * there);
+    /// Along the whole edge, from her to both corners, and a little way down the sides.
+    fn frost(&mut self, p: &Piece, at: Vec3, k: f32) {
+        // It grows behind her skirt, and the lens draws what is further away smaller: so much larger, it lands on the edge.
+        const BEHIND: f32 = 0.26;
+        let lens = crate::stream::Lens::small();
+        let far = 1.0 + BEHIND / lens.eye_z;
+        const ROUND: f32 = 0.055;
+        const DOWN: f32 = 0.42;
+        let y = lens.eye_y + (at.y + p.tall / k - lens.eye_y) * far;
+        // Each side on its own: from under her outwards, `s` along the edge and then around its corner.
+        for (side, end, corner) in [(-1.0f32, p.at.0 - p.span.0, p.ends[0]), (1.0, p.span.1 - p.at.0, p.ends[1])] {
+            let end = (end / k * far).max(0.0);
+            let bend = end - ROUND;
+            let arc = ROUND * std::f32::consts::FRAC_PI_2;
+            let last = if corner { bend + arc + DOWN } else { end };
+            let on = |s: f32| {
+                let a = ((s - bend) / ROUND).clamp(0.0, std::f32::consts::FRAC_PI_2);
+                let straight = if corner { s.min(bend) } else { s };
+                let (sin, cos) = if corner { a.sin_cos() } else { (0.0, 1.0) };
+                let down = if corner { ROUND * (1.0 - cos) + (s - bend - arc).max(0.0) } else { 0.0 };
+                (Vec3::new(at.x + side * (straight + ROUND * sin * f32::from(corner)), y - down, -BEHIND), Vec3::new(side * sin, cos, 0.0))
+            };
+            let spread = last * smooth(p.t / (0.9 + 0.16 * last)) + 0.1;
+            let (mut s, mut i) = (0.0f32, if side > 0.0 { 0u32 } else { 5000 });
+            while s < last.min(spread) {
+                let [a, b, c] = [0, 1, 2].map(|n| hash(p.seed, i * 3 + n));
+                // Close together near her and at the corner, further apart on a long way.
+                let near = (1.0 - s / 1.2).max(1.0 - (s - bend).abs() / 0.5).clamp(0.0, 1.0);
+                let step = 0.105 - 0.045 * near;
+                let there = smooth((spread - s) * 7.0) * if corner { smooth((last - s) * 4.0) } else { smooth((last - s) * 2.5) };
+                let ((base, out), (from, _), (to, _)) = (on(s + 0.02 * (a - 0.5)), on(s - step * 0.55), on((s + step * 0.55).min(last)));
+                // In clumps: an even row would look like a comb.
+                let clump = 0.45 + 0.55 * (s * 2.3 + p.seed as f32 % 7.0).sin().abs().max(near);
+                let long = (0.03 + 0.085 * b) * clump * there;
+                let tip = if c > 0.72 { out * long * 0.8 + Vec3::X * 0.02 * (a - 0.5) } else { Vec3::NEG_Y * long + out.with_y(0.0) * long * 0.35 };
+                self.prism(base + tip, base, 0.0, 0.018 + 0.01 * b, 4, Vec3::X, 1.0, 1.0);
+                let w = out * (0.006 + 0.004 * a);
+                self.put([from - w, to - w, to + w], LIGHT, 0.75 * there);
+                self.put([from - w, to + w, from + w], LIGHT, 0.75 * there);
+                let shine = ((p.t * (0.5 + a) + b * 9.0).sin()).max(0.0).powi(12);
+                if shine > 0.05 && self.broken == 0.0 {
+                    self.star(base + Vec3::new(0.0, 0.01, 0.05), 0.035, a, shine * there);
+                }
+                (s, i) = (s + step, i + 1);
             }
         }
     }

@@ -468,6 +468,29 @@ mod imp {
         unsafe { inspect_hwnd(hwnd, ignore_pid, probe_x) }
     }
 
+    /// How much of the top edge of a window is in sight around `x`: from where to where.
+    pub fn edge_in_sight(id: u64, ignore_pid: u32, x: i32) -> Option<(i32, i32)> {
+        const EVERY: i32 = 24;
+        let hwnd = id as usize as HWND;
+        // SAFETY: read-only queries guarded by IsWindow.
+        unsafe {
+            if IsWindow(hwnd) == 0 {
+                return None;
+            }
+            let rect = window_extended_rect(hwnd)?;
+            let seen = |x: i32| !is_occluded(hwnd, x, rect.y + 4, ignore_pid);
+            let x = x.clamp(rect.x + 2, (rect.right() - 2).max(rect.x + 2));
+            let (mut from, mut to) = (x, x);
+            while from > rect.x && seen((from - EVERY).max(rect.x + 2)) {
+                from = (from - EVERY).max(rect.x);
+            }
+            while to < rect.right() && seen((to + EVERY).min(rect.right() - 2)) {
+                to = (to + EVERY).min(rect.right());
+            }
+            Some((from, to))
+        }
+    }
+
     struct EnumCtx {
         ignore_pid: u32,
         work_area: Rect,
@@ -961,6 +984,10 @@ mod imp {
 
     pub fn place_window(_win: &rune::WindowHandle, _r: Rect, _with_frame: bool) {}
 
+    pub fn edge_in_sight(_id: u64, _ignore_pid: u32, _x: i32) -> Option<(i32, i32)> {
+        None
+    }
+
     pub fn query_window_candidate(
         _id: u64,
         _ignore_pid: u32,
@@ -1004,5 +1031,5 @@ pub use imp::{
     find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
     front_program, front_window, grab, health, hungriest, in_call, look_at_desktop,
-    keep_errors, only_one, place_window, point_monitor, query_window_candidate, take_ctrl_wheel,
+    keep_errors, only_one, place_window, point_monitor, edge_in_sight, query_window_candidate, take_ctrl_wheel,
 };
