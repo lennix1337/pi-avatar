@@ -12,6 +12,18 @@ const star = (r, inner, n) => Array.from({ length: n * 2 }, (_, i) => { const a 
 const heart = (k) => Array.from({ length: 28 }, (_, i) => { const t = (i / 28) * 2 * PI; return [round((16 * sin(t) ** 3 * k) / 17), round(((13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t) + 2.5) * k) / 17)]; });
 const drop = (k) => [[0, 1.5 * k], ...arc(0.72 * k, 40, -220, 16).map(([x, y]) => [x, round(y - 0.1 * k)])];
 
+// Ice: see-through facets, each half of a blade in its own shade, with bright edges.
+const PALE = "#d9f6ff", CLEAR = "#8fdcff", DEEP = "#3d9fe0", turned = (p, a) => { const c = cos((a * PI) / 180), k = sin((a * PI) / 180); return p.map(([x, y]) => [round(x * c - y * k), round(x * k + y * c)]); };
+const flip = (p) => p.map(([x, y]) => [-x, y]);
+/** A blade from its left half, listed from the tip down along the edge; the middle line is x = 0. */
+const blade = (half, more = []) => { const whole = [...half, ...flip(half).reverse()], [tip, foot] = [half[0], half.at(-1)]; return [fill(PALE, 0.72, [...half, [0, foot[1]]]), fill(CLEAR, 0.5, [...flip(half), [0, foot[1]]]), ...more, line(WHITE, 0.85, 0.003, [tip, [0, foot[1]]]), line(PALE, 0.95, 0.0035, whole, true)]; };
+const prism = (w, h, x = 0, a = 0) => { const L = [[-w, 0], [-w, h - w * 1.6], [0, h], [0, 0]], M = [[0, 0], [0, h], [w * 0.45, h - w * 0.7], [w * 0.45, 0]], R = [[w * 0.45, 0], [w * 0.45, h - w * 0.7], [w, h - w * 1.9], [w, 0]], put = (q) => at(turned(q, a), x, 0); return [fill(CLEAR, 0.6, put(L)), fill(PALE, 0.78, put(M)), fill(DEEP, 0.6, put(R)), line(WHITE, 0.9, 0.0026, put([[-w, 0], [-w, h - w * 1.6], [0, h], [w, h - w * 1.9], [w, 0]]))]; };
+const petal = (len, w, a) => [fill(PALE, 0.8, turned([[0, 0.006], [-w, len * 0.55], [0, len]], a)), fill(CLEAR, 0.6, turned([[0, 0.006], [w, len * 0.55], [0, len]], a)), line(WHITE, 0.9, 0.002, turned([[0, 0.006], [-w, len * 0.55], [0, len], [w, len * 0.55]], a), true)];
+const branch = (r, t) => [0, 60, 120, 180, 240, 300].flatMap((a) => [line(WHITE, 0.95, t, turned([[0, 0], [0, r]], a)), ...[0.45, 0.72].flatMap((k) => [-1, 1].map((d) => line(PALE, 0.9, t * 0.8, turned([[0, r * k], [d * r * 0.24, r * (k + 0.2)]], a))))]);
+/** Letters of our own for the seal: a stem with ticks, never a real alphabet. */
+const RUNES = [[[[0, -1], [0, 1]], [[0, 0.5], [0.6, 1]], [[0, -0.2], [-0.6, 0.3]]], [[[-0.5, -1], [0, 1], [0.5, -1]], [[-0.25, 0], [0.7, 0]]], [[[0, -1], [0, 1]], [[-0.6, 0.6], [0, 0.1], [0.6, 0.6]]], [[[-0.5, 1], [0.5, 0.2], [-0.5, -0.3], [0.4, -1]]], [[[0, 1], [0.6, 0], [0, -1], [-0.6, 0], [0, 1]], [[0, -0.3], [0, 0.3]]], [[[-0.5, -1], [-0.5, 1], [0.5, 0.3]], [[-0.5, 0], [0.5, -0.7]]]];
+const ring = (r, a, t) => line(PALE, a, t, arc(r, 0, 360, 56), true);
+
 export const SHAPES = {
   screen: [...pane(0.4, 0.25, 0.3), row(-0.17, 0.085, 0.13, WHITE, 0.95, 0.007), ...[0.045, 0.015, -0.015, -0.045].map((y, i) => row(-0.17, y, [0.2, 0.15, 0.18, 0.11][i])), row(-0.17, -0.085, 0.08, AMBER, 0.95, 0.007), fill(ICE, 0.5, at(box(0.1, 0.12, 0.008), 0.125, 0.01))],
   chart: [...pane(0.42, 0.28, 0.3), row(-0.18, 0.105, 0.12, WHITE, 0.95, 0.007), ...[0.05, 0.075, 0.065, 0.11, 0.15].map((h, i) => fill(i === 4 ? AMBER : ICE, i === 4 ? 0.95 : 0.6, [[-0.17 + i * 0.075, -0.11], [-0.12 + i * 0.075, -0.11], [-0.12 + i * 0.075, h - 0.11], [-0.17 + i * 0.075, h - 0.11]].map((p) => p.map(round)))), line(WHITE, 0.95, 0.006, [[-0.145, -0.03], [-0.07, 0.0], [0.005, -0.01], [0.08, 0.035], [0.155, 0.075]])],
@@ -47,4 +59,14 @@ export const SHAPES = {
   burst: Array.from({ length: 9 }, (_, i) => i * 40).map((a, i) => line(i % 2 ? AMBER : WHITE, 0.95, 0.009, [arc(0.05, a, a + 1, 1)[0], arc(i % 2 ? 0.085 : 0.11, a, a + 1, 1)[0]])),
   dots: [-0.03, 0, 0.03].map((x) => fill(ICE, 1, at(arc(0.0105, 0, 360, 12), x, 0))),
   mark: [line(WHITE, 1, 0.013, [[0, -0.03], [0, 0.03]])],
+  ice_sword: [line(DEEP, 0.95, 0.012, [[0, 0.02], [0, -0.075]]), ...blade([[0, 0.37], [-0.019, 0.325], [-0.0155, 0.035]]), fill(DEEP, 0.85, [[-0.06, 0.036], [0, 0.052], [0.06, 0.036], [0, 0.012]]), line(WHITE, 0.95, 0.003, [[-0.06, 0.036], [0, 0.052], [0.06, 0.036], [0, 0.012]], true), fill(PALE, 0.95, at([[0, 0.013], [0.01, 0], [0, -0.013], [-0.01, 0]], 0, -0.082))],
+  ice_spear: [line(CLEAR, 0.9, 0.009, [[0, -0.34], [0, 0.2]]), line(WHITE, 0.8, 0.003, [[-0.002, -0.34], [-0.002, 0.2]]), ...blade([[0, 0.38], [-0.024, 0.27], [-0.011, 0.19]]), ...[1, -1].map((d) => fill(CLEAR, 0.75, [[0, 0.19], [d * 0.05, 0.225], [d * 0.022, 0.175]]))],
+  ice_axe: [line(CLEAR, 0.9, 0.011, [[0, -0.26], [0, 0.17]]), fill(PALE, 0.76, [[0.004, 0.15], [0.075, 0.185], [0.095, 0.09], [0.004, 0.085]]), fill(CLEAR, 0.6, [[0.004, 0.085], [0.095, 0.09], [0.07, 0.005], [0.004, 0.05]]), line(WHITE, 0.95, 0.004, [[0.004, 0.15], [0.075, 0.185], [0.095, 0.09], [0.07, 0.005], [0.004, 0.05]]), fill(DEEP, 0.75, [[-0.004, 0.13], [-0.055, 0.1], [-0.004, 0.075]])],
+  ice_shard: blade([[0, 0.15], [-0.017, 0.03], [0, -0.05]]),
+  ice_lance: [...blade([[0, 0.5], [-0.04, 0.12], [-0.024, 0.03], [0, -0.42]], [fill(DEEP, 0.35, [[0, 0.12], [0.04, 0.12], [0.024, 0.03], [0, -0.42]])]), line(WHITE, 0.8, 0.003, [[-0.04, 0.12], [0, 0.08], [0.04, 0.12]]), ...[1, -1].flatMap((d) => [fill(PALE, 0.75, [[d * 0.02, 0.05], [d * 0.1, 0.13], [d * 0.045, 0.0]]), line(WHITE, 0.9, 0.003, [[d * 0.02, 0.05], [d * 0.1, 0.13], [d * 0.045, 0.0]], true)])],
+  ice_crystal: [...prism(0.017, 0.1, -0.02, 27), ...prism(0.016, 0.092, 0.022, -29), ...prism(0.024, 0.16)],
+  ice_flower: [...[0, 60, 120, 180, 240, 300].flatMap((a) => petal(0.085, 0.024, a)), ...[30, 90, 150, 210, 270, 330].flatMap((a) => petal(0.054, 0.016, a)), fill(WHITE, 1, arc(0.0085, 0, 360, 10))],
+  ice_flake: [...branch(0.075, 0.0055), line(PALE, 0.9, 0.004, arc(0.02, 0, 360, 6), true)],
+  ice_seal: [ring(0.5, 1, 0.0075), ring(0.472, 0.8, 0.004), ring(0.375, 0.9, 0.005), line(CLEAR, 0.9, 0.005, turned(arc(0.375, 0, 360, 3), 90), true), line(CLEAR, 0.9, 0.005, turned(arc(0.375, 0, 360, 3), -90), true), ring(0.13, 0.7, 0.003), ...at([[0, 0]]).flatMap(() => branch(0.12, 0.004)), ...Array.from({ length: 12 }, (_, i) => i).flatMap((i) => RUNES[i % 6].map((stroke) => line(WHITE, 1, 0.006, turned(at(stroke, 0, 0.424, 0.03), i * 30 + 15))))],
+  spirit: [fill(CLEAR, 0.16, arc(0.034, 0, 360, 16)), fill(PALE, 0.3, arc(0.02, 0, 360, 14)), fill(WHITE, 1, arc(0.009, 0, 360, 10))],
 };
