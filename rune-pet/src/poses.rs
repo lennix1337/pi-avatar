@@ -1,8 +1,7 @@
-//! Pure humanoid VRM pose interpolation, idle breathing, grounded biomechanical walk cycle,
+//! Pure humanoid VRM pose interpolation, idle breathing,
 //! live pose secondary motion, auto-blink, and jump-free crossfading `PoseBlender`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
 use crate::animation::AnimationLife;
@@ -12,7 +11,8 @@ use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfile, EmotionProfiles
 use crate::harness::HarnessMood;
 use crate::motion::{self, ClipPose, Motion, Wish};
 use crate::props::Shown;
-use crate::pet_state::{compute_walk_phase_delta, facing_to_yaw_rad};
+use crate::gait::Cue;
+use crate::pet_state::facing_to_yaw_rad;
 
 pub type Pose = BTreeMap<String, [f32; 3]>;
 pub type PoseMap = BTreeMap<String, Pose>;
@@ -28,9 +28,6 @@ pub struct PoseLibrary {
 /// The face on screen has the features of `FEATURES`; without them emotions use the five VRM expressions.
 pub static FACE_HAS_FEATURES: AtomicBool = AtomicBool::new(false);
 
-/// Height of her hips in the small window, in points.
-const HIPS_PT: f32 = 113.0;
-pub const HIP_SWING_RAD: f32 = 0.30;
 pub const EXPRESSION_NAMES: [&str; 5] = ["happy", "angry", "sad", "relaxed", "surprised"];
 /// VRM mouth presets driven by lip sync, in the order of `ConvFrame::mouth`.
 pub const VISEME_NAMES: [&str; 5] = ["aa", "ih", "ou", "ee", "oh"];
@@ -94,16 +91,6 @@ pub fn interpolate_pose(from_pose: &Pose, to_pose: &Pose, t: f32) -> Pose {
         );
     }
     out
-}
-
-pub fn scale_pose(pose: &Pose, weight: f32) -> Pose {
-    let w = clamp01(weight);
-    if w <= 1e-5 {
-        return Pose::new();
-    }
-    pose.iter()
-        .map(|(k, v)| (k.clone(), [v[0] * w, v[1] * w, v[2] * w]))
-        .collect()
 }
 
 pub fn compute_idle_breathing(time_sec: f32) -> Pose {
@@ -251,9 +238,8 @@ pub struct BlenderInput {
     pub target_pose: &'static str,
     pub target_expression: &'static str,
     pub walking: bool,
-    pub walk_dx_px: f32,
-    pub walk_speed_factor: f32,
-    pub scale: f64,
+    /// See `PetSnapshot::cue`.
+    pub cue: Option<Cue>,
     pub facing: i8,
     pub eyes_closed: bool,
     pub carry_sway: f32,
@@ -302,7 +288,7 @@ fn pose_transition_duration_ms(from: &str, to: &str, max_angle_rad: f32) -> f32 
     base.max(max_angle_rad * 195.0).min(580.0)
 }
 
-/// Pure, jump-free pose/expression/walk/secondary-motion crossfader.
+/// Pure, jump-free pose/expression/secondary-motion crossfader.
 pub struct PoseBlender {
     poses: PoseMap,
     pose_from_name: &'static str,
@@ -320,7 +306,6 @@ pub struct PoseBlender {
     expr_elapsed_ms: f32,
     expr_duration_ms: f32,
 
-    walk_phase: f32,
     walk_blend: f32,
     facing_current: f32,
     eyes_closed_blend: f32,
@@ -338,8 +323,6 @@ pub struct PoseBlender {
     conv: ConvFrame,
     stream: Option<Offsets>,
     motion: Motion,
-    /// How much of the walk is made here, not by a clip.
-    own_walk: f32,
     /// Asleep on her feet: her head hangs, over the standing clip.
     droop: f32,
     /// Her smile keeps the eyes open.
@@ -386,7 +369,6 @@ impl PoseBlender {
             expr_weights: init_expr,
             expr_elapsed_ms: 0.0,
             expr_duration_ms: 0.0,
-            walk_phase: std::f32::consts::FRAC_PI_2,
             walk_blend: 0.0,
             facing_current: facing_to_yaw_rad(initial_facing),
             eyes_closed_blend: 0.0,
@@ -410,7 +392,6 @@ impl PoseBlender {
             clip_face: EmotionProfile::default(),
             clip_face_weight: 0.0,
             acting: motion::Acting::default(),
-            own_walk: if motion::library().walks() { 0.0 } else { 1.0 },
         }
     }
 
@@ -479,16 +460,12 @@ impl PoseBlender {
         &mut self,
         pose_name: &'static str,
         expr_name: &'static str,
-        walking: bool,
-        facing: i8,
-        walk_phase: f32,
         eyes_closed: bool,
     ) {
         self.set_pose_target(pose_name, 0.0);
         self.set_expr_target(expr_name, 0.0);
-        self.walk_phase = walk_phase;
-        self.walk_blend = if walking { 1.0 } else { 0.0 };
-        self.facing_current = facing_to_yaw_rad(facing);
+        self.walk_blend = 0.0;
+        self.facing_current = 0.0;
         self.eyes_closed_blend = if eyes_closed { 1.0 } else { 0.0 };
         self.carry_sway_current = 0.0;
         self.head_yaw = 0.0;
@@ -545,30 +522,10 @@ impl PoseBlender {
             }
         }
 
-        // Tie walk animation strictly to actual physical horizontal pixels moved (DPI-scaled)
-        // and smoothly blend into/out of idle so starts and stops never snap.
-        if input.walking && input.walk_dx_px.abs() > 1e-4 {
-            self.walk_phase += compute_walk_phase_delta(input.walk_dx_px, input.scale);
-        }
-        let blend_target = if input.walking {
-            (0.25 + 0.75 * input.walk_speed_factor).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let blend_rate = if blend_target > self.walk_blend { 4.5 } else { 3.8 };
-        let delta = blend_target - self.walk_blend;
-        let max_step = blend_rate * dt_sec;
-        if delta.abs() <= max_step {
-            self.walk_blend = blend_target;
-        } else {
-            self.walk_blend += delta.signum() * max_step;
-        }
-        if !input.walking && self.walk_blend <= 1e-3 {
-            self.walk_blend = 0.0;
-            self.walk_phase = std::f32::consts::FRAC_PI_2;
-        }
+        self.walk_blend += (f32::from(input.walking) - self.walk_blend) * (1.0 - (-dt_sec * 6.0).exp());
 
-        let target_yaw = facing_to_yaw_rad(input.facing);
+        // A clip that takes her somewhere already faces the way she goes.
+        let target_yaw = if input.cue.is_some() { 0.0 } else { facing_to_yaw_rad(input.facing) };
         let yaw_lerp = (dt_sec * 8.0).min(1.0);
         self.facing_current += (target_yaw - self.facing_current) * yaw_lerp;
 
@@ -583,7 +540,7 @@ impl PoseBlender {
 
         self.motion.step(dt_sec, &self.pose_current, &Wish {
             pose: input.target_pose,
-            walking: input.walking.then(|| input.walk_dx_px.abs() / (HIPS_PT * input.scale.max(0.1) as f32)),
+            cue: input.cue,
             mood: self.conv.emotion,
             talking: self.conv.speaking,
             listening: self.conv.listening,
@@ -689,13 +646,6 @@ impl PoseBlender {
         } else {
             ease_in_out_cubic(self.walk_blend)
         };
-        let own_walk = if forced_preview { walk_weight } else { self.own_walk * walk_weight };
-        let (walk_offsets, walk_bob_y) = if own_walk > 1e-4 {
-            let (raw_off, raw_bob) = compute_walk_offsets(self.walk_phase);
-            (scale_pose(&raw_off, own_walk), raw_bob * own_walk)
-        } else {
-            (Pose::new(), 0.0)
-        };
         // A clip brings its own breath and small movements; the made-up ones step back.
         let clip = if forced_preview { 0.0 } else { self.motion.amount };
         let elsewhere = if forced_preview { 0.0 } else { self.motion.elsewhere };
@@ -711,9 +661,6 @@ impl PoseBlender {
             bone_names.insert(k.as_str());
         }
         for k in secondary.keys() {
-            bone_names.insert(k.as_str());
-        }
-        for k in walk_offsets.keys() {
             bone_names.insert(k.as_str());
         }
         for b in [
@@ -767,7 +714,6 @@ impl PoseBlender {
             let base = self.pose_current.get(bone).copied().unwrap_or([0.0; 3]);
             let add = breathing.get(bone).copied().unwrap_or([0.0; 3]);
             let sec = secondary.get(bone).copied().unwrap_or([0.0; 3]);
-            let walk = walk_offsets.get(bone).copied().unwrap_or([0.0; 3]);
             let gaze = if forced_preview {
                 [0.0; 3]
             } else {
@@ -785,7 +731,7 @@ impl PoseBlender {
             let sway = if matches!(bone, "hips" | "spine" | "chest") { 1.0 - 0.6 * clip } else { 1.0 };
             let extra: [f32; 3] = std::array::from_fn(|axis| {
                 add[axis] * breath_weight + sec[axis] * made_up
-                    + walk[axis] + gaze[axis] * (1.0 - 0.8 * elsewhere) + accent[axis] * sec_weight * (1.0 - 0.6 * clip)
+                    + gaze[axis] * (1.0 - 0.8 * elsewhere) + accent[axis] * sec_weight * (1.0 - 0.6 * clip)
                     + talk[axis] * sec_weight + live[axis] * sway
             });
             let extra = match bone {
@@ -878,7 +824,7 @@ impl PoseBlender {
             clip: if forced_preview { None } else { self.motion.pose(&added) },
             pose: combined,
             root_yaw: self.facing_current,
-            root_bob_y: walk_bob_y + sec_bob_y * made_up,
+            root_bob_y: sec_bob_y * made_up,
             expressions,
             props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
         }
@@ -888,86 +834,6 @@ impl PoseBlender {
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = clamp01((x - edge0) / (edge1 - edge0));
     t * t * (3.0 - 2.0 * t)
-}
-
-/// Evaluates one leg's `(thigh_x, knee_x, foot_x)` at cycle phase `phase` (radians):
-/// - `phase = 0` (`u = 0.0`): heel strike (forward contact)
-/// - `phase = PI/2` (`u = 0.25`): mid-stance (planted foot directly under hip)
-/// - `phase = PI` (`u = 0.50`): toe-off (push-off)
-/// - `phase = 3*PI/2` (`u = 0.75`): mid-swing (bent knee clears floor)
-fn leg_kinematics(phase: f32, hips_x: f32) -> (f32, f32, f32) {
-    let u = phase.rem_euclid(TAU) / TAU;
-    let thigh_x = -HIP_SWING_RAD * phase.cos() - 0.025 * (2.0 * phase).sin();
-
-    // Knee flexion (>= 0): slight cushion at heel strike, near-straight at mid-stance,
-    // high clearance bend during swing.
-    let stance_cushion = if u < 0.28 {
-        let s = (PI * (u / 0.28)).sin();
-        0.07 * s * s
-    } else {
-        0.0
-    };
-    let swing_flex = if u > 0.36 {
-        let s = ((u - 0.36) / 0.64).clamp(0.0, 1.0);
-        0.66 * (PI * s).sin().powf(1.45)
-    } else {
-        0.0
-    };
-    let knee_x = 0.035 + stance_cushion + swing_flex;
-
-    // Ankle pitch: flat sole during stance, dorsiflex at heel strike/swing, plantarflex at push-off.
-    let flat_sole = -(hips_x + thigh_x + knee_x);
-    let flat_weight = smoothstep(0.02, 0.12, u) * (1.0 - smoothstep(0.32, 0.44, u));
-    let push_off = smoothstep(0.36, 0.48, u) * (1.0 - smoothstep(0.52, 0.66, u));
-    let heel_strike = (1.0 - smoothstep(0.0, 0.10, u)) + smoothstep(0.90, 1.0, u);
-    let foot_x = flat_weight * flat_sole + push_off * 0.22 - heel_strike * 0.10 - 0.05 * (1.0 - flat_weight) * (1.0 - push_off);
-
-    (thigh_x, knee_x, foot_x)
-}
-
-/// Natural grounded bipedal walk cycle tied to horizontal stride phase:
-/// - `phase = 0` / `PI`: double-support contact where hips drop smoothly (`bob_y < 0`) so angled
-///   legs keep the planted shoe soles flush on the floor (`y = 0`).
-/// - `phase = PI/2` / `3*PI/2`: mid-stance passing pose where the stance leg is vertical (`bob_y ~ 0`)
-///   and the swing knee lifts cleanly off the floor.
-/// - Opposite arms swing naturally with VRM Y-axis elbow flexion and pelvis/torso counter-twist.
-pub fn compute_walk_offsets(walk_phase: f32) -> (Pose, f32) {
-    let hips_x = 0.025;
-    let (l_thigh, l_knee, l_foot) = leg_kinematics(walk_phase, hips_x);
-    let (r_thigh, r_knee, r_foot) = leg_kinematics(walk_phase + PI, hips_x);
-
-    let c = walk_phase.cos();
-    let s = walk_phase.sin();
-    // Neutralize idle's slight +0.08 backward arm bias so forward/back arm swing is symmetric.
-    let arm_swing = 0.30 * c;
-    // In VRM 1.0 right-handed coords (+X = avatar left, +Y = up, +Z = forward):
-    // R_y(theta) maps +X -> (cos, 0, -sin) and -X -> (-cos, 0, +sin).
-    // Thus forward elbow flexion is NEGATIVE Y for leftLowerArm and POSITIVE Y for rightLowerArm.
-    let elbow_l = 0.18 + (-c).max(0.0) * 0.34;
-    let elbow_r = 0.18 + c.max(0.0) * 0.34;
-
-    let mut offsets = Pose::new();
-    offsets.insert("leftUpperLeg".into(), [l_thigh, 0.0, 0.0]);
-    offsets.insert("rightUpperLeg".into(), [r_thigh, 0.0, 0.0]);
-    offsets.insert("leftLowerLeg".into(), [l_knee, 0.0, 0.0]);
-    offsets.insert("rightLowerLeg".into(), [r_knee, 0.0, 0.0]);
-    offsets.insert("leftFoot".into(), [l_foot, 0.0, 0.0]);
-    offsets.insert("rightFoot".into(), [r_foot, 0.0, 0.0]);
-
-    offsets.insert("leftUpperArm".into(), [arm_swing - 0.08, 0.0, 0.0]);
-    offsets.insert("rightUpperArm".into(), [-arm_swing - 0.08, 0.0, 0.0]);
-    offsets.insert("leftLowerArm".into(), [0.0, -elbow_l - 0.15, 0.0]);
-    offsets.insert("rightLowerArm".into(), [0.0, elbow_r + 0.15, 0.0]);
-
-    offsets.insert("hips".into(), [hips_x, -0.055 * c, 0.022 * s]);
-    offsets.insert("spine".into(), [0.020, 0.040 * c, -0.014 * s]);
-    offsets.insert("chest".into(), [0.012, 0.032 * c, -0.010 * s]);
-    offsets.insert("head".into(), [-0.015, -0.018 * c, 0.0]);
-
-    // Pelvis vertical compensation: drops at contact (cos(2*p) = +1) so planted feet stay on y=0,
-    // rises smoothly back to 0 at mid-stance (cos(2*p) = -1).
-    let bob_y = -0.017 - 0.019 * (2.0 * walk_phase).cos();
-    (offsets, bob_y)
 }
 
 #[cfg(test)]
@@ -997,48 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn walk_cycle_swings_arms_opposite_to_legs_with_non_negative_knees() {
-        let (off, bob) = compute_walk_offsets(0.2);
-        assert!(off["leftUpperLeg"][0] * off["rightUpperLeg"][0] < 0.0);
-        assert!(off["leftUpperArm"][0] * off["leftUpperLeg"][0] < 0.0);
-        assert!(off["leftLowerLeg"][0] >= 0.0 && off["rightLowerLeg"][0] >= 0.0);
-        assert!(bob <= 0.005 && bob >= -0.045, "bob={bob}");
-    }
-
-    #[test]
-    fn walk_contact_drops_hips_and_bends_elbows_on_y_axis() {
-        let (contact, bob_contact) = compute_walk_offsets(0.0);
-        let (midstance, bob_mid) = compute_walk_offsets(std::f32::consts::FRAC_PI_2);
-        assert!(
-            bob_contact < bob_mid,
-            "hips must drop at double-support contact ({bob_contact}) below mid-stance ({bob_mid}) so planted feet stay on floor"
-        );
-        let elbow_y_max = contact
-            .get("leftLowerArm")
-            .map(|v| v[1].abs())
-            .unwrap_or(0.0)
-            .max(
-                midstance
-                    .get("leftLowerArm")
-                    .map(|v| v[1].abs())
-                    .unwrap_or(0.0),
-            );
-        assert!(
-            elbow_y_max > 0.05,
-            "elbow bend in VRM normalized space must use Y axis, got {elbow_y_max}"
-        );
-        // Forward elbow flexion in VRM 1.0 (+X left, +Z forward): leftLowerArm Y < 0, rightLowerArm Y > 0
-        assert!(contact["leftLowerArm"][1] < 0.0);
-        assert!(contact["rightLowerArm"][1] > 0.0);
-    }
-
-    #[test]
-    fn scale_pose_and_secondary_motion_animate_wave_and_sit() {
-        let (walk, _) = compute_walk_offsets(0.3);
-        assert!(scale_pose(&walk, 0.0).is_empty());
-        let half = scale_pose(&walk, 0.5);
-        assert!((half["leftUpperLeg"][0] - walk["leftUpperLeg"][0] * 0.5).abs() < 1e-5);
-
+    fn secondary_motion_animates_wave_and_sit() {
         let wave_a = compute_pose_secondary_motion("wave", 0.2);
         let wave_b = compute_pose_secondary_motion("wave", 0.65);
         assert!((wave_a["rightLowerArm"][2] - wave_b["rightLowerArm"][2]).abs() > 0.05);
@@ -1267,16 +1092,16 @@ mod tests {
         let poses = load_poses(&path).expect("poses.json should load");
         let mut blender = PoseBlender::new(poses, "idle", "neutral", 0);
 
-        let sequence: &[(&'static str, &'static str, bool, f32, i8, bool, usize)] = &[
-            ("idle", "neutral", false, 0.0, 0, false, 15),
-            ("idle", "neutral", true, 1.2, 1, false, 30),   // start walking
-            ("wave", "happy", false, 0.0, 0, false, 30),    // interrupt walk -> wave
-            ("sit", "relaxed", false, 0.0, 0, false, 30),   // wave -> sit
-            ("fall", "surprised", false, 0.0, 0, false, 20),// sit -> fall
-            ("land", "relaxed", false, 0.0, 0, false, 20),  // fall -> land
-            ("sleep", "relaxed", false, 0.0, 0, true, 25),  // land -> sleep (eyes close smoothly)
-            ("stretch", "relaxed", false, 0.0, 0, false, 25), // sleep -> stretch
-            ("idle", "neutral", false, 0.0, 0, false, 25),  // stretch -> idle
+        let sequence: &[(&'static str, &'static str, bool, i8, bool, usize)] = &[
+            ("idle", "neutral", false, 0, false, 15),
+            ("idle", "neutral", true, 1, false, 30),   // start walking
+            ("wave", "happy", false, 0, false, 30),    // interrupt walk -> wave
+            ("sit", "relaxed", false, 0, false, 30),   // wave -> sit
+            ("fall", "surprised", false, 0, false, 20),// sit -> fall
+            ("land", "relaxed", false, 0, false, 20),  // fall -> land
+            ("sleep", "relaxed", false, 0, true, 25),  // land -> sleep (eyes close smoothly)
+            ("stretch", "relaxed", false, 0, false, 25), // sleep -> stretch
+            ("idle", "neutral", false, 0, false, 25),  // stretch -> idle
         ];
 
         let mut prev_pose = blender.evaluate(false).pose;
@@ -1285,16 +1110,13 @@ mod tests {
         let mut max_bone_info = String::new();
         let mut max_blink_step = 0.0f32;
 
-        for &(pose, expr, walking, dx, facing, eyes_closed, frames) in sequence {
+        for &(pose, expr, walking, facing, eyes_closed, frames) in sequence {
             for f in 0..frames {
                 blender.step(BlenderInput {
                     dt_sec: 1.0 / 60.0,
                     target_pose: pose,
                     target_expression: expr,
                     walking,
-                    walk_dx_px: dx,
-                    walk_speed_factor: if walking { 1.0 } else { 0.0 },
-                    scale: 1.0,
                     facing,
                     eyes_closed,
                     carry_sway: 0.0,
@@ -1339,7 +1161,6 @@ mod tests {
             target_pose: "sleep",
             target_expression: "relaxed",
             eyes_closed: true,
-            scale: 1.0,
             ..Default::default()
         });
         let b1 = sleep_blender.evaluate(false).expressions["blink"];
@@ -1350,8 +1171,7 @@ mod tests {
                 target_pose: "sleep",
                 target_expression: "relaxed",
                 eyes_closed: true,
-                scale: 1.0,
-                ..Default::default()
+                    ..Default::default()
             });
         }
         let b_done = sleep_blender.evaluate(false).expressions["blink"];

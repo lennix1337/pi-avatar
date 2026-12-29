@@ -99,10 +99,25 @@ $env:RIKA_CHARACTER = "avatar"; $env:RIKA_FIT = "big 0.45 gesture wave 1.2"   # 
 `src/motion.rs` toca os clipes de `../models/anim` (VRMA e `index.json`). Cada osso tem uma fonte por quadro: a pose parada, o
 clipe do corpo, o da fala ou o gesto. Quando a fonte muda, o osso continua do ângulo e da velocidade que tinha e chega ao novo
 movimento com início e fim suaves, então dá para interromper a qualquer hora. Parada, ela varia a cada 8 a 20 s; falando, o
-clipe segue a emoção; o andar segue o chão, não o relógio. Humor do trabalho vira um gesto e um jeito de ficar, nunca uma pose
+clipe segue a emoção. Humor do trabalho vira um gesto e um jeito de ficar, nunca uma pose
 parada. O quadril é medido em alturas de quadril, por isso os clipes servem em qualquer modelo. Sem a pasta, valem as poses de
 `poses.json`; carregada, em queda e pousando, sempre. `film` roda o pet do primeiro quadro com uma história (`working`,
 `waiting`, `greeting`, `drag`…): `$env:RIKA_FIT = "big 0.45 film working 3"`.
+
+### Andar
+
+São sete andares, escolhidos pelo humor, pela hora e pela distância: passeio, alegre, saltitado, na ponta dos pés, corrida,
+arrastado e firme. Cada um tem começo (duas versões), ciclo, freada (duas) e meia-volta, em `../models/anim/pet`, uma pasta que
+o painel e os programas antigos não leem. `scripts/anim/gaits.mjs` planeja os passos um a um: o pé que está no chão não se move,
+e o chão percorrido (`root`, em alturas de quadril) sai dos passos. `src/gait.rs` junta as partes, sempre onde os pés combinam, e
+a posição na tela vem de `root`. O clipe é feito para a direita; para a esquerda ele é espelhado.
+
+No modo pequeno a janela fica parada e ela anda dentro da tela transparente, em fração de pixel: uma janela só para em pixel
+inteiro e nunca se move no mesmo instante que o desenho. A janela só muda de lugar quando ela chegaria à borda. O ritmo dos
+quadros é um número inteiro de atualizações do monitor (`src/pacing.rs`): a 160 Hz, 53 por segundo parada e 80 andando.
+
+`RIKA_WALK` escolhe o andar de `--force-walk` e das cenas `film walk`, `go-right`, `go-left` e `go-edge`. Com `RIKA_TRACE=x.jsonl` a
+cena grava, quadro a quadro, onde pés, quadril e mãos aparecem na área de trabalho: um pé de apoio não pode sair do lugar.
 
 `src/moments.rs` faz ela reagir por conta própria ao quadro, ao carinho, à hora e ao silêncio, com os gestos de `moments.json`.
 `src/props.rs` desenha o que ela segura. Emoção ou traço que o programa não conhece em `poses.json` é ignorado.

@@ -12,6 +12,7 @@ import * as M from "./anim/motion.mjs";
 import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } from "./anim/act.mjs";
 import { actions } from "./anim/actions.mjs";
 import { SHAPES } from "./anim/props.mjs";
+import { gaits } from "./anim/gaits.mjs";
 
 const [cache, ...only] = process.argv.slice(2);
 if (!cache) { console.error("usage: node scripts/build-anim.mjs <cache dir> [clip ...]"); process.exit(2); }
@@ -371,4 +372,16 @@ const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.i
 const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(turns[name] && { turns: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
+
+// What only the desktop pet does: its own folder and index, so that the panel and older pets never see it.
+// `root`: [time, ahead, up] in hip heights, the ground she covers while the clip plays.
+const petOut = path.join(out, "pet"), pet = gaits(BASE_LOOP);
+fs.mkdirSync(petOut, { recursive: true });
+for (const [name, { motion: m }] of Object.entries(pet)) {
+  if (only.length && !only.some((x) => name.startsWith(x))) continue;
+  const size = M.writeVrma(path.join(petOut, `${name}.vrma`), m, name, M.BONES, 0.06); total += size;
+  console.log(`pet/${name.padEnd(20)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
+}
+const petIndex = Object.entries(pet).map(([name, { motion: m, root, loop, ...c }]) => [name, { seconds: +((loop ? m.n : m.n - 1) / m.fps).toFixed(6), loop: Boolean(loop), in: 0.22, reach: reachOf(m), root: M.straighten(root).map(tidy), ...tidy(c) }]);
+fs.writeFileSync(path.join(petOut, "index.json"), `{\n${petIndex.map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 console.log(`total ${(total / 1024).toFixed(0)} KB`);

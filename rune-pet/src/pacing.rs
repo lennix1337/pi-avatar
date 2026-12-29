@@ -28,8 +28,21 @@ pub struct FpsSummary {
     pub p5_fps: f64,
 }
 
+/// The screen's refresh, on the clock of `tick`.
+#[derive(Clone, Copy, Debug)]
+pub struct Refresh {
+    pub period: f64,
+    /// When one of them began.
+    pub at: f64,
+}
+
+/// A frame starts this long after a refresh: the drawing has the rest of it, and an early timer still falls inside.
+const AFTER_REFRESH_SEC: f64 = 0.002;
+
 pub struct FramePacer {
     target_interval: f64,
+    /// Frames then come a whole number of refreshes apart, so each stays on the screen as long as the others.
+    refresh: Option<Refresh>,
     last_render_sec: Option<f64>,
     next_deadline_sec: Option<f64>,
 }
@@ -38,6 +51,7 @@ impl FramePacer {
     pub fn new(target_fps: f64) -> Self {
         Self {
             target_interval: 1.0 / target_fps.max(1.0),
+            refresh: None,
             last_render_sec: None,
             next_deadline_sec: None,
         }
@@ -45,6 +59,18 @@ impl FramePacer {
 
     pub fn set_fps(&mut self, fps: f64) {
         self.target_interval = 1.0 / fps;
+    }
+
+    /// Up to `fps`, or from there up when she crosses the screen (`moving`), as the refresh allows.
+    pub fn set_pace(&mut self, fps: f64, moving: bool) {
+        let Some(r) = self.refresh else { return self.set_fps(fps) };
+        let refreshes = 1.0 / (fps * r.period);
+        let whole = if moving { (refreshes + 0.05).floor() } else { (refreshes - 0.05).ceil() };
+        self.target_interval = whole.max(1.0) * r.period;
+    }
+
+    pub fn set_refresh(&mut self, refresh: Option<Refresh>) {
+        self.refresh = refresh.filter(|r| (0.002..0.05).contains(&r.period));
     }
 
     pub fn reset(&mut self) {
@@ -70,7 +96,9 @@ impl FramePacer {
             };
         }
 
-        let dt = (now_sec - last).clamp(0.0005, 0.1);
+        // Between two refreshes, not between two timers: what moves evenly has to be drawn evenly.
+        let slot = |t: f64| self.refresh.map_or(t, |r| ((t - r.at) / r.period).floor() * r.period);
+        let dt = (slot(now_sec) - slot(last)).clamp(0.0005, 0.1);
         self.last_render_sec = Some(now_sec);
 
         // Advance deadline smoothly; if we fell behind by more than 1 frame, re-anchor to `now_sec`
@@ -85,8 +113,11 @@ impl FramePacer {
         if next <= now_sec + JITTER_TOLERANCE_SEC {
             next = now_sec + self.target_interval;
         }
+        if let Some(r) = self.refresh {
+            next = r.at + AFTER_REFRESH_SEC + (((now_sec + self.target_interval - r.at) / r.period).floor()) * r.period;
+        }
         self.next_deadline_sec = Some(next);
-        let wake_sec = (next - now_sec).clamp(0.001, self.target_interval);
+        let wake_sec = (next - now_sec).clamp(0.001, self.target_interval + AFTER_REFRESH_SEC);
         PaceDecision::Render {
             dt_sec: dt as f32,
             next_wake: Duration::from_secs_f64(wake_sec),
@@ -193,6 +224,31 @@ mod tests {
         assert!(s.avg_fps >= 55.0, "expected avg_fps >= 55, got {}", s.avg_fps);
         assert!(s.p5_fps >= 50.0, "expected p5_fps >= 50, got {}", s.p5_fps);
         assert!(s.min_fps >= 50.0, "expected min_fps >= 50, got {}", s.min_fps);
+    }
+
+    #[test]
+    fn frames_are_whole_refreshes_apart_at_any_rate() {
+        for (hz, moving, fps) in [(60.0, true, 60.0), (60.0, false, 60.0), (144.0, true, 72.0), (144.0, false, 48.0), (159.0, true, 79.5), (159.0, false, 53.0)] {
+            let mut pacer = FramePacer::new(60.0);
+            let period = 1.0 / hz;
+            pacer.set_refresh(Some(Refresh { period, at: 0.0013 }));
+            pacer.set_pace(60.0, moving);
+            let (mut t, mut early, mut frames) = (0.01, 0.0, Vec::new());
+            while t < 5.0 {
+                let wait = match pacer.tick(t) {
+                    PaceDecision::Render { dt_sec, next_wake } => {
+                        frames.push(dt_sec);
+                        next_wake
+                    }
+                    PaceDecision::Wait { next_wake } => next_wake,
+                };
+                // Timers come up to a millisecond late or early.
+                early = (early + 0.37) % 1.0;
+                t += (wait.as_secs_f64() + (early - 0.5) * 0.002).max(0.0002);
+            }
+            assert!((frames.len() as f64 / 5.0 - fps).abs() < 1.5, "{hz} Hz: {} frames", frames.len());
+            assert!(frames[2..].iter().all(|dt| (f64::from(*dt) - 1.0 / fps).abs() < 1e-4), "{hz} Hz: uneven");
+        }
     }
 
     #[test]

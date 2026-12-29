@@ -17,6 +17,7 @@ mod companion;
 mod config;
 mod conversation;
 mod delight;
+mod gait;
 mod harness;
 mod hit_mask;
 mod keys;
@@ -54,10 +55,10 @@ use crate::conversation::{Conversation, SubtitleView};
 use crate::delight::DelightController;
 use crate::harness::{HarnessMood, HarnessWatcher, MoodPresentation, board_mood, mood_preset};
 use crate::hit_mask::{AvatarHitMask, ClickThroughController, ClickZone};
-use crate::pacing::{FramePacer, PaceDecision, TARGET_FPS};
+use crate::pacing::{FramePacer, PaceDecision, Refresh, TARGET_FPS};
 use crate::pet_state::{
-    DRAG_THRESHOLD_DIP, ForcedBehavior, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, PetMode,
-    PetStateMachine, Rect, WindowCandidate, scaled_avatar_size, scaled_px,
+    DRAG_THRESHOLD_DIP, Feeling, ForcedBehavior, PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, PetMode,
+    PetStateMachine, Rect, WindowCandidate, scaled_px,
 };
 pub use crate::poses::EvaluatedPose;
 use crate::poses::{BlenderInput, PoseBlender, PoseLibrary, load_pose_library};
@@ -175,10 +176,11 @@ impl PetAppState {
         sit_first: bool,
         state_file: Option<PathBuf>,
     ) -> Self {
-        let mut pet = PetStateMachine::new(work_area, scale, 0x2026_1123);
+        let mut pet = PetStateMachine::new(work_area, scale, 0x2026_1123, motion::library().moves());
+        let figure = *FIGURE.get().expect("the character is loaded first");
+        pet.set_hips(hips_in_points(&figure));
         pet.set_forced_behavior(forced);
         pet.set_prefer_sit_first(sit_first);
-        let figure = *FIGURE.get().expect("the character is loaded first");
         let snap = pet.snapshot();
         let mut conv = Conversation::new(&library.poses, library.emotions);
         conv.set_clips(motion::library().gestures());
@@ -335,19 +337,12 @@ impl PetAppState {
         self.conv.set_subtitle_room(width, lines);
     }
 
-    /// Bottom centre of the small mode's window.
-    fn small_anchor(&self) -> (f32, f32) {
-        let (width, height) = scaled_avatar_size(self.pet.scale());
-        let snap = self.pet.snapshot();
-        (snap.x as f32 + width as f32 * 0.5, (snap.y + height) as f32)
-    }
-
     /// One step of what moves her on the screen, then the window goes where she is.
     fn glide(&mut self, dt: f32) {
         let at = match self.stream.stage.at {
             Some(at) if self.is_big() => at,
             _ => {
-                let (x, y) = self.small_anchor();
+                let (x, y) = self.pet.anchor();
                 (x as i32, y as i32)
             }
         };
@@ -371,6 +366,7 @@ impl PetAppState {
             && let Some(next) = self.next.take()
         {
             self.stream.figure = next.figure;
+            self.pet.set_hips(hips_in_points(&next.figure));
             self.stream.leaving = false;
             self.next_model = Some(next.next);
         }
@@ -378,13 +374,15 @@ impl PetAppState {
     }
 
     fn place(&mut self) {
-        self.view = self.stream.view(&self.screen, self.small_anchor());
+        self.view = self.stream.view(&self.screen, self.pet.anchor());
         self.scale = self.screen.scale;
         if self.last_canvas != Some(self.view.canvas)
             && let Some(win) = WINDOW_SLOT.get().and_then(|s| s.lock().ok()).and_then(|g| g.clone())
         {
+            // Alone among the frames that move the window, the one that brings it back under her has to be shown whole.
+            let hop = self.last_canvas.is_some() && !self.is_big() && !self.is_switching();
             self.last_canvas = Some(self.view.canvas);
-            win32::place_window(&win, self.view.canvas);
+            win32::place_window(&win, self.view.canvas, hop);
         }
     }
 
@@ -476,17 +474,12 @@ impl PetAppState {
         &mut self,
         pose_name: &'static str,
         expr_name: &'static str,
-        walking: bool,
-        facing: i8,
-        walk_phase: f32,
         mood: Option<MoodPresentation>,
     ) {
         self.forced_preview = true;
         let eyes_closed = mood.as_ref().is_some_and(|m| m.eyes_closed);
         self.preview_mood = mood;
-        self.pet.set_forced_behavior(if walking {
-            ForcedBehavior::ForceWalk
-        } else if pose_name == "cheer" {
+        self.pet.set_forced_behavior(if pose_name == "cheer" {
             ForcedBehavior::ForceArmsUp
         } else {
             ForcedBehavior::ForceIdle
@@ -494,9 +487,6 @@ impl PetAppState {
         self.blender.apply_preview(
             pose_name,
             expr_name,
-            walking,
-            facing,
-            walk_phase,
             eyes_closed,
         );
     }
@@ -541,6 +531,9 @@ impl PetAppState {
         // Poll local JSON harness state file every 500 ms (skips disk read when unchanged).
         if now_sec - self.last_harness_poll_t >= 0.5 {
             self.last_harness_poll_t = now_sec;
+            if !rune::is_headless() {
+                self.pacer.set_refresh(win32::refresh().map(|(period, ago)| Refresh { period, at: now_sec - ago }));
+            }
             let _ = self.harness.poll();
         }
 
@@ -571,6 +564,13 @@ impl PetAppState {
             !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land)
         });
         let big = self.is_big();
+        let feeling = Feeling {
+            mood: self.conv.frame().emotion,
+            working: self.board_mood.as_ref().is_some_and(|m| m.mood == HarnessMood::Working),
+            drowsy: self.ambient_drowsiness > 0.4,
+            night: self.idle_and_hour.is_some_and(|(_, hour)| !(6..23).contains(&hour)),
+        };
+        self.pet.set_feeling(feeling);
         self.pet.set_hold(mood_override.is_some() || talking || self.card_shown || big || self.moments.eager());
         let mut snap = self.pet.step(dt_sec);
 
@@ -580,9 +580,9 @@ impl PetAppState {
             self.stream.step(dt_sec, win32::cursor_position_px(), self.conv.speaking(), self.conv.loudness());
             let lively = talking || self.blender.busy() || self.is_gliding() || self.drag_active || snap.mode != PetMode::Idle || mood_override.is_some()
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
-            self.pacer.set_fps(if lively { TARGET_FPS } else { BIG_IDLE_FPS });
+            self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
-            self.pacer.set_fps(TARGET_FPS);
+            self.pacer.set_pace(TARGET_FPS, matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Carried | PetMode::Fall));
         }
         let mix = self.stream.mix();
         self.blender.set_stream((mix > 0.0).then(|| self.stream.offsets().scaled(mix)));
@@ -617,10 +617,8 @@ impl PetAppState {
             dt_sec,
             target_pose,
             target_expression: target_expr,
-            walking: snap.walking && mood_override.is_none() && !talking,
-            walk_dx_px: snap.dx_px,
-            walk_speed_factor: snap.walk_speed_factor,
-            scale: self.scale,
+            walking: snap.walking,
+            cue: snap.cue,
             facing: snap.facing,
             eyes_closed,
             carry_sway: snap.carry_sway,
@@ -720,7 +718,13 @@ impl PetAppState {
                 self.card.said = text.clone();
                 self.card.heard = None;
             }
-            Incoming::Heard(text) => self.card.heard = Some(text.clone()),
+            Incoming::Heard(text) => {
+                self.card.heard = Some(text.clone());
+                // Called by her name, she comes.
+                if text.to_lowercase().contains("rika") {
+                    self.come_to_cursor();
+                }
+            }
             Incoming::Board(board) => {
                 if waiting(board) > self.card.board.as_ref().map_or(0, waiting) {
                     self.note_sec = NOTE_SEC;
@@ -754,6 +758,16 @@ impl PetAppState {
         }
         if !self.pet.is_paused() {
             self.conv.handle(msg);
+        }
+    }
+
+    /// Running, to where he is on this screen.
+    fn come_to_cursor(&mut self) {
+        if !self.is_big()
+            && let Some((x, y)) = win32::cursor_position_px()
+            && win32::point_monitor(x, y).is_some_and(|m| m.2 == self.pet.work_area())
+        {
+            self.pet.come_to(x as f32);
         }
     }
 
@@ -841,6 +855,10 @@ impl PetAppState {
 
 fn waiting(board: &Board) -> u32 {
     board.pending.max(board.todo.len() as u32)
+}
+
+fn hips_in_points(figure: &Figure) -> f32 {
+    figure.hips * PET_WINDOW_HEIGHT / stream::Lens::small().height
 }
 
 const APP_NAME: &str = "Rika";
@@ -1537,9 +1555,10 @@ fn view(s: &PetAppState, _cx: &mut Cx<PetAppState>) -> El {
         );
     }
 
-    let (frame, canvas) = (s.view.frame, s.view.canvas);
-    let points = |px: i32| (f64::from(px) / s.scale) as f32;
-    window.child(root.key("frame").absolute(points(frame.x - canvas.x), points(frame.y - canvas.y)).size(width, height))
+    // With her to the fraction of a pixel: `stand` is the frame's bottom centre.
+    let stand = s.view.stand;
+    let at = (stand.0 / s.scale as f32 - width * 0.5, stand.1 / s.scale as f32 - height);
+    window.child(root.key("frame").absolute(at.0, at.1).size(width, height))
 }
 
 fn idle_drowsiness(idle_secs: u32, hour: u16) -> f32 {
@@ -1570,15 +1589,21 @@ fn scene_drowsy(s: &mut PetAppState) {
 }
 
 fn scene_idle(s: &mut PetAppState) {
-    s.apply_scene_preview("idle", "neutral", false, 0, 0.0, None);
+    s.apply_scene_preview("idle", "neutral", None);
 }
 
 fn scene_walk(s: &mut PetAppState) {
-    s.apply_scene_preview("idle", "neutral", true, 1, 0.25, None);
+    s.pet.set_forced_behavior(ForcedBehavior::ForceWalk);
+    s.forced_preview = true;
+    s.preview_motion = true;
+    for _ in 0..90 {
+        let snap = s.pet.step(1.0 / 60.0);
+        s.blender.step(BlenderInput { dt_sec: 1.0 / 60.0, target_pose: snap.pose, target_expression: snap.expression, walking: true, cue: snap.cue, ..Default::default() });
+    }
 }
 
 fn scene_landing(s: &mut PetAppState) {
-    s.apply_scene_preview("fall", "surprised", false, 0, 0.0, None);
+    s.apply_scene_preview("fall", "surprised", None);
     s.preview_motion = true;
     for _ in 0..8 {
         s.blender.step(BlenderInput {
@@ -1591,7 +1616,7 @@ fn scene_landing(s: &mut PetAppState) {
 }
 
 fn scene_arms_up(s: &mut PetAppState) {
-    s.apply_scene_preview("cheer", "happy", false, 0, 0.0, None);
+    s.apply_scene_preview("cheer", "happy", None);
 }
 
 fn scene_mood_worried(s: &mut PetAppState) {
@@ -1603,7 +1628,7 @@ fn scene_mood_worried(s: &mut PetAppState) {
         harness_mood: Some(m.mood),
         ..Default::default()
     };
-    s.apply_scene_preview(m.pose, m.expression, false, 0, 0.0, Some(m));
+    s.apply_scene_preview(m.pose, m.expression, Some(m));
     s.preview_motion = true;
     for _ in 0..240 {
         s.blender.step(input);
@@ -1612,28 +1637,28 @@ fn scene_mood_worried(s: &mut PetAppState) {
 
 fn scene_mood_celebrate(s: &mut PetAppState) {
     let m = mood_preset(HarnessMood::Celebrate, 0);
-    s.apply_scene_preview(m.pose, m.expression, false, 0, 0.0, Some(m));
+    s.apply_scene_preview(m.pose, m.expression, Some(m));
 }
 
 fn scene_mood_working(s: &mut PetAppState) {
     let m = mood_preset(HarnessMood::Working, 2);
-    s.apply_scene_preview(m.pose, m.expression, false, 0, 0.0, Some(m));
+    s.apply_scene_preview(m.pose, m.expression, Some(m));
 }
 
 fn scene_mood_wave(s: &mut PetAppState) {
     let m = mood_preset(HarnessMood::Wave, 0);
-    s.apply_scene_preview(m.pose, m.expression, false, 0, 0.0, Some(m));
+    s.apply_scene_preview(m.pose, m.expression, Some(m));
 }
 
 fn scene_mood_sleep(s: &mut PetAppState) {
     let m = mood_preset(HarnessMood::Sleep, 0);
-    s.apply_scene_preview(m.pose, m.expression, false, 0, 0.0, Some(m));
+    s.apply_scene_preview(m.pose, m.expression, Some(m));
 }
 
 /// Plays protocol lines into the conversation and steps the rig, so the snapshot shows the
 /// settled look. `mouth` is re-sent every frame because a live companion streams it.
 fn conversation_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, frames: usize) {
-    s.apply_scene_preview("idle", "neutral", false, 0, 0.0, None);
+    s.apply_scene_preview("idle", "neutral", None);
     s.preview_motion = true;
     let parse = |l: &str| protocol::parse_line(l).expect("scene line parses");
     for l in lines {
@@ -1724,10 +1749,12 @@ fn scene_subtitle_long(s: &mut PetAppState) {
 
 /// The monitor of the big captures.
 const SCENE_SCREEN: Rect = Rect { x: 0, y: 0, width: 2560, height: 1440 };
+const SCENE_WORK: Rect = Rect { height: 1392, ..SCENE_SCREEN };
 
 fn stage_scene(s: &mut PetAppState, big: bool, size: f32) {
     s.scale = 1.0;
-    s.screen = Screen { bounds: SCENE_SCREEN, work: SCENE_SCREEN, scale: 1.0 };
+    s.screen = Screen { bounds: SCENE_SCREEN, work: SCENE_WORK, scale: 1.0 };
+    s.pet.set_environment(SCENE_WORK, 1.0);
     s.stream = Stream::new(Stage { big, size, at: None }, s.stream.figure);
     s.stream.glide(10.0, &s.screen);
     s.view = s.stream.view(&s.screen, (1280.0, 1440.0));
@@ -1737,6 +1764,7 @@ fn big_scene(s: &mut PetAppState, lines: &[&str], mouth: Option<&str>, frames: u
     stage_scene(s, true, 0.45);
     // Only the frame, so that the texts can be read.
     s.view.canvas = s.view.frame;
+    s.view.stand = (s.view.frame.width as f32 * 0.5, s.view.frame.height as f32);
     s.conv.set_subtitle_room(BIG_SUBTITLE_ROOM, 2);
     conversation_scene(s, lines, mouth, frames);
     for _ in 0..frames {
@@ -1761,8 +1789,11 @@ fn scene_fit(s: &mut PetAppState) {
         return scene_film(s, name, seconds);
     }
     let pose: &'static str = Box::leak(name.to_string().into_boxed_str());
-    s.apply_scene_preview("idle", "neutral", kind == "walk", i8::from(kind == "walk"), seconds, None);
+    s.apply_scene_preview("idle", "neutral", None);
     s.preview_motion = true;
+    if kind == "walk" {
+        s.pet.set_forced_behavior(ForcedBehavior::ForceWalk);
+    }
     if kind == "gesture"
         && let Some(gesture) = protocol::parse_line(&format!(r#"{{"t":"gesture","name":"{name}"}}"#))
     {
@@ -1781,15 +1812,13 @@ fn scene_fit(s: &mut PetAppState) {
         s.conv.step(1.0 / 60.0);
         s.stream.step(1.0 / 60.0, None, kind == "lip", s.conv.loudness());
         s.blender.set_conversation(s.conv.frame());
+        let cue = s.pet.step(1.0 / 60.0).cue;
         s.blender.step(BlenderInput {
             dt_sec: 1.0 / 60.0,
             target_pose: if kind == "pose" { pose } else { "idle" },
             target_expression: "neutral",
             walking: kind == "walk",
-            facing: i8::from(kind == "walk"),
-            walk_speed_factor: 1.0,
-            walk_dx_px: 1.0,
-            scale: 1.0,
+            cue,
             ..Default::default()
         });
     }
@@ -1797,6 +1826,53 @@ fn scene_fit(s: &mut PetAppState) {
     s.blender.set_stream((mix > 0.0).then(|| s.stream.offsets().scaled(mix)));
     let (x, y, w, h) = s.view.region();
     eprintln!("region {x} {y} {w} {h} mouth {:.2?}", s.conv.frame().mouth);
+}
+
+/// Where her feet, hips and hands are drawn on the desktop, frame by frame, in pixels: `RIKA_TRACE=file.jsonl`
+/// with `film`. A foot that carries her must not move.
+struct Trace {
+    model: vrm::VrmModel,
+    rig: vrm::RigFrame,
+    path: String,
+    lines: String,
+}
+
+impl Trace {
+    fn new(s: &PetAppState, path: String) -> Self {
+        let model = first_character(&s.root, s.blender.poses()).1;
+        Self { model, rig: vrm::RigFrame::default(), path, lines: String::new() }
+    }
+
+    fn frame(&mut self, s: &mut PetAppState, i: usize) {
+        let pose = s.evaluate_frame_pose();
+        let drift = s.take_drift();
+        self.model.evaluate_live_frame(&pose, 1.0 / 60.0, drift, &mut self.rig);
+        let view = s.view;
+        let (rx, ry, rw, rh) = view.region();
+        let lens = view.view_proj();
+        let on_screen = |bone: &str| {
+            let at = self.model.bone_frame(&self.rig, bone).map_or(glam::Vec3::ZERO, |b| b.0);
+            let clip = lens * at.extend(1.0);
+            [
+                view.canvas.x as f32 + rx + (clip.x / clip.w * 0.5 + 0.5) * rw,
+                view.canvas.y as f32 + ry + (0.5 - clip.y / clip.w * 0.5) * rh,
+                at.y,
+            ]
+        };
+        let bones: serde_json::Map<_, _> = ["leftFoot", "leftToes", "rightFoot", "rightToes", "hips", "head", "leftHand", "rightHand"]
+            .iter()
+            .map(|b| (b.to_string(), serde_json::json!(on_screen(b))))
+            .collect();
+        let snap = s.pet.snapshot();
+        let line = serde_json::json!({ "i": i, "mode": format!("{:?}", snap.mode), "pose": snap.pose, "bones": bones });
+        self.lines += &format!("{line}\n");
+    }
+
+    fn save(self) {
+        if let Err(e) = std::fs::write(&self.path, self.lines) {
+            eprintln!("{}: {e}", self.path);
+        }
+    }
 }
 
 /// The pet as it runs, from its first frame, with something happening at 0.5 s.
@@ -1807,9 +1883,16 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
         }
     };
     let board = |state: &str, pending: u32| format!(r#"{{"t":"board","state":"{state}","title":"","step":"","agents":[],"pending":{pending},"said":"","panel":""}}"#);
-    let (x, y) = s.small_anchor();
+    let (x, y) = s.pet.anchor();
+    let mut trace = std::env::var("RIKA_TRACE").ok().map(|path| Trace::new(s, path));
     for i in 0..(seconds * 60.0).round() as usize {
         match (story, i) {
+            ("walk", 0) => s.pet.set_forced_behavior(ForcedBehavior::ForceWalk),
+            ("go-right" | "go-left" | "go-edge", 6) => {
+                let gait = std::env::var("RIKA_WALK").unwrap_or_else(|_| "stroll".into());
+                let (at, facing) = match story { "go-right" => (900.0, 1), "go-left" => (1300.0, -1), _ => (1900.0, 1) };
+                s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
+            }
             ("working", 30) => line(s, &board("trabalhando", 0)),
             ("working-start", 0) => line(s, &board("trabalhando", 0)),
             ("waiting", 30) => line(s, &board("esperando", 1)),
@@ -1835,6 +1918,12 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
             _ => {}
         }
         s.step_animation(1.0 / 60.0, f64::from(i as u32) / 60.0);
+        if let Some(trace) = &mut trace {
+            trace.frame(s, i);
+        }
+    }
+    if let Some(trace) = trace {
+        trace.save();
     }
     s.preview_motion = true;
     let snap = s.pet.snapshot();
@@ -1880,13 +1969,13 @@ fn scene_big_talk(s: &mut PetAppState) {
 }
 
 fn scene_tap_feet(s: &mut PetAppState) {
-    s.apply_scene_preview("react", "surprised", false, 0, 0.0, None);
+    s.apply_scene_preview("react", "surprised", None);
     s.delight.trigger_click_sparkles(110.0, 226.0, ClickZone::Feet);
     s.delight.update(0.10, None, (0.0, 0.0), false);
 }
 
 fn scene_delight_pat(s: &mut PetAppState) {
-    s.apply_scene_preview("cheer", "happy", false, 0, 0.0, None);
+    s.apply_scene_preview("cheer", "happy", None);
     s.delight.trigger_pat_burst(PET_WINDOW_WIDTH * 0.5, 62.0);
     for sp in &mut s.delight.sparkles {
         sp.age = 0.25;
@@ -1974,11 +2063,10 @@ fn main() {
         }
         ((size.0 as f32, size.1 as f32), (0, 0))
     } else {
-        let pet = PetStateMachine::new(work_area, scale, 1).snapshot();
-        let (width, height) = scaled_avatar_size(scale);
+        let pet = PetStateMachine::new(work_area, scale, 1, motion::library().moves());
         let bounds = win32::point_monitor(work_area.x + work_area.width / 2, work_area.bottom() - 8).map_or(work_area, |m| m.1);
         let mut stream = Stream::new(Stage::load(), figure);
-        let view = stream.view(&Screen { bounds, work: work_area, scale }, (pet.x as f32 + width as f32 * 0.5, (pet.y + height) as f32));
+        let view = stream.view(&Screen { bounds, work: work_area, scale }, pet.anchor());
         let points = |px: i32| (f64::from(px) / scale) as f32;
         ((points(view.canvas.width), points(view.canvas.height)), (view.canvas.x, view.canvas.y))
     };

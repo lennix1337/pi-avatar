@@ -217,10 +217,10 @@ export function world(m, i) {
   return w;
 }
 
-/** Two-bone solver: puts the end joint on `target`, bending toward `pole`; softens before full extension. */
-export function reach(m, i, [upper, lower, end], target, pole, bendAxisSign, w = world(m, i)) {
+/** Two-bone solver: puts the end joint on `target`, bending toward `pole`; softens past `soft` of its full length. */
+export function reach(m, i, [upper, lower, end], target, pole, bendAxisSign, w = world(m, i), soft = 0.97) {
   const root = w[upper].p, a = REST.local[lower].length(), b = REST.local[end].length(), to = target.clone().sub(root), full = (a + b) * 0.999;
-  let d = to.length(); d = Math.max(Math.abs(a - b) + 0.01, d > full * 0.97 ? full * (0.97 + 0.03 * (1 - Math.exp(-(d / full - 0.97) / 0.03))) : d);
+  let d = to.length(); d = Math.max(Math.abs(a - b) + 0.01, d > full * soft ? full * (soft + (1 - soft) * (1 - Math.exp(-(d / full - soft) / (1 - soft)))) : d);
   const dir = to.normalize(), side = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize(), cos = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
   const knee = root.clone().addScaledVector(dir, a * cos).addScaledVector(side, a * Math.sqrt(1 - cos * cos)), tip = root.clone().addScaledVector(dir, d);
   const hinge = side.clone().cross(dir).multiplyScalar(bendAxisSign).normalize();
@@ -231,8 +231,8 @@ export function reach(m, i, [upper, lower, end], target, pole, bendAxisSign, w =
   return { q: qb, p: tip };
 }
 /** Leg solver with the foot kept at a world position and rotation. */
-export function plant(m, i, side, ankle, foot, pole) {
-  const w = world(m, i), low = reach(m, i, [`${side}UpperLeg`, `${side}LowerLeg`, `${side}Foot`], ankle, pole ?? V(side === "left" ? 0.12 : -0.12, 0, 1).applyQuaternion(w.hips.q), 1, w);
+export function plant(m, i, side, ankle, foot, pole, soft) {
+  const w = world(m, i), low = reach(m, i, [`${side}UpperLeg`, `${side}LowerLeg`, `${side}Foot`], ankle, pole ?? V(side === "left" ? 0.12 : -0.12, 0, 1).applyQuaternion(w.hips.q), 1, w, soft);
   m.q[`${side}Foot`][i].copy(low.q).invert().multiply(foot);
 }
 /** Rotation of a hand from the directions of its fingers and palm. */
@@ -284,8 +284,18 @@ function thin(times, values, width, error) {
 const angleError = (limit) => (v, a, b, j, k) => new Quaternion(...v.slice(a * 4, a * 4 + 4)).slerp(new Quaternion(...v.slice(b * 4, b * 4 + 4)), k).angleTo(new Quaternion(...v.slice(j * 4, j * 4 + 4))) - limit;
 const lineError = (limit) => (v, a, b, j, k) => Math.max(...[0, 1, 2].map((c) => Math.abs(v[a * 3 + c] + (v[b * 3 + c] - v[a * 3 + c]) * k - v[j * 3 + c]))) - limit;
 
-/** Writes a VRMC_vrm_animation 1.0 GLB that animates only `bones`. */
-export function writeVrma(file, m, name, bones = BONES) {
+/** The same path with only the points a straight line would miss by more than a millimetre. */
+export function straighten(points) {
+  const keep = [points[0]]; let from = 0;
+  for (let to = 2; to < points.length; to += 1) for (let j = from + 1; j < to; j += 1) {
+    const [a, b, p] = [points[from], points[to], points[j]], k = (p[0] - a[0]) / (b[0] - a[0]);
+    if (p.some((v, c) => c && Math.abs(a[c] + (b[c] - a[c]) * k - v) > 0.0008)) { from = to - 1; keep.push(points[from]); break; }
+  }
+  return [...keep, points.at(-1)];
+}
+
+/** Writes a VRMC_vrm_animation 1.0 GLB that animates only `bones`. `tight`: how far a turn may stray from what was made, in degrees. */
+export function writeVrma(file, m, name, bones = BONES, tight = 0.25) {
   const frames = m.loop ? m.n + 1 : m.n, times = Array.from({ length: frames }, (_, i) => i / m.fps), chunks = [], json = { asset: { version: "2.0", generator: "pi-avatar scripts/build-anim.mjs" }, extensionsUsed: ["VRMC_vrm_animation"], scene: 0, scenes: [{ nodes: [0] }], nodes: [], accessors: [], bufferViews: [], animations: [{ name, channels: [], samplers: [] }] };
   let size = 0; const shared = new Map(), anim = json.animations[0];
   const store = (bytes, accessor) => { const key = `${accessor.type}${bytes.toString("base64")}`; if (shared.has(key)) return shared.get(key); json.bufferViews.push({ buffer: 0, byteOffset: size, byteLength: bytes.length }); chunks.push(bytes); size += bytes.length; json.accessors.push({ bufferView: json.bufferViews.length - 1, ...accessor }); shared.set(key, json.accessors.length - 1); return json.accessors.length - 1; };
@@ -298,7 +308,7 @@ export function writeVrma(file, m, name, bones = BONES) {
   const hips = thin(times, times.flatMap((_, i) => at(m.p, i).toArray()), 3, lineError(0.0006));
   if (hips.times.length === 1) hips.times.push(times.at(-1)), hips.values.push(...hips.values);
   if (bones.includes("hips")) channel(0, "translation", hips, floats(hips.values, "VEC3"));
-  BONES.forEach((b, i) => { if (!bones.includes(b)) return; const k = thin(times, times.flatMap((_, f) => at(m.q[b], f).toArray()), 4, angleError((isFinger(b) ? 1 : 0.25) * RAD)); channel(i, "rotation", k, turns(k.values)); });
+  BONES.forEach((b, i) => { if (!bones.includes(b)) return; const k = thin(times, times.flatMap((_, f) => at(m.q[b], f).toArray()), 4, angleError((isFinger(b) ? 1 : tight) * RAD)); channel(i, "rotation", k, turns(k.values)); });
   json.buffers = [{ byteLength: size }];
   const text = Buffer.from(JSON.stringify(json)), pad = (b, c) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4, c)]), head = pad(text, 32), body = pad(Buffer.concat(chunks), 0), out = Buffer.alloc(20);
   out.write("glTF", 0, "latin1"); out.writeUInt32LE(2, 4); out.writeUInt32LE(28 + head.length + body.length, 8); out.writeUInt32LE(head.length, 12); out.write("JSON", 16, "latin1");
