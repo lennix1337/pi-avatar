@@ -149,6 +149,10 @@ async def amain(args: argparse.Namespace) -> None:
     companion = Companion(cfg, llm, voice, server, memory, summarizer, harness, work=work)
     if work:
         server.on_halt = companion.halt
+        said = server.greeting
+        server.greeting = lambda: [*said(), *companion.life.hello()]
+        if work.game:
+            work.game.life = companion.life
         server.on_did = lambda msg: companion.body.did(msg) or work.instant.done(msg)
         work.shorten = summarizer.complete if summarizer else None
     reader = asyncio.create_task(_stdin_loop(voice, cfg.name)) if isinstance(voice, FakeVoice) else None
