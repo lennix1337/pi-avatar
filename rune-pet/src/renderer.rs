@@ -204,7 +204,8 @@ impl VrmCompositor {
             let (w, h) = gpu.targets.out_size;
             let small = w < size.0 || h < size.1;
             if small || (exact && (w, h) != size) {
-                let size = if exact { size } else { (w.max(size.0), h.max(size.1)) };
+                // In strides: what grows a little will grow more.
+                let size = if exact { size } else { (w.max(size.0.next_multiple_of(128)), h.max(size.1.next_multiple_of(256))) };
                 gpu.targets = create_targets(device, format, size, &gpu.blit);
             }
             return;
@@ -654,7 +655,7 @@ impl Compositor<PetAppState> for VrmCompositor {
             (view.reserve.0 * ratio).ceil().clamp(rw, f.size.0 as f32) as u32,
             (view.reserve.1 * ratio).ceil().clamp(rh, f.size.1 as f32) as u32,
         );
-        self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding());
+        self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding() && !f.rt.state.has_ice());
 
         let pose_eval = f.rt.state.evaluate_frame_pose();
         self.wants_draw = f.rt.state.should_render();
@@ -687,6 +688,12 @@ impl Compositor<PetAppState> for VrmCompositor {
                 }
             }
             if !over {
+                for (cloud, t, weight) in &pose_eval.clouds {
+                    if let Some(bone) = self.model.bone_frame(&self.rig_frame, &cloud.bone) {
+                        crate::ice::cloud(cloud, *t, *weight, bone, &mut self.prop_scratch);
+                    }
+                }
+                f.rt.state.draw_ice(|bone| self.model.bone_frame(&self.rig_frame, bone), &mut self.prop_scratch);
                 hidden = self.prop_scratch.len().min(MAX_PROP_VERTICES);
             }
         }

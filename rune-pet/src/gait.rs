@@ -128,6 +128,10 @@ impl Walk {
         self.gait.name
     }
 
+    pub fn skates(&self) -> bool {
+        self.gait.name == "walk_skate"
+    }
+
     pub fn cue(&self) -> Cue {
         Cue { clip: self.gait.part(self.part, self.facing < 0).0, t: self.t, mirror: self.facing < 0, whole: false }
     }

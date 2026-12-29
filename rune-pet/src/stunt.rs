@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::gait::{Cue, Move, Moves};
+use crate::ice::{Act, Follow, Piece, Shape};
 
 /// Highest leap to an edge she does without climbing the rest.
 const LEAP: f32 = 2.3;
@@ -22,6 +23,7 @@ struct Beat {
     pace: f32,
     /// For a clip that is made to fit: ahead and up.
     size: Option<[f32; 2]>,
+    mirror: bool,
 }
 
 /// A row of clips, one after the other.
@@ -42,7 +44,7 @@ impl Stunt {
     fn add(&mut self, moves: &'static Moves, name: &str, rounds: f32, size: Option<[f32; 2]>, pace: f32) {
         // A clip that is not there is left out: she goes on with the next one.
         if let Some((clip, way)) = moves.get_key_value(name) {
-            let beat = Beat { clip, way, from: 0.0, to: way.seconds * rounds, pace, size };
+            let beat = Beat { clip, way, from: 0.0, to: way.seconds * rounds, pace, size, mirror: self.mirror };
             if self.beats.is_empty() {
                 self.t = beat.from;
             }
@@ -72,8 +74,29 @@ impl Stunt {
         self
     }
 
+    /// The other way round from the rest.
+    fn flipped(mut self, mirror: bool) -> Self {
+        if let Some(beat) = self.beats.back_mut() {
+            beat.mirror = mirror;
+        }
+        self
+    }
+
+    /// In so many seconds.
+    fn within(mut self, seconds: f32) -> Self {
+        if let Some(beat) = self.beats.back_mut() {
+            beat.pace = (beat.to - beat.from) / seconds;
+        }
+        self
+    }
+
+    /// Seconds from now to its end.
+    fn lasts(&self) -> f32 {
+        self.beats.iter().map(|b| (b.to - b.from) / b.pace).sum()
+    }
+
     pub fn cue(&self) -> Option<Cue> {
-        self.beats.front().map(|b| Cue { clip: b.clip, t: self.t, mirror: self.mirror, whole: true })
+        self.beats.front().map(|b| Cue { clip: b.clip, t: self.t, mirror: b.mirror, whole: true })
     }
 
     /// The window moved before she took off: the leap goes to where it is now.
@@ -90,7 +113,7 @@ impl Stunt {
             let now = (left * beat.pace).min(beat.to - self.t);
             let (a, b) = (beat.way.root(self.t), beat.way.root(self.t + now));
             for i in 0..2 {
-                moved[i] += (b[i] - a[i]) * beat.size.map_or(if i == 0 && self.mirror { -1.0 } else { 1.0 }, |s| s[i]);
+                moved[i] += (b[i] - a[i]) * beat.size.map_or(if i == 0 && beat.mirror { -1.0 } else { 1.0 }, |s| s[i]);
             }
             self.t += now;
             left -= now / beat.pace;
@@ -212,4 +235,128 @@ pub fn land(moves: &'static Moves, how: &str, cause: Cause, mirror: bool, dice: 
         ("land_sit" | "land_stumble", Cause::Dropped) if dice < 0.75 => stunt.then(moves, "look_up"),
         _ => stunt,
     }
+}
+
+// -------------------------------------------------------------------------------- with ice
+
+/// A stunt and the ice that goes with it, whose places are in hip heights from where she begins, up positive.
+pub type Magic = (Stunt, Vec<Piece>);
+
+/// The last leap, from the ice to the edge she sits on.
+const LAST: f32 = 0.92;
+/// A soldier's back, bent over on the floor.
+const BACK: f32 = 0.96;
+
+/// The ways up with ice.
+pub fn ice_climbs(rise: f32) -> Vec<(&'static str, f32)> {
+    let mut out = Vec::new();
+    if rise > 1.5 {
+        out.push(("pillar", 2.0));
+    }
+    if (1.4..7.0).contains(&rise) {
+        out.push(("steps", 2.0));
+    }
+    if rise > LAST + BACK + 0.7 {
+        out.push(("soldiers", 4.0));
+    }
+    out
+}
+
+pub fn ice_climb(moves: &'static Moves, how: &str, ahead: f32, rise: f32, mirror: bool) -> Magic {
+    let (up, mut ice) = (rise - LAST, Vec::new());
+    let mut stunt = Stunt::new(mirror).then(moves, "ice_call");
+    // It answers while her hand is still going up.
+    let called = stunt.lasts();
+    if how == "pillar" {
+        ice.push(Piece::new(Shape::Pillar, (0.0, 0.0), called - 0.12, 0.0).follows(Follow::Rise));
+        stunt.add(moves, "ice_rise", 1.0, Some([0.0, up]), 1.0);
+        stunt = stunt.within((up / 2.4).clamp(1.3, 3.6));
+        ice[0].until = stunt.lasts() - called + 0.12 + 1.0;
+    } else {
+        let soldiers = how == "soldiers";
+        let first = if soldiers { BACK } else { (up / (up / 0.66).ceil()).min(up) };
+        let more = if soldiers { ((up - first) / 1.2).ceil().clamp(1.0, 6.0) } else { (up / 0.66).ceil().min(10.0) - 1.0 };
+        let each = if more > 0.0 { (up - first) / more } else { 0.0 };
+        let (mut x, mut y) = (0.0, 0.0);
+        for i in 0..=more as usize {
+            let side = if (i % 2 == 0) == mirror { -1.0 } else { 1.0 };
+            let goal = (ahead * (i + 1) as f32 / (more + 1.0) + side * if soldiers { 0.3 } else { 0.26 }, y + if i == 0 { first } else { each });
+            stunt.add(moves, "ice_hop", 1.0, Some([goal.0 - x, goal.1 - y]), 1.0);
+            stunt = stunt.flipped((i % 2 == 1) != mirror).within(0.5 + 0.12 * (goal.1 - y).min(1.4));
+            (x, y) = goal;
+            // Her foot comes down on it at the end of this hop.
+            let touch = stunt.lasts();
+            let soldier = |act, met: f32, lasts: f32| Piece::new(Shape::Soldier { act, met }, (x, if act == Act::Step { 0.0 } else { y }), touch - met, met + lasts).mirrored(side > 0.0);
+            ice.push(match (soldiers, i) {
+                (true, 0) => soldier(Act::Step, 0.75, 1.5),
+                // He is light and dust again before he reaches the floor.
+                (true, _) => soldier(Act::Leap, 0.6, ((0.49 + 12.0 * (y * 0.92 - 0.75).max(0.1)).sqrt() - 0.7).clamp(1.5, 6.6) / 6.0),
+                _ => Piece::new(Shape::Step, (x, y), touch - 0.34, 0.34 + 0.75),
+            });
+        }
+        let lead = moves.get("perch_land").map_or(0.0, |m| m.lead);
+        return (stunt.leap(moves, "climb_twirl", ahead - x, rise - y).then(moves, "perch_land").from(lead), ice);
+    }
+    let lead = moves.get("perch_land").map_or(0.0, |m| m.lead);
+    (stunt.leap(moves, "climb_twirl", ahead, rise - up).then(moves, "perch_land").from(lead), ice)
+}
+
+/// Help on the way down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Help {
+    /// Two soldiers catch her.
+    Caught,
+    Snow,
+    Shield,
+    Spirits,
+    Ramp,
+}
+
+pub fn ice_falls(drop: f32, cause: Cause, hard: bool, room: f32) -> Vec<(Help, f32)> {
+    let mut out = Vec::new();
+    if cause == Cause::Hop && drop > 1.4 && room > ramp_ahead(drop) + ramp_run(drop) + 0.3 {
+        out.push((Help::Ramp, 4.0));
+    }
+    if drop > 1.4 {
+        out.push((Help::Spirits, 1.5));
+    }
+    if cause != Cause::Hop && drop > 1.6 {
+        out.extend([(Help::Caught, 3.0), (Help::Snow, 2.0)]);
+    }
+    if cause != Cause::Hop && (hard || drop > 4.0) {
+        out.push((Help::Shield, if hard { 6.0 } else { 2.0 }));
+    }
+    out
+}
+
+fn ramp_ahead(drop: f32) -> f32 {
+    (drop * 1.5).clamp(2.2, 7.0)
+}
+
+/// How far she still slides on the floor: at the speed the ramp gives her.
+fn ramp_run(drop: f32) -> f32 {
+    ramp_ahead(drop) * 0.3
+}
+
+/// Off the edge and down a ramp that grows ahead of her skates.
+pub fn ramp(moves: &'static Moves, drop: f32, mirror: bool) -> Magic {
+    let (side, ahead) = (if mirror { -1.0 } else { 1.0 }, ramp_ahead(drop));
+    let mut stunt = Stunt::new(mirror).then(moves, "off_hop");
+    let (begin, off) = (stunt.lasts(), moves.get("off_hop").map_or(0.0, Move::rise));
+    let seconds = (0.8 + 0.24 * drop).clamp(1.2, 2.6);
+    stunt.add(moves, "ice_slide", 1.0, Some([side * ahead, drop + off]), 1.0);
+    stunt = stunt.within(seconds);
+    // The brake begins at the speed the slide ends with: 1.6 of its length a second, and it halves on the way.
+    let brake = 1.0 * ramp_run(drop) / (0.8 * ahead / seconds);
+    stunt.add(moves, "ice_brake", 1.0, Some([side * ramp_run(drop), 0.0]), 1.0);
+    stunt = stunt.within(brake * 1.3);
+    let count = (ahead.hypot(drop) / 0.34).ceil() as usize;
+    let ice = (0..=count).map(|i| {
+        let u = i as f32 / count as f32;
+        // When she is there, and the ground under her.
+        let (t, y) = (begin + seconds * u.powf(1.0 / 1.6), off - (drop + off) * (1.0 - (1.0 - u).powf(1.6)));
+        let slope = -(drop + off) * 1.6 * (1.0 - u).powf(0.6) / ahead;
+        Piece::new(Shape::Slab { slope: slope.atan() }, (side * ahead * u, y), (t - 0.42).max(0.0), 0.42 + 0.55).mirrored(mirror)
+    }).collect();
+    (stunt, ice)
 }

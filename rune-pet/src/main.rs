@@ -19,6 +19,7 @@ mod conversation;
 mod delight;
 mod gait;
 mod harness;
+mod ice;
 mod hit_mask;
 mod keys;
 mod moments;
@@ -284,6 +285,27 @@ impl PetAppState {
         self.stream.switching()
     }
 
+    /// Her ice and her skates, with the places of the desktop turned into hers. `bone`: where one of hers is.
+    pub fn draw_ice(&self, bone: impl Fn(&str) -> Option<(glam::Vec3, glam::Quat, f32)>, out: &mut Vec<props::PropVertex>) {
+        if self.view.mix > 0.0 {
+            return;
+        }
+        if self.pet.skates() && let (Some(left), Some(right)) = (bone("leftFoot"), bone("rightFoot")) {
+            ice::skates([left, right], 1.0, out);
+        }
+        if !self.pet.ice().is_empty() {
+            self.pet.ice().draw(&self.ice_place(), motion::library(), out);
+        }
+    }
+
+    fn ice_place(&self) -> ice::Place {
+        ice::Place { stand: self.pet.anchor(), floor: stream::Lens::small().floor, k: self.view.k }
+    }
+
+    pub fn has_ice(&self) -> bool {
+        !self.pet.ice().is_empty()
+    }
+
     pub fn is_gliding(&self) -> bool {
         self.stream.moving()
     }
@@ -375,6 +397,7 @@ impl PetAppState {
     }
 
     fn place(&mut self) {
+        self.stream.reach_beyond(if self.has_ice() { self.pet.ice().beyond(&self.ice_place(), self.view.half, self.view.top) } else { [0.0; 4] });
         self.view = self.stream.view(&self.screen, self.pet.anchor());
         self.scale = self.screen.scale;
         if self.last_canvas != Some(self.view.canvas)
@@ -583,7 +606,7 @@ impl PetAppState {
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
-            self.pacer.set_pace(TARGET_FPS, matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Carried | PetMode::Fall));
+            self.pacer.set_pace(TARGET_FPS, matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Carried | PetMode::Fall) || self.has_ice());
         }
         let mix = self.stream.mix();
         self.blender.set_stream((mix > 0.0).then(|| self.stream.offsets().scaled(mix)));
@@ -855,6 +878,9 @@ impl PetAppState {
         pose.tilt = snap.swing * (1.0 - self.view.mix);
         pose.floor = snap.mode == PetMode::Land && snap.surface == pet_state::Surface::Taskbar;
         pose.pivot = glam::Vec2::new(snap.hand.0, snap.hand.1) / self.view.k + glam::Vec2::new(0.0, self.view.lens.floor);
+        if snap.slope != 0.0 {
+            (pose.tilt, pose.pivot) = (snap.slope * 0.85 * (1.0 - self.view.mix), glam::Vec2::ZERO);
+        }
         pose
     }
 }

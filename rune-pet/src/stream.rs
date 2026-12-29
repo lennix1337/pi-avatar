@@ -295,12 +295,12 @@ impl Stream {
         self.save_in = Some(SAVE_DELAY_SEC);
     }
 
-    /// The canvas for a screen: the largest size with every arm open, less what would hang above the screen.
     /// What the small mode draws beyond her: her feet hang below her floor when she sits, falls or jumps.
     pub fn reach_beyond(&mut self, beyond: [f32; 4]) {
         self.beyond = [beyond[0], beyond[1], beyond[2], beyond[3].max(UNDER)];
     }
 
+    /// The canvas for a screen: the largest size with every arm open, less what would hang above the screen.
     pub fn canvas_size(&self, screen_height: f32, scale: f32) -> (i32, i32) {
         let big = Lens::big(&self.figure);
         let small = PET_WINDOW_HEIGHT * scale / SMALL_HEIGHT;

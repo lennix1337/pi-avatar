@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfile, EmotionProfiles, FEATURES, Offsets, mouth_attenuation};
 use crate::harness::HarnessMood;
 use crate::motion::{self, ClipPose, Motion, Wish};
-use crate::props::Shown;
+use crate::props::{Cloud, Shown};
 use crate::gait::Cue;
 use crate::pet_state::facing_to_yaw_rad;
 
@@ -46,6 +46,7 @@ pub struct EvaluatedPose {
     pub expressions: HashMap<&'static str, f32>,
     /// What she holds and the signs around her.
     pub props: Vec<Shown>,
+    pub clouds: Vec<(&'static Cloud, f32, f32)>,
 }
 
 pub fn clamp01(t: f32) -> f32 {
@@ -835,6 +836,7 @@ impl PoseBlender {
             floor: false,
             expressions,
             props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
+            clouds: if forced_preview { Vec::new() } else { self.acting.clouds.clone() },
         }
     }
 }
