@@ -3,7 +3,7 @@
 //! left the microphone open.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering, AtomicU32};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -45,6 +45,9 @@ struct Player {
     now: Now,
 }
 
+/// Chunks of sound the microphone gave, and the loudest of them.
+static HEARD: AtomicU32 = AtomicU32::new(0);
+static LOUDEST: AtomicU32 = AtomicU32::new(0);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static PLAYER: LazyLock<Player> = LazyLock::new(|| {
     let (commands, rx) = channel();
@@ -285,6 +288,35 @@ pub fn talk_up() {
     }
 }
 
+/// He left the microphone open and since the last call it gave nothing, not even the noise of a room: the headset is off or
+/// muted, or no device opens.
+pub fn deaf() -> bool {
+    let loudest = LOUDEST.swap(0, Ordering::Relaxed);
+    match mic() {
+        Mic::Off => false,
+        Mic::Failed => true,
+        _ => loudest == 0,
+    }
+}
+
+/// Which microphone she would use and whether sound comes out of it, in a file: three seconds, only how loud they were.
+pub fn time_mic() {
+    let host = cpal::default_host();
+    let name = |d: &cpal::Device| d.description().map_or_else(|e| e.to_string(), |d| d.name().to_string());
+    let mut out = format!("padrão: {}\n", host.default_input_device().map_or("nenhum".into(), |d| name(&d)));
+    for d in host.input_devices().into_iter().flatten() {
+        out += &format!("há: {} {:?}\n", name(&d), d.default_input_config().map(|c| (c.sample_rate(), c.channels(), c.sample_format())));
+    }
+    match open_input() {
+        Ok((_stream, broken)) => {
+            std::thread::sleep(Duration::from_secs(3));
+            out += &format!("abriu, quebrou: {}, trechos: {}, volume maior: {}\n", broken.load(Ordering::Relaxed), HEARD.load(Ordering::Relaxed), LOUDEST.load(Ordering::Relaxed));
+        }
+        Err(e) => out += &format!("não abriu: {e:?}\n"),
+    }
+    let _ = std::fs::write(std::env::temp_dir().join("rika-microfone.txt"), out);
+}
+
 fn run_mic(wanted: &Receiver<bool>) {
     let mut input: Option<(Stream, Arc<AtomicBool>)> = None;
     let mut on = false;
@@ -349,11 +381,13 @@ struct Gate {
 
 impl Gate {
     const BEFORE: usize = 12; // 480 ms
-    const AFTER: u32 = 30; // 1.2 s: longer than the pause that ends a sentence
+    const AFTER: u32 = 50; // 2 s: longer than the 1.6 s she waits when he stops in the middle of an idea
     const FAINT: f32 = 40.0;
 
     fn pass(&mut self, chunk: Vec<i16>, always: bool) -> Vec<Vec<i16>> {
         let level = (chunk.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>() / chunk.len() as f32).sqrt();
+        HEARD.fetch_add(1, Ordering::Relaxed);
+        LOUDEST.fetch_max(level as u32, Ordering::Relaxed);
         self.room = if level < self.room { level } else { (self.room * 1.004 + 0.02).min(level) };
         if always || level > (self.room * 2.0).max(Self::FAINT) {
             self.left = Self::AFTER;
