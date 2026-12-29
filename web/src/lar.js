@@ -29,8 +29,8 @@ export function criarLar({ palco, tela, calmo, livre }) {
       morada = criarMorada({ corpo, quarto, calmo, situacao: () => ({ humor, trabalhando }), livre: () => livre() && !fora && !document.hidden && palco.clientWidth >= 150 && performance.now() - tocou > 8000, guardada: (item) => { quarto.mostrar(item.id); lembrar(); }, aoSair: (longe) => { if (anel) Object.assign(anel.style, { zIndex: longe ? 1 : '', pointerEvents: longe ? 'none' : '', filter: longe ? 'drop-shadow(0 0 2px #04111c) drop-shadow(0 0 4px #04111c)' : '' }); } });
       corpo.morar(morada); quarto.tingir({ humor, roupa }); if (fora) quarto.ausente(true); mobiliar(); quarto.conferir();
     },
-    /** O cursor ou o dedo: devolve a lembrança que está ali e mostra o nome dela. */
-    apontar({ clientX, clientY, target }) { if (target !== tela) { quarto?.apontar(); return undefined; } const item = quarto?.apontar(clientX, clientY); if (!item && !morada?.longe) tocou = performance.now(); return item; },
+    /** O cursor ou o dedo em `x`, `y` da tela dela (de -1 a 1): a lembrança que está ali. Com ele em cima dela, ela não sai da frente. */
+    apontar(x, y) { const quem = quarto?.apontar(x, y); if (!quem && !morada?.longe) tocou = performance.now(); return quem; },
     /** Para a bancada. */
     get morada() { return morada; },
   };

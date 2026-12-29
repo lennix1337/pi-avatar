@@ -37,6 +37,7 @@ class MemoryData:
     subjects: list[str] = field(default_factory=list)   # o que ela já puxou por conta própria
     own: list[str] = field(default_factory=list)        # gostos, apostas e histórias dela, que continuam
     avoid: list[str] = field(default_factory=list)      # assuntos que ele mandou parar
+    watch: dict = field(default_factory=dict)           # o que viram juntos e o que ele pediu sobre isso (remote/sofa.py)
     quiet_until: float = 0.0  # epoch: até lá ela só responde
     summary: str = ""
     recent: list[Message] = field(default_factory=list)
@@ -113,6 +114,7 @@ class Memory:
             d.initiative_lines = [line for line in lines[-MAX_INITIATIVE_LINES:] if isinstance(line, str)]
         d.subjects = [str(x) for x in raw.get("subjects", [])]
         d.avoid = [str(x) for x in raw.get("avoid", [])]
+        d.watch = raw["watch"] if isinstance(raw.get("watch"), dict) else {}
         d.quiet_until = float(raw.get("quiet_until", 0.0))
         d.summary = str(raw.get("summary", ""))
         d.unsummarized = int(raw.get("unsummarized", 0))
@@ -150,6 +152,8 @@ class Memory:
             return any(2 * len(w & words(line)) >= len(w) for w in parts)
         d = self.data
         d.own = [o for o in d.own if not about(o)]
+        if "seen" in d.watch:
+            d.watch["seen"] = [s for s in d.watch["seen"] if not about(s["title"])]
         d.avoid = _dedupe([*d.avoid, subject[:120]], MAX_AVOID)
         self.save()
 
@@ -211,6 +215,9 @@ class Memory:
             parts.append("Assuntos que ele puxa (lembre, não repita a mesma graça):\n" + "\n".join(f"- {j}" for j in d.jokes))
         if d.own:
             parts.append("O que você já contou de você (seja coerente; pode mudar de ideia, desde que diga que mudou):\n" + "\n".join(f"- {o}" for o in d.own))
+        if seen := d.watch.get("seen"):
+            parts.append("O que vocês viram ou jogaram juntos (dado; puxe quando couber, e nunca conte o que vem depois do ponto em que pararam):\n" + "\n".join(
+                f"- {s['title']}, {humanize_gap(self.clock() - s['at'])}: pararam em {s['where']}" + (f"; o que marcou: {'; '.join(s['moments'])}" if s["moments"] else "") for s in seen[-5:]))
         if d.avoid:
             parts.append("Ele mandou parar com isto. Não volte ao assunto, nem para brincar que parou:\n" + "\n".join(f"- {a}" for a in d.avoid))
         if d.summary:

@@ -115,6 +115,11 @@ impl Moments {
         }
     }
 
+    /// The crew comes and goes in its own way: she already has something to do for it.
+    pub fn leave_to_crew(&mut self) {
+        self.waiting.retain(|w| !matches!(w.0, "start" | "done"));
+    }
+
     pub fn poke(&mut self) -> Option<GestureKind> {
         self.pokes = if self.since_poke < 6.0 { self.pokes + 1 } else { 1 };
         (self.since_poke, self.alone) = (0.0, 0.0);

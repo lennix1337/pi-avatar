@@ -37,7 +37,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |
 | `open` | `url` | abre a URL no navegador padrão. O corpo só abre `http`/`https` igual a um `board.links[].url` ou a `board.panel` do último quadro; o resto é ignorado |
-| `glance` | `id` | quer ver a janela na frente dele. O pet responde com `glance`; se a janela é de senha, dinheiro ou navegação privada, responde vazio |
+| `glance` | `id` | quer ver a janela na frente dele. O pet responde com `glance`; se a janela é de senha, dinheiro ou navegação privada, responde vazio. Com `film: true`, ver "Assistir junto" |
 | `home` | `you` (bool), `body` | onde ela está agora: um corpo só. `you: false` esconde a personagem neste corpo, sem cortar a conversa |
 | `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
 | `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: mexe no som do PC. `value`: 1 ou 0 em `mute`, pontos em `by`, porcentagem em `to`. Responde com `did` |
@@ -71,6 +71,7 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `seen` | `on` (bool) | painel: ele está olhando para esta página (visível e com o foco). Ela vem para cá; 4 s depois de ele sair, volta para a área de trabalho |
 | `sense` | `busy` (`typing`, `call`, `full`, `game`, `away` ou vazio), `app`, `music` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa; num jogo (`game`), só torce; sem ninguém no PC (`away`), guarda as novidades para a volta. Tecla nunca é lida nem enviada, só o nome do programa |
 | `sense` | `event` (`back`, `long_work`, `memory`, `disk`, `deaf`: microfone aberto sem som nenhum), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
+| `sense` | `event`: `moment`, `lull`; e o campo `watch` | pet: eles assistem a algo juntos; ver "Assistir junto" |
 | `sense` | `event`: `scene` | pet: a janela na frente dele mudou e parou de mudar |
 | `sense` | `event`: `reflex`, `kind`, `title`, `artist` | pet: algo que ele notou sozinho, sem modelo (`music`, `video`, `broke`, `worked`, `won`, `lost`, `offline`); o gesto já foi feito |
 | `beat` | `period`, `ago` | pet: a batida da música que toca no PC, em segundos, e há quanto tempo caiu a última. Vai igual para os outros corpos; `period` 0 é o fim da música |
@@ -126,6 +127,16 @@ Um clipe de `models/anim` é sempre igual. Aqui ela descreve o movimento, o cér
 
 `{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: ela vai até lá e mostra. `how` é `point`, `touch` (encosta, sem clicar), `peek` (espia por cima da borda) ou `look`. O corpo responde uma vez com `{"t":"did","id":7,"ok":true}` ou `"ok":false,"why":"não achei"`. Outros valores de `why`: `interrompida`, `não consegui chegar perto`, `não estou na tela`, `outro pedido`, `outro movimento`, `parada`. O texto é procurado só na janela da frente, e nunca em janela privada nem com os olhos dela fechados. Nada é clicado, e ela não cobre o que mostra nem o que ele digita. Só o corpo em que ela está recebe `show`. `id` é um inteiro a partir de 1.000.001: não se confunde com o de `sound` e `launch`, que também respondem com `did`. No painel, ela não sai do lugar: aponta dali e um contorno de luz marca o que ela mostra.
 
+## Assistir junto
+
+Com um vídeo na frente dele, ou um jogo, ela senta e assiste. Quem decide que é um filme é o pet: algo que não é música toca e está na janela da frente (ou enche a tela), ou a janela é de um jogo, há 8 s. Chamada, conversa com outra pessoa, reunião, aula, senha, dinheiro e navegação privada nunca contam. Acaba sozinho: 45 s em pausa, ou 10 s com outra janela na frente.
+
+- `sense` ganha `watch` enquanto dura: `{kind, title, full, hidden}`. `kind` é `video` ou `game`; `full`, enche a tela; `hidden`, o Windows não entrega a imagem (filme protegido), e aí ela só ouve.
+- `{"t":"sense","event":"moment","kind":"bang","strength":0.7,"talk":true}` (pet → companion): algo aconteceu. `kind` é `bang` (estouro), `burst` (movimento ou cortes), `flash`, `dark` (apagou) ou `hush` (o som sumiu); `strength` vai de 0 a 1; `talk`, alguém parece estar falando. O pet mede isso sozinho, só com números, e o corpo já reagiu.
+- `{"t":"sense","event":"lull"}` (pet → companion): até 6 s depois de um `moment`, ninguém fala mais no filme. A fala dela cabe aqui.
+- `glance` com `film: true` (companion → pet): em vez da janela, quer o que acabou de acontecer. A `jpeg` da resposta traz em cima quatro quadros pequenos, um por segundo, e embaixo o agora; `text` vem vazio e `hidden` diz se não há imagem.
+- `{"t":"watch","sit":true}` (companion → pet): se ele a quer no canto quando o filme enche a tela. Vai também quando o corpo entra. Sobre um jogo em tela cheia ela nunca é desenhada.
+
 ## Vida dela
 
 O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto. O cérebro decide e guarda; os corpos só mostram. Tudo é opcional: corpo que não conhece a mensagem a ignora. As de estado vão também no `hello`.
@@ -136,7 +147,7 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | --- | --- | --- |
 | `mood` | `name`, `level` (0..1) | o humor que dura horas: `calma` (o normal), `alegre`, `empolgada`, `carinhosa`, `manhosa` (quer atenção), `chateada`, `brava`, `sonolenta`. Muda o que ela faz parada, como anda, a cara de descanso. A emoção de uma fala vale por cima, enquanto dura |
 | `outfit` | `name` | a roupa: `padrao`, `pijama`, `inverno`, `festa`. Vem de `models/roupas/index.json`; nome que o corpo não tem, fica a de antes. Ela troca com um gesto de gelo, nunca num corte seco |
-| `crew` | `spirits`: `[{id, name, color, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. Lista vazia: ninguém |
+| `crew` | `spirits`: `[{id, name, color, look, state, task}]` | a turma: cada agente que trabalha é um pequeno espírito de luz. `state`: `working`, `waiting` (espera por ele), `done` (acabou agora), `sleeping`. `color` é `#rrggbb`, sempre a mesma para o mesmo nome. `look` (0 a 9) é o enfeite e o jeito de voar, também fixos por nome; sem ele, o corpo escolhe. `task` cabe em uma linha. Lista vazia: ninguém |
 | `room` | `items`: `[{id, kind, label, at}]` | painel: as lembranças no quarto dela. `kind`: `trofeu`, `floco`, `livro`, `jogo`, `quadro`, `planta`, `presente`. `label` é uma frase curta para quando ele aponta; `at`, segundos desde 1970 |
 
 ### corpo → cérebro
@@ -145,6 +156,10 @@ O que dura mais que uma fala: humor, roupa, a turma, as brincadeiras e o quarto.
 | --- | --- | --- |
 | `played` | `what`, `result`, `count` | uma brincadeira acabou. `what`: `snowball`, `chase`, `file`; `result`: `caught`, `missed`, `hit`, `gave`, `returned`; `count`: quantas seguidas. O cérebro quase sempre só guarda no humor; comentar é raro |
 | `crewtap` | `id` | ele clicou num espírito: ela conta no que aquele agente está |
+
+### De onde vem a turma
+
+O quadro só lista quem trabalha agora. Quem está lá é `working`; quem some dele fica `done` por 12 s e sai da lista; quem já trabalhou e é citado pelo nome numa pendência (`todo`) é `waiting`; das 22h às 7h, quem trabalhou nas últimas 16 h é `sleeping`. Sem sinal por um minuto, a lista esvazia. A primeira `crew` de uma conexão só mostra quem já estava lá; nas seguintes, quem chega em `working` sai das mãos dela (`crew_hand`) e quem passa a `done` traz uma luz para ela (`crew_light`). Os corpos mostram seis e contam o resto.
 
 ### Dentro do cérebro
 

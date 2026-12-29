@@ -16,6 +16,8 @@ const GROW: f32 = 0.3;
 const BREAK: f32 = 0.85;
 /// The soldiers leap and fall at this, in metres a second a second: ice is light.
 const FLOAT: f32 = 6.0;
+/// How far her seat looks aside, to what they watch.
+pub const SEAT_TURN: f32 = 0.42;
 /// The ramp is there so long before her skates are.
 pub const LEAD: f32 = 0.42;
 
@@ -46,6 +48,8 @@ pub enum Shape {
     Shield,
     /// Along the edge she sits on.
     Frost,
+    /// A little sofa on the floor, `tall` pixels to where she sits; `mirror` when it looks to the left.
+    Seat,
     /// Small lights that keep her company.
     Spirits,
     /// Snow that winds up around her when she leaves the desktop; `mirror` when she comes back out of it.
@@ -134,9 +138,9 @@ impl Ice {
         self.pieces.iter().any(which)
     }
 
-    /// Something of it is on its way. Frost that has grown only glitters, for as long as she sits there.
+    /// Something of it is on its way. What she sits on has grown and only glitters, for as long as she sits there.
     pub fn moves(&self) -> bool {
-        self.has(|p| p.shape != Shape::Frost || p.t < 6.0 || p.t > p.until)
+        self.has(|p| !matches!(p.shape, Shape::Frost | Shape::Seat) || p.t < 6.0 || p.t > p.until)
     }
 
     /// How old her last mark on the floor is.
@@ -309,7 +313,7 @@ pub fn cloud(c: &Cloud, t: f32, weight: f32, bone: (Vec3, Quat, f32), out: &mut 
                 };
                 // A few of them have a face; the rest are their dust.
                 if i < 4 {
-                    work.spirit(place, t, i, 0.040 + 0.008 * w, 0.3, middle + Vec3::Y * 0.35, ends);
+                    work.spirit(place, t, &Soul::hers(i), 0.040 + 0.008 * w, 0.3, middle + Vec3::Y * 0.35, ends);
                 } else {
                     work.star(place(t), 0.018 + 0.014 * w, x + t * 0.4, ends * (0.6 + 0.4 * (t * 3.1 + x * 30.0).sin()));
                 }
@@ -325,11 +329,11 @@ pub fn cloud(c: &Cloud, t: f32, weight: f32, bone: (Vec3, Quat, f32), out: &mut 
 
 const DEEP: Vec3 = Vec3::new(0.035, 0.17, 0.52);
 const BODY: Vec3 = Vec3::new(0.17, 0.51, 0.90);
-const LIGHT: Vec3 = Vec3::new(0.82, 0.95, 1.0);
+pub(crate) const LIGHT: Vec3 = Vec3::new(0.82, 0.95, 1.0);
 const MIST: Vec3 = Vec3::new(0.70, 0.88, 1.0);
 
-struct Work {
-    tris: Vec<(f32, [PropVertex; 3])>,
+pub(crate) struct Work {
+    pub(crate) tris: Vec<(f32, [PropVertex; 3])>,
     alpha: f32,
     grown: f32,
     broken: f32,
@@ -349,7 +353,7 @@ impl Default for Work {
     }
 }
 
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
@@ -360,7 +364,7 @@ fn fallen(t: f32) -> f32 {
 }
 
 /// A number in 0..1 that is always the same for the same two.
-fn hash(seed: u32, i: u32) -> f32 {
+pub(crate) fn hash(seed: u32, i: u32) -> f32 {
     let mut h = seed ^ i.wrapping_mul(0x9E37_79B9);
     h = (h ^ (h >> 16)).wrapping_mul(0x45D9_F3B);
     h = (h ^ (h >> 16)).wrapping_mul(0x45D9_F3B);
@@ -375,7 +379,7 @@ fn wave(seed: u32, x: f32) -> f32 {
 }
 
 /// Time as small living things spend it: a dash, then still in the air.
-fn dart(t: f32, own: f32) -> f32 {
+pub(crate) fn dart(t: f32, own: f32) -> f32 {
     let t = t + own * 9.0;
     t - 0.46 * (t * 2.0).sin()
 }
@@ -386,7 +390,44 @@ fn sprout(t: f32) -> f32 {
     1.0 - (-t * 9.0).exp() * (t * 11.0).cos()
 }
 
-fn around(i: usize, sides: usize, turn: f32) -> (f32, f32) {
+/// Who a small spirit is.
+pub(crate) struct Soul {
+    pub color: Vec3,
+    /// How much of its colour there is inside it, too.
+    pub deep: f32,
+    /// A number in 0..1, for a rhythm of its own.
+    pub own: f32,
+    /// The two points of its head; without them it is round, for something else to stand there.
+    pub ears: bool,
+    pub happy: bool,
+    pub asleep: bool,
+}
+
+impl Soul {
+    /// Of those that come with her magic.
+    fn hers(who: u32) -> Self {
+        const COLOR: [Vec3; 3] = [Vec3::new(0.10, 0.50, 1.0), Vec3::new(0.38, 0.28, 1.0), Vec3::new(0.06, 0.72, 0.80)];
+        Self { color: COLOR[who as usize % 3], deep: 0.10, own: hash(who, 0x5E1F), ears: true, happy: false, asleep: false }
+    }
+}
+
+/// Where the body of a spirit was drawn, for what goes on it: 1 is its side and its top.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Drop {
+    at: Vec3,
+    lean: (f32, f32),
+    wide: f32,
+    tall: f32,
+}
+
+impl Drop {
+    pub fn put(&self, x: f32, y: f32, z: f32) -> Vec3 {
+        let (sin, cos) = self.lean;
+        self.at + Vec3::new(x * self.wide * cos + y * self.tall * sin, y * self.tall * cos - x * self.wide * sin, z)
+    }
+}
+
+pub(crate) fn around(i: usize, sides: usize, turn: f32) -> (f32, f32) {
     (std::f32::consts::TAU * (i as f32 + turn) / sides as f32).sin_cos()
 }
 
@@ -429,7 +470,7 @@ impl Work {
         self.raw(v, color, [alpha; 3]);
     }
 
-    fn raw(&mut self, v: [Vec3; 3], color: Vec3, alpha: [f32; 3]) {
+    pub(crate) fn raw(&mut self, v: [Vec3; 3], color: Vec3, alpha: [f32; 3]) {
         if alpha.iter().all(|a| *a * self.alpha < 0.01) {
             return;
         }
@@ -437,7 +478,7 @@ impl Work {
     }
 
     /// From one colour to another.
-    fn blend(&mut self, v: [Vec3; 3], color: [Vec3; 3], alpha: [f32; 3]) {
+    pub(crate) fn blend(&mut self, v: [Vec3; 3], color: [Vec3; 3], alpha: [f32; 3]) {
         let depth = v[0].z + v[1].z + v[2].z;
         let vertex = |i: usize| PropVertex { position: v[i].to_array(), color: color[i].extend((alpha[i] * self.alpha).min(1.0)).to_array(), matter: self.matter };
         self.tris.push((depth, [vertex(0), vertex(1), vertex(2)]));
@@ -480,7 +521,7 @@ impl Work {
     }
 
     /// A point of light, always facing him.
-    fn glow(&mut self, at: Vec3, r: f32, color: Vec3, alpha: f32) {
+    pub(crate) fn glow(&mut self, at: Vec3, r: f32, color: Vec3, alpha: f32) {
         for i in 0..10 {
             let [(s, c), (s2, c2)] = [around(i, 10, 0.0), around(i + 1, 10, 0.0)];
             self.raw([at, at + Vec3::new(c, s, 0.0) * r, at + Vec3::new(c2, s2, 0.0) * r], color, [alpha, 0.0, 0.0]);
@@ -504,7 +545,7 @@ impl Work {
         }
     }
 
-    fn star(&mut self, at: Vec3, r: f32, turn: f32, alpha: f32) {
+    pub(crate) fn star(&mut self, at: Vec3, r: f32, turn: f32, alpha: f32) {
         for i in 0..6 {
             let ((s, c), reach) = (around(i, 6, turn), if i % 2 == 0 { r } else { r * 0.62 });
             let (long, thin) = (Vec3::new(c, s, 0.0) * reach, Vec3::new(-s, c, 0.0) * r * 0.09);
@@ -550,6 +591,7 @@ impl Work {
             Shape::Snow => self.snow(p, at),
             Shape::Shield => self.shield(p, at),
             Shape::Frost => self.frost(p, at, place.k),
+            Shape::Seat => self.seat(p, at, p.tall / place.k),
             Shape::Spirits => self.spirits(p, at),
             Shape::Flurry => self.flurry(p, at),
             Shape::Trail { back, older, spray } => self.trail(p, at, back / place.k, older, spray, p.at.0 / place.k),
@@ -919,6 +961,61 @@ impl Work {
         }
     }
 
+    /// A love seat cut out of one block: a cushion of snow, two low arms and a back that rises in points, turned to what
+    /// they watch.
+    fn seat(&mut self, p: &Piece, at: Vec3, tall: f32) {
+        (self.low, self.high, self.middle, self.ground) = (at.y, tall + 0.35, at + Vec3::Y * tall * 0.6, at.y);
+        self.grown = (p.t / 0.55).min(1.0);
+        let turn = Quat::from_rotation_y(if p.mirror { -SEAT_TURN } else { SEAT_TURN });
+        let q = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z);
+        // Boxes with their edges cut off: half width, from and to in height, back and front.
+        let mut block = |x: f32, half: f32, (low, high): (f32, f32), (back, front): (f32, f32), clear: f32| {
+            const CUT: f32 = 0.03;
+            let ring = |y: f32, k: f32| [(-half + k, front), (half - k, front), (half, front - k), (half, back + k), (half - k, back), (-half + k, back), (-half, back + k), (-half, front - k)].map(|(dx, z)| q(x + dx, y, z));
+            let (foot, waist, top) = (ring(low, 0.012), ring(high - CUT, 0.012), ring(high, CUT));
+            // The upper face is smaller: its edge is the cut.
+            let shrink = |r: [Vec3; 8]| { let m = r.iter().sum::<Vec3>() / 8.0; r.map(|v| m + (v - m) * 0.93) };
+            let top = shrink(top);
+            for i in 0..8 {
+                let j = (i + 1) % 8;
+                self.quad([foot[i], foot[j], waist[j], waist[i]], clear);
+                self.quad([waist[i], waist[j], top[j], top[i]], clear);
+                self.tri([top[i], top[j], (top[0] + top[2] + top[4] + top[6]) * 0.25], clear);
+            }
+        };
+        block(0.0, 0.37, (0.03, tall - 0.05), (-0.40, 0.05), 1.0);
+        for s in [-1.0f32, 1.0] {
+            block(0.42 * s, 0.06, (0.0, tall + 0.12), (-0.43, 0.09), 0.95);
+        }
+        // The cushion: packed snow, soft and bright.
+        self.matter = SNOW;
+        for (y, k, light) in [(tall - 0.05, 0.0, 0.86), (tall - 0.015, 0.02, 1.0)] {
+            let r = [(-0.35 + k, 0.055 - k), (0.35 - k, 0.055 - k), (0.35 - k, -0.36 + k), (-0.35 + k, -0.36 + k)].map(|(x, z)| q(x, y, z));
+            self.put([r[0], r[1], r[2]], LIGHT * light, 0.95);
+            self.put([r[0], r[2], r[3]], LIGHT * light, 0.95);
+        }
+        self.matter = 0.0;
+        // The back, taller in the middle, each point in its own time.
+        for i in 0..7 {
+            let (x, c) = ((i as f32 - 3.0) / 3.0, hash(p.seed, 40 + i as u32));
+            let long = (0.74 - 0.30 * x * x + 0.10 * (c - 0.5)) * smooth((p.t - 0.18 - 0.05 * x.abs()) / 0.4);
+            let base = q(0.38 * x, tall - 0.12, -0.36 - 0.04 * (i % 2) as f32);
+            let way = turn * Vec3::new(0.16 * x, 1.0, -0.14).normalize();
+            self.prism(base, base + way * long * 0.78, 0.08, 0.088, 6, turn * Vec3::X, 0.75, 0.95);
+            self.prism(base + way * long * 0.78, base + way * long, 0.088, 0.0, 6, turn * Vec3::X, 0.75, 0.95);
+        }
+        self.mist(p, at, 0.8, 9);
+        self.dust(p, at + Vec3::Y * tall * 0.7, 1.0, tall + 0.3, 26);
+        // Now and then a corner of it catches the light.
+        if self.broken == 0.0 {
+            for i in 0..4u32 {
+                let [a, b] = [0, 1].map(|n| hash(p.seed, 70 + i * 2 + n));
+                let shine = (p.t * (0.35 + 0.4 * a) + b * 9.0).sin().max(0.0).powi(14);
+                self.star(q(0.5 * (2.0 * a - 1.0), tall * (0.35 + 0.8 * b), 0.1), 0.045, a, shine);
+            }
+        }
+    }
+
     fn spirits(&mut self, p: &Piece, at: Vec3) {
         let gone = self.broken;
         self.broken = 0.0;
@@ -935,7 +1032,7 @@ impl Work {
             };
             // They come out of a spark and go back into one.
             let here = smooth((p.t - 0.1) / 0.35) * (1.0 - smooth((gone - 0.15) / 0.4));
-            self.spirit(place, p.t, i, (0.044 + 0.012 * c) * here, tail * here, at + Vec3::Y * 1.35, here.sqrt());
+            self.spirit(place, p.t, &Soul::hers(i), (0.044 + 0.012 * c) * here, tail * here, at + Vec3::Y * 1.35, here.sqrt());
             let spark = (1.0 - (p.t - 0.2).abs() / 0.3).max(1.0 - (gone - 0.45).abs() / 0.4).max(0.0);
             self.star(place(p.t) + Vec3::Z * 0.02, 0.17 * spark, a, spark);
         }
@@ -943,13 +1040,12 @@ impl Work {
 
     /// A small living light: a drop with ears, wings and a face, and where it has just been behind it. `look`: what it
     /// looks at when it stays in one place.
-    fn spirit(&mut self, place: impl Fn(f32) -> Vec3, t: f32, who: u32, r: f32, tail: f32, look: Vec3, light: f32) {
-        const COLOR: [Vec3; 3] = [Vec3::new(0.10, 0.50, 1.0), Vec3::new(0.38, 0.28, 1.0), Vec3::new(0.06, 0.72, 0.80)];
+    pub(crate) fn spirit(&mut self, place: impl Fn(f32) -> Vec3, t: f32, who: &Soul, r: f32, tail: f32, look: Vec3, light: f32) -> Drop {
         const INK: Vec3 = Vec3::new(0.01, 0.03, 0.16);
         if light <= 0.01 {
-            return;
+            return Drop::default();
         }
-        let (color, own) = (COLOR[who as usize % 3], hash(who, 0x5E1F));
+        let (color, own) = (who.color, who.own);
         let at = place(t);
         let speed = ((at - place(t - 0.05)) / 0.05).with_z(0.0);
         let hurry = smooth(speed.length() / 0.9);
@@ -969,18 +1065,17 @@ impl Work {
         self.glow(at - Vec3::Z * 0.003, r * 3.0 * beat, color.lerp(LIGHT, 0.25), 0.42 * light);
         // It leans into its way, and gets longer with its speed.
         let lean = (speed.x * 0.55).clamp(-0.7, 0.7) + 0.12 * (t * 2.1 + own * 20.0).sin();
-        let (sin, cos) = lean.sin_cos();
-        let (tall, wide) = (r * (1.0 + 0.16 * hurry) * beat, r * (1.0 - 0.10 * hurry) / beat);
-        let put = |x: f32, y: f32, z: f32| at + Vec3::new(x * wide * cos + y * tall * sin, y * tall * cos - x * wide * sin, z);
+        let shape = Drop { at, lean: lean.sin_cos(), wide: r * (1.0 - 0.10 * hurry) / beat, tall: r * (1.0 + 0.16 * hurry) * beat };
+        let put = |x: f32, y: f32, z: f32| shape.put(x, y, z);
         // Wings of thin ice behind it.
         let flap = (t * (9.0 + 16.0 * hurry) + own * 9.0).sin();
-        for s in [-1.0f32, 1.0] {
+        for s in [-1.0f32, 1.0].into_iter().filter(|_| !who.asleep) {
             for (up, long) in [(0.55 + 0.35 * flap, 1.75), (-0.35 + 0.22 * flap, 1.2)] {
                 let (us, uc) = f32::sin_cos(up);
                 let wing = |x: f32, y: f32| put(s * (0.55 + (x * uc - y * us) * long), 0.05 + (x * us + y * uc) * long, -0.002);
                 let v = [wing(0.0, 0.0), wing(0.55, 0.26), wing(1.0, 0.05), wing(0.5, -0.17)];
                 for v in [[v[0], v[1], v[2]], [v[0], v[2], v[3]]] {
-                    self.blend(v, [color.lerp(LIGHT, 0.15), color.lerp(LIGHT, 0.6), LIGHT], [0.9 * light, 0.6 * light, 0.95 * light]);
+                    self.blend(v, [color.lerp(LIGHT, 0.15), color.lerp(LIGHT, 0.6), LIGHT.lerp(color, who.deep - 0.10)], [0.9 * light, 0.6 * light, 0.95 * light]);
                 }
             }
         }
@@ -988,7 +1083,7 @@ impl Work {
         const SIDES: usize = 20;
         let edge: [(f32, f32); SIDES] = std::array::from_fn(|i| {
             let (s, c) = around(i, SIDES, 0.0);
-            let ear = match i { 8 | 12 => 1.62, 7 | 9 | 11 | 13 => 1.06, _ => 1.0 };
+            let ear = match i { _ if !who.ears => 1.0, 8 | 12 => 1.62, 7 | 9 | 11 | 13 => 1.06, _ => 1.0 };
             // Down to a small point that trails.
             let point = if i == 0 { 1.45 } else { 1.0 };
             (s * ear * (0.94 + 0.06 * c.abs()) - f32::from(i == 0) * 0.25 * (t * 4.0 + own * 9.0).sin(), -c * ear * point)
@@ -997,7 +1092,7 @@ impl Work {
             let [a, b] = [edge[i], edge[(i + 1) % SIDES]];
             let ring = |k: f32, z: f32| [put(a.0 * k, a.1 * k, z), put(b.0 * k, b.1 * k, z)];
             let (inner, outer, haze) = (ring(0.62, 0.0), ring(1.0, 0.0), ring(1.22, 0.0));
-            let pale = LIGHT.lerp(color, 0.10);
+            let pale = LIGHT.lerp(color, who.deep);
             self.blend([put(0.0, 0.1, 0.0), inner[0], inner[1]], [Vec3::ONE, pale, pale], [light; 3]);
             self.blend([inner[0], outer[0], outer[1]], [pale, color, color], [light, 0.9 * light, 0.9 * light]);
             self.blend([inner[0], outer[1], inner[1]], [pale, color, pale], [light, 0.9 * light, light]);
@@ -1008,11 +1103,15 @@ impl Work {
         let to = ((look - at).with_z(0.0) * 3.0).clamp_length_max(1.0) * (1.0 - hurry) + (speed * 1.2).clamp_length_max(1.0) * hurry;
         let (fx, fy) = (0.24 * to.x, 0.05 + 0.16 * to.y);
         let clock = t + own * 7.0;
-        let happy = (clock * (0.31 + 0.1 * own)).fract() < 0.28;
+        let happy = who.happy || (clock * (0.31 + 0.1 * own)).fract() < 0.28;
         let open = if (clock * 0.43).fract() < 0.05 { 0.12 } else { 1.0 };
         for s in [-1.0f32, 1.0] {
             let (x, y) = (fx + 0.33 * s, fy);
-            if happy {
+            if who.asleep {
+                let v = [put(x - 0.2, y + 0.03, 0.003), put(x, y - 0.14, 0.003), put(x + 0.2, y + 0.03, 0.003), put(x, y - 0.03, 0.003)];
+                self.raw([v[0], v[1], v[3]], INK, [0.95 * light; 3]);
+                self.raw([v[1], v[2], v[3]], INK, [0.95 * light; 3]);
+            } else if happy {
                 for k in [-1.0f32, 1.0] {
                     let v = [put(x + 0.2 * k, y - 0.10, 0.003), put(x, y + 0.17, 0.003), put(x, y + 0.02, 0.003)];
                     self.raw(v, INK, [0.95 * light; 3]);
@@ -1029,6 +1128,7 @@ impl Work {
             self.raw([cheek[0], cheek[2], cheek[1]], Vec3::new(1.0, 0.32, 0.55), [0.55 * light; 3]);
             self.raw([cheek[0], cheek[3], cheek[2]], Vec3::new(1.0, 0.32, 0.55), [0.55 * light; 3]);
         }
+        shape
     }
 
     /// The floor freezes where she passed, `back` metres of it, and thaws again. `x`: where that is on the desktop, so

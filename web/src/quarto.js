@@ -133,15 +133,14 @@ function esfumar(g, l, a) {
  * `antes(f)` roda `f` logo antes do próximo desenho do corpo, que usa a mesma tela, e devolve o que ela devolver.
  */
 export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo }) {
-  const foto = document.createElement('canvas'), rascunho = document.createElement('canvas'), nome = document.createElement('p'), placa = palco.querySelector('.rika-fora'), camera = new PerspectiveCamera(22, 1, 0.1, 20), ponto = new Vector3();
-  Object.assign(foto, { className: 'quarto', role: 'img' }); Object.assign(foto.style, { zIndex: -1, pointerEvents: 'none', opacity: 0, transition: 'opacity .9s', translate: '-50% 0' }); nome.className = 'rika-lembranca';
-  Object.assign(nome.style, { position: 'absolute', zIndex: 4, margin: 0, padding: '5px 10px', width: 'max-content', maxWidth: '230px', borderRadius: '4px', background: '#0a2030', boxShadow: '0 0 0 1px #2c86b8, 0 0 22px rgb(47 143 196 / .35)', color: '#e2f3fa', font: '500 14px/1.35 Texto, sans-serif', pointerEvents: 'none', display: 'none' });
-  palco.prepend(foto); palco.append(nome);
+  const foto = document.createElement('canvas'), rascunho = document.createElement('canvas'), placa = palco.querySelector('.rika-fora'), camera = new PerspectiveCamera(22, 1, 0.1, 20), ponto = new Vector3();
+  Object.assign(foto, { className: 'quarto', role: 'img' }); Object.assign(foto.style, { zIndex: -1, pointerEvents: 'none', opacity: 0, transition: 'opacity .9s', translate: '-50% 0' });
+  palco.prepend(foto);
   const vidro = new Mesh(new ShapeGeometry(forma(contorno(JANELA))), new ShaderMaterial({ ...VIDRO, uniforms: { t: { value: 0 }, aurora: { value: 0 }, neve: { value: 0 } }, transparent: true, depthWrite: false, blending: AdditiveBlending, premultipliedAlpha: true })); vidro.frustumCulled = false; vidro.visible = false; vidro.renderOrder = -5; cena.add(vidro);
   /** O que está na frente do vidro tapa a neve e a aurora: só profundidade, sem cor. */
   const tapa = new Mesh(undefined, new MeshBasicMaterial({ colorWrite: false, side: DoubleSide })); tapa.renderOrder = -6; tapa.frustumCulled = false; tapa.visible = false; cena.add(tapa);
   function tapar() { const deles = arranjo.postos.filter(({ id, onde }) => (onde === 'fio' || onde === 'peitoril') && !escondidas.has(id)).flatMap(pecasDe); tapa.geometry?.dispose(); tapa.geometry = deles.length ? mergeGeometries(deles.map((p) => p.geo)) : undefined; }
-  const escondidas = new Set(); let itens = [], humor = 'calma', roupa = 'padrao', fora = false, arranjo = arrumar([]), ar, some, marca = '', apontada, pedido = 0;
+  const escondidas = new Set(); let itens = [], humor = 'calma', roupa = 'padrao', fora = false, arranjo = arrumar([]), ar, marca = '', pedido = 0;
   const cabe = () => palco.clientWidth >= 150, agora = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }, nevando = () => roupa === 'inverno' || neva();
 
   function montar() {
@@ -198,9 +197,9 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
   return {
     conferir,
     get postos() { return arranjo.postos; },
-    itens(lista) { itens = lista.filter((i) => i && typeof i.id === 'string' && LEMBRANCAS[i.kind] && Number.isFinite(i.at)); arranjo = arrumar(itens); if (itens.some((i) => i.id === apontada?.id) === false) this.apontar(); },
+    itens(lista) { itens = lista.filter((i) => i && typeof i.id === 'string' && LEMBRANCAS[i.kind] && Number.isFinite(i.at)); arranjo = arrumar(itens); },
     tingir(m) { humor = m.humor ?? humor; roupa = m.roupa ?? roupa; conferir(); },
-    ausente(sim) { fora = sim; if (sim) { this.apontar(); foto.style.opacity = 0.58; } conferir(); },
+    ausente(sim) { fora = sim; if (sim) foto.style.opacity = 0.58; conferir(); },
     /** Uma lembrança que ainda está nas mãos dela não aparece na prateleira. */
     esconder(id) { if (escondidas.has(id)) return false; escondidas.add(id); return true; },
     mostrar(id) { escondidas.delete(id); conferir(); },
@@ -212,14 +211,12 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
       Object.assign(e.style, { position: 'absolute', zIndex: 3, left: `${x}px`, top: `${y}px`, width: '74px', height: '74px', margin: '-37px', pointerEvents: 'none', background: 'radial-gradient(circle, #f4fdff 0 3%, #8fe2ff88 12%, #8fe2ff22 38%, #0000 66%), conic-gradient(#0000 0 4%, #dff6ffaa 6% 7%, #0000 9% 29%, #dff6ffaa 31% 32%, #0000 34% 54%, #dff6ffaa 56% 57%, #0000 59% 79%, #dff6ffaa 81% 82%, #0000 84%)', maskImage: 'radial-gradient(circle, #000 20%, #0000 68%)', mixBlendMode: 'screen' });
       e.animate([{ opacity: 0, scale: 0.2 }, { opacity: 1, scale: 1, offset: 0.3 }, { opacity: 0, scale: 1.25, rotate: '35deg' }], { duration: 900, easing: 'ease-out' }).finished.finally(() => e.remove());
     },
-    /** O dedo ou o cursor em `x`, `y` da janela do navegador: mostra o nome da lembrança que está ali e a devolve. */
+    /** A lembrança que está em `x`, `y` da tela dela (de -1 a 1): a frase, a cor e o lugar do alto dela, ou nada. */
     apontar(x, y) {
-      const r = palco.getBoundingClientRect(), perto = x === undefined || !cabe() || foto.style.opacity === '0' ? undefined : arranjo.postos.filter((i) => !escondidas.has(i.id)).map((i) => { const [a, b] = naTela([i.em[0], i.em[1] + (i.onde === 'fio' ? -0.06 : 0.055), i.em[2]]); return [Math.hypot((x - r.left - a) / 0.9, y - r.top - b), i]; }).filter(([d]) => d < tela.clientHeight * 0.042 + 4).sort((a, b) => a[0] - b[0])[0]?.[1];
-      clearTimeout(some); if (perto) some = setTimeout(() => this.apontar(), 5000);
-      if (perto?.id === apontada?.id) return perto;
-      apontada = perto; nome.style.display = perto ? '' : 'none'; if (!perto) return undefined;
-      nome.textContent = perto.label; const [a, b] = naTela([perto.em[0], perto.em[1] + (perto.onde === 'fio' ? -0.13 : 0), perto.em[2]]), l = nome.offsetWidth, meio = min(innerWidth - r.left - l / 2 - 8, max(l / 2 + 8 - r.left, a)); Object.assign(nome.style, { left: `${meio}px`, top: `${b + 9}px`, translate: '-50% 0' });
-      return perto;
+      if (!cabe() || foto.style.opacity === '0') return undefined;
+      const { dy } = enquadre(), em = ({ em: [a, b, c], onde }, alto) => ponto.set(a, b + dy + (onde === 'fio' ? alto - 0.115 : alto), c).project(camera);
+      const [longe, perto] = arranjo.postos.filter((i) => !escondidas.has(i.id)).map((i) => { em(i, 0.055); return [Math.hypot((ponto.x - x) * camera.aspect, ponto.y - y), i]; }).sort((a, b) => a[0] - b[0])[0] ?? [1]; if (longe > 0.085) return undefined;
+      em(perto, 0.09); return { texto: perto.label, cor: '#8fe2ff', x: ponto.x, y: ponto.y };
     },
     /** O que se mexe na janela, no relógio do corpo, em segundos; `parado`, congela. */
     mover(t, parado) { const { aurora, neve, vivo } = lerAr(t), u = vidro.material.uniforms; if (!parado) u.t.value = t % 5000; u.aurora.value = aurora; u.neve.value = neve; vidro.visible = vivo; tapa.visible = vidro.visible && Boolean(tapa.geometry); if (vidro.visible) { const { dy } = enquadre(); vidro.position.set(JANELA.x, JANELA.y + dy, JANELA.z - 0.09); tapa.position.y = dy; } },
