@@ -5,7 +5,7 @@ import { criarVida } from './vida.js';
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
 const calmo = matchMedia('(prefers-reduced-motion: reduce)'), querSom = () => localStorage.rikaSom !== 'nao';
-let personagem = localStorage.rikaPersonagem ?? 'neve', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, vista, telaAberta = palco.dataset.tela ?? '';
+let personagem = localStorage.rikaPersonagem ?? 'neve', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, nasceu = 0, vista, telaAberta = palco.dataset.tela ?? '';
 
 const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); };
 /** Quanto a voz dela leva por letra e em cada pausa, em segundos, e o passo de `--vez` no estilo da página. */
@@ -13,7 +13,16 @@ const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24;
 /** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
 function dizer(texto, dele = false) {
   clearTimeout(some); legenda.classList.toggle('dele', dele);
-  let quando = 0; legenda.replaceChildren(...(dele ? [texto] : texto.split(/(?<=\s)/).map((palavra) => { const e = Object.assign(document.createElement('i'), { textContent: palavra }); e.style.setProperty('--vez', (quando / VEZ).toFixed(2)); quando += palavra.length * LETRA + (/[,.;:!?…]\s*$/.test(palavra) ? PAUSA : 0); return e; })));
+  let quando = 0; nasceu = performance.now(); legenda.replaceChildren(...(dele ? [texto] : texto.split(/(?<=\s)/).map((palavra) => { const e = Object.assign(document.createElement('i'), { textContent: palavra }); e.style.setProperty('--vez', (quando / VEZ).toFixed(2)); quando += palavra.length * LETRA + (/[,.;:!?…]\s*$/.test(palavra) ? PAUSA : 0); return e; })));
+}
+/** Quando a voz conta o instante de cada palavra, ele vale no lugar da estimativa; as palavras seguintes andam junto. */
+function acertar(palavras, falta) {
+  const letras = legenda.querySelectorAll('i'), ja = (performance.now() - nasceu) / 1000;
+  for (const [i, em] of palavras ?? []) {
+    if (!letras[i]) continue;
+    const certo = (ja + falta + em) / VEZ, atraso = certo - letras[i].style.getPropertyValue('--vez');
+    for (let j = i; j < letras.length; j += 1) letras[j].style.setProperty('--vez', (+letras[j].style.getPropertyValue('--vez') + atraso).toFixed(2));
+  }
 }
 const campo = $('.pedir textarea'), CONVITE = campo?.placeholder;
 /** O campo de texto diz em que ponto a conversa está. */
@@ -45,7 +54,7 @@ const recebe = {
   say: (m) => { dizer(m.text); sentir(m.emotion); },
   emotion: (m) => sentir(m.name),
   gesture: (m) => corpo?.gesto(m.name),
-  audio: (m) => voz.tocar(m),
+  audio: (m) => acertar(m.words, voz.tocar(m)),
   stop: () => voz.calar(),
   end: () => { calarLegenda(2500); sentir('neutral'); },
   // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.

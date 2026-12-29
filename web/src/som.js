@@ -18,6 +18,7 @@ export class Voz {
   #ouvido() { return this.ligada ? this.#contexto.currentTime - (this.#contexto.outputLatency || this.#contexto.baseLatency || 0) : performance.now() / 1000; }
   #agora() { return this.ligada ? this.#contexto.currentTime : performance.now() / 1000; }
 
+  /** Devolve em quantos segundos ele começa a ouvir este trecho. */
   tocar({ pcm, rate, fps, mouth, seconds }) {
     const agora = this.#agora(), inicio = Math.max(agora + 0.02, this.#fim), trecho = { inicio, fim: inicio + seconds, fps, mouth };
     if (pcm && this.ligada) {
@@ -26,7 +27,7 @@ export class Voz {
       trecho.fonte = Object.assign(this.#contexto.createBufferSource(), { buffer: som });
       trecho.fonte.connect(this.#contexto.destination); trecho.fonte.start(inicio);
     }
-    this.#fila.push(trecho); this.#fim = trecho.fim;
+    this.#fila.push(trecho); this.#fim = trecho.fim; return inicio - this.#ouvido();
   }
 
   calar() { for (const { fonte } of this.#fila) fonte?.stop(); this.#fila = []; this.#fim = 0; }

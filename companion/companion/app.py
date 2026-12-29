@@ -37,6 +37,7 @@ POKE_REACTION = {"pat": ("happy", None), "double": ("surprised", "cheer"), "drag
 INITIATED_KINDS = ("silence", "late")
 GAP_FOR_CLOCK_S = 1800.0
 MAX_WRITTEN = 1500
+MAX_SUBJECTS = 40   # assuntos já puxados, para não voltar a eles
 LAST_LINES = 8   # falas dela que um carinho não pode repetir
 USER_TALKING_EXPIRY_S = 15.0
 
@@ -271,10 +272,23 @@ class Companion:
         lt = self.localtime()
         news = None if not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S)) or self.work.news()
         trig = news or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
+        if trig and trig.kind == "silence" and self.work:
+            trig = self._own_subject(lt.tm_hour) or trig
         if trig:
             context = [*self._time_context(force=True), *(self.work.context() if self.work else [])]
             prompt = persona.initiative_turn(trig, context, self.memory.data.initiative_lines)
             await self._start_turn(trig.kind, prompt, trigger=trig)
+
+    def _own_subject(self, hour: int) -> Trigger | None:
+        """Um assunto dele, que ela ainda não puxou, no lugar de uma bobagem qualquer."""
+        told = self.memory.data.subjects
+        found = self.work.subject(hour, [f for f in self.memory.data.facts if self.cfg.user_name and f.startswith(self.cfg.user_name)], told, self.rng)
+        if not found:
+            return None
+        key, subject = found
+        self.memory.data.subjects = [*told, key][-MAX_SUBJECTS:]
+        self.memory.save()
+        return Trigger("silence", f"ninguém falou durante um tempo. Puxe este assunto em uma ou duas frases curtas, com a sua opinião ou uma ideia concreta, como quem estava pensando nisso; não leia como relatório nem invente dado: {subject}")
 
     # --- contexto de tempo -------------------------------------------
     def _time_context(self, force: bool = False) -> list[str]:
@@ -283,7 +297,7 @@ class Companion:
         gap = time.time() - self._last_user_wall if self._last_user_wall else None
         out: list[str] = []
         if force or self._last_band != band or gap is None or gap >= GAP_FOR_CLOCK_S:
-            line = persona.clock_line(lt.tm_hour, lt.tm_min, lt.tm_wday)
+            line = persona.clock_line(lt.tm_hour, lt.tm_min, lt.tm_wday, lt.tm_mday, lt.tm_mon)
             if gap is not None and gap >= GAP_FOR_CLOCK_S:
                 line += f"; ele ficou {int(gap // 60)} minutos sem falar com você"
             out.append(line)
@@ -321,7 +335,7 @@ class Companion:
         if self._need_seed:
             self._need_seed = False
             lt = self.localtime()
-            seed = persona.seed_block(self.memory, self.cfg, persona.clock_line(lt.tm_hour, lt.tm_min, lt.tm_wday))
+            seed = persona.seed_block(self.memory, self.cfg, persona.clock_line(lt.tm_hour, lt.tm_min, lt.tm_wday, lt.tm_mday, lt.tm_mon))
             prompt = f"{seed}\n{prompt}"
         self._session_turns += 1
         return prompt

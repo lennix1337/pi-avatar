@@ -17,6 +17,7 @@ from ..voice.lipsync import resample
 from ..voice.vad import Segmenter, SegmenterConfig
 from ..voiceapi import FirstAudioFn, MouthFn, Utterance, VoiceIO
 from .bodies import Body, BodyServer
+from .follow import Follower
 from .natural import RATE as NATURAL_RATE, NaturalVoice
 from .speech import FPS, FRAME, MIC_SR, OUT_RATE
 
@@ -198,12 +199,12 @@ class RemoteVoice(VoiceIO):
             async with self._play:
                 ends_at = 0.0
                 while (piece := await ready.get()) is not None:
-                    pcm, mouth, seconds, rate = piece
+                    pcm, mouth, seconds, rate, *words = piece
                     if not ends_at:
                         self._show_caption()
                         if pcm and on_first_audio:
                             on_first_audio(time.monotonic())
-                    self._sound(pcm, mouth, seconds, rate)
+                    self._sound(pcm, mouth, seconds, rate, *words)
                     ends_at = max(ends_at, time.monotonic()) + seconds
                 await maker
                 await asyncio.sleep(max(0.0, ends_at - time.monotonic()))
@@ -240,19 +241,26 @@ class RemoteVoice(VoiceIO):
         late = not 6 <= time.localtime().tm_hour < 23
         return "relaxed" if late and emotion == "neutral" else emotion
 
-    def _put_natural(self, audio: np.ndarray, ready: asyncio.Queue) -> None:
+    def _put_natural(self, audio: np.ndarray, ready: asyncio.Queue, follower: Follower | None = None) -> None:
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
-        ready.put_nowait((pcm, self.speech.mouth(audio, NATURAL_RATE), audio.size / NATURAL_RATE, NATURAL_RATE))
+        if follower:
+            began, known = follower.at, set(follower.starts)
+            mouth = follower.mouth(audio)
+            words = [[i, round(at - began, 2)] for i, at in follower.starts.items() if i not in known]
+        else:
+            mouth, words = self.speech.mouth(audio, NATURAL_RATE), []
+        ready.put_nowait((pcm, mouth, audio.size / NATURAL_RATE, NATURAL_RATE, words))
 
     async def _make_natural(self, text: str, lang: str, emotion: str, ready: asyncio.Queue) -> bool:
         """Falso quando nada saiu: a outra voz diz a frase inteira."""
         t0, total = time.monotonic(), 0.0
+        follower = Follower(text, NATURAL_RATE, FPS)
         try:
             async with aclosing(self.natural.pieces(text, lang, emotion)) as pieces_:
                 async for audio in pieces_:
                     if not total:
                         log.info("voz natural: 1º som em %.2f s", time.monotonic() - t0)
-                    self._put_natural(audio, ready)
+                    self._put_natural(audio, ready, follower if follower.letters else None)
                     total += audio.size / NATURAL_RATE
         except Exception:
             log.exception("a voz natural parou depois de %.1f s", total)
@@ -266,9 +274,9 @@ class RemoteVoice(VoiceIO):
             self.server.broadcast(self._caption)
             self._caption = None
 
-    def _sound(self, pcm: bytes, mouth: list, seconds: float, rate: int) -> None:
+    def _sound(self, pcm: bytes, mouth: list, seconds: float, rate: int, words: list | None = None) -> None:
         self._ids += 1
-        msg = {"t": "audio", "id": f"a{self._ids}", "rate": rate, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": ""}
+        msg = {"t": "audio", "id": f"a{self._ids}", "rate": rate, "fps": FPS, "seconds": round(seconds, 3), "mouth": mouth, "pcm": "", **({"words": words} if words else {})}
         speaker = self.server.speaker if pcm else None
         self.server.broadcast(msg, but=speaker)
         if speaker:
