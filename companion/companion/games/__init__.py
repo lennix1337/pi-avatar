@@ -28,12 +28,13 @@ THINK_DEFAULT_S = 14.0     # depois disso sai uma jogada permitida qualquer: o j
 THINKS, TRIES = 3, 12      # tentativas com o modelo, e no total, no mesmo pedido
 THINKS_AN_HOUR = 500       # um jogo esquecido aberto não gasta a cota do dia
 BREATH_S = 1.5             # o jogo costuma contar algo e logo pedir a jogada: uma resposta só
-STIR_EVERY_S = 10.0        # entre duas vezes em que ela age sem o jogo ter pedido
+STIR_EVERY_S = 5.0         # entre duas vezes em que ela age sem o jogo ter pedido
 TALK_EVERY_S = 18.0        # entre duas falas de jogada
 FRESH_S, END_FRESH_S = 8.0, 30.0   # fala de lance velho não sai; a do fim espera a vez
 ADVICE_S, ADVICE_MOVES = 600.0, 4
 IDLE_S = 300.0
-REST_S = 60.0              # o provedor recusou ou caiu: ela joga na reserva por um tempo, sem insistir no mesmo pedido
+REST_S = 60.0              # o provedor recusou, ou falhou duas vezes seguidas: ela joga na reserva por um tempo, sem insistir no mesmo pedido
+BLIP = re.compile(r"connection|ECONN|socket|overloaded|\b5\d\d\b", re.IGNORECASE)   # queda de rede: vale tentar de novo na mesma jogada
 BACK_S = 60.0              # o jogo que recarrega continua como estava
 ABOUT_GAMES = re.compile(r"\b(jog\w*|partida\w*|placar|revanche|ganh\w*|perd\w*|venc\w*|vit[óo]ria|derrota)\b", re.IGNORECASE)
 RULES = ("você está jogando {name} no PC dele, de verdade. As jogadas saem sozinhas, em outra parte de você: não invente jogada nem diga que já fez. Só durante o jogo existem estas etiquetas, no começo da resposta: "
@@ -69,6 +70,7 @@ class Games:
         self._moves = 0                  # desde o último fim de partida
         self._thinks: deque[float] = deque()
         self._rest_until = float("-inf")
+        self._failed = False             # a última chamada ao modelo caiu
         self._thinking: asyncio.Task | None = None
         self._player: asyncio.Task | None = None
         self._wake = asyncio.Event()
@@ -319,7 +321,11 @@ class Games:
             log.warning("%s: o modelo não decidiu em %.0f s", seat.name, seconds)
         elif not task.cancelled() and task.exception():
             log.warning("%s: o modelo falhou: %s", seat.name, task.exception())
-            self._rest_until = self.clock() + REST_S
+            if self._failed or not BLIP.search(str(task.exception())):
+                self._rest_until = self.clock() + REST_S
+            self._failed = True
+        elif not task.cancelled():
+            self._failed = False
         return task.result() if done and not task.cancelled() and not task.exception() else None
 
     def _moved(self, seat: Seat, force: dict[str, Any] | None, name: str, data: dict[str, Any], message: str) -> None:

@@ -119,13 +119,13 @@ function conecta() {
   };
 }
 function pede() {
-  const lista = (t, x) => (x.length ? `\n${t}: ${x.map((c) => c + 1).join(', ')}.` : ''), ganha = fecha('R');
+  const lista = (t, x) => (x.length ? `\n${t}: ${x.map((c) => c + 1).join(', ')}.` : ''), ganha = fecha('R'), ruins = entrega('R', 'O');
   const linhas = [...mesa].reverse().map((l) => l.map((x) => x ?? '.').join(' ')).join('\n');
   pedida = true;
   manda('actions/register', { actions: [{ name: ACAO, description: 'Solta a sua ficha em uma coluna, de 1 (esquerda) a 7 (direita).',
     schema: { type: 'object', properties: { coluna: { type: 'integer', enum: livres().map((c) => c + 1) } }, required: ['coluna'] } }] });
   manda('actions/force', { action_names: [ACAO], ephemeral_context: true, query: `É a sua vez contra ${outro()}. Solte uma ficha.`,
-    state: `R são as suas fichas, O são as do outro, ponto é vazio. A linha de baixo é o fundo.\n1 2 3 4 5 6 7\n${linhas}${lista('Você fecha quatro e ganha agora em', ganha)}${ganha.length ? '' : lista('O outro fecha quatro na próxima, se você não tampar, em', fecha('O')) + lista('Se você jogar nestas, o outro ganha em seguida', entrega('R', 'O'))}` });
+    state: `R são as suas fichas, O são as do outro, ponto é vazio. A linha de baixo é o fundo.\n1 2 3 4 5 6 7\n${linhas}${lista('Você fecha quatro e ganha agora em', ganha)}${ganha.length ? '' : lista('O outro fecha quatro na próxima, se você não tampar, em', fecha('O')) + lista('Se você jogar nestas, o outro ganha em seguida', ruins) + lista('Colunas sem perigo agora', livres().filter((c) => !ruins.includes(c)))}` });
   clearTimeout(cansou); cansou = setTimeout(() => pedida && avisa(`${nome} parou. Diga a ela: “joga!”`), 40000);
 }
 function responde({ id, name, data }) {
