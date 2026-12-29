@@ -48,6 +48,11 @@ struct Player {
 /// Chunks of sound the microphone gave, and the loudest of them.
 static HEARD: AtomicU32 = AtomicU32::new(0);
 static LOUDEST: AtomicU32 = AtomicU32::new(0);
+/// How far over the noise of the room the last chunk was, in thousandths; and when one last held any sound, in milliseconds
+/// since `BEGAN`, or when the microphone was opened.
+static LEVEL: AtomicU32 = AtomicU32::new(0);
+static SOUNDED: AtomicU32 = AtomicU32::new(0);
+static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static PLAYER: LazyLock<Player> = LazyLock::new(|| {
     let (commands, rx) = channel();
@@ -248,6 +253,8 @@ fn set_mic(mic: Mic) {
 /// Opens or closes the microphone. The indicator lights before the device opens.
 pub fn open_mic(on: bool) {
     set_mic(if on { Mic::On } else { Mic::Off });
+    LEVEL.store(0, Ordering::Relaxed);
+    sounded();
     let _ = MIC_THREAD.send(on);
 }
 
@@ -299,6 +306,20 @@ pub fn deaf() -> bool {
     }
 }
 
+fn sounded() {
+    SOUNDED.store(BEGAN.elapsed().as_millis() as u32, Ordering::Relaxed);
+}
+
+/// How loud he is now, from 0 to 1, over the noise of his room.
+pub fn level() -> f32 {
+    LEVEL.load(Ordering::Relaxed) as f32 / 1000.0
+}
+
+/// Open for a while, and not even noise comes out of it.
+pub fn silent() -> bool {
+    (BEGAN.elapsed().as_millis() as u32).saturating_sub(SOUNDED.load(Ordering::Relaxed)) > 4000
+}
+
 /// Which microphone she would use and whether sound comes out of it, in a file: three seconds, only how loud they were.
 pub fn time_mic() {
     let host = cpal::default_host();
@@ -337,6 +358,7 @@ fn run_mic(wanted: &Receiver<bool>) {
             match open_input() {
                 Ok(stream) => {
                     input = Some(stream);
+                    sounded();
                     set_mic(Mic::On);
                 }
                 Err(e) => {
@@ -388,8 +410,14 @@ impl Gate {
         let level = (chunk.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>() / chunk.len() as f32).sqrt();
         HEARD.fetch_add(1, Ordering::Relaxed);
         LOUDEST.fetch_max(level as u32, Ordering::Relaxed);
+        if level >= 1.0 {
+            sounded();
+        }
         self.room = if level < self.room { level } else { (self.room * 1.004 + 0.02).min(level) };
-        if always || level > (self.room * 2.0).max(Self::FAINT) {
+        let loud = level > (self.room * 2.0).max(Self::FAINT);
+        let over = if loud { (level / self.room.max(Self::FAINT * 0.5)).log2() / 6.0 } else { 0.0 };
+        LEVEL.store((over.clamp(0.0, 1.0) * 1000.0) as u32, Ordering::Relaxed);
+        if always || loud {
             self.left = Self::AFTER;
         }
         self.before.push_back(chunk);

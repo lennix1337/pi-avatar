@@ -34,6 +34,8 @@ pub struct MoodPresentation {
     pub expression: &'static str,
     pub eyes_closed: bool,
     pub bubble_text: String,
+    /// What is going on in it now, smaller, under the words.
+    pub detail: String,
     pub accent_rgb: [u8; 3],
 }
 
@@ -45,6 +47,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
             expression: "sad",
             eyes_closed: false,
             bubble_text: "CI vermelho!".to_string(),
+            detail: String::new(),
             accent_rgb: [239, 68, 68],
         },
         HarnessMood::Celebrate => MoodPresentation {
@@ -53,6 +56,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
             expression: "happy",
             eyes_closed: false,
             bubble_text: "PR mergeado!".to_string(),
+            detail: String::new(),
             accent_rgb: [16, 185, 129],
         },
         HarnessMood::Wave => MoodPresentation {
@@ -61,6 +65,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
             expression: "happy",
             eyes_closed: false,
             bubble_text: "Sua vez!".to_string(),
+            detail: String::new(),
             accent_rgb: [245, 158, 11],
         },
         HarnessMood::Working => {
@@ -76,6 +81,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
                 expression: "neutral",
                 eyes_closed: false,
                 bubble_text: label,
+                detail: String::new(),
                 accent_rgb: [59, 130, 246],
             }
         }
@@ -85,6 +91,7 @@ pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
             expression: "relaxed",
             eyes_closed: true,
             bubble_text: "Zzz...".to_string(),
+            detail: String::new(),
             accent_rgb: [139, 92, 246],
         },
     }
@@ -110,15 +117,23 @@ pub fn evaluate_mood(state: &HarnessState) -> Option<MoodPresentation> {
 /// The same moods, from what the companion says she is doing.
 pub fn board_mood(board: &Board) -> Option<MoodPresentation> {
     let agents = board.agents.len() as u32;
-    let (mood, bubble_text) = match board.state {
-        BoardState::SemSinal => (HarnessMood::Worried, "Sem sinal".to_string()),
-        BoardState::Esperando if board.pending == 1 => (HarnessMood::Wave, "1 coisa espera você".to_string()),
-        BoardState::Esperando if board.pending > 1 => (HarnessMood::Wave, format!("{} coisas esperam você", board.pending)),
-        BoardState::Trabalhando if agents > 1 => (HarnessMood::Working, format!("Trabalhando com {agents}")),
-        BoardState::Trabalhando => (HarnessMood::Working, "Trabalhando".to_string()),
+    let (title, step) = (board.title.trim(), board.step.trim());
+    let (mood, bubble_text, detail) = match board.state {
+        BoardState::SemSinal => (HarnessMood::Worried, "Sem sinal".to_string(), String::new()),
+        BoardState::Esperando if board.pending > 0 => {
+            let first = board.todo.first().map(|t| t.what.trim().to_string()).unwrap_or_default();
+            let words = if board.pending == 1 { "1 coisa espera você".to_string() } else { format!("{} coisas esperam você", board.pending) };
+            (HarnessMood::Wave, words, first)
+        }
+        BoardState::Trabalhando => {
+            let words = [board.brief.trim(), title, step].into_iter().find(|w| !w.is_empty()).unwrap_or("Trabalhando");
+            let detail = if words == step { String::new() } else { step.to_string() };
+            let words = words.to_string();
+            (HarnessMood::Working, words, detail)
+        }
         BoardState::Esperando | BoardState::Livre => return None,
     };
-    Some(MoodPresentation { bubble_text, ..mood_preset(mood, agents) })
+    Some(MoodPresentation { bubble_text, detail, ..mood_preset(mood, agents) })
 }
 
 pub struct HarnessWatcher {
