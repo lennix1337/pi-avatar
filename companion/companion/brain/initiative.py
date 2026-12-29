@@ -12,6 +12,7 @@ from pathlib import Path
 from ..config import InitiativeConfig
 
 log = logging.getLogger("companion.initiative")
+NEAR_S = 120.0   # mexeu ou falou há pouco: ele está aí
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ def line_key(text: str) -> str:
 
 
 class Initiative:
-    def __init__(self, cfg: InitiativeConfig, rng: random.Random | None = None):
+    def __init__(self, cfg: InitiativeConfig, rng: random.Random | None = None, greets: bool = True):
         self.cfg = cfg
         self.rng = rng or random.Random()
         self._last_user = float("-inf")       # último sinal dele (fala ou toque)
@@ -83,7 +84,7 @@ class Initiative:
         self._unanswered = 0
         self._next_at: float | None = None
         self._silence_angle = 0
-        self._greeted = False
+        self._greeted = not greets
         self._late_day: int | None = None
         self._harness: Harness | None = None
         self._harness_fired: dict[str, float] = {}
@@ -100,6 +101,9 @@ class Initiative:
         if initiated:
             self._unanswered += 1
         self._next_at = None
+
+    def heard_within(self, now: float, seconds: float) -> bool:
+        return now - self._last_user <= seconds
 
     @property
     def unanswered(self) -> int:
