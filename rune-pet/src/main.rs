@@ -75,6 +75,8 @@ use crate::poses::{BlenderInput, PoseBlender, PoseLibrary, load_pose_library};
 use crate::protocol::{Board, Hands, Incoming, PokeKind};
 use crate::renderer::{NextModel, RenderMetrics, VrmCompositor};
 
+/// How long her skates take to form and to melt.
+const SKATES_SEC: f32 = 0.25;
 const MEASURE_WARMUP_SEC: f64 = 1.0;
 /// How long she holds the pose of a new board mood before she goes back to living.
 const BOARD_POSE_SEC: f32 = 15.0;
@@ -201,6 +203,8 @@ pub struct PetAppState {
     scale: f64,
     my_pid: u32,
     last_canvas: Option<Rect>,
+    /// How much of her skates is there, from 0 to 1.
+    skates: f32,
     last_harness_poll_t: f64,
     last_env_poll_t: f64,
     sense_desktop: bool,
@@ -314,6 +318,7 @@ impl PetAppState {
             scale,
             my_pid: std::process::id(),
             last_canvas: None,
+            skates: 0.0,
             last_harness_poll_t: -10.0,
             last_env_poll_t: -10.0,
             sense_desktop: forced == ForcedBehavior::Auto,
@@ -421,8 +426,8 @@ impl PetAppState {
         if self.view.mix > 0.0 {
             return;
         }
-        if self.pet.skates() && let (Some(left), Some(right)) = (bone("leftFoot"), bone("rightFoot")) {
-            ice::skates([left, right], 1.0, out);
+        if self.skates > 0.0 && let (Some(left), Some(right)) = (bone("leftFoot"), bone("rightFoot")) {
+            ice::skates([left, right], self.skates, out);
         }
         if !self.pet.ice().is_empty() {
             self.pet.ice().draw(false, &self.ice_place(), motion::library(), out);
@@ -549,6 +554,8 @@ impl PetAppState {
             self.stream.reach = mask.reach;
         }
         let switching = self.is_switching();
+        let change = dt / SKATES_SEC;
+        self.skates = (self.skates + if self.pet.skates() { change } else { -change }).clamp(0.0, 1.0);
         self.stream.glide(dt, &self.screen);
         if switching && !self.is_switching() && self.is_big() {
             // Off her perch only now: it is where she grew from.
@@ -899,7 +906,7 @@ impl PetAppState {
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
             // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.ice_moves();
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.dance.is_some() || self.ice_moves() || self.skates % 1.0 != 0.0;
             self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
             self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
