@@ -133,7 +133,7 @@ class BodyServer:
     def send(self, msg: dict[str, Any]) -> None:
         if msg.get("t") == "mouth":
             return  # a boca vai dentro de `audio`
-        if msg.get("t") == "say" and self.hold_caption(msg):
+        if msg.get("t") in ("say", "gesture") and self.hold_caption(msg):
             return
         self.broadcast(msg)
 

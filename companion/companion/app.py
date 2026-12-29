@@ -520,14 +520,17 @@ class Companion:
         try:
             if prev is not None:
                 await prev
-            for g in seg.gestures:
-                self._send(protocol.gesture(g))
             if speak is None:
+                for g in seg.gestures:
+                    self._send(protocol.gesture(g))
                 if seg.emotion:
                     self._send(protocol.emotion(seg.emotion, 0.8))
                 return
             sid = self._next_id()
+            # O corpo faz o gesto quando a frase soa: vai depois de `say`, e a voz segura os dois.
             self._send(protocol.say(sid, seg.text, emotion))
+            for g in seg.gestures:
+                self._send(protocol.gesture(g))
             self._set_state(thinking=False, speaking=True)
             self._partial = seg.text
             await speak
