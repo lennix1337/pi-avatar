@@ -25,7 +25,10 @@ FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, 
 
 
 class NaturalVoice:
-    def __init__(self, name: str):
+    def __init__(self, name: str, kept: tuple[str, ...] = ()):
+        """`kept`: falas curtas que ficam gravadas, para soar sem esperar a síntese."""
+        self.kept = kept
+        self._ready_lines: dict[str, np.ndarray] = {}
         self.folder = Path(__file__).parent / "vozes" / name
         self.ready = False
         self._pool = ThreadPoolExecutor(1)   # uma frase por vez, na ordem
@@ -47,7 +50,17 @@ class NaturalVoice:
             self._laughs.setdefault(f.stem.partition("-")[0], []).append(sf.read(f, dtype="float32")[0])
         for _ in self._stream("Oi, tudo bem?", "pt", "neutral"):
             pass
+        for text in self.kept:
+            self._ready_lines[text] = self._line(text)
         log.info("voz natural pronta em %.1f s", time.monotonic() - t0)
+
+    def _line(self, text: str) -> np.ndarray:
+        tone = hashlib.sha1((self.folder / "neutral.flac").read_bytes()).hexdigest()
+        saved = models_dir() / "frases" / f"natural-{hashlib.sha1(f'{tone}|{text}'.encode()).hexdigest()}.npy"
+        if not saved.exists():
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            np.save(saved, np.concatenate([np.asarray(c, np.float32).reshape(-1) for c in self._stream(text, "pt", "neutral")]))
+        return np.load(saved)
 
     def _tone(self, file: Path) -> np.ndarray:
         """O tom de uma gravação. Ler os 13 leva 20 s, então o resultado fica em disco."""
@@ -73,6 +86,9 @@ class NaturalVoice:
 
     async def pieces(self, text: str, lang: str, emotion: str) -> AsyncIterator[np.ndarray]:
         """Som em float32 a RATE, em pedaços prontos para tocar."""
+        if lang == "pt" and text in self._ready_lines:
+            yield self._ready_lines[text]
+            return
         loop, out, stop = asyncio.get_running_loop(), asyncio.Queue(), False
 
         def make() -> None:

@@ -14,6 +14,8 @@ export class Voz {
   async desligar() { this.calar(); await this.#contexto?.suspend(); }
   get ligada() { return this.#contexto?.state === 'running'; }
 
+  /** O instante que ele ouve: fone sem fio atrasa o som, e a boca espera junto. */
+  #ouvido() { return this.ligada ? this.#contexto.currentTime - (this.#contexto.outputLatency || this.#contexto.baseLatency || 0) : performance.now() / 1000; }
   #agora() { return this.ligada ? this.#contexto.currentTime : performance.now() / 1000; }
 
   tocar({ pcm, rate, fps, mouth, seconds }) {
@@ -30,7 +32,7 @@ export class Voz {
   calar() { for (const { fonte } of this.#fila) fonte?.stop(); this.#fila = []; this.#fim = 0; }
 
   boca() {
-    const agora = this.#agora();
+    const agora = this.#ouvido();
     while (this.#fila[0]?.fim < agora) this.#fila.shift();
     const [t] = this.#fila;
     return (t && agora >= t.inicio && t.mouth[Math.floor((agora - t.inicio) * t.fps)]) || new Array(BOCA).fill(0);
@@ -42,13 +44,13 @@ export class Microfone {
   #fluxo; #contexto;
   get ligado() { return Boolean(this.#fluxo); }
 
-  /** `nivel` recebe de 0 a 1 a força do que ele fala. */
+  /** `nivel` recebe de 0 a 1 a força do que ele fala e quantos segundos ela durou. */
   async ligar(modulo, enviar, nivel) {
     this.#fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     this.#contexto = new AudioContext();
     await this.#contexto.audioWorklet.addModule(modulo);
     const no = new AudioWorkletNode(this.#contexto, 'microfone', { numberOfOutputs: 0 }), rate = this.#contexto.sampleRate;
-    no.port.onmessage = ({ data }) => { enviar({ t: 'mic', rate, pcm: base64(data) }); const amostras = new Int16Array(data); nivel(Math.min(1, Math.sqrt(amostras.reduce((s, a) => s + a * a, 0) / amostras.length) / 4000)); };
+    no.port.onmessage = ({ data }) => { enviar({ t: 'mic', rate, pcm: base64(data) }); const amostras = new Int16Array(data); nivel(Math.min(1, Math.sqrt(amostras.reduce((s, a) => s + a * a, 0) / amostras.length) / 4000), amostras.length / rate); };
     this.#contexto.createMediaStreamSource(this.#fluxo).connect(no);
   }
 
