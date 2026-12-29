@@ -89,8 +89,8 @@ export function criarCorpoLivre({ osso, guardar }) {
   const somar = (nome, x, y, z, peso) => { const o = osso(nome); if (!o) return; guardar(o); o.quaternion.premultiply(soma.identity().slerp(graus(x, y, z), peso)); };
   const quadro = (nome) => { const o = osso(QUADRO[nome]) ?? osso('chest'); o.updateWorldMatrix(true, false); return { p: o.getWorldPosition(new Vector3()), q: o.getWorldQuaternion(new Quaternion()) }; };
 
-  /** Leva a mão ao alvo com dois ossos, o cotovelo para `polo`; o que passa do alcance é trazido para perto. */
-  function braco(lado, mao, t, peso, alvo) {
+  /** Leva a mão ao alvo com dois ossos, o cotovelo para `polo`; `exato` para no alvo em vez de só apontar, e o que passa do alcance é trazido para perto. */
+  function braco(lado, mao, t, peso, alvo, exato) {
     const { s } = mao, ossos = ['UpperArm', 'LowerArm', 'Hand'].map((o) => osso(lado + o)), [cima, baixo, ponta] = ossos, a = baixo.position.length(), b = ponta.position.length();
     cima.updateWorldMatrix(true, true); const ombro = cima.getWorldPosition(new Vector3()), raiz = cima.parent.getWorldQuaternion(new Quaternion());
     const lista = mao.chaves; let j = 0; while (j < lista.length - 1 && lista[j + 1][0] <= t) j += 1;
@@ -98,7 +98,7 @@ export function criarCorpoLivre({ osso, guardar }) {
     if (seguinte && seguinte[1].frame !== lista[j][1].frame) { const ate = quadro(seguinte[1].frame), k = macio((t - lista[j][0]) / (seguinte[0] - lista[j][0])); de.p.lerp(ate.p, k); de.q.slerp(ate.q, k); }
     const nele = ([x, y, z]) => new Vector3(x * s, y, z).applyQuaternion(de.q);
     let pulso = nele(mao.pulso(t)).add(de.p), giro = q.set(...mao.giro(t - 0.05)).normalize().premultiply(de.q).clone(); const polo = nele(mao.cotovelo(t));
-    if (alvo) { const rumo = alvo.clone().sub(ombro).normalize(); pulso = ombro.clone().addScaledVector(rumo, (a + b) * mao.estica(t)[0]); giro = giroDaMao(s, rumo, new Vector3(-0.35 * s, -1, 0.1)); }
+    if (alvo) { const rumo = alvo.clone().sub(ombro), falta = rumo.length(), vai = (a + b) * mao.estica(t)[0]; rumo.divideScalar(falta); pulso = ombro.clone().addScaledVector(rumo, exato ? min(vai, falta) : vai); giro = giroDaMao(s, rumo, new Vector3(-0.35 * s, -1, 0.1)); }
 
     const rumo = pulso.sub(ombro), todo = (a + b) * 0.999; let d = max(abs(a - b) + 0.01, rumo.length()); if (d > todo * 0.97) d = todo * (0.97 + 0.03 * (1 - exp(-(d / todo - 0.97) / 0.03)));
     rumo.normalize(); const fora = polo.addScaledVector(rumo, -polo.dot(rumo)).normalize(), c = limite((a * a + d * d - b * b) / (2 * a * d), -1, 1);
@@ -144,9 +144,9 @@ export function criarCorpoLivre({ osso, guardar }) {
     },
     /** As mãos vêm por último, porque os alvos andam com a cabeça e o peito. `alvo` é o ponto do mundo que a mão de `mira` aponta. */
     bracos(cenas) {
-      for (const { livre: { maos, mira, alvo }, tempo, peso } of cenas) for (const [lado] of LADOS) {
+      for (const { livre: { maos, mira, alvo, exato }, tempo, peso } of cenas) for (const [lado] of LADOS) {
         const mao = maos[lado]; if (!mao || peso < 0.001) continue;
-        const t = tempo - (lado === 'right' && maos.left ? OUTRA : 0); if (mao.entra(t)[0] > 0) braco(lado, mao, t, peso, mira === lado ? alvo?.() : undefined);
+        const t = tempo - (lado === 'right' && maos.left ? OUTRA : 0); if (mao.entra(t)[0] > 0) braco(lado, mao, t, peso, mira === lado ? alvo?.() : undefined, exato);
       }
     },
     /** Quanto o roteiro ocupa a mão deste lado, de 0 a 1. */
