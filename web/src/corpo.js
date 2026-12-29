@@ -1,9 +1,9 @@
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation';
-import { AmbientLight, CustomBlending, DirectionalLight, Mesh, Object3D, OneMinusSrcAlphaFactor, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion, Scene, ShaderMaterial, Timer, Vector3, WebGLRenderer, ZeroFactor } from 'three';
+import { AmbientLight, CustomBlending, DirectionalLight, Mesh, Object3D, OneMinusSrcAlphaFactor, PerspectiveCamera, PointLight, Quaternion, RingGeometry, Scene, ShaderMaterial, Timer, Vector3, WebGLRenderer, ZeroFactor } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
-import { envolver } from './abraco.js';
+import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
 import { criarMovimentos } from './movimentos.js';
 
@@ -16,13 +16,13 @@ const ABRE_BRACOS = { Neve: 0.2 };
 /** Gravidade mínima de cabelo e saia: sem ela, a mecha que um braço levanta fica parada no ar. */
 const QUEDA = 0.28;
 /** O orbe que ela segura, em metros: raio, quanto fica abaixo da base da cabeça e à frente do corpo. */
-const ORBE = { raio: 0.19, abaixo: 0.41, frente: 0.3 };
+const ORBE = { raio: 0.19, abaixo: 0.41, frente: 0.22 };
 /** Lugar e forma do orbe: desvio em metros, tamanho, quanto estica para os lados e agitação. No gesto ele desce e encolhe, para as mãos aparecerem. */
-const PARADO = [0, 0, 0, 1, 1, 0], DE_LADO = [0, -0.115, 0, 0.6, 1, 0], FALANDO = [0, -0.045, 0, 0.88, 1, 0];
+const PARADO = [0, 0, 0, 1, 1, 0], DE_LADO = [0, -0.115, 0, 0.6, 1, 0], FALANDO = [0, -0.02, 0, 0.9, 1, 0];
 /** Da base da cabeça ao orbe, mais a folga acima do que ela ergue. */
 const ACIMA = 0.45;
-/** O furo do orbe fica um pouco à frente dele, para as mãos que o seguram não aparecerem cortadas ao meio. */
-const ADIANTE = 0.075;
+/** Contorno mais fino que isto na tela, em pixels, só serrilha: não é desenhado. */
+const CONTORNO = 0.6;
 const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360);
 
 /**
@@ -45,6 +45,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
     vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
     osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); tracos = acharTracos(vrm.scene); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
+    vrm.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); contornar();
     await movimentos.vestir(vrm); cena.add(vrm.scene); arejar(); vrm.update(0);
     cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
   }
@@ -122,11 +123,11 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     quer.forEach((v, i) => { luzDele[i] = v; });
     orbe.set(luzDele[0], cabeca - ORBE.abaixo + luzDele[1], ORBE.frente + luzDele[2]);
     for (const [nome, s] of [['left', 1], ['right', -1]]) {
-      for (const o of ['UpperArm', 'LowerArm', 'Hand']) guardar(osso(nome + o));
+      for (const o of ossosDoAbraco(nome)) if (osso(o)) guardar(osso(o));
       const peso = (1 - gesto) * (s < 0 ? 1 - direita : 1); if (peso > 0.001) envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio * luzDele[3], peso, onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
     }
     const { forca = 1, cor } = brilho?.() ?? {}; if (cor) clarao.color.setRGB(...cor);
-    clarao.position.copy(orbe); clarao.intensity = 0.42 * forca * (0.4 + 0.6 * luzDele[3]); luz.intensity = 1.7; ambiente.intensity = 0.75;
+    clarao.position.copy(orbe); clarao.intensity = 0.13 * forca * (0.4 + 0.6 * luzDele[3]); luz.intensity = 1.7; ambiente.intensity = 0.75;
   }
   /** A câmera recua o quanto for preciso para as mãos do gesto e o que elas erguem ficarem na tela. */
   function enquadrar(emCena, suave) {
@@ -136,7 +137,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
       const falta = emCena.reduce((m, { saindo, papel, alcance: [alto, largo] }) => (saindo || papel === 'postura' ? m : max(m, (alto + ACIMA) / acima, min(1.3, (largo + 0.02) / (meia * camera.aspect)))), 1); afasta = suave(afasta, falta, falta > afasta ? 7 : 2.6);
       const longe = meia / Math.tan((CAMPO * PI) / 360), fundo = (longe * afasta) / (longe * afasta - luzDele[2]) / afasta, [dx, dy, , tamanho, estica, agito] = luzDele, largo = tamanho * estica ** 0.8, alto = tamanho * estica ** -0.4;
       camera.position.set(-(x - 0.5) * 2 * meia * camera.aspect * afasta, casa - (0.5 - y) * 2 * meia * afasta, ORBE.frente + longe * afasta); camera.rotation.set(0, 0, 0);
-      vao.position.copy(orbe); vao.position.z += ADIANTE; vao.scale.set(largo, alto, 1).multiplyScalar(ORBE.raio * (1 - ADIANTE / (longe * afasta - luzDele[2])));
+      vao.position.copy(orbe); vao.scale.set(largo, alto, tamanho).multiplyScalar(ORBE.raio);
       contar({ x: (dx * fundo) / ORBE.raio, y: (dy * fundo) / ORBE.raio, largo: largo * fundo, alto: alto * fundo, agito });
       return;
     }
@@ -150,7 +151,12 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     if (ms - ultimo < (vivo ? 15 : 31)) return;
     ultimo = ms; tempo.update(ms); vivo = mexer(min(tempo.getDelta(), 0.05), ms / 1000); pintor.render(cena, camera);
   }
-  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(min(devicePixelRatio, 2)); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); };
+  /** Esconde o contorno que ficaria fino demais: serrilha a borda e desenha cada malha outra vez. */
+  function contornar() {
+    const [, , raio] = (tela.dataset.orbe ?? '').split(' ').map(Number), metro = (tela.clientHeight * min(devicePixelRatio, 2)) / (raio ? ORBE.raio / raio : 2 * MEIA_TELA);
+    vrm?.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isOutline) m.visible = m.outlineWidthFactor * metro > CONTORNO; });
+  }
+  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(min(devicePixelRatio, 2)); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); contornar(); };
   new ResizeObserver(medir).observe(tela); medir();
   let naTela = true;
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela) chamada = requestAnimationFrame(quadro); };
@@ -177,12 +183,15 @@ function acharTracos(cena) {
   return achados;
 }
 
-/** Um disco que apaga o corpo atrás do orbe, para a luz que a página desenha passar; o que está na frente dele fica. */
+/** A frente do orbe: apaga o que está dentro ou atrás dele, para a luz que a página desenha passar; mãos e mangas que ficam à frente continuam. */
 function furo() {
   const material = new ShaderMaterial({
-    vertexShader: 'varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: 'varying vec2 p; void main() { gl_FragColor = vec4(0., 0., 0., .93 * smoothstep(1.196, .86, length(p))); }',
+    vertexShader: 'varying float r; void main() { r = length(position.xy); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: 'varying float r; void main() { gl_FragColor = vec4(0., 0., 0., .93 * smoothstep(1.196, .86, r)); }',
     transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: ZeroFactor, blendDst: OneMinusSrcAlphaFactor,
   });
-  return Object.assign(new Mesh(new PlaneGeometry(2.4, 2.4), material), { renderOrder: 50, visible: false, frustumCulled: false });
+  const frente = new RingGeometry(0, 1.2, 40, 14), { position } = frente.attributes;
+  // Na beira a casca recua, e o brilho em volta só cobre o que está bem atrás.
+  for (let i = 0; i < position.count; i += 1) { const r = Math.hypot(position.getX(i), position.getY(i)); position.setZ(i, r < 1 ? Math.sqrt(1 - r * r) * 0.92 - 0.2 * r ** 8 : -0.2); }
+  return Object.assign(new Mesh(frente, material), { renderOrder: 50, visible: false, frustumCulled: false });
 }
