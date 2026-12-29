@@ -46,6 +46,7 @@ UNTIL = re.compile(r"\b(até|às|hora|horas|minuto|minutos|meia|amanhã|lembr\w*
 HUSH_MIN, HUSH_MAX = 60, 24 * 60
 NO_TIME = "[confused] Não peguei direito esse lembrete. Me diz de novo o que é e a hora?"
 LATE_S = 180.0       # atraso que ela precisa explicar
+GREETS = re.compile(r"^\W*(oi+|ol[áa]|e a[íi]|bom dia|boa tarde|boa noite|cheguei|voltei|acordei)\b.{0,40}$", re.IGNORECASE)
 OWN_ODDS = 0.45     # entre um assunto dele e uma coisa dela
 CONTINUE_ODDS = 0.7
 STARTS = (
@@ -220,13 +221,16 @@ class Companion:
         if not text:
             return
         await self._join_turn()
-        now = self.clock()
+        now, day_note = self.clock(), ""
         self._user_talking_since = None
         self.initiative.on_user_activity(now)
         if self.work:
             self.work.begin_turn()
+            if GREETS.search(text) and (day := self.work.good_day(self.localtime(), True)):
+                self.sense.received()
+                day_note = f"é o primeiro encontro de hoje: {day.reason}"
         context = [*self._time_context(force=bool(UNTIL.search(text))), *self.sense.context(), *(self.eyes.context() if self.eyes else []), *(self.work.game.context() if self.work and self.work.game else []), *(self.work.context() if self.work else [])]
-        context += self.reminders.context()
+        context += [*([day_note] if day_note else []), *self.reminders.context()]
         if self.memory.hushed:
             context.append(f"ele pediu silêncio até {time.strftime('%H:%M', time.localtime(self.memory.data.quiet_until))}: responda curto; se ele liberar, comece com [quieta:0]")
         if self.eyes:
@@ -350,7 +354,9 @@ class Companion:
             game = game or self.eyes.comment(night=self.initiative.is_quiet(lt.tm_hour, self.clock()))
         if not (free or game):
             return
-        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S)) or self.work.news()
+        news = None if game or not self.work or self.initiative.is_quiet(lt.tm_hour, self.clock()) else self.work.good_day(lt, self.initiative.heard_within(self.clock(), NEAR_S) or self.sense.came_back()) or self.work.news()
+        if news and news.kind == "day":
+            self.sense.received()   # o bom dia já é a recepção
         quiet = self.initiative.is_quiet(lt.tm_hour, self.clock())
         trig = game or news or (None if quiet else self.sense.notice()) or (self.eyes and (self.eyes.stuck() or self.eyes.comment(night=quiet))) or self.initiative.check(self.clock(), lt.tm_hour, lt.tm_yday, self._read_harness())
         if trig and trig.kind == "silence" and self.work:
