@@ -358,6 +358,11 @@ impl Couch {
         Some(ends[usize::from(right)])
     }
 
+    /// For the captures: on the right end of the screen.
+    pub fn pretend_right(&mut self) {
+        self.right = Some(true);
+    }
+
     /// Turned to the picture, her eyes going about in it, and now and then to him. `head` is where hers is on the desktop;
     /// `with_him`: they talk; `seated`: on her own seat, which is turned already.
     pub fn step(&mut self, dt: f32, scene: Option<Scene>, head: (f32, f32), scale: f32, with_him: bool, seated: bool) -> Option<Pose> {

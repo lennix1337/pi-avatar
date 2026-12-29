@@ -82,7 +82,7 @@ def create_remote(cfg: Config):
     server = BodyServer(r.host, cfg.port, r.ws_port, token)
     look = cfg.profile / "personagem"   # a escolha vale em todos os corpos, também depois de um reinício
     server.on_look = lambda name: look.write_text(name, encoding="utf-8")
-    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body()] if work.board else [])]
+    server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body(), work.crew.message] if work.board else [])]
     work.on_change = server.broadcast
 
     def open_url(url: str) -> None:

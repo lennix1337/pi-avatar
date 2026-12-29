@@ -113,7 +113,7 @@ impl Shapes {
     }
 }
 
-fn linear(hex: &str) -> [f32; 3] {
+pub(crate) fn linear(hex: &str) -> [f32; 3] {
     let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0xFF_FFFF);
     [16, 8, 0].map(|shift| {
         let c = ((n >> shift) & 0xFF) as f32 / 255.0;

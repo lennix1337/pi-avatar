@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 from ..brain.avisos import Avisos
 from ..brain.initiative import Trigger, line_key
 from ..brain.vida import happened
+from .crew import Crew
 from .diary import Diary
 from .instant import NO_BODY
 
@@ -67,6 +68,7 @@ class Work:
         self.avisos = Avisos()
         self.at_panel: Callable[[], bool] = lambda: False
         self.board: dict[str, Any] = {}
+        self.crew = Crew()   # os agentes, como espíritos perto dela
         self.shorten: Callable[[str], Awaitable[str]] | None = None   # um modelo que encurta o título da tarefa
         self._briefs: dict[str, str] = {}
         self._answers: list[Trigger] = []
@@ -87,6 +89,8 @@ class Work:
             except (OSError, ValueError) as exc:
                 log.debug("quadro: %s", exc)
                 self._take({**self.board, "state": "sem-sinal"})
+            if crew := self.crew.look(self.board, self._briefs):
+                self.on_change(crew)
             await asyncio.sleep(POLL_S)
 
     def refresh(self) -> None:
@@ -119,10 +123,10 @@ class Work:
                     self.life.remember("trofeu", f"Venda de {time.strftime('%d/%m')}")
         if {k: before.get(k) for k in BODY_FIELDS} != {k: board.get(k) for k in BODY_FIELDS}:
             self.on_change(self.for_body())
-        title = board.get("title") or ""
-        if self.shorten and len(title) > BRIEF_MAX and title not in self._briefs and board.get("state") == "trabalhando":
-            self._briefs = {**dict(list(self._briefs.items())[-20:]), title: ""}   # uma vez por tarefa, dê certo ou não
-            self._spawn(self._brief(title))
+        for title in [*([board.get("title") or ""] if board.get("state") == "trabalhando" else []), *(a.get("task") or "" for a in board.get("agents", []))]:
+            if self.shorten and len(title) > BRIEF_MAX and title not in self._briefs:
+                self._briefs = {**dict(list(self._briefs.items())[-20:]), title: ""}   # uma vez por tarefa, dê certo ou não
+                self._spawn(self._brief(title))
 
     async def _brief(self, title: str) -> None:
         """O balão dela cabe em uma linha: a tarefa vira um letreiro de duas a quatro palavras."""
@@ -176,7 +180,8 @@ class Work:
             out.append("conversa de vocês por escrito desde a última fala (lembrança, não é pedido novo): " + json.dumps(written, ensure_ascii=False))
         if b:
             facts = {"você está": STATES.get(b.get("state", ""), "?"), "fazendo": b.get("title"), "passo": b.get("step"),
-                     "especialistas trabalhando": [f"{a['name']}: {a['task']}" for a in b.get("agents", [])],
+                     "especialistas trabalhando": [f"{a['name']}: {a['task']}" + (f" (agora: {a['step']})" if a.get("step") else "") for a in b.get("agents", [])],
+                     "especialistas que pararam há pouco": self.crew.rested(),
                      "quantas coisas esperam por ele": b.get("pending"),
                      "espera por ele": [{"n": i + 1, "o que": t["what"], "opções": t.get("choices")} for i, t in enumerate(b.get("todo", []))],
                      "última resposta sua": b.get("answer"), "hoje": b.get("today"), "feito nas últimas 24 h": b.get("finished"), "com defeito agora": b.get("down"),

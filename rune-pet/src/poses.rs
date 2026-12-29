@@ -244,6 +244,8 @@ pub fn compute_pose_secondary_motion(pose_name: &str, time_sec: f32) -> Pose {
 pub struct BlenderInput {
     pub dt_sec: f32,
     pub target_pose: &'static str,
+    /// She sits between two arms of ice.
+    pub narrow: bool,
     pub target_expression: &'static str,
     pub walking: bool,
     /// See `PetSnapshot::cue`.
@@ -564,6 +566,7 @@ impl PoseBlender {
         }
         self.motion.step(dt_sec, &self.pose_current, &Wish {
             pose: input.target_pose,
+            narrow: input.narrow,
             cue: input.cue,
             mood: self.conv.emotion,
             talking: self.conv.speaking,
