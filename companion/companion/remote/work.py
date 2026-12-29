@@ -268,4 +268,3 @@ class Work:
         except (OSError, ValueError, KeyError) as exc:
             log.error("%s não entregue: %s", route, exc)
             return False
-
