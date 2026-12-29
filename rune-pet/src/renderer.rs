@@ -24,7 +24,7 @@ use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH};
 use crate::poses::FACE_HAS_FEATURES;
 use crate::props::{PropVertex, Shapes};
 use crate::stream::Lens;
-use crate::vrm::{DecodedTexture, MAX_SKIN_JOINTS, RigFrame, VrmModel, VrmVertex};
+use crate::vrm::{PackedTexture, MAX_SKIN_JOINTS, RigFrame, VrmModel, VrmVertex};
 
 const MSAA_SAMPLES: u32 = 4;
 
@@ -51,7 +51,8 @@ pub fn window_view_proj() -> Mat4 {
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
     srgb_encode: u32,
-    _pad: [u32; 3],
+    /// For her ice: where she stands on the desktop, in metres, and the time.
+    ice: [f32; 3],
 }
 
 #[repr(C)]
@@ -125,13 +126,27 @@ struct Targets {
     blit_bg: wgpu::BindGroup,
 }
 
+/// Where the frost is drawn before she is: as wide as the edge she sits on, and low.
+struct Strip {
+    size: (u32, u32),
+    msaa_view: wgpu::TextureView,
+    resolve_view: wgpu::TextureView,
+    frame: wgpu::Buffer,
+    frame_bg: wgpu::BindGroup,
+    window: wgpu::Buffer,
+    blit_bg: wgpu::BindGroup,
+}
+
 struct GpuState {
     device_key: DeviceKey,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
     prop_pipelines: [wgpu::RenderPipeline; 2],
+    frost_pipeline: wgpu::RenderPipeline,
     prop_vertices: wgpu::Buffer,
+    /// Only while there is frost.
+    strip: Option<Strip>,
     blit: SupersampleBlit,
     targets: Targets,
     frame_uniform_buf: wgpu::Buffer,
@@ -214,7 +229,7 @@ impl VrmCompositor {
         }
 
         // Reload textures & static geometry from disk only if recovering from a lost GPU device.
-        if self.model.textures.is_empty()
+        if !self.model.has_textures()
             && let Ok(mut reloaded) = VrmModel::load(&self.vrm_path)
         {
             reloaded.fit_to_window(window_view_proj());
@@ -380,7 +395,8 @@ impl VrmCompositor {
         let blend_pipeline = make_pipeline("vrm-blend-pipeline", "fs_blend", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
 
         let prop_shader = device.create_shader_module(wgpu::include_wgsl!("props.wgsl"));
-        let prop_pipelines = [wgpu::CompareFunction::LessEqual, wgpu::CompareFunction::Always].map(|compare| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        // The last one has no depth: nothing is in front of the frost on its strip.
+        let [hidden_props, open_props, frost_pipeline] = [Some(wgpu::CompareFunction::LessEqual), Some(wgpu::CompareFunction::Always), None].map(|compare| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("prop-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -390,11 +406,11 @@ impl VrmCompositor {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<PropVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32],
                 })],
             },
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
+            depth_stencil: compare.map(|compare| wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(false),
                 depth_compare: Some(compare),
@@ -411,6 +427,7 @@ impl VrmCompositor {
             multiview_mask: None,
             cache: None,
         }));
+        let prop_pipelines = [hidden_props, open_props];
         let prop_vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("prop-vertices"),
             size: (MAX_PROP_VERTICES * std::mem::size_of::<PropVertex>()) as u64,
@@ -425,7 +442,7 @@ impl VrmCompositor {
             contents: bytemuck::bytes_of(&FrameUniforms {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 srgb_encode: 0,
-                _pad: [0; 3],
+                ice: [0.0; 3],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -470,36 +487,18 @@ impl VrmCompositor {
             ..Default::default()
         });
 
-        let fallback_white = upload_mipmapped_texture(
-            device,
-            queue,
-            DecodedTexture {
-                width: 1,
-                height: 1,
-                rgba: vec![255, 255, 255, 255],
-            },
-        );
-        let fallback_black = upload_mipmapped_texture(
-            device,
-            queue,
-            DecodedTexture {
-                width: 1,
-                height: 1,
-                rgba: vec![0, 0, 0, 255],
-            },
-        );
+        let fallback_white = upload_texture(device, queue, &PackedTexture::plain([255; 4]));
+        let fallback_black = upload_texture(device, queue, &PackedTexture::plain([0, 0, 0, 255]));
 
         let mut gpu_tex_views: HashMap<usize, wgpu::TextureView> = HashMap::new();
-        for (idx_i, (tex_idx, tex)) in self.model.textures.drain().enumerate() {
-            gpu_tex_views.insert(tex_idx, upload_mipmapped_texture(device, queue, tex));
-            if (idx_i + 1) % 3 == 0 {
-                queue.submit([]);
-                let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            }
+        for (tex_idx, tex) in self.model.take_textures() {
+            gpu_tex_views.insert(tex_idx, upload_texture(device, queue, &tex));
+            // One at a time: what carries it over is used again for the next, instead of growing to hold them all.
+            queue.submit([]);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
         }
         queue.submit([]);
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        self.model.textures.shrink_to_fit();
 
         let mut material_bind_groups = Vec::with_capacity(self.model.materials.len());
         for (m_idx, mat) in self.model.materials.iter().enumerate() {
@@ -609,7 +608,9 @@ impl VrmCompositor {
             pipeline,
             blend_pipeline,
             prop_pipelines,
+            frost_pipeline,
             prop_vertices,
+            strip: None,
             blit,
             targets,
             frame_uniform_buf,
@@ -637,6 +638,11 @@ const MORPH_NAMES: [&str; 13 + FEATURES.len()] = {
 const MAX_PROP_VERTICES: usize = 24_000;
 
 impl Compositor<PetAppState> for VrmCompositor {
+    /// Every GPU that runs Direct3D 12 reads these blocks.
+    fn features(&self) -> wgpu::Features {
+        wgpu::Features::TEXTURE_COMPRESSION_BC
+    }
+
     fn render(&mut self, f: &mut Frame<'_, PetAppState>) {
         let began = Instant::now();
         let key = f.device_key();
@@ -658,7 +664,7 @@ impl Compositor<PetAppState> for VrmCompositor {
             (view.reserve.0 * ratio).ceil().clamp(rw, f.size.0 as f32) as u32,
             (view.reserve.1 * ratio).ceil().clamp(rh, f.size.1 as f32) as u32,
         );
-        self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding() && !f.rt.state.has_ice());
+        self.ensure_gpu(f.device, f.queue, key, f.format, reserve, !f.rt.state.is_gliding() && !f.rt.state.ice_moves());
 
         let pose_eval = f.rt.state.evaluate_frame_pose();
         self.wants_draw = f.rt.state.should_render();
@@ -706,17 +712,27 @@ impl Compositor<PetAppState> for VrmCompositor {
                 hidden = self.prop_scratch.len().min(MAX_PROP_VERTICES);
             }
         }
+        let all_props = self.prop_scratch.len().min(MAX_PROP_VERTICES);
+        let frost = f.rt.state.draw_frost(&mut self.prop_scratch).and_then(|part| view.pixels(part));
         self.prop_scratch.truncate(MAX_PROP_VERTICES);
-        let all_props = self.prop_scratch.len();
+        let all_vertices = self.prop_scratch.len();
 
-        let gpu = self.gpu.as_ref().unwrap();
-        if all_props > 0 {
+        let gpu = self.gpu.as_mut().unwrap();
+        match frost {
+            None => gpu.strip = None,
+            Some((_, _, w, h)) if gpu.strip.as_ref().is_none_or(|s| s.size != (w as u32, h as u32)) => {
+                gpu.strip = Some(create_strip(f.device, gpu, (w as u32, h as u32)));
+            }
+            _ => {}
+        }
+        let gpu = &*gpu;
+        if all_vertices > 0 {
             f.write_buffer(&gpu.prop_vertices, 0, bytemuck::cast_slice(&self.prop_scratch));
         }
         let frame_u = FrameUniforms {
             view_proj,
             srgb_encode,
-            _pad: [0; 3],
+            ice: f.rt.state.ice_grain(),
         };
         f.write_buffer(&gpu.frame_uniform_buf, 0, bytemuck::bytes_of(&frame_u));
 
@@ -827,7 +843,33 @@ impl Compositor<PetAppState> for VrmCompositor {
             }
         }
 
-        // Pass 1b: down to her place on the canvas.
+        if let (Some(strip), Some(part)) = (&gpu.strip, frost) {
+            let frame = FrameUniforms { view_proj: view.view_proj_of(part).to_cols_array_2d(), ..frame_u };
+            f.write_buffer(&strip.frame, 0, bytemuck::bytes_of(&frame));
+            f.write_buffer(&strip.window, 0, bytemuck::cast_slice(&[1.0f32, 1.0, view.presence * f.rt.state.veil(), 0.0]));
+            let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("frost-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &strip.msaa_view,
+                    depth_slice: None,
+                    resolve_target: Some(&strip.resolve_view),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(material) = gpu.material_bind_groups.first() {
+                pass.set_pipeline(&gpu.frost_pipeline);
+                pass.set_bind_group(0, &strip.frame_bg, &[]);
+                pass.set_bind_group(1, material, &[]);
+                pass.set_vertex_buffer(0, gpu.prop_vertices.slice(..));
+                pass.draw(all_props as u32..all_vertices as u32, 0..1);
+            }
+        }
+
+        // Pass 1b: down to her place on the canvas, over the frost.
         let window = [rw / tw as f32, rh / th as f32, view.presence * f.rt.state.veil(), if gpu.targets.supersampled { 0.5f32 } else { 0.0 }];
         f.write_buffer(&gpu.blit.uniform, 0, bytemuck::cast_slice(&window));
         {
@@ -848,6 +890,11 @@ impl Compositor<PetAppState> for VrmCompositor {
                 multiview_mask: None,
             });
             pass.set_pipeline(&gpu.blit.pipeline);
+            if let (Some(strip), Some((x, y, w, h))) = (&gpu.strip, frost) {
+                pass.set_bind_group(0, &strip.blit_bg, &[]);
+                pass.set_viewport(x, y, w, h, 0.0, 1.0);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_bind_group(0, &gpu.targets.blit_bg, &[]);
             pass.set_viewport(rx, ry, rw, rh, 0.0, 1.0);
             pass.draw(0..3, 0..1);
@@ -955,7 +1002,7 @@ fn create_blit_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> S
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -1057,108 +1104,63 @@ fn create_targets(
     }
 }
 
-#[inline]
-fn srgb_u8_to_linear(v: u8) -> f32 {
-    let x = v as f32 / 255.0;
-    if x <= 0.04045 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-#[inline]
-fn linear_to_srgb_u8(v: f32) -> u8 {
-    let x = v.clamp(0.0, 1.0);
-    let s = if x <= 0.0031308 {
-        x * 12.92
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
+fn create_strip(device: &wgpu::Device, gpu: &GpuState, size: (u32, u32)) -> Strip {
+    let view = |label, sample_count, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+            view_formats: &[],
+        }).create_view(&Default::default())
     };
-    (s * 255.0).round().clamp(0.0, 255.0) as u8
+    let (msaa_view, resolve_view) = (view("frost-msaa", MSAA_SAMPLES, wgpu::TextureUsages::empty()), view("frost", 1, wgpu::TextureUsages::TEXTURE_BINDING));
+    let uniform = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let (frame, window) = (uniform("frost-frame", std::mem::size_of::<FrameUniforms>() as u64), uniform("frost-window", 16));
+    let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frost-frame-bg"),
+        layout: &gpu.frost_pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: gpu.skin_buffers[0].as_entire_binding() },
+        ],
+    });
+    let blit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frost-blit-bg"),
+        layout: &gpu.blit.bgl,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&resolve_view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.blit.sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: window.as_entire_binding() },
+        ],
+    });
+    Strip { size, msaa_view, resolve_view, frame, frame_bg, window, blit_bg }
 }
 
-/// Uploads a texture with a linear-light box-filtered mipmap chain so anime outlines, eyes, and hair
-/// stay sharp without darkening or aliasing at any DPI.
-fn upload_mipmapped_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    src: DecodedTexture,
-) -> wgpu::TextureView {
-    let base_w = src.width.max(1);
-    let base_h = src.height.max(1);
-    let mip_level_count = (base_w.max(base_h) as f32).log2().floor() as u32 + 1;
-
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+/// `texture` is ready for the GPU: every level, in blocks.
+fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &PackedTexture) -> wgpu::TextureView {
+    let whole = |v: u32, level: usize| (v >> level).max(1).next_multiple_of(4);
+    let made = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("vrm-tex"),
-        size: wgpu::Extent3d {
-            width: base_w,
-            height: base_h,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count,
+        size: wgpu::Extent3d { width: texture.width, height: texture.height, depth_or_array_layers: 1 },
+        mip_level_count: texture.levels.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: wgpu::TextureFormat::Bc7RgbaUnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-
-    let mut w = base_w;
-    let mut h = base_h;
-    let mut cur = src.rgba;
-    for level in 0..mip_level_count {
+    for (level, blocks) in texture.levels.iter().enumerate() {
+        let (width, height) = (whole(texture.width, level), whole(texture.height, level));
         queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: level,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &cur,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
+            wgpu::TexelCopyTextureInfo { texture: &made, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            blocks,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height / 4) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
-        if level + 1 >= mip_level_count {
-            break;
-        }
-        let nw = (w / 2).max(1);
-        let nh = (h / 2).max(1);
-        let mut next = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
-                let x0 = (x * 2).min(w - 1);
-                let x1 = (x0 + 1).min(w - 1);
-                let y0 = (y * 2).min(h - 1);
-                let y1 = (y0 + 1).min(h - 1);
-                let coords = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
-                let dst_i = ((y * nw + x) * 4) as usize;
-                for c in 0..3 {
-                    let mut sum = 0.0f32;
-                    for (sx, sy) in coords {
-                        sum += srgb_u8_to_linear(cur[((sy * w + sx) * 4) as usize + c]);
-                    }
-                    next[dst_i + c] = linear_to_srgb_u8(sum * 0.25);
-                }
-                let mut a_sum = 0u32;
-                for (sx, sy) in coords {
-                    a_sum += cur[((sy * w + sx) * 4) as usize + 3] as u32;
-                }
-                next[dst_i + 3] = ((a_sum + 2) / 4) as u8;
-            }
-        }
-        w = nw;
-        h = nh;
-        cur = next;
     }
-
-    texture.create_view(&Default::default())
+    made.create_view(&Default::default())
 }

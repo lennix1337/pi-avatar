@@ -20,6 +20,8 @@ pub struct PropVertex {
     pub position: [f32; 3],
     /// Linear, not multiplied by its alpha.
     pub color: [f32; 4],
+    /// 0 is light, drawn as it is; 1 is ice and 2 is snow, which `props.wgsl` shades.
+    pub matter: f32,
 }
 
 #[derive(Default)]
@@ -105,7 +107,7 @@ impl Shapes {
         } * Quat::from_rotation_z((shown.prop.spin * shown.t).to_radians());
         out.extend(mesh.iter().map(|v| {
             let [r, g, b, a] = v.color;
-            PropVertex { position: (middle + turn * Vec3::from(v.position) * size * scale).to_array(), color: [r, g, b, a * strength] }
+            PropVertex { position: (middle + turn * Vec3::from(v.position) * size * scale).to_array(), color: [r, g, b, a * strength], matter: v.matter }
         }));
     }
 }
@@ -128,7 +130,7 @@ fn mesh(strokes: &[Value]) -> Vec<PropVertex> {
             continue;
         }
         let ([r, g, b], alpha, z) = (linear(stroke[1].as_str().unwrap_or("")), number(2), order as f32 * 0.0006);
-        let mut push = |[x, y]: [f32; 2], fade: f32| out.push(PropVertex { position: [x, y, z], color: [r, g, b, alpha * fade] });
+        let mut push = |[x, y]: [f32; 2], fade: f32| out.push(PropVertex { position: [x, y, z], color: [r, g, b, alpha * fade], matter: 0.0 });
         if stroke[0] == "fill" {
             let middle = [0, 1].map(|c| points.iter().map(|p| p[c]).sum::<f32>() / n as f32);
             for i in 0..n {
