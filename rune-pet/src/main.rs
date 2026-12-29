@@ -1149,6 +1149,15 @@ impl PetAppState {
             Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
             Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
+            Incoming::Trick(id, what) => {
+                self.end_show("outro pedido");
+                let done = match () {
+                    _ if self.elsewhere || self.stream.away => Err("fora da tela"),
+                    _ if self.is_big() || self.is_switching() => Err("no modo grande"),
+                    _ => self.pet.trick(*what),
+                };
+                companion::send(done.map_or_else(|why| protocol::did_not_line(*id, why), |()| protocol::did_line(*id, true)));
+            }
             Incoming::Attend(seconds) => self.ear.attend(*seconds),
             Incoming::Home { here } => {
                 self.elsewhere = !here;
