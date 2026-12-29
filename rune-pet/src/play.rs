@@ -664,8 +664,14 @@ impl PetAppState {
         let scale = self.scale as f32;
         let head = self.head_height();
         let dice = (self.play.rand(), self.play.rand());
+        // Now and then she would rather leap for it than run to where it comes down.
+        let mut keen = self.play.rand();
         let how = match std::env::var("RIKA_PLAY").as_deref() {
             Ok("catch") => How::Catch,
+            Ok("leap") => {
+                keen = 1.0;
+                How::Catch
+            }
             Ok("miss") => How::Miss,
             Ok("hit") => How::Face,
             _ if dice.0 < 0.12 => How::Face,
@@ -691,7 +697,7 @@ impl PetAppState {
                     }
                     ahead * 0.004 + t * 0.6
                 } else {
-                    (high - 0.74 * head).abs() * 0.011 + ahead * 0.0045 + leap * 0.012 + t * 0.9
+                    (high - leap - 0.74 * head).abs() * (0.011 - 0.007 * keen) + ahead * 0.0045 + leap * (0.012 - 0.010 * keen) + t * 0.9
                 };
                 if best.as_ref().is_none_or(|b| cost < b.0) {
                     // When she misses she is a step off.

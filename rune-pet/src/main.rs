@@ -2418,6 +2418,8 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                         Some(("file", path)) => s.give_file(&[path.into()]),
                         Some(("over", on)) => s.sees_file(on == "1"),
                         Some(("hand", _)) => {}
+                        Some(("busy", "typing")) => s.typed_at = f64::from(now),
+                        Some(("busy", why)) => s.told.0 = if why == "call" { "call" } else { "full" },
                         _ => line(s, what),
                     }
                 }
