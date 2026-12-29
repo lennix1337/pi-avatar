@@ -17,6 +17,8 @@ MAX_QUEUE = 8 << 20  # corpo que não lê (aba congelada, rede caída) é solto 
 # Som de microfone não conta: aberto o dia todo, ele faria a voz dela sair sempre no mesmo corpo. Conta a fala que era com ela.
 HIS_ACTIONS = ("text", "wrote", "poke", "see", "act", "halt")
 
+STAYS_S = 4.0   # trocar de janela por um instante não a faz ir e voltar
+
 Peer = Callable[[str], Awaitable[bool]]
 
 
@@ -41,6 +43,7 @@ class Body:
         self.audio = False
         self.used_at = 0.0
         self.screen = ""   # a tela que ele tem aberta no painel
+        self.seen_at = 0.0  # desde quando ele olha para este painel; 0: não está olhando
 
     def send(self, text: str) -> None:
         if self._backlog() > MAX_QUEUE:
@@ -68,6 +71,8 @@ class BodyServer:
         self.hold_caption: Callable[[dict[str, Any]], bool] = lambda msg: False
         self.greeting: Callable[[], list[dict[str, Any]]] = lambda: []
         self.bodies: list[Body] = []
+        self.home: Body | None = None   # onde ela está: um corpo só, nunca dois
+        self._settling: asyncio.TimerHandle | None = None
         self._servers: list[Any] = []
 
     @property
@@ -76,12 +81,40 @@ class BodyServer:
 
     @property
     def speaker(self) -> Body | None:
-        """O corpo que toca som: o último em que ele mexeu, entre os que têm som ligado."""
+        """O corpo que toca som: onde ela está; sem som ali, o último em que ele mexeu, entre os que têm."""
+        if self.home and self.home.audio:
+            return self.home
         return max((b for b in self.bodies if b.audio), key=lambda b: b.used_at, default=None)
 
     @property
     def last_used(self) -> Body | None:
         return max(self.bodies, key=lambda b: b.used_at, default=None)
+
+    def _chosen(self) -> Body | None:
+        """No painel que ele está olhando; senão na área de trabalho; sem pet, no painel que houver."""
+        looked = [b for b in self.bodies if b.seen_at]
+        if looked:
+            return max(looked, key=lambda b: b.seen_at)
+        pets = [b for b in self.bodies if b.kind == "pet"]
+        return max(pets or self.bodies, key=lambda b: b.used_at, default=None)
+
+    def _settle(self, wait: bool = False) -> None:
+        if self._settling:
+            self._settling.cancel()
+            self._settling = None
+        if wait:
+            self._settling = asyncio.get_running_loop().call_later(STAYS_S, self._settle)
+            return
+        chosen = self._chosen()
+        if chosen is self.home:
+            return
+        self.home = chosen
+        for body in list(self.bodies):
+            body.send_json(self._home_for(body))
+        log.info("ela está no %s", chosen.kind if chosen else "nada")
+
+    def _home_for(self, body: Body) -> dict[str, Any]:
+        return {"t": "home", "you": body is self.home, "body": self.home.kind if self.home else ""}
 
     async def start(self) -> None:
         import websockets.asyncio.server as ws
@@ -162,6 +195,7 @@ class BodyServer:
             log.info("conexão encerrada: %s", type(exc).__name__)
         finally:
             self.bodies.remove(body)
+            self._settle()
             if self.on_leave:
                 self.on_leave(body)
             log.info("%s saiu", body.kind)
@@ -179,10 +213,18 @@ class BodyServer:
                     body.send_json(first)
                 if self.on_connect:
                     self.on_connect()
+                self._settle()
+                body.send_json(self._home_for(body))
             return
         if kind in HIS_ACTIONS:
             body.used_at = time.monotonic()
-        if kind in ("poke", "wrote"):
+        if kind == "seen":
+            on = msg.get("on") is True
+            if on != bool(body.seen_at):
+                body.seen_at = time.monotonic() if on else 0.0
+                self._settle(wait=not on)
+            return
+        if kind in ("poke", "wrote", "sense"):
             if self.on_message:
                 self.on_message(msg)
         elif kind == "screen":

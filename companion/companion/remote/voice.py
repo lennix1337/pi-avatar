@@ -163,6 +163,11 @@ class RemoteVoice(VoiceIO):
                 self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her, self._mics[body].early if body in self._mics else None))
 
     @property
+    def listening(self) -> bool:
+        """Um painel está com o microfone aberto: o programa que escuta é a página dela."""
+        return any(body.kind == "painel" for body in self._mics)
+
+    @property
     def _in_talk(self) -> bool:
         return not self._called or time.monotonic() < self._talking_until
 

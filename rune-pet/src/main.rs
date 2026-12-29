@@ -30,6 +30,7 @@ mod poses;
 mod props;
 mod protocol;
 mod renderer;
+mod sense;
 mod springs;
 mod stream;
 mod stunt;
@@ -71,6 +72,43 @@ const MEASURE_WARMUP_SEC: f64 = 1.0;
 /// How long she holds the pose of a new board mood before she goes back to living.
 const BOARD_POSE_SEC: f32 = 15.0;
 /// A click waits this long for its second half before it opens the card.
+/// Falling she crosses many pixels in each frame.
+const FAST_FPS: f64 = 120.0;
+const LIVELY_SEC: f32 = 1.5;
+/// What is left of her while he reaches for something behind.
+const GLASS: f32 = 0.3;
+
+/// His PC, looked at every few seconds from another thread.
+#[derive(Default)]
+struct Pc {
+    call: bool,
+    app: String,
+    full_for: u32,
+    told_memory: Option<Instant>,
+    told_disk: Option<Instant>,
+    lines: Vec<String>,
+}
+
+impl Pc {
+    fn look(&mut self) {
+        const MEMORY: u32 = 92;
+        const DISK_GB: u64 = 6;
+        let due = |at: Option<Instant>, hours: u64| at.is_none_or(|t| t.elapsed().as_secs() > hours * 3600);
+        (self.call, self.app) = (win32::in_call(), win32::front_program());
+        let (memory, disk) = win32::health();
+        self.full_for = if memory >= MEMORY { self.full_for + 1 } else { 0 };
+        // For half a minute, not for a moment.
+        if self.full_for >= 6 && due(self.told_memory, 2) {
+            self.told_memory = Some(Instant::now());
+            let who = win32::hungriest().map_or(String::new(), |(name, gb)| format!("; quem mais usa é {name}, com {gb:.1} GB"));
+            self.lines.push(protocol::notice_line("memory", 0, &format!("{memory}% da memória em uso{who}")));
+        }
+        if disk < DISK_GB && due(self.told_disk, 12) {
+            self.told_disk = Some(Instant::now());
+            self.lines.push(protocol::notice_line("disk", 0, &format!("{disk} GB livres no disco C")));
+        }
+    }
+}
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 const NOTE_SEC: f32 = 8.0;
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
@@ -88,6 +126,10 @@ struct CliConfig {
     measure_secs: Option<u64>,
     stay_open_ms: Option<u64>,
     stats_file: Option<PathBuf>,
+    /// Every frame of a measurement: when, how far apart, what she was doing and what it cost.
+    frames_file: Option<PathBuf>,
+    /// `climb side 600`, `fall gone air_flail land_sit 700`: again and again, on no real window.
+    act: Option<String>,
     /// Companion address to connect to (`None` with `--no-companion`).
     companion_addr: Option<String>,
     /// Timestamped JSON lines to play instead of connecting (`--companion-replay`).
@@ -156,6 +198,29 @@ pub struct PetAppState {
     /// Where the cursor was, from her head, in metres.
     passing: Option<glam::Vec2>,
     puff: Option<(glam::Vec3, glam::Vec3)>,
+    next_act: f64,
+    sense: sense::Sense,
+    /// For the captures: what he would be doing.
+    pretend: Option<sense::Look>,
+    manners: sense::Manners,
+    /// How solid she is.
+    veil: f32,
+    /// The panel has her now.
+    elsewhere: bool,
+    next_move: f64,
+    making_room: bool,
+    typed_at: f64,
+    /// What her brain knows of him: busy with what, in which program.
+    told: (&'static str, String),
+    pc: Arc<Mutex<Pc>>,
+    next_pc: f64,
+    drawn_away: bool,
+    /// Until her frames may come slower.
+    lively_sec: f32,
+    /// What the last step cost.
+    step_ms: f32,
+    /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    film: Vec<(EvaluatedPose, glam::Vec3)>,
     /// A link the companion asked to open, already checked.
     open_url: Option<String>,
     /// Seconds left of the note that more things wait for him (big mode).
@@ -238,6 +303,22 @@ impl PetAppState {
             head: SMALL_HEAD,
             passing: None,
             puff: None,
+            next_act: 1.0,
+            sense: sense::Sense::default(),
+            pretend: None,
+            manners: sense::Manners::default(),
+            veil: 1.0,
+            elsewhere: false,
+            next_move: 0.0,
+            making_room: false,
+            typed_at: f64::NEG_INFINITY,
+            told: ("", String::new()),
+            pc: Arc::default(),
+            next_pc: 5.0,
+            drawn_away: false,
+            step_ms: 0.0,
+            lively_sec: 0.0,
+            film: Vec::new(),
             open_url: None,
             note_sec: 0.0,
             card: CardData::default(),
@@ -328,6 +409,22 @@ impl PetAppState {
     /// Where the cursor pushed the air by her head and how hard, in metres.
     pub fn take_puff(&mut self) -> Option<(glam::Vec3, glam::Vec3)> {
         self.puff.take()
+    }
+
+    pub fn logs_frames(&self) -> bool {
+        CLI.get().is_some_and(|c| c.frames_file.is_some())
+    }
+
+    /// `at,ms since the last one,mode,clip,step ms,drawing ms,manners/busy/program/x`
+    pub fn frame_line(&self, at: f64, dt: f32, cost: f32) -> String {
+        let snap = self.pet.snapshot();
+        let m = self.manners;
+        let flags: String = [(m.glass, 'g'), (m.in_the_way, 'w'), (m.calm, 'c'), (m.hide, 'h'), (m.wanted, 'q')].iter().filter(|f| f.0).map(|f| f.1).collect();
+        format!("{at:.4},{:.2},{:?},{},{:.2},{cost:.2},{flags}/{}/{}/{}\n", dt * 1000.0, snap.mode, snap.cue.map_or("", |c| c.clip), self.step_ms, self.told.0, self.told.1, snap.x)
+    }
+
+    pub fn take_film(&mut self) -> Vec<(EvaluatedPose, glam::Vec3)> {
+        std::mem::take(&mut self.film)
     }
 
     pub fn take_drift(&mut self) -> glam::Vec3 {
@@ -531,6 +628,14 @@ impl PetAppState {
         if rune::is_headless() || self.is_big() {
             return;
         }
+        if let Some(act) = CLI.get().and_then(|c| c.act.as_deref()) {
+            self.pet.set_environment(self.screen.work, self.screen.scale);
+            if self.pet.snapshot().mode == PetMode::Idle && now_sec > self.next_act {
+                self.next_act = now_sec + 1.0;
+                self.act(act);
+            }
+            return;
+        }
         // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
         if !self.drag_active && now_sec - self.last_env_poll_t >= 0.25 {
             self.last_env_poll_t = now_sec;
@@ -551,12 +656,111 @@ impl PetAppState {
             .sync_window_targets(tracked, self.cached_candidates.first().copied());
     }
 
+    /// Looks at what he does and keeps out of the way of it.
+    fn mind_him(&mut self, now: f64, dt: f32) {
+        let look = match self.pretend {
+            Some(look) => look,
+            None if rune::is_headless() || CLI.get().is_some_and(|c| c.act.is_some()) => return,
+            None => win32::look_at_desktop(),
+        };
+        let (snap, scale) = (self.pet.snapshot(), self.scale as f32);
+        let first = self.pet.body_at(0.0);
+        let body = move |x: f32| Rect { x: first.x + x as i32, ..first };
+        let her = sense::Her {
+            body: body(self.pet.floor().0),
+            head: (self.view.frame.x as f32 + self.head.0 * scale, self.view.frame.y as f32 + self.head.1 * scale),
+            scale,
+            free: self.pet.can_move() && !self.is_big() && !self.card_shown && !self.drag_active && self.press_origin_px.is_none() && !self.stream.away,
+        };
+        let before = self.manners;
+        self.manners = self.sense.look(now, look, her);
+        let m = self.manners;
+        if m.wanted && !before.wanted {
+            self.conv.handle(Incoming::Gesture(protocol::GestureKind::LeanIn));
+        }
+        self.pet.set_calm(m.calm);
+        if self.making_room {
+            self.sense.made_room(now);
+            self.making_room = self.pet.is_stepping_aside();
+        }
+        if m.in_the_way && now >= self.next_move {
+            let (here, from, to) = self.pet.floor();
+            if let Some(x) = self.sense.room(here, from, to, scale, body) {
+                self.pet.step_aside(x);
+                self.making_room = true;
+            }
+            self.next_move = now + 2.5;
+        }
+        let solid = if m.glass { GLASS } else { 1.0 };
+        self.veil += (solid - self.veil) * (1.0 - (-dt * if m.glass { 26.0 } else { 7.0 }).exp());
+        let away = m.hide || self.elsewhere;
+        if away != self.stream.away {
+            self.stream.away = away;
+            if !away && snap.mode != PetMode::Carried && !self.is_big() {
+                self.pet.arrive();
+            }
+        }
+        self.tell_brain(now);
+    }
+
+    fn tell_brain(&mut self, now: f64) {
+        if self.sense.is_typing(now) {
+            self.typed_at = now;
+        }
+        for notice in self.sense.notices() {
+            companion::send(match notice {
+                sense::Notice::Back { minutes } => protocol::notice_line("back", minutes, ""),
+                sense::Notice::LongWork { minutes } => protocol::notice_line("long_work", minutes, ""),
+            });
+        }
+        if now < self.next_pc {
+            return;
+        }
+        self.next_pc = now + 5.0;
+        // Asking Windows may take a while: never on the thread that draws her.
+        let slot = self.pc.clone();
+        std::thread::spawn(move || {
+            let Ok(mut pc) = slot.lock() else { return };
+            pc.look();
+        });
+        let Ok(mut pc) = self.pc.try_lock() else { return };
+        for line in pc.lines.drain(..) {
+            companion::send(line);
+        }
+        let busy = if pc.call { "call" } else if self.manners.hide { "full" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
+        let told = (busy, pc.app.clone());
+        drop(pc);
+        if told != self.told || !companion::connected() {
+            companion::send(protocol::sense_line(told.0, &told.1));
+            self.told = told;
+        }
+    }
+
+    pub fn veil(&self) -> f32 {
+        self.veil
+    }
+
+    fn act(&mut self, what: &'static str) {
+        let part: Vec<&'static str> = what.split(' ').collect();
+        let edge = |i: usize| part.get(i).and_then(|v| v.parse().ok()).unwrap_or(600);
+        let middle = (self.screen.work.x + self.screen.work.width / 2) as f32;
+        match part[0] {
+            "climb" => self.pet.show_climb(part.get(1).copied().unwrap_or("side"), middle, edge(2)),
+            "fall" => {
+                let why = match part.get(1) { Some(&"hop") => stunt::Cause::Hop, Some(&"gone") => stunt::Cause::Gone, _ => stunt::Cause::Dropped };
+                self.pet.show_fall(why, part.get(2).copied().unwrap_or("air_flail"), part.get(3).copied().unwrap_or("land_sit"), middle, edge(4));
+            }
+            _ => {}
+        }
+    }
+
     fn step_animation(&mut self, dt_sec: f32, now_sec: f64) -> bool {
         if self.forced_preview {
             return false;
         }
 
         self.refresh_live_desktop_environment(now_sec);
+        self.mind_him(now_sec, dt_sec);
         if self.sense_desktop && !rune::is_headless() && now_sec >= self.next_sense_t {
             self.next_sense_t = now_sec + 1.0;
             self.idle_and_hour = win32::local_idle_and_hour();
@@ -576,7 +780,7 @@ impl PetAppState {
         if let Some(mouth) = audio::mouth() {
             self.conv.handle(Incoming::Mouth(mouth));
         }
-        let free = matches!(self.pet.snapshot().mode, PetMode::Idle | PetMode::Sit) && self.blender.at_ease() && !self.conv.is_active() && !self.card_shown && !self.drag_active && !self.pet.is_paused();
+        let free = matches!(self.pet.snapshot().mode, PetMode::Idle | PetMode::Sit) && self.blender.at_ease() && !self.conv.is_active() && !self.card_shown && !self.drag_active && !self.pet.is_paused() && !self.manners.calm && !self.stream.away;
         let present = self.idle_and_hour.is_none_or(|(idle, _)| idle < 60);
         if let Some(kind) = self.moments.step(dt_sec, free, present, self.idle_and_hour.map(|x| x.1)) {
             self.conv.handle(Incoming::Gesture(kind));
@@ -618,7 +822,10 @@ impl PetAppState {
                 || self.delight.petting_intensity > 0.01 || !self.delight.sparkles.is_empty();
             self.pacer.set_pace(if lively { TARGET_FPS } else { BIG_IDLE_FPS }, self.is_gliding());
         } else {
-            self.pacer.set_pace(TARGET_FPS, matches!(snap.mode, PetMode::Walk | PetMode::Climb | PetMode::Carried | PetMode::Fall) || self.has_ice());
+            // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
+            let moving = !matches!(snap.mode, PetMode::Idle | PetMode::Sit | PetMode::Sleep) || self.blender.busy() || talking || self.has_ice();
+            self.lively_sec = if moving { LIVELY_SEC } else { self.lively_sec - dt_sec };
+            self.pacer.set_pace(if snap.mode == PetMode::Fall { FAST_FPS } else { TARGET_FPS }, self.lively_sec > 0.0);
         }
         let mix = self.stream.mix();
         self.blender.set_stream((mix > 0.0).then(|| self.stream.offsets().scaled(mix)));
@@ -691,7 +898,8 @@ impl PetAppState {
             .and_then(|g| g.clone());
         let Some(win) = win_opt else { return false };
 
-        let cursor_px = win32::cursor_position_px();
+        // Through her, as if she were not there.
+        let cursor_px = win32::cursor_position_px().filter(|_| !self.manners.glass && !self.stream.away);
         let (rx, ry, rw, rh) = self.view.region();
         let canvas = self.view.canvas;
 
@@ -796,7 +1004,10 @@ impl PetAppState {
                     self.open_url = Some(url.clone());
                 }
             }
+            Incoming::Home { here } => self.elsewhere = !here,
             Incoming::Lost => {
+                self.elsewhere = false;
+                self.told = ("", String::new());
                 self.set_board_mood(None);
                 self.card.board = None;
             }
@@ -994,6 +1205,8 @@ fn parse_cli() -> CliConfig {
     let mut measure_secs = None;
     let mut stay_open_ms = None;
     let mut stats_file = None;
+    let mut frames_file = None;
+    let mut act = None;
     let mut companion_addr = Some(config::companion().unwrap_or_else(|| companion::DEFAULT_ADDR.to_string()));
     let mut companion_replay = None;
     let mut rune_args = Vec::new();
@@ -1027,6 +1240,8 @@ fn parse_cli() -> CliConfig {
                 }
             }
             "--test-instance" => test_instance = true,
+            "--frames-file" => frames_file = args.next().map(PathBuf::from),
+            "--act" => act = args.next(),
             "--no-companion" => companion_addr = None,
             "--companion-replay" => {
                 if let Some(v) = args.next() {
@@ -1049,6 +1264,8 @@ fn parse_cli() -> CliConfig {
         measure_secs,
         stay_open_ms,
         stats_file,
+        frames_file,
+        act,
         companion_addr,
         companion_replay,
         test_instance,
@@ -1091,6 +1308,9 @@ fn emit_measurement_report(print_stdout: bool) {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(path, &text);
+    }
+    if let Some(path) = CLI.get().and_then(|c| c.frames_file.as_ref()) {
+        let _ = std::fs::write(path, metrics.frames.concat());
     }
 }
 
@@ -1254,9 +1474,18 @@ fn poll(s: &mut PetAppState, t: f64, tx: &mut Tx) -> bool {
             changed
         }
         PaceDecision::Render { dt_sec, next_wake } => {
+            let began = std::time::Instant::now();
             if s.step_animation(dt_sec, t) {
                 changed = true;
             }
+            if s.stream.absent() && !s.has_ice() {
+                // The last frame already took her off the screen.
+                let drawn = std::mem::replace(&mut s.drawn_away, true);
+                tx.wake_after(Duration::from_millis(120));
+                return changed && !drawn;
+            }
+            s.drawn_away = false;
+            s.step_ms = began.elapsed().as_secs_f32() * 1000.0;
             tx.wake_after(next_wake);
             changed
         }
@@ -1918,7 +2147,7 @@ impl Trace {
             .map(|b| (b.to_string(), serde_json::json!(on_screen(b))))
             .collect();
         let snap = s.pet.snapshot();
-        let line = serde_json::json!({ "i": i, "mode": format!("{:?}", snap.mode), "pose": snap.pose, "bones": bones });
+        let line = serde_json::json!({ "i": i, "mode": format!("{:?}", snap.mode), "pose": snap.pose, "veil": s.veil, "bones": bones });
         self.lines += &format!("{line}\n");
     }
 
@@ -1945,6 +2174,7 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
     };
     let board = |state: &str, pending: u32| format!(r#"{{"t":"board","state":"{state}","title":"","step":"","agents":[],"pending":{pending},"said":"","panel":""}}"#);
     let (x, y) = s.pet.anchor();
+    let mut self_at = (0, 0);
     let mut trace = std::env::var("RIKA_TRACE").ok().map(|path| Trace::new(s, path));
     for i in 0..(seconds * 60.0).round() as usize {
         match (story, i) {
@@ -1955,7 +2185,7 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                 s.pet.show_walk(at, &gait, facing, if story == "go-edge" { 3000.0 } else { 260.0 });
             }
             ("climb", 12) => {
-                let (how, edge) = stunt_of("wall 620");
+                let (how, edge) = stunt_of("side 620");
                 s.pet.show_climb(how, 1000.0, edge);
             }
             ("fall", 12) => {
@@ -1977,6 +2207,16 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                     s.pet.start_drag(x, y - 200.0);
                 }
                 s.pet.move_drag(x + along, y - 500.0);
+            }
+            // He types where she stands; or he works elsewhere and then reaches for something behind her.
+            ("type" | "reach", _) => {
+                let (x, y) = if i == 0 { (x as i32, y as i32) } else { self_at };
+                self_at = (x, y);
+                let typing = i % 6 == 0 && (story == "type" && i >= 60 || i < 90 && story == "reach");
+                let cursor = if story == "reach" && i >= 120 { (x, y - 90) } else { (200, 300) };
+                let caret = (story == "type").then_some(Rect { x, y: y - 60, width: 2, height: 18 });
+                let before = s.pretend.map_or(0, |l| l.input);
+                s.pretend = Some(sense::Look { cursor, input: before + u32::from(typing), front: Some(SCENE_WORK), caret, ..Default::default() });
             }
             ("working", 30) => line(s, &board("trabalhando", 0)),
             ("working-start", 0) => line(s, &board("trabalhando", 0)),
@@ -2005,6 +2245,9 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
         s.step_animation(1.0 / 60.0, f64::from(i as u32) / 60.0);
         if let Some(trace) = &mut trace {
             trace.frame(s, i);
+        } else if i + 1 < (seconds * 60.0).round() as usize {
+            let frame = (s.evaluate_frame_pose(), s.take_drift());
+            s.film.push(frame);
         }
     }
     if let Some(trace) = trace {

@@ -176,6 +176,8 @@ pub struct Stream {
     blend: f32,
     size: f32,
     pub leaving: bool,
+    /// Not on this desktop now: at the panel, or he fills the screen with something.
+    pub away: bool,
     presence: f32,
     /// Moved aside and shrunk so that raised arms stay on the screen.
     aside: f32,
@@ -213,6 +215,7 @@ impl Stream {
             size: stage.size,
             presence: 0.0,
             leaving: false,
+            away: false,
             shrink: 1.0,
             grab: None,
             save_in: None,
@@ -254,6 +257,11 @@ impl Stream {
     }
 
     /// The other character is ready: true once this one is gone from the screen.
+    /// Nothing of her is left to draw.
+    pub fn absent(&self) -> bool {
+        self.away && self.presence <= 0.0
+    }
+
     pub fn gone(&self) -> bool {
         self.leaving && self.presence <= 0.0
     }
@@ -386,7 +394,7 @@ impl Stream {
         let ease = |rate: f32| 1.0 - (-dt * rate).exp();
         let toward = |v: f32, goal: f32, step: f32| if v < goal { (v + step).min(goal) } else { (v - step).max(goal) };
         self.blend = toward(self.blend, f32::from(self.stage.big), dt / SWITCH_SEC);
-        self.presence = toward(self.presence, if self.leaving { 0.0 } else { 1.0 }, dt / FADE_SEC);
+        self.presence = toward(self.presence, if self.leaving || self.away { 0.0 } else { 1.0 }, dt / FADE_SEC);
         self.size += (self.stage.size - self.size) * ease(14.0);
         if (self.size - self.stage.size).abs() < 1e-3 {
             self.size = self.stage.size;

@@ -121,11 +121,22 @@ cena grava, quadro a quadro, onde pés, quadril e mãos aparecem na área de tra
 
 ### Subir, cair e ser carregada
 
-`src/stunt.rs` escolhe como ela sobe pela altura da borda: pulinho para sentar, salto com giro, salto que agarra a borda, escalada
-mão a mão e escorregão. Longe da janela ela anda até lá antes. A queda depende do motivo (ela quis, a janela sumiu, ele soltou) e da
-altura: curta, se debatendo, de costas ou planando com a saia; o pouso começa um instante antes do chão e pode ser leve, agachado,
-tropeçado ou sentado. Na mão dele ela pende como um pêndulo: balança, esperneia, se agarra e, parada, se acalma. Os clipes vêm de
-`scripts/anim/stunts.mjs`: a mão que segura fica presa ao mundo, e `fit` marca os que esticam até a altura da janela.
+`src/stunt.rs` escolhe como ela sobe pela altura da borda: pulinho para sentar, salto com giro ou escalada pela lateral da janela, às
+vezes com um escorregão. Ela anda até a lateral mais próxima que esteja à vista, comece a até um salto do chão e tenha espaço ao lado.
+Alto demais e sem lateral para segurar, só o gelo leva. A queda depende do motivo (ela quis, a janela sumiu, ele soltou) e da altura:
+curta, se debatendo, de costas, com cambalhota ou planando com a saia; o pouso começa um instante antes do chão. Na mão dele ela pende
+como um pêndulo. Os clipes vêm de `scripts/anim/falls.mjs` (sobre as tomadas CC0 da Mesh2Motion) e `stunts.mjs`: mão e pé que seguram
+ficam presos ao mundo, e `fit` marca os que esticam até a altura da janela.
+
+### Conviver com ele
+
+`src/sense.rs` olha o que ele faz: que uma tecla desceu (nunca qual), o cursor, o ponto de texto e se algo ocupa a tela inteira. Se ela
+cobre o que ele digita, ou o cursor para em cima dela enquanto ele trabalha, ela fica transparente ao clique na hora e vai para o lugar
+menos usado. Se ele vai atrás, é com ela: para e olha. Enquanto ele escreve, nada de acenar nem escalar; com filme ou jogo em tela cheia,
+ela some. Ela é uma só: quando ele olha o painel, `home` a tira daqui, e na volta ela desce planando. `film type` e `film reach` mostram.
+
+`--act "climb side 700"` ou `--act "fall gone air_flail land_sit 800"` repetem uma cena na tela com `--test-instance`; `--frames-file x.csv`
+grava o tempo de cada quadro.
 
 ### Gelo
 

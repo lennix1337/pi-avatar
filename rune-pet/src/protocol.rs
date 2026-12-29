@@ -232,6 +232,8 @@ pub enum Incoming {
     Heard(String),
     Open(String),
     /// Take the shape of this character, if it is here.
+    /// She is in this body, or in another one: never in two places.
+    Home { here: bool },
     Look(String),
     Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
@@ -319,6 +321,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             ok: flag(&v, "ok")?,
             text: string(&v, "text").unwrap_or_default().to_string(),
         }),
+        "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
     }
@@ -341,6 +344,16 @@ impl PokeKind {
             Self::Drop => "drop",
         }
     }
+}
+
+/// What he is busy with, and in which program.
+pub fn sense_line(busy: &str, app: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "busy": busy, "app": app }))
+}
+
+/// Something about his day or his PC that she may speak of.
+pub fn notice_line(event: &str, minutes: u32, detail: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "event": event, "minutes": minutes, "detail": detail }))
 }
 
 pub fn hello_line(audio: bool) -> String {
