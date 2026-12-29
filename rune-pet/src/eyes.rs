@@ -179,7 +179,9 @@ fn outline(title: &str) -> Option<String> {
         serde_json::from_str(&reader.join().ok()?.ok()?).ok()
     };
     let windows = run(&["list-windows"])?;
-    let id = windows["data"].as_array()?.iter().find(|w| w["is_focused"] == true && w["title"].as_str() == Some(title))?["id"].as_str()?.to_string();
+    // Not in front when he types to her: then the title alone tells which.
+    let named: Vec<_> = windows["data"].as_array()?.iter().filter(|w| w["title"].as_str() == Some(title)).collect();
+    let id = named.iter().find(|w| w["is_focused"] == true).or(named.first())?["id"].as_str()?.to_string();
     let tree = run(&["snapshot", "--window-id", &id, "--max-depth", "10"])?;
     let mut lines = Vec::<String>::new();
     gather(&tree["data"], &mut lines);

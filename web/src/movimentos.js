@@ -35,7 +35,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   }
 
   /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "acaso" cede a qualquer um. */
-  async function por(nome, papel, { vezes, ritmo = 1, inicio = 0, segundos, ponto } = {}) {
+  async function por(nome, papel, { vezes, ritmo = 1, inicio = 0, segundos, ponto, toca } = {}) {
     const ficha = catalogo()[nome], ehPostura = papel === 'postura', vez = ehPostura ? 0 : (pedido += 1); if (!ficha) return;
     const clipe = await preparar(nome).catch(() => undefined);
     // Enquanto o arquivo baixava, a postura mudou ou outro gesto foi pedido.
@@ -45,7 +45,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
     const entra = pilha.length && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
-    const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
+    const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto, toca }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
 
@@ -84,7 +84,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       else if ((proxima -= dt) < 0) { const nome = sortear([...dotipo('idle'), ...(comOrbe() && brincou < 0 ? dotipo('orb') : [])].filter((n) => n !== REPOUSO && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome && orbita(nome)) brincou = BRINCA + random() * BRINCA; if (nome) por(nome, 'acaso', { vezes: 1 }); }
       const resta = { pernas: 1, tronco: 1, bracos: 1 };
       for (let i = pilha.length - 1; i >= 0; i -= 1) {
-        const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out) c.saindo = true;
+        const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out || (c.toca && !c.toca())) c.saindo = true;
         c.p = min(1, max(0, c.p + (c.saindo ? -dt / c.ficha.out : dt / c.entra)));
         const e = suave(c.p);
         if (c.ponto) { const t = c.ponto() * c.clipe.duration; for (const [, a] of c.clipe.acoes) { a.timeScale = 0; a.time = t; } }
