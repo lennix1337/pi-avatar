@@ -42,12 +42,17 @@ def mouth_track(audio: np.ndarray, rate: int, words: list[tuple[float, float, st
                 closed[first:max(first + 2, min(last, first + round(0.06 * fps)))] = True
     hop = rate / fps
     level = np.array([np.sqrt(np.mean(audio[int(k * hop):int((k + 1) * hop) + 1] ** 2) + 1e-12) for k in range(count)])
-    loud = np.percentile(level[level > 0.01], 85) if (level > 0.01).any() else 1.0
+    return paint(shape, closed, level, np.percentile(level[level > 0.01], 85) if (level > 0.01).any() else 1.0, fps)
+
+
+def paint(shape: np.ndarray, closed: np.ndarray, level: np.ndarray, loud: float, fps: int) -> list[list[float]]:
+    """A forma das letras vira movimento de boca: o volume abre, os lábios fecham onde `closed` diz."""
     opening = np.clip(level / loud, 0, 1.1) ** 0.6
     opening[level < 0.008] = 0
     # Coarticulação: a boca já vai para a próxima forma um pouco antes, e não pula de uma vogal para outra.
     kernel = np.hanning(max(3, round(0.07 * fps)) + 2)[1:-1]
-    shape = np.stack([np.convolve(column, kernel / kernel.sum(), "same") for column in shape.T], axis=1)
+    side = len(kernel) // 2
+    shape = np.stack([np.convolve(np.pad(column, side, "edge"), kernel / kernel.sum(), "same")[side:side + len(column)] for column in shape.T], axis=1)
     track = np.clip(shape * opening[:, None], 0, 1)
     track[closed] = 0
     return [[round(float(v), 2) for v in frame] for frame in track]

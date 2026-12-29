@@ -31,7 +31,7 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 
 | `t` | Campos | Efeito |
 | --- | --- | --- |
-| `audio` | `id`, `rate` (Hz), `pcm` (base64, s16le mono), `fps`, `mouth` (lista de `[aa, ih, ou, ee, oh]`), `seconds` | uma frase. Toca depois da anterior; a boca segue `mouth` pelo relógio da reprodução, com a latência do dispositivo, e o corpo liga um quadro ao outro (60 por segundo fica melhor). Um trecho de zeros de uns 50 ms fecha os lábios (p, b, m). `pcm` vazio: outro corpo está falando, só a boca se mexe |
+| `audio` | `id`, `rate` (Hz), `pcm` (base64, s16le mono), `fps`, `mouth` (lista de `[aa, ih, ou, ee, oh]`), `seconds` | uma frase. Toca depois da anterior; a boca segue `mouth` pelo relógio da reprodução, com a latência do dispositivo, e o corpo liga um quadro ao outro (60 por segundo fica melhor). Um trecho de zeros de uns 50 ms fecha os lábios (p, b, m). `pcm` vazio: outro corpo está falando, só a boca se mexe. `words` (opcional): `[[palavra, segundos], …]`, em que instante deste trecho começa cada palavra do último `say`, contando de 0 |
 | `stop` | | corta o áudio em curso e descarta a fila (ele falou por cima) |
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (número), `said`, `panel` (URL) | o que ela está fazendo agora, para o cartão do corpo. Vai no `hello` e a cada mudança |
 | `heard` | `text` | o que ela entendeu da fala dele |

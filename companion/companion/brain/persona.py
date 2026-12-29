@@ -37,8 +37,8 @@ def user_label(cfg: Config) -> str:
     return "ele"
 
 
-def clock_line(hour: int, minute: int, weekday: int) -> str:
-    return f"{hour:02d}:{minute:02d}, {time_of_day(hour)} de {_WEEKDAYS[weekday]}"
+def clock_line(hour: int, minute: int, weekday: int, day: int = 0, month: int = 0) -> str:
+    return f"{hour:02d}:{minute:02d}, {time_of_day(hour)} de {_WEEKDAYS[weekday]}" + (f", {day:02d}/{month:02d}" if day else "")
 
 
 def seed_block(memory: Memory, cfg: Config, now_line: str) -> str:

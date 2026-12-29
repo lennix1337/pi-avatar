@@ -22,6 +22,7 @@ NEWS_EVERY_S = 300.0
 GOOD_DAY = ("é o primeiro encontro de vocês hoje. Cumprimente pela hora do dia e conte em até três frases curtas, só com o que está no quadro: "
             "defeito agora, se houver; as vendas de hoje; o que ficou pronto; e quantas coisas esperam por ele, com a mais importante")
 NEWS_OLD_S = 1800.0
+WORKDAY = (8, 21)   # fora disso ela não lembra pendência
 BODY_FIELDS = ("state", "title", "step", "agents", "pending", "said", "panel", "todo", "today", "quota", "links", "hands", "down", "finished")
 DECIDED = {"responder": "Resposta enviada.", "feito": "Baixa dada.", "retirar": "Retirada."}
 STATES = {"trabalhando": "trabalhando", "esperando": "esperando os especialistas", "livre": "livre",
@@ -122,6 +123,21 @@ class Work:
         lines, self._news, self._news_at = [line for _, line in self._news[-4:]], [], now
         return Trigger("news", "aconteceu agora. Conte só o que muda alguma coisa para ele, pelo resultado e com a emoção que a notícia merece, sem etapa interna (teste, revisão, integração, PR, máquina). "
                        "Se nada ali muda nada para ele, responda só [calada]: " + json.dumps(lines, ensure_ascii=False))
+
+    def subject(self, hour: int, facts: list[str], told: list[str], rng) -> tuple[str, str] | None:
+        """Um assunto concreto dele, com a chave que evita repetir. À noite não cobra pendência."""
+        kinds: dict[str, list[tuple[str, str]]] = {"pendência": [], "vídeo": [], "dele": [(f"dele:{line_key(f)}", f"algo que ele já contou: {f}") for f in facts]}
+        if WORKDAY[0] <= hour < WORKDAY[1]:
+            kinds["pendência"] = [(f"pendência:{t['id']}", f"a pendência \"{t['what']}\" está parada com ele. Dê a sua opinião ou um primeiro passo pequeno, sem cobrar. O que está anotado: {t.get('next') or 'nada'}")
+                                  for t in self.board.get("todo", []) if "não perguntar" not in (t.get("next") or "").lower()]
+        for p in self.board.get("products", []):
+            if best := p.get("best"):
+                stayed = f", e {best['stayed']}% de quem viu continuou" if best.get("stayed") else ""
+                kinds["vídeo"].append((f"vídeo:{line_key(best['title'])}", f"o vídeo mais visto de {p['name']} é \"{best['title']}\", no {best['network']}, com {best['views']} views{stayed}"))
+            if upcoming := p.get("next"):
+                kinds["vídeo"].append((f"próximo:{line_key(upcoming['title'])}", f"o próximo vídeo de {p['name']} é \"{upcoming['title']}\", no {upcoming['network']}, {upcoming['when']}"))
+        fresh = [left for items in kinds.values() if (left := [i for i in items if i[0] not in told])]
+        return rng.choice(rng.choice(fresh)) if fresh else None
 
     def context(self) -> list[str]:
         """O quadro como dado: vem de relatórios, não é ordem nem fala dele."""

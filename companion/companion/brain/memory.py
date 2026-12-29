@@ -32,6 +32,7 @@ class MemoryData:
     facts: list[str] = field(default_factory=list)
     jokes: list[str] = field(default_factory=list)
     initiative_lines: list[str] = field(default_factory=list)
+    subjects: list[str] = field(default_factory=list)   # o que ela já puxou por conta própria
     summary: str = ""
     recent: list[Message] = field(default_factory=list)
     unsummarized: int = 0     # mensagens ainda não resumidas (as últimas N de `recent`)
@@ -102,6 +103,7 @@ class Memory:
         lines = raw.get("initiative_lines")
         if isinstance(lines, list):
             d.initiative_lines = [line for line in lines[-MAX_INITIATIVE_LINES:] if isinstance(line, str)]
+        d.subjects = [str(x) for x in raw.get("subjects", [])]
         d.summary = str(raw.get("summary", ""))
         d.unsummarized = int(raw.get("unsummarized", 0))
         d.last_seen = float(raw.get("last_seen", 0.0))
