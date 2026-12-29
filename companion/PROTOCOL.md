@@ -39,7 +39,8 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `glance` | `id` | quer ver a janela na frente dele. O pet responde com `glance`; se a janela é de senha, dinheiro ou navegação privada, responde vazio |
 | `home` | `you` (bool), `body` | onde ela está agora: um corpo só. `you: false` esconde a personagem neste corpo, sem cortar a conversa |
 | `look` | `name` | vira este personagem (nome do arquivo `.vrm`, sem a extensão), se o corpo o tem; senão ignora |
-| `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: mexe no som do PC. `value`: 1 ou 0 em `mute`, pontos em `by`, porcentagem em `to`. Responde com `sound` |
+| `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: mexe no som do PC. `value`: 1 ou 0 em `mute`, pontos em `by`, porcentagem em `to`. Responde com `did` |
+| `launch` | `id`, `program` ou `site` | pet: abre um programa do menu Iniciar pelo nome, ou a primeira página de um site (só o endereço, sem caminho). Responde com `did` |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
 O `board` também pode trazer, todos opcionais:
@@ -58,12 +59,12 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | --- | --- | --- |
 | `hello` | `version`, `body` (`pet`, `painel`), `audio` (bool: toca som) | o corpo entrou; pode repetir quando `audio` muda |
 | `mic` | `rate`, `pcm` (base64, s16le mono, 20 a 100 ms), `to_her` (bool, opcional) | microfone aberto; o companion detecta a fala. `to_her: true` quando ele segura a tecla de falar: é com ela, mesmo sem dizer o nome. Mandar só enquanto ele deixou o microfone ligado |
-| `sound` | `id`, `ok` (bool) | pet: se o pedido de som deu certo; `false` também quando não há nada tocando |
+| `did` | `id`, `ok` (bool) | pet: se um `sound` ou `launch` deu certo; `false` também quando não há nada tocando ou o programa não existe |
 | `mic_off` | | microfone fechado; fecha a fala em curso |
 | `text` | `text` | mensagem digitada, para ela responder e, se for o caso, encaminhar |
 | `wrote` | `text` | ele escreveu no painel e o pedido já foi entregue ao trabalho; ela só responde na hora |
 | `seen` | `on` (bool) | painel: ele está olhando para esta página (visível e com o foco). Ela vem para cá; 4 s depois de ele sair, volta para a área de trabalho |
-| `sense` | `busy` (`typing`, `call`, `full`, `game`, `away` ou vazio), `app` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa; num jogo (`game`), só torce; sem ninguém no PC (`away`), guarda as novidades para a volta. Tecla nunca é lida nem enviada, só o nome do programa |
+| `sense` | `busy` (`typing`, `call`, `full`, `game`, `away` ou vazio), `app`, `music` | pet: o que ele faz no PC. Ocupado, ela não puxa conversa; num jogo (`game`), só torce; sem ninguém no PC (`away`), guarda as novidades para a volta. Tecla nunca é lida nem enviada, só o nome do programa |
 | `sense` | `event` (`back`, `long_work`, `memory`, `disk`, `deaf`: microfone aberto sem som nenhum), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
 | `sense` | `event`: `scene` | pet: a janela na frente dele mudou e parou de mudar |
 | `sense` | `event`: `reflex`, `kind`, `title`, `artist` | pet: algo que ele notou sozinho, sem modelo (`music`, `video`, `broke`, `worked`, `won`, `lost`, `offline`); o gesto já foi feito |

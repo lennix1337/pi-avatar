@@ -235,6 +235,8 @@ pub enum Incoming {
     Glance(u64),
     /// He asked for something of the sound of this PC.
     Sound(u64, crate::sound::Order),
+    /// He asked for a program or a site.
+    Launch(u64, crate::launch::Launch),
     /// She is in this body, or in another one: never in two places.
     Home { here: bool },
     /// Take the shape of this character, if it is here.
@@ -341,6 +343,11 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             };
             Some(Incoming::Sound(v.get("id")?.as_u64()?, order))
         }
+        "launch" => {
+            use crate::launch::Launch;
+            let what = string(&v, "site").map(|s| Launch::Site(s.into())).or_else(|| string(&v, "program").map(|s| Launch::Program(s.into())))?;
+            Some(Incoming::Launch(v.get("id")?.as_u64()?, what))
+        }
         "home" => Some(Incoming::Home { here: flag(&v, "you")? }),
         "heard" => Some(Incoming::Heard(string(&v, "text")?.to_string())),
         _ => None,
@@ -366,9 +373,9 @@ impl PokeKind {
     }
 }
 
-/// What he is busy with, and in which program.
-pub fn sense_line(busy: &str, app: &str) -> String {
-    format!("{}\n", serde_json::json!({ "t": "sense", "busy": busy, "app": app }))
+/// What he is busy with, in which program, and the song that plays.
+pub fn sense_line(busy: &str, app: &str, music: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "sense", "busy": busy, "app": app, "music": music }))
 }
 
 /// The window in front of him changed.
@@ -385,9 +392,9 @@ pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
     format!("{line}\n")
 }
 
-/// Whether the sound did what he asked.
-pub fn sound_line(id: u64, ok: bool) -> String {
-    format!("{}\n", serde_json::json!({ "t": "sound", "id": id, "ok": ok }))
+/// Whether what he asked of this PC was done.
+pub fn did_line(id: u64, ok: bool) -> String {
+    format!("{}\n", serde_json::json!({ "t": "did", "id": id, "ok": ok }))
 }
 
 /// The beat of what plays here, for her other body to dance to; no period when the music is over.

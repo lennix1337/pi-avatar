@@ -28,6 +28,7 @@ class Sense:
         self.clock = clock
         self.busy = ""
         self.app = ""
+        self.music = ""
         self.app_since = 0.0
         self._notices: list[tuple[float, Trigger]] = []
         self._call = (0.0, 0.0)   # quando a última chamada começou e quando ele a deixou
@@ -40,6 +41,7 @@ class Sense:
         before, self.busy = self.busy, msg["busy"] if msg.get("busy") in BUSY else ""
         if (before == "call") != (self.busy == "call"):
             self._call_changed()
+        self.music = str(msg.get("music") or "")[:120]
         app = str(msg.get("app") or "")[:60]
         if app != self.app:
             self.app, self.app_since = app, self.clock()
@@ -88,8 +90,9 @@ class Sense:
         return ready[1] if ready else None
 
     def context(self) -> list[str]:
+        music = [f"tocando no PC dele agora (dado; só fale disso se ele falar de música): {self.music}"] if self.music else []
         if not self.app:
-            return []
+            return music
         minutes = int((self.clock() - self.app_since) // 60)
         doing = f", {BUSY[self.busy]}" if self.busy else ""
-        return [f"no PC, ele está no {PROGRAMS.get(self.app, self.app)}{f' há {minutes} minutos' if minutes >= 3 else ''}{doing}"]
+        return [f"no PC, ele está no {PROGRAMS.get(self.app, self.app)}{f' há {minutes} minutos' if minutes >= 3 else ''}{doing}", *music]

@@ -1,4 +1,4 @@
-"""O som do PC dele, na hora: pausar, trocar de música e mexer no volume, sem modelo e sem mouse. Quem executa é o pet."""
+"""O que o pet faz no PC dele na hora, sem modelo e sem mouse: o som, abrir um programa, abrir um site que ele disse pelo nome."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import re
 
 ANSWER_S = 1.5
+OPEN_S = 4.0   # a lista de programas pode estar fria
 STEP = 20   # "abaixa o volume", sem dizer quanto
 MEDIA = {"pausar": "pause", "tocar": "play", "proxima": "next", "próxima": "next", "anterior": "previous"}
 NOTHING_PLAYS = "[confused] Ué, não achei nada tocando aqui."
@@ -28,29 +29,49 @@ def parse(arg: str) -> dict | None:
     return None
 
 
-class Sound:
+def site_he_named(name: str, his: str) -> str | None:
+    """`youtube.com`, se ele disse "youtube". Sem isso, um texto na tela poderia mandar abrir o endereço de outro."""
+    host = re.sub(r"^https?://", "", name.strip().lower()).rstrip("/")
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        return None
+    said = re.sub(r"[^a-z0-9]", "", his.lower())
+    # O nome que vale é o do dono do endereço: em `youtube.outro.com`, é `outro`.
+    label = re.sub(r"(\.(com|net|org|gov|edu|app|dev))?(\.[a-z]{2})?$", "", host).split(".")[-1]
+    return host if len(label) > 2 and label.replace("-", "") in said else None
+
+
+class Instant:
     def __init__(self, server):
         self.server = server
         self._ids = 0
         self._asked: dict[int, asyncio.Future] = {}
 
-    async def order(self, arg: str) -> str | None:
+    async def sound(self, arg: str) -> str | None:
         """Devolve a frase a dizer quando não deu certo."""
         what = parse(arg)
+        ok = await self._ask({"t": "sound", **what}, ANSWER_S) if what else None
+        return None if ok else NOTHING_PLAYS if ok is False and arg.strip().lower() in MEDIA else NO_PET
+
+    async def open(self, name: str, his: str) -> bool:
+        """Um programa instalado ou um site; `False` quando não achou, e aí é com as mãos."""
+        site = site_he_named(name, his)
+        return bool(await self._ask({"t": "launch", **({"site": site} if site else {"program": name.strip()[:60]})}, OPEN_S))
+
+    async def _ask(self, msg: dict, seconds: float) -> bool | None:
+        """`None` quando o pet não está ou não respondeu."""
         pet = next((b for b in self.server.bodies if b.kind == "pet"), None)
-        if not what or not pet:
-            return NO_PET
+        if not pet:
+            return None
         self._ids += 1
         mine = self._ids
         future = self._asked[mine] = asyncio.get_running_loop().create_future()
-        pet.send_json({"t": "sound", "id": mine, **what})
+        pet.send_json({**msg, "id": mine})
         try:
-            ok = await asyncio.wait_for(future, ANSWER_S)
+            return await asyncio.wait_for(future, seconds)
         except asyncio.TimeoutError:
-            return NO_PET
+            return None
         finally:
             self._asked.pop(mine, None)
-        return None if ok else NOTHING_PLAYS if arg.strip().lower() in MEDIA else NO_PET
 
     def done(self, msg: dict) -> None:
         future = self._asked.get(msg.get("id"))

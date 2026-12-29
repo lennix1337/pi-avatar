@@ -24,6 +24,7 @@ mod harness;
 mod ice;
 mod hit_mask;
 mod keys;
+mod launch;
 mod moments;
 mod motion;
 mod pacing;
@@ -94,6 +95,8 @@ const DEAF_LOOKS: u32 = 240;
 struct Pc {
     call: bool,
     app: String,
+    /// The song that plays, when she may see his screen.
+    music: String,
     game: bool,
     /// Nobody is at the PC: nothing was touched for a while and nothing plays for him to watch.
     away: bool,
@@ -115,6 +118,7 @@ impl Pc {
         let due = |at: Option<Instant>, hours: u64| at.is_none_or(|t| t.elapsed().as_secs() > hours * 3600);
         self.call = win32::in_call();
         (self.app, self.game) = win32::front_program();
+        self.music = eyes::music().unwrap_or_default();
         let still = win32::local_idle_and_hour().map_or(0, |(idle, _)| idle);
         self.gone = still > WATCHING_SEC;
         self.away = still > AWAY_SEC && (self.gone || reading::playing().is_none());
@@ -240,7 +244,7 @@ pub struct PetAppState {
     making_room: bool,
     typed_at: f64,
     /// What her brain knows of him: busy with what, in which program.
-    told: (&'static str, String),
+    told: (&'static str, String, String),
     pc: Arc<Mutex<Pc>>,
     next_pc: f64,
     drawn_away: bool,
@@ -350,7 +354,7 @@ impl PetAppState {
             next_move: 0.0,
             making_room: false,
             typed_at: f64::NEG_INFINITY,
-            told: ("", String::new()),
+            told: ("", String::new(), String::new()),
             pc: Arc::default(),
             next_pc: 5.0,
             drawn_away: false,
@@ -766,10 +770,10 @@ impl PetAppState {
             companion::send(line);
         }
         let busy = if pc.call { "call" } else if pc.game && !pc.gone { "game" } else if self.manners.hide && !pc.gone { "full" } else if pc.away { "away" } else if now - self.typed_at < 12.0 { "typing" } else { "" };
-        let told = (busy, pc.app.clone());
+        let told = (busy, pc.app.clone(), pc.music.clone());
         drop(pc);
         if told != self.told {
-            companion::stand(protocol::sense_line(told.0, &told.1));
+            companion::stand(protocol::sense_line(told.0, &told.1, &told.2));
             self.told = told;
         }
     }
@@ -1053,10 +1057,11 @@ impl PetAppState {
             }
             Incoming::Glance(id) => eyes::ask(*id),
             Incoming::Sound(id, order) => sound::obey(*id, *order),
+            Incoming::Launch(id, what) => launch::obey(*id, what.clone()),
             Incoming::Home { here } => self.elsewhere = !here,
             Incoming::Lost => {
                 self.elsewhere = false;
-                self.told = ("", String::new());
+                self.told = ("", String::new(), String::new());
                 self.set_board_mood(None);
                 self.card.board = None;
             }
@@ -2390,6 +2395,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--time-sound") {
         return sound::time();
+    }
+    if std::env::args().any(|a| a == "--time-launch") {
+        return launch::time();
     }
     if std::env::args().any(|a| a == "--time-beat") {
         return beat::time();
