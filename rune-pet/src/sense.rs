@@ -179,6 +179,11 @@ impl Sense {
         Some(Rect { x: at.0 - w, y: at.1 - h, width: 2 * w, height: 2 * h })
     }
 
+    /// With her body there he would not see what he types.
+    pub fn covers(&self, body: Rect, scale: f32) -> bool {
+        self.last.and_then(|look| self.field(look, scale)).is_some_and(|field| meet(field, body))
+    }
+
     fn leave(&mut self, at: (i32, i32), weight: f32) {
         if self.trail.len() == TRAIL {
             self.trail.pop_front();

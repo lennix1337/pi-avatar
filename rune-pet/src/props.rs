@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{EulerRot, Quat, Vec3};
@@ -42,7 +43,7 @@ pub fn at_time<const N: usize>(keys: &Keys<N>, t: f32) -> [f32; N] {
     std::array::from_fn(|n| a[n] + (b[n] - a[n]) * k)
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Prop {
     pub shape: String,
     pub bone: String,
@@ -59,7 +60,7 @@ pub struct Prop {
 }
 
 /// A cloud of light that a clip brings: ice dust, snow, breath.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Cloud {
     pub kind: String,
     pub bone: String,
@@ -73,7 +74,7 @@ pub struct Cloud {
 /// One prop this frame.
 #[derive(Clone, Debug)]
 pub struct Shown {
-    pub prop: &'static Prop,
+    pub prop: Arc<Prop>,
     pub t: f32,
     pub weight: f32,
 }

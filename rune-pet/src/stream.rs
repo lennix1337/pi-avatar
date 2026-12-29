@@ -10,6 +10,7 @@
 use glam::{Mat4, Vec3};
 
 use crate::config::{SIZES, Stage};
+use crate::free::Rig;
 use crate::conversation::{CHEST, HEAD, HIPS, NECK, Offsets, SPINE};
 use crate::pet_state::{PET_WINDOW_HEIGHT, PET_WINDOW_WIDTH, Rect};
 
@@ -34,6 +35,7 @@ pub struct Figure {
     pub top: f32,
     /// Height of her hips at rest: the unit her clips measure ground in.
     pub hips: f32,
+    pub rig: Rig,
     waist: f32,
     crown: f32,
 }
@@ -44,7 +46,7 @@ impl Figure {
 
     pub fn of(hips: f32, crown: f32) -> Self {
         let torso = crown - hips;
-        Self { half: 1.0, top: crown + 0.4, hips, waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
+        Self { half: 1.0, top: crown + 0.4, hips, rig: Rig::default(), waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
     }
 }
 

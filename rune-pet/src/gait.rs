@@ -109,6 +109,8 @@ pub struct Walk {
     /// Ground still to cover before she stops, in hip heights.
     left: f32,
     stopping: bool,
+    /// Her steps are this much longer than the clip's, for the last one to end where she wants it. Too little to be seen.
+    pub stretch: f32,
 }
 
 impl Walk {
@@ -117,7 +119,7 @@ impl Walk {
         let gait = Gait::of(moves, name)?;
         let least = gait.part(Part::Start, false).1.reach().max(gait.part(Part::Start, true).1.reach()) + 0.5 * gait.parts[0].1.reach() + gait.part(Part::Stop, false).1.reach();
         let (facing, room) = if ahead >= least { (facing, ahead) } else { (-facing, behind) };
-        (room >= least).then_some(Self { gait, part: Part::Start, t: 0.0, rounds: 0.0, facing, left: far, stopping: false })
+        (room >= least).then_some(Self { gait, part: Part::Start, t: 0.0, rounds: 0.0, facing, left: far, stopping: false, stretch: 1.0 })
     }
 
     pub fn stop(&mut self) {
@@ -146,7 +148,7 @@ impl Walk {
             let end = if self.part == Part::Go { (self.rounds + 1.0) * clip.seconds } else { clip.seconds };
             let now = left_over.min(end - self.t);
             let ground = clip.root(self.t + now)[0] - clip.root(self.t)[0];
-            let step = ground * f32::from(self.facing);
+            let step = ground * f32::from(self.facing) * self.stretch;
             moved += step;
             self.left -= ground;
             room = [room[0] + step, room[1] - step];

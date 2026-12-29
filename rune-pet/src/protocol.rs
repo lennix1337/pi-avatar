@@ -5,6 +5,11 @@
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::Value;
+use std::sync::Arc;
+
+use crate::free::Move;
+use crate::show::How;
+use crate::target::Target;
 
 /// Longest line the pet will look at; anything larger is dropped unparsed.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
@@ -227,6 +232,10 @@ pub enum Incoming {
     Mouth(Visemes),
     Emotion { kind: EmotionKind, intensity: f32 },
     Gesture(GestureKind),
+    /// A movement she made up.
+    Move(Arc<Move>),
+    /// She goes to something on his screen and shows it.
+    Show { id: u64, to: Target, how: How },
     End { id: String },
     Audio(Sentence),
     Stop,
@@ -320,6 +329,11 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
             intensity: unit(&v, "intensity", 1.0)?,
         }),
         "gesture" => Some(Incoming::Gesture(GestureKind::from_name(string(&v, "name")?)?)),
+        "move" => Move::read(&v).map(|way| Incoming::Move(Arc::new(way))).inspect_err(|why| eprintln!("move ignorado: {why}")).ok(),
+        "show" => {
+            let read = || Some(Incoming::Show { id: v.get("id")?.as_u64()?, to: Target::read(v.get("to")?)?, how: How::read(string(&v, "how").unwrap_or("point"))? });
+            read().or_else(|| { eprintln!("show ignorado: fora do formato"); None })
+        }
         "end" => Some(Incoming::End { id: string(&v, "id").unwrap_or_default().to_string() }),
         "audio" => sentence(&v).map(Incoming::Audio),
         "stop" => Some(Incoming::Stop),
@@ -400,6 +414,11 @@ pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
 /// Whether what he asked of this PC was done.
 pub fn did_line(id: u64, ok: bool) -> String {
     format!("{}\n", serde_json::json!({ "t": "did", "id": id, "ok": ok }))
+}
+
+/// Why it was not, in a word or two.
+pub fn did_not_line(id: u64, why: &str) -> String {
+    format!("{}\n", serde_json::json!({ "t": "did", "id": id, "ok": false, "why": why }))
 }
 
 /// The beat of what plays here, for her other body to dance to; no period when the music is over.
