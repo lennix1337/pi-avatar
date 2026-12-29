@@ -14,12 +14,14 @@ GESTURES = (
     "surprised", "hands_on_hips", "arms_crossed", "peace", "heart", "dance", "dance_sway", "pout", "giggle",
     "facepalm", "sulk", "gasp", "relief", "eureka", "hide_face", "stomp", "yawn", "sneeze", "wipe_tear", "proud",
     "wink", "shiver", "swoon", "pray", "nervous", "determined", "fist_pump", "jump_joy", "sigh", "mind_blown",
-    "scheming", "cover_ears", "trust_me", "firm_nod", "take_charge", "whisper", "secret", "count_three", "stop",
-    "come_here", "wait_sec", "thumbs_up", "finger_wag", "salute", "blow_kiss", "high_five", "offer", "ta_da",
-    "tiny_bit", "finger_heart", "hear_me", "curtsy", "type", "read", "write_note", "magnify", "carry", "check_time",
-    "headphones", "phone_call", "show_screen", "celebrate_sale", "tick_off", "sip", "sort_cards", "twirl",
-    "dance_bounce", "dance_point", "dance_wave", "side_stretch", "cat", "look_far", "air_guitar", "orb_conjure",
-    "orb_spin", "orb_toss", "orb_stretch", "orb_peek", "orb_warm", "orb_hug", "orb_poke", "orb_balance",
+    "scheming", "cover_ears", "trust_me", "firm_nod", "take_charge", "ice_flakes", "ice_flower", "ice_crystal",
+    "ice_breath", "ice_guard", "ice_shatter", "ice_lance", "ice_snow", "ice_arms", "ice_spirits", "whisper", "secret",
+    "count_three", "stop", "come_here", "wait_sec", "thumbs_up", "finger_wag", "salute", "blow_kiss", "high_five",
+    "offer", "ta_da", "tiny_bit", "finger_heart", "hear_me", "curtsy", "type", "read", "write_note", "magnify",
+    "carry", "check_time", "headphones", "phone_call", "show_screen", "celebrate_sale", "tick_off", "sip",
+    "sort_cards", "twirl", "dance_bounce", "dance_point", "dance_wave", "side_stretch", "cat", "look_far",
+    "air_guitar", "orb_conjure", "orb_spin", "orb_toss", "orb_stretch", "orb_peek", "orb_warm", "orb_hug", "orb_poke",
+    "orb_balance",
 )
 POKE_KINDS = ("pat", "double", "drag", "drop")
 MOUTH_KEYS = ("aa", "ih", "ou", "ee", "oh")

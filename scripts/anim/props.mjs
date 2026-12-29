@@ -68,5 +68,5 @@ export const SHAPES = {
   ice_flower: [...[0, 60, 120, 180, 240, 300].flatMap((a) => petal(0.085, 0.024, a)), ...[30, 90, 150, 210, 270, 330].flatMap((a) => petal(0.054, 0.016, a)), fill(WHITE, 1, arc(0.0085, 0, 360, 10))],
   ice_flake: [...branch(0.075, 0.0055), line(PALE, 0.9, 0.004, arc(0.02, 0, 360, 6), true)],
   ice_seal: [ring(0.5, 1, 0.0075), ring(0.472, 0.8, 0.004), ring(0.375, 0.9, 0.005), line(CLEAR, 0.9, 0.005, turned(arc(0.375, 0, 360, 3), 90), true), line(CLEAR, 0.9, 0.005, turned(arc(0.375, 0, 360, 3), -90), true), ring(0.13, 0.7, 0.003), ...at([[0, 0]]).flatMap(() => branch(0.12, 0.004)), ...Array.from({ length: 12 }, (_, i) => i).flatMap((i) => RUNES[i % 6].map((stroke) => line(WHITE, 1, 0.006, turned(at(stroke, 0, 0.424, 0.03), i * 30 + 15))))],
-  spirit: [fill(CLEAR, 0.16, arc(0.034, 0, 360, 16)), fill(PALE, 0.3, arc(0.02, 0, 360, 14)), fill(WHITE, 1, arc(0.009, 0, 360, 10))],
+  spirit: [...[0.058, 0.049, 0.041, 0.034, 0.027, 0.021, 0.016].map((r, i) => fill(i < 3 ? CLEAR : PALE, 0.05 + i * 0.022, arc(r, 0, 360, 18))), fill(WHITE, 1, arc(0.0095, 0, 360, 12))],
 };

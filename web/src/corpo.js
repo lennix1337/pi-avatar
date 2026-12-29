@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
 import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
+import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math;
@@ -28,7 +29,7 @@ const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360)
 /**
  * Desenha a Rika na tela dada. Com `data-orbe="x y raio"` na tela (centro em partes da largura e da altura, raio em partes da altura),
  * ela segura o orbe que a página desenha ali: a câmera casa os dois tamanhos, as mãos o envolvem e `brilho()` diz a força e a cor da luz dele.
- * `orbe({ x, y, largo, alto, agito })` conta onde ela o levou e com que forma, em raios dele parado ali.
+ * `orbe({ x, y, largo, alto, agito, gelo })` conta onde ela o levou, com que forma, em raios dele parado ali, e quanto ela o congelou.
  * `boca()` devolve os cinco visemas do instante; `animacao(arquivo)`, o endereço de um arquivo de models/anim.
  */
 export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo, brilho, orbe: contar = () => {} }) {
@@ -36,8 +37,8 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   luz.position.set(0.6, 1.6, 2); cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
   const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), vento = []; cena.add(alvo);
-  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0; const orbe = new Vector3(), luzDele = [...PARADO];
-  const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(); cena.add(aderecos.grupo, vao);
+  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO];
+  const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe), baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   async function vestir(endereco) {
     const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
@@ -106,8 +107,17 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = cara.shapes[t] * (t.startsWith('MTH') ? cede : 1);
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
-    vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena);
+    vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : discretos(dt, suave))]);
     return fala > 0 || emCena.length > 0 || segue;
+  }
+  /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada e hálito visível de madrugada. */
+  const espiritos = { tempo: 0, peso: 0, falta: 90, ficha: { fx: [{ kind: 'spirits', bone: 'hips', at: [0, 0.03, 0.2], from: 0, until: 1e6, count: 6, size: 0.37 }] } }, frio = { tempo: 0, peso: 0, ficha: { fx: [...['left', 'right'].map((lado) => ({ kind: 'frost', bone: `${lado}LowerArm`, at: [lado === 'left' ? 0.17 : -0.17, 0, 0], from: 0, until: 1e6, count: 9, size: 0.075 }))] } }, halito = { tempo: 0, peso: 1, ficha: { fx: [{ kind: 'breath', bone: 'head', at: [0, -0.02, 0.11], from: 5, until: 6.9, count: 14, size: 0.2 }] } };
+  function discretos(dt, suave) {
+    const hora = new Date().getHours(), noite = hora >= 23 || hora < 6, visita = (espiritos.falta -= dt) < 0; if (espiritos.falta < -25) espiritos.falta = 180 + random() * 180;
+    espiritos.peso = suave(espiritos.peso, (estado.thinking && !estado.speaking) || visita ? 1 : 0, 1.6); espiritos.tempo += dt;
+    if (!noite) return espiritos.peso > 0.01 ? [espiritos] : [];
+    frio.peso = suave(frio.peso, 1, 0.5); frio.tempo += dt; halito.tempo = (halito.tempo + dt) % 9;
+    return [espiritos, frio, halito].filter((c) => c.peso > 0.01);
   }
   /** Boca e pálpebras que o próprio movimento pede: bocejo, bico, piscadela. Falando, a boca é da voz. */
   function expressao(emCena, fala) {
@@ -120,7 +130,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const solta = (c) => (c.papel === 'gesto' && c.ficha.arms !== false) || (c.papel === 'acaso' && (c.alcance[0] > 0 || c.ficha.orb)), gesto = emCena.reduce((m, c) => max(m, solta(c) ? c.peso : 0), 0);
     direita = suave(direita, estado.speaking && !quieto ? 1 : 0, 3);
     const quer = PARADO.map((v, i) => v + (FALANDO[i] - v) * direita); for (const c of emCena) if (c.ficha.orb || (c.papel === 'gesto' && c.ficha.arms !== false)) (c.ficha.orb ? chaves(c.ficha.orb, c.tempo) : DE_LADO).forEach((v, i) => { quer[i] += (v - quer[i]) * c.peso; });
-    quer.forEach((v, i) => { luzDele[i] = v; });
+    quer.forEach((v, i) => { luzDele[i] = v; }); gelo = emCena.reduce((m, c) => (c.ficha.ice ? max(m, chaves(c.ficha.ice, c.tempo)[0] * c.peso) : m), 0);
     orbe.set(luzDele[0], cabeca - ORBE.abaixo + luzDele[1], ORBE.frente + luzDele[2]);
     for (const [nome, s] of [['left', 1], ['right', -1]]) {
       for (const o of ossosDoAbraco(nome)) if (osso(o)) guardar(osso(o));
@@ -138,7 +148,7 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
       const longe = meia / Math.tan((CAMPO * PI) / 360), fundo = (longe * afasta) / (longe * afasta - luzDele[2]) / afasta, [dx, dy, , tamanho, estica, agito] = luzDele, largo = tamanho * estica ** 0.8, alto = tamanho * estica ** -0.4;
       camera.position.set(-(x - 0.5) * 2 * meia * camera.aspect * afasta, casa - (0.5 - y) * 2 * meia * afasta, ORBE.frente + longe * afasta); camera.rotation.set(0, 0, 0);
       vao.position.copy(orbe); vao.scale.set(largo, alto, tamanho).multiplyScalar(ORBE.raio);
-      contar({ x: (dx * fundo) / ORBE.raio, y: (dy * fundo) / ORBE.raio, largo: largo * fundo, alto: alto * fundo, agito });
+      contar({ x: (dx * fundo) / ORBE.raio, y: (dy * fundo) / ORBE.raio, largo: largo * fundo, alto: alto * fundo, agito, gelo });
       return;
     }
     const falta = emCena.reduce((m, { saindo, alcance: [alto, largo] }) => (saindo ? m : max(m, (alto + 0.21) / MEIA_TELA, min(1.35, (largo + 0.03) / (MEIA_TELA * camera.aspect)))), 1);
