@@ -13,6 +13,7 @@ from ..config import InitiativeConfig
 
 log = logging.getLogger("companion.initiative")
 NEAR_S = 120.0   # mexeu ou falou há pouco: ele está aí
+BREATH_S = 150.0   # entre duas falas que ninguém pediu, seja qual for o motivo
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class Initiative:
         self.rng = rng or random.Random()
         self._last_user = float("-inf")       # último sinal dele (fala ou toque)
         self._last_spoke = float("-inf")      # última vez que ela falou (qualquer motivo)
+        self._last_own = float("-inf")     # última vez que puxou assunto do nada
         self._unanswered = 0
         self._next_at: float | None = None
         self._silence_angle = 0
@@ -100,7 +102,11 @@ class Initiative:
         self._last_spoke = now
         if initiated:
             self._unanswered += 1
-        self._next_at = None
+            self._last_own, self._next_at = now, None
+
+    def rested(self, now: float) -> bool:
+        """Ela já respirou desde a última fala: pode puxar outra coisa."""
+        return now - self._last_spoke >= min(BREATH_S, self.cfg.silence_s)
 
     def heard_within(self, now: float, seconds: float) -> bool:
         return now - self._last_user <= seconds
@@ -134,10 +140,10 @@ class Initiative:
             return None
         if not self._greeted:
             self._greeted = True
-            self._last_spoke = now  # o silêncio conta a partir do cumprimento
+            self._last_spoke = self._last_own = now  # o silêncio conta a partir do cumprimento
             return Trigger("greeting", f"você acabou de acordar no desktop dele; agora é {time_of_day(hour)}")
-        if self._last_spoke == float("-inf"):
-            self._last_spoke = now  # acabou de abrir: um reinício não é silêncio dele
+        if self._last_own == float("-inf"):
+            self._last_own = now  # acabou de abrir: um reinício não é silêncio dele
         quiet = self.is_quiet(hour, now)
         trig = self._harness_trigger(now, harness, quiet)
         if trig:
@@ -150,7 +156,8 @@ class Initiative:
             return Trigger("late", f"são {hour}h da madrugada e ele ainda está aí conversando com você")
         if self._unanswered >= cfg.max_unanswered:
             return None
-        anchor = max(self._last_user, self._last_spoke)
+        # Comentar a tela ou dar uma notícia não conta: senão as coisas dela nunca teriam vez.
+        anchor = max(self._last_user, self._last_own)
         if self._next_at is None:
             self._next_at = anchor + self.interval()
         if now >= self._next_at:
