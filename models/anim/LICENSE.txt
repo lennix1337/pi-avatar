@@ -17,4 +17,5 @@ Retargeted source clips, all CC0 1.0:
 
 Everything else is authored in this project, with no other source: the gestures, talking loops, sitting, sleeping and
 dance_sway in scripts/build-anim.mjs; the actions (feelings, ice, conversation, work, play, sitting and the orb) in
-scripts/anim/actions.mjs; the shapes of light she holds, props.json, in scripts/anim/props.mjs.
+scripts/anim/actions.mjs; what she does all day (standing about, talking with the whole body, sitting on an edge) in
+scripts/anim/daily.mjs; the shapes of light she holds, props.json, in scripts/anim/props.mjs.

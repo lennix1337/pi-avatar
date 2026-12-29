@@ -104,6 +104,17 @@ parada. O quadril é medido em alturas de quadril, por isso os clipes servem em 
 `poses.json`; carregada, em queda e pousando, sempre. `film` roda o pet do primeiro quadro com uma história (`working`,
 `waiting`, `greeting`, `drag`…): `$env:RIKA_FIT = "big 0.45 film working 3"`.
 
+### Corpo livre
+
+`src/free.rs` toca um movimento que o cérebro escreve na hora (`move` em `../companion/PROTOCOL.md`) por cima do que ela estiver
+fazendo, com a mesma conta de `../scripts/anim/act.mjs`: mão no alvo, cotovelo pelo `pole`, pés no chão. O pulso e o antebraço têm
+limite, e a mão e o cotovelo não entram no corpo. `src/target.rs` acha na janela da frente o texto que ela aponta, primeiro pelos
+nomes que o programa dá às partes e depois pelo texto da imagem, sempre no PC e fora da linha que desenha. Janela reservada e
+"Não olhar a tela" valem aqui também. `src/show.rs` leva ela até lá (`PetStateMachine::approach` escolhe o lugar) e responde `did`.
+
+`film lines` toca as mensagens de um arquivo, uma por linha, `segundos json`: `$env:RIKA_LINES = "x.txt"; $env:RIKA_FIT = "small 0.45 film lines 3"`.
+`--time-find "título" "texto"` diz em quanto tempo e onde o texto foi achado numa janela, nunca o que ela leu.
+
 ### Andar
 
 São sete andares, escolhidos pelo humor, pela hora e pela distância: passeio, alegre, saltitado, na ponta dos pés, corrida,

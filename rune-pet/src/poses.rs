@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::animation::AnimationLife;
+use crate::free::{Free, Move};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::conversation::{CONV_BONES, ConvFrame, EmotionProfile, EmotionProfiles, FEATURES, Offsets, mouth_attenuation};
@@ -46,7 +48,7 @@ pub struct EvaluatedPose {
     pub expressions: HashMap<&'static str, f32>,
     /// What she holds and the signs around her.
     pub props: Vec<Shown>,
-    pub clouds: Vec<(&'static Cloud, f32, f32)>,
+    pub clouds: Vec<(Arc<Cloud>, f32, f32)>,
 }
 
 pub fn clamp01(t: f32) -> f32 {
@@ -338,6 +340,9 @@ pub struct PoseBlender {
     clip_face: EmotionProfile,
     clip_face_weight: f32,
     acting: motion::Acting,
+    /// What she makes up, over the clips.
+    pub free: Free,
+    gestures_seen: u32,
 }
 
 impl PoseBlender {
@@ -398,6 +403,8 @@ impl PoseBlender {
             clip_face: EmotionProfile::default(),
             clip_face_weight: 0.0,
             acting: motion::Acting::default(),
+            free: Free::new(),
+            gestures_seen: 0,
         }
     }
 
@@ -418,11 +425,17 @@ impl PoseBlender {
 
     /// Standing with nothing going on: she may do something of her own.
     pub fn at_ease(&self) -> bool {
-        self.motion.at_ease()
+        !self.free.is_playing() && self.motion.at_ease()
     }
 
     pub fn busy(&self) -> bool {
-        self.motion.busy()
+        self.free.is_moving() || self.motion.busy()
+    }
+
+    /// In place of whatever gesture is in scene.
+    pub fn play(&mut self, way: Arc<Move>) {
+        self.motion.drop_gesture();
+        self.free.play(way);
     }
 
     pub fn set_conversation(&mut self, frame: ConvFrame) {
@@ -544,6 +557,9 @@ impl PoseBlender {
             self.eyes_closed_blend += eyes_delta.signum() * eyes_step;
         }
 
+        if self.free.is_playing() {
+            self.motion.keep_plain();
+        }
         self.motion.step(dt_sec, &self.pose_current, &Wish {
             pose: input.target_pose,
             cue: input.cue,
@@ -555,7 +571,15 @@ impl PoseBlender {
             gesture: self.conv.gesture,
         });
 
+        // A newer gesture takes its place, and so does what needs all of her: a climb, a fall, his hand.
+        let count = self.conv.gesture.map_or(0, |g| g.1);
+        if std::mem::replace(&mut self.gestures_seen, count) != count || input.cue.is_some_and(|c| c.whole) {
+            self.free.end();
+        }
+        self.free.step(dt_sec, input.cue.is_none() && !matches!(input.target_pose, "sit" | "sleep_sit"));
+
         self.acting = self.motion.acting();
+        self.free.acting(&mut self.acting);
         let face = self.acting.face.and_then(|kind| self.faces.get(&kind));
         if let Some(face) = face {
             // From her own face it starts as it is; from another one it goes over.
@@ -827,7 +851,12 @@ impl PoseBlender {
         expressions.insert("blink", blink);
 
         EvaluatedPose {
-            clip: if forced_preview { None } else { self.motion.pose(&added) },
+            clip: if forced_preview { None } else {
+                self.motion.pose(&added).map(|mut clip| {
+                    self.free.apply(&mut clip);
+                    clip
+                })
+            },
             pose: combined,
             root_yaw: self.facing_current,
             root_bob_y: sec_bob_y * made_up,

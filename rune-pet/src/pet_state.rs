@@ -30,6 +30,8 @@ const NEAR_HOLD_DIP: f32 = 34.0;
 const WHISKED_DIP: f32 = 90.0;
 /// Her soles over the bottom of her window.
 const SOLE_DIP: f32 = 10.6;
+/// Her shoulders, too, whether she stands or sits.
+const SHOULDER_DIP: f32 = 172.0;
 /// From her middle to the end of her skirt when she sits.
 const SEAT_HALF_DIP: f32 = 50.0;
 /// From his hand to where her weight hangs: how slowly she swings.
@@ -87,6 +89,16 @@ pub enum PetMode {
     Land,
     Stretch,
     Sleep,
+}
+
+/// How she stands with something she goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    There,
+    /// On her way; true when she has just set off.
+    Going(bool),
+    /// There is no place by it for her.
+    Nowhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -453,8 +465,11 @@ impl PetStateMachine {
 
     /// What she covers of the desktop with her left side there.
     pub fn body_at(&self, x: f32) -> Rect {
-        let (k, middle, foot) = (self.scale as f32, x + self.avatar_w() * 0.5, self.anchor().1);
-        let seated = self.surface == Surface::Window && !self.airborne();
+        self.body_on(x, self.anchor().1, self.surface == Surface::Window && !self.airborne())
+    }
+
+    fn body_on(&self, x: f32, foot: f32, seated: bool) -> Rect {
+        let (k, middle) = (self.scale as f32, x + self.avatar_w() * 0.5);
         let (top, bottom, half) = if seated { (244.0, 72.0, 50.0) } else { (240.0, 26.0, 50.0) };
         Rect { x: (middle - half * k) as i32, y: (foot - top * k) as i32, width: (2.0 * half * k) as i32, height: ((top - bottom) * k) as i32 }
     }
@@ -586,6 +601,107 @@ impl PetStateMachine {
         let far = if matches!(name, "run" | "skip" | "skate") { far * 1.8 } else { far };
         if !self.begin_walk(name, facing, far) {
             self.enter_mode(PetMode::Idle, 3.0);
+        }
+    }
+
+    /// Where a walk of that kind would leave her.
+    fn lands(&self, name: &str, facing: i8, far_px: f32) -> Option<f32> {
+        let hips = self.hips_px();
+        let room = [self.x - self.min_x(), self.max_x() - self.x].map(|px| px / hips);
+        let (ahead, behind) = if facing > 0 { (room[1], room[0]) } else { (room[0], room[1]) };
+        let (ground, _) = Walk::new(self.moves, name, facing, far_px / hips, ahead, behind)?.step(600.0, room);
+        Some((self.x + ground * hips).clamp(self.min_x(), self.max_x()))
+    }
+
+    /// Toward something of the desktop, to show it: beside it, or a little aside under it; on the edge of a window when
+    /// that is much nearer. `touch`: within her arm's reach. `clear`: her body may be there. `again`: she may still set off for a better place.
+    pub fn approach(&mut self, thing: Rect, touch: bool, clear: impl Fn(Rect) -> bool, again: bool) -> Way {
+        const COVERS: f32 = 5000.0;
+        let (k, half) = (self.scale as f32, self.avatar_w() * 0.5);
+        let (cx, cy) = (thing.x as f32 + thing.width as f32 * 0.5, thing.y as f32 + thing.height as f32 * 0.5);
+        // Of something wide she shows the middle.
+        let wide = (thing.width as f32 * 0.5).min(150.0 * k);
+        let pad = 12.0 * k;
+        let kept = Rect { x: (cx - wide - pad) as i32, y: thing.y - pad as i32, width: (2.0 * (wide + pad)) as i32, height: thing.height + 2 * pad as i32 };
+        let level = |foot: f32, seated: bool| { let b = self.body_on(0.0, foot, seated); b.y < kept.bottom() && kept.y < b.bottom() };
+        let aside = |foot: f32, seated: bool| if level(foot, seated) { wide + if touch { 66.0 } else { 78.0 } * k } else { 70.0 * k };
+        // How bad a place is, in points off the best one.
+        let cost = |x: f32, foot: f32, seated: bool| {
+            let body = self.body_on(x, foot, seated);
+            let over = level(foot, seated) && body.x < kept.right() && kept.x < body.right();
+            ((cx - x - half).abs() - aside(foot, seated)).abs() / k + if over || !clear(body) { COVERS } else { 0.0 }
+        };
+        let places = |foot: f32, seated: bool, from: f32, to: f32| [-1.0, 1.0].map(|s| (cx - half + s * aside(foot, seated)).clamp(from, to));
+        let far = |x: f32, foot: f32| (cx - x - half).hypot(cy - foot + SHOULDER_DIP * k);
+
+        let tall = scaled_avatar_size(self.scale).1 as f32;
+        let floor = self.taskbar_y() + tall;
+        let on_window = self.sit_window.filter(|_| self.surface == Surface::Window);
+        let from_floor = places(floor, false, self.min_x(), self.max_x()).map(|x| far(x, floor)).into_iter().fold(f32::MAX, f32::min);
+        // With her arm up she shows from the floor what is just over her head.
+        let perch = self.window_candidates.iter().copied().chain(on_window)
+            .filter(|_| from_floor > 280.0 * k)
+            .filter_map(|w| {
+                let (foot, (from, to)) = (sit_window_y(w.rect, self.scale) as f32 + tall, self.window_x_bounds(w.rect));
+                let x = places(foot, true, from, to).into_iter().min_by(|a, b| cost(*a, foot, true).total_cmp(&cost(*b, foot, true)))?;
+                (cost(x, foot, true) < COVERS && far(x, foot) < 0.6 * from_floor).then_some((w, x, far(x, foot)))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+
+        let here = cost(self.x, self.anchor().1, on_window.is_some());
+        let stay = if here < COVERS { Way::There } else { Way::Nowhere };
+        if !again {
+            return stay;
+        }
+        if let Some(on) = on_window {
+            if here < COVERS && perch.is_some_and(|p| p.0.id == on.id || far(self.x, self.anchor().1) < 1.3 * p.2) {
+                return Way::There;
+            }
+        }
+        let goal = perch.map(|p| p.1).or_else(|| places(floor, false, self.min_x(), self.max_x()).into_iter()
+            .min_by(|a, b| (cost(*a, floor, false) + (a - self.x).abs() / k * 0.02).total_cmp(&(cost(*b, floor, false) + (b - self.x).abs() / k * 0.02))));
+        let Some(goal) = goal else { return stay };
+        if on_window.is_some() {
+            self.step_aside(goal);
+            return Way::Going(true);
+        }
+        let off = |x: f32| if perch.is_some() { (x - goal).abs() / k } else { cost(x, floor, false) };
+        // Of the ways she walks, the one whose steps end nearest to there.
+        let long = (goal - self.x).abs() / k;
+        // The slow ones only when there is little to walk.
+        let gaits: &[(&'static str, f32)] = match long {
+            f if f > 700.0 => &[("run", 0.0), ("skip", 0.0), ("happy", 20.0)],
+            f if f > 250.0 => &[("happy", 0.0), ("skip", 0.0), ("firm", 5.0)],
+            _ => &[("happy", 0.0), ("stroll", 0.0), ("firm", 0.0), ("tiptoe", 5.0)],
+        };
+        let best = [goal, goal - 45.0 * k, goal + 45.0 * k].into_iter()
+            .flat_map(|to| gaits.iter().map(move |g| (g.0, g.1, to)))
+            .filter_map(|(gait, slow, to)| {
+                let (facing, px) = (if to > self.x { 1 } else { -1 }, (to - self.x).abs());
+                let lands = self.lands(gait, facing, px)?;
+                let stretch = if (lands - self.x).abs() > 1.0 { ((goal - self.x) / (lands - self.x)).clamp(0.9, 1.1) } else { 1.0 };
+                let ends = self.x + (lands - self.x) * stretch;
+                Some((gait, facing, px, off(ends) + slow, stretch))
+            })
+            .min_by(|a, b| a.3.total_cmp(&b.3));
+        let now = off(self.x);
+        self.notify_user_activity();
+        if let Some((gait, facing, px, left, stretch)) = best.filter(|b| now > if touch { 14.0 } else { 45.0 } && b.3 + 12.0 < now)
+            && left < COVERS
+            && self.begin_walk(gait, facing, px)
+        {
+            self.called = true;
+            if let Some(walk) = &mut self.walk {
+                walk.stretch = stretch;
+            }
+            return Way::Going(true);
+        }
+        match perch {
+            Some((win, ..)) if self.beside(win) <= LEAP_ASIDE_DIP * k => {
+                self.climb_under(win, (self.y - sit_window_y(win.rect, self.scale) as f32) / self.hips_px());
+                Way::Going(true)
+            }
+            _ => stay,
         }
     }
 
@@ -1040,6 +1156,12 @@ impl PetStateMachine {
             self.walk_to_window(win, to);
             return;
         }
+        self.climb_under(win, rise);
+    }
+
+    /// Up from right under it.
+    fn climb_under(&mut self, win: WindowCandidate, rise: f32) {
+        let low = !stunt::climbs(rise).is_empty();
         let mirror = self.facing_dice();
         if low && let Some(how) = self.with_ice(&stunt::ice_climbs(rise), self.last_ice) {
             self.climb(win, how, mirror);

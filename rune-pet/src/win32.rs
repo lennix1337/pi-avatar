@@ -604,12 +604,24 @@ mod imp {
             let rect = Rect { x, y, width: window.right().min(bounds.right()) - x, height: window.bottom().min(bounds.bottom()) - y };
             let path = program_path(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
             (rect.width > 80 && rect.height > 80).then(|| FrontWindow {
+                id: front as usize as u64,
                 rect,
                 title: String::from_utf16_lossy(&title[..len]),
                 program: stem(&path),
                 game: crate::eyes::is_game(&path),
                 secret,
             })
+        }
+    }
+
+    /// A window by its title, for the measurements.
+    pub fn window_named(title: &str) -> Option<FrontWindow> {
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        // SAFETY: the text ends in zero and lives through the call; the rest is a read-only query.
+        unsafe {
+            let id = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(std::ptr::null(), title.as_ptr());
+            let rect = window_extended_rect(id).filter(|_| !id.is_null())?;
+            Some(FrontWindow { id: id as usize as u64, rect, title: String::new(), program: String::new(), game: false, secret: false })
         }
     }
 
@@ -952,6 +964,10 @@ mod imp {
         None
     }
 
+    pub fn window_named(_title: &str) -> Option<FrontWindow> {
+        None
+    }
+
     pub fn grab(_from: Rect, _size: (i32, i32)) -> Option<Vec<u8>> {
         None
     }
@@ -1018,6 +1034,7 @@ mod imp {
 
 /// See `front_window`.
 pub struct FrontWindow {
+    pub id: u64,
     pub rect: Rect,
     pub title: String,
     pub program: String,
@@ -1030,6 +1047,6 @@ pub use imp::{
     TimerResolutionGuard, apply_tool_window_style, cursor_position_px, ensure_dpi_awareness,
     find_sit_candidates, refresh, local_idle_and_hour, monitor_work_area_and_scale_at, primary_work_area,
     process_working_set_mb,
-    front_program, front_window, grab, health, hungriest, in_call, look_at_desktop,
+    front_program, front_window, grab, window_named, health, hungriest, in_call, look_at_desktop,
     keep_errors, only_one, place_window, point_monitor, edge_in_sight, query_window_candidate, take_ctrl_wheel,
 };

@@ -68,6 +68,14 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     trazer,
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
+    /** Um movimento que ela inventou (`corpolivre.js`): entra na pilha como um gesto, sem clipe por baixo. */
+    compor(livre) {
+      // O que estava em cena só sai quando as mãos novas chegam: antes disso elas voltariam ao orbe no meio do caminho.
+      const { ficha, segundos, chega } = livre; pedido += 1; for (const c of pilha) if (c.papel !== 'postura') { if (chega) c.fim = min(c.fim, c.tempo + chega + c.ficha.out); else c.saindo = true; }
+      pilha.push({ nome: '', papel: 'gesto', ficha, livre, clipe: { acoes: [], duration: segundos }, entra: pilha.length || comOrbe() ? max(ficha.in, TROCA) : ficha.in, ritmo: 1, inicio: 0, p: 0, tempo: 0, fim: ficha.loop ? Infinity : segundos });
+    },
+    /** Ele falou por cima: o que ela inventou acaba com a fala. */
+    interromper() { for (const c of pilha) if (c.livre) c.saindo = true; },
     /** Ela foi embora: o que estava fazendo acaba. */
     largar() { for (const c of pilha) c.saindo = true; postura = undefined; falando = false; },
     /** Uma dança presa à música: `ponto()` diz de 0 a 1 onde ela está. */
@@ -97,6 +105,6 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       mixer.update(dt);
     },
     /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso, ponto do clipe em segundos e a ficha dele no catálogo. */
-    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
+    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, livre, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, livre, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
   };
 }

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
 import { STANCE, act, alive, breathe, fingers, hand, narrow, restage, stand } from "./anim/act.mjs";
 import { actions } from "./anim/actions.mjs";
+import { idles, sits, talks } from "./anim/daily.mjs";
 import { SHAPES } from "./anim/props.mjs";
 import { gaits } from "./anim/gaits.mjs";
 import { stunts } from "./anim/stunts.mjs";
@@ -68,20 +69,6 @@ const TRUNK = [...M.SPINE, "neck", "head"];
 
 const CLIPS = {
   idle: { kind: "idle", loop: true, emotions: ["neutral", "relaxed", "happy", "serious"], weight: 1, in: 0.6, out: 0.6, make: () => M.clone(BASE_LOOP) },
-  idle_weight: {
-    kind: "idle", emotions: ["neutral", "bored", "relaxed", "serious"], weight: 1, in: 0.6, out: 0.7,
-    make: () => pose(8.5, {
-      hips: [[0, 0, 0, 0], [0.7, 0.7, -0.4, 0], [1.9, -4.6, -0.9, 0.3], [2.4, -4.2, -0.6, 0.3], [6, -4.4, -0.6, 0.1], [6.6, -4.9, -0.9, 0], [7.8, 0.4, -0.2, 0], [8.5, 0, 0, 0]],
-      turns: { hips: [[0, 0, 0, 0], [0.7, 0, 0, 0.6], [1.9, 0, -5, -5.4], [2.5, 0, -4.4, -4.8], [6, 0, -5, -4.8], [7.8, 0, 0.6, 0.4], [8.5, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.8, 0, 0, -1], [2, 1, 4, 6.6], [2.6, 0, 3, 5.4], [6.1, 0, 4, 5.6], [7.9, 0, -0.5, -0.4], [8.5, 0, 0, 0]], look: [[0, 0, 0, 0], [1.2, 3, 8, 0], [2.4, 0, -4, -4], [3.4, 0, -9, -4], [4.6, -1, 6, -2], [6, 0, 4, -3], [7.4, 2, -3, 1], [8.5, 0, 0, 0]] },
-    }),
-  },
-  idle_look: {
-    kind: "idle", emotions: ["neutral", "confused", "bored"], weight: 1, in: 0.5, out: 0.6,
-    make: () => pose(7, {
-      hips: [[0, 0, 0, 0], [1.2, 0.6, 0, 0.4], [3.4, -0.8, 0, 0.5], [5.4, 0, -0.2, 0.2], [7, 0, 0, 0]],
-      turns: { look: [[0, 0, 0, 0], [0.35, 2, -3, 0], [1, -3, 32, 3], [2.2, -2, 30, 4], [2.6, 5, 12, 0], [3.3, 0, -30, -4], [4.6, -7, -27, -3], [5.1, 4, -10, 0], [6, 0, 0, 1], [7, 0, 0, 0]], torso: [[0, 0, 0, 0], [1.2, 0, 9, 1], [2.3, 0, 8, 1], [3.6, 1, -9, -1], [4.7, 0, -8, -1], [6.2, 0, 0, 0], [7, 0, 0, 0]], hips: [[0, 0, 0, 0], [1.4, 0, 3, 0], [3.8, 0, -3, 0], [6.4, 0, 0, 0], [7, 0, 0, 0]] },
-    }),
-  },
   idle_hair: {
     kind: "idle", emotions: ["neutral", "relaxed", "embarrassed", "smug"], weight: 0.8, in: 0.5, out: 0.6,
     make: () => {
@@ -119,6 +106,7 @@ const CLIPS = {
       fingers: { left: [[0, "soft"]], right: [[0, "chin"]] },
     }),
   },
+  ...idles(pose),
 
   talk_calm: {
     kind: "talk", body: "upper", loop: true, emotions: ["neutral", "relaxed", "bored", "confused"], weight: 1, in: 0.45, out: 0.6,
@@ -203,6 +191,7 @@ const CLIPS = {
       });
     },
   },
+  ...talks(pose),
 
   listen: {
     kind: "idle", loop: true, emotions: ["neutral", "happy"], weight: 0, in: 0.5, out: 0.6,
@@ -332,6 +321,7 @@ const CLIPS = {
     },
   },
   ...actions(pose, { seated }),
+  ...sits(seated),
   sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 30, 6, 11], [3.4, 33, 7, 13], [6.2, 36, 7, 15], [6.9, 29, 5, 10], [8.4, 31, 6, 11]], torso: [[0, 13, 5, 7], [5, 15, 5, 8], [7, 13, 5, 7]] }), 5, 2) },
 };
 
@@ -364,7 +354,7 @@ function reachOf(m, props = []) {
 fs.mkdirSync(out, { recursive: true });
 let total = 0; const reach = {}, turns = {};
 for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
-  const m = make(); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].kind !== "talk" && turnsAway(m);
+  const m = make(); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
   if (only.length && !only.includes(name)) continue;
   const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
