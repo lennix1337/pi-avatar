@@ -51,6 +51,10 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 - Um corpo só entra se for um aparelho do mesmo dono na rede Tailscale, e nunca da própria máquina.
 - Medido em 4 núcleos ARM Neoverse-N1 já ocupados: escuta de uma fala de 5 s em 0,3 a 0,8 s; uma frase curta de voz em 0,7 a 1,7 s; 2 GB de RAM.
 
+## Jogos
+
+Com `remote.games_port`, ela joga sozinha qualquer jogo que fale o protocolo aberto da Neuro, e narra. Vem um Lig 4 em `http://<remote.host>:<games_port>/lig-4`. Como ligar, fazer um jogo novo e quais já existem: `companion/games/README.md`.
+
 ## Configuração
 
 `%APPDATA%\pi-avatar\companion.json` (Linux: `~/.config/pi-avatar/`), todos os campos opcionais:

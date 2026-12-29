@@ -5,17 +5,17 @@ import { STANCE, hand } from "./act.mjs";
 
 const { PI, sin, cos, min } = Math, RAD = PI / 180;
 /** Turns and hips that leave the stance and come back to it. */
-const to = (s, ...keys) => [[0, 0, 0, 0], ...keys, [s - 0.12, 0, 0, 0], [s, 0, 0, 0]];
-const arm = (s, ...keys) => [[0, 0], [min(0.12, keys[0][0] * 0.25), 0], ...keys, [s - 0.12, 0], [s, 0]];
+export const to = (s, ...keys) => [[0, 0, 0, 0], ...keys, [s - 0.12, 0, 0, 0], [s, 0, 0, 0]];
+export const arm = (s, ...keys) => [[0, 0], [min(0.12, keys[0][0] * 0.25), 0], ...keys, [s - 0.12, 0], [s, 0]];
 const late = (keys, by = 0.05, change = (k) => k) => keys.map(([t, k], i) => [i && i < keys.length - 1 ? t + by : t, k && change(k)]);
 /** Both arms, the right one a breath behind and never quite the mirror of the left. */
 const both = (s, ...keys) => ({ left: arm(s, ...keys), right: late(arm(s, ...keys), 0.045, (k) => ({ ...k, at: [k.at[0] - 0.005, k.at[1] + 0.008, k.at[2] + 0.004] })) });
-const curl = (shape, from, until, back = 0.5) => [[0, "relaxed"], [from, shape], [until, "relaxed", back]];
+export const curl = (shape, from, until, back = 0.5) => [[0, "relaxed"], [from, shape], [until, "relaxed", back]];
 const pair = (...a) => ({ left: curl(...a), right: curl(...a) });
-const moved = (k, x = 0, y = 0, z = 0, more = {}) => ({ ...k, at: [k.at[0] + x, k.at[1] + y, k.at[2] + z], ...more });
+export const moved = (k, x = 0, y = 0, z = 0, more = {}) => ({ ...k, at: [k.at[0] + x, k.at[1] + y, k.at[2] + z], ...more });
 /** `count` beats from `start`, `step` apart, swinging from side to side and dying out by `fade`. */
 const beats = (start, count, step, make, fade = 0.35) => Array.from({ length: count }, (_, i) => [start + i * step, ...make(i % 2 ? 1 : -1, 1 - (i / count) * fade, i)]);
-const armBeats = (start, count, step, make, fade) => beats(start, count, step, (...a) => [make(...a)], fade);
+export const armBeats = (start, count, step, make, fade) => beats(start, count, step, (...a) => [make(...a)], fade);
 /** Degrees that lay a shape on a hand: where its top and its face point, in the bone's own axes. */
 const facing = (top, face) => { const y = M.V(...top).normalize(), z = M.V(...face), x = y.clone().cross(z).normalize(), e = new M.Quaternion().setFromRotationMatrix(M.basis(x, y, x.clone().cross(y))); return M.angles(e); };
 const RIGHT = { palm: facing([-1, 0, 0], [0, -1, 0]), up: facing([0, 0, 1], [0, -1, 0]), along: facing([0, 0, 1], [-1, 0, 0]), held: facing([0, 0.12, 1], [-1, 0, 0]) }, LEFT = { palm: facing([1, 0, 0], [0, -1, 0]), up: facing([0, 0, 1], [0, -1, 0]) };
@@ -24,21 +24,21 @@ const GRIP = [-0.068, -0.028, 0.012];
 /** A prop that grows in, stays and goes: keys are [t, x, y, z, size, strength]. */
 const prop = (shape, bone, from, until, [x, y, z], { turn = "camera", size = 1, grow = 0.3, over, spin, via = [] } = {}) => ({ shape, bone, turn, ...(over && { over }), ...(spin && { spin }), keys: [[from, x, y, z, size * 0.4, 0], [from + grow, x, y, z, size, 1], ...via, [until - 0.3, ...(via.at(-1)?.slice(1, 5) ?? [x, y, z, size]), 1], [until, ...(via.at(-1)?.slice(1, 4) ?? [x, y, z]), size * 0.6, 0]] });
 /** A sign that pops beside her head, wobbles and floats away. */
-const pop = (shape, at, stay, [x, y, z] = [0.17, 0.2, 0.06], size = 1) => ({ shape, bone: "head", turn: "camera", over: true, keys: [[at, x * 0.8, y - 0.03, z, size * 0.2, 0], [at + 0.16, x, y, z, size * 1.25, 1], [at + 0.32, x, y, z, size, 1], [at + stay, x, y + 0.02, z, size, 1], [at + stay + 0.35, x, y + 0.06, z, size * 0.8, 0]] });
-const fly = (shape, bone, at, ...path) => ({ shape, bone, turn: "camera", over: true, keys: [[at, ...path[0].slice(0, 4), 0], ...path.map((p, i) => [at + 0.12 + i * (p[4] ?? 0.4), ...p.slice(0, 4), i === path.length - 1 ? 0 : 1])] });
+export const pop = (shape, at, stay, [x, y, z] = [0.17, 0.2, 0.06], size = 1) => ({ shape, bone: "head", turn: "camera", over: true, keys: [[at, x * 0.8, y - 0.03, z, size * 0.2, 0], [at + 0.16, x, y, z, size * 1.25, 1], [at + 0.32, x, y, z, size, 1], [at + stay, x, y + 0.02, z, size, 1], [at + stay + 0.35, x, y + 0.06, z, size * 0.8, 0]] });
+export const fly = (shape, bone, at, ...path) => ({ shape, bone, turn: "camera", over: true, keys: [[at, ...path[0].slice(0, 4), 0], ...path.map((p, i) => [at + 0.12 + i * (p[4] ?? 0.4), ...p.slice(0, 4), i === path.length - 1 ? 0 : 1])] });
 
 // Hands. x grows away from the midline.
 const side = hand("hips", [0.187, -0.085, 0.065], [-0.02, -1, 0.22], [-1, 0, -0.2], [0.75, 0, -1]);
-const waist = hand("hips", [0.135, 0.075, 0.01], [-0.35, -0.55, 0.75], [-0.9, -0.1, -0.3], [1, 0.1, -0.35]);
-const clasp = hand("hips", [0.035, 0.06, 0.158], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [1, -0.1, -0.35]);
-const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
-const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
-const belly = hand("chest", [-0.01, -0.13, 0.145], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
+export const waist = hand("hips", [0.135, 0.075, 0.01], [-0.35, -0.55, 0.75], [-0.9, -0.1, -0.3], [1, 0.1, -0.35]);
+export const clasp = hand("hips", [0.035, 0.06, 0.158], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [1, -0.1, -0.35]);
+export const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
+export const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
+export const belly = hand("chest", [-0.01, -0.13, 0.145], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
 const cheek = hand("head", [0.082, -0.078, 0.082], [-0.12, 1, 0.05], [-1, 0, -0.35], [0.75, -1, 0.25]);
-const mouth = hand("head", [0.045, -0.06, 0.145], [-0.75, 0.65, -0.05], [-0.25, -0.15, -1], [0.8, -1, 0.1]);
-const palmUp = (x = 0.23, y = 0.0, z = 0.2) => hand("chest", [x, y, z], [0.55, 0.45, 0.8], [-0.35, 0.8, 0.4], [0.6, -1, -0.3]);
-const rise = (x, y, z, tip = 0) => hand("chest", [x, y, z], [tip, 1, 0.05], [0, 0.05, 1], [0.7, -1, -0.15]);
-const ready = hand("chest", [0.13, -0.05, 0.16], [-0.15, 0.85, 0.5], [-0.75, -0.1, -0.3], [0.85, -1, -0.25]);
+export const mouth = hand("head", [0.045, -0.06, 0.145], [-0.75, 0.65, -0.05], [-0.25, -0.15, -1], [0.8, -1, 0.1]);
+export const palmUp = (x = 0.23, y = 0.0, z = 0.2) => hand("chest", [x, y, z], [0.55, 0.45, 0.8], [-0.35, 0.8, 0.4], [0.6, -1, -0.3]);
+export const rise = (x, y, z, tip = 0) => hand("chest", [x, y, z], [tip, 1, 0.05], [0, 0.05, 1], [0.7, -1, -0.15]);
+export const ready = hand("chest", [0.13, -0.05, 0.16], [-0.15, 0.85, 0.5], [-0.75, -0.1, -0.3], [0.85, -1, -0.25]);
 const down = (x = 0.21, z = 0.03) => hand("hips", [x, -0.02, z], [0.12, -1, 0.2], [-1, 0, -0.1], [0.8, 0, -0.9]);
 const dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0), unit = (v) => v.map((x) => x / Math.hypot(...v));
 /** Where the fingers point on the orb, by the angle of the palm: under it they come in, at its side they go forward. */
