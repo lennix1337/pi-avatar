@@ -234,6 +234,8 @@ class BodyServer:
             if self.on_look and isinstance(msg.get("name"), str) and 0 < len(msg["name"]) <= 80:
                 self.on_look(msg["name"])
                 self.broadcast({"t": "look", "name": msg["name"]}, but=body)
+        elif kind == "beat":
+            self.broadcast({"t": "beat", "period": msg.get("period"), "ago": msg.get("ago")}, but=body)
         elif kind == "glance":
             if self.on_glance:
                 self.on_glance(msg)

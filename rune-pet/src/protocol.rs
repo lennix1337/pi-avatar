@@ -368,6 +368,11 @@ pub fn glance_line(id: u64, g: &crate::eyes::Glance) -> String {
     format!("{line}\n")
 }
 
+/// The beat of what plays here, for her other body to dance to; no period when the music is over.
+pub fn beat_line(period: f32, ago: f32) -> String {
+    format!("{}\n", serde_json::json!({ "t": "beat", "period": period, "ago": ago }))
+}
+
 /// She already reacted on her own: words for it, if she feels like it.
 pub fn reflex_line(r: &crate::reflex::Reflex) -> String {
     format!("{}\n", serde_json::json!({ "t": "sense", "event": "reflex", "kind": r.kind, "title": r.title, "artist": r.artist }))

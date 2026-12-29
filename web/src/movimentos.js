@@ -35,7 +35,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   }
 
   /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "acaso" cede a qualquer um. */
-  async function por(nome, papel, { vezes, ritmo = 1, inicio = 0 } = {}) {
+  async function por(nome, papel, { vezes, ritmo = 1, inicio = 0, segundos, ponto } = {}) {
     const ficha = catalogo()[nome], ehPostura = papel === 'postura', vez = ehPostura ? 0 : (pedido += 1); if (!ficha) return;
     const clipe = await preparar(nome).catch(() => undefined);
     // Enquanto o arquivo baixava, a postura mudou ou outro gesto foi pedido.
@@ -45,7 +45,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
     const entra = pilha.length && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
-    const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: vezes ? (vezes * clipe.duration) / ritmo : Infinity }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
+    const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
 
@@ -68,6 +68,8 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     trazer,
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
+    /** Uma dança presa à música: `ponto()` diz de 0 a 1 onde ela está. */
+    dancar(nome, compasso) { por(nome, 'gesto', compasso); },
     estado({ speaking, thinking, listening }) {
       falando = Boolean(speaking) && dotipo('talk').length > 0;
       if (falando) { if (catalogo()[postura]?.kind !== 'talk') conversa(); } else adotar(thinking && catalogo().think ? 'think' : listening && catalogo().listen ? 'listen' : undefined);
@@ -85,6 +87,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
         const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out) c.saindo = true;
         c.p = min(1, max(0, c.p + (c.saindo ? -dt / c.ficha.out : dt / c.entra)));
         const e = suave(c.p);
+        if (c.ponto) { const t = c.ponto() * c.clipe.duration; for (const [, a] of c.clipe.acoes) { a.timeScale = 0; a.time = t; } }
         for (const [parte, acao] of c.clipe.acoes) { acao.setEffectiveWeight(e * resta[parte]); resta[parte] *= 1 - e; }
         if (c.saindo && c.p === 0) { for (const [, a] of c.clipe.acoes) a.stop(); pilha.splice(i, 1); }
       }

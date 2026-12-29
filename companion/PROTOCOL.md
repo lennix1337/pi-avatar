@@ -65,6 +65,7 @@ Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 | `sense` | `event` (`back`, `long_work`, `memory`, `disk`), `minutes`, `detail` | pet: algo que vale comentar quando ele estiver livre; vale por 10 minutos |
 | `sense` | `event`: `scene` | pet: a janela na frente dele mudou e parou de mudar |
 | `sense` | `event`: `reflex`, `kind`, `title`, `artist` | pet: algo que ele notou sozinho, sem modelo (`music`, `video`, `broke`, `worked`, `won`, `lost`, `offline`); o gesto já foi feito |
+| `beat` | `period`, `ago` | pet: a batida da música que toca no PC, em segundos, e há quanto tempo caiu a última. Vai igual para os outros corpos; `period` 0 é o fim da música |
 | `glance` | `id`, `app`, `title`, `text`, `people` (bool), `jpeg` (base64, opcional) | pet: o que há na janela. `text` vem do `agent-desktop` ou do leitor de texto do Windows, sem e-mail, número comprido nem chave. `people`: conversa com outra pessoa, só para quando ele mostrar |
 | `halt` | | pare tudo: a fala e o que ela faz no PC dele. O corpo já cortou a voz |
 | `act` | `id`, `key`, `action` (`responder`, `feito`, `retirar`), `text` | ele decidiu uma pendência no corpo. `id` e `key` vêm de `board.todo`; `text` só em `responder` |

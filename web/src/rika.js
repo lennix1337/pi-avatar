@@ -1,6 +1,7 @@
 import { criarCorpo } from './corpo.js';
 import { Microfone, Voz, verTela } from './som.js';
 import { criarVida } from './vida.js';
+import { criarDanca } from './danca.js';
 
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
@@ -35,6 +36,7 @@ const calarLegenda = (ms) => { clearTimeout(some); some = setTimeout(() => { leg
 const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); };
 
 const vida = criarVida({ momentos: () => momentos, sabe: (nome) => corpo?.sabe(nome), ocupada: () => !corpo || document.hidden || corpo.ocupada(), fazer: (nome) => corpo.gesto(nome) });
+const danca = criarDanca({ livre: () => corpo && !document.hidden && !corpo.ocupada() && !palco.classList.contains('ausente'), dancar: (nome, compasso) => corpo.dancar(nome, compasso) });
 /** Sem cartão do dia ainda não houve venda. */
 const vendas = (hoje) => (hoje ? Number(hoje.figures?.find(({ label }) => /^vendas?$/.test(label))?.value) || 0 : undefined);
 
@@ -58,6 +60,7 @@ const recebe = {
   say: (m) => { dizer(m.text); sentir(m.emotion); },
   emotion: (m) => sentir(m.name),
   gesture: (m) => corpo?.gesto(m.name),
+  beat: (m) => danca.ouvir(m),
   audio: (m) => acertar(m.words, voz.tocar(m)),
   stop: () => voz.calar(),
   end: () => { calarLegenda(2500); sentir('neutral'); },
@@ -98,7 +101,7 @@ tela.addEventListener('click', () => { enviar({ t: 'poke', kind: 'pat' }); if (!
 // A página do painel sabe mais do que o quadro que o cérebro manda: quando ela conta, vale só ela.
 palco.addEventListener('fatos', ({ detail }) => { daPagina = true; vida.fatos(detail); const nova = $('.precisa > .nova'); if (nova && nova !== vista) { vista = nova; mirar(nova, 2.2); } });
 palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); const aberta = $('.fora .tela'); if (aberta) mirar(aberta, 1.8); });
-setInterval(() => { vida.passar(); corpo?.animo(...vida.animo()); }, 5000);
+setInterval(() => { vida.passar(); danca.passar(); corpo?.animo(...vida.animo()); }, 5000);
 // Ele escreve, ela lê.
 campo?.addEventListener('input', () => mirar(campo, 1.6)); campo?.form.addEventListener('submit', () => corpo?.acenar(0.8));
 palco.addEventListener('entregue', ({ detail }) => enviar({ t: 'wrote', text: detail }));

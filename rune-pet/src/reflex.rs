@@ -37,8 +37,7 @@ impl Reflexes {
         let first = !std::mem::replace(&mut self.listened, true);
         self.playing.clone_from(&playing);
         let song = playing.filter(|_| changed && !first)?;
-        let music = song.from.contains("spotify") || song.from.contains("music") || song.artist.ends_with("- Topic") || song.title.to_lowercase().contains("official");
-        let (kind, gesture) = if music { ("music", "headphones") } else { ("video", "lean_in") };
+        let (kind, gesture) = if song.is_music() { ("music", "headphones") } else { ("video", "lean_in") };
         self.once(now, kind)?;
         Some(Reflex { kind, gesture, title: clean(&song.title), artist: clean(song.artist.trim_end_matches("- Topic").trim_end_matches("VEVO")) })
     }

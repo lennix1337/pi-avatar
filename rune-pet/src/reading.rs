@@ -15,6 +15,12 @@ pub struct Playing {
     pub from: String,
 }
 
+impl Playing {
+    pub fn is_music(&self) -> bool {
+        self.from.contains("spotify") || self.from.contains("music") || self.artist.ends_with("- Topic") || self.artist.ends_with("VEVO") || self.title.to_lowercase().contains("official")
+    }
+}
+
 /// What plays right now, in any program.
 pub fn playing() -> Option<Playing> {
     let look = || -> Result<Option<Playing>> {
