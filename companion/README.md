@@ -48,6 +48,9 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 - `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
 - `persona_path: "coordenadora"` troca a companhia pela coordenadora: ela lê o quadro do trabalho (`remote.board_url`) e, com a etiqueta
   `[encaminhar]`, entrega as palavras dele, sem mudar nada, ao serviço de `remote.assistant_file`. Ela não tem ferramentas.
+- Ela avisa sem ele pedir (`brain/avisos.py`): reunião dez e dois minutos antes, conta e prazo na manhã do dia e perto do fim, venda, site fora do ar.
+  O que tem hora vem de `soon` no quadro: `[{id, kind: meeting|deadline|bill, what, at, allDay?, ready?}]`. São até três avisos por hora, fora reunião na hora e
+  site fora do ar; em chamada, só a legenda. O que já foi dito e os tipos que ele dispensou ficam em `avisos.json`, na pasta do perfil.
 - Um corpo só entra se for um aparelho do mesmo dono na rede Tailscale, e nunca da própria máquina.
 - Medido em 4 núcleos ARM Neoverse-N1 já ocupados: escuta de uma fala de 5 s em 0,3 a 0,8 s; uma frase curta de voz em 0,7 a 1,7 s; 2 GB de RAM.
 
