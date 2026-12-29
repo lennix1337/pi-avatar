@@ -237,6 +237,8 @@ class RemoteVoice(VoiceIO):
 
     async def _make(self, text: str, emotion: str, lang: str, laugh: str | None, ready: asyncio.Queue) -> None:
         try:
+            if self.natural:
+                await self.natural.settled()
             if laugh and self.natural and self.server.speaker and (audio := self.natural.laugh(laugh)) is not None:
                 self._put_natural(audio, ready)
             if not text:

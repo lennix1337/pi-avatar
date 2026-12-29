@@ -23,6 +23,7 @@ RATE = 24000
 # Os pesos exatos da voz que ele aprovou. Sem isto, um lançamento do autor troca a voz dela no reinício seguinte.
 REVISION = "1d01f1defb43f71f35869675f0dd00be3a366ed1"
 LANGS = {"pt": "pt-BR", "en": None, "es": None, "fr": None, "it": None, "de": None}
+LOAD_S = 20.0
 FIRST_S, NEXT_S = 0.3, 0.6   # o primeiro pedaço sai cedo; os outros, maiores, seguem a boca melhor
 
 
@@ -33,14 +34,21 @@ class NaturalVoice:
         self._ready_lines: dict[str, np.ndarray] = {}
         self.folder = Path(__file__).parent / "vozes" / name
         self.ready = False
+        self._loading: asyncio.Task | None = None
         self._pool = ThreadPoolExecutor(1)   # uma frase por vez, na ordem
         self._engine = None
         self._tones: dict[str, np.ndarray] = {}
         self._laughs: dict[str, list[np.ndarray]] = {}
 
     async def load(self) -> None:
+        self._loading = asyncio.current_task()
         await asyncio.get_running_loop().run_in_executor(self._pool, self._load)
         self.ready = True
+
+    async def settled(self) -> None:
+        """Espera carregar: falar antes sairia com a voz reserva, que não é a dela. Se a carga falhar, a reserva atende."""
+        if self._loading and not self._loading.done():
+            await asyncio.wait([self._loading], timeout=LOAD_S)
 
     def _load(self) -> None:
         from pokka import PokkaTTS
