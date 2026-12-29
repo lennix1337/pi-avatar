@@ -48,6 +48,8 @@ pub enum Shape {
     Frost,
     /// Small lights that keep her company.
     Spirits,
+    /// Snow that winds up around her when she leaves the desktop; `mirror` when she comes back out of it.
+    Flurry,
     /// What her skates leave on the floor: from `at` so many pixels back, where she was `older` seconds before. `spray`:
     /// how much of it they throw up, 1 when she brakes.
     Trail { back: f32, older: f32, spray: f32 },
@@ -194,6 +196,7 @@ impl Ice {
                 }
                 Shape::Snow | Shape::Shield => (2.1, 1.4, 0.7),
                 Shape::Trail { .. } => (0.95, 0.8, 0.2),
+                Shape::Flurry => (1.05, 2.0, 0.3),
                 _ => (0.8, 0.8, 0.5),
             });
             for (o, v) in out.iter_mut().zip([aside - at.x - half, at.x + aside - half, at.y + up - top, down - at.y + place.floor]) {
@@ -548,6 +551,7 @@ impl Work {
             Shape::Shield => self.shield(p, at),
             Shape::Frost => self.frost(p, at, place.k),
             Shape::Spirits => self.spirits(p, at),
+            Shape::Flurry => self.flurry(p, at),
             Shape::Trail { back, older, spray } => self.trail(p, at, back / place.k, older, spray, p.at.0 / place.k),
         }
     }
@@ -638,6 +642,43 @@ impl Work {
             self.raw([v[0], v[1], v[2]], LIGHT, [0.8 * soft, 0.8 * soft, 0.0]);
             self.raw([v[0], v[2], v[3]], LIGHT, [0.8 * soft, 0.0, 0.0]);
             self.raw([at + Vec3::Y * 0.01, flat(s, c, r * open), flat(s2, c2, r * open)], BODY, [0.42 * light, 0.0, 0.0]);
+        }
+    }
+
+    fn flurry(&mut self, p: &Piece, at: Vec3) {
+        const FLAKES: u32 = 54;
+        (self.broken, self.grown) = (0.0, 1.0);
+        let k = (p.t / p.until).clamp(0.0, 1.0);
+        let wound = if p.mirror { 1.0 - k } else { k };
+        for i in 0..FLAKES {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|n| hash(p.seed ^ 0xF1A, i * 4 + n));
+            // Wide and low, then closer and up, and out over her head.
+            let place = |w: f32| {
+                let (s, co) = (a * 6.28 + w * (5.5 + 2.5 * b)).sin_cos();
+                let r = 0.85 - 0.5 * smooth(w * 1.4) + 0.4 * smooth((w - 0.7) / 0.3) + 0.16 * (c - 0.5);
+                at + Vec3::new(co * r, 1.7 * d * smooth(0.25 + w) + 0.35 * w * w, s * r * 0.55)
+            };
+            let light = smooth((k - 0.25 * c) / 0.22) * (1.0 - smooth((k - 0.6 - 0.2 * b) / 0.2));
+            if light <= 0.02 {
+                continue;
+            }
+            let now = place(wound);
+            // Where it was a moment ago.
+            let mut from = now;
+            for n in 1..=5 {
+                let was = place(wound + if p.mirror { 0.02 } else { -0.02 } * n as f32);
+                let side = (from - was).with_z(0.0).normalize_or_zero();
+                let side = Vec3::new(-side.y, side.x, 0.0) * 0.008 * (1.0 - n as f32 / 6.0);
+                let [bright, dim] = [n - 1, n].map(|n| 0.55 * light * (1.0 - n as f32 / 5.0));
+                self.raw([from + side, from - side, was], LIGHT, [bright, bright, dim]);
+                from = was;
+            }
+            self.star(now, 0.028 + 0.05 * b * b, a * 6.0 + p.t * 2.0, light * (0.7 + 0.3 * (p.t * 15.0 + c * 40.0).sin()));
+        }
+        let cold = (std::f32::consts::PI * k).sin();
+        for i in 0..5 {
+            let up = 0.2 + 0.3 * i as f32;
+            self.puff(at + Vec3::new(0.05 * (p.t * 4.0 + up * 5.0).sin(), up, -0.2), Vec3::new(0.42, 0.34, 1.0), 0.12 * cold);
         }
     }
 

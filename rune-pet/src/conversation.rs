@@ -581,6 +581,13 @@ impl Conversation {
         self.intensity = intensity.clamp(0.0, 1.0);
     }
 
+    /// She goes on with it elsewhere: only what she is doing now, listening or speaking, still holds here.
+    pub fn leave(&mut self) {
+        (self.subtitle, self.heard) = (None, None);
+        self.gestures.clear();
+        self.emotion_ttl = 0.0;
+    }
+
     /// The conversation owns the avatar (harness moods yield, the pet stays in place).
     pub fn is_active(&self) -> bool {
         self.listening

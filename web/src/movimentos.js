@@ -5,7 +5,7 @@ const { random, min, max } = Math;
 const suave = (p) => p * p * p * (p * (p * 6 - 15) + 10);
 const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, bracos: /Shoulder|Arm|Hand|Thumb|Index|Middle|Ring|Little/ };
 const VARIA = [8, 20], REPOUSO = 'idle';
-/** Entrar por cima de braços já em movimento pede mais tempo do que sair do repouso. */
+/** Entrar por cima de braços já em movimento, ou soltar o orbe, pede mais tempo do que sair do repouso. */
 const TROCA = 0.42;
 /** Brincadeira com o orbe chama atenção: entre duas passa pelo menos este tempo, em segundos. */
 const BRINCA = 50;
@@ -44,7 +44,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     if (mesmo) { if (ehPostura) mesmo.saindo = false; return; }
     for (const c of pilha) if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
-    const entra = pilha.length && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
+    const entra = (pilha.length || comOrbe()) && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
     const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto, toca }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
   }
@@ -68,6 +68,8 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     trazer,
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
+    /** Ela foi embora: o que estava fazendo acaba. */
+    largar() { for (const c of pilha) c.saindo = true; postura = undefined; falando = false; },
     /** Uma dança presa à música: `ponto()` diz de 0 a 1 onde ela está. */
     dancar(nome, compasso) { por(nome, 'gesto', compasso); },
     estado({ speaking, thinking, listening }) {
