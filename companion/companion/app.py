@@ -109,6 +109,7 @@ class Companion:
         self.server.on_connect = lambda: self._send_state(force=True)
         self.voice.on_speech_start = self._speech_start_threadsafe
         self.voice.on_speech_nothing = self._nothing_said
+        self.voice.on_line = self._say_line
         await self.server.start()
         await self.llm.start()
         if self.eyes:
@@ -180,7 +181,7 @@ class Companion:
 
     @property
     def busy(self) -> bool:
-        if self._turn and not self._turn.done():
+        if self._turn and not self._turn.done() or self.voice.teaching:
             return True
         if self._user_talking_since is not None:
             if self.clock() - self._user_talking_since < USER_TALKING_EXPIRY_S:
@@ -205,6 +206,12 @@ class Companion:
             self.voice.cancel()
             self._turn.cancel()
         self._set_state(listening=True, thinking=False, speaking=False)
+
+    def _say_line(self, line: str) -> None:
+        """A aula do nome: a fala já vem pronta, sem modelo."""
+        self._user_talking_since, self._ready_line = None, line
+        self.initiative.on_user_activity(self.clock())
+        self._spawn(self._start_turn("lesson", "", trigger=Trigger("lesson", "")))
 
     def _nothing_said(self) -> None:
         """Era barulho, ou não era com ela: volta ao que estava."""
@@ -650,6 +657,8 @@ class Companion:
         if last_id:
             self._send(protocol.end(last_id))
         self._set_state(thinking=False, speaking=False)
+        if kind == "lesson" and self.voice.teaching:
+            return   # os pedidos da aula não são conversa: só o fim dela fica na memória
         spoken = " ".join(self._said)
         if cancelled and self._partial:
             words = self._partial.split()

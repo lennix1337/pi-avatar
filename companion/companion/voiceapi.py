@@ -23,6 +23,8 @@ class VoiceIO(ABC):
 
     on_speech_start: Callable[[], None] | None = None
     on_speech_nothing: Callable[[], None] | None = None   # o que começou não virou fala para ela
+    on_line: Callable[[str], None] | None = None          # a voz tem uma fala pronta para ela dizer (a aula do nome)
+    teaching = False                                      # ele está ensinando o jeito de chamar: ninguém puxa assunto
 
     async def start(self) -> None:
         return None
