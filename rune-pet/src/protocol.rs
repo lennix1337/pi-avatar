@@ -256,6 +256,8 @@ pub enum Incoming {
     Attend(f32),
     /// Take the shape of this character, if it is here.
     Look(String),
+    /// What she wears, by its name in `models/roupas/index.json`.
+    Outfit(String),
     Acted { id: Value, ok: bool, text: String },
     /// The connection dropped (never on the wire).
     Lost,
@@ -341,6 +343,7 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         "stop" => Some(Incoming::Stop),
         "board" => serde_json::from_value(v).ok().map(Incoming::Board),
         "look" => Some(Incoming::Look(string(&v, "name")?.to_string())),
+        "outfit" => Some(Incoming::Outfit(string(&v, "name")?.to_string())),
         "open" => Some(Incoming::Open(string(&v, "url")?.to_string())),
         "acted" => Some(Incoming::Acted {
             id: v.get("id")?.clone(),

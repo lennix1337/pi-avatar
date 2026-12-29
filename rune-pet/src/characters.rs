@@ -1,6 +1,7 @@
 //! The characters he can choose: every `.vrm` that came with the program and every one in his own
 //! folder, `%APPDATA%/pi-avatar/models`.
 
+use std::collections::HashSet;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -79,16 +80,27 @@ pub fn import(file: &Path) -> Result<String, String> {
 }
 
 pub fn read(path: &Path, poses: &PoseMap) -> Result<(VrmModel, Figure), String> {
+    let mut model = body(path, &HashSet::new())?;
+    let figure = model.figure(poses);
+    model.pack();
+    Ok((model, figure))
+}
+
+/// Another outfit of someone who is already here: the room she takes stays, and so do the pictures that are `there`.
+pub fn clothes(path: &Path, there: &HashSet<usize>) -> Result<VrmModel, String> {
+    let mut model = body(path, there)?;
+    model.pack();
+    Ok(model)
+}
+
+fn body(path: &Path, there: &HashSet<usize>) -> Result<VrmModel, String> {
     // A malformed file can point anywhere; the reader must not take her down with it.
-    let model = std::panic::catch_unwind(|| VrmModel::load(path)).unwrap_or_else(|_| Err("o arquivo está quebrado".into()))?;
-    let mut model = model;
+    let mut model = std::panic::catch_unwind(|| VrmModel::load_beside(path, there)).unwrap_or_else(|_| Err("o arquivo está quebrado".into()))?;
     if model.meshes.iter().all(|m| m.primitives.is_empty()) || !model.humanoid_bones.contains_key("head") {
         return Err("o arquivo não tem um corpo humano".into());
     }
     model.fit_to_window(window_view_proj());
-    let figure = model.figure(poses);
-    model.pack();
-    Ok((model, figure))
+    Ok(model)
 }
 
 /// Reads a character on its own thread; [`take`] has the answer.

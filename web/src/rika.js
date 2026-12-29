@@ -95,6 +95,7 @@ const recebe = {
     recebe.state(you ? conversa : {});
     if (!you) { saiu = performance.now(); calarLegenda(0); anel.tirar(); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
   },
+  outfit: ({ name }) => { localStorage.rikaRoupa = name; corpo?.roupa(name); },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
   // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
@@ -142,6 +143,6 @@ document.addEventListener('visibilitychange', () => { olhar(); if (!document.hid
 conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
-criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
-  .then((c) => { corpo = c; if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
+criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), roupa: localStorage.rikaRoupa, animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
+  .then((c) => { corpo = c; if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));

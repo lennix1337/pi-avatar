@@ -110,6 +110,14 @@ impl SpringState {
 }
 
 impl Springs {
+    /// Takes over the strands that `was` also has, as they were: they are the first ones of both. `state` has settled.
+    pub fn follow(&self, state: &mut SpringState, was: &Springs, before: &SpringState) {
+        let same = self.joints.iter().zip(&was.joints).take_while(|(a, b)| a.node == b.node && a.tail == b.tail).count();
+        let same = same.min(state.tips.len()).min(before.tips.len());
+        state.tips[..same].copy_from_slice(&before.tips[..same]);
+        (state.pending, state.clock, state.puffs) = (before.pending, before.clock, before.puffs.clone());
+    }
+
     /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved, and with a
     /// `floor` nothing hangs lower than the ground.
     /// `turned`: bones whose resting pose is turned this frame, and by how much.

@@ -4,6 +4,8 @@ struct FrameUniforms {
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
+    // While she changes: how high the frost is, in metres, whether there is one, and the time.
+    frost: vec4<f32>,
 }
 
 struct MaterialUniforms {
@@ -37,10 +39,13 @@ struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
+    @location(2) at: vec3<f32>,
+    // 0 what she wears, 1 what she is taking off.
+    @location(3) @interpolate(flat) old: u32,
 }
 
 @vertex
-fn vs_main(v: VsIn) -> VsOut {
+fn vs_main(v: VsIn, @builtin(instance_index) old: u32) -> VsOut {
     let skin_mat =
         joints[v.joints.x] * v.weights.x +
         joints[v.joints.y] * v.weights.y +
@@ -55,6 +60,8 @@ fn vs_main(v: VsIn) -> VsOut {
     out.clip_pos = frame_u.view_proj * world_pos;
     out.world_normal = world_n;
     out.uv = v.uv;
+    out.at = world_pos.xyz;
+    out.old = old;
     return out;
 }
 
@@ -72,6 +79,39 @@ fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
         linear_to_srgb_channel(rgb.g),
         linear_to_srgb_channel(rgb.b),
     );
+}
+
+fn hash(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yzx + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+fn noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), u.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), u.x), u.y);
+    let b = mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), u.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0)), u.x), u.y);
+    return mix(a, b, u.z);
+}
+
+// The frost that climbs over her while she changes: above it the old clothes, below it the new ones. Gives its colour and
+// how much of it there is here.
+fn frost(in: VsOut) -> vec4<f32> {
+    let around = atan2(in.at.x, in.at.z);
+    let crystals = noise(in.at * 26.0) * 0.6 + noise(in.at * 61.0) * 0.4;
+    let above = in.at.y - frame_u.frost.x - 0.045 * sin(around * 3.0 + frame_u.frost.z * 5.0) - 0.10 * (crystals - 0.5);
+    if ((above < 0.0) == (in.old == 1u)) {
+        discard;
+    }
+    // Needles reach up first; under the edge the ice is whole and melts away from the new cloth.
+    let ahead = smoothstep(0.16, 0.0, above) * step(0.52, noise(in.at * vec3<f32>(70.0, 17.0, 70.0)) + 0.35 * smoothstep(0.10, 0.0, above));
+    let behind = smoothstep(-0.46, -0.03, above + 0.16 * (crystals - 0.5));
+    let ice = select(behind, ahead, above > 0.0);
+    let edge = exp(-above * above * 2600.0);
+    let glint = pow(noise(in.at * 120.0 + frame_u.frost.z * 3.0), 7.0) * 1.6;
+    return vec4<f32>(mix(vec3<f32>(0.42, 0.70, 0.93), vec3<f32>(0.94, 0.985, 1.0), clamp(crystals * 0.9 + edge + glint, 0.0, 1.0)), clamp(ice * 0.94 + edge, 0.0, 1.0));
 }
 
 fn shade(in: VsOut, front_facing: bool) -> vec4<f32> {
@@ -114,6 +154,11 @@ fn shade(in: VsOut, front_facing: bool) -> vec4<f32> {
     if (mat_u.has_emissive_tex != 0u) {
         let em_sample = textureSample(emissive_tex, tex_sampler, in.uv);
         color = color + em_sample.rgb * mat_u.emissive.rgb;
+    }
+
+    if (frame_u.frost.y > 0.0) {
+        let ice = frost(in);
+        color = mix(color, ice.rgb * (0.82 + 0.2 * toon_key), ice.a);
     }
 
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));

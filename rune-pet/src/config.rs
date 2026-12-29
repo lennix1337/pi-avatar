@@ -52,6 +52,8 @@ pub fn save_eyes(open: bool) {
 
 /// Changes the file, keeping everything else in it.
 fn change(edit: impl FnOnce(&mut Map<String, Value>)) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (Some(path), Some(mut file)) = (path(), read()) else { return };
     edit(&mut file);
     let draft = path.with_extension("json.tmp");
@@ -71,6 +73,23 @@ pub fn save_character(stem: &str) {
     change(|file| {
         file.insert("character".into(), stem.into());
     });
+}
+
+/// The outfit she wore last, so that she starts in it.
+pub fn outfit() -> Option<String> {
+    read()?.get("outfit")?.as_str().map(str::to_string)
+}
+
+/// Away from the thread that draws: a slow disk held her still for a third of a second.
+pub fn save_outfit(name: &str) {
+    if !rune::is_headless() {
+        let name = name.to_string();
+        let _ = std::thread::Builder::new().name("config".into()).spawn(move || {
+            change(|file| {
+                file.insert("outfit".into(), name.into());
+            });
+        });
+    }
 }
 
 /// The big mode: on or off, height as a fraction of the screen, and where he left her feet line

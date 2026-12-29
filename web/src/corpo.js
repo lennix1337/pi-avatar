@@ -10,6 +10,7 @@ import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js
 import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 import { criarPresenca, mola } from './presenca.js';
+import { criarRoupas } from './roupas.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math;
 /** Os traços do rosto que os modelos do VRoid têm à parte (sobrancelha, olho, boca), os que as emoções usam. */
@@ -40,7 +41,7 @@ const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360)
  * `aoCarinho()` avisa que ele fez carinho na cabeça dela por um tempo.
  * `boca()` devolve os cinco visemas do instante; `animacao(arquivo)`, o endereço de um arquivo de models/anim.
  */
-export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo, brilho, orbe: contar = () => {}, aoCarinho = () => {} }) {
+export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca, calmo, brilho, orbe: contar = () => {}, aoCarinho = () => {} }) {
   const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6), ambiente = new AmbientLight(0xbfe6ff, 0.9), clarao = new PointLight(0x74dfff, 0, 0, 1.4);
   luz.position.set(0.6, 1.6, 2); cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
@@ -48,16 +49,23 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO];
   const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe), baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
+  const carregar = async (endereco) => (await carregador.loadAsync(endereco)).userData.vrm, aCada = () => new Promise(requestAnimationFrame);
+  /** Uma textura por quadro e os programas fora da linha principal: a página não trava quando a roupa entra. */
+  async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); if (!document.hidden) await aCada(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
+  const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
+  /** Nada dela some na beira da tela, e recortes ficam lisos. */
+  function arrumar(raiz) { raiz.traverse((o) => { o.frustumCulled = false; for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); contornar(raiz); }
   async function vestir(endereco) {
-    const { userData: { vrm: nova } } = await carregador.loadAsync(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
+    const nova = await carregar(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
     if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
-    VRMUtils.combineSkeletons(vrm.scene); vrm.scene.traverse((o) => { o.frustumCulled = false; });
+    VRMUtils.combineSkeletons(vrm.scene);
     vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
     osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); tracos = acharTracos(vrm.scene); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
-    vrm.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); contornar();
-    await movimentos.vestir(vrm); cena.add(vrm.scene); cabelo.vestir(vrm); vrm.update(0);
+    arrumar(vrm.scene); cabelo.vestir(vrm); await roupas.dona(vrm, decodeURIComponent(new URL(endereco).pathname.split('/').pop().replace(/\.vrm$/, '')));
+    await movimentos.vestir(vrm); cena.add(vrm.scene); vrm.update(0);
     cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
   }
+  if (roupa) roupas.querer(roupa);
   const limpos = new Map(); await vestir(modelo).catch(() => vestir(reserva));
 
   const cara = structuredClone(NEUTRA), molas = Object.fromEntries(TRACOS.map((t) => [t, { x: 0, v: 0 }])), mira = { x: 0, y: 0, ate: 0 }, relance = { x: 0, y: 0 }, tremor = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, pescoco = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -127,8 +135,9 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : cara.shapes[t] * (t.startsWith('MTH') ? cede : 1);
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
-    vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve])]);
-    return vinda.lugar < 1 || fala > 0 || emCena.length > 0 || segue || carinho > 0.02 || agora - perto < PERTO_S;
+    const geada = roupas.mover(dt, vinda.lugar === 1 && !estado.speaking && !estado.thinking && !emCena.some((c) => c.papel === 'gesto'), cabeca, () => { if (quieto || !fichas.twirl) return false; movimentos.gesto('twirl'); return true; });
+    vrm.update(dt); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
+    return vinda.lugar < 1 || roupas.trocando() || fala > 0 || emCena.length > 0 || segue || carinho > 0.02 || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
   const espiritos = { tempo: 0, peso: 0, falta: 90, ficha: { fx: [{ kind: 'spirits', bone: 'hips', at: [0, 0.03, 0.2], from: 0, until: 1e6, count: 6, size: 0.37 }] } }, frio = { tempo: 0, peso: 0, ficha: { fx: [...['left', 'right'].map((lado) => ({ kind: 'frost', bone: `${lado}LowerArm`, at: [lado === 'left' ? 0.17 : -0.17, 0, 0], from: 0, until: 1e6, count: 9, size: 0.075 }))] } };
@@ -139,6 +148,9 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     frio.peso = suave(frio.peso, 1, 0.5); frio.tempo += dt;
     return [espiritos, frio].filter((c) => c.peso > 0.01);
   }
+  /** Os flocos que sobem com a geada enquanto ela troca de roupa. */
+  const subindo = { tempo: 0, peso: 1, ficha: { fx: [{ kind: 'swirl', bone: 'hips', at: [0, 0, 0], from: 0, until: 1.6, count: 80, size: 0.4 }, { kind: 'dust', bone: 'chest', at: [0, 0, 0.1], from: 0.35, until: 1.9, count: 90, size: 0.7 }] } };
+  function flocosDaTroca(geada, dt) { if (!geada || geada.p === 0) { subindo.tempo = 0; return []; } subindo.tempo += dt; subindo.ficha.fx[0].at[1] = geada.y - osso('hips').getWorldPosition(nuca).y; return [subindo]; }
   /** Boca e pálpebras que o próprio movimento pede: bocejo, bico, piscadela. Falando, a boca é da voz. */
   function expressao(emCena, fala) {
     const r = [0, 0, 0, 0];
@@ -189,9 +201,9 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
     return dedo.multiplyScalar((0.35 - camera.position.z) / dedo.z).add(camera.position).clone();
   }
   /** Esconde o contorno que ficaria fino demais: serrilha a borda e desenha cada malha outra vez. */
-  function contornar() {
+  function contornar(raiz = vrm?.scene) {
     const [, , raio] = (tela.dataset.orbe ?? '').split(' ').map(Number), metro = (tela.clientHeight * densidade()) / (raio ? ORBE.raio / raio : 2 * MEIA_TELA);
-    vrm?.scene.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isOutline) m.visible = m.outlineWidthFactor * metro > CONTORNO; });
+    raiz?.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isOutline) m.visible = m.outlineWidthFactor * metro > CONTORNO; });
   }
   /** Em tela comum, desenha maior e reduz: fio de cabelo e contorno ficam lisos. */
   function densidade() { return devicePixelRatio < 1.5 ? devicePixelRatio * 1.5 : min(devicePixelRatio, 2); }
@@ -207,13 +219,15 @@ export async function criarCorpo(tela, { modelo, reserva, animacao, boca, calmo,
   catalogo.then(async (f) => { for (const n of Object.keys(f).filter((o) => f[o].kind === 'talk' || o === 'listen' || o === 'think')) await movimentos.trazer(n).catch(() => {}); for (const n of Object.keys(f)) { if (!['gesture', 'orb', 'idle'].includes(f[n].kind)) continue; await folga(); await movimentos.trazer(n).catch(() => {}); } });
   return {
     vestir,
+    /** O nome de uma roupa de models/roupas/index.json: ela troca quando estiver livre, girando sob uma geada. */
+    roupa: (nome) => { roupas.querer(nome); },
     /** Ela veio para esta página, daqui a `espera` segundos, ou foi para a área de trabalho. */
     presente(aqui, espera = 0) {
       if (aqui === vinda.aqui) return;
       Object.assign(vinda, { aqui, espera });
       // Com a aba escondida não há quadros: ela já não está quando ele volta.
       if (!aqui && document.hidden) { vinda.lugar = 0; tela.style.transition = 'none'; tela.style.opacity = 0; }
-      if (!aqui) movimentos.largar(); else if (vinda.lugar === 0) tempo.update(performance.now());
+      if (!aqui) { movimentos.largar(); roupas.escondida(); } else if (vinda.lugar === 0) tempo.update(performance.now());
       ligar();
     },
     // Quem muda de expressão pisca no meio.
