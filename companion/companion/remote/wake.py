@@ -25,6 +25,7 @@ MAX_CALLS = 12                  # chamadas confirmadas que ficam guardadas, alé
 LEARN_EVERY = 4                 # a cada tantas novas, o ouvido é afinado de novo
 SURE, MAYBE = 4.0, 1.0          # nota de qualquer voz: é o nome; pode ser, se o texto concordar
 HIS_SURE, HIS_MAYBE = 3.0, 0.0  # nota do jeito dele: a voz que ela conhece leva o benefício da dúvida
+LEAD_S = 1.3                    # a rede olha isto para trás: as gravações curtas ganham o ruído do cômodo antes
 VARIANTS = 6                    # cada gravação dele vira esta quantidade: mais baixa, mais rápida, com ruído
 
 GREETS = r"(?:ei|hey|ê|ô|ó|oh|ou|oi|olá|alô|fala|escuta|olha|então|e aí|vem cá|peraí|tá bom|bom dia|boa tarde|boa noite|obrigado|valeu)"
@@ -37,19 +38,24 @@ class Spoken:
         self.name = names[0].capitalize()
         self._hers = re.compile(rf"\b{re.escape(names[0])}\b", re.IGNORECASE)
         self._like = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, names)), re.IGNORECASE)
+        self._near = re.compile(r"\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b", re.IGNORECASE)   # Kika, Henrica, Pika, dica: só valem com o som
         self._before = re.compile(rf"(?:^|[,.!?]\s*)(?:{GREETS}\W+)*$", re.IGNORECASE)
 
     def says(self, text: str) -> int:
         """2: o nome dela. 1: um parecido, no lugar de quem é chamado. -1: a palavra comum ("uma família rica"). 0: nada."""
         if self._hers.search(text):
             return 2
-        found = [bool(self._before.search(text[:m.start()])) and not re.match(r"\s+(?:em|de|e)\b", text[m.end():]) for m in self._like.finditer(text)]
+        found = [self._calls(text, m) for m in self._like.finditer(text)]
         return 0 if not found else 1 if any(found) else -1
+
+    def _calls(self, text: str, m: re.Match) -> bool:
+        """A palavra está no lugar de quem é chamado: no começo, depois de "ei", ou entre vírgulas."""
+        return bool(self._before.search(text[:m.start()])) and not re.match(r"\s+(?:em|de|e)\b", text[m.end():])
 
     def called(self, text: str, sound: int | None) -> bool:
         """O texto e o som juntos. Sem o ouvido (`sound` None), vale o texto."""
         says = self.says(text)
-        return says == 2 or (says == 1 and sound != 0) or (says == 0 and sound == 2)
+        return says == 2 or (says == 1 and sound != 0) or (says == 0 and (sound == 2 or sound == 1 and any(self._calls(text, m) for m in self._near.finditer(text))))
 
     def named(self, text: str) -> str:
         """O som ouviu o nome e a transcrição, não: "Henrica, que horas são?" chega como "Rika, que horas são?"."""
@@ -118,6 +124,16 @@ class Name:
             return 0
         return 2 if note[0] >= SURE or note[1] >= HIS_SURE else 1 if note[0] >= MAYBE or note[1] >= HIS_MAYBE else 0
 
+    def inside(self, take: np.ndarray) -> np.ndarray | None:
+        """O pedaço da gravação em que está o nome. Na aula ele é esperado, então basta o talvez."""
+        hidden, ends = self.track(self._padded(take))
+        notes = hidden @ self.general
+        at = int(notes.argmax())
+        if not self.heard((float(notes[at]),) * 2):
+            return None
+        end = int((ends[at] - LEAD_S) * MIC_SR)
+        return take[max(0, end - int(1.2 * MIC_SR)):end + MIC_SR // 4]
+
     def forget(self, keep: bool = False) -> None:
         self.step = 0                           # até onde a aula foi
         self.takes: list[np.ndarray] = []       # as chamadas do ensino
@@ -185,10 +201,15 @@ class Name:
         self.save()
 
     @staticmethod
-    def _variants(take: np.ndarray, rng: np.random.Generator) -> list[np.ndarray]:
+    def _padded(take: np.ndarray) -> np.ndarray:
+        """Com o ruído do próprio cômodo em volta."""
+        rng, floor = np.random.default_rng(0), np.sort(np.abs(take))[take.size // 5] + 1e-5
+        return np.concatenate([rng.normal(0, floor, int(LEAD_S * MIC_SR)), take, rng.normal(0, floor, int(0.3 * MIC_SR))]).astype(np.float32)
+
+    @classmethod
+    def _variants(cls, take: np.ndarray, rng: np.random.Generator) -> list[np.ndarray]:
         """A gravação como ela é e em outros dias: mais longe, mais rápida, com o ventilador ligado."""
-        floor = np.sort(np.abs(take))[take.size // 5] + 1e-5
-        take = np.concatenate([rng.normal(0, floor, int(1.3 * MIC_SR)), take, rng.normal(0, floor, int(0.3 * MIC_SR))]).astype(np.float32)
+        take = cls._padded(take)
         level = np.sqrt(np.mean(take[np.abs(take) > np.abs(take).max() / 20] ** 2))
         out = [take]
         for _ in range(VARIANTS - 1):

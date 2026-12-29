@@ -34,8 +34,8 @@ WAIT_S = 9.0         # sem ele dizer nada, ela repete o pedido; na segunda vez, 
 class Lesson:
     """`take` recebe cada fala dele durante a aula e devolve o que ela diz. A aula acaba quando `on` fica falso."""
 
-    def __init__(self, name: Name, heard: float):
-        self.name, self.heard = name, heard      # `heard`: nota a partir da qual o nome está mesmo na tomada
+    def __init__(self, name: Name):
+        self.name = name
         self.on = False
         self._bad = self._silent = 0
 
@@ -68,7 +68,10 @@ class Lesson:
         if self.stops(text):
             return self.pause()
         calling = self.name.step < len(CALLS)
-        problem = self._problem(audio, calling)
+        problem = self._problem(audio, calling) or (None if calling or len(text.split()) > 3 else "Foi muito curtinha. Repete a frase inteira?")
+        if calling and not problem:
+            audio = self.name.inside(audio)
+            problem = None if audio is not None else "Hmm, não ouvi o meu nome aí. Fala de novo?"
         if problem and self._bad < TRIES - 1:
             self._bad += 1
             return f"[confused] {problem}"
@@ -97,10 +100,6 @@ class Lesson:
             return "Saiu baixo demais, quase não ouvi. De novo, um tiquinho mais alto?"
         if voice - floor < 8:
             return "Tem muito barulho junto. Tenta de novo?"
-        if calling and audio.size > 4 * MIC_SR:
+        if calling and audio.size > 6 * MIC_SR:
             return "Só a chamadinha, curtinha. De novo?"
-        if calling and (self.name.track(np.concatenate([np.zeros(MIC_SR, np.float32), audio, np.zeros(MIC_SR // 4, np.float32)]))[0] @ self.name.general).max() < self.heard:
-            return "Hmm, não ouvi o meu nome aí. Fala de novo?"
-        if not calling and audio.size < 1.5 * MIC_SR:
-            return "Foi muito curtinha. Repete a frase inteira?"
         return None
