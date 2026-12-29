@@ -184,7 +184,7 @@ class Eyes:
         before = "; antes disso: ".join(s.saw for s in list(self.scenes)[-2:][::-1]) or "nada ainda"
         try:
             await self.llm.new_session()
-            text = "".join([chunk async for chunk in self.llm.stream(f"Atividades de hoje: {json.dumps(self._topics(), ensure_ascii=False)}.\nEla viu antes: {before}.\nA janela agora: {window}", image or None)])
+            text = "".join([chunk async for chunk in self.llm.stream(f"Atividades de hoje: {json.dumps(self.topics(), ensure_ascii=False)}.\nEla viu antes: {before}.\nA janela agora: {window}", image or None)])
         except LLMError as exc:
             log.warning("não consegui olhar: %s", exc)
             if QUOTA_ERROR.search(str(exc)):
@@ -197,7 +197,7 @@ class Eyes:
             log.info("olhei em %.1f s, %s, nota %d", self.clock() - at, "com imagem" if image else "só texto", scene.worth)
 
     # --- o fio do dia ----------------------------------------------------
-    def _topics(self) -> list[str]:
+    def topics(self) -> list[str]:
         return list(dict.fromkeys(s.topic for s in reversed(self.scenes) if s.topic))[:8]
 
     def day(self) -> list[str]:
