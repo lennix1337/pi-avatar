@@ -112,6 +112,12 @@ class Segmenter:
             return None
         return np.concatenate(self._frames)
 
+    def spoken(self, speech_ms: float) -> np.ndarray | None:
+        """O que foi dito até aqui, se há fala aberta com pelo menos esse tanto de voz."""
+        if self._state != "speech" or self._speech_frames * FRAME_S * 1000 < speech_ms:
+            return None
+        return np.concatenate(self._frames)
+
     def begin(self, t: float) -> None:
         """Open a turn by hand (push-to-talk press) at clock time `t`."""
         self.reset()

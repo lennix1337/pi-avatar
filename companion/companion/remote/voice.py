@@ -26,6 +26,7 @@ CPS = 16.0                  # ritmo da legenda quando ninguém ouve
 WHILE_SPEAKING = 0.8        # limiar do VAD enquanto ela fala: o eco que sobra não a interrompe
 REPLY_S = 8.0               # depois que ela responde a ele, o tempo para emendar sem repetir o nome
 ANSWERING_S = 60.0          # enquanto a resposta não termina, ele ainda está na conversa
+NAME_MS = 900               # sem ter sido chamada, confere com este tanto de fala se a frase começou pelo nome dela
 EARLY_MS = 190              # nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
 END_MS = 450                # silêncio que encerra a fala quando não dá para saber se ele terminou
 DONE_MS = 320               # terminou a ideia: ela responde antes
@@ -57,6 +58,7 @@ class Mic:
         self.clock = 0.0
         self.to_her = False
         self.early: asyncio.Future | None = None
+        self.named: bool | None = None   # esta fala chamou por ela? None: ainda não conferiu
         self.patience = END_MS
 
     def push(self, audio: np.ndarray, threshold: float | None) -> list[tuple[str, object]]:
@@ -132,7 +134,19 @@ class RemoteVoice(VoiceIO):
     def _utter(self, text: str, ended_at: float) -> None:
         image, self._image = self._image, None
         self._talking_until = time.monotonic() + ANSWERING_S
+        self.server.broadcast(self.attending())
         self._heard.put_nowait(Utterance(text, ended_at, ended_at, image))
+
+    def attending(self) -> dict:
+        """Por quanto tempo ele pode falar sem chamar por ela; abaixo de zero, sempre."""
+        return {"t": "attend", "for": round(max(0.0, self._talking_until - time.monotonic()), 1) if self._called else -1}
+
+    async def _by_name(self, mic: Mic, said: np.ndarray) -> None:
+        """Chamada pelo nome, ela já se vira para ele, sem esperar o fim da frase."""
+        text = await asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, said)
+        if self._called.search(text) and mic.named is False and mic.segmenter.in_turn:
+            mic.named = True
+            self.on_speech_start()
 
     def _on_body(self, body: Body, msg: dict) -> None:
         kind = msg["t"]
@@ -148,6 +162,9 @@ class RemoteVoice(VoiceIO):
             mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad()))
             mic.to_her = msg.get("to_her") is True
             self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
+            if self.on_speech_start and mic.named is None and not mic.to_her and not self._in_talk and (said := mic.segmenter.spoken(NAME_MS)) is not None:
+                mic.named = False
+                self._spawn(self._by_name(mic, said))
             self._ahead(mic)
         elif kind == "mic_off":
             self._on_leave(body)
@@ -173,8 +190,11 @@ class RemoteVoice(VoiceIO):
             self._events(body, mic.segmenter.flush(mic.clock), mic.to_her)
 
     def _events(self, body: Body, events: list[tuple[str, object]], to_her: bool) -> None:
+        mic = self._mics.get(body)
         for kind, value in events:
-            to_her = to_her or self._in_talk
+            to_her = to_her or self._in_talk or bool(mic and mic.named)
+            if kind != "start" and mic:
+                mic.named = None
             if kind == "start" and to_her and self.on_speech_start:
                 self.on_speech_start()
             elif kind == "drop":
@@ -240,6 +260,7 @@ class RemoteVoice(VoiceIO):
             self._speaking.discard(task)
             if not self._speaking and time.monotonic() < self._talking_until:  # fala que ela puxou não abre a escuta
                 self._talking_until = time.monotonic() + REPLY_S
+                self.server.broadcast(self.attending())
 
     async def _make(self, text: str, emotion: str, lang: str, laugh: str | None, ready: asyncio.Queue) -> None:
         try:

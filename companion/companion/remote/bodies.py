@@ -199,7 +199,8 @@ class BodyServer:
             log.info("conexão encerrada: %s", type(exc).__name__)
         finally:
             self.bodies.remove(body)
-            self._settle(wait=RELOAD_S if body.seen_at and self.bodies else 0.0)
+            # Ao recarregar, a página diz que se escondeu e só então cai: vale onde ela está, não se ele ainda olhava.
+            self._settle(wait=RELOAD_S if body is self.home and self.bodies else 0.0)
             if self.on_leave:
                 self.on_leave(body)
             log.info("%s saiu", body.kind)
@@ -217,9 +218,9 @@ class BodyServer:
                     body.send_json(first)
                 if self.on_connect:
                     self.on_connect()
-                if not self._settling:   # a página recarregada ainda vai dizer que ele a olha
+                if not self._settling:   # a página recarregada ainda vai dizer se ele a olha
                     self._settle()
-                body.send_json(self._home_for(body))
+                    body.send_json(self._home_for(body))
             return
         if kind in HIS_ACTIONS:
             body.used_at = time.monotonic()
