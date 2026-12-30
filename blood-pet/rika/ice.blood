@@ -209,7 +209,7 @@ pub fn Ice.beyond(s: Ice, place: Place, half: f32, top: f32) -> [f32; 4] {
             .Aurora => (2.3, 3.1, 0.2),
             .Snowman => (1.6, 1.3, 0.3),
             .Castle => (2.2, 3.0, 0.4),
-            .Step | .Frost | .Seat | .Bed { .. } => (0.8, 0.8, 0.5),
+            .Step | .Frost | .Seat | .Bed { .. } => if s.blood { (1.45, 1.5, 0.6) } else { (0.8, 0.8, 0.5) },
         }
         out[0] = std.f32.max(out[0], aside - at.x - half)
         out[1] = std.f32.max(out[1], at.x + aside - half)

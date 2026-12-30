@@ -94,7 +94,7 @@ float4 wet(float4 color, float3 q, float3 v, bool lacquer) {
     float rim = pow(1.0 - saturate(dot(n, v)), 2.4);
     float day = smoothstep(-0.35, 1.05, dot(n, SUN));
     float3 c = lacquer ? lerp(float3(0.004, 0.002, 0.003), float3(0.045, 0.012, 0.016), day) : lerp(float3(0.030, 0.0, 0.003), float3(0.40, 0.003, 0.016), day * day);
-    c += (lacquer ? float3(0.50, 0.012, 0.035) : float3(0.55, 0.010, 0.030)) * rim * (0.25 + 0.75 * day);
+    c += (lacquer ? float3(0.34, 0.006, 0.018) * rim : float3(0.55, 0.010, 0.030)) * rim * (0.25 + 0.75 * day);
     float3 r = reflect(-v, n);
     float pane = smoothstep(0.86, 0.93, dot(r, float3(-0.76, 0.33, 0.56)));
     float sky = smoothstep(0.35, 0.95, r.y);

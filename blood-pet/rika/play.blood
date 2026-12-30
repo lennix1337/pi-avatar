@@ -1074,15 +1074,15 @@ pub fn draw_with_her(mut s: rika.live.State, bone: str -> Option<(rika.V3, rika.
     if chest.is_none() { chest = bone("chest") }
     if left is .Some(l) && right is .Some(rt) && head is .Some(h) && chest is .Some(c) {
         s.play.body = Body { seen: true, palms: [palm(l, 1.0, r), palm(rt, -1.0, r)], head: h, chest: c }
-        if s.play.snow_on_face > 0.0 { rika.toys.on_face(h, s.play.snow_on_face, mut out) }
-        if s.play.stars > 0.0 { rika.toys.dizzy(h, s.play.clock, std.f32.min(s.play.stars * 2.0, 1.0), mut out) }
+        if s.play.snow_on_face > 0.0 { rika.toys.on_face(h, s.play.snow_on_face, s.pet.ice().blood, mut out) }
+        if s.play.stars > 0.0 { rika.toys.dizzy(h, s.play.clock, std.f32.min(s.play.stars * 2.0, 1.0), s.pet.ice().blood, mut out) }
     }
     rika.parcel.draw_sheet(mut s, mut out)
     if s.play.game is .Some(g) {
         if g.hers && g.whole {
             let k: f32 = 1.0 / s.view.k
             let at = in_hand(s, g.held).add(rika.v3(g.slip.0 * k, -g.slip.1 * k, 0.0))
-            rika.toys.ball(snowball(s, g, at, true), s.play.clock, mut out)
+            rika.toys.ball(snowball(s, g, at, true), s.play.clock, s.pet.ice().blood, mut out)
         }
     }
 }
@@ -1109,13 +1109,13 @@ pub fn draw_far(s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
                     n += 1
                     i += 3
                 }
-                rika.toys.streak(way[0..n], RADIUS * scale / k, g.glow(), mut out)
+                rika.toys.streak(way[0..n], RADIUS * scale / k, g.glow(), s.pet.ice().blood, mut out)
             }
-            rika.toys.ball(snowball(s, g, to_world(s, at), false), s.play.clock, mut out)
+            rika.toys.ball(snowball(s, g, to_world(s, at), false), s.play.clock, s.pet.ice().blood, mut out)
         }
     }
     for b in s.play.bits {
-        rika.toys.bit(b.kind, to_world(s, b.at), rika.v3(b.v.0, -b.v.1, 0.0).scale(1.0 / k), b.r, b.age / b.life, b.seed, mut out)
+        rika.toys.bit(b.kind, to_world(s, b.at), rika.v3(b.v.0, -b.v.1, 0.0).scale(1.0 / k), b.r, b.age / b.life, b.seed, s.pet.ice().blood, mut out)
     }
     rika.parcel.draw_flying_sheet(s, mut out)
 }
