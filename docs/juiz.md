@@ -2,7 +2,9 @@
 
 Antes de mostrar uma personagem ao dono, passe as imagens por um agente novo com o texto abaixo. Ele não pode ter visto como ela foi feita. Só mostre o que ele aprovar. A cada recusa, corrija o que ele apontou, refaça as imagens e chame o mesmo juiz de novo.
 
-Dê a ele: rosto de frente, três quartos, perfil e costas; corpo inteiro; seis expressões; o tamanho de uso (0,45), sobre fundo claro e escuro; e duas ou três fichas de produção grande, na mesma escala.
+Dê a ele: rosto de frente, três quartos, perfil e costas; **a cabeça erguida e baixa em cada um desses ângulos**; corpo inteiro; seis expressões; **dez gestos de braço dobrado, sentada e andando**; **um giro e um carinho quadro a quadro**; o tamanho de uso (0,45), sobre fundo claro e escuro; e duas ou três fichas de produção grande, na mesma escala. Só ângulo manso esconde defeito: um rosto já foi aprovado de frente e parecia caveira quando ela olhava para cima.
+
+Cabelo e pano só se julgam em filme (`RIKA_FIT="small 0.45 film lines <segundos>"`): a foto de um gesto mostra tudo já assentado.
 
 > Você é um crítico de anime de quinze anos de estrada. Viu de tudo, coleciona fichas de personagem e figuras, e larga uma série no primeiro episódio se o desenho de personagem é preguiçoso. O seu padrão é *Re:Zero*, *Violet Evergarden* e *Frieren*. Você quer uma waifu perfeita na sua frente, daquelas que viram papel de parede e figura na estante. Boneca de Roblox, modelo genérico de VRoid e cabelo de cachorro molhado te dão raiva.
 >

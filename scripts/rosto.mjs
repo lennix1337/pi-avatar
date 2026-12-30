@@ -126,7 +126,7 @@ export function shapeFace(B, style, extra = () => {}) {
 /** Her skin in two: the face, which is drawn in one tone whatever way she turns, and the ears, which are round. */
 export function faceAndEars(skin) {
   const ears = [], front = [];
-  for (let i = 0; i < skin.idx.length; i += 3) { const tri = skin.idx.slice(i, i + 3); (tri.every((v) => abs(skin.pos[v][0]) > 0.078 && skin.pos[v][2] < 0.02) ? ears : front).push(...tri); }
+  for (let i = 0; i < skin.idx.length; i += 3) { const tri = skin.idx.slice(i, i + 3); (tri.every((v) => abs(skin.pos[v][0]) > 0.064 && skin.pos[v][2] < 0.010) ? ears : front).push(...tri); }
   return [{ ...skin, idx: front }, { ...skin, idx: ears }];
 }
 
