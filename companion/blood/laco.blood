@@ -105,7 +105,7 @@ pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mu
         }
         let left = end - mono()
         if left <= 0.0 { fail Fault.Late }
-        let _ = a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1))
+        let _ = a.bells[mine].acquire_timeout(1, std.time.nanos((std.num.min(left, 1.0e6) * 1.0e9).to_u64() + 1))
     }
     fail Fault.Late
 }

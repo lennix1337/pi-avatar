@@ -71,7 +71,7 @@ fn sales_of(board: J, calm: bool) -> Option<i64> {
         }
     }
     if value.is_empty() || !among_numbers(value) { return .None }
-    .Some((std.num.parse_u64(value) ?? 0).to_i64())
+    .Some(std.num.min(std.num.parse_u64(value) ?? 0, 1_000_000_000).to_i64())
 }
 fn among_numbers(text: str) -> bool {
     for b in bytes_of(text) { if b < '0' || b > '9' { return false } }
@@ -95,10 +95,10 @@ pub fn happened(before: J, now: J) -> Vec<str> {
 
 pub struct Life { path: str, levels: [f64; 5] = [0.0; 5], at: f64, mood: str = "calma", level: f64 = 0.3, since: f64, why: str = "", chosen: Option<(str, f64)> = .None, party_until: f64 = 0.0, items: Vec<J> = [], outfit: str = "padrao", news: Vec<J> = [] }
 
-pub fn Life.open(path: str) -> Life needs { std.sys.Fs, std.sys.Clock } {
+pub fn Life.open(path: str) -> Life needs { World } {
     let now = wall()
     let l = Life { path: path.clone(), at: now, since: now }
-    if read_json(path) is .Some(raw) {
+    if read_state(path) is .Some(raw) {
         let levels = raw.list("levels")
         if levels.len() == 5 && mood_of(raw.text("mood")) is .Some(_) && raw.num("at") is .Some(at) && raw.num("level") is .Some(level) && raw.num("since") is .Some(since) {
             for i in 0..5 { l.levels[i] = clip(levels[i].number() ?? 0.0, -1.0, 1.0) }

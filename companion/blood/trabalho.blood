@@ -78,7 +78,7 @@ fn S.take_board(mut s: S, a: App, move board: J) needs { World } {
                 s.work.answers = [trigger("answer", "você acabou de responder por escrito ao pedido \"${board.get("about").shown()}\"; conte a ele o que importa em uma ou duas frases, só o que você ainda não disse em voz; se já disse tudo, responda só [calada]; sem ler a resposta: ${if board.has("answer") { board.get("answer").loose() } else { "\"\"" }}")]
             }
         }
-    } else {
+    } else if board.text("state") != "sem-sinal" {
         // O que já estava respondido antes de ela acordar não é novidade.
         s.work.told_at = .Some(answered_at)
     }
@@ -153,7 +153,7 @@ fn edges(text: str, marks: str) -> str {
 /// O primeiro encontro de hoje ainda não aconteceu.
 pub fn S.new_day(s: S, a: App) -> bool needs { World } {
     let l = here()
-    l.hour >= 5 && s.work.board.truth() && (std.sys.Fs.read_text("${a.cfg.profile}/dia") ?? "") != "${l.year}-${l.yday}"
+    l.hour >= 5 && s.work.board.truth() && s.work.board.text("state") != "sem-sinal" && (std.sys.Fs.read_text("${a.cfg.profile}/dia") ?? "") != "${l.year}-${l.yday}"
 }
 /// Ele mexeu no painel há pouco.
 pub fn S.at_panel(s: S) -> bool needs { std.sys.Clock } {
@@ -164,7 +164,8 @@ pub fn S.at_panel(s: S) -> bool needs { std.sys.Clock } {
 pub fn S.good_day(mut s: S, a: App, heard: bool) -> Option<Trigger> needs { World } {
     if !s.new_day(a) || !(heard || s.at_panel()) { return .None }
     let l = here()
-    let _ = write_whole("${a.cfg.profile}/dia", bytes_of("${l.year}-${l.yday}"))
+    // Sem conseguir marcar o dia, ela repetiria o bom dia a cada segundo.
+    if !write_whole("${a.cfg.profile}/dia", bytes_of("${l.year}-${l.yday}")) { return .None }
     let today = s.avisos.today(s.work.board)
     let parts: Vec<str> = []
     for i in 0..std.num.min(today.len(), 3) { parts.push("${cut(today[i].text("o que"), 60)}, ${today[i].text("quando")}") }
@@ -361,10 +362,11 @@ fn short_task(task: str) -> str {
     let t = squeeze(task)
     if chars_in(t) <= TASK_MAX { return t }
     let head = cut(t, TASK_MAX)
-    let at = head.rfind(" ") ?? head.len()
-    let out = head[0..at].clone()
-    while !out.is_empty() && " ,.;:-".contains(out[out.len() - 1..].clone()) { out = out[0..out.len() - 1].clone() }
-    "$out…"
+    let end = head.rfind(" ") ?? head.len()
+    // Pelos bytes: o fim pode ser o meio de uma letra com acento, que não é nenhum destes.
+    let b = bytes_of(head)
+    while end > 0 && among_bytes(" ,.;:-", b[end - 1]) { end -= 1 }
+    "${head[0..end]}…"
 }
 /// A mensagem para os corpos, quando algo mudou.
 fn Crew.look(mut c: Crew, board: J, briefs: Vec<(str, str)>) -> Option<J> needs { std.sys.Clock } {
@@ -558,7 +560,11 @@ pub fn Diary.spoke(d: Diary, a: App, his: str, hers: str) needs { World } {
     if !his.is_empty() { entry.set("ele", js(his)) }
     entry.set("rika", js(hers))
     let lines: Vec<str> = []
-    for l in (std.sys.Fs.read_text("$dir/voz.jsonl") ?? "").split("\n") { if !l.is_empty() { lines.push(l.clone()) } }
+    let before = std.sys.Fs.read("$dir/voz.jsonl") catch { e => if e.kind is .NotFound { [] } else {
+        note("companion.diary", "conversa não guardada: não li a anterior")
+        return
+    } }
+    for l in text_of(before).split("\n") { if !l.is_empty() { lines.push(l.clone()) } }
     lines = last_of(lines, DIARY_KEEP - 1)
     lines.push(entry.loose())
     if !write_whole("$dir/voz.jsonl", bytes_of("${std.text.join(lines, "\n")}\n")) { note("companion.diary", "conversa não guardada") }

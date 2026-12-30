@@ -238,8 +238,14 @@ fn S.game_left(mut s: S, id: u64) needs { World } {
         s.games.gone.push((mono(), one.clone()))
         note("companion.games", "${one.name} saiu")
     }
-    if id == s.games.seat { s.sit(if s.games.seats.len() > 0 { s.games.seats[s.games.seats.len() - 1].id } else { 0 }) }
+    if id == s.games.seat { s.sit_last() }
     s.stir()
+}
+/// O jogo que se apresentou por último.
+fn S.sit_last(mut s: S) {
+    let id: u64 = 0
+    for x in s.games.seats { if !x.name.is_empty() { id = x.id } }
+    s.sit(id)
 }
 fn S.sit(mut s: S, id: u64) {
     if id != s.games.seat {
@@ -683,16 +689,18 @@ fn misfit(schema: J, value: J, where_: str) -> str {
     }
     ""
 }
-/// Um valor qualquer que o schema aceita: a jogada de reserva quando o modelo não respondeu a tempo.
-fn legal(given: J, mut d: Dice, depth: u64) -> J {
+/// Um valor qualquer que o schema aceita: a jogada de reserva quando o modelo não respondeu a tempo. `room`: quantos valores ainda cabem; um schema de listas dentro de listas pediria milhões.
+fn legal(given: J, mut d: Dice, depth: u64, mut room: u64) -> J {
+    if room == 0 { return .Null }
+    room -= 1
     let schema = if depth < 6 && given.is_object() { given.clone() } else { J.Obj([]) }
     if schema.has("const") { return schema.get("const") }
     let choices = schema.list("enum")
     if choices.len() > 0 { return choices[d.below(choices.len())].clone() }
     let kinds = schema.texts("type")
     let kind = if schema.get("type") is .Str(t) { t.clone() } else if kinds.len() > 0 { kinds[0].clone() } else { "" }
-    let low = schema.num("minimum") ?? ((schema.num("exclusiveMinimum") ?? -1.0) + 1.0)
-    let high = std.num.max(low, schema.num("maximum") ?? ((schema.num("exclusiveMaximum") ?? (low + 11.0)) - 1.0))
+    let low = clip(schema.num("minimum") ?? ((schema.num("exclusiveMinimum") ?? -1.0) + 1.0), -1.0e15, 1.0e15)
+    let high = clip(schema.num("maximum") ?? ((schema.num("exclusiveMaximum") ?? (low + 11.0)) - 1.0), low, std.num.max(low, 1.0e15))
     match kind {
         "integer" => .Int(low.to_i64() + d.below((high.to_i64() - low.to_i64()).to_u64() + 1).to_i64())
         "number" => .Num(d.between(low, high))
@@ -707,8 +715,9 @@ fn legal(given: J, mut d: Dice, depth: u64) -> J {
             let out: Vec<J> = []
             let seen: Vec<str> = []
             for i in 0..least * 4 {
-                let one = legal(schema.get("items"), mut d, depth + 1)
-                if out.len() < least && (!schema.truthy("uniqueItems") || !seen.contains(one.loose())) {
+                if out.len() == least || room == 0 { break }
+                let one = legal(schema.get("items"), mut d, depth + 1, mut room)
+                if !schema.truthy("uniqueItems") || !seen.contains(one.loose()) {
                     seen.push(one.loose())
                     out.push(one)
                 }
@@ -718,7 +727,10 @@ fn legal(given: J, mut d: Dice, depth: u64) -> J {
         "null" => .Null
         _ => {
             let out = J.Obj([])
-            for k in schema.texts("required") { out.set(k, legal(schema.get("properties").get(k), mut d, depth + 1)) }
+            for k in schema.texts("required") {
+                if room == 0 { break }
+                out.set(k, legal(schema.get("properties").get(k), mut d, depth + 1, mut room))
+            }
             out
         }
     }
@@ -729,7 +741,8 @@ fn spare_move(options: Vec<Action>, refused_: Vec<(str, J, str)>, mut d: Dice) -
     if options.len() == 0 { return out }
     for turn in 0..40 {
         let o = options[d.below(options.len())].clone()
-        out = (o.name.clone(), if o.schema.truth() { legal(o.schema, mut d, 0) } else { J.Obj([]) })
+        let room: u64 = 400
+        out = (o.name.clone(), if o.schema.truth() { legal(o.schema, mut d, 0, mut room) } else { J.Obj([]) })
         let before = false
         for r in refused_ { if r.0 == out.0 && r.1.loose() == out.1.loose() { before = true } }
         if !before { break }
@@ -753,11 +766,11 @@ fn S.game_say(mut s: S, c: Choice) needs { std.sys.Clock } {
     // Fala de lance velho não sai; a do fim espera a vez.
     if !c.line.is_empty() && (ends || mono() - s.games.told_at >= TALK_EVERY_S) { s.games.line = .Some((c.line.clone(), mono() + (if ends { 30.0 } else { 8.0 }))) }
 }
-fn game_scores(a: App) -> J needs { std.sys.Fs } {
-    let j = read_json("${a.cfg.profile}/jogos.json") ?? .Null
+fn game_scores(a: App) -> J needs { World } {
+    let j = read_state("${a.cfg.profile}/jogos.json") ?? .Null
     if j.is_object() { j } else { .Obj([]) }
 }
-fn game_score(a: App, name: str) -> str needs { std.sys.Fs } {
+fn game_score(a: App, name: str) -> str needs { World } {
     let x = game_scores(a).get(name)
     if !x.truth() { return "" }
     let won = x.whole("ganhei") ?? 0

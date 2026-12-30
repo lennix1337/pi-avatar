@@ -136,7 +136,8 @@ pub fn Wire.close(move w: Wire) needs { Ssl, std.sys.Net } {
 // --- um pedido HTTP
 
 /// `http://host:porta/caminho` → se é seguro, o host, a porta e o caminho.
-fn split_url(url: str) -> (bool, str, u16, str) {
+fn split_url(url: str) -> (bool, str, u16, str) fails { Lost } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail lost("sem um endereço http") }
     let safe = url.starts_with("https://")
     let rest = url[(if safe { 8 } else { 7 })..].clone()
     let slash = rest.find("/") ?? rest.len()
@@ -156,7 +157,7 @@ pub fn head_end(rx: [u8]) -> u64 {
 /// O corpo da resposta. Tudo que não é 2xx é falha, como no `urlopen`. `body`: nada para GET.
 pub fn fetch(tls: u64, url: str, headers: [(str, str)], body: Option<str>, seconds: f64) -> Vec<u8> needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } fails { Lost } {
     let until = mono() + seconds
-    let (safe, host, port, target) = split_url(url)
+    let (safe, host, port, target) = split_url(url)?
     let w = Wire.open(tls, host, port, safe, until)?
     let got = try { exchange(w, host, port, target, headers, body, until)? }
     w.close()
@@ -176,6 +177,7 @@ fn exchange(w: Wire, host: str, port: u16, target: str, headers: [(str, str)], b
     match reply.framing {
         .Empty => ()
         .Sized(len) => {
+            if len > 67_108_864 { fail lost("resposta grande demais") }
             while rx.len() < len { if w.read(mut rx, until)? == 0 { fail lost("resposta cortada") } }
             out = rx.view_of()[0..len].to_vec()
         }

@@ -208,9 +208,9 @@ pub fn when(text: str, now: f64) -> Option<f64> needs { std.sys.Clock } {
     if day > days_in(l.year + 1, month) { .None } else { .Some(moment(l.year + 1, month, day, hour, minute, 0)) }
 }
 pub struct Reminders { path: str, items: Vec<(f64, str)> }
-pub fn Reminders.open(path: str) -> Reminders needs { std.sys.Fs } {
+pub fn Reminders.open(path: str) -> Reminders needs { World } {
     let r = Reminders { path: path.clone(), items: [] }
-    for i in (read_json(path) ?? .Null).items() {
+    for i in (read_state(path) ?? .Null).items() {
         let two = i.items()
         if two.len() == 2 { if two[0].number() is .Some(at) { r.items.push((at, two[1].shown())) } }
     }

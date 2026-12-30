@@ -25,7 +25,8 @@ fn days_of(year: i64, month: i64, day: i64) -> i64 {
 }
 pub fn local(at: f64) -> Local needs { std.sys.Clock } {
     let offset = offset_at(at)
-    let t = at.floor().to_i64() + offset
+    // Uma data estragada não passa do calendário.
+    let t = clip(at, -6.0e10, 2.5e11).floor().to_i64() + offset
     let days = floor_div(t, 86_400)
     let left = t - days * 86_400
     let z = days + 719_468
@@ -128,6 +129,14 @@ pub fn write_whole(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
         std.sys.Fs.write_atomic(path, data)?
     }
     done is .Ok(_)
+}
+/// O que ela mesma gravou. Um arquivo estragado sai do caminho, com outro nome, em vez de ser trocado por um vazio na próxima gravação.
+pub fn read_state(path: str) -> Option<J> needs { World } {
+    if !exists(path) { return .None }
+    if read_json(path) is .Some(j) { if j.is_object() || j.is_list() { return .Some(j) } }
+    note("companion", "$path está estragado; guardei como $path.estragado")
+    std.sys.Fs.rename(path, "$path.estragado") catch { _ => note("companion", "$path não saiu do lugar") }
+    .None
 }
 pub fn read_json(path: str) -> Option<J> needs { std.sys.Fs } { parsed(std.sys.Fs.read(path) catch { _ => return .None }) }
 pub fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

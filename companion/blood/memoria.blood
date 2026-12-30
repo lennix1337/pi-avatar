@@ -28,9 +28,9 @@ priv fn dedupe(items: Vec<str>, limit: u64) -> Vec<str> {
 }
 pub fn last_of<T: std.Clone>(items: Vec<T>, n: u64) -> Vec<T> { if items.len() > n { items.slice(items.len() - n, items.len()) } else { items.clone() } }
 
-pub fn Memory.open(path: str, window: i64, after: i64) -> Memory needs { std.sys.Fs } {
+pub fn Memory.open(path: str, window: i64, after: i64) -> Memory needs { World } {
     let m = Memory { path: path.clone(), window: window.to_u64(), after }
-    let .Some(raw) = read_json(path) else { return m }
+    let .Some(raw) = read_state(path) else { return m }
     if !raw.is_object() { return m }
     m.facts = raw.texts("facts")
     m.jokes = raw.texts("jokes")

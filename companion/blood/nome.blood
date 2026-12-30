@@ -172,7 +172,7 @@ pub fn Name.open(folder: str, net: NameNet) -> Name needs { std.sys.Fs } {
     let was = z.get("general").floats()
     let same_net = was.len() == net.general.len()
     if same_net { for i in 0..was.len() { if was[i].to_f64() != net.general[i] { same_net = false } } }
-    if his.len() > 0 && same_net { n.his = .Some([v.to_f64() for v in his]) }
+    if his.len() == net.general.len() && same_net { n.his = .Some([v.to_f64() for v in his]) }
     n
 }
 fn parts_of(z: Box_, name: str) -> Vec<Vec<f32>> {
@@ -180,7 +180,7 @@ fn parts_of(z: Box_, name: str) -> Vec<Vec<f32>> {
     let out: Vec<Vec<f32>> = []
     let at: u64 = 0
     for n in z.get("${name}_n").wholes() {
-        let end = std.num.min(all.len(), at + n.to_u64())
+        let end = at + std.num.min(all.len() - at, std.num.max(n, 0).to_u64())
         out.push([v / 32767.0f32 for v in all.view_of()[at..end]])
         at = end
     }

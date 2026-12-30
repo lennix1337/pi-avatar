@@ -29,9 +29,9 @@ struct Told { told: Vec<(str, f64)> = [], quiet: Vec<str> = [], muted: Vec<str> 
 /// `held`: o que ela guardou agora, e por quê.
 pub struct Avisos { path: str, held: Vec<(str, str)> = [], before: Option<Told> = .None, now: Told = Told {} }
 
-pub fn Avisos.open(path: str) -> Avisos needs { std.sys.Fs } {
+pub fn Avisos.open(path: str) -> Avisos needs { World } {
     let v = Avisos { path: path.clone() }
-    let .Some(j) = read_json(path) else { return v }
+    let .Some(j) = read_state(path) else { return v }
     for p in j.get("told").pairs() { v.now.told.push((p.key.clone(), p.value.number() ?? 0.0)) }
     v.now.quiet = j.texts("quiet")
     v.now.muted = j.texts("muted")
@@ -174,7 +174,7 @@ priv fn Avisos.learn(mut v: Avisos, m: Notice) needs { std.sys.Clock } {
     if among(["sale", "site", "up", "todo", "views"], kind) && v.now.known is .Some(before) {
         let k = before.clone()
         match kind {
-            "sale" => k.sales = (std.num.parse_u64(value) ?? 0).to_i64()
+            "sale" => k.sales = std.num.min(std.num.parse_u64(value) ?? 0, 1_000_000_000).to_i64()
             "site" => k.down.push(value)
             "up" => {
                 let left: Vec<str> = []
@@ -186,7 +186,7 @@ priv fn Avisos.learn(mut v: Avisos, m: Notice) needs { std.sys.Clock } {
                 k.todo = last_of(k.todo, 60)
             }
             _ => {
-                let bar = value.rfind("|") ?? 0
+                let bar = value.rfind("|") catch { _ => return }
                 for x in mut k.views { if x.0 == value[0..bar] { x.1 = (std.num.parse_u64(value[bar + 1..]) ?? 0).to_i64() } }
             }
         }

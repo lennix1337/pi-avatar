@@ -10,9 +10,9 @@ pub struct Named { name: str, how: str, used: i64 }
 /// Os movimentos que ela batizou, em palavras, ao lado da memória. `how`: o último, para "de novo". `last`: a frase que ainda aceita uma etiqueta solta; `riders`: as que esperam por ela.
 pub struct Moves { path: str, items: Vec<Named> = [], ids: i64 = 0, shown: Option<(i64, str)> = .None, failed: str = "", how: str = "", moved: bool = false, may_show: bool = false, last: u64 = 0, out: bool = false, riders: Vec<Segment> = [] }
 
-pub fn Moves.open(path: str) -> Moves needs { std.sys.Fs } {
+pub fn Moves.open(path: str) -> Moves needs { World } {
     let m = Moves { path: path.clone() }
-    for i in (read_json(path) ?? .Null).items() {
+    for i in (read_state(path) ?? .Null).items() {
         if !i.has("name") || !i.has("how") {
             m.items = []
             break

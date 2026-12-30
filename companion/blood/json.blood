@@ -5,6 +5,7 @@ pub enum J { Null, Bool(bool), Int(i64), Num(f64), Str(str), Arr(Vec<J>), Obj(Ve
 pub struct Pair { key: str, value: J }
 
 pub fn bytes_of(text: str) -> [u8] from { text } { text }
+pub const BIGGEST: i64 = 1_000_000_000_000_000
 pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
 /// O texto inteiro como um valor, ou nada.
@@ -79,8 +80,9 @@ pub fn J.str_at(j: J, key: str) -> Option<str> {
 pub fn J.text(j: J, key: str) -> str { j.str_at(key) ?? "" }
 pub fn J.number(j: J) -> Option<f64> { match j { .Int(n) => .Some(n.to_f64()), .Num(n) => .Some(n), .Bool(b) => .Some(if b { 1.0 } else { 0.0 }), _ => .None } }
 pub fn J.num(j: J, key: str) -> Option<f64> { if j.at(key) is .Some(v) { v.number() } else { .None } }
+/// Um inteiro de fora, longe dos limites da conta: somar um a ele nunca estoura.
 pub fn J.whole(j: J, key: str) -> Option<i64> {
-    if j.at(key) is .Some(v) { match v { .Int(n) => .Some(n), .Num(n) => .Some(n.to_i64()), _ => .None } } else { .None }
+    if j.at(key) is .Some(v) { match v { .Int(n) => .Some(std.num.max(-BIGGEST, std.num.min(n, BIGGEST))), .Num(n) => .Some(clip(n, -1.0e15, 1.0e15).to_i64()), _ => .None } } else { .None }
 }
 /// `is True`, e nada parecido.
 pub fn J.yes(j: J, key: str) -> bool { if j.at(key) is .Some(v) { v is .Bool(true) } else { false } }

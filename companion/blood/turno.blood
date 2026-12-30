@@ -571,6 +571,8 @@ fn speak_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start, mut end: Out
 /// O modelo falhou ou repetiu uma fala antiga: sai o que já estava pronto.
 fn say_plain(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start, worded: bool) needs { World } fails { Stopped } { if x.trigger is .Some(t) { if !worded && !t.plain.is_empty() { say_text(a, st, me, t.plain)? } } }
 fn prepare(a: App, st: view Shared<Mutex<S>>, me: u64, prompt: str, mut end: Outcome) -> str needs { World } fails { Stopped } {
+    // Antes de montar a pergunta: se o processo caiu, é nesta que a memória vai. Quem pergunta conta a falha.
+    pi_open(a, st, CHAT) catch { _ => () }
     if (locked(a, st) { mut s => s.talk.turns >= a.cfg.reset_session_after }) {
         pi_fresh(a, st, me, CHAT) catch { e => match e {
             .Stopped => fail Stopped {}

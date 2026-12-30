@@ -52,6 +52,11 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         s.pis[k].input = child.input
         s.pis[k].run += 1
         s.pis[k].idle = true
+        // O processo novo não sabe de nada: a próxima pergunta leva a memória.
+        if k == CHAT {
+            s.talk.seed = true
+            s.talk.turns = 0
+        }
         let _ = s.spawn(.ReadPi(k, s.pis[k].run, child))
         s.stir()
     }

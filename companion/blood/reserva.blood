@@ -71,7 +71,7 @@ fn Reserve.say(r: Reserve, text: str, emotion: str, lang: str, steps: i64, mut d
     one.f32s("style_dp", r.pace_shape, r.pace)
     one.f32s("text_mask", [1, 1, n], mask)
     one.run_far()?
-    let long = one.first()?[0].to_f64() / (pace_of(emotion) * 1.05)
+    let long = clip(one.first()?[0].to_f64() / (pace_of(emotion) * 1.05), 0.0, 60.0)
     one.end()
     let two_ = r.reader.ask()
     two_.i64s("text_ids", [1, n], ids)
