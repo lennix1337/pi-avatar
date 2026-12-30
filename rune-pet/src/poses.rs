@@ -43,8 +43,8 @@ pub struct EvaluatedPose {
     /// The whole of her turned about the point he holds her by, in metres of the world.
     pub tilt: f32,
     pub pivot: glam::Vec2,
-    /// She is on the ground: her skirt and hair lie on it.
-    pub floor: bool,
+    /// How high the ground or the bed is that she lies on: her skirt and hair lie on it too.
+    pub floor: Option<f32>,
     pub expressions: HashMap<&'static str, f32>,
     /// What she holds and the signs around her.
     pub props: Vec<Shown>,
@@ -587,7 +587,7 @@ impl PoseBlender {
         if std::mem::replace(&mut self.gestures_seen, count) != count || input.cue.is_some_and(|c| c.whole) {
             self.free.end();
         }
-        self.free.step(dt_sec, input.cue.is_none() && !matches!(input.target_pose, "sit" | "sleep_sit"));
+        self.free.step(dt_sec, input.cue.is_none() && !matches!(input.target_pose, "sit" | "sleep_sit" | "sleep_bed"));
 
         self.acting = self.motion.acting();
         self.free.acting(&mut self.acting);
@@ -599,7 +599,7 @@ impl PoseBlender {
         }
         self.clip_face_weight += (f32::from(face.is_some()) - self.clip_face_weight) * (1.0 - (-dt_sec * 8.0).exp());
 
-        let droop = f32::from(input.eyes_closed && input.target_pose != "sleep_sit");
+        let droop = f32::from(input.eyes_closed && !matches!(input.target_pose, "sleep_sit" | "sleep_bed"));
         self.droop += (droop - self.droop) * (1.0 - (-dt_sec * 1.8).exp());
 
         let soft = f32::from(self.motion.at_ease() && input.petting_intensity < 0.1);
@@ -873,7 +873,7 @@ impl PoseBlender {
             root_bob_y: sec_bob_y * made_up,
             tilt: 0.0,
             pivot: glam::Vec2::ZERO,
-            floor: false,
+            floor: None,
             expressions,
             props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
             clouds: if forced_preview { Vec::new() } else { self.acting.clouds.clone() },

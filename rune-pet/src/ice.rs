@@ -52,6 +52,8 @@ pub enum Shape {
     Frost,
     /// A little sofa on the floor, `tall` pixels to where she sits; `mirror` when it looks to the left.
     Seat,
+    /// Her bed, its head at the left end, or at the right one with `mirror`. `cover`: how far the blanket is over her, 0 to 1.
+    Bed { cover: f32 },
     /// Small lights that keep her company.
     Spirits,
     /// Snow that winds up around her when she leaves the desktop; `mirror` when she comes back out of it.
@@ -59,6 +61,13 @@ pub enum Shape {
     /// What her skates leave on the floor: from `at` so many pixels back, where she was `older` seconds before. `spray`:
     /// how much of it they throw up, 1 when she brakes.
     Trail { back: f32, older: f32, spray: f32 },
+}
+
+impl Shape {
+    /// She sits or lies on it.
+    pub fn holds_her(&self) -> bool {
+        matches!(self, Self::Seat | Self::Bed { .. })
+    }
 }
 
 /// What a piece keeps up with while it lasts.
@@ -142,7 +151,16 @@ impl Ice {
 
     /// Something of it is on its way. What she sits on has grown and only glitters, for as long as she sits there.
     pub fn moves(&self) -> bool {
-        self.has(|p| !matches!(p.shape, Shape::Frost | Shape::Seat) || p.t < 6.0 || p.t > p.until)
+        self.has(|p| !(p.shape == Shape::Frost || p.shape.holds_her()) || p.t < 6.0 || p.t > p.until)
+    }
+
+    /// The blanket comes up over her when she sleeps, and goes back when she sits up.
+    pub fn tuck(&mut self, dt: f32, asleep: bool) {
+        for p in &mut self.pieces {
+            if let Shape::Bed { cover } = &mut p.shape {
+                *cover = (*cover + if asleep { dt / 1.6 } else { -dt / 0.7 }).clamp(0.0, 1.0);
+            }
+        }
     }
 
     /// How old her last mark on the floor is.
@@ -433,6 +451,15 @@ pub(crate) fn around(i: usize, sides: usize, turn: f32) -> (f32, f32) {
     (std::f32::consts::TAU * (i as f32 + turn) / sides as f32).sin_cos()
 }
 
+/// Smoothly from each of the points to the next one.
+fn along(points: &[(f32, f32)]) -> impl Fn(f32) -> f32 + '_ {
+    move |x| {
+        let i = points.iter().rposition(|p| p.0 <= x).unwrap_or(0).min(points.len() - 2);
+        let (a, b) = (points[i], points[i + 1]);
+        a.1 + (b.1 - a.1) * smooth((x - a.0) / (b.0 - a.0))
+    }
+}
+
 impl Work {
     fn random(&mut self) -> f32 {
         self.seed = self.seed.wrapping_add(1);
@@ -594,6 +621,7 @@ impl Work {
             Shape::Shield => self.shield(p, at),
             Shape::Frost => self.frost(p, at, place.k),
             Shape::Seat => self.seat(p, at, p.tall / place.k),
+            Shape::Bed { cover } => self.bed(p, at, p.tall / place.k, cover),
             Shape::Spirits => self.spirits(p, at),
             Shape::Flurry => self.flurry(p, at),
             Shape::Trail { back, older, spray } => self.trail(p, at, back / place.k, older, spray, p.at.0 / place.k),
@@ -970,21 +998,7 @@ impl Work {
         self.grown = (p.t / 0.55).min(1.0);
         let turn = Quat::from_rotation_y(if p.mirror { -SEAT_TURN } else { SEAT_TURN });
         let q = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z);
-        // Boxes with their edges cut off: half width, from and to in height, back and front.
-        let mut block = |x: f32, half: f32, (low, high): (f32, f32), (back, front): (f32, f32), clear: f32| {
-            const CUT: f32 = 0.03;
-            let ring = |y: f32, k: f32| [(-half + k, front), (half - k, front), (half, front - k), (half, back + k), (half - k, back), (-half + k, back), (-half, back + k), (-half, front - k)].map(|(dx, z)| q(x + dx, y, z));
-            let (foot, waist, top) = (ring(low, 0.012), ring(high - CUT, 0.012), ring(high, CUT));
-            // The upper face is smaller: its edge is the cut.
-            let shrink = |r: [Vec3; 8]| { let m = r.iter().sum::<Vec3>() / 8.0; r.map(|v| m + (v - m) * 0.93) };
-            let top = shrink(top);
-            for i in 0..8 {
-                let j = (i + 1) % 8;
-                self.quad([foot[i], foot[j], waist[j], waist[i]], clear);
-                self.quad([waist[i], waist[j], top[j], top[i]], clear);
-                self.tri([top[i], top[j], (top[0] + top[2] + top[4] + top[6]) * 0.25], clear);
-            }
-        };
+        let mut block = |x: f32, half: f32, tall: (f32, f32), deep: (f32, f32), clear: f32| self.block(&q, x, half, tall, deep, clear);
         block(0.0, 0.37, (0.03, tall - 0.05), (-0.40, 0.05), 1.0);
         for s in [-1.0f32, 1.0] {
             block(0.42 * s, 0.06, (0.0, tall + 0.12), (-0.43, 0.09), 0.95);
@@ -1014,6 +1028,156 @@ impl Work {
                 let [a, b] = [0, 1].map(|n| hash(p.seed, 70 + i * 2 + n));
                 let shine = (p.t * (0.35 + 0.4 * a) + b * 9.0).sin().max(0.0).powi(14);
                 self.star(q(0.5 * (2.0 * a - 1.0), tall * (0.35 + 0.8 * b), 0.1), 0.045, a, shine);
+            }
+        }
+    }
+
+    /// A box with its edges cut off, set down by `q`: half its width, from and to in height, back and front.
+    fn block(&mut self, q: &impl Fn(f32, f32, f32) -> Vec3, x: f32, half: f32, (low, high): (f32, f32), (back, front): (f32, f32), clear: f32) {
+        const CUT: f32 = 0.03;
+        let ring = |y: f32, k: f32| [(-half + k, front), (half - k, front), (half, front - k), (half, back + k), (half - k, back), (-half + k, back), (-half, back + k), (-half, front - k)].map(|(dx, z)| q(x + dx, y, z));
+        let (foot, waist, top) = (ring(low, 0.012), ring(high - CUT, 0.012), ring(high, CUT));
+        // The upper face is smaller: its edge is the cut.
+        let middle = top.iter().sum::<Vec3>() / 8.0;
+        let top = top.map(|v| middle + (v - middle) * 0.93);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            self.quad([foot[i], foot[j], waist[j], waist[i]], clear);
+            self.quad([waist[i], waist[j], top[j], top[i]], clear);
+            self.tri([top[i], top[j], (top[0] + top[2] + top[4] + top[6]) * 0.25], clear);
+        }
+    }
+
+    /// Something soft over a grid of points, lit from one point to the next so that it has no edges.
+    fn cloth<const W: usize>(&mut self, rows: &[[Vec3; W]], color: impl Fn(usize, usize) -> Vec3) {
+        let n = rows.len();
+        let light = |i: usize, j: usize| {
+            let (a, b) = (rows[(i + 1).min(n - 1)][j] - rows[i.saturating_sub(1)][j], rows[i][(j + 1).min(W - 1)] - rows[i][j.saturating_sub(1)]);
+            let normal = a.cross(b).normalize_or(Vec3::Y);
+            let normal = if normal.z + normal.y < 0.0 { -normal } else { normal };
+            0.42 + 0.62 * normal.dot(Vec3::new(-0.42, 0.74, 0.52)).max(0.0)
+        };
+        for i in 0..n - 1 {
+            for j in 0..W - 1 {
+                let corner = |i: usize, j: usize| (rows[i][j], (color(i, j) * light(i, j)).min(Vec3::ONE));
+                let [a, b, c, d] = [corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)];
+                for v in [[a, b, c], [a, c, d]] {
+                    self.blend(v.map(|p| p.0), v.map(|p| p.1), [smooth((self.grown - 0.55) * 2.4) * (1.0 - self.broken * 2.5).max(0.0); 3]);
+                }
+            }
+        }
+    }
+
+    /// Her bed: a frame of ice with points along its back, highest at the head, a mattress of snow, a pillow and a blanket
+    /// of night sky that she pulls up when she sleeps.
+    fn bed(&mut self, p: &Piece, at: Vec3, tall: f32, cover: f32) {
+        (self.low, self.high, self.middle, self.ground) = (at.y, tall + 0.4, at + Vec3::Y * tall * 0.6, at.y);
+        self.grown = (p.t / 0.55).min(1.0);
+        let side = if p.mirror { 1.0 } else { -1.0 };
+        let q = |x: f32, y: f32, z: f32| at + Vec3::new(x * side, y, z);
+        const BACK: f32 = -0.74;
+        // Four feet, the frame, and the two ends.
+        for x in [-0.66f32, 0.66] {
+            for z in [BACK + 0.08, 0.0] {
+                self.prism(q(x, 0.0, z), q(x, tall - 0.24, z), 0.035, 0.06, 6, Vec3::X, 1.0, 1.0);
+            }
+        }
+        self.block(&q, 0.0, 0.73, (tall - 0.25, tall - 0.11), (BACK, 0.075), 1.0);
+        self.block(&q, 0.755, 0.04, (tall - 0.33, tall + 0.2), (BACK - 0.02, 0.09), 0.95);
+        self.block(&q, -0.755, 0.04, (tall - 0.33, tall + 0.03), (BACK - 0.02, 0.09), 0.95);
+        const POINTS: usize = 13;
+        for i in 0..POINTS {
+            let (x, c) = (-0.70 + 1.40 * i as f32 / (POINTS - 1) as f32, hash(p.seed, 40 + i as u32));
+            let up = 0.5 + 0.5 * x / 0.70;
+            let long = (0.17 + 0.44 * up * up + 0.08 * (c - 0.5)) * smooth((p.t - 0.18 - 0.12 * (1.0 - up)) / 0.4);
+            let base = q(x, tall - 0.13, BACK - 0.03 * (i % 2) as f32);
+            let way = Vec3::new(0.10 * x * side, 1.0, -0.10).normalize();
+            self.prism(base, base + way * long * 0.8, 0.062, 0.07, 6, Vec3::X, 0.7, 0.95);
+            self.prism(base + way * long * 0.8, base + way * long, 0.07, 0.0, 6, Vec3::X, 0.7, 0.95);
+        }
+        // The mattress, rounded at its edges.
+        let white = Vec3::new(0.80, 0.90, 1.0);
+        let slab: Vec<[Vec3; 7]> = (0..=10).map(|i| {
+            let x = -0.71 + 1.42 * i as f32 / 10.0;
+            let round = 0.02 * f32::from(i == 0 || i == 10);
+            [(BACK + 0.03, -0.12), (BACK + 0.03, -0.03), (BACK + 0.07, 0.0), (-0.35, 0.004), (0.02, 0.0), (0.066, -0.035), (0.07, -0.12)].map(|(z, y)| q(x, tall + y - round, z))
+        }).collect();
+        self.cloth(&slab, |_, _| white);
+        // The pillow: full in the middle, thin at its corners, and pressed where her head is.
+        let pillow: Vec<[Vec3; 9]> = (0..=8).map(|i| {
+            let u = i as f32 / 4.0 - 1.0;
+            std::array::from_fn(|j| {
+                let v = j as f32 / 4.0 - 1.0;
+                let full = ((1.0 - u.powi(4)) * (1.0 - v.powi(4))).max(0.0).sqrt();
+                let pressed = 0.028 * cover * (-(u * u + v * v) * 2.6).exp();
+                let ears = 1.0 + 0.06 * (u * v).abs();
+                q(0.535 + 0.165 * u * ears, tall + 0.004 + 0.085 * full - pressed, -0.36 + 0.27 * v * ears)
+            })
+        }).collect();
+        self.cloth(&pillow, |_, _| Vec3::new(0.90, 0.93, 1.0));
+        self.blanket(p, tall, smooth(cover), &q);
+        if cover > 0.6 && self.broken == 0.0 {
+            self.dreams(p.t, q(0.60, tall + 0.30, 0.0), side, smooth((cover - 0.6) * 2.5));
+        }
+        self.mist(p, at, 1.1, 11);
+        self.dust(p, at + Vec3::Y * tall * 0.7, 1.5, tall + 0.3, 30);
+    }
+
+    /// Folded at her feet, or up to her waist and down over the front of the bed.
+    fn blanket(&mut self, p: &Piece, tall: f32, over: f32, q: &impl Fn(f32, f32, f32) -> Vec3) {
+        const LONG: usize = 18;
+        const DEEP: usize = 23;
+        let from = -0.36 + 0.46 * over;
+        let breath = 0.006 * (p.t * std::f32::consts::TAU / 4.5).sin();
+        // How high she is under it, from her feet to her waist. Her boots lie at the back, so it stays high there too.
+        let body = along(&[(-0.71, 0.24), (-0.66, 0.33), (-0.45, 0.37), (-0.28, 0.39), (-0.10, 0.39), (0.04, 0.34), (0.12, 0.30)]);
+        let rows: Vec<[Vec3; DEEP]> = (0..=LONG).map(|i| {
+            let x = -0.705 + (from + 0.705) * i as f32 / LONG as f32;
+            let high = 0.045 + (body(x) + breath - 0.045) * over;
+            // Its hem is turned back.
+            let fold = if i >= LONG - 2 { 0.016 } else { 0.0 };
+            std::array::from_fn(|j| {
+                let v = j as f32 / (DEEP - 1) as f32;
+                // Over her: from behind her, up, and down to the edge of the bed; then it hangs.
+                let hang = ((v - 0.78) / 0.22).max(0.0);
+                let z = -0.70 + (0.79 + 0.09 * over) * (v / 0.78).min(1.0);
+                // Her knees come forward: it stays high almost to the edge, then goes down round.
+                let edge = ((z + 0.10) / 0.28).clamp(0.0, 1.0);
+                let hill = smooth((z + 0.70) / 0.10) * (1.0 - edge * edge).sqrt();
+                let crease = 0.007 * ((x * 23.0 + z * 9.0).sin() + (x * 11.0 - z * 17.0).sin()) * over;
+                let wave = 0.012 * (x * 21.0 + 1.3).sin() * hang;
+                let y = 0.022 + (high - 0.022) * hill + crease + fold - hang * hang * 0.02 - hang * (0.17 + 0.02 * (x * 17.0).sin());
+                q(x, tall + y, z + wave + 0.015 * hang + fold * 0.6)
+            })
+        }).collect();
+        let (night, dusk, trim) = (Vec3::new(0.055, 0.13, 0.46), Vec3::new(0.22, 0.20, 0.72), Vec3::new(0.72, 0.86, 1.0));
+        self.cloth(&rows, |i, j| if i >= LONG - 2 || j == DEEP - 1 { trim } else { night.lerp(dusk, i as f32 / LONG as f32) });
+        // Snowflakes sewn on it.
+        let shown = smooth((self.grown - 0.7) * 3.0) * (1.0 - self.broken * 2.5).max(0.0);
+        for (n, (i, j)) in [(3, 12), (7, 17), (9, 10), (12, 14), (14, 18), (4, 19), (15, 9)].into_iter().enumerate() {
+            self.star(rows[i][j] + Vec3::Z * 0.012, 0.024 + 0.010 * (n % 3) as f32, 0.2 * n as f32, 0.75 * shown);
+        }
+    }
+
+    /// The letters of her sleep, one after the other.
+    fn dreams(&mut self, t: f32, from: Vec3, side: f32, light: f32) {
+        for n in 0..3 {
+            let life = (t / 4.5 + n as f32 / 3.0).fract();
+            let size = 0.030 + 0.040 * life;
+            let at = from + Vec3::new(-side * (0.05 + 0.10 * life) + 0.025 * (life * 7.0 + n as f32).sin(), 0.05 + 0.36 * life, 0.05);
+            let alpha = light * smooth(life * 5.0) * smooth((1.0 - life) * 3.0);
+            let (s, c) = (0.22 * (life * 5.0 + n as f32 * 2.0).sin()).sin_cos();
+            let put = |x: f32, y: f32, z: f32| at + Vec3::new((x * c - y * s) * size, (x * s + y * c) * size, z);
+            // The dark one behind it is for a white window.
+            for (thick, color, z) in [(0.34f32, Vec3::new(0.05, 0.10, 0.40), 0.0), (0.17, Vec3::new(0.80, 0.92, 1.0), 0.002)] {
+                for (a, b) in [((-1.0f32, 1.0f32), (1.0f32, 1.0f32)), ((1.0, 1.0), (-1.0, -1.0)), ((-1.0, -1.0), (1.0, -1.0))] {
+                    let way = Vec3::new(b.0 - a.0, b.1 - a.1, 0.0).normalize() * thick;
+                    let [a, b] = [Vec3::new(a.0, a.1, 0.0) - way * 0.7, Vec3::new(b.0, b.1, 0.0) + way * 0.7];
+                    let thin = Vec3::new(-way.y, way.x, 0.0);
+                    let v = [a + thin, a - thin, b - thin, b + thin].map(|v| put(v.x, v.y, z));
+                    self.raw([v[0], v[1], v[2]], color, [alpha; 3]);
+                    self.raw([v[0], v[2], v[3]], color, [alpha; 3]);
+                }
             }
         }
     }
