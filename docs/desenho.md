@@ -83,6 +83,9 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - As medidas de cada uma estão em `figure(...)`, em `scripts/figura.mjs`: ele move o corpo e a roupa juntos, sem mexer nos ossos.
 
 - De lado, a testa, a ponta do nariz e o queixo ficam quase numa reta, com a boca para dentro dela. `depth` em `scripts/rosto.mjs` cuida da profundidade: mudar só a frente deixa um focinho que aparece quando ela olha para cima.
+- A mandíbula se confere em cinco vistas: frente, três quartos, perfil, cabeça baixa e erguida. De frente ela afina da altura da boca até o queixo; de lado, a borda de baixo sobe em linha quase reta do queixo até embaixo da orelha. Bochecha larga demais nessa altura vira caixa em três quartos; estreita demais vira um V quando ela abaixa a cabeça (`cheeks` e `short` em cada `build-*.mjs`).
+- O braço dos modelos do VRoid é um quinto comprido demais para este traço. Solto, o cotovelo cai na cintura e o pulso na altura da virilha. `ARM` em `scripts/juntas.mjs` encurta ossos, malha e roupa juntos; a mão guarda o tamanho.
+- Em repouso e em quase todo gesto o cotovelo pende ao lado do corpo. Cotovelo aberto na altura do peito parece quebrado (`hand` em `scripts/anim/act.mjs`).
 - O braço não é um tubo: ombro cheio, estreito antes do cotovelo, antebraço que engorda logo abaixo dele e afina até o punho. A manga segue isso (`armShape` e `elbowFolds` em `scripts/medidas.mjs`).
 - Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e no cotovelo levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
 
