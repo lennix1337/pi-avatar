@@ -74,8 +74,11 @@ const track = (keys, loop) => { const width = keys[0].length - 1, lines = Array.
 const spun = (keys, loop) => { keys.forEach(([, q], i) => { if (i && q.dot(keys[i - 1][1]) < 0) q.set(-q.x, -q.y, -q.z, -q.w); }); const line = track(keys.map(([t, q]) => [t, ...q.toArray()]), loop && keys[0][1].dot(keys.at(-1)[1]) >= 0 ? loop : undefined); return (t) => new Quaternion(...line(loop ? ((t % loop) + loop) % loop : t)).normalize(); };
 const SPLIT = { torso: [["spine", 0.3, 0], ["chest", 0.35, 0.04], ["upperChest", 0.35, 0.08]], look: [["neck", 0.4, 0.02], ["head", 0.6, 0.06]] };
 
-/** Hand target. x grows away from the midline; vectors are in the frame of the named bone. */
-export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => ({ frame, at, points, palm, pole });
+/**
+ * Hand target. x grows away from the midline; vectors are in the frame of the named bone. `pole`: where the elbow goes. An elbow hangs: whatever it
+ * is asked for, it falls towards her side and a little behind it, or her arms would stand out from her like handles.
+ */
+export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => { const long = Math.hypot(...pole); return { frame, at, points, palm, pole: [(pole[0] / long) * 0.8, pole[1] / long - 0.4, pole[2] / long - 0.15] }; };
 const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb", wall: "wall" };
 /** Where the shoulder is from the bones a hand can be placed by, at rest and on the side of that hand. */
 const SHOULDER = Object.fromEntries(["chest", "head", "hips"].map((f) => [f, () => rest().world.leftUpperArm.clone().sub(rest().world[FRAME[f]])]));

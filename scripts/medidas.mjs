@@ -79,7 +79,7 @@ export const armShape = (a, out) => {
 /** How far close cloth stands from the middle of an elbow: `r` elsewhere, and there two flat sides that meet in an edge behind, so that it is a point from every side when it bends, and cloth to fill the fold in front. */
 export const elbowPoint = (a, out, r) => {
   const [back, side] = [-sin(a), abs(cos(a))];
-  return lerp(r, back > 0 ? ((back / 0.0300) ** 1.2 + (side / 0.0210) ** 1.2) ** (-1 / 1.2) : lerp(0.0215, 0.0330, -back), exp(-(((out - 0.330) / 0.021) ** 2)));
+  return lerp(r, back > 0 ? ((back / 0.0285) ** 1.2 + (side / 0.0225) ** 1.2) ** (-1 / 1.2) : lerp(0.0225, 0.0265, -back), exp(-(((out - 0.330) / 0.021) ** 2)));
 };
 /** Folds that cloth keeps at an elbow: ridges that leave its inner side and run out around the arm, and two rings of cloth pushed up over the wrist. */
 export const elbowFolds = (a, out, deep = 0.0026) => {

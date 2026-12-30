@@ -5,7 +5,22 @@ import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
 const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
 /** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
-const TIP = [0.026, 0.016];
+const TIP = [0.012, 0.007];
+
+/**
+ * The arms of the VRoid samples are a fifth too long for the way she is drawn: hanging, her elbow has to be at her waist and her wrist where her legs
+ * begin. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
+ */
+const ARM = 0.8, [SHOULDER, WRIST] = [0.081, 0.546];
+const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
+const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
+const armShare = (skin) => skin.reduce((t, [name, w]) => t + (ofArm(name) ? w : 0), 0);
+export const shorterArm = (skin, p) => drawnIn(armShare(skin), p);
+export const shorterBone = (name, at) => (ofArm(name) ? drawnIn(1, at) : at);
+/** Back to the arm of the sample, for what is measured on a finished file. */
+const drawnOut = (share, p) => { let [x] = p; for (let i = 0; i < 12; i++) x += p[0] - drawnIn(share, [x, 0, 0])[0]; return [x, p[1], p[2]]; };
+export const longerArm = (skin, p) => drawnOut(armShare(skin), p);
+export const longerBone = (name, at) => (ofArm(name) ? drawnOut(1, at) : at);
 
 /**
  * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.

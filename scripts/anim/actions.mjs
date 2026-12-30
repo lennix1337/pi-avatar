@@ -31,8 +31,9 @@ export const fly = (shape, bone, at, ...path) => ({ shape, bone, turn: "camera",
 
 // Hands. x grows away from the midline.
 const side = hand("hips", [0.187, -0.085, 0.065], [-0.02, -1, 0.22], [-1, 0, -0.2], [0.75, 0, -1]);
-export const waist = hand("hips", [0.145, 0.095, 0.01], [-0.35, -0.55, 0.75], [-0.9, -0.1, -0.3], [1, 0.1, -0.35]);
-export const clasp = hand("hips", [0.035, 0.06, 0.158], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [1, -0.1, -0.35]);
+// On the bone of the hip and not at the waist: so near her shoulder her arm would fold double and her elbow stand out at the height of her chest.
+export const waist = hand("hips", [0.172, 0.005, 0.0], [-0.12, -0.62, 0.78], [-1, 0.05, -0.1], [0.72, -0.2, -0.9]);
+export const clasp = hand("hips", [0.035, 0.03, 0.166], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [0.7, -0.35, -0.8]);
 export const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
 export const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
 export const belly = hand("chest", [-0.01, -0.125, 0.168], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);

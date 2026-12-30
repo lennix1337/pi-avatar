@@ -277,9 +277,9 @@ const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
   eye: { wide: 1.12, high: 1.24, slant: 0.03, brow: 0.6, apart: 1.3 },
   mouth: { narrow: 0.70, down: 6 },
-  short: 0.09,
+  short: -0.07,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.10], [1.09], [1.05], [1.0], [0.985], [0.99], [1]],
+  cheeks: [[1.02], [1.035], [1.055], [1.045], [1.01], [0.99], [1]],
   iris: {
     wide: 1.1, high: 1.25, up: 0.5, size: [12.8, 15.9], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
@@ -295,10 +295,10 @@ const FACE = {
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
   fangs: [146, 366],
   mouthLine: {
-    thick: 1.15, strokes: [[[-12.6, 18.4], [-9.0, 16.2], [-4.6, 15.5], [-1.0, 15.3]], [[1.0, 15.3], [4.6, 15.5], [9.0, 16.2], [12.6, 18.4]]],
-    lip: { colour: "#e2606a", spark: 13.4, shape: "M-9.2 -16.4C-5.6 -15.2 5.6 -15.2 9.2 -16.4C6.4 -12.7 3.2 -11.6 0 -11.6C-3.2 -11.6 -6.4 -12.7 -9.2 -16.4Z" },
+    thick: 1.15, strokes: [[[-12.6, 14.3], [-9.0, 11.8], [-4.6, 10.9], [-1.0, 10.7]], [[1.0, 10.7], [4.6, 10.9], [9.0, 11.8], [12.6, 14.3]]],
+    lip: { colour: "#e2606a", spark: 8.6, shape: "M-9.2 -12.0C-5.6 -10.6 5.6 -10.6 9.2 -12.0C6.4 -7.9 3.2 -6.7 0 -6.7C-3.2 -6.7 -6.4 -7.9 -9.2 -12.0Z" },
   },
-  skin: { ink: "#3c1a20", nose: 36.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
+  skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 
@@ -579,7 +579,7 @@ const petals = [];
 
 // ---- sleeves: a high shoulder, then close to the arm, with cloth to spare at the elbow
 const SLEEVE = { from: 0.066, to: 0.466 };
-const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0445], [0.150, 0.0405], [0.215, 0.0318], [0.275, 0.0262], [0.330, 0.0232], [0.385, 0.0272], [0.482, 0.0250]], armPlace(out))[1];
+const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0400], [0.150, 0.0355], [0.215, 0.0298], [0.275, 0.0258], [0.330, 0.0226], [0.385, 0.0243], [0.482, 0.0212]], armPlace(out))[1];
 /** Where `out` stands between the points of a list, for a curve through them. */
 const placeIn = (list) => (out) => { const i = clamp(list.findLastIndex((x) => out >= x), 0, list.length - 2); return (i + clamp((out - list[i]) / (list[i + 1] - list[i]))) / (list.length - 1); };
 const ARM_AT = [0.060, 0.100, 0.140, 0.178, 0.257, 0.336, 0.390, 0.440, 0.490, 0.530, 0.570];
@@ -606,7 +606,7 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
     const side = abs(u * 2 - 1);
     const end = 0.093 + more + 0.086 * (1 - side ** 1.25);
     const out = lerp(0.080, end, v);
-    const p = armWay(x0, out, a, sleeveRadius(out) + lift + 0.0052 * v + 0.0016);
+    const p = armWay(x0, out, a, sleeveRadius(out) + lift + 0.0030 * v + 0.0016);
     return { at: p.at, way: p.way, skin: shoulderSkin(s, p.at, out) };
   };
   const cap = (more, lift, from, rows) => sheet(24, rows, (u, t) => { const v = lerp(from, 1, t); const p = capAt(u, v, more, lift); return { pos: p.at, uv: [u, 0.004 + 0.992 * v], skin: p.skin }; }, armOut);
@@ -616,20 +616,20 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
 }
 // Deep cuffs, turned back and wider towards the elbow, crimson inside. The upper edge rises to a point on the outer side.
 const CUFF = { from: 0.424, to: 0.520 };
-const cuffRadius = (v) => lerp(0.0420, 0.0315, smooth(-0.1, 1.05, v)) + 0.0016;
+const cuffRadius = (v) => lerp(0.0365, 0.0280, smooth(-0.1, 1.05, v)) + 0.0016;
 const cuffAt = (x0, a, v) => { const out = lerp(CUFF.from - 0.016 * (0.5 + 0.5 * cos(a)) ** 3, CUFF.to, v); return { out, ...armWay(x0, out, a, cuffRadius(v)) }; };
 const cuffs = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(36, 6, (u, v) => { const { at, out } = cuffAt(x0, u * 2 * PI + PI, v); return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.004 + 0.992 * v], skin: armSkin(s, out) }; }, armOut));
 const cuffLinings = cuffs.map((c) => inside(c, 0.0016));
 for (const [s, x0] of [["L", 1], ["R", -1]]) for (const v of [0, 1]) silver.push(piping(steps(36, (t) => { const { at, way, out } = cuffAt(x0, t * 2 * PI, v); return { at, out: way, skin: armSkin(s, out) }; }), 0.0013, 4));
 // Lace falls from inside them over her hands.
 const handSkin = (s, out) => { const t = 0.55 * smooth(0.515, 0.565, out); return mixSkins([[armSkin(s, out), 1 - t], [[[`J_Bip_${s}_Hand`, 1]], t + 1e-6]]); };
-const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0290, 0.052, 11], [0.504, 0.0268, 0.066, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
+const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0262, 0.050, 11], [0.504, 0.0240, 0.063, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
   const a = u * 2 * PI + PI;
   const { at, way } = armWay(x0, out, a, r);
   return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
 }, { long, deep: 0.0082, rows: 4, each: 6 })));
 // And no light goes past the wrist.
-const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0312, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
+const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0278, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
 
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
