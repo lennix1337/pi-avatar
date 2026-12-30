@@ -1,10 +1,9 @@
-// The shell: files that leave her arms and come into them by drag and drop, and what he asks to be opened or shown.
+// The shell: files that leave her arms by drag and drop, and what he asks to be opened or shown.
 //
 // A drag has a thread of its own, joined to the input of the one that has the window: `DoDragDrop` runs its own loop until the
 // drop, and she goes on being drawn meanwhile. That loop turns with mouse messages, which go on to the window that was pressed:
 // so the thread is told of the pointer and the button by a clock.
 #include <windows.h>
-#include <windowsx.h>
 #include <ole2.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -12,7 +11,6 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <atomic>
-#include <deque>
 #include <new>
 #include <string>
 #include <vector>
@@ -28,14 +26,6 @@ std::wstring wide(const char* s, size_t n) {
     int len = n ? MultiByteToWideChar(CP_UTF8, 0, s, (int)n, nullptr, 0) : 0;
     out.resize(len);
     if (len > 0) MultiByteToWideChar(CP_UTF8, 0, s, (int)n, &out[0], len);
-    return out;
-}
-
-std::string utf8(const wchar_t* w, size_t n) {
-    std::string out;
-    int len = n ? WideCharToMultiByte(CP_UTF8, 0, w, (int)n, nullptr, 0, nullptr, nullptr) : 0;
-    out.resize(len);
-    if (len > 0) WideCharToMultiByte(CP_UTF8, 0, w, (int)n, &out[0], len, nullptr, nullptr);
     return out;
 }
 
@@ -115,6 +105,8 @@ DWORD WINAPI errand(void* it) {
 // ------------------------------------------------------------------------------ out of the window
 
 std::atomic<bool> dragging{false};
+/// On the window while a drag of its own goes on: it takes no files then, for these are hers.
+const wchar_t MINE[] = L"rika.drag";
 /// How the last drag ended, until it is asked for.
 std::atomic<int> dragged{-1};
 
@@ -254,79 +246,13 @@ DWORD WINAPI drag(void* it) {
     if (joined) AttachThreadInput(me, d->owner, FALSE);
     HWND window = d->window;
     delete d;
+    RemovePropW(window, MINE);
     dragged = how;
     dragging = false;
     // For the loop to turn, if it waits.
     PostMessageW(window, WM_NULL, 0, 0);
     return 0;
 }
-
-// ------------------------------------------------------------------------------ into the window
-
-struct Step { int kind; std::string files; };
-/// Of the thread that has the window: OLE calls it there.
-std::deque<Step> steps;
-
-/// The files a drag carries; none for any other drag, and for what she herself gives.
-std::string files_of(IDataObject* data) {
-    std::string out;
-    if (!data || dragging) return out;
-    FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM m = {};
-    if (FAILED(data->GetData(&f, &m))) return out;
-    auto drop = (HDROP)m.hGlobal;
-    UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-    for (UINT i = 0; i < count; i++) {
-        UINT len = DragQueryFileW(drop, i, nullptr, 0);
-        std::wstring path(len + 1, L'\0');
-        if (DragQueryFileW(drop, i, &path[0], len + 1) != len) continue;
-        out += utf8(path.c_str(), len);
-        out.push_back('\0');
-    }
-    ReleaseStgMedium(&m);
-    return out;
-}
-
-struct Target final : IDropTarget {
-    LONG n = 1;
-    HWND window;
-    bool files = false;
-    explicit Target(HWND w) : window(w) {}
-    void push(int kind, std::string what = {}) {
-        steps.push_back({kind, std::move(what)});
-        PostMessageW(window, WM_NULL, 0, 0);
-    }
-    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
-        if (id == IID_IUnknown || id == IID_IDropTarget) { *out = this; AddRef(); return S_OK; }
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&n); }
-    STDMETHODIMP_(ULONG) Release() override { ULONG left = InterlockedDecrement(&n); if (!left) delete this; return left; }
-    STDMETHODIMP DragEnter(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
-        files = !files_of(data).empty();
-        *effect = files ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-        if (files) push(1);
-        return S_OK;
-    }
-    STDMETHODIMP DragOver(DWORD, POINTL, DWORD* effect) override {
-        *effect = files ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-        return S_OK;
-    }
-    STDMETHODIMP DragLeave() override {
-        if (files) push(2);
-        files = false;
-        return S_OK;
-    }
-    STDMETHODIMP Drop(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
-        std::string all = files_of(data);
-        *effect = all.empty() ? DROPEFFECT_NONE : DROPEFFECT_COPY;
-        if (files) push(2);
-        files = false;
-        if (!all.empty()) push(3, std::move(all));
-        return S_OK;
-    }
-};
 
 }
 
@@ -375,12 +301,15 @@ int rk_parcel_drag(unsigned long long window, const unsigned char* paths, size_t
             d->w = (int)w;
             d->h = (int)h;
         }
+        HWND own = d->window;
+        SetPropW(own, MINE, (HANDLE)1);
         HANDLE thread = CreateThread(nullptr, 0, drag, d, 0, nullptr);
         if (thread) {
             SetThreadDescription(thread, L"drag");
             CloseHandle(thread);
             return 1;
         }
+        RemovePropW(own, MINE);
         delete d;
     }
     dragging = false;
@@ -388,31 +317,5 @@ int rk_parcel_drag(unsigned long long window, const unsigned char* paths, size_t
 }
 
 int rk_parcel_dragged() { return dragged.load() < 0 ? -1 : dragged.exchange(-1); }
-
-int rk_parcel_accept(unsigned long long window) {
-    if (FAILED(OleInitialize(nullptr))) return 0;
-    auto target = new (std::nothrow) Target((HWND)(uintptr_t)window);
-    if (!target) return 0;
-    bool ok = SUCCEEDED(RegisterDragDrop((HWND)(uintptr_t)window, target));
-    target->Release();
-    return ok;
-}
-
-void rk_parcel_refuse(unsigned long long window) { RevokeDragDrop((HWND)(uintptr_t)window); }
-
-int rk_parcel_next(unsigned* size) {
-    if (steps.empty()) return 0;
-    int kind = steps.front().kind;
-    *size = (unsigned)steps.front().files.size();
-    if (kind != 3) steps.pop_front();
-    return kind;
-}
-
-void rk_parcel_files(unsigned char* out, size_t room) {
-    if (steps.empty()) return;
-    const std::string& all = steps.front().files;
-    memcpy(out, all.data(), all.size() < room ? all.size() : room);
-    steps.pop_front();
-}
 
 }

@@ -207,8 +207,14 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             }
             let around = pictures.update(s, { slot, pw, ph, px => { let _ = rika.Host.overlay(slot, pw.to_u32(), ph.to_u32(), px) } })
             for one in around { let _ = rika.Host.over(one.slot, one.x, one.y, one.w.to_f32(), one.h.to_f32(), one.opacity) }
-            // The device is gone: it comes back in another frame.
-            if !r.render(mut s, w.lib, w.clothes) { rest = 0.1 }
+            let lost = rika.Host.lost() != 0
+            if !r.render(mut s, w.lib, w.clothes) {
+                // The device is gone: it comes back in another frame.
+                lost = true
+                rest = 0.1
+            }
+            // What was laid over her went with the old one.
+            if lost { pictures = rika.around.Pictures {} }
         }
         if rika.Host.wait((std.f64.max(rest, 0.0) * SEC).to_u64()) == 0 { break }
     }
@@ -377,7 +383,17 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Close => { if s.card_open { s.toggle_card() } }
         }
     }
-    if just || card.is_dirty() || card.at != s.card_at {
+    if just || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
+        if was == at { return }
+        if was.height == at.height && was.scale == at.scale {
+            // It goes with her, as it is.
+            card.at = s.card_at
+            let _ = rika.ui.Paint.card_move(at.x, at.y)
+            return
+        }
+        card.at = .None
+    }
+    if card.at is .None {
         card.at = s.card_at
         if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if just { 1 } else { 0 }) }
     }

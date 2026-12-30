@@ -347,43 +347,6 @@ pub fn took_file(mut s: rika.live.State, net: rika.companion.Link, how: DragOutc
     }
 }
 
-// ----------------------------------------------------------------------------- into her arms
-
-/// Files that come over her window from another program.
-pub enum Drop {
-    /// `sees_file`
-    Over(bool)
-    /// `give_file`, or a character to put on.
-    Files(Vec<str>)
-}
-
-/// From now on files can be dropped on this window. On the thread that made it, once.
-pub fn accepts(window: u64) -> bool needs { Sys } { Sys.accept(window) != 0 }
-/// Before the window goes.
-pub fn refuses(window: u64) needs { Sys } { Sys.refuse(window) }
-
-/// What came since the last call, one at a time.
-pub fn next_drop() -> Option<Drop> needs { Sys } {
-    let size: u32 = 0
-    match Sys.next(mut size) {
-        1 => .Some(.Over(true))
-        2 => .Some(.Over(false))
-        3 => {
-            let all: Vec<u8> = Vec.filled(size.to_u64(), 0)
-            Sys.files(mut all)
-            let out: Vec<str> = []
-            let from: u64 = 0
-            for i in 0..all.len() {
-                if all[i] != 0 { continue }
-                out.push(std.text.from_utf8_lossy(all.view_of()[from..i]))
-                from = i + 1
-            }
-            .Some(.Files(out))
-        }
-        _ => .None
-    }
-}
-
 // ------------------------------------------------------------------------------------ drawing
 
 /// It keeps where the sheet is: hence `mut`.
@@ -472,9 +435,4 @@ shareable extern service Sys {
     fn drag(window: u64, paths: [u8], picture: [u8], w: u32, h: u32) -> i32 = "rk_parcel_drag"
     /// How the drag ended, once: 0 let go of, 1 copied, 2 moved, 3 linked; -1 when none ended.
     fn dragged() -> i32 = "rk_parcel_dragged"
-    fn accept(window: u64) -> i32 = "rk_parcel_accept"
-    fn refuse(window: u64) = "rk_parcel_refuse"
-    /// 1 files came over the window, 2 they left it, 3 they were let go there: `files` has them, so many bytes.
-    fn next(mut size: u32) -> i32 = "rk_parcel_next"
-    fn files(mut paths: [u8]) = "rk_parcel_files"
 }

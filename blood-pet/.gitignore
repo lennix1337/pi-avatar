@@ -1,4 +1,5 @@
 *.exe
 *.pdb
-e.txt
 package.lock
+.blood/
+target/

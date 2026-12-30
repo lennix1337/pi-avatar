@@ -1,0 +1,28 @@
+name: blood-pet
+on:
+  pull_request:
+    paths: [blood-pet/**, .github/workflows/blood-pet.yml]
+  push:
+    branches: [main]
+    paths: [blood-pet/**, .github/workflows/blood-pet.yml]
+permissions:
+  contents: read
+concurrency:
+  group: blood-pet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: blood-pet/.blood
+          key: blood-${{ hashFiles('blood-pet/scripts/preparar.ps1') }}
+      - run: pwsh blood-pet/scripts/preparar.ps1
+      - run: pwsh blood-pet/scripts/compilar.ps1
+      # O cartão se desenha sem placa de vídeo: prova que o programa abre e escreve a imagem.
+      - run: |
+          $p = Start-Process blood-pet\target\pi-avatar.exe -ArgumentList '--snap cartao.png --scene card-full' -Wait -PassThru
+          if ($p.ExitCode -or -not (Test-Path cartao.png) -or (Get-Item cartao.png).Length -lt 20000) { throw 'o cartão não saiu' }
