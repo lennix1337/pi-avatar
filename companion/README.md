@@ -42,10 +42,10 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 
 ## Cérebro remoto
 
-`python -m companion --remote` põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
+`blood/bin/cerebro --remote`, um programa em Blood (`blood/`), põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
 `web/dist/rika.js` numa página, ou o `blood-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
 
-- `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
+- `scripts/setup-remote.sh --service` baixa os modelos, compila e prova o programa (`blood/montar.sh`) e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`. O programa de antes fica em `blood/bin/cerebro.anterior`.
 - Com o microfone aberto, ela reconhece o nome pelo som (`remote/wake.py`), junto com a transcrição. Diga "Rika, aprende a minha voz" para ensinar o seu jeito de chamar: leva cerca de um minuto, "chega" pausa, "continua a aula" retoma e "esquece a minha voz" apaga. As gravações ficam só em `<perfil>/voz/jeito.npz`, nesta máquina.
 - `persona_path: "coordenadora"` troca a companhia pela coordenadora: ela lê o quadro do trabalho (`remote.board_url`) e, com a etiqueta
   `[encaminhar]`, entrega as palavras dele, sem mudar nada, ao serviço de `remote.assistant_file`. Ela não tem ferramentas.

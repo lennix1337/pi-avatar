@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Prepara o cérebro remoto numa máquina Linux: dependências, modelos e o serviço `rika`. Pode repetir.
+# Prepara o cérebro remoto numa máquina Linux arm64: modelos, programa (Blood) e o serviço `rika`. Pode repetir.
 # Uso: scripts/setup-remote.sh [--service]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/.local/bin:$PATH"
-# Um ambiente por checkout; o serviço chama o python dele direto.
-uv sync -q --extra remote --no-dev
 cache="${PI_AVATAR_MODELS:-$HOME/.cache/pi-avatar}"
 # URL direta: a listagem da API do Hugging Face devolve 429 a esta rede, os arquivos não.
 get() { [ -s "$2" ] || { mkdir -p "$(dirname "$2")"; curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
@@ -20,6 +17,14 @@ done
 for f in onnx/{tts.json,unicode_indexer.json,duration_predictor.onnx,text_encoder.onnx,vector_estimator.onnx,vocoder.onnx} voice_styles/F{1,2,3,4,5}.json; do
   get "$hf/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/$f" "$HOME/.cache/supertonic3/$f"
 done
+# A voz natural, na versão exata que foi aprovada, na mesma pasta em que o Hugging Face a guardaria.
+voice=1d01f1defb43f71f35869675f0dd00be3a366ed1
+for f in config.json frontend-pin.json model.safetensors tokenizer-v5.json assets/{LICENSES.md,READINGS-LICENSES.txt,en_gb.json.gz,en_pos.bin.gz,en_us.json.gz,fr_ipa.json.gz,ru_stress.json.gz,zh_phrases.json.gz} voices/{ATTRIBUTION.md,voices.json} \
+  voices/presets/{ar,bn,cs,de,en-au-m,en-gb-f,en-gb-m,en-gb-m2,en-gb-m3,en-intl-f,en-intl-m,en-us-f,en-us-f2,en-us-m,en-us-m2,es-m,es,fa,fr,hi-m,hi,id,it,ja-f,ja,ko-f,ko,nl,pl,pt,ru-f,ru,sv,th,tr,uk,ur,vi,yue,zh}.safetensors; do
+  get "$hf/bgub/pokka/resolve/$voice/pokka-q8/$f" "${HF_HOME:-$HOME/.cache/huggingface}/hub/models--bgub--pokka/snapshots/$voice/pokka-q8/$f"
+done
+# Compila, prova nesta máquina e só então troca o programa.
+blood/montar.sh
 # O corpo do Minecraft pesa 550 MB: só vem quando há um mundo configurado.
 ! grep -qs '"game_server": *"[^"]' "$HOME/.config/pi-avatar/companion.json" || npm --prefix jogo ci --silent --no-audit --no-fund
 [ "${1:-}" = --service ] || exit 0

@@ -321,8 +321,7 @@ pub fn S.game_spoke(mut s: S, cancelled: bool) needs { World } {
     s.game_send(s.games.seat, "speech_finished", data)
 }
 /// O que veio em `[jogo:...]`. Devolve a frase a dizer quando não dá.
-fn game_order(a: App, st: view Shared<Mutex<S>>, me: u64, said: str) -> str needs { World } fails { Stopped } {
-    let _ = me
+fn game_order(a: App, st: view Shared<Mutex<S>>, said: str) -> str needs { World } {
     let (verb, rest_) = parted(trimmed(said), " ")
     let answer_: Option<str> = locked(a, st) { mut s =>
         if !s.games.on { return Option<str>.Some("[confused] Ainda não tenho um mundo para entrar.") }

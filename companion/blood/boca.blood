@@ -281,7 +281,6 @@ priv fn paint(shape: [[f64; 5]], closed: [bool], level: [f64], loud: f64, fps: u
 // --- pelas letras, seguidas pelo som enquanto a fala ainda é feita
 
 priv const LETTER_S: f64 = 0.068
-priv const LONGEST_GAP: f64 = 0.2
 priv const QUIET: f64 = 0.008
 priv const NEVER: f64 = -1.0e300
 priv fn gap_of(c: u8) -> f64 { if c == ' ' { 0.03 } else if c == ',' { 0.2 } else { 0.0 } }

@@ -111,7 +111,13 @@ fn turn_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails {
     while true {
         let (id, work) = next_order(a, st, me, TURN)?
         let made: Made = match move work {
-            .Ended(audio) => .Odds(if end is .Some(e) { if (try { e.odds(audio)? }) is .Ok(v) { .Some(v) } else { .None } } else { .None })
+            .Ended(audio) => .Odds(if end is .Some(e) { match try { e.odds(audio)? } {
+                .Ok(v) => .Some(v)
+                .Err(x) => {
+                    note("companion.speech", "não sei se ele terminou: ${x.what}")
+                    .None
+                }
+            } } else { .None })
             .Take(audio, text) => .Text(take_lesson(a, st, audio, text))
             _ => .Odds(.None)
         }

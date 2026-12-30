@@ -329,7 +329,6 @@ const QUOTED: u64 = 24
 const TARGET: u64 = 25
 const DECIMAL: u64 = 26
 const AGAIN: u64 = 27
-const AND: u64 = 28
 
 /// Minúsculas, sem acento, com um espaço só.
 pub fn plain(text: str) -> str {

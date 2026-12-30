@@ -470,7 +470,7 @@ fn S.obey(mut s: S, a: App, name: str, arg: str) -> bool needs { World } {
 
 /// O que a resposta foi, para quem a encerra.
 struct Outcome { failed: bool = false, acted: bool = false }
-fn run_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start) needs { World } fails { Stopped } {
+fn run_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start) needs { World } {
     locked(a, st) { mut s =>
         s.talk.said = []
         s.talk.partial = ""

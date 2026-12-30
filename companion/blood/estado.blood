@@ -91,7 +91,7 @@ fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World }
         .Speak(line) => speak(a, st, me, line)?
         .Make(id, line) => make(a, st, me, id, line)?
         .Pause(seconds) => rest(a, st, me, seconds)?
-        .Turn(x) => run_turn(a, st, me, x)?
+        .Turn(x) => run_turn(a, st, me, x)
         .Begin(x) => start_turn(a, st, me, x)?
         .Answer(u) => answer_him(a, st, me, u)?
         .Write(prompt, own) => write_turn(a, st, me, prompt, own)?

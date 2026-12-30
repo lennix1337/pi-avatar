@@ -25,8 +25,6 @@ fn without(board: J, key: str) -> J {
     for p in board.pairs() { if p.key != key { out.push(p.clone()) } }
     .Obj(out)
 }
-/// O valor de uma chave, ou nada quando ela é vazia ou não existe.
-fn S.board_text(s: S, key: str) -> str { if s.work.board.truthy(key) { s.work.board.get(key).shown() } else { "" } }
 
 // --- quadro
 
@@ -273,7 +271,7 @@ pub fn work_command(a: App, st: view Shared<Mutex<S>>, me: u64, name: str, arg: 
             s.tell_life()
             if fine { "" } else { "[confused] Essa roupa eu não tenho. Tenho pijama, casaco de inverno, a de festa e a de sempre." }
         }
-        "jogo" => game_order(a, st, me, arg)?
+        "jogo" => game_order(a, st, arg)
         "abrir" => {
             let link = locked(a, st) { mut s =>
                 for x in s.work.board.list("links") { if line_key(x.text("name")) == line_key(arg) {
