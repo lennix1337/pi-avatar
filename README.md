@@ -1,6 +1,6 @@
 # pi-avatar
 
-[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num cristal, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num jorro de sangue, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
 
 <sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
 
