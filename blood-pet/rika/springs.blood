@@ -38,7 +38,7 @@ pub struct Joint {
     /// Its colliders.
     first: u32
     last: u32
-    /// Along its strand, so that the breeze runs from root to tip.
+    /// Along its strand, so that the breeze runs from root to tip, and from one strand to the next, so that no two move as one.
     phase: f32
     /// How much of the air it takes: a tip more than a root.
     loose: f32
@@ -249,7 +249,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 radius: real(j, "hitRadius", 0.0)
                 first: first.to_u32()
                 last: out.colliders.len().to_u32()
-                phase: tip * 1.9 + (if hair { 0.0 } else { strand.to_f32() * 0.7 })
+                phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
                 left: if hair { 0.8 } else if skirt { 0.3 } else { 0.6 }
                 loose: if hair { 0.35 + 0.65 * tip } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }

@@ -24,8 +24,11 @@ STDAPI DCompositionCreateDevice(IUnknown *, REFIID, void **);
 static const GUID IID_DComp = {0xC37EA93A, 0xE7AA, 0x450D, {0xB1, 0x6F, 0x97, 0x46, 0xCB, 0x04, 0x07, 0xF3}};
 #define SLOT(o, i, ...) ((HRESULT(STDMETHODCALLTYPE *)(void *, ##__VA_ARGS__))((Com *)(o))->v[i])
 
-enum { FRAMES = 3, SLOTS = 512, OVERLAYS = 32, EVENTS = 256, SAMPLES = 4, NO_SLOT = 0xffffffff };
-enum { ROOT_FRAME, ROOT_LOOK, ROOT_OLD, ROOT_JOINTS, ROOT_BASE, ROOT_GLOW };
+enum { FRAMES = 3, SLOTS = 512, OVERLAYS = 32, EVENTS = 256, SAMPLES = 4, LIGHT = 2048, NO_SLOT = 0xffffffff };
+enum { ROOT_FRAME, ROOT_LOOK, ROOT_OLD, ROOT_JOINTS, ROOT_BASE, ROOT_GLOW, ROOT_LIGHT };
+// What is drawn of her, as `her.hlsl` tells them apart.
+enum { PASS_HER, PASS_LINE, PASS_LIGHT, PASS_THROUGH };
+enum { KIND_LASH = 5 };
 #define RGBA DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
 #define DEPTH DXGI_FORMAT_D32_FLOAT
 // The tables of the root signature are open to every shader.
@@ -38,7 +41,7 @@ static HRESULT told(HRESULT h, int line) { if (FAILED(h)) fprintf(stderr, "host.
 
 typedef struct Pic { ID3D12Resource *r; uint32_t slot; volatile LONG refs; uint32_t device; struct Pic *next, **at; } Pic;
 typedef struct { ID3D12Resource *vb, *ib; uint8_t *map; D3D12_VERTEX_BUFFER_VIEW v; D3D12_INDEX_BUFFER_VIEW i; uint32_t n, skin, look; } Part;
-typedef struct { Pic *base, *glow; uint32_t blend; } Look;
+typedef struct { Pic *base, *glow; uint32_t blend, kind; float line, airy; } Look;
 typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; uint64_t *skin; uint32_t skins; ID3D12Resource *mats; uint8_t *mmap; uint32_t device; struct Body *next, **at; } Body;
 typedef struct { ID3D12Resource *color, *depth, *flat; uint32_t slot, w, h; } Target;
 typedef struct { ID3D12Resource *r, *up; uint32_t slot, w, h, fresh; } Overlay;
@@ -55,8 +58,8 @@ static struct {
     ID3D12Device *dev; ID3D12CommandQueue *q; IDXGISwapChain3 *sc; IUnknown *dc, *target, *visual; HANDLE ready;
     ID3D12CommandAllocator *alloc[FRAMES]; ID3D12GraphicsCommandList *cl; ID3D12Fence *fence; HANDLE done; uint64_t turn, at[FRAMES];
     ID3D12DescriptorHeap *rtv, *dsv, *srv; uint32_t rs, ss;
-    ID3D12RootSignature *root; ID3D12PipelineState *solid, *blend, *blit, *hidden, *over, *frost, *far_;
-    ID3D12Resource *back[FRAMES]; Target her, strip; Ring ring[FRAMES]; Overlay overlay[OVERLAYS]; Over list[OVERLAYS * 2]; uint32_t listed;
+    ID3D12RootSignature *root; ID3D12PipelineState *solid, *blend, *blit, *hidden, *over, *frost, *far_, *line, *lit;
+    ID3D12Resource *back[FRAMES]; Target her, strip; ID3D12Resource *light; uint32_t light_slot; Ring ring[FRAMES]; Overlay overlay[OVERLAYS]; Over list[OVERLAYS * 2]; uint32_t listed;
     D3D12_VERTEX_BUFFER_VIEW props;
     int now, begun, shown;
     HANDLE timer, wake;
@@ -116,7 +119,7 @@ static void barrier(ID3D12GraphicsCommandList *cl, ID3D12Resource *r, D3D12_RESO
     ID3D12GraphicsCommandList_ResourceBarrier(cl, 1, &x);
 }
 
-enum { P_SOLID, P_BLEND, P_BLIT, P_HIDDEN, P_OVER, P_FROST, P_FAR };
+enum { P_SOLID, P_BLEND, P_BLIT, P_HIDDEN, P_OVER, P_FROST, P_FAR, P_LINE, P_LIGHT };
 static ID3D12PipelineState *pipe(int kind, const void *vs, size_t vn, const void *ps, size_t pn) {
     static const D3D12_INPUT_ELEMENT_DESC body[] = {
         {"P", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0}, {"N", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12}, {"UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24},
@@ -127,11 +130,14 @@ static ID3D12PipelineState *pipe(int kind, const void *vs, size_t vn, const void
         .RasterizerState = {.FillMode = D3D12_FILL_MODE_SOLID, .CullMode = D3D12_CULL_MODE_NONE, .FrontCounterClockwise = TRUE, .DepthClipEnable = TRUE},
         .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE, .NumRenderTargets = 1, .RTVFormats = {RGBA}, .SampleDesc = {kind == P_BLIT || kind == P_FAR ? 1 : SAMPLES, 0}};
     D3D12_RENDER_TARGET_BLEND_DESC *b = &d.BlendState.RenderTarget[0]; b->RenderTargetWriteMask = 15;
-    if (kind != P_SOLID) { b->BlendEnable = TRUE; b->SrcBlend = b->SrcBlendAlpha = D3D12_BLEND_ONE; b->DestBlend = b->DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA; b->BlendOp = b->BlendOpAlpha = D3D12_BLEND_OP_ADD; }
-    if (kind == P_SOLID || kind == P_BLEND) d.InputLayout = (D3D12_INPUT_LAYOUT_DESC){body, 5}; else if (kind != P_BLIT) d.InputLayout = (D3D12_INPUT_LAYOUT_DESC){prop, 3};
-    if (kind == P_SOLID || kind == P_BLEND || kind == P_HIDDEN || kind == P_OVER) {
+    if (kind != P_SOLID && kind != P_LINE && kind != P_LIGHT) { b->BlendEnable = TRUE; b->SrcBlend = b->SrcBlendAlpha = D3D12_BLEND_ONE; b->DestBlend = b->DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA; b->BlendOp = b->BlendOpAlpha = D3D12_BLEND_OP_ADD; }
+    if (kind == P_SOLID || kind == P_BLEND || kind == P_LINE || kind == P_LIGHT) d.InputLayout = (D3D12_INPUT_LAYOUT_DESC){body, 5}; else if (kind != P_BLIT) d.InputLayout = (D3D12_INPUT_LAYOUT_DESC){prop, 3};
+    // Her line is the back of a slightly larger her.
+    if (kind == P_LINE) d.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT;
+    if (kind == P_LIGHT) { d.NumRenderTargets = 0; d.RTVFormats[0] = DXGI_FORMAT_UNKNOWN; d.SampleDesc.Count = 1; d.RasterizerState.DepthBias = 200; d.RasterizerState.SlopeScaledDepthBias = 1.5f; }
+    if (kind != P_BLIT && kind != P_FROST && kind != P_FAR) {
         d.DSVFormat = DEPTH;
-        d.DepthStencilState = (D3D12_DEPTH_STENCIL_DESC){.DepthEnable = TRUE, .DepthWriteMask = kind == P_SOLID ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO, .DepthFunc = kind == P_OVER ? D3D12_COMPARISON_FUNC_ALWAYS : D3D12_COMPARISON_FUNC_LESS_EQUAL};
+        d.DepthStencilState = (D3D12_DEPTH_STENCIL_DESC){.DepthEnable = TRUE, .DepthWriteMask = kind == P_SOLID || kind == P_LINE || kind == P_LIGHT ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO, .DepthFunc = kind == P_OVER ? D3D12_COMPARISON_FUNC_ALWAYS : D3D12_COMPARISON_FUNC_LESS_EQUAL};
     }
     ID3D12PipelineState *p = NULL; told(ID3D12Device_CreateGraphicsPipelineState(g.dev, &d, &IID_ID3D12PipelineState, (void **)&p), __LINE__); return p;
 }
@@ -160,7 +166,7 @@ static int device_on(IDXGIFactory6 *fa, IDXGIAdapter1 *ad) {
     TRY(ID3D12Device_CreateCommandList(g.dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, up.alloc, NULL, &IID_ID3D12GraphicsCommandList, (void **)&up.cl)); ID3D12GraphicsCommandList_Close(up.cl);
     TRY(ID3D12Device_CreateFence(g.dev, 0, 0, &IID_ID3D12Fence, (void **)&up.fence)); if (!up.done) up.done = CreateEventW(NULL, 0, 0, NULL);
     // Of the canvas, hers and the strip's.
-    D3D12_DESCRIPTOR_HEAP_DESC rh = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAMES + 2}, dh = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1}, sh = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SLOTS, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    D3D12_DESCRIPTOR_HEAP_DESC rh = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAMES + 2}, dh = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2}, sh = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SLOTS, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
     TRY(ID3D12Device_CreateDescriptorHeap(g.dev, &rh, &IID_ID3D12DescriptorHeap, (void **)&g.rtv));
     TRY(ID3D12Device_CreateDescriptorHeap(g.dev, &dh, &IID_ID3D12DescriptorHeap, (void **)&g.dsv));
     TRY(ID3D12Device_CreateDescriptorHeap(g.dev, &sh, &IID_ID3D12DescriptorHeap, (void **)&g.srv));
@@ -169,7 +175,16 @@ static int device_on(IDXGIFactory6 *fa, IDXGIAdapter1 *ad) {
 #define PIPE(k, v, p) pipe(k, g_##v, sizeof g_##v, g_##p, sizeof g_##p)
     g.solid = PIPE(P_SOLID, vs_main, fs_main); g.blend = PIPE(P_BLEND, vs_main, fs_blend); g.blit = PIPE(P_BLIT, vs_blit, fs_blit);
     g.hidden = PIPE(P_HIDDEN, vs_prop, fs_prop); g.over = PIPE(P_OVER, vs_prop, fs_prop); g.frost = PIPE(P_FROST, vs_prop, fs_prop); g.far_ = PIPE(P_FAR, vs_prop, fs_prop);
-    if (!g.solid || !g.blend || !g.blit || !g.hidden || !g.over || !g.frost || !g.far_) return 0;
+    g.line = PIPE(P_LINE, vs_main, fs_line); g.lit = PIPE(P_LIGHT, vs_main, fs_light);
+    // What the light sees of her.
+    D3D12_CLEAR_VALUE far_away = {.Format = DEPTH, .DepthStencil = {1, 0}};
+    g.light = make(D3D12_HEAP_TYPE_DEFAULT, (D3D12_RESOURCE_DESC){.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = LIGHT, .Height = LIGHT, .DepthOrArraySize = 1, .MipLevels = 1, .Format = DXGI_FORMAT_R32_TYPELESS, .SampleDesc = {1, 0}, .Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL}, SEEN, &far_away);
+    g.light_slot = slot_new(); if (!g.light || g.light_slot == NO_SLOT) return 0;
+    D3D12_DEPTH_STENCIL_VIEW_DESC lv = {.Format = DEPTH, .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D};
+    ID3D12Device_CreateDepthStencilView(g.dev, g.light, &lv, cpu(g.dsv, 1, ID3D12Device_GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV)));
+    D3D12_SHADER_RESOURCE_VIEW_DESC ls = {.Format = DXGI_FORMAT_R32_FLOAT, .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D, .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .Texture2D = {.MipLevels = 1}};
+    ID3D12Device_CreateShaderResourceView(g.dev, g.light, &ls, cpu(g.srv, g.light_slot, g.ss));
+    if (!g.line || !g.lit || !g.solid || !g.blend || !g.blit || !g.hidden || !g.over || !g.frost || !g.far_) return 0;
 
     if (!g.headless) {
         DXGI_SWAP_CHAIN_DESC1 sd = {.Width = g.w, .Height = g.h, .Format = DXGI_FORMAT_B8G8R8A8_UNORM, .SampleDesc = {1, 0}, .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, .BufferCount = FRAMES, .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD, .AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED, .Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT};
@@ -206,7 +221,7 @@ static void device_drop(void) {
     for (uint32_t i = 0; i < dead.n; i++) IUnknown_Release(dead.all[i].what);
     dead.n = 0; memset(dead.taken, 0, sizeof dead.taken); g.listed = 0;
     DROP(g.visual); DROP(g.target); DROP(g.dc); if (g.ready) { CloseHandle(g.ready); g.ready = NULL; } DROP(g.sc);
-    DROP(g.solid); DROP(g.blend); DROP(g.blit); DROP(g.hidden); DROP(g.over); DROP(g.frost); DROP(g.far_); DROP(g.root);
+    DROP(g.solid); DROP(g.blend); DROP(g.blit); DROP(g.hidden); DROP(g.over); DROP(g.frost); DROP(g.far_); DROP(g.line); DROP(g.lit); DROP(g.light); DROP(g.root);
     DROP(g.rtv); DROP(g.dsv); DROP(g.srv); DROP(g.cl); DROP(g.fence); DROP(up.cl); DROP(up.alloc); DROP(up.fence); DROP(g.q); DROP(g.dev);
 }
 
@@ -392,7 +407,7 @@ uint64_t rk_body(uint32_t looks, uint32_t skins) {
 int32_t rk_look(uint64_t body, uint32_t i, const float *look, uint64_t base, uint64_t glow, uint32_t blend) {
     Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->looks || !base || !glow) return 0;
     AcquireSRWLockExclusive(&up.lock); int ok = b->mmap != NULL;
-    if (ok) { memcpy(b->mmap + i * 256, look, 64); rk_picture_keep(base); rk_picture_keep(glow); b->look[i] = (Look){(Pic *)(uintptr_t)base, (Pic *)(uintptr_t)glow, blend}; }
+    if (ok) { memcpy(b->mmap + i * 256, look, 96); rk_picture_keep(base); rk_picture_keep(glow); b->look[i] = (Look){(Pic *)(uintptr_t)base, (Pic *)(uintptr_t)glow, blend, ((const uint32_t *)look)[20], look[19], look[22]}; }
     ReleaseSRWLockExclusive(&up.lock); return ok;
 }
 /// One mesh. `moves`: its vertices change while she speaks.
@@ -501,12 +516,13 @@ int32_t rk_props(const void *v, size_t n) { uint64_t at; if (!n) return 1; uint8
 
 /// As `Shot` in `renderer.blood`.
 typedef struct {
-    float camera[16], strip_camera[16], far_camera[16], stand[4], frost[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before;
+    float camera[16], strip_camera[16], far_camera[16], light[16], stand[4], frost[4], mood[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before;
 } Shot;
-typedef struct { float view_proj[16], stand[4], frost[4], window[4]; } FrameU;
+typedef struct { float view_proj[16], stand[4], frost[4], window[4], light[16], pixel[4]; } FrameU;
 static void frame(const Shot *s, const float *camera, float a, float b, float c, float d) {
     uint64_t at; FrameU *u = (FrameU *)room(sizeof *u, &at); if (!u) return;
     memcpy(u->view_proj, camera, 64); memcpy(u->stand, s->stand, 16); memcpy(u->frost, s->frost, 16); u->window[0] = a; u->window[1] = b; u->window[2] = c; u->window[3] = d;
+    memcpy(u->light, s->light, 64); u->pixel[0] = 1 / max(s->region[3], 1.0f); u->pixel[1] = s->mood[0]; u->pixel[2] = s->mood[1];
     ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(g.cl, ROOT_FRAME, at);
 }
 static void look_at(float x, float y, float w, float h) {
@@ -527,12 +543,13 @@ static void triangles(ID3D12PipelineState *p, uint32_t from, uint32_t to) {
     if (from >= to || !g.props.SizeInBytes) return;
     ID3D12GraphicsCommandList_SetPipelineState(g.cl, p); ID3D12GraphicsCommandList_IASetVertexBuffers(g.cl, 0, 1, &g.props); ID3D12GraphicsCommandList_DrawInstanced(g.cl, to - from, 1, from, 0);
 }
-static void wear(Body *b, uint32_t blend, uint32_t old) {
+/// `pass`: one of PASS_. `blend`: the see-through parts, or the solid ones.
+static void wear(Body *b, uint32_t blend, uint32_t old, uint32_t pass) {
     ID3D12GraphicsCommandList *c = g.cl; if (!b || !b->mats) return;
-    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(c, ROOT_OLD, old, 0);
+    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(c, ROOT_OLD, old | pass << 1, 0);
     for (uint32_t i = 0; i < b->parts; i++) {
         Part *p = &b->part[i]; if (!p->n || p->look >= b->looks || p->skin >= b->skins) continue;
-        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin]) continue;
+        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_LIGHT && l->airy > 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH)) continue;
         D3D12_VERTEX_BUFFER_VIEW v = p->v; if (p->map) v.BufferLocation += (uint64_t)v.SizeInBytes * g.now;
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(c, ROOT_LOOK, ID3D12Resource_GetGPUVirtualAddress(b->mats) + p->look * 256); ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(c, ROOT_JOINTS, b->skin[p->skin]);
         ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_BASE, gpu(l->base->slot)); ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_GLOW, gpu(l->glow->slot));
@@ -552,11 +569,22 @@ int32_t rk_show(const Shot *s) {
     }
     ID3D12GraphicsCommandList_SetDescriptorHeaps(c, 1, &g.srv); ID3D12GraphicsCommandList_SetGraphicsRootSignature(c, g.root); ID3D12GraphicsCommandList_IASetPrimitiveTopology(c, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
+    // First from where the light is, for the shade she throws on herself.
+    Body *on = (Body *)(uintptr_t)s->body, *off = (Body *)(uintptr_t)s->before;
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE ds = cpu(g.dsv, 1, ID3D12Device_GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV));
+        barrier(c, g.light, SEEN, D3D12_RESOURCE_STATE_DEPTH_WRITE); ID3D12GraphicsCommandList_OMSetRenderTargets(c, 0, NULL, FALSE, &ds); ID3D12GraphicsCommandList_ClearDepthStencilView(c, ds, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, NULL);
+        look_at(0, 0, LIGHT, LIGHT); frame(s, s->camera, 1, 1, 1, 0); ID3D12GraphicsCommandList_SetPipelineState(c, g.lit); wear(on, 0, 0, PASS_LIGHT);
+        barrier(c, g.light, D3D12_RESOURCE_STATE_DEPTH_WRITE, SEEN); ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_LIGHT, gpu(g.light_slot));
+    }
+
     // In a corner of targets that may be larger than she is right now. Everything solid first, then the see-through parts in the model's own order.
     clear(FRAMES, 1); look_at(0, 0, w * s->factor, h * s->factor);
     frame(s, s->camera, w * s->factor / g.her.w, h * s->factor / g.her.h, s->presence, s->factor > 1 ? 0.5f : 0.0f);
     D3D12_GPU_VIRTUAL_ADDRESS hers = ID3D12Resource_GetGPUVirtualAddress(g.ring[g.now].r) + g.ring[g.now].used - ((sizeof(FrameU) + 255) & ~255ull);
-    for (uint32_t b = 0; b < 2; b++) { ID3D12GraphicsCommandList_SetPipelineState(c, b ? g.blend : g.solid); wear((Body *)(uintptr_t)s->body, b, 0); wear((Body *)(uintptr_t)s->before, b, 1); }
+    ID3D12GraphicsCommandList_SetPipelineState(c, g.solid); wear(on, 0, 0, PASS_HER); wear(off, 0, 1, PASS_HER);
+    ID3D12GraphicsCommandList_SetPipelineState(c, g.line); wear(on, 0, 0, PASS_LINE); wear(off, 0, 1, PASS_LINE);
+    ID3D12GraphicsCommandList_SetPipelineState(c, g.blend); wear(on, 1, 0, PASS_HER); wear(on, 1, 0, PASS_THROUGH); wear(off, 1, 1, PASS_HER);
     triangles(g.hidden, 0, s->hidden); triangles(g.over, s->hidden, s->over); flatten(&g.her);
     int frosted = g.strip.color && s->strip[2] > 0;
     if (frosted) { clear(FRAMES + 1, 0); look_at(0, 0, s->strip[2], s->strip[3]); frame(s, s->strip_camera, 1, 1, s->presence, 0); triangles(g.frost, s->over, s->frosted); flatten(&g.strip); }

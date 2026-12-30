@@ -7,6 +7,7 @@ import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
 import { criarCabelo } from './cabelo.js';
 import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js';
+import { criarLuz } from './luz.js';
 import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 import { NA_FRENTE } from './morar.js';
@@ -18,7 +19,7 @@ import { criarTurma } from './turma.js';
 const { sin, exp, random, abs, PI, min, max } = Math;
 /** Os traços do rosto que os modelos do VRoid têm à parte (sobrancelha, olho, boca), os que as emoções usam. */
 const TRACOS = [...new Set(Object.values(poses.emotions).flatMap((e) => Object.keys(e.shapes ?? {})))];
-const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, head: [0, 0, 0], chest_pitch: 0 };
+const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, blush: 0, gloom: 0, head: [0, 0, 0], chest_pitch: 0 };
 /** Saia larga: quanto abrir os braços caídos, em radianos, para as mãos não entrarem no tecido. */
 const ABRE_BRACOS = { Neve: 0.2, Carmim: 0.1 };
 /** Onde a mão dele faz carinho: centro acima da base da cabeça e raio, em metros. */
@@ -31,8 +32,6 @@ const ORBE = { raio: 0.19, abaixo: 0.41, frente: 0.22 };
 const PARADO = [0, 0, 0, 1, 1, 0], DE_LADO = [0, -0.115, 0, 0.6, 1, 0], FALANDO = [0, -0.02, 0, 0.9, 1, 0];
 /** Da base da cabeça ao orbe, mais a folga acima do que ela ergue. */
 const ACIMA = 0.45;
-/** Contorno mais fino que isto na tela, em pixels, só serrilha: não é desenhado. */
-const CONTORNO = 0.6;
 /** Vir da área de trabalho e voltar para lá, em segundos, e de quão abaixo ela surge, em metros. */
 const CHEGA = 1.05, SAI = 0.6, FUNDO = 0.5;
 const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360);
@@ -46,7 +45,7 @@ const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360)
  */
 export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca, calmo, brilho, orbe: contar = () => {}, aoCarinho = () => {} }) {
   const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6), ambiente = new AmbientLight(0xbfe6ff, 0.9), clarao = new PointLight(0x74dfff, 0, 0, 1.4);
-  luz.position.set(0.6, 1.6, 2); cena.add(luz, ambiente, clarao);
+  const pintura = criarLuz(luz); pintor.shadowMap.enabled = true; cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
   const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), dedo = new Vector3(), daJanela = new Color(), cabelo = criarCabelo(), presenca = criarPresenca(); cena.add(alvo);
   /** Onde ela está no quarto (`morar.js`): longe da frente, solta o orbe e o corpo todo muda de lugar. */
@@ -60,7 +59,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); if (!document.hidden) await aCada(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
   const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
   /** Nada dela some na beira da tela, e recortes ficam lisos. */
-  function arrumar(raiz) { raiz.traverse((o) => { o.frustumCulled = false; for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); contornar(raiz); }
+  function arrumar(raiz) { raiz.traverse((o) => { o.frustumCulled = false; for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); pintura.vestir(raiz); }
   async function vestir(endereco) {
     const nova = await carregar(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
     if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
@@ -112,7 +111,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     const doGesto = emCena.findLast((c) => c.ficha.face && !c.saindo), humor = presenca.feicao(agora), feicao = doGesto ? { ...NEUTRA, ...poses.emotions[doGesto.ficha.face] } : carinho > 0.5 ? { ...NEUTRA, ...poses.emotions.happy } : humor;
     // Com os traços à parte, cada emoção usa os dela; sem eles, vale a mistura das cinco expressões do formato VRM.
     const comTracos = Boolean(tracos.BRW_Angry), dele = comTracos ? feicao.shapes ?? {} : {};
-    cara.expr = cara.expr.map((v, i) => suave(v, comTracos ? 0 : feicao.expr?.[i] ?? 0, 7)); for (const t of TRACOS) cara.shapes[t] = mola(molas[t], dele[t] ?? 0, dt); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, feicao.lids ?? 0, 7); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
+    cara.expr = cara.expr.map((v, i) => suave(v, comTracos ? 0 : feicao.expr?.[i] ?? 0, 7)); for (const t of TRACOS) cara.shapes[t] = mola(molas[t], dele[t] ?? 0, dt); cara.head = cara.head.map((v, i) => suave(v, humor.head?.[i] ?? 0, 5)); cara.lids = suave(cara.lids, feicao.lids ?? 0, 7); cara.blush = suave(cara.blush, max(feicao.blush ?? 0, carinho * 0.8), 2.8); cara.gloom = suave(cara.gloom, feicao.gloom ?? 0, 3.5); cara.chest_pitch = suave(cara.chest_pitch, humor.chest_pitch ?? 0, 5);
 
     // Olhar: os olhos saltam para o alvo e o pescoço chega depois, com inércia.
     if ((sacada -= dt) < 0) { sacada = 1.4 + random() * 3.4; const volta = random() < 0.55; relance.x = volta ? 0 : (random() - 0.5) * 0.4; relance.y = volta ? 0 : (random() - 0.5) * 0.2; if (abs(relance.x - olhos.x) > 0.16 && piscar > 0.4) piscar = 0; }
@@ -149,7 +148,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
     const geada = roupas.mover(dt, vinda.lugar === 1 && !casa.longe && !estado.speaking && !estado.thinking && !emCena.some((c) => c.papel === 'gesto'), cabeca, () => { if (quieto || !fichas.twirl) return false; movimentos.gesto('twirl'); return true; });
-    vrm.update(dt); morada?.acompanhar(dt); turma.mover(dt, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
+    vrm.update(dt); pintura.mover(osso('hips').getWorldPosition(nuca), cara.blush, cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
     return vinda.lugar < 1 || roupas.trocando() || fala > 0 || emCena.some((c) => c.papel !== 'casa') || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
@@ -213,14 +212,9 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     const r = tela.getBoundingClientRect(); dedo.set((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(camera).sub(camera.position);
     return dedo.multiplyScalar((0.35 - camera.position.z) / dedo.z).add(camera.position).clone();
   }
-  /** Esconde o contorno que ficaria fino demais: serrilha a borda e desenha cada malha outra vez. */
-  function contornar(raiz = vrm?.scene) {
-    const [, , raio] = (tela.dataset.orbe ?? '').split(' ').map(Number), metro = (tela.clientHeight * densidade()) / (raio ? ORBE.raio / raio : 2 * MEIA_TELA);
-    raiz?.traverse((o) => { for (const m of [o.material ?? []].flat()) if (m.isOutline) m.visible = m.outlineWidthFactor * metro > CONTORNO; });
-  }
   /** Em tela comum, desenha maior e reduz: fio de cabelo e contorno ficam lisos. */
   function densidade() { return devicePixelRatio < 1.5 ? devicePixelRatio * 1.5 : min(devicePixelRatio, 2); }
-  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(densidade()); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); contornar(); };
+  const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(densidade()); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); pintura.medir(a * devicePixelRatio); };
   new ResizeObserver(medir).observe(tela); medir();
   let naTela = true;
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela && (vinda.aqui || vinda.lugar > 0)) chamada = requestAnimationFrame(quadro); };

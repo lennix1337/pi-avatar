@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, AdditiveBlending, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping, OctahedronGeometry, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
+import { ACESFilmicToneMapping, AdditiveBlending, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping, OctahedronGeometry, PerspectiveCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, SRGBColorSpace, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { caixa, idade, LEMBRANCAS, levar, peca } from './lembrancas.js';
 
@@ -168,10 +168,10 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
     const g = rascunho.getContext('2d'); let l, a;
     for (let i = 0; i < PASSADAS; i += 1) {
       const seguiu = await antes(() => {
-        const { domElement: d, shadowMap: s } = pintor; if (vez !== pedido || (i && (d.width !== l || d.height !== a))) return false;
+        const { domElement: d } = pintor; if (vez !== pedido || (i && (d.width !== l || d.height !== a))) return false;
         if (!i) { l = rascunho.width = d.width; a = rascunho.height = d.height; }
         feita.acertar(i); camera.setViewOffset(l, a, sorte(i + 1) - 0.5, sorte(i + 2) - 0.5, l, a);
-        s.enabled = true; s.type = PCFShadowMap; pintor.toneMapping = ACESFilmicToneMapping; pintor.toneMappingExposure = 0.92; pintor.render(feita.lugar, camera); s.enabled = false; pintor.toneMapping = NoToneMapping;
+        pintor.toneMapping = ACESFilmicToneMapping; pintor.toneMappingExposure = 0.92; pintor.render(feita.lugar, camera); pintor.toneMapping = NoToneMapping;
         g.globalAlpha = 1 / (i + 1); g.globalCompositeOperation = i ? 'source-over' : 'copy'; g.drawImage(d, 0, 0); return true;
       });
       if (!seguiu) { feita.fim(); if (vez === pedido) fotografar(); return; }

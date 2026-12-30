@@ -69,6 +69,7 @@ pub fn her(c: rika.run.Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.li
     }
     let r = rika.renderer.Renderer.new(who.path, move model, rika.props.Shapes.load("$root/models/anim"), 1.0, false)
     s.blender.face_has_features = r.model.has_features()
+    s.blender.stand_as(r.model.stance)
     s.pet.set_blood(r.model.blood)
     scope {
         // A change of clothes in a film waits for this one.

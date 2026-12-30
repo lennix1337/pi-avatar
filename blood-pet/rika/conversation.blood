@@ -103,6 +103,11 @@ pub struct ConvFrame {
     pub features: [f32; 21] = [0.0; 21]
     /// Eyelid floor in 0..1 (half-lidded looks); blends with the automatic blink by `max`.
     pub lids: f32 = 0.0
+    /// How much she blushes, and how much of the shade of her brow falls on her face.
+    pub blush: f32 = 0.0
+    pub gloom: f32 = 0.0
+    /// Where her eyes go of themselves, down and to her left, in radians.
+    pub look: [f32; 2] = [0.0; 2]
     /// Smoothed `aa, ih, ou, ee, oh`.
     pub mouth: [f32; 5] = [0.0; 5]
     pub emotion: rika.protocol.EmotionKind = .Neutral
@@ -240,6 +245,9 @@ pub struct EmotionProfile {
     pub expr: [f32; 5] = [0.0; 5]
     pub features: [f32; 21] = [0.0; 21]
     pub lids: f32 = 0.0
+    pub blush: f32 = 0.0
+    pub gloom: f32 = 0.0
+    pub look: [f32; 2] = [0.0; 2]
     /// Head `[pitch, yaw, roll]`.
     pub head: [f32; 3] = [0.0; 3]
     pub chest_pitch: f32 = 0.0
@@ -249,7 +257,7 @@ pub struct EmotionProfile {
 pub fn EmotionProfile.read(v: std.json.Value) -> Option<EmotionProfile> {
     if !v.is_object() { return .None }
     let p = EmotionProfile {}
-    let whole = floats(v, "expr", mut p.expr) && features(v, mut p.features) && float(v, "lids", mut p.lids) && floats(v, "head", mut p.head)
+    let whole = floats(v, "expr", mut p.expr) && features(v, mut p.features) && float(v, "lids", mut p.lids) && float(v, "blush", mut p.blush) && float(v, "gloom", mut p.gloom) && floats(v, "look", mut p.look) && floats(v, "head", mut p.head)
         && float(v, "chest_pitch", mut p.chest_pitch) && float(v, "shoulder_lift", mut p.shoulder_lift)
     if whole { .Some(p) } else { .None }
 }
@@ -270,6 +278,9 @@ priv fn EmotionProfile.scaled(p: EmotionProfile, k: f32) -> EmotionProfile {
     for i in 0..21u64 { out.features[i] = p.features[i] * k }
     for i in 0..3u64 { out.head[i] = p.head[i] * k }
     out.lids = p.lids * k
+    out.blush = p.blush * k
+    out.gloom = p.gloom * k
+    for i in 0..2u64 { out.look[i] = p.look[i] * k }
     out.chest_pitch = p.chest_pitch * k
     out.shoulder_lift = p.shoulder_lift * k
     out
@@ -280,6 +291,10 @@ pub fn EmotionProfile.approach(mut p: EmotionProfile, goal: EmotionProfile, alph
     for i in 0..21u64 { p.features[i] = rika.mix(p.features[i], goal.features[i], alpha) }
     for i in 0..3u64 { p.head[i] = rika.mix(p.head[i], goal.head[i], alpha) }
     p.lids = rika.mix(p.lids, goal.lids, alpha)
+    // Colour comes and goes slower than a look.
+    p.blush = rika.mix(p.blush, goal.blush, alpha * 0.4)
+    p.gloom = rika.mix(p.gloom, goal.gloom, alpha * 0.5)
+    for i in 0..2u64 { p.look[i] = rika.mix(p.look[i], goal.look[i], alpha) }
     p.chest_pitch = rika.mix(p.chest_pitch, goal.chest_pitch, alpha)
     p.shoulder_lift = rika.mix(p.shoulder_lift, goal.shoulder_lift, alpha)
 }
@@ -776,7 +791,7 @@ pub fn Conversation.frame(c: Conversation) -> ConvFrame {
         accent[i] = std.f32.max(expr[i] - m.expr[i], 0.0)
     }
 
-    ConvFrame { active: c.is_active(), feels: shows(m.expr), speaking: c.speaking, offsets: o, expr, accent, features: m.features, lids: std.f32.clamp(m.lids, 0.0, 1.0), mouth, emotion: c.feeling(), listening: c.listening, thinking: c.thinking, gesture: c.clip_gesture }
+    ConvFrame { active: c.is_active(), feels: shows(m.expr), speaking: c.speaking, offsets: o, expr, accent, features: m.features, lids: std.f32.clamp(m.lids, 0.0, 1.0), blush: std.f32.clamp(m.blush, 0.0, 1.0), gloom: std.f32.clamp(m.gloom, 0.0, 1.0), look: m.look, mouth, emotion: c.feeling(), listening: c.listening, thinking: c.thinking, gesture: c.clip_gesture }
 }
 
 priv fn Conversation.gesture_into(c: Conversation, g: ActiveGesture, mut o: Offsets, mut expr: [f32; 5], mut mouth: [f32; 5]) {

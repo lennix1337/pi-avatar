@@ -1,6 +1,6 @@
 import poses from '../../poses.json';
 
-const { sin, exp, max, min, PI } = Math, NADA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, head: [0, 0, 0], chest_pitch: 0 };
+const { sin, exp, max, min, PI } = Math, NADA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, blush: 0, gloom: 0, head: [0, 0, 0], chest_pitch: 0 };
 /** Traços que só valem inteiros: pela metade, o olho parece quebrado e a boca, aberta à toa. */
 const SO_INTEIRO = /^EYE_(?:Joy|Spread)|^MTH_Surprised/;
 /** Quanto o corpo acompanha a voz em cada emoção. */
@@ -9,8 +9,8 @@ const VIVEZA = { excited: 1.6, happy: 1.25, teasing: 1.2, surprised: 1.2, angry:
 const SOBRA = 0.5, SOBRA_S = 11;
 const ACENO_S = 0.52;
 
-const parte = (nome, k) => { const e = { ...NADA, ...poses.emotions[nome] }; return { expr: e.expr.map((v) => v * k), lids: e.lids * k, head: e.head.map((v) => v * k), chest_pitch: e.chest_pitch * k, shapes: Object.fromEntries(Object.entries(e.shapes).filter(([t]) => !SO_INTEIRO.test(t)).map(([t, v]) => [t, v * k])) }; };
-const juntar = (a, b) => ({ expr: a.expr.map((v, i) => v + b.expr[i]), lids: a.lids + b.lids, head: a.head.map((v, i) => v + b.head[i]), chest_pitch: a.chest_pitch + b.chest_pitch, shapes: Object.fromEntries([...new Set([...Object.keys(a.shapes), ...Object.keys(b.shapes)])].map((t) => [t, (a.shapes[t] ?? 0) + (b.shapes[t] ?? 0)])) });
+const parte = (nome, k) => { const e = { ...NADA, ...poses.emotions[nome] }; return { expr: e.expr.map((v) => v * k), lids: e.lids * k, blush: e.blush * k, gloom: e.gloom * k, head: e.head.map((v) => v * k), chest_pitch: e.chest_pitch * k, shapes: Object.fromEntries(Object.entries(e.shapes).filter(([t]) => !SO_INTEIRO.test(t)).map(([t, v]) => [t, v * k])) }; };
+const juntar = (a, b) => ({ expr: a.expr.map((v, i) => v + b.expr[i]), lids: a.lids + b.lids, blush: a.blush + b.blush, gloom: a.gloom + b.gloom, head: a.head.map((v, i) => v + b.head[i]), chest_pitch: a.chest_pitch + b.chest_pitch, shapes: Object.fromEntries([...new Set([...Object.keys(a.shapes), ...Object.keys(b.shapes)])].map((t) => [t, (a.shapes[t] ?? 0) + (b.shapes[t] ?? 0)])) });
 
 /**
  * O que ela sente além da frase: a emoção que sobra depois da fala, o ânimo do dia, o aceno de quem escuta e o balanço de quem conversa.

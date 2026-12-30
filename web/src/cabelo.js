@@ -13,7 +13,7 @@ const SOPRO_S = 1.1;
 const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * sin(t * 0.97) - 0.2) ** 1.3;
 
 /**
- * Cabelo e panos soltos. Cada mecha tem peso próprio, mais solta na ponta do que na raiz, e o vento corre por ela da raiz à ponta, em vez de empurrar tudo junto.
+ * Cabelo e panos soltos. Cada mecha tem peso próprio, mais solta na ponta do que na raiz, e o vento corre por ela da raiz à ponta e de uma mecha à outra, em vez de empurrar tudo junto.
  * `mover(t, quieto)` atualiza o vento; `soprar` empurra o que está perto de um ponto, em metros.
  */
 export function criarCabelo() {
@@ -22,12 +22,13 @@ export function criarCabelo() {
   function soltar(fisica, novas) {
     const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), fundo = (j) => { let n = 0; for (let o = j.bone.parent; dono.has(o); o = o.parent) n += 1; return n; };
     const altura = (j) => { let n = 0; for (let o = dono.get(j.child); o; o = dono.get(o.child)) n += 1; return n; };
+    let mecha = -1;
     for (const j of novas) {
-      const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0;
+      const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0; if (!raiz) mecha += 1;
       const peso = max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = max(s.dragForce, ARRASTO);
       // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
       if (cabelo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
-      if (solta) juntas.push({ v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9, peso, cabelo });
+      if (solta) juntas.push({ v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9 + mecha * (cabelo ? 0.45 : 0.7), peso, cabelo });
     }
   }
   return {

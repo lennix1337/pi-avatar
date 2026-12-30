@@ -182,32 +182,27 @@ export async function inpaint(image, unwanted, sigma) {
 export const linearGradient = (id, stops, dir = 'x1="0" y1="0" x2="0" y2="1"') => `<linearGradient id="${id}" ${dir}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</linearGradient>`;
 export const radialGradient = (id, stops, rest = "") => `<radialGradient id="${id}" ${rest}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</radialGradient>`;
 
-// Fine strands: thin tapered strokes along the hair.
-export function strands(random, w, h, count, colour, opacity, top = 0, bottom = h) {
-  let out = "";
-  for (let i = 0; i < count; i++) {
-    const x = random() * w;
-    const y = top + random() * (bottom - top) * 0.6;
-    const length = (bottom - top) * (0.25 + random() * 0.45);
-    const half = (0.6 + random() * 1.9) * (w / 2048);
-    const bend = (random() - 0.5) * 14;
-    out += `<path d="M${x} ${y}q${half + bend} ${length / 2} ${bend} ${length}q${-half} ${-length / 2} ${-bend} ${-length}Z" fill="${colour}" fill-opacity="${(opacity * (0.4 + random() * 0.6)).toFixed(2)}"/>`;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- materials
 export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-/** `texture` gives the place of a picture in the file by its name. */
-export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
+/**
+ * `texture` gives the place of a picture in the file by its name. `made`: cloth, skin, face, hair, eye, lash or metal, for the light of the pet.
+ * `moods`: a picture that shows nothing by itself: where she blushes, where the shade of her brow falls, and the strokes of a blush.
+ * `airy`: lace, that throws no shade: its edge would tear the shade of the hem it hangs from.
+ * `soft`: over how many millimetres the edge of a shade on it is smoothed.
+ * `clear`: for hair, that its see-through tips show her face and nothing else; for a face, how much lower, in metres, the shade of her fringe would have to fall to be seen.
+ * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
+ */
+export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, airy, soft, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
   return {
     name,
+    ...((made || airy || soft) && { extras: { ...(made && { made }), ...(soft && { soft }), ...(clear && { clear }), ...(airy && { airy: 1 }) } }),
+    ...((light ?? moods) && { emissiveTexture: texture(light ?? moods) }),
     alphaMode: alpha,
     ...(alpha === "MASK" && { alphaCutoff: 0.5 }),
     doubleSided: twoSided,
     pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture(map), metallicFactor: 0, roughnessFactor: 0.9 },
     ...(normal && { normalTexture: { ...texture(normal), scale: 1 } }),
-    emissiveFactor: [0, 0, 0],
+    emissiveFactor: light ? [1, 1, 1] : [0, 0, 0],
     extensions: {
       KHR_materials_unlit: {},
       VRMC_materials_mtoon: {
@@ -231,7 +226,7 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
 /**
  * Writes the file. `from`: the sample whose skeleton, expressions and colliders she has; `bones`: name -> { parent, at };
  * `shared`: the materials by name; `paint`: the pictures by name, in order; `extras`: what the pet reads about her;
- * `follows`: name -> [bone whose turn it copies, how much of it].
+ * `follows`: name -> [bone whose turn it copies, how much of it]. A mesh that stands `apart` is in the file and in no scene.
  */
 export function writeVrm(output, { name: title, version, generator, from, bones, springs, meshes, shared, paint, targetNames, extras, follows = {} }) {
   const at = (name) => bones.get(name).at;
@@ -292,16 +287,23 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
   }
 
   const names = [...bones.keys()];
+  // A bone may rest turned: `turn` is its rotation in the world, a quaternion.
+  const still = [0, 0, 0, 1];
+  const turnOf = (name) => bones.get(name)?.turn ?? still;
+  const back = ([x, y, z, w]) => [-x, -y, -z, w];
+  const times = ([a, b, c, d], [x, y, z, w]) => [d * x + a * w + b * z - c * y, d * y - a * z + b * w + c * x, d * z + a * y - b * x + c * w, d * w - a * x - b * y - c * z];
+  const turned = (q, p) => times(times(q, [...p, 0]), back(q)).slice(0, 3).map((x) => x + 0);
   const nodes = names.map((name) => {
     const { parent, at: where } = bones.get(name);
+    const over = back(turnOf(parent));
     const children = names.flatMap((other, i) => (bones.get(other).parent === name ? [i] : []));
-    return { name, translation: parent ? sub(where, bones.get(parent).at) : where, ...(children.length && { children }), ...(follows[name] && { extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: names.indexOf(follows[name][0]), weight: follows[name][1] } } } } }) };
+    return { name, translation: parent ? turned(over, sub(where, bones.get(parent).at)) : where, ...((turnOf(name) !== still || turnOf(parent) !== still) && { rotation: times(over, turnOf(name)) }), ...(children.length && { children }), ...(follows[name] && { extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: names.indexOf(follows[name][0]), weight: follows[name][1] } } } } }) };
   });
   const roots = names.flatMap((name, i) => (bones.get(name).parent ? [] : [i]));
   const skins = [];
   const outMeshes = [];
   const meshNodes = [];
-  for (const { name, parts } of meshes) {
+  for (const { name, parts, apart } of meshes) {
     const groups = merge(parts);
     const joints = [...new Set([...groups.values()].flatMap((g) => g.skin.flat().map(([joint]) => joint)))];
     const slot = new Map(joints.map((joint, i) => [joint, i]));
@@ -319,11 +321,12 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
       ...(g.targets && { targets: g.targets.map((t) => ({ POSITION: sparse(t.pos, true), NORMAL: sparse(t.nor) })) }),
     }));
     if ([...groups.values()].some((g) => g.pos.length > 65535)) throw new Error(`${name}: too many vertices for 16-bit indices`);
-    outMeshes.push({ name, primitives, ...(name === "Face" && { extras: { targetNames } }) });
+    outMeshes.push({ name, primitives, ...(name === "Face" && { extras: { targetNames } }), ...(apart && { extras: { joints } }) });
+    if (apart) continue;
     skins.push({
       joints: joints.map((joint) => names.indexOf(joint)),
       skeleton: names.indexOf("Root"),
-      inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((joint) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(at(joint), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1,
+      inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((joint) => { const q = back(turnOf(joint)); return [...[[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap((axis) => [...turned(q, axis), 0]), ...turned(q, mul(at(joint), -1)), 1]; }))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1,
     });
     meshNodes.push(nodes.push({ name: `${name}Mesh`, mesh: outMeshes.length - 1, skin: skins.length - 1 }) - 1);
     console.log(`${name}: ${[...groups.values()].reduce((s, g) => s + g.pos.length, 0)} vertices, ${[...groups.values()].reduce((s, g) => s + g.idx.length / 3, 0)} triangles, ${joints.length} joints`);

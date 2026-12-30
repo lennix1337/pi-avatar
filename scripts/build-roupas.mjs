@@ -9,8 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { add, along, cross, dot, lerp, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
-import { RING, HIPS, WAIST_Y, armSkin, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
+import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
 const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -35,13 +35,13 @@ const parentOf = [];
 base.nodes.forEach((node, i) => node.children?.forEach((c) => { parentOf[c] = i; }));
 const world = (i) => (i === undefined ? [0, 0, 0] : add(world(parentOf[i]), base.nodes[i].translation ?? [0, 0, 0]));
 const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, world(i)]] : [])));
-/** Every piece of her by the name of its material, in the order of the file. */
+/** Every piece of her by the name of its material, in the order of the file; and her chest under the clothes, which no node shows. */
 const pieces = {};
 for (const [m, mesh] of base.meshes.entries()) {
-  const joints = base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
+  const joints = mesh.extras?.joints ?? base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
   for (const primitive of mesh.primitives) {
     const [pos, nor, uv, js, ws] = ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"].map((name) => rows(primitive.attributes[name]));
-    pieces[base.materials[primitive.material].name] = {
+    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = {
       pos, nor, uv, idx: rows(primitive.indices).flat(), skin: js.map((j, v) => j.map((x, k) => [joints[x], ws[v][k]]).filter(([, w]) => w > 0)), primitive, mesh: mesh.name,
     };
   }
@@ -55,10 +55,8 @@ function islands(part) {
   for (let i = 0; i < part.idx.length; i += 3) { root[find(part.idx[i])] = find(part.idx[i + 1]); root[find(part.idx[i + 1])] = find(part.idx[i + 2]); }
   return part.pos.map((_, v) => find(v));
 }
-// The bodice is her chest pushed out a little: pulled back, it is her chest.
-const bodice = pieces.Bodice;
-const chest = { ...bodice, pos: bodice.pos.map((p, i) => sub(p, mul(bodice.nor[i], 0.0035 + 0.0025 * (1 - smooth(1.04, 1.1, p[1]))))) };
-const skin = pieces.Body;
+const chest = pieces.Chest;
+const skin = join(pieces.Body, pieces.Tights);
 const trunk = join(chest, pick(skin, ([x, y]) => abs(x) < 0.17 && y > 0.7 && y < 1.02));
 // The wall of the boot turns in at the top: only its outside follows her leg.
 const shaft = (() => {
@@ -68,12 +66,12 @@ const shaft = (() => {
   return { ...part, idx: part.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].every((k) => out[all[t + k]]); }) };
 })();
 /** Her leg under the boots, `room` away from the skin. */
-const calf = (room) => ({ ...shaft, pos: shaft.pos.map((p, i) => sub(p, mul(shaft.nor[i], 0.007 + 0.007 * smooth(0.24, 0.35, p[1]) + 0.012 * (1 - smooth(0.14, 0.19, p[1])) - room))) });
+const calf = (room) => ({ ...shaft, pos: shaft.pos.map((p, i) => sub(p, mul(shaft.nor[i], 0.0045 + 0.0085 * smooth(0.22, 0.35, p[1]) + 0.008 * (1 - smooth(0.12, 0.17, p[1])) - room))) });
 const legs = join(pick(skin, ([x, y]) => abs(x) < 0.2 && y < 0.98), calf(0));
 const arms = pick(skin, ([x, y]) => abs(x) > 0.085 && y > 1.1);
 const upper = join(chest, arms);
 
-const { waistRing, skirtPoint, top, sleeve, armAt, legAt } = measuring({ trunk, arms, legs, upper });
+const { waistRing, skirtPoint, top, sleeve, armAt, legAt } = measuring({ trunk, arms, legs, upper, hug: true });
 
 /** One leg of a pair of trousers, from the waist to `to`; both meet in the middle plane. `radius(y, bare)`, `gap`: room over the hips. */
 function trouser(s, { from, to, rows, columns = 40, radius, gap = 0.01, ripple = () => 0 }) {
@@ -100,7 +98,7 @@ function trouser(s, { from, to, rows, columns = 40, radius, gap = 0.01, ripple =
 }
 
 // ---- hair
-const hairPoints = [...pieces.HairFront.pos, ...pieces.HairLilac.pos, ...pieces.HairBack.pos];
+const hairPoints = [...pieces.HairFront.pos, ...pieces.Fringe.pos, ...pieces.HairLilac.pos, ...pieces.HairBack.pos];
 /** How far the hair reaches from a point along a direction. */
 const reachOf = (from, normal, width = 0.02) => hairPoints.reduce((far, p) => {
   const q = sub(p, from);
@@ -112,12 +110,12 @@ const HEAD = "J_Bip_C_Head";
 const AROUND = 48;
 /** What sits on her hair: rings at each of `lifts`, radians above the band; `room(up)` over the hair. Ring and column give a point, angle 0 is the front. */
 function crown(axis, lifts, room) {
-  const centre = add(baseBones.get(HEAD), [0, 0.108, -0.012]);
+  const centre = add(baseBones.get(HEAD), [0, 0.096, -0.012]);
   const front = unit(cross([1, 0, 0], axis));
   const left = cross(axis, front);
   const way = (a, up) => add(add(mul(front, cos(a) * cos(up)), mul(left, sin(a) * cos(up))), mul(axis, sin(up)));
   const rings = lifts.map((up) => {
-    let r = Array.from({ length: AROUND }, (_, i) => max(0.09, reachOf(centre, way((i / AROUND) * 2 * PI, up), 0.022)));
+    let r = Array.from({ length: AROUND }, (_, i) => max(0.08, reachOf(centre, way((i / AROUND) * 2 * PI, up), 0.022)));
     for (let k = 0; k < 5; k++) r = r.map((x, i) => max(x, (r.at(i - 1) + 2 * x + r[(i + 1) % AROUND]) / 4));
     for (let k = 0; k < 3; k++) r = r.map((x, i) => (r.at(i - 1) + 2 * x + r[(i + 1) % AROUND]) / 4);
     return r.map((x) => x + room(up));
@@ -131,21 +129,23 @@ const neckline = (keep) => {
   return { ...chest, uv: chest.uv.map(([u, v]) => [lerp(u0, u1, u) * 2, lerp(v0, v1, v) * 2 - 1]), idx: chest.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].every((k) => keep(chest.pos[all[t + k]])); }), material: "Body" };
 };
 
-/** The ribbons and flowers she already has, by where they are. */
-const RIBBONS = (() => {
-  const own = pieces.RibbonAndFlower;
+/** Her ribbons, flower, gold and gems, by where they are. */
+const placeOf = (own) => {
   const group = islands(own);
   const middle = new Map();
   own.pos.forEach((p, v) => { const m = middle.get(group[v]) ?? [0, 0, 0, 0]; middle.set(group[v], [m[0] + p[0], m[1] + p[1], m[2] + p[2], m[3] + 1]); });
-  const name = ([x, y, z, n]) => { const [cx, cy, cz] = [x / n, y / n, z / n]; return cy < 1.05 && cy > 0.8 && cz > -0.13 ? "belt" : cy < 1.3 && cz > 0 ? "chest" : cy < 1.2 && cz < -0.13 ? "plait" : cz < -0.1 ? "back" : "flower"; };
+  const name = ([x, y, z, n]) => { const [cx, cy, cz] = [x / n, y / n, z / n]; return cz < -0.13 && cy > 0.95 && cy < 1.2 && abs(cx) < 0.06 && cz < -0.17 ? "plait" : cy < 1.3 ? "dress" : cz < -0.1 ? "back" : "flower"; };
   return own.pos.map((_, v) => name(middle.get(group[v])));
-})();
+};
+const RIBBONS = Object.fromEntries(["RibbonAndFlower", "Petals", "Gold", "Gems", "HairPins", "HairPinGems"].map((name) => [name, placeOf(pieces[name])]));
+/** What stays of her ribbons, petals, gold and gems when only those at `places` do: for `wear`. */
+const keepAt = (...places) => Object.fromEntries(Object.entries(RIBBONS).map(([name, at]) => [name, { keep: (_, v) => places.includes(at[v]) }]));
 
 /** A picture of neve.vrm, by its name. */
 const picture = (name) => { const v = base.bufferViews[base.images.find((i) => i.name === name).bufferView]; return file.subarray(START + v.byteOffset, START + v.byteOffset + v.byteLength); };
 
 const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-const kit = { sharp, base, pieces, bones: baseBones, chest, trunk, upper, direction, ringAt, measure, waistRing, WAIST_Y, HIPS, skirtPoint, skirtSkin, top, sleeve, trouser, armAt, legAt, armSkin, legSkin, reachOf, crown, HEAD, spineZ, clearance, ribbons: RIBBONS, neckline, calf, skinNear: (p) => skinFrom(trunk, p), picture };
+const kit = { sharp, base, pieces, bones: baseBones, chest, trunk, upper, direction, ringAt, measure, waistRing, WAIST_Y, HIPS, skirtPoint, skirtSkin, top, sleeve, trouser, armAt, legAt, armSkin, legSkin, reachOf, crown, HEAD, spineZ, clearance, ribbons: RIBBONS, keepAt, neckline, calf, skinNear: (p) => skinFrom(trunk, p), picture };
 
 /** The holes of a picture take the mean colour around them: from afar the edges mix with them, and black would darken fur and lace. */
 async function unseen(drawn) {
@@ -158,9 +158,49 @@ async function unseen(drawn) {
   return sharp(data, { raw: info });
 }
 
+// ---------------------------------------------------------------- her lap
+const FRONT = /^Skirt_([0167])_(\d)/;
+const hangs = (skin) => skin.some(([joint]) => FRONT.test(joint));
+/**
+ * Seated, a skirt covers her thighs and hangs over her knees, as the dress of neve.vrm does (`OVER_KNEE` in build-neve.mjs). For each leg a bone
+ * turns with the thigh, and one inside it turns back by as much: what is left moves the cloth and does not turn it. `outfit.lap`: `way`, how far
+ * up and forward the hem goes when she sits, in metres; `from` and `to`, how far below her waist the cloth begins to go, and goes all the way.
+ * Behind her the cloth folds on the seat: her outfits have the bones for it, which the pet turns by less than a quarter of the thigh each.
+ */
+function coverLap(outfit) {
+  const { way: [up, forward], from, to } = outfit.lap;
+  const between = [0, -(up + forward) / 2, (up - forward) / 2];
+  outfit.bones ??= [];
+  for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
+    const crease = [x, 0.925, 0.075];
+    outfit.bones.push({ name: `LapTurn_${s}`, parent: HIPS, at: crease, follows: [`J_Bip_${s}_UpperLeg`, 1] }, { name: `LapWay_${s}`, parent: `LapTurn_${s}`, at: add(crease, between), follows: [`J_Sec_${s}_SkirtFront_01`, 1] });
+  }
+  outfit.follows = { Skirt_0_0: ["J_Sec_L_SkirtFront_01", 0.78], Skirt_7_0: ["J_Sec_R_SkirtFront_01", 0.78] };
+  for (const part of outfit.parts) part.skin = part.skin.map((skin, i) => {
+    const [x, y, z] = part.pos[i];
+    const d = WAIST_Y - y;
+    const theta = Math.atan2(x, z - axisZ(d));
+    const front = smooth(-0.80, 0, cos(theta));
+    const gone = min(1, max(0, d - from) / (to - from));
+    if (!front || !skin.some(([joint]) => /^Skirt_/.test(joint))) return skin;
+    const left = smooth(-0.55, 0.55, sin(theta));
+    const sway = 0.15 * smooth(0.5, 1, gone);
+    const still = skin.map(([joint, w]) => [joint.startsWith("Skirt_") ? HIPS : joint, w]);
+    return mixSkins([[skin, 1 - front + front * gone * sway + 1e-6], [still, front * (1 - gone)], [[["LapWay_L", left], ["LapWay_R", 1 - left]], front * gone * (1 - sway) + 1e-6]]);
+  });
+}
+
 // ---------------------------------------------------------------- writing
 async function build(name) {
   const outfit = await (await import(`./roupas/${name}.mjs`)).default(kit);
+  if (outfit.lap) coverLap(outfit);
+  // In front a hem hangs from the bones that turn at the crease of the hip, and over her thighs most of the cloth goes with them.
+  for (const part of outfit.parts) if (part.skin.some(hangs)) part.skin = part.skin.map((skin) => mixSkins(skin.flatMap(([joint, w]) => {
+    const [, chain, k] = FRONT.exec(joint) ?? [];
+    if (!chain) return [[[[joint, 1]], w]];
+    const lap = k === "1" ? (/[07]/.test(chain) ? 0.70 : 0.62) : 0;
+    return [[[[`SkirtFront_${chain}_${k}`, 1]], w * (1 - lap)], [[[chain < 2 ? "Lap_L" : "Lap_R", 1]], w * lap + 1e-6]];
+  })));
   const paint = {};
   for (const [key, picture] of Object.entries(outfit.paint)) {
     const drawn = await (await picture).png().toBuffer();
@@ -198,10 +238,10 @@ async function build(name) {
   const oldMaterial = once((i) => materials.push(swapTextures(structuredClone(base.materials[i]), oldImage)) - 1);
   const newMaterial = once((key) => {
     if (!outfit.materials[key]) return oldMaterial(base.materials.findIndex((m) => m.name === key));
-    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cfc6e8", twoSided = true, outline = 0.0007, outlineColour = "#1d1645", shift = 0.05, toony = 0.7 } = outfit.materials[key];
+    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cdc5e4", twoSided = true, outline = 0.0008, outlineColour = "#4b4368", shift = 0.1, toony = 0.92, made = "cloth" } = outfit.materials[key];
     const texture = { index: newImage(map) };
     return materials.push({
-      name: key, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
+      name: key, extras: { made }, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
       pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture, metallicFactor: 0, roughnessFactor: 0.9 },
       emissiveFactor: [0, 0, 0],
       extensions: {
@@ -218,9 +258,11 @@ async function build(name) {
   // New bones come after hers, so that every number of hers stays.
   const nodes = structuredClone(base.nodes);
   const bones = new Map(baseBones);
-  for (const { name: bone, parent, at } of outfit.bones ?? []) {
+  const turnsWith = ([source, weight]) => ({ extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: nodes.findIndex((n) => n.name === source), weight } } } } });
+  for (const [bone, follows] of Object.entries(outfit.follows ?? {})) Object.assign(nodes.find((n) => n.name === bone), turnsWith(follows));
+  for (const { name: bone, parent, at, follows } of outfit.bones ?? []) {
     (nodes.find((n) => n.name === parent).children ??= []).push(nodes.length);
-    nodes.push({ name: bone, translation: sub(at, bones.get(parent)) });
+    nodes.push({ name: bone, translation: sub(at, bones.get(parent)), ...(follows && turnsWith(follows)) });
     bones.set(bone, at);
   }
   const nodeOf = (bone) => { const i = nodes.findIndex((n) => n.name === bone); if (i < 0) throw new Error(`no bone ${bone}`); return i; };
@@ -231,6 +273,7 @@ async function build(name) {
   const meshes = [];
   const skins = [];
   for (const [m, mesh] of base.meshes.entries()) {
+    if (mesh.name === "Chest") continue;
     const joints = base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
     const primitives = [];
     for (const primitive of mesh.primitives) {

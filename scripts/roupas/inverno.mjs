@@ -1,14 +1,16 @@
 // Winter: a wool coat with fur at the hem and cuffs, a thick knitted scarf whose ends swing, and a woollen hat with a ball of fur.
-import { across, add, along, ball, blend, blur, clamp, crease, cross, dice, dome, down, fluff, fluffBoxes, glow, inside, lerp, mixSkins, mul, roll, sheet, SILVER, smooth, snowflake, sub, svg, trim, tube, unit, wrap } from "../pano.mjs";
+import { add, along, clamp, cross, inside, lerp, mixSkins, mul, sheet, smooth, sub, svg, tube, unit } from "../pano.mjs";
+import { AQUA, JEWEL, PALE_METAL, RIBBON, SILVERY, cord, crystal as flake, fold, furBall, furPaint, furRoll, gem, ink, line, ribbonPaint, setting } from "../enfeites.mjs";
 
-const { PI, sin, cos, hypot, min, max, abs, round } = Math;
-const [WOOL, NIGHT, DEEP, LIGHT] = ["#4f74c4", "#2c4490", "#1b2a63", "#8fb1ee"];
-const [KNIT, KNIT_DARK, KNIT_LIGHT] = ["#c3aef0", "#8b72c9", "#e9defd"];
+const { PI, sin, cos, hypot, min, max, abs } = Math;
+// Two flat tones of each cloth and the colour of its lines.
+const WOOL = { lit: "#5069b8", shade: "#384c94", ink: "#18214d" };
+const KNIT = { lit: "#cdbfee", shade: "#a797d6", ink: "#564888" };
+const SNOW = { lit: "#f6f4fc", shade: "#d3cde6", ink: "#756e96" };
 const CHEST = "J_Bip_C_UpperChest";
 
 export default function inverno(kit) {
-  const { sharp, WAIST_Y, top, sleeve, skirtPoint, spineZ, ribbons, pieces, crown, HEAD, direction } = kit;
-  const random = dice(23);
+  const { sharp, WAIST_Y, top, sleeve, skirtPoint, spineZ, ribbons, keepAt, pieces, crown, HEAD, direction } = kit;
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
 
@@ -29,16 +31,19 @@ export default function inverno(kit) {
   wear(coat.part, "Coat");
   wear(inside(coat.part, 0.002), "CoatInside");
   const around = (y, out, count = 72) => Array.from({ length: count + 1 }, (_, i) => { const theta = (i / count) * 2 * PI + PI; const p = coat.at(theta, y); const d = direction(theta); return { at: add(p, mul(d, out)), out: d, skin: coat.skinAt(p, theta) }; });
-  wear(roll(around(HEM + 0.006, 0.002, 96), FUR, { thick: 0.0165, high: 0.021, repeat: 14 }), "Fur");
+  wear(furRoll(around(HEM + 0.006, 0.002, 96), { thick: 0.0185, high: 0.023, tufts: 44 }), "Fur");
   // The belt that gives the coat its waist, with a silver buckle.
   const belt = [[1.012, -0.003], [1.010, 0.004], [0.992, 0.0062], [0.974, 0.004], [0.972, -0.003]];
   wear(sheet(72, belt.length - 1, (u, v, _, r) => { const theta = (u + 0.5) * 2 * PI; const [y, out] = belt[r]; const p = add(coat.at(theta, y), mul(direction(theta), out)); return { pos: p, uv: [u, [0.02, 0.1, 0.5, 0.9, 0.98][r]], skin: coat.skinAt(p, theta) }; }, (p) => [p[0], 0, p[2] - spineZ(p[1])]), "Belt");
   const front = (theta, y, out) => { const [p, q, r] = [coat.at(theta, y), coat.at(theta + 0.05, y), coat.at(theta, y + 0.012)]; const n = unit(cross(sub(q, p), sub(r, p))); return { normal: n[2] < 0 ? mul(n, -1) : n, skin: coat.skinAt(p, theta), at: add(p, mul(n[2] < 0 ? mul(n, -1) : n, out)) }; };
-  const stud = (theta, y, out, size, high, box) => { const f = front(theta, y, out); wear(dome(f.at, f.normal, [0, 1, 0], size, size, high, f.skin, box), "Trims"); };
-  stud(0, 0.992, 0.006, 0.019, 0.005, TRIMS.buckle);
-  stud(0, 0.992, 0.0095, 0.0105, 0.006, TRIMS.gem);
+  const stud = (theta, y) => { const f = front(theta, y, 0.001); wear(gem(f.at, f.normal, [0, 1, 0], 0.0098, 0.0098, 0.0042, f.skin, undefined, 16, 3), "Button"); };
+  {
+    const f = front(0, 0.992, 0.0075);
+    wear(setting(f.at, f.normal, [0, 1, 0], 0.0150, 0.0165, 0.0024, f.skin, { beads: 8, bead: 0.0022 }), "Steel");
+    wear(gem(f.at, f.normal, [0, 1, 0], 0.0142, 0.0156, 0.0065, f.skin, RIBBON.gem), "Stone");
+  }
   const BUTTONS = [1.135, 1.065, 0.925, 0.855];
-  for (const y of BUTTONS) for (const side of [-1, 1]) stud(side * 0.36, y, 0.001, 0.0098, 0.005, TRIMS.button);
+  for (const y of BUTTONS) for (const side of [-1, 1]) stud(side * 0.36, y);
 
   const SLEEVE = [0.084, 0.522];
   for (const s of ["L", "R"]) {
@@ -53,7 +58,7 @@ export default function inverno(kit) {
     const x0 = s === "L" ? 1 : -1;
     const { middle } = kit.armAt(0.51);
     const cuff = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * PI; const out = [0, cos(a), sin(a)]; return { at: add([x0 * 0.512, middle[0] - 0.003, middle[1]], mul(out, 0.0505)), out, skin: [[`J_Bip_${s}_LowerArm`, 1]] }; });
-    wear(roll(cuff, FUR, { thick: 0.012, high: 0.019, up: [1, 0, 0], repeat: 5 }), "Fur");
+    wear(furRoll(cuff, { thick: 0.014, high: 0.021, up: [1, 0, 0], tufts: 14 }), "Fur");
   }
   // Fur over the top of the boots.
   for (const s of ["L", "R"]) {
@@ -62,7 +67,7 @@ export default function inverno(kit) {
     const middle = [0, 2].map((k) => (min(...wall.map((p) => p[k])) + max(...wall.map((p) => p[k]))) / 2);
     const wide = max(...wall.map((p) => hypot(p[0] - middle[0], p[2] - middle[1])));
     const line = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * PI; const out = [sin(a), 0, cos(a)]; return { at: [middle[0] + out[0] * wide * 0.97, 0.345, middle[1] + out[2] * wide * 0.97], out, skin: [[`J_Bip_${s}_LowerLeg`, 1]] }; });
-    wear(roll(line, FUR, { thick: 0.012, high: 0.018, repeat: 5 }), "Fur");
+    wear(furRoll(line, { thick: 0.013, high: 0.019, tufts: 15 }), "Fur");
   }
 
   // ---------------------------------------------------------------- scarf
@@ -118,110 +123,81 @@ export default function inverno(kit) {
     const [a, b] = [point(i), point(min(i + 1, lifts.length - 1))];
     return { pos: r === 0 || r === brim.length - 1 ? a : [0, 1, 2].map((k) => lerp(a[k], b[k], mixed * 0.6)), uv: [u, 0.005 + 0.32 * v], skin: [[HEAD, 1]] };
   }, (p) => sub(p, hat.centre)), "Hat");
-  wear(ball(add(hat.centre, mul(hat.axis, hat.rings.at(-1)[0] + 0.022)), 0.031, [[HEAD, 1]], FUR, 0.32), "Fur");
+  wear(furBall(add(hat.centre, mul(hat.axis, hat.rings.at(-1)[0] + 0.026)), 0.036, [[HEAD, 1]]), "Fur");
 
   const flowerOut = unit([-0.76, 0.30, 0.58]);
-  const flower = pieces.RibbonAndFlower;
-  const mine = flower.idx.filter((_, i, all) => ribbons[all[i - (i % 3)]] === "flower");
-  wear({ ...flower, idx: mine, pos: flower.pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))) }, "RibbonAndFlower");
+  // The flower she always wears sits on the wool.
+  for (const name of Object.keys(ribbons)) {
+    const own = pieces[name];
+    const mine = own.idx.filter((_, i, all) => ribbons[name][all[i - (i % 3)]] === "flower");
+    if (mine.length) wear({ ...own, idx: mine, pos: own.pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))) }, name);
+  }
 
   return {
-    under: neck,
+    under: neck, lap: { way: [0.285, 0.25], from: 0.06, to: 0.40 },
     parts, bones: bones.map(({ t, ...b }) => b), springs,
     wear: {
-      Body: [{ keep: ([x, y]) => abs(x) > 0.505 || (y > 1.235 && abs(x) < 0.075) }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.8, as: "Tights" }],
-      Shoes: true, BootShaft: true, HairPins: false,
-      RibbonAndFlower: { keep: (_, v) => ribbons[v] === "plait" },
+      ...keepAt("plait"),
+      Body: [{ keep: ([x, y]) => abs(x) > 0.505 || (y > 1.235 && abs(x) < 0.075) }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.8, as: "Stockings" }],
+      Tights: { as: "Stockings" },
+      Shoes: true, BootShaft: true, 
     },
     materials: {
-      Coat: { map: "coat", shade: "#a9b0dc" }, CoatInside: { map: "lining", twoSided: false, outline: 0, shade: "#a9a6d6" }, Sleeve: { map: "sleeve", twoSided: false, shade: "#a9b0dc" },
-      Belt: { map: "belt", alpha: "OPAQUE", shade: "#b0b0dc" }, Fur: { map: "trims", shade: "#cfd3f0", outline: 0, shift: 0.1, toony: 0.4 }, Trims: { map: "trims", shade: "#c0c6e8", outline: 0.0004 },
-      Scarf: { map: "scarf", shade: "#c3b5e4", outlineColour: "#4a3a80" }, ScarfEnd: { map: "scarfEnd", shade: "#c3b5e4", outlineColour: "#4a3a80" }, Hat: { map: "hat", shade: "#c9c4ea", outlineColour: "#4a3a80" }, Tights: { map: "tights", alpha: "OPAQUE", twoSided: false, shade: "#b9b4dc" },
+      Coat: { map: "coat", alpha: "OPAQUE", ...DEEP }, CoatInside: { map: "lining", twoSided: false, outline: 0, shade: "#a9a6d6" }, Sleeve: { map: "sleeve", alpha: "OPAQUE", twoSided: false, ...DEEP }, Belt: { map: "belt", alpha: "OPAQUE", ...DEEP }, Button: { map: "button", alpha: "OPAQUE", ...DEEP },
+      Fur: { map: "fur", alpha: "OPAQUE" }, Steel: { map: "steel", ...PALE_METAL }, Stone: { map: "stone", ...JEWEL, outlineColour: "#0e3f6e" },
+      Scarf: { map: "scarf", alpha: "OPAQUE" }, ScarfEnd: { map: "scarfEnd" }, Hat: { map: "hat", alpha: "OPAQUE" }, Stockings: { map: "tights", alpha: "OPAQUE", twoSided: false, ...DEEP },
     },
     paint: {
-      coat: coatPaint(sharp, random, coat, HEM, FLUTES, BUTTONS), sleeve: sleevePaint(sharp, random), belt: beltPaint(sharp), trims: trimsPaint(sharp, random),
-      scarf: scarfPaint(sharp), scarfEnd: scarfEndPaint(sharp), hat: hatPaint(sharp), tights: tightsPaint(sharp),
-      lining: sharp(svg(32, 32, `<rect width="32" height="32" fill="#b7a6e6"/>`)),
+      coat: coatPaint(sharp, coat, HEM, FLUTES), sleeve: sleevePaint(sharp), belt: sharp(svg(1024, 96, `<rect width="1024" height="96" fill="${WOOL.shade}"/><rect y="56" width="1024" height="40" fill="#2a3a78"/>${cord("M0 11H1024", 13, SILVERY)}${cord("M0 85H1024", 13, SILVERY)}`)),
+      button: sharp(svg(128, 128, `<rect width="128" height="128" fill="#dfe5f4"/><path d="M0 0H128V128H0ZM64 8A54 54 0 1 0 64 116A62 62 0 0 1 64 8Z" fill="#aab4d4" fill-rule="evenodd"/>${flake(64, 64, 38, "#5a6794")}`)),
+      fur: sharp(svg(256, 128, furPaint(SNOW))), steel: sharp(svg(16, 16, `<rect width="16" height="16" fill="${SILVERY[1]}"/>`)), stone: sharp(svg(1024, 1024, ribbonPaint({ ...WOOL, lining: KNIT.lit, liningShade: KNIT.shade }, AQUA))),
+      scarf: scarfPaint(sharp), scarfEnd: scarfEndPaint(sharp), hat: hatPaint(sharp), tights: tightsPaint(sharp), lining: sharp(svg(16, 16, `<rect width="16" height="16" fill="${KNIT.shade}"/>`)),
     },
   };
 }
 
 // ---------------------------------------------------------------- paint
-const TRIMS = { button: [0, 0, 0.25, 0.25], buckle: [0.25, 0, 0.5, 0.25], gem: [0.5, 0, 0.75, 0.25] };
-const FUR = fluffBoxes([0, 0.5, 1, 1]);
-/** Short wool: a fine grain in two tones over whatever is under it. */
-const grain = (id, light = 0.16) => `<filter id="${id}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".55 .4" numOctaves="2" seed="4" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  ${light * 3} 0 0 0 ${-light}"/></filter>`;
-function coatPaint(sharp, random, coat, hem, flutes, buttons) {
-  const [W, H] = [1536, 1536];
+const DEEP = { shade: "#a3a3d2", outlineColour: "#111838" };
+const around = (w, content) => [0, w, -w].map((x) => `<g transform="translate(${x} 0)">${content}</g>`).join("");
+function coatPaint(sharp, coat, hem, flutes) {
+  const [W, H] = [2048, 2048];
   const y = (at) => coat.v(at) * H;
-  const C = W / 2;
-  // A light and a dark side for each flute of the cloth, where the geometry has it.
-  const fall = Array.from({ length: flutes }, (_, k) => { const x = ((k + 0.5) / flutes) * W + (flutes % 2 ? 0 : W / flutes / 2); const w = W / flutes; return `<path d="M${x - w * 0.12} ${y(0.95)}L${x + w * 0.12} ${y(0.95)}L${x + w * 0.38} ${H}L${x - w * 0.38} ${H}Z" fill="${DEEP}" fill-opacity=".34"/><path d="M${x + w * 0.46} ${y(0.93)}L${x + w * 0.54} ${y(0.93)}L${x + w * 0.62} ${H}L${x + w * 0.38} ${H}Z" fill="${LIGHT}" fill-opacity=".5"/>`; }).join("");
-  const loose = wrap(W, Array.from({ length: 10 }, () => { const [x, l] = [random() * W, 180 + random() * 260]; return crease(`M${x} ${y(0.9) + random() * 260}q${(random() - 0.5) * 40} ${l / 2} ${(random() - 0.5) * 50} ${l}`, DEEP, LIGHT, 12 + random() * 12, 0.16); }).join(""));
-  const seams = [0.26, -0.26].map((s) => { const x = C + s * W * 0.5; return `<path d="M${x + s * 160} ${y(1.2)}Q${x - s * 60} ${y(1.05)} ${x - s * 30} ${y(0.99)}L${x + s * 60} ${H}" stroke="${DEEP}" stroke-opacity=".75" stroke-width="5" fill="none"/><path transform="translate(6 0)" d="M${x + s * 160} ${y(1.2)}Q${x - s * 60} ${y(1.05)} ${x - s * 30} ${y(0.99)}L${x + s * 60} ${H}" stroke="${LIGHT}" stroke-opacity=".5" stroke-width="3" fill="none"/>`; }).join("");
-  const flap = (s) => { const x = C + s * 300; const d = `M${x - 74} ${y(0.862) + s * -6}L${x + 74} ${y(0.862) + s * 6}V${y(0.822)}q0 16 -16 16H${x - 58}q-16 0 -16 -16Z`; return `<path d="${d}" fill="${DEEP}" fill-opacity=".5" transform="translate(4 9)" filter="url(#soft)"/><path d="${d}" fill="${blend(WOOL, NIGHT, 0.35)}"/>${trim(d, 7, SILVER)}`; };
-  const edge = `M${C + 86} 0V${H}`;
-  const flakes = Array.from({ length: 20 }, (_, k) => snowflake((k + 0.5) * (W / 20), y(hem + 0.062) + (k % 2 ? 12 : -8), k % 2 ? 17 : 29, "#e8f1ff", k % 2 ? 3 : 4, k * 13)).join("");
-  return sharp(svg(W, H, `<defs>${down("body", [0, "#456ab8"], [0.3, WOOL], [0.62, "#4a6cbb"], [1, "#3c5aa6"])}${blur("soft", 7)}${blur("wide", 30)}${grain("wool")}</defs>
-    <rect width="${W}" height="${H}" fill="url(#body)"/>
-    <g filter="url(#wide)"><ellipse cx="${W * 0.25}" cy="${y(1.13)}" rx="110" ry="90" fill="${DEEP}" fill-opacity=".6"/><ellipse cx="${W * 0.75}" cy="${y(1.13)}" rx="110" ry="90" fill="${DEEP}" fill-opacity=".6"/>
-      <path d="M${C - 260} ${y(1.10)}Q${C - 130} ${y(1.045)} ${C} ${y(1.085)}Q${C + 130} ${y(1.045)} ${C + 260} ${y(1.10)}L${C + 220} ${y(1.0)}H${C - 220}Z" fill="${DEEP}" fill-opacity=".42"/>
-      <ellipse cx="${C - 130}" cy="${y(1.145)}" rx="70" ry="36" fill="${LIGHT}" fill-opacity=".5"/><ellipse cx="${C + 130}" cy="${y(1.145)}" rx="70" ry="36" fill="${LIGHT}" fill-opacity=".5"/>
-      <rect y="${y(1.0)}" width="${W}" height="${y(0.93) - y(1.0)}" fill="${DEEP}" fill-opacity=".45"/><rect width="${W}" height="${y(1.24)}" fill="${DEEP}" fill-opacity=".6"/></g>
-    <g filter="url(#soft)">${wrap(W, fall)}${loose}</g>${seams}
-    <path d="${edge}" stroke="${DEEP}" stroke-width="18" stroke-opacity=".55" filter="url(#soft)" transform="translate(8 0)"/>${trim(edge, 9, SILVER)}${flap(-1)}${flap(1)}
-    ${buttons.flatMap((b) => [-1, 1].map((s) => `<ellipse cx="${C + s * (0.36 / (2 * PI)) * W + 3}" cy="${y(b) + 7}" rx="27" ry="25" fill="${DEEP}" fill-opacity=".6" filter="url(#soft)"/>`)).join("")}
-    ${trim(`M0 ${y(hem + 0.105)}H${W}`, 7, SILVER)}${flakes}
-    <rect width="${W}" height="${H}" filter="url(#wool)" opacity=".5"/>`));
+  const X = (theta) => (theta / (2 * PI) + 0.5) * W;
+  const w = W / flutes;
+  // The cloth goes in once in each flute: there lie its shade and its line.
+  const falls = Array.from({ length: flutes }, (_, k) => { const x = ((k + 0.5) / flutes) * W; const top = y(0.95 - 0.03 * ((k * 0.618) % 1)); return `<path d="M${x} ${top}Q${x - w * 0.06} ${(top + H) / 2} ${x - w * 0.20} ${H}H${x + w * 0.16}Q${x + w * 0.05} ${(top + H) / 2} ${x} ${top}Z" fill="${WOOL.shade}"/>${ink([[x, top - 20], [x - w * 0.055, (top + H) / 2], [x - w * 0.20, H]], 7, WOOL.ink, { belly: 0.6 })}`; }).join("");
+  const sides = [1, -1].map((m) => `
+    ${ink([[X(m * 0.62), y(1.20)], [X(m * 0.60), y(1.11)], [X(m * 0.46), y(1.0)], [X(m * 0.52), y(0.86)], [X(m * 0.56), H]], 6, WOOL.ink, { belly: 0.5, blunt: 0.7 })}
+    ${fold([[X(m * 1.36), y(1.135)], [X(m * 1.05), y(1.12)], [X(m * 0.80), y(1.10)]], 20, WOOL.shade, WOOL.ink)}${fold([[X(m * 1.30), y(1.10)], [X(m * 1.05), y(1.085)], [X(m * 0.90), y(1.065)]], 16, WOOL.shade, WOOL.ink)}
+    ${ink([[X(m * 0.10), y(1.075)], [X(m * 0.45), y(1.068)], [X(m * 0.85), y(1.085)]], 40, WOOL.shade, { belly: 0.5 })}
+    ${fold([[X(m * 0.72), y(1.015)], [X(m * 0.66), y(1.035)], [X(m * 0.56), y(1.05)]], 13, WOOL.shade, WOOL.ink)}${fold([[X(m * 0.70), y(0.965)], [X(m * 0.72), y(0.935)], [X(m * 0.80), y(0.90)]], 15, WOOL.shade, WOOL.ink)}
+    ${(() => { const [a, b] = [X(m * 1.22), y(0.862)]; const d = `M${a - 92} ${b + m * -10}L${a + 92} ${b + m * 10}V${b + 52}H${a - 92}Z`; return `<path d="${d}" transform="translate(0 12)" fill="${WOOL.shade}"/><path d="${d}" fill="${WOOL.lit}"/>${cord(d, 10, SILVERY)}`; })()}`).join("");
+  const edge = `M${X(0.35)} 0V${H}`;
+  return sharp(svg(1536, 1536, `<rect width="${W}" height="${H}" fill="${WOOL.lit}"/><rect y="${y(1.0)}" width="${W}" height="${y(0.965) - y(1.0)}" fill="${WOOL.shade}"/>${around(W, falls)}${sides}
+    <path d="M${X(0.35)} 0H${X(0.35) + 26}V${H}H${X(0.35)}Z" fill="${WOOL.shade}"/>${cord(edge, 12, SILVERY)}${cord(`M0 ${y(hem + 0.105)}H${W}`, 11, SILVERY)}
+    ${Array.from({ length: 20 }, (_, k) => flake((k + 0.5) * (W / 20), y(hem + 0.064), k % 2 ? 20 : 38, "#e8eefc", { turn: k % 2 ? 30 : 0 })).join("")}`, `0 0 ${W} ${H}`));
 }
-function sleevePaint(sharp, random) {
+function sleevePaint(sharp) {
   const [W, H] = [512, 1024];
-  const long = wrap(W, Array.from({ length: 9 }, () => { const [a, b] = [random() * W, 230 + random() * 600]; return crease(`M${a} ${b}q60 ${(random() - 0.5) * 60} ${150 + random() * 100} ${(random() - 0.5) * 70}`, DEEP, LIGHT, 12 + random() * 12, 0.26); }).join(""));
-  return sharp(svg(W, H, `<defs>${down("body", [0, "#4468b6"], [0.2, WOOL], [1, "#4668b6"])}${across("under", [0, DEEP, 0.7], [0.24, DEEP, 0], [0.5, LIGHT, 0.32], [0.76, DEEP, 0], [1, DEEP, 0.7])}${blur("soft", 7)}${grain("wool")}</defs>
-    <rect width="${W}" height="${H}" fill="url(#body)"/><rect width="${W}" height="${H}" fill="url(#under)"/><g filter="url(#soft)">${long}</g>
-    <path d="M0 78H${W}" stroke="${DEEP}" stroke-opacity=".6" stroke-width="6" filter="url(#soft)"/>${trim(`M0 ${H - 118}H${W}`, 9, SILVER)}${Array.from({ length: 6 }, (_, k) => snowflake((k + 0.5) * (W / 6), H - 158, k % 2 ? 12 : 20, "#e8f1ff", 3, k * 11)).join("")}
-    <rect width="${W}" height="${H}" filter="url(#wool)" opacity=".5"/>`));
+  const bends = [[60, 480, 170, 40, 22], [40, 540, 150, -26, 18], [90, 610, 130, 34, 16], [330, 500, -120, 36, 18], [300, 580, -110, -20, 15], [180, 130, 40, 150, 16], [300, 120, -20, 170, 14]].map(([x, y, dx, dy, w]) => fold([[x, y], [x + dx * 0.5, y + dy * 0.3 + (abs(dy) > 100 ? 0 : 12)], [x + dx, y + dy]], w, WOOL.shade, WOOL.ink)).join("");
+  return sharp(svg(W, H, `<rect width="${W}" height="${H}" fill="${WOOL.lit}"/>${around(W, bends)}${cord(`M0 ${H - 118}H${W}`, 11, SILVERY)}${Array.from({ length: 6 }, (_, k) => flake((k + 0.5) * (W / 6), H - 162, k % 2 ? 13 : 24, "#e8eefc", { turn: k % 2 ? 30 : 0 })).join("")}`));
 }
-const beltPaint = (sharp) => sharp(svg(1024, 96, `<defs>${down("g", [0, "#141d49"], [0.35, "#34509a"], [0.6, "#243a7c"], [1, "#111940"])}</defs><rect width="1024" height="96" fill="url(#g)"/>${trim("M0 12H1024", 9, SILVER)}${trim("M0 84H1024", 9, SILVER)}`));
-const trimsPaint = (sharp, random) => sharp(svg(1024, 1024, `<defs>${glow("s", [[0, "#ffffff"], [0.4, "#dfe8f8"], [0.75, "#93a3c9"], [1, "#4b5a86"]], 'cx=".4" cy=".32" r=".75"')}${glow("g", [[0, "#e6fbff"], [0.3, "#7fd4ff"], [0.7, "#2f7fd6"], [1, "#153f8a"]], 'cx=".4" cy=".32" r=".75"')}</defs>
-  <rect width="256" height="256" fill="url(#s)"/><circle cx="128" cy="128" r="84" fill="none" stroke="#6c7ba6" stroke-width="9"/>${snowflake(128, 128, 66, "#5d6c98", 11)}
-  <g transform="translate(256 0)"><rect width="256" height="256" fill="url(#s)"/>${Array.from({ length: 16 }, (_, k) => `<circle cx="${128 + 106 * cos((k * PI) / 8)}" cy="${128 + 106 * sin((k * PI) / 8)}" r="11" fill="#fff" stroke="#55648f" stroke-width="4"/>`).join("")}</g>
-  <g transform="translate(512 0)"><rect width="256" height="256" fill="url(#g)"/><path d="M128 36L186 86L170 184L128 222L86 184L70 86Z M70 86H186M86 184L128 86L170 184" fill="none" stroke="#dff5ff" stroke-opacity=".6" stroke-width="6"/><ellipse cx="96" cy="78" rx="28" ry="17" fill="#fff" transform="rotate(-30 96 78)"/></g>
-  ${fluff(random, 0, 512, 1024, 512, "#ffffff", "#d5dcf3")}`));
-/** Knitting: columns of little hearts, each stitch with its own light and shadow. */
-function knit(w, h, columns, rows, colourOf) {
-  const [dx, dy] = [w / columns, h / rows];
-  let out = "";
-  for (let r = -1; r <= rows; r++) for (let c = 0; c < columns; c++) {
-    const [x, y] = [(c + 0.5) * dx, r * dy];
-    const [body, dark, light] = colourOf(c, (r + rows) % rows);
-    for (const s of [-1, 1]) {
-      const leg = (k) => `M${(x + s * dx * 0.06).toFixed(1)} ${(y + dy * 1.12).toFixed(1)}C${(x + s * dx * (0.1 + k)).toFixed(1)} ${(y + dy * 0.7).toFixed(1)} ${(x + s * dx * (0.34 + k)).toFixed(1)} ${(y + dy * 0.5).toFixed(1)} ${(x + s * dx * (0.36 + k * 0.6)).toFixed(1)} ${(y + dy * 0.06).toFixed(1)}`;
-      out += `<path d="${leg(0)}" stroke="${dark}" stroke-width="${dx * 0.44}"/><path d="${leg(0)}" stroke="${body}" stroke-width="${dx * 0.32}"/><path d="${leg(-0.05)}" stroke="${light}" stroke-width="${dx * 0.09}"/>`;
-    }
-  }
-  return `<g fill="none" stroke-linecap="round">${out}</g>`;
-}
-const LILAC = [KNIT, KNIT_DARK, KNIT_LIGHT];
-const SNOW = ["#f6f4ff", "#b9b3dc", "#ffffff"];
-const scarfPaint = (sharp) => sharp(svg(512, 2048, `<defs>${across("s", [0, "#3e2f7c", 0.5], [0.2, "#3e2f7c", 0], [0.55, "#ffffff", 0.18], [0.8, "#3e2f7c", 0], [1, "#3e2f7c", 0.5])}</defs><rect width="512" height="2048" fill="${KNIT_DARK}"/>${knit(512, 2048, 10, 60, () => LILAC)}<rect width="512" height="2048" fill="url(#s)"/>`));
+/** Knitting with few lines: ribs along the yarn, and the slanted stitches of every second one. */
+const ribs = (w, h, count, step) => { const c = w / count; return Array.from({ length: count + 1 }, (_, k) => `<path d="M${k * c} 0V${h}" stroke="${KNIT.ink}" stroke-width="3.4"/>${k % 2 ? "" : Array.from({ length: Math.ceil(h / step) + 1 }, (_, r) => ink([[k * c + 5, r * step], [k * c + c * 0.5, r * step + step * 0.42], [k * c + c - 5, r * step]], 4.4, KNIT.ink, { belly: 0.5, blunt: 0.4 })).join("")}`).join(""); };
+const scarfPaint = (sharp) => sharp(svg(512, 2048, `<rect width="512" height="2048" fill="${KNIT.lit}"/><rect width="150" height="2048" fill="${KNIT.shade}"/>${ribs(512, 2048, 8, 74)}`));
 const scarfEndPaint = (sharp) => {
   const [W, H] = [512, 1024];
-  const fringe = Array.from({ length: 22 }, (_, k) => `<rect x="${k * (W / 22) + 3}" y="930" width="${W / 22 - 7}" height="100" rx="6" fill="${k % 2 ? "#f6f4ff" : KNIT}"/><path d="M${(k + 0.5) * (W / 22)} 930V1024" stroke="${k % 2 ? "#b9b3dc" : KNIT_DARK}" stroke-width="3"/>`).join("");
-  return sharp(svg(W, H, `<defs>${down("t", [0, "#3e2f7c", 0.65], [0.14, "#3e2f7c", 0.1], [0.3, "#3e2f7c", 0])}</defs><svg width="${W}" height="934" viewBox="0 0 ${W} 934"><rect width="${W}" height="934" fill="${KNIT_DARK}"/>${knit(W, 934, 16, 34, (_, r) => ([22, 23, 26, 27, 30, 31].includes(r) ? SNOW : LILAC))}</svg>${fringe}<rect width="${W}" height="${H}" fill="url(#t)" style="mix-blend-mode:multiply"/>`));
+  const fringe = Array.from({ length: 16 }, (_, k) => { const [x, w] = [k * (W / 16), W / 16]; return `<path d="M${x + 3} 912H${x + w - 3}L${x + w * 0.62} 1018H${x + w * 0.38}Z" fill="${k % 2 ? SNOW.lit : KNIT.lit}" stroke="${KNIT.ink}" stroke-width="3"/>`; }).join("");
+  return sharp(svg(W, H, `<rect width="${W}" height="920" fill="${KNIT.lit}"/><rect width="110" height="920" fill="${KNIT.shade}"/><rect width="${W}" height="90" fill="${KNIT.shade}"/>${[600, 690, 780].map((y) => `<rect y="${y}" width="${W}" height="46" fill="${SNOW.lit}"/>`).join("")}${ribs(W, 912, 10, 60)}${fringe}`));
 };
 function hatPaint(sharp) {
   const [W, H] = [1536, 768];
-  // A band of flakes in the knitting, as in a Nordic jumper.
-  const FLAKE = ["....#....", ".#..#..#.", "..#.#.#..", "...###...", "####.####", "...###...", "..#.#.#..", ".#..#..#.", "....#...."];
-  const [columns, count] = [72, 26];
-  const brimTop = H * 0.335;
-  const crownHeight = H - brimTop;
-  const colour = (c, r) => { const row = r - 6; const col = c % 12; if (row >= 0 && row < 9 && col < 9 && FLAKE[row][col] === "#") return LILAC; if (r === 4 || r === 16) return c % 2 ? LILAC : SNOW; return SNOW; };
-  const ribs = Array.from({ length: 48 }, (_, k) => { const x = (k + 0.5) * (W / 48); return `<rect x="${x - W / 96}" width="${W / 48}" height="${brimTop}" fill="url(#rib)"/>`; }).join("");
-  return sharp(svg(W, H, `<defs>${across("rib", [0, "#7a63bd"], [0.22, "#b39be6"], [0.5, "#e4d8fc"], [0.78, "#b39be6"], [1, "#7a63bd"])}${down("top", [0, "#5a4a9a", 0.45], [0.12, "#5a4a9a", 0], [0.8, "#5a4a9a", 0], [1, "#5a4a9a", 0.35])}</defs>
-    ${ribs}${Array.from({ length: 11 }, (_, k) => `<path d="M0 ${k * 24 + 10}H${W}" stroke="#7a63bd" stroke-opacity=".28" stroke-width="4"/>`).join("")}
-    <g transform="translate(0 ${brimTop})"><rect width="${W}" height="${crownHeight}" fill="#b9b3dc"/><svg width="${W}" height="${crownHeight}" viewBox="0 0 ${W} ${crownHeight}">${knit(W, crownHeight, columns, count, colour)}</svg><rect width="${W}" height="${crownHeight}" fill="url(#top)"/></g>`));
+  const brim = H * 0.335;
+  const band = (y, h, colour) => `<rect y="${y}" width="${W}" height="${h}" fill="${colour}"/><path d="M0 ${y}H${W}M0 ${y + h}H${W}" stroke="${KNIT.ink}" stroke-width="3"/>`;
+  return sharp(svg(W, H, `<rect width="${W}" height="${H}" fill="${SNOW.lit}"/><rect y="${brim}" width="${W}" height="172" fill="${SNOW.shade}"/>
+    ${band(brim + 176, 16, KNIT.lit)}${band(brim + 322, 16, KNIT.lit)}${Array.from({ length: 12 }, (_, k) => flake((k + 0.5) * (W / 12), brim + 257, k % 2 ? 24 : 42, KNIT.shade, { turn: k % 2 ? 30 : 0 })).join("")}
+    ${Array.from({ length: 12 }, (_, k) => { const x = k * (W / 12); return `<path d="M${x} ${brim + 340}Q${x + 10} ${H - 90} ${x} ${H}H${x + 34}Q${x + 26} ${H - 120} ${x} ${brim + 340}Z" fill="${SNOW.shade}"/>${ink([[x, brim + 340], [x + 6, H - 100], [x, H]], 5, SNOW.ink, { belly: 0.6 })}`; }).join("")}
+    <rect width="${W}" height="${brim}" fill="${KNIT.lit}"/>${Array.from({ length: 48 }, (_, k) => { const x = k * (W / 48); return `<rect x="${x}" width="11" height="${brim}" fill="${KNIT.shade}"/><path d="M${x} 0V${brim}" stroke="${KNIT.ink}" stroke-width="3"/>`; }).join("")}`));
 }
 /** Her legs are at both sides of the picture of the body. */
-const tightsPaint = (sharp) => sharp(svg(1024, 1024, `<defs>${across("l", [0, "#141d49"], [0.3, "#2c4186"], [0.62, "#4a68b4"], [0.8, "#2c4186"], [1, "#141d49"])}${across("r", [0, "#141d49"], [0.2, "#2c4186"], [0.38, "#4a68b4"], [0.7, "#2c4186"], [1, "#141d49"])}</defs><rect width="1024" height="1024" fill="#22336f"/><rect y="480" width="250" height="544" fill="url(#l)"/><rect x="774" y="480" width="250" height="544" fill="url(#r)"/>${Array.from({ length: 124 }, (_, k) => `<path d="M${k < 62 ? k * 4 : 776 + (k - 62) * 4} 480V1024" stroke="#101840" stroke-opacity=".25" stroke-width="1.6"/>`).join("")}`));
+const tightsPaint = (sharp) => { const leg = (m) => { const X = (u) => (m > 0 ? u : 1024 - u); return `<path d="M${X(0)} 480H${X(56)}Q${X(34)} 760 ${X(56)} 1024H${X(0)}Z M${X(250)} 480H${X(220)}Q${X(234)} 760 ${X(214)} 1024H${X(250)}Z" fill="#222e62"/>`; }; return sharp(svg(1024, 1024, `<rect width="1024" height="1024" fill="#31417f"/>${leg(1)}${leg(-1)}`)); };

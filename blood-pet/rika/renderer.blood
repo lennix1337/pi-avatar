@@ -29,10 +29,14 @@ pub struct Shot {
     camera: [f32; 16]
     strip_camera: [f32; 16]
     far_camera: [f32; 16]
+    /// What her light sees of her.
+    light: [f32; 16]
     /// For her ice: where she stands on the desktop, in metres, and the time.
     stand: [f32; 4]
     /// While she changes her clothes: how high the frost is, 1 when there is one, and the time.
     frost: [f32; 4]
+    /// Her blush and the shade of her brow.
+    mood: [f32; 4]
     /// Where she goes on the canvas.
     place: [f32; 4]
     strip: [f32; 4]
@@ -296,6 +300,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
         r.wears = .None
     }
     s.blender.face_has_features = r.model.has_features()
+    s.blender.stand_as(r.model.stance)
     if !r.ensure_gpu() || rika.Host.begin() == 0 { return false }
 
     // The view is in desktop pixels; a headless capture may be drawn at another scale.
@@ -370,7 +375,8 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let at = seconds(r.metrics.started_at)
     let shot = Shot {
         camera: flat(view_proj), strip_camera: [0.0; 16], far_camera: flat(view.view_proj_of((0.0, 0.0, wide.to_f32(), tall.to_f32())))
-        stand: [grain[0], grain[1], grain[2], if r.model.blood { 1.0 } else { 0.0 }], frost: [0.0; 4], place: [rx, ry, rw, rh], strip: [0.0; 4]
+        light: lit_from(r.bone("J_Bip_C_Hips"))
+        stand: [grain[0], grain[1], grain[2], if r.model.blood { 1.0 } else { 0.0 }], frost: [0.0; 4], mood: [pose.mood.0, pose.mood.1, 0.0, 0.0], place: [rx, ry, rw, rh], strip: [0.0; 4]
         presence: view.presence * s.veil, factor: if r.supersampled() { 2.0 } else { 1.0 }
         hidden, over, frosted, all: out.len().to_u32(), body: if flock { 0 } else { r.body.body }, before
     }
@@ -385,6 +391,21 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     r.metrics.record()
     if r.logs_frames { r.metrics.frames.push(s.frame_line(seconds(r.metrics.started_at), dt, (std.perf.now_ns() - began).to_f32() / 1_000_000.0)) }
     drawn
+}
+
+/// A box around her as her light looks at it. It moves by whole points of its picture, or the edges of the shade would crawl while she walks.
+priv fn lit_from(hips: Option<(rika.V3, rika.Q, f32)>) -> [f32; 16] {
+    let wide: f32 = 1.0
+    let deep: f32 = 1.7
+    let c = if hips is .Some(h) { h.0 } else { rika.v3(0.0, 0.9, 0.0) }
+    let way = rika.v3(-0.95, -2.1, -2.3).unit()
+    let right = rika.v3(0.0, 1.0, 0.0).cross(way.scale(-1.0)).unit()
+    let up = way.scale(-1.0).cross(right)
+    let step = 2.0 * wide / 2048.0
+    let x = std.f32.round(right.dot(c) / step) * step
+    let y = std.f32.round(up.dot(c) / step) * step
+    let (a, b, d) = (right.scale(1.0 / wide), up.scale(1.0 / wide), way.scale(0.5 / deep))
+    [a.x, b.x, d.x, 0.0, a.y, b.y, d.y, 0.0, a.z, b.z, d.z, 0.0, -x / wide, -y / wide, 0.5 - d.dot(c), 1.0]
 }
 
 priv fn flat(m: rika.M4) -> [f32; 16] {

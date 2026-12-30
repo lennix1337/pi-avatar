@@ -1,0 +1,122 @@
+# Como desenhar uma personagem
+
+O que faz um desenho de anime parecer caro, como o pet faz cada coisa e onde mexer. Use antes de criar ou mudar uma personagem, uma roupa ou uma magia.
+
+## O que faltava
+
+A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais ao menos grave:
+
+1. **Nenhuma linha.** Anime é linha com cor dentro. O arquivo já trazia o contorno e o pet não o desenhava.
+2. **Nenhuma sombra projetada.** A franja não fazia sombra na testa, nem o queixo no pescoço, nem o laço no peito. As peças pareciam coladas.
+3. **Degradê em tudo.** Pincel macio sobre malha 3D parece plástico.
+4. **Sombra cinza.** Escurecer sem mudar o tom deixa a pele suja e o preto morto.
+5. **Detalhe igual em toda parte.** Fio fino e risco de mesma largura viram ruído. Falta uma forma grande, poucas médias e algumas pequenas.
+6. **Rosto vazio.** Olho pequeno, bochecha grande, nariz borrado, boca larga e sem ponto escuro nos cantos.
+7. **Silhueta com quinas.** Manga, laço e babado mostravam os polígonos.
+
+## O que as produções fazem
+
+| Prática | De onde vem | Aqui |
+|---|---|---|
+| Pouco detalhe na textura, dois ou três tons | Neople, que estudou *Violet Evergarden* | tinta chapada; a luz do shader faz a sombra |
+| Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
+| Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
+| Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 4,8 cm atrás, e o nariz não suja a bochecha |
+| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo por cima |
+| Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
+| Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
+| Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |
+
+A luz existe duas vezes: no pet, em `blood-pet/rika/win/her.hlsl`; no painel, em `web/src/luz.js`. Quem muda uma muda a outra.
+
+## Regras
+
+### Linha
+- Tem a cor da área que fecha, bem mais escura. Preto puro só nos cílios.
+- Varia: grossa na silhueta e no peso do pano, fina dentro, e termina em ponta.
+- Por dentro ela marca costura, dobra e sobreposição. Risco que não explica uma forma sai.
+
+### Luz e sombra
+- Dois tons com borda limpa. Um terceiro só no fundo de uma dobra.
+- A sombra muda de tom: pele para coral, branco para lilás ou creme rosado, preto para vinho ou azul-noite, ouro para marrom-avermelhado.
+- O que está na frente faz sombra no que está atrás.
+- O branco puro é só do brilho do olho, do cabelo e do metal.
+
+### Rosto
+O traço da casa é o do anime *Re:Zero*: rosto curto e cheio, olho grande e alto, nariz e boca mínimos. Copie o modo de desenhar, nunca a personagem.
+
+Medidas da ficha de rosto de frente, divididas pela largura do rosto na altura dos olhos. Fora delas o rosto vira boneco.
+
+| Medida | *Re:Zero* | *Relink* e *Ryza 3* |
+|---|---|---|
+| Do olho ao queixo | 0,71 | 0,57 a 0,66 |
+| Largura na altura da boca | 0,74 | 0,65 a 0,68 |
+| Largura e altura da íris | 0,16 e 0,19 | 0,17 a 0,19 de largura |
+| Distância entre as pupilas | 0,64 | 0,60 a 0,63 |
+| Do olho ao nariz, e à boca | 0,39 e 0,71 do caminho até o queixo | |
+| Largura da boca | 0,19; no sorriso largo, 0,40 | 0,28 |
+
+Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do rosto do VRoid já é quase o da ficha: mude pouco, e compare a cada mudança.
+
+- A bochecha é cheia até a altura da boca. Dali a linha vai quase reta até um queixo pequeno.
+- Olho redondo muito aberto e brilho branco grande também viram boneco.
+- Do olho ao topo do cabelo vai 1,95 vez a distância entre as pupilas. Acima disso a testa vira parede. `crown(...)`, em `scripts/figura.mjs`, faz esse ajuste.
+- A boca aberta tem contorno fechado, dentes em cima, fundo escuro e língua embaixo (`mouthOf`, em `scripts/rosto.mjs`). Na alegria ela ocupa um quarto do rosto.
+- No tamanho de uso, só sobrevivem a cor da íris, a linha do cílio e a da boca. O shader reforça as três.
+- Os olhos ficam na metade de baixo da cabeça.
+- A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
+- Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
+- Dentro da íris: borda escura, topo escuro, pupila, meia-lua clara embaixo, um brilho grande em cima e um pequeno do lado oposto.
+- O branco do olho nunca é branco: é claro, com sombra em cima.
+- O nariz é uma marca mínima. A boca é uma linha fina, mais estreita que a distância entre as pupilas, com cantos mais escuros e uma sombra curta embaixo do lábio.
+- O queixo é pequeno, com a ponta arredondada.
+- O corado é largo e fraco, com dois ou três traços finos.
+
+### Expressão
+- Na tristeza o canto de fora do olho cai e a sobrancelha sobe junto ao nariz. Na raiva é o contrário. O molde do VRoid quase não faz isso: as formas estão em `acting`, em `scripts/rosto.mjs`.
+- A cabeça baixa pouco: de cima só se vê cabelo.
+- A sobrancelha e a pálpebra dizem quase tudo. A boca muda pouco, menos na alegria e no susto.
+- O rosto tem cor: cora com a vergonha, a alegria e o carinho; a sombra desce da testa na raiva e na seriedade. São `blush` e `gloom` de cada emoção em `poses.json`, pintados na figura `moods` do rosto.
+- A cor chega mais devagar que o olhar.
+
+### Corpo
+- Ombro estreito, cintura marcada, quadril e coxa cheios, canela e tornozelo finos. O busto é cheio embaixo e desce suave de cima.
+- As medidas de cada uma estão em `figure(...)`, em `scripts/figura.mjs`: ele move o corpo e a roupa juntos, sem mexer nos ossos.
+
+### Cabelo
+- Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.
+- A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
+- A camada de dentro é mais escura e saturada.
+- Mechas vizinhas se sobrepõem até o meio e só se separam perto da ponta: a linha sobe do vão e morre ali.
+- No alto da cabeça não nasce mecha: o cabelo é uma capa lisa, cortada em 5 a 7 peças largas que se tocam até a cintura (`piece` em `scripts/neve/cabelo.mjs`). Mecha que sai do topo vira tira solta.
+- De perfil, a mecha ao lado do rosto fica entre o olho e a orelha e deixa os dois livres.
+- O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
+- Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- **Franja:** uma cortina, e não tufos soltos: tufo que acaba em ponta parece cabelo molhado, barra reta parece viseira, e 5 ou 6 pedaços largos parecem seis fios. São 8 a 12 mechas de larguras diferentes, com pontas em alturas próximas.
+  - **Cabelo claro** (`clear`): a ponta fica transparente onde há rosto atrás e é cabelo até o fim quando vista de lado. Cor de pele pintada na ponta vira placa quando ela cora. Sem contorno: linhas longas, da raiz à ponta, continuam por cima da pele.
+  - **Cabelo escuro:** poucas fendas fundas de larguras diferentes, as outras só linha, e cada ponta em gancho para o mesmo lado.
+- Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
+
+### Roupa
+- 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.
+- O pano tem espessura: barra dobrada, forro de outra cor, costura.
+- A dobra nasce de um ponto de tensão (ombro, cotovelo, cintura) e abre dali.
+- A borda da roupa é uma linha de vértices, com vivo em geometria (`piping` em `scripts/enfeites.mjs`). Borda recortada na tinta serrilha.
+- Metal tem uma faixa escura entre duas claras. Joia tem borda e topo escuros, luz embaixo e um ponto branco.
+- A silhueta não mostra polígono na escala de 1,2.
+
+## Como conferir
+Antes de mostrar ao dono, passe pelo [juiz](juiz.md).
+
+0. Ponha o rosto ao lado de um de produção grande, na mesma altura do olho ao queixo. Medir sem ver engana, e ver sem medir também.
+1. A 1,2, a 0,45 (o tamanho de uso) e só a silhueta.
+2. Sobre fundo claro e escuro, de frente, de lado e com a cabeça inclinada.
+3. Olhos fechados, boca aberta e cada expressão.
+4. A 0,45 o rosto tem de ser a primeira coisa que se vê.
+
+## Fontes
+- [Neople: técnicas de toon shading](https://labs.invenglobal.com/articles/22927/natural-toon-shading-techniques-from-a-dungeon-fighter-technical-artist-at-neople)
+- [Guilty Gear Xrd, GDC 2015](https://gdcvault.com/play/1022031/GuiltyGearXrd-s-Art-Style-The), lido em resumo: o PDF estava fora do ar
+- [StarRailNPRShader](https://github.com/stalomeow/StarRailNPRShader) e [URPSimpleGenshinShaders](https://github.com/NoiRC256/URPSimpleGenshinShaders), reconstruções de fãs. Só lemos a técnica; nenhum código veio de lá.
+
+As regras de proporção do rosto, de mecha e de dobra são prática comum de desenho, sem uma fonte única.

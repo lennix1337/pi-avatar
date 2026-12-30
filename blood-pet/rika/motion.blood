@@ -264,6 +264,8 @@ priv struct Talk { mood: rika.protocol.EmotionKind, now: Playing }
 priv struct Leaving { now: Playing, left: f32 }
 
 pub struct Motion {
+    /// The clip of her own way of standing, by its name; without one she stands as everyone does.
+    pub stance: str = ""
     priv plan: Plan = .Nothing
     priv body: Option<Playing> = .None
     priv talk: Option<Talk> = .None
@@ -395,6 +397,7 @@ priv fn Library.of_gesture(l: Library, kind: rika.protocol.GestureKind) -> Optio
 
 priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
     let home: Option<u64> = if wish.listening { lib.named("listen") } else if wish.thinking { lib.named("think") } else { .None }
+    if home is .None { home = lib.named(m.stance) }
     if home is .None { home = lib.home() }
     let plan: Plan = .Nothing
     let led = false

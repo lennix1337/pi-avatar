@@ -79,7 +79,7 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     for (const [pai, o] of ossos) pai.add(o);
     for (const j of juntas) { j.bone.updateWorldMatrix(true, true); j.setInitState(); vrm.springBoneManager.addJoint(j); }
     if (juntas.length) cabelo.juntar(vrm, juntas);
-    for (const p of antigas) gelar(p, 2);
+    for (const p of antigas) { gelar(p, 2); p.traverse((o) => { o.castShadow = false; }); }
     vrm.scene.add(...pecas);
     saem = () => {
       for (const p of antigas) { p.removeFromParent(); VRMUtils.deepDispose(p); }
