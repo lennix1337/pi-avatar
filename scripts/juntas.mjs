@@ -5,15 +5,15 @@ import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
 const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
 /** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
-const TIP = [0.012, 0.007];
+const TIP = [0, 0];
 /** So much of the arm at both sides of the joint goes with it: the end of a bent elbow is a knuckle, not the point of a blade. */
-const BLUNT = 0.013;
+const BLUNT = 0.005;
 
 /**
  * The arms of the VRoid samples follow the textbook: hanging, the wrist is where the legs begin. She is drawn with shorter ones, about 0.8 of that on the
  * sheets she is measured against; this is half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
  */
-const ARM = 0.9, [SHOULDER, WRIST] = [0.081, 0.546];
+const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
 const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
 const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
 const armShare = (skin) => skin.reduce((t, [name, w]) => t + (ofArm(name) ? w : 0), 0);

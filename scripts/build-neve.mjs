@@ -7,9 +7,10 @@
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { armShape, axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
+import { measured } from "./braco.mjs";
 import { crown, figure } from "./figura.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -477,7 +478,7 @@ function sleeve(s) {
     const a = u * 2 * PI;
     // Gathers where the cuff holds it, six broad folds where it opens.
     const flute = 0.0085 * open ** 1.7 * cos(a * FLUTES) + 0.0022 * smooth(SLEEVE.cuff, 0.222, out) * (1 - smooth(0.24, 0.34, out)) * cos(a * GATHERS);
-    const radius = (lip ? r - 0.0075 : r + flute + smooth(0.25, 0.28, out) * (armShape(a, out) + elbowFolds(a, out, 0.0030) * smooth(0.43, 0.37, out))) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
+    const radius = (lip ? r - 0.0075 : r + flute + smooth(0.25, 0.28, out) * elbowFolds(a, out, 0.0030) * smooth(0.43, 0.37, out)) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = smooth(0.37, 0.42, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
@@ -1001,7 +1002,7 @@ const meshes = [
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
-const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.92, bust: 0.024 });
+const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.92, bust: 0.024, arm: measured([...arms.L.pos, ...arms.R.pos]) });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.8, wide: 0.93 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);

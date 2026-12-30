@@ -77,6 +77,32 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
     }
 }
 
+/// What stands out behind a bent elbow, in metres of her file: the bone there, with what she wears on it.
+const ELBOW: f32 = 0.026
+/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
+const CORNER: f32 = 0.6
+const CORNER_MOST: f32 = 0.7
+
+/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
+/// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
+priv fn VrmModel.point_elbows(m: VrmModel, mut s: RigScratch) {
+    for side in 0..2u64 {
+        let tip = m.elbows[side]
+        let arm = if side == 0 { LEFT_ARM } else { RIGHT_ARM }
+        if tip == rika.NONE || m.bones[arm].node == rika.NONE || m.bones[arm + 1].node == rika.NONE || m.bones[arm + 2].node == rika.NONE { continue }
+        let elbow = s.world[m.bones[arm + 1].node.to_u64()].at()
+        let u = elbow.sub(s.world[m.bones[arm].node.to_u64()].at()).unit()
+        let f = s.world[m.bones[arm + 2].node.to_u64()].at().sub(elbow).unit()
+        // Half of the angle between them.
+        let c = std.f32.sqrt(std.f32.clamp((1.0 + u.dot(f)) * 0.5, 0.01, 1.0))
+        let out = u.sub(f)
+        if out.len2() < 0.0004 { continue }
+        let far = std.f32.min((1.0 / c - 1.0) * CORNER, CORNER_MOST) * ELBOW * m.fit.0
+        let k = tip.to_u64()
+        s.world[k] = moved(rika.ONE, out.unit().scale(far)).mul(s.world[k])
+    }
+}
+
 pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip: Option<view rika.Pose>, root_yaw: f32, root_bob_y: f32, mut s: RigScratch) {
     let count = m.nodes.len()
     if s.world.len() != count {
@@ -162,6 +188,7 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         s.local[dst] = dst_rest.slerp(target, c.weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
+    m.point_elbows(mut s)
 }
 
 /// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation

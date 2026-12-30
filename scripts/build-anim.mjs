@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
-import { STANCE, act, alive, breathe, fingers, hand, linger, loosen, narrow, restage, stand } from "./anim/act.mjs";
+import { STANCE, act, alive, breathe, fingers, hand, linger, loosen, narrow, passing, restage, seen, stand, unused } from "./anim/act.mjs";
 import { actions, clasp, claspOver, moved, side, sideBack, waist } from "./anim/actions.mjs";
 import { bed } from "./anim/bed.mjs";
 import { crew } from "./anim/crew.mjs";
@@ -374,17 +374,21 @@ function swingOf(m, props) {
 }
 
 fs.mkdirSync(out, { recursive: true });
-let total = 0; const reach = {}, turns = {}, swings = {}, wrong = [], STANDS = { idle: 3, idle_waist: 6, idle_clasp: 3 };
+let total = 0; const reach = {}, turns = {}, swings = {}, free = {}, wrong = [], STANDS = { idle: 3, idle_waist: 6, idle_clasp: 3 };
 for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   let m = make();
   // A gesture that never stops is not seen: it waits where it says the most, and what goes with it waits too.
   const short = CLIPS[name].kind === "gesture" && !m.loop && !bones ? 0.62 - held(name, m) : 0;
   if (short > 0) { const { motion, when } = linger(m, short + 0.1), late = (keys) => keys?.map(([t, ...k]) => [when(t), ...k]), c = CLIPS[name]; m = motion; Object.assign(c, { mouth: late(c.mouth), eyes: late(c.eyes), props: c.props?.map((p) => ({ ...p, keys: late(p.keys) })), fx: c.fx?.map((f) => ({ ...f, from: when(f.from), until: when(f.until) })) }); }
-  loosen(m); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
+  const { kind } = CLIPS[name], acts = kind === "gesture" || kind === "talk";
+  if (acts || kind === "idle") seen(m);
+  // An arm that a gesture has no use for stays as it was: she waves with one hand and leaves the other on her hip.
+  const still = acts && !bones ? unused(m, BASE_LOOP) : [];
+  loosen(m); if (acts || kind === "idle") for (let k = 0; k < 4 && ["left", "right"].some((side) => passing(m, side).some(Boolean)); k += 1) seen(m); if (still.length) free[name] = still; reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
   if (CLIPS[name].swings) { swings[name] = swingOf(m, CLIPS[name].props); reach[name] = CLIPS[name].swings; }
   if (only.length && !only.includes(name)) continue;
   wrong.push([name, faults(name, m, { kind: CLIPS[name].kind, bones, stance: STANDS[name] })]);
-  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
+  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, (bones ?? (body === "upper" ? M.UPPER : M.BONES)).filter((b) => !still.some((side) => new RegExp(`^${side}(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)`).test(b)))); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
@@ -406,4 +410,5 @@ for (const [name, { motion: m }] of Object.entries(pet)) {
 const petIndex = Object.entries(pet).map(([name, { motion: m, root, loop, ...c }]) => [name, { seconds: +((loop ? m.n : m.n - 1) / m.fps).toFixed(6), loop: Boolean(loop), in: 0.22, reach: reachOf(m), root: M.straighten(root).map(tidy), ...tidy(c) }]);
 fs.writeFileSync(path.join(petOut, "index.json"), `{\n${petIndex.map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 console.log(`total ${(total / 1024).toFixed(0)} KB`);
+console.log(`braço livre fica como estava: ${Object.entries(free).map(([n, l]) => `${n} (${l.join("+")})`).join(", ")}`);
 console.log(`${wrong.filter(([, l]) => l.length).length} de ${wrong.length} clipes com defeito\n${verdict(wrong)}`);

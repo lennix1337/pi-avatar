@@ -14,7 +14,7 @@ const moved = (k, x = 0, y = 0, z = 0) => ({ ...k, at: [k.at[0] + x, k.at[1] + y
 
 // ------------------------------------------------------------------ hands, x outwards from the midline
 /** An arm that hangs, with some bend left in it. */
-const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x, y, z], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
+const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x - 0.004, y + 0.03, z + 0.005], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
 const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
 /** Before her, one hand over the other, where the picture of her waist still shows them. */
 const folded = (over = 0) => hand("hips", [0.02 + over * 0.15, 0.129 + over * 0.7, 0.19 + over], [-0.92, -0.3, 0.1], [-0.12, 0.1, -1], [0.6, -0.4, -0.8]);

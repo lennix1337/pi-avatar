@@ -134,13 +134,14 @@ function inside(side, w) {
   }
   return way;
 }
-/** The same arm with its wrist moved by `push`: the elbow goes along and keeps to its side, and the hand looks where it looked. */
-function nudge(m, i, side, push, w = world(m, i)) {
+/** The same arm with its wrist moved by `push`: the elbow goes along and keeps to its side, and the hand looks where it looked, or goes along by `follow`. */
+function nudge(m, i, side, push, w = world(m, i), follow = 0) {
   const [S, E, H] = ["UpperArm", "LowerArm", "Hand"].map((p) => w[`${side}${p}`]), a = E.p.distanceTo(S.p), b = H.p.distanceTo(E.p), way = H.p.clone().add(push).sub(S.p), far = clamp(way.length(), Math.abs(a - b) + 0.02, (a + b) * 0.995); way.normalize();
   const on = (a * a - b * b + far * far) / (2 * far), out = E.p.clone().sub(S.p).addScaledVector(push, 0.6); out.addScaledVector(way, -out.dot(way)).normalize();
   const elbow = S.p.clone().addScaledVector(way, on).addScaledVector(out, Math.sqrt(Math.max(0, a * a - on * on))), wrist = S.p.clone().addScaledVector(way, far), arc = (from, to) => new Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
   const upper = arc(E.p.clone().sub(S.p), elbow.clone().sub(S.p)).multiply(S.q), carried = upper.clone().multiply(S.q.clone().invert()), lower = arc(H.p.clone().sub(E.p).applyQuaternion(carried), wrist.sub(elbow)).multiply(carried).multiply(E.q);
-  m.q[`${side}UpperArm`][i].copy(w[`${side}Shoulder`].q).invert().multiply(upper); m.q[`${side}LowerArm`][i].copy(upper).invert().multiply(lower); m.q[`${side}Hand`][i].copy(lower).invert().multiply(H.q);
+  m.q[`${side}UpperArm`][i].copy(w[`${side}Shoulder`].q).invert().multiply(upper); m.q[`${side}LowerArm`][i].copy(upper).invert().multiply(lower); const turned = new Quaternion().slerp(lower.clone().multiply(E.q.clone().invert()), follow);
+  m.q[`${side}Hand`][i].copy(lower).invert().multiply(turned).multiply(H.q);
 }
 /** Whatever an arm does on its way, it goes round her: first how far out each frame has to be, then all of it as one movement. */
 function around(m) {
@@ -152,6 +153,35 @@ function around(m) {
     const wide = need.map((_, i) => [-3, -2, -1, 0, 1, 2, 3].map((d) => at(need, i + d)).reduce((a, b) => (b.length() > a.length() ? b : a)));
     wide.forEach((_, i) => { const v = V(); let n = 0; for (let d = -4; d <= 4; d += 1) { const k = Math.exp(-(d * d) / 6); v.addScaledVector(at(wide, i + d), k); n += k; } if (v.length() > 0.0005) nudge(m, i, side, v.divideScalar(n)); });
   }
+}
+/** How much of a forearm may point at who looks at her while it only passes: more, and all of it is behind her hand. */
+export const HIDDEN = 0.86, PASSES = 0.55;
+/** Seconds in which a forearm points at him and does not stay there, by frame. */
+export function passing(m, side, W = Array.from({ length: m.n }, (_, i) => world(m, i))) {
+  const at = W.map((w) => w[`${side}Hand`].p.clone().sub(w[`${side}LowerArm`].p).normalize().z > HIDDEN), out = at.map(() => false);
+  for (let i = 0; i < m.n; i += 1) if (at[i]) { let j = i; while (j < m.n && at[j]) j += 1; if (j - i < PASSES * FPS && !(m.loop && (i === 0 || j === m.n))) out.fill(true, i, j); i = j; }
+  return out;
+}
+/** On its way a forearm swings out to its own side instead of pointing at him. */
+export function seen(m) {
+  for (const side of SIDES) {
+    if (m.held?.[side]) continue;
+    const hides = passing(m, side); if (!hides.some(Boolean)) continue;
+    const trial = clone(m), at = (l, i) => l[m.loop ? ((i % m.n) + m.n) % m.n : clamp(i, 0, m.n - 1)];
+    const need = hides.map((yes, i) => {
+      const sum = V(); if (!yes) return sum;
+      for (let round = 0; round < 14; round += 1) { const w = world(trial, i), way = w[`${side}Hand`].p.clone().sub(w[`${side}LowerArm`].p).normalize(); if (way.z < HIDDEN - 0.04) break; const push = V(sign(side) * 0.016, way.y * 0.010, -0.008); sum.add(push); nudge(trial, i, side, push, w, 0.8); }
+      return sum;
+    });
+    const wide = need.map((_, i) => [-3, -2, -1, 0, 1, 2, 3].map((d) => at(need, i + d)).reduce((a, b) => (b.length() > a.length() ? b : a)));
+    wide.forEach((_, i) => { const v = V(); let n = 0; for (let d = -7; d <= 7; d += 1) { const k = Math.exp(-(d * d) / 16); v.addScaledVector(at(wide, i + d), k); n += k; } if (v.length() > 0.0005) nudge(m, i, side, v.divideScalar(n), world(m, i), 0.8); });
+  }
+  return continuous(m);
+}
+/** The sides whose hand hardly leaves where it hangs in `base`: a gesture has no business with that arm. */
+export function unused(m, base) {
+  const home = world(base, 0), from = (w, side, bone) => w[`${side}Hand`].p.clone().sub(w[bone].p);
+  return SIDES.filter((side) => Array.from({ length: m.n }, (_, i) => world(m, i)).every((w) => Math.min(...["hips", "upperChest"].map((b) => from(w, side, b).distanceTo(from(home, side, b)))) < 0.075));
 }
 /** Looks before she moves: a head that is keyed with the hands sets out this much sooner, and is back in time before the end. */
 const sooner = (seconds) => (t) => t + 0.32 * ease(t / 0.18) * (1 - ease((t - 0.25) / (seconds * 0.6)));
