@@ -324,7 +324,7 @@ export function hair({ bone, springs, lie }) {
     });
     const middle = (t) => mul(add(borders[0](t), borders[1](t)), 0.5);
     const main = Array.from({ length: 40 }, (_, k) => middle(k / 39));
-    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.031, stiffness: 1.0, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
+    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 1.0, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
     const own = (p) => skin(p[1]);
     const rest = (gap) => (p) => (p[1] < 1.29 ? lie(p, gap) : p);
     front.push(...piece({

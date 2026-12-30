@@ -61,7 +61,7 @@ export function criarCabelo() {
       if (dono.has(pai) || !(fita || (/hair/i.test(raiz.bone.name) && pai === cabeca))) continue;
       const fila = []; for (let j = raiz; j?.child; j = dono.get(j.child)) fila.push(j);
       if (fila.length < 3) continue;
-      const atras = fila[0].bone.children.some((o) => o.name.endsWith('_late')), nasCostas = atras || (fita && pai === cabeca);
+      const atras = !/Long/.test(raiz.bone.name) && fila[0].bone.children.some((o) => o.name.endsWith('_late')), nasCostas = atras || (fita && pai === cabeca);
       if (pai !== cabeca && !donos.has(pai)) donos.set(pai, new Quaternion());
       const olha = nasCostas ? dasCostas : pai === cabeca ? daCabeca : donos.get(pai);
       const elos = fila.map((junta, i) => {
@@ -83,7 +83,7 @@ export function criarCabelo() {
           passo(dt);
           if (mangas.length) { eixo.copy(junta._currentTail); foraDaManga(eixo); if (!eixo.equals(junta._currentTail)) apontar(junta, eixo); }
         };
-        const depois = atras && junta.bone.children.find((o) => o.name.endsWith('_late'));
+        const depois = junta.bone.children.find((o) => o.name.endsWith('_late'));
         if (depois) { depois.matrixAutoUpdate = depois.matrixWorldAutoUpdate = false; e.depois = { osso: depois, rumo: null, fim: new Vector3(), atraso: misto(...DEPOIS, r) }; }
         return e;
       });
@@ -91,7 +91,7 @@ export function criarCabelo() {
         const perto = saias.map((j) => [j, onde(j)]).map(([j, p]) => [j, p, p.distanceTo(e.ponta)]).filter(([, , d]) => d < 0.22).sort((a, b) => a[2] - b[2]).slice(0, 2);
         e.sobre = perto.map(([j, p]) => { const fora = p.clone().setY(0).normalize(); return [j, max(0, e.ponta.clone().sub(p).dot(fora))]; });
       }
-      desenhadas.push(...elos); if (atras) mechas.push(elos);
+      desenhadas.push(...elos); if (atras) mechas.push(elos); else if (elos[0].depois) tardias.push(elos.filter((e) => e.depois));
     }
     mechas.sort((a, b) => a[0].ponta.x - b[0].ponta.x);
     mechas.forEach((elos, i) => {

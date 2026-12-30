@@ -194,11 +194,14 @@ const LEVER: [f32; 7] = [1.0, 1.0, 1.2, 1.8, 1.0, 1.0, 1.0]
 const LOOKS: u64 = 4
 /// From the middle of one hand to the middle of the one it lies on, in metres.
 const PALMS: f32 = 0.030
+/// How thick a hand is with its fingers, and how far from its middle line it reaches to the sides.
+const THICK: f32 = 0.026
+const BROAD: f32 = 0.055
 const YIELDS: f32 = 0.05
 
 /// How far each hand and elbow is kept from where the clip wants them, in her chest's space.
 @derive(Copy)
-pub struct Yield { hand: [rika.V3; 2] = [rika.ZERO; 2], elbow: [rika.V3; 2] = [rika.ZERO; 2], fresh: bool = true }
+pub struct Yield { hand: [rika.V3; 2] = [rika.ZERO; 2], elbow: [rika.V3; 2] = [rika.ZERO; 2], fresh: bool = true, over: f32 = 0.0 }
 
 @derive(Copy)
 priv struct Arm { shoulder: rika.V3, elbow: rika.V3, wrist: rika.V3, knuckles: rika.V3, above: rika.Q, turns: [rika.Q; 3] }
@@ -331,23 +334,45 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32) {
         }
         // One arm on the other: the one in front goes further out, the one behind a little in.
         let (deep, k, l) = (0.0f32, 0u64, 0u64)
+        // Hands that lie on each other, both flat to the front: the face they share, which one is over, and how deep one is in the other.
+        let ahead = chest.turn(rika.v3(0.0, 0.0, 1.0))
+        let faces = [now[0].turns[2].turn(rika.v3(0.0, 1.0, 0.0)), now[1].turns[2].turn(rika.v3(0.0, 1.0, 0.0))]
+        for f in mut faces { if f.dot(ahead) < 0.0 { f = f.neg() } }
+        let face = faces[0].add(faces[1]).unit_or(ahead)
+        let middle = now[0].wrist.lerp(now[0].knuckles, 0.4).sub(now[1].wrist.lerp(now[1].knuckles, 0.4))
+        // They never change places while they touch: they would go through each other.
+        if middle.length() > 0.2 || y.fresh { y.over = 0.0 }
+        if y.over == 0.0 { y.over = if was[0].wrist.lerp(was[0].knuckles, 0.4).sub(was[1].wrist.lerp(was[1].knuckles, 0.4)).dot(ahead) >= 0.0 { 1.0 } else { -1.0 } }
+        let flat = (face, y.over, faces[0].dot(ahead) > 0.55 && faces[1].dot(ahead) > 0.55 && middle.length() < 0.2)
+        let lies: f32 = 0.0
         for i in 0..7u64 {
             for j in 0..7u64 {
                 // Hands that rest on each other, or meet, are as far as one is thick.
                 let room = if i > 3 && j > 3 { PALMS + GIVES } else { (if i < 4 { b.arm[1] } else { b.arm[2] }) + (if j < 4 { b.arm[1] } else { b.arm[2] }) }
+                if i > 3 && j > 3 && flat.2 {
+                    // A hand is flat: what counts is how far one lies over the other, wherever they cover each other.
+                    let d = along([now[0].shoulder, now[0].elbow, now[0].wrist, now[0].knuckles], i).sub(along([now[1].shoulder, now[1].elbow, now[1].wrist, now[1].knuckles], j))
+                    let over = d.dot(flat.0) * flat.1
+                    if d.sub(flat.0.scale(d.dot(flat.0))).length() < BROAD && THICK - over > lies { lies = THICK - over }
+                    continue
+                }
                 let into = room - along([now[0].shoulder, now[0].elbow, now[0].wrist, now[0].knuckles], i).far(along([now[1].shoulder, now[1].elbow, now[1].wrist, now[1].knuckles], j))
                 if into > deep { deep = into; k = i; l = j }
             }
         }
         if deep > GIVES {
             let way = along([now[0].shoulder, now[0].elbow, now[0].wrist, now[0].knuckles], k).sub(along([now[1].shoulder, now[1].elbow, now[1].wrist, now[1].knuckles], l))
-            let ahead = chest.turn(rika.v3(0.0, 0.0, 1.0))
             let first = way.dot(ahead) >= 0.0
             let by = way.unit_or(ahead).add(ahead.scale(if first { 0.7 } else { -0.7 })).unit().scale(deep - GIVES)
             // The hand is a lever: what touches halfway up the forearm moves half as far as it does, and near the elbow the elbow itself has to go.
             let (mine, other) = (by.scale(if first { 0.8 } else { 0.2 }), by.scale(if first { -0.2 } else { -0.8 }))
             now[0] = b.bend(was[0], 0, now[0].wrist.add(mine.scale(LEVER[k])), now[0].elbow.add(mine.scale(1.0 - k.to_f32() / 8.0)), easy[0])
             now[1] = b.bend(was[1], 1, now[1].wrist.add(other.scale(LEVER[l])), now[1].elbow.add(other.scale(1.0 - l.to_f32() / 8.0)), easy[1])
+        }
+        if lies > 0.001 {
+            let by = flat.0.scale(lies * flat.1)
+            now[0] = b.bend(was[0], 0, now[0].wrist.add(by.scale(if flat.1 > 0.0 { 0.85 } else { 0.15 })), now[0].elbow, easy[0])
+            now[1] = b.bend(was[1], 1, now[1].wrist.sub(by.scale(if flat.1 > 0.0 { 0.15 } else { 0.85 })), now[1].elbow, easy[1])
         }
     }
     // She gives way in a moment, never at once: a pose that touches her for an instant does not throw the arm.
