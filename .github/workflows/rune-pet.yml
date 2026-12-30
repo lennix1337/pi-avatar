@@ -1,0 +1,37 @@
+name: rune-pet
+on:
+  pull_request:
+    paths: [rune-pet/**, .github/workflows/rune-pet.yml]
+  push:
+    branches: [main]
+    paths: [rune-pet/**, .github/workflows/rune-pet.yml]
+permissions:
+  contents: read
+concurrency:
+  group: rune-pet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    # O build.rs usa o rc.exe do Windows SDK e o wgpu só tem dx12.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        working-directory: rune-pet
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # Guarda as fontes com a data delas: um clone novo faz o cargo recompilar o Rune inteiro.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: rune-pet/.rune-cache
+          key: rune-${{ hashFiles('rune-pet/scripts/setup-rune.ps1') }}
+      - name: fontes do Rune
+        run: pwsh scripts/setup-rune.ps1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rune-pet
+          cache-workspace-crates: true
+      - run: cargo test --locked --quiet

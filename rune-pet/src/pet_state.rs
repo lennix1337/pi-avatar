@@ -2421,7 +2421,8 @@ mod tests {
             }
             if s.mode == PetMode::Sleep {
                 saw_sleep = true;
-                assert_eq!(s.pose, "sleep");
+                assert!(sm.on_bed(), "she walks to her bed before sleeping");
+                assert_eq!(s.pose, "sleep_bed");
                 assert!(s.eyes_closed);
                 assert!(s.sleeping_local);
                 break;
