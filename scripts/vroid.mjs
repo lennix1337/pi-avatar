@@ -349,7 +349,14 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
     const [knee, foot] = [`J_Bip_${s}_LowerLeg`, `J_Bip_${s}_Foot`];
     colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(knee), shape: { capsule: { offset: [0, 0, 0], radius: 0.055, tail: sub(at(foot), at(knee)) } } }) - 1);
   }
-  const groupIndex = { upper: 0, legs: 1 };
+  // Her forearm and hand, for the cloth of a sleeve that hangs from them.
+  for (const side of ["L", "R"]) {
+    const [elbow, wrist, finger] = ["LowerArm", "Hand", "Middle2"].map((part) => `J_Bip_${side}_${part}`);
+    if (![elbow, wrist, finger].every((n) => names.includes(n))) continue;
+    const limb = (from, to, radius) => colliders.push({ node: names.indexOf(from), shape: { capsule: { offset: [0, 0, 0], radius, tail: sub(at(to), at(from)) } } }) - 1;
+    colliderGroups.push({ name: `arm_${side}`, colliders: [limb(elbow, wrist, 0.022), limb(wrist, finger, 0.036)] });
+  }
+  const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {
     specVersion: "1.0",

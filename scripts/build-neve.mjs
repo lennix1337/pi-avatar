@@ -462,7 +462,7 @@ function sleeve(s) {
       const { middle, r } = profile[min(ROWS, round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS))];
       bone(`Sleeve_${s}_${k}_${j}`, j ? `Sleeve_${s}_${k}_${j - 1}` : `J_Bip_${s}_LowerArm`, [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r]);
     });
-    springs.push({ name: `Sleeve_${s}`, colliderGroups: [], joints: FALLS.map((_, j) => (j === 2 ? { node: `Sleeve_${s}_${k}_2` } : { node: `Sleeve_${s}_${k}_${j}`, hitRadius: j ? 0.012 : 0.019, stiffness: j ? 0.35 : 0.8, gravityPower: 1.1, gravityDir: [0, -1, 0], dragForce: 0.32 })) });
+    springs.push({ name: `Sleeve_${s}`, colliderGroups: [`arm_${s}`], joints: FALLS.map((_, j) => (j === 2 ? { node: `Sleeve_${s}_${k}_2` } : { node: `Sleeve_${s}_${k}_${j}`, hitRadius: j ? 0.012 : 0.019, stiffness: j ? 0.35 : 0.8, gravityPower: 1.1, gravityDir: [0, -1, 0], dragForce: 0.32 })) });
   }
   /** What the threads on both sides of an angle do to a point so far out. */
   const threads = (a, out) => {
