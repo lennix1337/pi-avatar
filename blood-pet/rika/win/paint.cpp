@@ -23,6 +23,13 @@ static const uint8_t SEMIBOLD[] = {
 #embed "fonts/Inter-SemiBold.ttf"
 };
 
+static const uint8_t MONO[] = {
+#embed "fonts/JetBrainsMono-Medium.ttf"
+};
+static const uint8_t MONO_BOLD[] = {
+#embed "fonts/JetBrainsMono-Bold.ttf"
+};
+
 static const uint8_t ICON[] = {
 #embed "pi-avatar-32.png"
 };
@@ -47,7 +54,7 @@ static bool ready() {
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), (IUnknown **)dw.GetAddressOf()))) return false;
     ComPtr<IDWriteInMemoryFontFileLoader> loader; ComPtr<IDWriteFontSetBuilder1> set;
     dw->CreateInMemoryFontFileLoader(&loader); dw->RegisterFontFileLoader(loader.Get()); dw->CreateFontSetBuilder(&set);
-    struct { const uint8_t *p; uint32_t n; } all[] = {{REGULAR, sizeof REGULAR}, {MEDIUM, sizeof MEDIUM}, {SEMIBOLD, sizeof SEMIBOLD}};
+    struct { const uint8_t *p; uint32_t n; } all[] = {{REGULAR, sizeof REGULAR}, {MEDIUM, sizeof MEDIUM}, {SEMIBOLD, sizeof SEMIBOLD}, {MONO, sizeof MONO}, {MONO_BOLD, sizeof MONO_BOLD}};
     for (auto &f : all) { ComPtr<IDWriteFontFile> file; if (SUCCEEDED(loader->CreateInMemoryFontFileReference(dw.Get(), f.p, f.n, nullptr, &file))) set->AddFontFile(file.Get()); }
     ComPtr<IDWriteFontSet> made; set->CreateFontSet(&made); dw->CreateFontCollectionFromFontSet(made.Get(), &fonts);
     D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
@@ -68,11 +75,13 @@ static std::string narrow(const std::wstring &w) {
     WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], (int)s.size(), nullptr, nullptr); return s;
 }
 
+// `weight` over 1000: that much less, in the typewriter face.
 // One text at one style. Lines are 1.25 sizes high. `lines` 0: as many as it takes; else the last one ends in "…".
 static ComPtr<IDWriteTextLayout> lay(const std::wstring &t, float size, float weight, float room, bool wrap, uint32_t lines) {
     ComPtr<IDWriteTextFormat> f; ComPtr<IDWriteTextLayout> l;
-    auto w = weight < 450 ? DWRITE_FONT_WEIGHT_REGULAR : weight < 550 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_SEMI_BOLD;
-    if (!ready() || FAILED(dw->CreateTextFormat(L"Inter", fonts.Get(), w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"pt-BR", &f))) return l;
+    bool mono = weight > 1000; if (mono) weight -= 1000;
+    auto w = mono ? (weight < 600 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_BOLD) : weight < 450 ? DWRITE_FONT_WEIGHT_REGULAR : weight < 550 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    if (!ready() || FAILED(dw->CreateTextFormat(mono ? L"JetBrains Mono" : L"Inter", fonts.Get(), w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"pt-BR", &f))) return l;
     f->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.25f, size * 0.98877f);
     if (!wrap && lines) { DWRITE_TRIMMING tr = {DWRITE_TRIMMING_GRANULARITY_CHARACTER}; ComPtr<IDWriteInlineObject> dots; dw->CreateEllipsisTrimmingSign(f.Get(), &dots); f->SetTrimming(&tr, dots.Get()); }
@@ -126,7 +135,19 @@ int32_t rk_paint_begin(int32_t w, int32_t h, float scale) {
     rt->SetTransform(D2D1::Matrix3x2F::Scale(S, S)); rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); rt->SetTextRenderingParams(even.Get()); return 1;
 }
 
+// Uneven all around, most at its two ends, and always the same for the same place in the same box.
+static void brush(float x, float y, float w, float h, float rough, ID2D1Brush *b) {
+    ComPtr<ID2D1PathGeometry> g; ComPtr<ID2D1GeometrySink> s; d2d->CreatePathGeometry(&g); g->Open(&s); uint32_t k = (uint32_t)(w * 7 + h * 131);
+    auto off = [&](float most) { k = k * 1664525u + 1013904223u; return ((k >> 12) / 1048575.f - 0.5f) * 2 * most; };
+    s->BeginFigure(D2D1::Point2F(x + off(rough), y + off(rough * 0.3f)), D2D1_FIGURE_BEGIN_FILLED);
+    float step = 7; for (float i = step; i < w - 2; i += step) s->AddLine(D2D1::Point2F(x + i, y + off(rough * 0.28f)));
+    for (float i = 0; i < h; i += 2.6f) s->AddLine(D2D1::Point2F(x + w + off(rough), y + i));
+    for (float i = w - 2; i > 2; i -= step) s->AddLine(D2D1::Point2F(x + i, y + h + off(rough * 0.28f)));
+    for (float i = h; i > 0; i -= 2.6f) s->AddLine(D2D1::Point2F(x + off(rough), y + i));
+    s->EndFigure(D2D1_FIGURE_END_CLOSED); s->Close(); rt->FillGeometry(g.Get(), b);
+}
 int32_t rk_paint_box(float x, float y, float w, float h, float r, const float *fill, float edge, const float *line) {
+    if (r < 0) { ComPtr<ID2D1SolidColorBrush> b; rt->CreateSolidColorBrush(ink(fill), &b); brush(x, y, w, h, -r, b.Get()); return 1; }
     r = fminf(r, fminf(w, h) / 2); ComPtr<ID2D1SolidColorBrush> b;
     if (fill[3] > 0) { rt->CreateSolidColorBrush(ink(fill), &b); rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), b.Get()); }
     // Inside the box, as its padding expects.

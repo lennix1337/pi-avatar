@@ -5,7 +5,7 @@
 
 cbuffer Frame : register(b0) {
     column_major float4x4 view_proj;
-    // Where she stands on the desktop, in metres, and the time: what grows there keeps its grain while she moves.
+    // Where she stands on the desktop, in metres, and the time: what grows there keeps its grain while she moves. w: 1 for a blood mage.
     float4 stand;
     // While she changes: how high the frost is, in metres, whether there is one, and the time.
     float4 frost;
@@ -51,6 +51,17 @@ float noise(float3 p) {
     return lerp(a, b, u.z);
 }
 
+// The magic of a blood mage: what is cold turns to blood, as deep or as bright as it was. White stays white, and no other
+// colour is touched.
+float3 warmed(float3 c) {
+    float l = dot(c, float3(0.25, 0.55, 0.20));
+    float3 r = lerp(float3(0.05, 0.002, 0.010), float3(0.40, 0.006, 0.06), smoothstep(0.0, 0.42, l));
+    r = lerp(r, float3(0.84, 0.07, 0.17), smoothstep(0.38, 0.74, l));
+    r = lerp(r, float3(1.0, 0.36, 0.40), smoothstep(0.72, 0.90, l));
+    r = lerp(r, float3(1.0, 0.95, 0.92), smoothstep(0.88, 1.0, l));
+    return lerp(c, r, saturate((c.b - c.r) * 2.4));
+}
+
 // The frost that climbs over her while she changes: above it the old clothes, below it the new ones. Gives its colour and
 // how much of it there is here.
 float4 climb(float3 at) {
@@ -64,7 +75,9 @@ float4 climb(float3 at) {
     float ice = above > 0.0 ? ahead : behind;
     float edge = exp(-above * above * 2600.0);
     float glint = pow(noise(at * 120.0 + frost.z * 3.0), 7.0) * 1.6;
-    return float4(lerp(float3(0.42, 0.70, 0.93), float3(0.94, 0.985, 1.0), saturate(crystals * 0.9 + edge + glint)), saturate(ice * 0.94 + edge));
+    float3 c = lerp(float3(0.42, 0.70, 0.93), float3(0.94, 0.985, 1.0), saturate(crystals * 0.9 + edge + glint));
+    if (stand.w > 0.5) c = warmed(c * float3(0.50, 0.55, 0.85));
+    return float4(c, saturate(ice * 0.94 + edge));
 }
 
 float4 shade(VsOut i, bool front) {

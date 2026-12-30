@@ -119,6 +119,8 @@ pub struct VrmModel {
     /// A VRM 0.x file: it faces -Z.
     pub turned: bool
     pub title: str
+    /// `asset.extras.magic` is "blood": her ice is blood.
+    pub blood: bool
     pub skirt: Vec<Skirt>
     pub hair: rika.Springs
     /// How far to open her hanging arms, in radians, so that the hands stay out of a wide skirt.
@@ -327,13 +329,20 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
     }
 
     let title = if vrm.get_view("meta") is .Some(m) { rika.name_of(m, "name") } else { "" }
+    let blood = false
+    let arms_open: f32 = 0.0
+    if rika.list(g.doc, "asset", "extras") is .Some(e) {
+        blood = rika.name_of(e, "magic") == "blood"
+        arms_open = rika.real(e, "arms_open", 0.0)
+    }
     VrmModel {
         parts
         materials
         fit: (1.0, 0.0)
         turned: g.turned
-        arms_open: if title == "Neve" { 0.2 } else { 0.0 }
+        arms_open: if title == "Neve" { 0.2 } else { arms_open }
         title
+        blood
         skirt
         hair
         hip_height

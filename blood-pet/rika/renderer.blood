@@ -366,7 +366,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let at = seconds(r.metrics.started_at)
     let shot = Shot {
         camera: flat(view_proj), strip_camera: [0.0; 16], far_camera: flat(view.view_proj_of((0.0, 0.0, wide.to_f32(), tall.to_f32())))
-        stand: [grain[0], grain[1], grain[2], 0.0], frost: [0.0; 4], place: [rx, ry, rw, rh], strip: [0.0; 4]
+        stand: [grain[0], grain[1], grain[2], if r.model.blood { 1.0 } else { 0.0 }], frost: [0.0; 4], place: [rx, ry, rw, rh], strip: [0.0; 4]
         presence: view.presence * s.veil, factor: if r.supersampled() { 2.0 } else { 1.0 }
         hidden, over, frosted, all: out.len().to_u32(), body: r.body.body, before
     }

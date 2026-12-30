@@ -1,0 +1,27 @@
+namespace rika.theme
+
+// The colours of everything that is written around her, in linear light: ink, bone and blood.
+
+/// What lies under all of it.
+pub const BACK: rika.Color = rika.Color { r: 0.0037, g: 0.0037, b: 0.0037, a: 1.0 } // #0c0c0c
+/// A block on it.
+pub const PANE: rika.Color = rika.Color { r: 0.0097, g: 0.0080, b: 0.0075, a: 1.0 } // #191615
+/// An edge, or a button.
+pub const LINE: rika.Color = rika.Color { r: 0.0242, g: 0.0194, b: 0.0176, a: 1.0 } // #2b2624
+/// Words: bone.
+pub const INK: rika.Color = rika.Color { r: 0.9047, g: 0.8796, b: 0.8228, a: 1.0 } // #f4f1ea
+/// Words that can wait.
+pub const MUTED: rika.Color = rika.Color { r: 0.3005, g: 0.2747, b: 0.2462, a: 1.0 } // #958f88
+/// Behind words, never as words on ink: it is too dark for that.
+pub const BLOOD: rika.Color = rika.Color { r: 0.7157, g: 0.0137, b: 0.0423, a: 1.0 } // #dc1f3a
+/// What can be pressed, and what is alive.
+pub const ACCENT: rika.Color = rika.Color { r: 1.0000, g: 0.1022, b: 0.1500, a: 1.0 } // #ff5a6c
+/// Waits for him.
+pub const WARN: rika.Color = rika.Color { r: 0.8714, g: 0.4564, b: 0.1070, a: 1.0 } // #f0b45c
+/// Went well.
+pub const GOOD: rika.Color = rika.Color { r: 0.3968, g: 0.6240, b: 0.3278, a: 1.0 } // #a9cf9b
+/// Went wrong.
+pub const BAD: rika.Color = rika.Color { r: 1.0000, g: 0.0529, b: 0.0953, a: 1.0 } // #ff4157
+
+/// How far a brush misses the edge of what it paints.
+pub const BRUSH: f32 = 2.4
