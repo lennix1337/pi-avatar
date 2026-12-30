@@ -94,7 +94,7 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - Cotovelo dobrado são duas retas e um canto curto, não uma curva. Dois tubos dobrados fazem um canto que sai 1,41 raio para fora a 90°; na ficha da Elsa ele sai 1,25. O motor calcula esse canto a cada quadro (`point_elbows` em `blood-pet/rika/rig.blood`).
 - Cotovelo é dobradiça: dobra só para a frente do braço. O clipe diz onde ficam a mão e o cotovelo; o motor gira o braço no ombro até as costas dele ficarem no canto (`hinged` em `blood-pet/rika/body.blood`). Sem isso, a ponta do osso sai do lado errado e o cotovelo parece uma salsicha. `--check-body` conta os que dobram de lado.
 - Braço dobrado atrás da cabeça: a mão vai para o alto da cabeça, não para a nuca. Com o pulso na altura do ombro, os dois ossos se sobrepõem e viram uma nadadeira.
-- O painel segue as mesmas regras em `web/src/solido.js`. Mudou um número no pet, mude lá também.
+- O painel segue as mesmas regras em `web/src/solido.js`, as da roupa em `web/src/medida.js` e o desenho dos bichinhos em `web/src/bichinho.js`. Mudou um número no pet, mude lá também.
 - Num gesto de uma mão, a outra fica onde estava: o clipe não traz esse braço (`unused` em `scripts/anim/act.mjs`). Ao passar na frente do corpo, o antebraço abre para o lado; apontado para quem olha, ele some atrás da mão (`seen`).
 - Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e no cotovelo levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
 
