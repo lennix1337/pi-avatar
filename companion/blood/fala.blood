@@ -1,0 +1,158 @@
+/// Quando ele começa e quando termina de falar: o detector de voz, o cortador de falas e a entonação de quem acabou.
+namespace cerebro
+
+pub const FRAME: u64 = 512          // 32 ms
+priv const FRAME_MS: f64 = 32.0
+
+/// O Silero, com a memória de um microfone.
+pub struct Vad { model: Model, state: Vec<f32>, context: Vec<f32> }
+pub fn Vad.new(model: Model) -> Vad { Vad { model, state: Vec.filled(256, 0.0), context: Vec.filled(64, 0.0) } }
+pub fn Vad.odds(mut v: Vad, frame: [f32]) -> f64 needs { Ort } fails { Broken } {
+    let x = v.context.clone()
+    for s in frame { x.push(s) }
+    let ask = v.model.ask()
+    ask.f32s("input", [1, x.len().to_i64()], x)
+    ask.f32s("state", [2, 1, 128], v.state)
+    ask.i64s("sr", [], [MIC_SR.to_i64()])
+    ask.run()?
+    defer ask.end()
+    v.state = ask.out("stateN")?.0
+    v.context = x.view_of()[x.len() - 64..].to_vec()
+    ask.out("output")?.0[0].to_f64()
+}
+
+pub enum Turn { Start, End(Vec<f32>), Drop }
+enum Phase { Idle, Pending, Speech }
+
+/// Quadros e a chance de voz entram; falas inteiras saem.
+pub struct Segmenter { before: Vec<Vec<f32>>, frames: Vec<f32>, count: u64, phase: Phase, run: u64, silence: u64, speech: u64 }
+priv const PREROLL: u64 = 10
+priv const LEAST_MS: f64 = 250.0
+pub fn Segmenter.new() -> Segmenter { Segmenter { before: [], frames: [], count: 0, phase: .Idle, run: 0, silence: 0, speech: 0 } }
+pub fn Segmenter.in_turn(s: Segmenter) -> bool { s.phase is .Speech }
+/// O que foi dito até aqui, se há fala aberta e ele está calado há esse tempo.
+pub fn Segmenter.paused(s: Segmenter, ms: f64) -> bool { s.in_turn() && s.silence.to_f64() * FRAME_MS >= ms && s.speech.to_f64() * FRAME_MS >= LEAST_MS }
+/// O mesmo, com pelo menos esse tanto de voz.
+pub fn Segmenter.spoken(s: Segmenter, ms: f64) -> bool { s.in_turn() && s.speech.to_f64() * FRAME_MS >= ms }
+priv fn Segmenter.close(mut s: Segmenter) -> Turn {
+    let out: Turn = if s.speech.to_f64() * FRAME_MS < LEAST_MS { .Drop } else { .End(s.frames.clone()) }
+    s = Segmenter.new()
+    out
+}
+/// Fecha a fala em curso.
+pub fn Segmenter.flush(mut s: Segmenter) -> Option<Turn> {
+    if s.phase is .Idle || s.count == 0 {
+        s = Segmenter.new()
+        return .None
+    }
+    .Some(s.close())
+}
+/// `patience`: quanto silêncio encerra esta fala.
+pub fn Segmenter.push(mut s: Segmenter, frame: [f32], odds: f64, threshold: f64, patience: f64) -> Option<Turn> {
+    let speaks = odds >= (if s.in_turn() { 0.35 } else { threshold })
+    if !s.in_turn() {
+        if !speaks {
+            s.run = 0
+            s.phase = .Idle
+            s.frames = []
+            s.count = 0
+            if s.before.len() == PREROLL { let _ = try { s.before.remove(0)? } }
+            s.before.push(frame.to_vec())
+            return .None
+        }
+        if s.phase is .Idle {
+            s.frames = []
+            for b in s.before { for v in b { s.frames.push(v) } }
+            s.count = s.before.len()
+            s.speech = 0
+        }
+        s.phase = .Pending
+        for v in frame { s.frames.push(v) }
+        s.count += 1
+        s.run += 1
+        s.speech += 1
+        if s.run.to_f64() * FRAME_MS >= 96.0 {
+            s.phase = .Speech
+            s.silence = 0
+            return .Some(.Start)
+        }
+        return .None
+    }
+    for v in frame { s.frames.push(v) }
+    s.count += 1
+    if speaks {
+        s.silence = 0
+        s.speech += 1
+    } else { s.silence += 1 }
+    if s.silence.to_f64() * FRAME_MS >= patience || s.count.to_f64() * FRAME_MS / 1000.0 >= 30.0 { .Some(s.close()) } else { .None }
+}
+
+// --- os mel
+
+priv fn mel_hz(m: f64) -> f64 { if m < 15.0 { m * 200.0 / 3.0 } else { 1000.0 * std.f64.exp((m - 15.0) * std.f64.ln(6.4) / 27.0) } }
+/// Os filtros mel na escala de Slaney: `mels` linhas de `fft / 2 + 1`.
+pub fn mel_bank(mels: u64, fft: u64) -> Vec<f64> {
+    let top = 15.0 + std.f64.ln(MIC_SR.to_f64() / 2.0 / 1000.0) * 27.0 / std.f64.ln(6.4)
+    let edges: Vec<f64> = []
+    for i in 0..mels + 2 { edges.push(mel_hz(top * i.to_f64() / (mels + 1).to_f64())) }
+    let bins = fft / 2 + 1
+    let out: Vec<f64> = Vec.with_capacity(mels * bins)
+    for m in 0..mels {
+        for b in 0..bins {
+            let f = MIC_SR.to_f64() / 2.0 * b.to_f64() / (bins - 1).to_f64()
+            let up = (f - edges[m]) / (edges[m + 1] - edges[m])
+            let down = (edges[m + 2] - f) / (edges[m + 2] - edges[m + 1])
+            out.push(std.num.max(0.0, std.num.min(up, down)) * 2.0 / (edges[m + 2] - edges[m]))
+        }
+    }
+    out
+}
+
+/// O Smart Turn: a chance de ele ter terminado a ideia, pela entonação.
+pub struct Ending { model: Model, bank: Vec<f64>, fft: Fft }
+priv const LOOK: u64 = 128_000      // 8 s
+pub fn Ending.new(model: Model) -> Ending { Ending { model, bank: mel_bank(80, 400), fft: Fft.new(400) } }
+/// O que o Whisper vê dos últimos 8 s: 80 × 800.
+pub fn Ending.features(e: Ending, audio: [f32]) -> Vec<f32> {
+    let x: Vec<f64> = Vec.with_capacity(LOOK)
+    let from = audio.len().saturating_sub(LOOK)
+    for i in 0..LOOK.saturating_sub(audio.len()) { x.push(0.0) }
+    for v in audio[from..] { x.push(v.to_f64()) }
+    let mean: f64 = 0.0
+    for v in x { mean += v }
+    mean /= LOOK.to_f64()
+    let spread: f64 = 0.0
+    for v in x { spread += (v - mean) * (v - mean) }
+    let scale = (spread / LOOK.to_f64() + 1.0e-7).sqrt()
+    for v in mut x { v = (v - mean) / scale }
+    let out: Vec<f64> = Vec.filled(80 * 800, 0.0)
+    let frame: Vec<f64> = Vec.filled(400, 0.0)
+    let power: Vec<f64> = []
+    let most: f64 = -1.0e9
+    for t in 0..800 {
+        for i in 0..400 {
+            // As pontas são espelhadas.
+            let at = (t * 160 + i).to_i64() - 200
+            let k = if at < 0 { -at } else if at >= LOOK.to_i64() { 2 * (LOOK.to_i64() - 1) - at } else { at }
+            frame[i] = x[k.to_u64()] * (0.5 - 0.5 * std.f64.cos(2.0 * PI * i.to_f64() / 400.0))
+        }
+        e.fft.power(frame, mut power)
+        for m in 0..80 {
+            let sum: f64 = 0.0
+            for b in 0..201 { sum += e.bank[m * 201 + b] * power[b] }
+            let v = std.f64.log10(std.num.max(sum, 1.0e-10))
+            out[m * 800 + t] = v
+            if v > most { most = v }
+        }
+    }
+    let seen: Vec<f32> = Vec.with_capacity(64_000)
+    for v in out { seen.push(((std.num.max(v, most - 8.0) + 4.0) / 4.0).to_f32()) }
+    seen
+}
+pub fn Ending.odds(e: Ending, audio: [f32]) -> f64 needs { Ort } fails { Broken } {
+    let ask = e.model.ask()
+    ask.f32s("input_features", [1, 80, 800], e.features(audio))
+    ask.run()?
+    defer ask.end()
+    ask.first()?[0].to_f64()
+}

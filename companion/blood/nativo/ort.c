@@ -115,12 +115,12 @@ int32_t rk_ort_run(uint64_t model, uint64_t call) {
     return !failed(api->Run(m->session, NULL, (const char *const *)c->name, (const OrtValue *const *)c->in, c->inputs, (const char *const *)m->output, m->outputs, c->out));
 }
 
-// A saída de nome `name`: quantos números tem, a forma e o lugar dela. -1: não existe.
+// A saída de nome `name` (vazio: a primeira): quantos números tem, a forma e o lugar dela. -1: não existe.
 int64_t rk_ort_shape(uint64_t model, uint64_t call, const uint8_t *name, size_t n, int64_t *shape, size_t room, uint64_t *at) {
     Model *m = (Model *)(uintptr_t)model;
     Call *c = (Call *)(uintptr_t)call;
     for (size_t i = 0; i < c->outputs; i++) {
-        if (strlen(m->output[i]) != n || memcmp(m->output[i], name, n)) continue;
+        if (n && (strlen(m->output[i]) != n || memcmp(m->output[i], name, n))) continue;
         OrtTensorTypeAndShapeInfo *info = NULL;
         size_t rank = 0, count = 0;
         int bad = failed(api->GetTensorTypeAndShape(c->out[i], &info)) || failed(api->GetDimensionsCount(info, &rank)) || rank > room ||

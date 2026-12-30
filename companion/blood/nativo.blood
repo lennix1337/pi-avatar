@@ -65,3 +65,5 @@ fn Asked.out_i64(a: Asked, name: str) -> Vec<i64> needs { Ort } fails { Broken }
     out
 }
 fn Asked.end(a: Asked) needs { Ort } { Ort.done(a.call) }
+/// A primeira saída, seja qual for o nome dela.
+fn Asked.first(a: Asked) -> Vec<f32> needs { Ort } fails { Broken } { a.out("")?.0 }
