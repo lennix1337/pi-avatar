@@ -232,6 +232,8 @@ pub struct Wish {
     pub thinking: bool = false
     /// What the work is like: a gesture when it changes, then a way of standing.
     pub work: Option<rika.harness.HarnessMood> = .None
+    /// Under his hand she stays as she is.
+    pub petted: bool = false
     /// The newest gesture, and how many there have been.
     pub gesture: Option<(rika.protocol.GestureKind, u32)> = .None
 }
@@ -436,7 +438,7 @@ priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
     }
     let over = if m.body is .Some(b) { b.t >= b.until } else { false }
     match plan {
-        .Named(i) => if over {
+        .Named(i) => if over && !wish.petted {
             if same(lib.named("sit_idle"), i) {
                 // Seated for a while, she changes how she sits.
                 let last: Option<u64> = if m.body is .Some(b) { .Some(b.clip) } else { .None }
@@ -451,10 +453,11 @@ priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
         }
         .Idle(_) => {
             let at_home = if m.body is .Some(b) { same(home, b.clip) } else { true }
-            if !at_home && over {
+            if !at_home && (over || wish.petted) {
+                if !over { if m.body is .Some(now) { m.leaving = .Some(Leaving { now, left: FADE_SEC }) } }
                 m.body = if home is .Some(h) { .Some(m.play(lib, h)) } else { .None }
                 m.next_variation = VARIATION_LEAST + m.rand() * (VARIATION_MOST - VARIATION_LEAST)
-            } else if at_home && m.gesture is .None && !(wish.talking || wish.listening || wish.thinking) { m.vary(lib, dt, wish, home) }
+            } else if at_home && m.gesture is .None && !(wish.talking || wish.listening || wish.thinking || wish.petted) { m.vary(lib, dt, wish, home) }
         }
         _ => {}
     }

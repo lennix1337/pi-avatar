@@ -19,6 +19,7 @@
   "late": ["yawn", "sip", "orb_warm", "ice_spirits", "ice_breath"],
   "alone": ["yawn", "sigh", "side_stretch", "look_far", "sulk", "cat", "dance_wave", "orb_balance", "orb_poke", "ice_spirits", "ice_flakes", "ice_breath"],
   "poke": ["giggle", "wink", "surprised", "shy", "cat"],
+  "thanks": ["giggle", "shy", "wink", "finger_heart"],
   "poke_again": ["pout", "finger_wag", "hide_face", "stomp"],
   "drop": ["relief", "nervous", "pout"]
 }

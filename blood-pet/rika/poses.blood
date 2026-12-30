@@ -87,6 +87,8 @@ const FEATURE: u64 = 13
 /// The first feature that is a mouth.
 const FEATURE_MOUTH: u64 = 12
 const EYE_JOY: u64 = FEATURE + 7
+/// Her face in a caress, by its places in `FEATURES`: the brows of joy and a little of shyness, and a smile that stays shut.
+const CARESS: [(u64, f32); 3] = [(2, 0.5), (3, 0.5), (17, 1.0)]
 
 pub fn clamp01(t: f32) -> f32 { std.f32.clamp(t, 0.0, 1.0) }
 
@@ -312,7 +314,8 @@ pub struct BlenderInput {
     pub chest_yaw: f32 = 0.0
     pub eyes: [f32; 2] = [0.0; 2]
     pub cursor_attention: bool = false
-    pub petting_intensity: f32 = 0.0
+    pub caress: rika.delight.Caress = rika.delight.Caress {}
+    pub petted: bool = false
     pub harness_mood: Option<rika.harness.HarnessMood> = .None
     pub ambient_drowsiness: f32 = 0.0
 }
@@ -375,7 +378,7 @@ pub struct PoseBlender {
     priv neck_pitch: f32 = 0.0
     priv chest_yaw: f32 = 0.0
     priv eyes: [f32; 2] = [0.0; 2]
-    priv petting_intensity: f32 = 0.0
+    priv caress: rika.delight.Caress = rika.delight.Caress {}
     pub life: rika.animation.AnimationLife = rika.animation.AnimationLife.new()
     priv drowsiness: f32 = 0.0
     priv total_time_sec: f32 = 0.0
@@ -496,7 +499,7 @@ pub fn PoseBlender.apply_preview(mut b: PoseBlender, pose_name: str, expr_name: 
     b.neck_pitch = 0.0
     b.chest_yaw = 0.0
     b.eyes = [0.0, 0.0]
-    b.petting_intensity = 0.0
+    b.caress = rika.delight.Caress {}
     b.total_time_sec = 1.2
 }
 
@@ -557,7 +560,9 @@ pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: Ble
         thinking: b.conv.thinking
         work: input.harness_mood
         gesture: b.conv.gesture
+        petted: input.petted
     })
+    if input.petted { b.motion.drop_gesture() }
 
     // A newer gesture takes its place, and so does what needs all of her: a climb, a fall, his hand.
     let count: u32 = if b.conv.gesture is .Some(g) { g.1 } else { 0 }
@@ -583,7 +588,7 @@ pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: Ble
     let droop = unit(input.eyes_closed && input.target_pose != "sleep_sit" && input.target_pose != "sleep_bed")
     b.droop += (droop - b.droop) * toward(dt_sec * 1.8)
 
-    let soft = unit(b.motion.at_ease(lib) && input.petting_intensity < 0.1)
+    let soft = unit(b.motion.at_ease(lib))
     b.soft_smile += (soft - b.soft_smile) * toward(dt_sec * 7.0)
 
     let sway_lerp = std.f32.min(dt_sec * 10.0, 1.0)
@@ -597,14 +602,16 @@ pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: Ble
     b.neck_yaw += (input.neck_yaw - b.neck_yaw) * gaze_alpha
     b.neck_pitch += (input.neck_pitch - b.neck_pitch) * gaze_alpha
     b.chest_yaw += (input.chest_yaw - b.chest_yaw) * gaze_alpha
-    b.petting_intensity += (clamp01(input.petting_intensity) - b.petting_intensity) * gaze_alpha
+    let lean = b.caress.lean
+    for i in 0..3u64 { lean[i] += (input.caress.lean[i] - lean[i]) * gaze_alpha }
+    b.caress = rika.delight.Caress { lean, ..input.caress }
     let eye_alpha = toward(dt_sec * 32.0)
     for i in 0..2u64 { b.eyes[i] += (input.eyes[i] - b.eyes[i]) * eye_alpha }
     b.life.step_landing(dt_sec, input.target_pose == "land" && !led)
     let idle = input.target_pose == "idle" && !input.walking && !input.cursor_attention && input.harness_mood is .None && !b.conv.speaking
     let suspend_blink = input.eyes_closed
     b.life.step(dt_sec, idle, input.harness_mood, suspend_blink)
-    let drowsiness: f32 = if idle && !input.eyes_closed && input.petting_intensity < 0.1 { clamp01(input.ambient_drowsiness) } else { 0.0 }
+    let drowsiness: f32 = if idle && !input.eyes_closed && !input.petted { clamp01(input.ambient_drowsiness) } else { 0.0 }
     let rate: f32 = if drowsiness > b.drowsiness { 3.0 } else { 7.0 }
     b.drowsiness += (drowsiness - b.drowsiness) * toward(dt_sec * rate)
 }
@@ -668,13 +675,14 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
             named[L_EYE] = true
             named[R_EYE] = true
         }
-        if b.life.offset(L_SHOULDER)[2].abs() > 0.0001 {
+        if b.life.offset(L_SHOULDER)[2].abs() > 0.0001 || b.caress.yields > 0.001 {
             named[L_SHOULDER] = true
             named[R_SHOULDER] = true
         }
     }
 
-    let petting_roll: f32 = if b.petting_intensity > 0.001 && live { rika.sin(b.total_time_sec * 4.2) * 0.09 * b.petting_intensity } else { 0.0 }
+    let lean = b.caress.lean
+    let lift: f32 = 0.05 * b.caress.yields
 
     let combined = Pose {}
     let added = Pose {}
@@ -684,9 +692,11 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         let accent: [f32; 3] = [0.0; 3]
         if live {
             match bone {
-                HEAD => { gaze = [b.head_pitch + b.drowsiness * 0.11, b.head_yaw, petting_roll] }
-                NECK => { gaze = [b.neck_pitch, b.neck_yaw, 0.0] }
-                CHEST => { gaze = [0.0, b.chest_yaw, 0.0] }
+                HEAD => { gaze = [b.head_pitch + b.drowsiness * 0.11 + lean[0] * 0.7, b.head_yaw + lean[1], lean[2] * 0.7] }
+                NECK => { gaze = [b.neck_pitch + lean[0] * 0.3, b.neck_yaw, lean[2] * 0.3] }
+                CHEST => { gaze = [0.0, b.chest_yaw, lean[2] * 0.15] }
+                L_SHOULDER => { gaze = [0.0, 0.0, lift] }
+                R_SHOULDER => { gaze = [0.0, 0.0, -lift] }
                 L_EYE | R_EYE => { gaze = if feels { [b.eyes[0] + b.conv.look[0], b.eyes[1] + b.conv.look[1], 0.0] } else { [b.eyes[0], b.eyes[1], 0.0] } }
                 _ => {}
             }
@@ -747,7 +757,7 @@ priv fn PoseBlender.mood(b: PoseBlender, live: bool, feels: bool) -> (f32, f32) 
     if !live { return (0.0, 0.0) }
     let clip = b.clip_face_weight
     let own: f32 = if feels { 1.0 - clip } else { 0.0 }
-    (clamp01(std.f32.max(b.conv.blush * own + b.clip_face.blush * clip, b.petting_intensity * 0.8)), clamp01(b.conv.gloom * own + b.clip_face.gloom * clip))
+    (clamp01(std.f32.max(b.conv.blush * own + b.clip_face.blush * clip, b.caress.blush)), clamp01(b.conv.gloom * own + b.clip_face.gloom * clip))
 }
 
 /// The weights of her face this frame.
@@ -773,12 +783,15 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
     let round = acted[1]
     let voiced: f32 = 0.0
     if live { for i in 0..5u64 { voiced += b.conv.mouth[i] } }
+    let glow: f32 = if live { b.caress.glow } else { 0.0 }
+    let yields: f32 = if live { b.caress.yields } else { 0.0 }
     if featured {
         // The mouth of the emotion makes room for the voice.
         let room: f32 = 1.0 - 0.8 * std.f32.min(voiced * 1.4 + open + round, 1.0)
         for i in 0..21u64 {
             let mine: f32 = if feels { b.conv.features[i] * own } else { 0.0 }
-            let weight: f32 = mine + b.clip_face.features[i] * clip
+            let weight: f32 = (mine + b.clip_face.features[i] * clip) * (1.0 - glow)
+            for one in CARESS { if one.0 == i { weight += one.1 * glow } }
             e.w[FEATURE + i] = if i >= FEATURE_MOUTH { weight * room } else { weight }
         }
     }
@@ -789,6 +802,9 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
         e.w[HAPPY] = joy * (1.0 - 0.8 * soft)
         e.w[EASY] = std.f32.min(e.w[EASY] + joy * 0.6 * soft, 1.0)
     }
+    for i in 0..5u64 { e.w[i] *= 1.0 - glow }
+    if live { e.w[FEATURE + 4] = std.f32.max(e.w[FEATURE + 4], b.caress.notice * 0.7) }
+    if featured { e.w[EYE_JOY] = std.f32.max(e.w[EYE_JOY], yields) } else { e.w[EASY] = std.f32.max(e.w[EASY], glow) }
     if talks {
         let keep = rika.conversation.mouth_attenuation(e.w[HAPPY], e.w[SAD], e.w[SURPRISED])
         for i in 0..5u64 { e.w[MOUTH + i] = clamp01(b.conv.mouth[i] * keep) }
@@ -803,11 +819,13 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
     let said_lids: f32 = 0.0
     if live {
         blink = std.f32.max(blink, b.life.blink() * happy_suppress)
-        blink = std.f32.max(blink, std.f32.clamp(b.petting_intensity * 0.65, 0.0, 0.72))
+        if !featured { blink = std.f32.max(blink, yields) }
         blink = std.f32.max(blink, b.drowsiness * 0.22)
         said_lids = b.conv.lids
     }
-    blink = std.f32.max(blink, said_lids * own + b.clip_face.lids * clip)
+    blink = std.f32.max(blink, (said_lids * own + b.clip_face.lids * clip) * (1.0 - glow))
+    // The eyes of joy are shut already.
+    blink = std.f32.min(blink, 1.0 - e.w[EYE_JOY])
     e.w[BLINK] = clamp01(blink) * (1.0 - std.f32.max(acted[2], acted[3]))
     e
 }
