@@ -139,17 +139,35 @@ pub struct Clip {
     pub hips: Vec<rika.V3>
 }
 
+/// Through its pictures in one curve: in straight lines her speed would change by steps, and her screen shows more pictures than the clip has.
 pub fn Clip.at(c: Clip, t: f32, mut out: Frame) {
     let last = c.count - 1
     let s: f32 = if c.looped { std.f32.rem_euclid(t, c.seconds) } else { std.f32.clamp(t, 0.0, c.seconds) }
     let f = std.f32.min(s * FPS, last.to_f32())
-    let i = f.to_u64()
+    let i = std.num.min<u64>(f.to_u64(), if last > 0 { last - 1 } else { 0 })
     let k: f32 = f - i.to_f32()
     let j = std.num.min<u64>(i + 1, last)
+    // The last picture of what goes round is the first one again.
+    let h = if i > 0 { i - 1 } else if c.looped && last > 0 { last - 1 } else { 0 }
+    let l = if j < last { j + 1 } else if c.looped && last > 0 { 1u64 } else { last }
+    let (k2, k3) = (k * k, k * k * k)
+    let w: [f32; 4] = [0.5 * (2.0 * k2 - k - k3), 0.5 * (3.0 * k3 - 5.0 * k2 + 2.0), 0.5 * (4.0 * k2 - 3.0 * k3 + k), 0.5 * (k3 - k2)]
+    let z: [rika.Q] = c.frames[h * N..h * N + N]
     let a: [rika.Q] = c.frames[i * N..i * N + N]
     let b: [rika.Q] = c.frames[j * N..j * N + N]
-    for x in 0..N { out.turns[x] = a[x].lerp(b[x], k) }
-    out.hips = c.hips[i].lerp(c.hips[j], k)
+    let d: [rika.Q] = c.frames[l * N..l * N + N]
+    for x in 0..N { out.turns[x] = through(a[x], z[x], b[x], d[x], w) }
+    out.hips = c.hips[h].scale(w[0]).add(c.hips[i].scale(w[1])).add(c.hips[j].scale(w[2])).add(c.hips[l].scale(w[3]))
+}
+
+/// `w`: how much of what came before `a`, of `a`, of `b` and of what comes after.
+@inline
+priv fn through(a: rika.Q, before: rika.Q, b: rika.Q, after: rika.Q, w: [f32; 4]) -> rika.Q {
+    let (p, q, r) = (if a.dot(before) < 0.0 { -w[0] } else { w[0] }, if a.dot(b) < 0.0 { -w[2] } else { w[2] }, if a.dot(after) < 0.0 { -w[3] } else { w[3] })
+    rika.Q {
+        x: before.x * p + a.x * w[1] + b.x * q + after.x * r, y: before.y * p + a.y * w[1] + b.y * q + after.y * r
+        z: before.z * p + a.z * w[1] + b.z * q + after.z * r, w: before.w * p + a.w * w[1] + b.w * q + after.w * r
+    }.unit()
 }
 
 /// A `.vrma`: its document and its bytes, header and all.

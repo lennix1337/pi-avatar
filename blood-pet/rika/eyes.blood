@@ -101,6 +101,7 @@ pub fn run(l: Link, sofa: rika.sofa.Link, net: rika.companion.Link, lib: rika.mo
         }
         if l.quit.load(.Acquire) { return }
         if !open(l) || !rika.companion.connected(net) {
+            rika.win32.stop_looking()
             if ask is .Some(a) { rika.companion.send(net, rika.protocol.glance_line(a.id, Glance {})) }
             judge.ends(sofa)
             continue
@@ -141,7 +142,7 @@ pub fn run(l: Link, sofa: rika.sofa.Link, net: rika.companion.Link, lib: rika.mo
         // A film never comes to rest and has nothing to read: `sofa` feels it.
         let seen: Option<rika.reflex.Reflex> = .None
         if rika.sofa.scene(sofa).is_none() && !people(w.title, w.program) {
-            if rika.win32.grab(w.rect, SMALL) is .Some(small) {
+            if rika.win32.glimpse(w.rect, SMALL) is .Some(small) {
                 if watch.sees(small.clone()) {
                     rika.companion.send(net, rika.protocol.scene_line())
                     let size: (i32, i32) = (w.rect.width, w.rect.height)

@@ -196,6 +196,8 @@ pub struct PetSnapshot {
     /// She hangs from his hand: how far her feet are to the right, in radians, and where he has her, in pixels from
     /// the bottom centre of her window.
     pub swing: f32 = 0.0
+    /// How much farther than the rest of her, or less, her legs are: they follow late.
+    pub trail: f32 = 0.0
     pub hand: (f32, f32) = origin()
     /// The slope under her skates, in radians: she leans with it about her feet.
     pub slope: f32 = 0.0
@@ -380,6 +382,8 @@ pub struct PetStateMachine {
     priv carry: Carry = Carry {}
     priv swing: f32 = 0.0
     priv swing_speed: f32 = 0.0
+    priv legs: f32 = 0.0
+    priv legs_speed: f32 = 0.0
     priv fall_vx: f32 = 0.0
     priv fall_vy: f32 = 0.0
     priv skip_catch_window_id: Option<u64> = .None
@@ -421,7 +425,6 @@ pub struct PetStateMachine {
     priv window_candidates: Vec<WindowCandidate> = []
     priv idle_since_interaction_sec: f32 = 0.0
     priv did_idle_stretch: bool = false
-    priv click_count: u32 = 0
     /// Stay in place (talking, reacting to a mood, card open): no walks, climbs or naps.
     priv hold: bool = false
     /// For the captures: the walk of `ForceWalk`, and the ice that comes every time, or `no`.
@@ -1713,43 +1716,14 @@ pub fn PetStateMachine.set_paused(mut s: PetStateMachine, paused: bool) { s.paus
 
 pub fn PetStateMachine.is_paused(s: PetStateMachine) -> bool { s.paused }
 
-pub fn PetStateMachine.on_click(mut s: PetStateMachine, zone: rika.hit_mask.ClickZone) {
-    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+/// His click on her. True when she stops for it and can answer.
+pub fn PetStateMachine.on_click(mut s: PetStateMachine) -> bool {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return false }
     s.notify_user_activity()
-    if s.airborne() { return }
-    s.click_count = s.click_count.wrapping_add(1)
-
-    if s.surface is .Window {
-        // Stay seated on the real window and play a happy seated reaction.
-        s.enter_mode(.React, 1.4)
-        s.looks("sit", "happy")
-        return
-    }
-
-    match zone {
-        .Head => {
-            s.enter_mode(.React, 1.5)
-            s.looks("react", "happy")
-        }
-        .Feet => {
-            s.enter_mode(.React, 1.2)
-            s.looks("react", "surprised")
-        }
-        .Body => {
-            match s.click_count % 4 {
-                0 => s.enter_mode(.Wave, 1.9)
-                1 => {
-                    s.enter_mode(.React, 1.5)
-                    s.looks("react", "happy")
-                }
-                2 => s.enter_mode(.Cheer, 1.8)
-                _ => {
-                    s.enter_mode(.React, 1.6)
-                    s.looks("bow", "happy")
-                }
-            }
-        }
-    }
+    if s.airborne() { return false }
+    if s.surface is .Window { s.enter_mode(.Sit, 4.5) } else { s.enter_mode(.Idle, 4.0) }
+    s.expression = "happy"
+    true
 }
 
 pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
@@ -1761,20 +1735,6 @@ pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
     } else if s.walk.is_some() {
         s.stop_walking()
         s.expression = "happy"
-    }
-}
-
-pub fn PetStateMachine.on_double_click(mut s: PetStateMachine) {
-    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
-    s.notify_user_activity()
-    if s.airborne() { return }
-    if s.surface is .Window {
-        s.enter_mode(.React, 1.6)
-        s.looks("sit", "happy")
-    } else if s.mode is .Cheer {
-        s.enter_mode(.Wave, 2.2)
-    } else {
-        s.enter_mode(.Cheer, 2.6)
     }
 }
 
@@ -1879,6 +1839,10 @@ priv fn PetStateMachine.step_swing(mut s: PetStateMachine, dt: f32) {
         s.swing = std.f32.clamp(s.swing, -MAX_SWING, MAX_SWING)
         s.swing_speed *= -0.2
     }
+    // Her legs hang from her hips as she hangs from his hand; heavier than his pull, they never go as far.
+    let pull = if s.dragging { 95.0f32 } else { 150.0 }
+    s.legs_speed += ((s.swing * 0.7 - s.legs) * pull - s.legs_speed * (if s.dragging { 7.0f32 } else { 16.0 })) * dt
+    s.legs += s.legs_speed * dt
 }
 
 pub fn PetStateMachine.step(mut s: PetStateMachine, dt_sec: f32) -> PetSnapshot {
@@ -2021,6 +1985,7 @@ pub fn PetStateMachine.snapshot(s: PetStateMachine) -> PetSnapshot {
         eyes_closed: sleeping_local
         sleeping_local
         swing: s.swing
+        trail: std.f32.clamp(s.legs - s.swing, -0.6, 0.6)
         slope: s.slope
         hand: (s.drag_offset.0 - s.avatar_w() * 0.5, scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32() - s.drag_offset.1)
         should_render: !s.paused

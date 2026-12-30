@@ -6,12 +6,12 @@ const SKATES_SEC: f32 = 0.25
 const BOARD_POSE_SEC: f32 = 15.0
 /// Falling she crosses many pixels in each frame.
 const FAST_FPS: f64 = 120.0
-const LIVELY_SEC: f32 = 1.5
 /// What is left of her while he reaches for something behind.
 const GLASS: f32 = 0.3
+/// The eyes look every second and a half.
+const LOOKS_SEC: f32 = 2.5
 const NOTE_SEC: f32 = 8.0
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
-const BIG_IDLE_FPS: f64 = 30.0
 /// The cursor moves her hair from this far of her head, in metres.
 const PUFF_NEAR: f32 = 0.7
 /// Her head in the small window, where the gaze and the sparkles were tuned, in points.
@@ -121,8 +121,9 @@ pub struct State {
     pub watches: Option<rika.sofa.Pose>
     pub next_pc: f64
     pub drawn_away: bool
+    /// For how long something that is no film fills the screen.
+    priv covered: f32
     /// Until her frames may come slower.
-    pub lively_sec: f32
     /// What the last step cost.
     pub step_ms: f32
     /// What went before the frame of a capture, for her hair and skirt to hang as they would.
@@ -325,7 +326,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         root: start.root.clone(), next: .None, chosen_here: false, notice_until: .None, next_model: .None, wardrobe: rika.wardrobe.Wardrobe.new(start.wears),
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
-        couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, lively_sec: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
+        couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
         card: rika.card.CardData { character: start.character.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
@@ -402,6 +403,12 @@ priv fn State.step_crew(mut s: State, lib: rika.motion.Library, dt: f32, free: b
 
 priv fn State.gesture(mut s: State, lib: rika.motion.Library, name: str) {
     if rika.protocol.GestureKind.from_name(name, lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
+}
+
+/// He clicked on her: what she does is hers, and never the same twice in a row.
+pub fn State.touch(mut s: State, lib: rika.motion.Library, moment: str) {
+    if !s.pet.on_click() || s.conv.is_active() { return }
+    if s.moments.touch(lib, moment, s.card.character) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
 }
 
 /// The one of the crew that she looks at, in points of the frame: never so near her head that it would seem a caress.
@@ -535,8 +542,12 @@ pub fn State.place(mut s: State) {
     let swing = s.blender.swings()
     // It passes nearer to him than she stands, and there it is larger.
     for i in 0..3u64 { swing[i] *= 1.28 }
+    // Turned about his hand, what is far from it goes far to the side.
+    let hung = s.pet.snapshot()
+    let grip = hung.hand.1 / s.view.k + s.view.lens.floor
+    let wide = std.f32.sin(std.f32.max(hung.swing.abs(), (hung.swing + hung.trail).abs())) * std.f32.max(s.view.top - grip, grip)
     s.stream.reach_beyond([
-        std.f32.max(std.f32.max(ice[0], crew[0]), swing[0] - s.view.half), std.f32.max(std.f32.max(ice[1], crew[1]), swing[1] - s.view.half),
+        std.f32.max(std.f32.max(std.f32.max(ice[0], crew[0]), swing[0] - s.view.half), wide), std.f32.max(std.f32.max(std.f32.max(ice[1], crew[1]), swing[1] - s.view.half), wide),
         std.f32.max(std.f32.max(ice[2], crew[2]), if swing[2] > 0.0 { HEAD_JOINT + swing[2] - s.view.top } else { 0.0 }), std.f32.max(ice[3], crew[3]),
     ])
     s.view = s.stream.view(s.screen, s.pet.anchor())
@@ -683,6 +694,8 @@ priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.w
     }
     let before = s.manners
     s.manners = s.sense.look(now, look, her)
+    // Big, she is where he put her: she neither fades nor makes room.
+    if s.is_big() { s.manners = rika.sense.Manners { glass: false, in_the_way: false, ..s.manners } }
     let m = s.manners
     if m.wanted && !before.wanted && !s.delight.holds() { s.conv.handle(.Gesture(.LeanIn)) }
     s.pet.set_calm(m.calm)
@@ -712,7 +725,10 @@ priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.w
         s.going = .Some(left - dt)
         out = left - dt <= 0.0
     }
-    let away = m.hide && !s.beside_film(w) || out
+    // What fills the screen for a moment is a switch of windows; what stays may be a film, and the eyes need a look to tell.
+    s.covered = if m.hide && !s.beside_film(w) { s.covered + dt } else { 0.0 }
+    let game = if rika.sofa.scene(w.sofa) is .Some(f) { f.game } else { false }
+    let away = s.covered > (if game { 0.0f32 } else { LOOKS_SEC }) || out
     if away != s.stream.away {
         s.stream.away = away
         if !away && !(snap.mode is .Carried) && !s.is_big() { s.pet.arrive() }
@@ -763,7 +779,7 @@ priv fn State.watch_with_him(mut s: State, w: Wires, dt: f32) needs { rika.win32
     s.pet.set_seat(seat)
     let head = (s.view.frame.x.to_f32() + s.head.0 * scale, s.view.frame.y.to_f32() + s.head.1 * scale)
     s.watches = s.couch.step(dt, scene, head, scale, s.conv.speaking() || s.conv.listening(), s.pet.on_seat())
-    rika.sofa.stands(w.sofa, if scene is .Some(_) { s.pet.body_at(s.pet.floor().0) } else { rika.Rect {} })
+    rika.sofa.stands(w.sofa, if scene is .Some(_) { if big { s.view.frame } else { s.pet.body_at(s.pet.floor().0) } } else { rika.Rect {} })
 }
 
 /// The lowest she can stand: under a film that fills the screen there is no taskbar.
@@ -869,13 +885,9 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.step_crew(w.lib, dt_sec, free)
     if big || s.is_switching() {
         s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness())
-        let lively = talking || s.blender.busy() || s.is_gliding() || s.ear.moves() || s.drag_active || !(snap.mode is .Idle) || (mood is .Some(_)) || s.delight.petting_intensity > 0.01 || petted || s.delight.sparkles.len() > 0
-        s.pacer.set_pace(if lively { rika.pacing.TARGET_FPS } else { BIG_IDLE_FPS }, s.is_gliding())
+        s.pacer.set_pace(rika.pacing.TARGET_FPS)
     } else {
-        // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-        let moving = !(snap.mode is .Idle | .Sit | .Sleep) || s.blender.busy() || talking || (s.dance is .Some(_)) || s.ice_moves() || (s.skates > 0.0 && s.skates < 1.0) || s.ear.moves() || s.play.moves() || petted
-        s.lively_sec = if moving { LIVELY_SEC } else { s.lively_sec - dt_sec }
-        s.pacer.set_pace(if (snap.mode is .Fall) || s.play.is_fast() { FAST_FPS } else { rika.pacing.TARGET_FPS }, s.lively_sec > 0.0)
+        s.pacer.set_pace(if (snap.mode is .Fall) || s.play.is_fast() { FAST_FPS } else { rika.pacing.TARGET_FPS })
     }
     let mix = s.stream.mix()
     s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
@@ -1101,6 +1113,19 @@ pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika
     pose.tilt = snap.swing * (1.0 - s.view.mix)
     pose.floor = if s.pet.on_bed() { s.edge() } else if (snap.mode is .Land) && (snap.surface is .Taskbar) { .Some(0.0) } else { .None }
     pose.pivot = rika.v2(snap.hand.0 / s.view.k, snap.hand.1 / s.view.k + s.view.lens.floor)
+    // Not a board: her legs come after her body, and she tries to keep her head up. Held by the feet, it is not them that follow.
+    if pose.tilt != 0.0 || snap.trail != 0.0 {
+        if pose.clip is .Some(c) {
+            let small = 1.0 - s.view.mix
+            let late = snap.trail * rika.ice.smooth((pose.pivot.y - 0.5) / 0.45) * small
+            let bends = c.clone()
+            bends.turns[0] = rika.Q.rz(late * 0.35).mul(bends.turns[0])
+            bends.turns[9] = rika.Q.rz(-late * 0.35).mul(bends.turns[9])
+            for thigh in [1u64, 5] { bends.turns[thigh] = rika.Q.rz(late * 0.65).mul(bends.turns[thigh]) }
+            for up in [12u64, 13] { bends.turns[up] = rika.Q.rz(-pose.tilt * 0.3).mul(bends.turns[up]) }
+            pose.clip = .Some(bends)
+        }
+    }
     if snap.slope != 0.0 {
         pose.tilt = snap.slope * 0.85 * (1.0 - s.view.mix)
         pose.pivot = rika.V2 {}

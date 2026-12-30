@@ -40,7 +40,7 @@ const convidar = () => { if (campo) campo.placeholder = palco.matches('.falando'
 const calarLegenda = (ms) => { clearTimeout(some); some = setTimeout(() => { legenda.textContent = ''; }, ms); };
 const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); };
 
-const vida = criarVida({ momentos: () => momentos, sabe: (nome) => corpo?.sabe(nome), ocupada: () => !corpo || document.hidden || corpo.ocupada(), fazer: (nome) => corpo.gesto(nome) });
+const vida = criarVida({ momentos: () => momentos, quem: () => personagem, sabe: (nome) => corpo?.sabe(nome), ocupada: () => !corpo || document.hidden || corpo.ocupada(), fazer: (nome) => corpo.gesto(nome) });
 const danca = criarDanca({ livre: () => corpo && !document.hidden && !corpo.ocupada() && !palco.classList.contains('ausente'), dancar: (nome, compasso) => corpo.dancar(nome, compasso) });
 const lar = criarLar({ palco, tela, calmo: () => calmo.matches, livre: () => corpo && !corpo.ocupada() && !palco.matches('.falando, .ouvindo, .pensando') });
 /** Sem cartão do dia ainda não houve venda. */

@@ -5,6 +5,8 @@ namespace rika.moments
 /// Gestures that do not come back so soon, and the rest between two that nobody asked for.
 const REMEMBERED: u64 = 6
 const REST_SEC: f32 = 20.0
+/// Clicks closer than this are one after the other.
+const TIRES_SEC: f32 = 6.0
 
 priv fn urgent(moment: str) -> bool { moment == "sale" || moment == "broke" || moment == "decide_no_orb" || moment == "drop" }
 
@@ -27,6 +29,9 @@ pub struct Moments {
     priv since: f32 = 0.0
     priv next: f32 = 0.0
     priv alone: f32 = 0.0
+    /// His clicks one after the other, and since the last.
+    priv touches: u32 = 0
+    priv touched: f32 = 0.0
     priv seed: u32 = 0
 }
 
@@ -150,6 +155,18 @@ pub fn Moments.thank(mut m: Moments, lib: rika.motion.Library) -> Option<rika.pr
     m.pick(lib, "thanks")
 }
 
+/// His click on her: `poke_head`, `poke_feet`, `poke` or `poke_double`. Each of them answers in her own way (`poke@carmim`), and many clicks tire her.
+pub fn Moments.touch(mut m: Moments, lib: rika.motion.Library, moment: str, who: str) -> Option<rika.protocol.GestureKind> {
+    m.touches = if m.touched > TIRES_SEC { 1 } else { m.touches + 1 }
+    m.touched = 0.0
+    m.alone = 0.0
+    // Past that she does not start again at every click.
+    if m.touches > 4 && m.touches % 3 != 0 { return .None }
+    let what = if m.touches > 3 { "poke_again" } else { moment }
+    let hers = "${what}@${who}"
+    m.pick(lib, if m.lists.lookup(hers).is_some() { hers } else { what })
+}
+
 /// For when she lands.
 pub fn Moments.dropped(mut m: Moments) {
     m.alone = 0.0
@@ -166,6 +183,7 @@ pub fn Moments.eager(m: Moments) -> bool {
 pub fn Moments.step(mut m: Moments, lib: rika.motion.Library, dt: f32, free: bool, present: bool, hour: Option<u16>) -> Option<rika.protocol.GestureKind> {
     m.since += dt
     m.next -= dt
+    m.touched += dt
     m.alone = if present { 0.0 } else { m.alone + dt }
     for i in 0..m.waiting.len() { m.waiting[i].1 = m.waiting[i].1 - dt }
     m.waiting.retain { w => w.1 > 0.0 }

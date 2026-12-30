@@ -51,6 +51,9 @@ shareable extern service Sys {
     fn disk_free() -> u64 = "rk_win32_disk_free"
     fn listener(path: [u8], i: u32, mut name: [u8], mut began: u64, mut stopped: u64) -> i32 = "rk_win32_listener"
     fn copy(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, smooth: i32, mut out: [u8]) -> i32 = "rk_win32_copy"
+    fn look(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, mut out: [u8]) -> i32 = "rk_screen_look"
+    fn look_close() = "rk_screen_close"
+    fn draws() = "rk_win32_draws"
     fn wheel() -> i32 = "rk_win32_wheel"
     fn tool_window(window: u64) = "rk_win32_tool_window"
     fn place(window: u64, x: i32, y: i32, w: i32, h: i32, with_frame: i32) = "rk_win32_place"
@@ -358,8 +361,15 @@ pub fn window_named(title: str) -> Option<FrontWindow> needs { Sys } {
 /// What is on this piece of the desktop, made this small: red, green, blue.
 pub fn grab(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys } { copy(from, size, 1) }
 
-/// The same from single points of it, three hundred times cheaper: for what is looked at many times in a second.
-pub fn glimpse(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys } { copy(from, size, 0) }
+/// The same for what is looked at again and again: `win/look.cpp`. The whole desktop waits for a `grab`.
+pub fn glimpse(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys } {
+    let out: Vec<u8> = Vec.filled(size.0.to_u64() * size.1.to_u64() * 3, 0)
+    if Sys.look(from.x, from.y, from.width, from.height, size.0, size.1, mut out) != 0 { .Some(out) } else { copy(from, size, 0) }
+}
+
+pub fn stop_looking() needs { Sys } { Sys.look_close() }
+
+pub fn draws() needs { Sys } { Sys.draws() }
 
 priv fn copy(from: rika.Rect, size: (i32, i32), smooth: i32) -> Option<Vec<u8>> needs { Sys } {
     if size.0 <= 0 || size.1 <= 0 { return .None }
