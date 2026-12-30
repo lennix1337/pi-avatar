@@ -1,5 +1,5 @@
 // What she does with the small spirits that work for him: gives one its task, takes the light of one that finished, strokes one.
-// The spirits themselves are drawn by each body, in step with the times here (`rune-pet/src/crew.rs`, `web/src/turma.js`).
+// The spirits themselves are drawn by each body, in step with the times here (`blood-pet/rika/crew.blood`, `web/src/turma.js`).
 import { hand } from "./act.mjs";
 import { arm, curl, heart, moved, to, waist } from "./actions.mjs";
 
