@@ -483,8 +483,13 @@ impl PetAppState {
         }
     }
 
+    /// How high the edge is that she sits or lies on, in metres of her world.
+    fn edge(&self) -> Option<f32> {
+        self.pet.edge_height().map(|px| px / self.view.k + self.view.lens.floor)
+    }
+
     fn step_crew(&mut self, dt: f32, free: bool) {
-        let edge = self.pet.edge_height().map(|px| px / self.view.k + self.view.lens.floor);
+        let edge = self.edge();
         let around = crew::Around { view: self.view, edge, close: self.manners.calm || self.manners.in_the_way, free, idle: !self.blender.busy() };
         if let Some(kind) = self.crew.step(dt, &around).and_then(protocol::GestureKind::from_name) {
             self.conv.handle(Incoming::Gesture(kind));
@@ -1402,7 +1407,11 @@ impl PetAppState {
         let mut pose = self.blender.evaluate(self.forced_preview && !self.preview_motion);
         let snap = self.pet.snapshot();
         pose.tilt = snap.swing * (1.0 - self.view.mix);
-        pose.floor = snap.mode == PetMode::Land && snap.surface == pet_state::Surface::Taskbar;
+        pose.floor = if self.pet.in_bed() {
+            self.edge()
+        } else {
+            (snap.mode == PetMode::Land && snap.surface == pet_state::Surface::Taskbar).then_some(0.0)
+        };
         pose.pivot = glam::Vec2::new(snap.hand.0, snap.hand.1) / self.view.k + glam::Vec2::new(0.0, self.view.lens.floor);
         if snap.slope != 0.0 {
             (pose.tilt, pose.pivot) = (snap.slope * 0.85 * (1.0 - self.view.mix), glam::Vec2::ZERO);

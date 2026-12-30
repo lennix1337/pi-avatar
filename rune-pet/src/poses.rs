@@ -43,8 +43,8 @@ pub struct EvaluatedPose {
     /// The whole of her turned about the point he holds her by, in metres of the world.
     pub tilt: f32,
     pub pivot: glam::Vec2,
-    /// She is on the ground: her skirt and hair lie on it.
-    pub floor: bool,
+    /// How high the ground or the bed is that she lies on: her skirt and hair lie on it too.
+    pub floor: Option<f32>,
     pub expressions: HashMap<&'static str, f32>,
     /// What she holds and the signs around her.
     pub props: Vec<Shown>,
@@ -873,7 +873,7 @@ impl PoseBlender {
             root_bob_y: sec_bob_y * made_up,
             tilt: 0.0,
             pivot: glam::Vec2::ZERO,
-            floor: false,
+            floor: None,
             expressions,
             props: if forced_preview { Vec::new() } else { self.acting.props.clone() },
             clouds: if forced_preview { Vec::new() } else { self.acting.clouds.clone() },

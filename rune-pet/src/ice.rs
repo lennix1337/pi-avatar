@@ -1126,11 +1126,11 @@ impl Work {
     /// Folded at her feet, or up to her waist and down over the front of the bed.
     fn blanket(&mut self, p: &Piece, tall: f32, over: f32, q: &impl Fn(f32, f32, f32) -> Vec3) {
         const LONG: usize = 18;
-        const DEEP: usize = 15;
-        let from = -0.36 + 0.42 * over;
+        const DEEP: usize = 23;
+        let from = -0.36 + 0.46 * over;
         let breath = 0.006 * (p.t * std::f32::consts::TAU / 4.5).sin();
         // How high she is under it, from her feet to her waist: feet, shins, knees, hips.
-        let body = along(&[(-0.70, 0.03), (-0.56, 0.13), (-0.40, 0.20), (-0.22, 0.25), (-0.06, 0.285), (0.10, 0.25)]);
+        let body = along(&[(-0.72, 0.05), (-0.62, 0.20), (-0.45, 0.29), (-0.28, 0.37), (-0.10, 0.39), (0.04, 0.34), (0.12, 0.30)]);
         let rows: Vec<[Vec3; DEEP]> = (0..=LONG).map(|i| {
             let x = -0.705 + (from + 0.705) * i as f32 / LONG as f32;
             let high = 0.045 + (body(x) + breath - 0.045) * over;
@@ -1140,8 +1140,10 @@ impl Work {
                 let v = j as f32 / (DEEP - 1) as f32;
                 // Over her: from behind her, up, and down to the edge of the bed; then it hangs.
                 let hang = ((v - 0.78) / 0.22).max(0.0);
-                let z = -0.70 + 0.79 * (v / 0.78).min(1.0);
-                let hill = smooth((z + 0.70) / 0.22) * (1.0 - smooth((z + 0.30) / 0.36));
+                let z = -0.70 + (0.79 + 0.09 * over) * (v / 0.78).min(1.0);
+                // Her knees come forward: it stays high almost to the edge, then goes down round.
+                let edge = ((z + 0.10) / 0.28).clamp(0.0, 1.0);
+                let hill = smooth((z + 0.70) / 0.22) * (1.0 - edge * edge).sqrt();
                 let crease = 0.007 * ((x * 23.0 + z * 9.0).sin() + (x * 11.0 - z * 17.0).sin()) * over;
                 let wave = 0.012 * (x * 21.0 + 1.3).sin() * hang;
                 let y = 0.022 + (high - 0.022) * hill + crease + fold - hang * hang * 0.02 - hang * (0.17 + 0.02 * (x * 17.0).sin());
@@ -1152,7 +1154,7 @@ impl Work {
         self.cloth(&rows, |i, j| if i >= LONG - 2 || j == DEEP - 1 { trim } else { night.lerp(dusk, i as f32 / LONG as f32) });
         // Snowflakes sewn on it.
         let shown = smooth((self.grown - 0.7) * 3.0) * (1.0 - self.broken * 2.5).max(0.0);
-        for (n, (i, j)) in [(3, 8), (7, 11), (9, 6), (12, 9), (14, 12), (4, 12), (15, 5)].into_iter().enumerate() {
+        for (n, (i, j)) in [(3, 12), (7, 17), (9, 10), (12, 14), (14, 18), (4, 19), (15, 9)].into_iter().enumerate() {
             self.star(rows[i][j] + Vec3::Z * 0.012, 0.024 + 0.010 * (n % 3) as f32, 0.2 * n as f32, 0.75 * shown);
         }
     }
