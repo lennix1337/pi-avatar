@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
 import { STANCE, act, alive, breathe, fingers, hand, loosen, narrow, restage, stand } from "./anim/act.mjs";
-import { actions, waist } from "./anim/actions.mjs";
+import { actions, waist, clasp } from "./anim/actions.mjs";
 import { bed } from "./anim/bed.mjs";
 import { crew } from "./anim/crew.mjs";
 import { idles, over, sits, talks, under } from "./anim/daily.mjs";
@@ -50,7 +50,6 @@ const BASE_LOOP = base(12), pose = (seconds, spec) => act(spec.loop ? base(secon
 // Hands, by what they do. x is outwards from the midline.
 const chin = hand("head", [0.065, -0.105, 0.135], [-0.5, 0.85, -0.15], [-0.6, -0.2, -0.75], [0.5, -1, 0.1]);
 const elbow = hand("chest", [-0.03, -0.125, 0.175], [-1, 0.12, 0.05], [0, 0.9, -0.45], [0.8, -0.7, -0.1]);
-const clasp = hand("hips", [0.035, 0.06, 0.158], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [1, -0.1, -0.35]);
 const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
 const cheek = hand("head", [0.082, -0.078, 0.082], [-0.12, 1, 0.05], [-1, 0, -0.35], [0.75, -1, 0.25]);
 const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
@@ -304,7 +303,7 @@ const CLIPS = {
   },
   peace: {
     kind: "gesture", emotions: ["happy", "excited", "teasing"], weight: 1, in: 0.2, out: 0.45,
-    make: () => { const sign = hand("head", [0.15, -0.015, 0.15], [0.16, 1, 0.12], [-0.12, 0, 1], [0.9, -1, 0.1]), low = hand("chest", [0.1, -0.06, 0.16], [-0.2, 0.9, 0.3], [-0.7, 0, -0.5], [0.9, -1, -0.1]); return pose(3.65, { right: [[0, 0], [0.4, low], [0.78, sign], [1.05, { ...sign, at: [0.155, -0.03, 0.15] }], [2.5, { ...sign, at: [0.152, -0.02, 0.15] }], [3, low], [3.5, 0], [3.65, 0]], left: [[0, 0], [0.8, waist], [2.5, waist], [3.2, 0], [3.4, 0]], hips: [[0, 0, 0, 0], [0.4, -0.8, -1.4, 0], [0.8, 2, 0.4, 0], [1.6, 1.7, 0, 0], [2.5, 1.8, 0, 0], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.8, 0, 4, 3.4], [2.5, 0, 4, 3], [3.3, 0, 0, 0], [3.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.4, 5, 3, 0], [0.85, -2, -6, -2], [2.5, -1, -5, -2], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.4, 6, 0, 0], [0.85, -3, 2, -11], [1.5, 0, 3, -9], [2.5, -1, 2, -10], [3.1, 1, 0, 0], [3.4, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.7, "peace"], [3.2, "relaxed", 0.6]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
+    make: () => { const sign = hand("head", [0.135, -0.075, 0.15], [0.16, 1, 0.12], [-0.12, 0, 1], [0.45, -1, -0.1]), low = hand("chest", [0.1, -0.06, 0.16], [-0.2, 0.9, 0.3], [-0.7, 0, -0.5], [0.9, -1, -0.1]); return pose(3.65, { right: [[0, 0], [0.4, low], [0.78, sign], [1.05, { ...sign, at: [0.14, -0.09, 0.15] }], [2.5, { ...sign, at: [0.137, -0.08, 0.15] }], [3, low], [3.5, 0], [3.65, 0]], left: [[0, 0], [0.8, waist], [2.5, waist], [3.2, 0], [3.4, 0]], hips: [[0, 0, 0, 0], [0.4, -0.8, -1.4, 0], [0.8, 2, 0.4, 0], [1.6, 1.7, 0, 0], [2.5, 1.8, 0, 0], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], turns: { hips: [[0, 0, 0, 0], [0.8, 0, 4, 3.4], [2.5, 0, 4, 3], [3.3, 0, 0, 0], [3.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.4, 5, 3, 0], [0.85, -2, -6, -2], [2.5, -1, -5, -2], [3.2, 0, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.4, 6, 0, 0], [0.85, -3, 2, -11], [1.5, 0, 3, -9], [2.5, -1, 2, -10], [3.1, 1, 0, 0], [3.4, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.7, "peace"], [3.2, "relaxed", 0.6]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
   },
   heart: {
     kind: "gesture", body: "upper", emotions: ["happy", "embarrassed", "excited"], weight: 0.8, in: 0.25, out: 0.45,
