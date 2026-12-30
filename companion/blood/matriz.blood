@@ -20,10 +20,19 @@ pub fn read_grid(b: [u8]) -> Option<Grid> {
     let size = b[8].to_u64() | (b[9].to_u64() << 8)
     if start + size > b.len() { return .None }
     let head = text_of(b[start..start + size])
-    if head.contains("'fortran_order': True") { return .None }
     let shape: Vec<u64> = []
     for d in std.text.split(inside_of(head, "'shape': (", ")"), ",") { if !trimmed(d).is_empty() { shape.push(std.num.parse_u64(trimmed(d)) ?? 0) } }
-    .Some(grid_of(inside_of(head, "'descr': '", "'"), shape, b[start + size..].to_vec()))
+    let raw = b[start + size..].to_vec()
+    // Guardada em colunas: volta para linhas.
+    if head.contains("'fortran_order': True") && shape.len() == 2 {
+        let count = shape[0] * shape[1]
+        if count == 0 || raw.len() % count != 0 { return .None }
+        let wide = raw.len() / count
+        let rows: Vec<u8> = Vec.with_capacity(raw.len())
+        for i in 0..shape[0] { for j in 0..shape[1] { for k in 0..wide { rows.push(raw[(j * shape[0] + i) * wide + k]) } } }
+        raw = rows
+    }
+    .Some(grid_of(inside_of(head, "'descr': '", "'"), shape, raw))
 }
 pub fn Grid.bytes(g: Grid) -> Vec<u8> {
     let shape = ""
@@ -42,7 +51,7 @@ pub fn Grid.floats(g: Grid) -> Vec<f32> {
     if g.kind == "<f4" {
         out = Vec.with_capacity(g.raw.len() / 4)
         for i in 0..g.raw.len() / 4 { out.push(f32_at(g.raw, i * 4)) }
-    } else { for n in g.wholes() { out.push(n.to_f32()) } }
+    } else if g.kind == "<f2" { for i in 0..g.raw.len() / 2 { out.push(half_float(whole_at(g.raw, i * 2, 2).to_u32())) } } else { for n in g.wholes() { out.push(n.to_f32()) } }
     out
 }
 pub fn Grid.wholes(g: Grid) -> Vec<i64> {
@@ -56,18 +65,53 @@ pub fn Grid.wholes(g: Grid) -> Vec<i64> {
     }
     out
 }
+/// Um número de 16 bits: um de sinal, cinco de expoente e dez de fração.
+fn half_float(h: u32) -> f32 {
+    let size = (h & 1023).to_f32() / 1024.0f32
+    let power = (h >> 10) & 31
+    let v = if power == 0 { size / 16_384.0f32 } else { std.f32.from_bits((power + 112) << 23) * (1.0f32 + size) }
+    if h >> 15 == 1 { -v } else { v }
+}
 fn f32_at(b: [u8], i: u64) -> f32 { std.f32.from_bits(b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)) }
 
 /// Os números de um `.npz`, cada um com o seu nome.
 pub struct Box_ { files: Vec<(str, Grid)> }
+fn whole_at(b: [u8], at: u64, wide: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..wide { v |= b[at + k].to_u64() << (8 * k) }
+    v
+}
+/// Lê pela lista do fim do arquivo: o numpy grava os cabeçalhos do meio no formato de 64 bits, que o pacote `zip` recusa.
 pub fn read_box(path: str) -> Option<Box_> needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read(path) catch { _ => return .None }
-    let z = zip.Archive.from_bytes(raw) catch { _ => return .None }
+    let b = std.sys.Fs.read(path) catch { _ => return .None }
+    if b.len() < 22 { return .None }
+    let end = b.len() - 22
+    while whole_at(b, end, 4) != 0x0605_4b50 {
+        if end == 0 { return .None }
+        end -= 1
+    }
+    let at = whole_at(b, end + 16, 4)
     let out: Vec<(str, Grid)> = []
-    for i in 0..z.entries().len() {
-        let name = z.entries()[i].path.clone()
-        let .Some(g) = read_grid(z.bytes_at(i, zip.Options.default()) catch { _ => return .None }) else { return .None }
+    for i in 0..whole_at(b, end + 10, 2) {
+        if at + 46 > end || whole_at(b, at, 4) != 0x0201_4b50 { return .None }
+        let long = whole_at(b, at + 28, 2)
+        if at + 46 + long > end { return .None }
+        let name = text_of(b[at + 46..at + 46 + long])
+        let here_ = whole_at(b, at + 42, 4)
+        if here_ + 30 > end { return .None }
+        let from = here_ + 30 + whole_at(b, here_ + 26, 2) + whole_at(b, here_ + 28, 2)
+        let to = from + whole_at(b, at + 20, 4)
+        if to > end { return .None }
+        let plain: Vec<u8> = []
+        match whole_at(b, at + 10, 2) {
+            0 => plain = b[from..to].to_vec()
+            8 => { let _ = std.compress.deflate.inflate_into(b[from..to], std.compress.deflate.Options {}, mut plain) catch { _ => return .None } }
+            _ => return .None
+        }
+        if plain.len() != whole_at(b, at + 24, 4) { return .None }
+        let .Some(g) = read_grid(plain) else { return .None }
         out.push((if name.ends_with(".npy") { name[0..name.len() - 4].clone() } else { name.clone() }, g))
+        at += 46 + long + whole_at(b, at + 30, 2) + whole_at(b, at + 32, 2)
     }
     .Some(Box_ { files: out })
 }
