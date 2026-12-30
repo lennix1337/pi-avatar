@@ -1407,7 +1407,7 @@ impl PetAppState {
         let mut pose = self.blender.evaluate(self.forced_preview && !self.preview_motion);
         let snap = self.pet.snapshot();
         pose.tilt = snap.swing * (1.0 - self.view.mix);
-        pose.floor = if self.pet.in_bed() {
+        pose.floor = if self.pet.on_bed() {
             self.edge()
         } else {
             (snap.mode == PetMode::Land && snap.surface == pet_state::Surface::Taskbar).then_some(0.0)

@@ -712,7 +712,7 @@ impl PetStateMachine {
         self.of_ice(BED, if self.bed { self.work_area.right() - self.ice_width() } else { self.work_area.x })
     }
 
-    fn on_bed(&self) -> bool {
+    pub fn on_bed(&self) -> bool {
         self.surface == Surface::Window && self.sit_window.is_some_and(|w| w.id == BED)
     }
 
