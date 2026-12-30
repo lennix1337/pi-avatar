@@ -31,7 +31,7 @@ pub struct Speak { task: u64, asked: bool = false, pieces: Vec<Piece> = [], over
 enum Natural { None, Loading, Ready, Gone }
 pub struct Voice {
     mics: Vec<Mic> = [], image: str = "", speaks: Vec<Speak> = [], ids: u64 = 0, captions: i64 = 0, sounds: i64 = 0, caption: Vec<J> = [], heard: Vec<Utterance> = []
-    talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = []
+    talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, races: Vec<Race> = [], next_race: u64 = 0, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = []
 }
 
 /// Trechos para sintetizar: a voz começa no primeiro, em vez de esperar a frase longa inteira.
@@ -458,13 +458,14 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
                 if s.speaker() == 0 {
                     s.put_piece(speak, Piece { pcm: [], mouth: [], seconds: chars_in(text).to_f64() / LINE_CPS, rate: OUT_RATE.to_i64() })
                     0u64
-                } else { s.order(MOUTH, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
+                } else { s.order(if neural { MOUTH } else { BACKUP }, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
             }
             if order == 0 { continue }
-            while receive(a, st, me, order)? is .Some(m) { if m is .Voice(p) {
-                note("companion.remote", "falei ${tenths(p.seconds)} s em ${cents(mono() - began)} s")
-                locked(a, st) { mut s => s.put_piece(speak, p) }
-            } }
+            // Sem rede ou com o serviço fora, a voz desta máquina cobre, em vez de ela ficar muda.
+            if !say_piece(a, st, me, speak, order, began)? && neural {
+                let again = locked(a, st) { mut s => s.order(BACKUP, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
+                let _ = say_piece(a, st, me, speak, again, began)?
+            }
         }
     }
     locked(a, st) { mut s =>
@@ -472,6 +473,16 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
         s.stir()
     }
     done?
+}
+/// Põe na fala o trecho que a bancada fizer. Falso: ela não fez nenhum.
+fn say_piece(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, order: u64, began: f64) -> bool needs { World } fails { Stopped } {
+    let some = false
+    while receive(a, st, me, order)? is .Some(m) { if m is .Voice(p) {
+        some = true
+        note("companion.remote", "falei ${tenths(p.seconds)} s em ${cents(mono() - began)} s")
+        locked(a, st) { mut s => s.put_piece(speak, p) }
+    } }
+    some
 }
 /// Uma das gravações desse riso, nunca a mesma duas vezes seguidas.
 fn S.laugh(mut s: S, name: str) -> Vec<f32> {

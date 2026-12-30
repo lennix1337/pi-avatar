@@ -48,7 +48,7 @@ pub enum Door { Pet, Panel, Game }
 /// Cada tarefa que pode ser aberta.
 pub enum Job {
     Listen(str, i64, Door), Serve(Door, i32, str), Writer(u64, i32), SettleLater(f64), Decide(u64, J), ReadPi(u64, u64, Child)
-    Ears, Turns, Throat, Mouth, Talking, Initiative, Board, Playing
+    Ears, Turns, Throat, Mouth, Backup, Record, AskEdge(u64, str, str, str), Talking, Initiative, Board, Playing
     ByName(u64, u64), Judge(u64, u64, u64), Transcribe(Said_), TakeCall(Vec<f32>, bool, u64), NoTake, KeepName(bool), Speak(Line), Make(u64, Line), Pause(f64)
     Turn(Start), Begin(Start), Answer(Utterance), Write(str, bool), Filler(u64, str, u64), Present(u64, Segment, str, u64), Sum
     Wrote(str), Reflex(str, str), Poke(str), Played(J), CrewTap(J), Brief(str), UseHands(str), HandsLate(u64)
@@ -74,7 +74,10 @@ fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World }
         .Ears => ear_lane(a, st, me)?
         .Turns => turn_lane(a, st, me)?
         .Throat => throat_lane(a, st, me)?
-        .Mouth => mouth_lane(a, st, me)?
+        .Mouth => neural_lane(a, st, me)?
+        .Backup => backup_lane(a, st, me)?
+        .Record => record_missing(a, st, me)?
+        .AskEdge(race, text, emotion, lang) => run_one(a, st, race, text, emotion, lang)
         .Talking => main_loop(a, st, me)?
         .Initiative => initiative_loop(a, st, me)?
         .Board => watch_board(a, st, me)?

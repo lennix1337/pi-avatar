@@ -4,7 +4,8 @@ namespace cerebro
 pub const EAR: u64 = 0      // o que ele disse
 pub const TURN: u64 = 1     // se ele terminou, e a aula do nome
 pub const THROAT: u64 = 2   // a voz natural
-pub const MOUTH: u64 = 3    // as outras vozes
+pub const MOUTH: u64 = 3    // a voz neural
+pub const BACKUP: u64 = 4   // a voz reserva
 
 /// Um trecho pronto para tocar: o som, a boca e quando cada palavra começa.
 pub struct Piece { pcm: Vec<u8>, mouth: Vec<[f64; 5]>, seconds: f64, rate: i64, words: Vec<(i64, f64)> = [] }

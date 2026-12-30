@@ -1,0 +1,298 @@
+/// A voz neural da Microsoft, sem chave: o texto falado vai para o serviço deles. Uma voz nativa por idioma, no mesmo tom.
+namespace cerebro
+
+shareable extern service Mp3 { fn open(data: [u8], mut out: [f32], mut rate: i64) -> i64 = "rk_mp3" }
+
+priv const HOST: str = "speech.platform.bing.com"
+priv const KEY: str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+priv const EDGE: str = "143.0.3650.75"
+priv const SILENT_UNDER: f32 = 0.01
+// Medido em 28/12: o serviço aceita o pedido e, em cerca de metade das vezes, derruba a conexão 2,5 s depois sem mandar som.
+// Dois pedidos correm juntos, outro entra a cada MORE_S ou assim que um cai, e o primeiro que terminar vale.
+priv const MORE_S: f64 = 0.8
+priv const ASKS_MOST: u64 = 6
+priv const GIVE_UP_S: f64 = 6.0
+
+/// Os pedidos iguais de uma fala que correm juntos.
+pub struct Race { id: u64, running: u64 = 0, fell: u64 = 0, why: str = "", won: Option<Piece> = .None }
+
+fn neural_voice(c: Config, text: str, lang: str) -> str {
+    let speaks = lang.clone()
+    for u in codes(text) {
+        if u >= 0x3040 && u <= 0x30ff {
+            speaks = "ja"
+            break
+        }
+        if u >= 0xac00 && u <= 0xd7af { speaks = "ko" } else if u >= 0x4e00 && u <= 0x9fff && speaks != "ko" { speaks = "zh" }
+    }
+    match speaks {
+        "en" => "en-US-EmmaMultilingualNeural", "es" => "es-MX-DaliaNeural", "ja" => "ja-JP-NanamiNeural", "fr" => "fr-FR-DeniseNeural", "it" => "it-IT-ElsaNeural"
+        "de" => "de-DE-KatjaNeural", "ko" => "ko-KR-SunHiNeural", "zh" => "zh-CN-XiaoyiNeural", _ => c.remote.neural_voice.clone()
+    }
+}
+/// Emoção → quantos Hz e quantos % de ritmo a mais.
+fn neural_mood(emotion: str) -> (i64, i64) {
+    match emotion {
+        "happy" => (4, 2), "excited" => (8, 5), "surprised" => (8, 3), "teasing" => (3, 0), "smug" => (-2, -2), "embarrassed" => (4, -4)
+        "sad" => (-8, -10), "angry" => (-3, 5), "bored" => (-6, -8), "relaxed" => (0, -3), "confused" => (4, -2), _ => (0, 0)
+    }
+}
+fn signed(n: i64) -> str { if n < 0 { "$n" } else { "+$n" } }
+fn ssml(c: Config, text: str, emotion: str, lang: str) -> str {
+    let (up, faster) = neural_mood(emotion)
+    let plain = ""
+    for l in text.chars() {
+        let u: u32 = l
+        match u { '&' => plain.push("&amp;"), '<' => plain.push("&lt;"), '>' => plain.push("&gt;"), _ => if u < 32 && u != 9 && u != 10 && u != 13 { plain.push(" ") } else { std.text.push_char(mut plain, l) } }
+    }
+    "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='${neural_voice(c, text, lang)}'><prosody pitch='${signed(c.remote.pitch + up)}Hz' rate='${signed(c.remote.rate + faster)}%' volume='+0%'>$plain</prosody></voice></speak>"
+}
+/// A data como o Edge a escreve, sempre em UTC.
+fn edge_date() -> str needs { std.sys.Clock } {
+    let now = wall()
+    let t = local(now - offset_at(now).to_f64())
+    "${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][t.weekday.to_u64()]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.month.to_u64() - 1]} ${two(t.day)} ${t.year} ${two(t.hour)}:${two(t.minute)}:${two(t.second)} GMT+0000 (Coordinated Universal Time)"
+}
+
+/// Um pedido ao serviço: o MP3 e quando cada palavra soa.
+fn ask_edge(tls: u64, cfg: Config, text: str, emotion: str, lang: str) -> (Vec<u8>, Vec<Said>) needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { Lost } {
+    let until = mono() + 8.0
+    let w = Wire.open(tls, HOST, 443, true, mono() + 4.0)?
+    let got = try { talk_edge(cfg, w, text, emotion, lang, until)? }
+    w.close()
+    match move got { .Ok(r) => r, .Err(e) => fail e }
+}
+fn mask() -> [u8; 4] needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(4) ?? [0u8, 0, 0, 0]
+    [b[0], b[1], b[2], b[3]]
+}
+fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f64) -> (Vec<u8>, Vec<Said>) needs { Ssl, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { Lost } {
+    let nonce: [u8; 16] = [0; 16]
+    for i in 0..4 { for k in 0..4 { nonce[4 * i + k] = mask()[k] } }
+    let headers: Vec<(str, str)> = [
+        ("Pragma", "no-cache"), ("Cache-Control", "no-cache"), ("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
+        ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")
+        ("Accept-Encoding", "gzip, deflate, br, zstd"), ("Accept-Language", "en-US,en;q=0.9"), ("Cookie", "muid=${hex_name(32).upper()};")
+    ]
+    let target = "/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=$KEY&ConnectionId=${hex_name(32)}&Sec-MS-GEC=${signature(wall(), KEY)}&Sec-MS-GEC-Version=2-$EDGE"
+    let c = http.WsClient.connect(HOST, target, nonce, headers, .None, http.WsClientConfig {}) catch { _ => fail lost("pedido sem sentido") }
+    let rx = std.bytes.Bytes.new()
+    let mp3: Vec<u8> = []
+    let words: Vec<Said> = []
+    let events: Vec<http.WsEvent> = []
+    let paths = ""
+    while true {
+        while c.has_tx() {
+            let out = c.tx_view().to_vec()
+            w.write(out, until)?
+            c.consume_tx(out.len())
+        }
+        if w.read(mut rx, until)? == 0 { fail lost("o serviço fechou antes do fim; veio: $paths") }
+        c.receive(rx.view_of(), mut events) catch { e => fail lost(if e is .BadUpgrade { status, .. } { "o serviço recusou: HTTP $status" } else { "conversa sem sentido" }) }
+        rx.clear()
+        while events.len() > 0 {
+            match events.remove(0) ?? http.WsEvent.Pong([]) {
+                .Opened { .. } => {
+                    c.send_text("X-Timestamp:${edge_date()}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"true\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n", mask()) catch { _ => fail lost("sem escrever") }
+                    c.send_text("X-RequestId:${hex_name(32)}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${edge_date()}Z\r\nPath:ssml\r\n\r\n${ssml(cfg, text, emotion, lang)}", mask()) catch { _ => fail lost("sem escrever") }
+                }
+                .Message(.Text(t)) => {
+                    let at = t.find("\r\n\r\n") ?? 0
+                    let head = t[0..at].clone()
+                    let path = path_in(head).clone()
+                    paths.push(" $path")
+                    if path == "audio.metadata" { boundaries(t[at + 4..], mut words) }
+                    if path == "turn.end" {
+                        if mp3.len() == 0 { fail lost("o serviço respondeu sem som") }
+                        return (mp3, words)
+                    }
+                }
+                .Message(.Binary(b)) => {
+                    if b.len() < 2 { fail lost("som sem cabeçalho") }
+                    let top = 2 + (b[0].to_u64() << 8) + b[1].to_u64()
+                    if top > b.len() { fail lost("som com cabeçalho torto") }
+                    if path_in(text_of(b[2..top])) != "audio" { fail lost("veio outra coisa no lugar do som") }
+                    for v in b[top..] { mp3.push(v) }
+                }
+                .Closed(_) => fail lost("o serviço fechou antes do fim; veio: $paths")
+                .Ping(_) | .Pong(_) => ()
+            }
+        }
+        while c.has_pending_reply() { let _ = c.encode_next_reply(mask()) }
+    }
+    fail lost("sem resposta")
+}
+fn path_in(head: str) -> str {
+    for line in std.text.split(head, "\r\n") { if line.starts_with("Path:") { return line[5..].clone() } }
+    ""
+}
+fn boundaries(body: str, mut into: Vec<Said>) {
+    let Some_ = parsed(bytes_of(body)) ?? .Null
+    for m in Some_.list("Metadata") { if m.text("Type") == "WordBoundary" {
+        let d = m.get("Data")
+        let word = d.get("text").text("Text").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        into.push(Said { at: (d.num("Offset") ?? 0.0) / 1.0e7, long: (d.num("Duration") ?? 0.0) / 1.0e7, text: word })
+    } }
+}
+
+/// O som sem o silêncio das pontas, e as palavras no novo começo.
+/// O serviço devolve quase um segundo de silêncio no fim: entre frases, viraria uma pausa.
+pub fn cut_ends(audio: [f32], rate: u64, words: [Said]) -> Option<(Vec<f32>, Vec<Said>)> {
+    let first = audio.len()
+    let last: u64 = 0
+    for i in 0..audio.len() { if audio[i] > SILENT_UNDER || audio[i] < -SILENT_UNDER {
+        if first == audio.len() { first = i }
+        last = i
+    } }
+    if first == audio.len() { return .None }
+    let from = if first > rate / 20 { first - rate / 20 } else { 0 }
+    let gone = from.to_f64() / rate.to_f64()
+    .Some((resample(audio[from..std.num.min(audio.len(), last + rate / 6)], rate, OUT_RATE), [Said { at: std.num.max(0.0, w.at - gone), long: w.long, text: w.text.clone() } for w in words]))
+}
+pub fn mp3_sound(mp3: [u8]) -> Option<(Vec<f32>, u64)> needs { Mp3 } {
+    // A 48 kbit/s cada byte são 4 amostras; sobra para o dobro.
+    let out: Vec<f32> = Vec.filled(mp3.len() * 8 + 4096, 0.0)
+    let rate: i64 = 0
+    let n = Mp3.open(mp3, mut out, mut rate)
+    if n <= 0 || rate <= 0 { return .None }
+    out.truncate(n.to_u64())
+    .Some((out, rate.to_u64()))
+}
+/// Um dos pedidos da corrida.
+fn run_one(a: App, st: view Shared<Mutex<S>>, race: u64, text: str, emotion: str, lang: str) needs { World } {
+    let why = ""
+    let made: Option<Piece> = .None
+    match try { ask_edge(a.tls, a.cfg, text, emotion, lang)? } {
+        .Ok(r) => if mp3_sound(r.0) is .Some(s) { if cut_ends(s.0, s.1, r.1) is .Some(c) {
+            let lips = a.lips.clone()
+            made = .Some(natural_piece(c.0, mouth_of_words(c.0, OUT_RATE, c.1, FPS) ?? lips.track(c.0, OUT_RATE, FPS), []))
+        } }
+        .Err(e) => why = e.why.clone()
+    }
+    if made is .None && why.is_empty() { why = "o som veio vazio" }
+    locked(a, st) { mut s => for i in 0..s.voice.races.len() { if s.voice.races[i].id == race {
+        s.voice.races[i].running -= 1
+        if made is .Some(p) { s.voice.races[i].won = .Some(p.clone()) } else {
+            s.voice.races[i].fell += 1
+            s.voice.races[i].why = why.clone()
+        }
+        s.stir()
+        return
+    } } }
+}
+fn neural_piece(a: App, st: view Shared<Mutex<S>>, me: u64, text: str, emotion: str, lang: str) -> Option<Piece> needs { World } fails { Stopped } {
+    let end = mono() + GIVE_UP_S
+    let race = locked(a, st) { mut s =>
+        s.voice.next_race += 1
+        s.voice.races.push(Race { id: s.voice.next_race })
+        s.voice.next_race
+    }
+    let begun: u64 = 0
+    let fell: u64 = 0
+    let won: Option<Piece> = .None
+    while true {
+        let more: u64 = if begun == 0 { 2 } else if begun < ASKS_MOST { 1 } else { 0 }
+        for i in 0..more {
+            begun += 1
+            locked(a, st) { mut s =>
+                for k in 0..s.voice.races.len() { if s.voice.races[k].id == race { s.voice.races[k].running += 1 } }
+                let _ = s.spawn(.AskEdge(race, text.clone(), emotion.clone(), lang.clone()))
+            }
+        }
+        let wait = end - mono()
+        if wait <= 0.0 { break }
+        let seen = try { until<(Option<Piece>, u64, u64)>(a, st, me, if begun < ASKS_MOST { std.num.min(MORE_S, wait) } else { wait }) { mut s =>
+            for r in s.voice.races { if r.id == race { return if r.won is .Some(_) || r.fell > fell { .Some((r.won.clone(), r.running, r.fell)) } else { .None } } }
+            .None
+        }? }
+        match seen {
+            .Ok(r) => {
+                fell = r.2
+                if r.0 is .Some(p) {
+                    won = .Some(p.clone())
+                    break
+                }
+                if r.1 == 0 && begun == ASKS_MOST { break }
+            }
+            .Err(.Stopped) => {
+                end_race(a, st, race)
+                fail Stopped {}
+            }
+            .Err(_) => ()
+        }
+    }
+    let why = end_race(a, st, race)
+    if won is .None { note("companion.speech", "voz neural falhou (${if why.is_empty() { "nenhuma resposta a tempo" } else { why }}); uso a local") }
+    won
+}
+fn end_race(a: App, st: view Shared<Mutex<S>>, race: u64) -> str {
+    locked(a, st) { mut s =>
+        for i in 0..s.voice.races.len() { if s.voice.races[i].id == race {
+            let gone = s.voice.races.remove(i) catch { _ => return "" }
+            return gone.why.clone()
+        } }
+        ""
+    }
+}
+
+// --- frases curtas já gravadas, em disco
+
+/// O humor de uma frase que tem gravação; nada se ela não tem.
+pub fn recorded_mood(a: App, text: str) -> Option<str> {
+    if among(FILLERS, text) { return .Some("neutral") }
+    for o in openers(a.cfg.user_name) { if o.0 == text { return .Some(o.1.clone()) } }
+    .None
+}
+fn phrase_file(a: App, text: str, mood: str) -> str {
+    let r = a.cfg.remote
+    "${a.models}/frases/${hash_name(bytes_of("${r.neural_voice}|${r.pitch}|${r.rate}|$mood|$OUT_RATE|$FPS|$text"))}.npz"
+}
+fn read_phrase(path: str) -> Option<Piece> needs { std.sys.Fs } {
+    let b = read_box(path)?
+    let sound = b.get("audio")
+    let pcm = sound.bytes()
+    let flat = b.get("mouth").floats()
+    let mouth: Vec<[f64; 5]> = []
+    for i in 0..flat.len() / 5 {
+        let f: [f64; 5] = [0.0; 5]
+        for k in 0..5 { f[k] = rounded(flat[5 * i + k].to_f64(), 2) }
+        mouth.push(f)
+    }
+    if pcm.len() == 0 { return .None }
+    .Some(Piece { seconds: (pcm.len() / 2).to_f64() / OUT_RATE.to_f64(), pcm, mouth, rate: OUT_RATE.to_i64() })
+}
+fn keep_phrase(path: str, p: Piece) needs { std.sys.Fs } {
+    let flat: Vec<f32> = []
+    for f in p.mouth { for v in f { flat.push(v.to_f32()) } }
+    std.sys.Fs.make_dir_all(folder_of(path)) ?? ()
+    let _ = write_box(path, [("audio", grid_of("<i2", [p.pcm.len() / 2], p.pcm.clone())), ("mouth", of_floats(flat, [p.mouth.len(), 5]))], true)
+}
+
+/// Uma das bancadas da voz neural.
+fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    while true {
+        let (id, work) = next_order(a, st, me, MOUTH)?
+        if work is .Say(text, emotion, lang) {
+            let mood: Option<str> = if lang == "pt" { recorded_mood(a, text) } else { .None }
+            let path = if mood is .Some(m) { phrase_file(a, text, m) } else { "" }
+            let made: Option<Piece> = if path.is_empty() { .None } else { read_phrase(path) }
+            if made is .None {
+                made = neural_piece(a, st, me, text, if mood is .Some(m) { m } else { emotion }, lang)?
+                if !path.is_empty() && made is .Some(p) { keep_phrase(path, p) }
+            }
+            if made is .Some(p) { locked(a, st) { mut s => s.deliver(id, .Voice(p.clone())) } }
+        }
+        locked(a, st) { mut s => s.finish(id) }
+    }
+}
+/// Grava as frases curtas que ainda não têm gravação.
+fn record_missing(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let all: Vec<str> = [f.clone() for f in FILLERS]
+    for o in openers(a.cfg.user_name) { all.push(o.0.clone()) }
+    for text in all {
+        let mood = recorded_mood(a, text) ?? "neutral"
+        if exists(phrase_file(a, text, mood)) { continue }
+        let order = locked(a, st) { mut s => s.order(MOUTH, .Say(text.clone(), mood.clone(), "pt")) }
+        while receive(a, st, me, order)? is .Some(_) { }
+    }
+}
