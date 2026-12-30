@@ -43,6 +43,28 @@ export function skirtSkin(theta, d) {
   };
   return mixSkins([[strand(floor(x) % CHAINS), 1 - f], [strand((floor(x) + 1) % CHAINS), f]]);
 }
+/** The middle of a skirt `d` below the waist. */
+export const axisZ = (d) => 0.034 * (1 - smooth(0.02, 0.3, d));
+const BELT = 0.019, HIP = 0.095;
+/**
+ * How far a skirt is from its middle: down to her hips it lies on her, and from there it falls in a straight line outwards, so that waist, hip
+ * and thigh stay one line. `points`: her body there; `waist`: the ring of her waist. Gives `r(theta, d, open)`, `open` metres out for each metre down.
+ */
+export function hugging(points, waist) {
+  const near = points.filter(([x, y]) => abs(x) < 0.2 && y > 0.86 && y < 1);
+  const levels = [[0, waist], [BELT, waist.map((r) => r + 0.001)]];
+  for (const d of [0.045, 0.070, HIP]) {
+    const slice = near.filter(([, y]) => abs(y - WAIST_Y + d) < 0.013).map(([x, , z]) => [Math.atan2(x, z - axisZ(d)), hypot(x, z - axisZ(d))]);
+    const [above, last] = levels.at(-1);
+    const body = last.map((r, i) => slice.reduce((m, [a, out]) => (cos(a - (i / RING) * 2 * PI) > 0.985 ? max(m, out + 0.006) : m), r + 0.12 * (d - above)));
+    levels.push([d, smoothRing(body, 5)]);
+  }
+  return (theta, d, open) => {
+    const k = clamp(levels.findLastIndex(([at]) => d >= at), 0, levels.length - 2);
+    const [[a, p], [b, q]] = [levels[k], levels[k + 1]];
+    return lerp(ringAt(p, theta), ringAt(q, theta), min(1, (d - a) / (b - a))) + open * max(0, d - HIP);
+  };
+}
 export const spineZ = (y) => along([[0.84, 0.004], [0.99, 0.034], [1.13, 0.02], [1.22, -0.004], [1.3, -0.022]], y);
 export const armSkin = (s, out) => { const t = smooth(0.326 - 0.05, 0.326 + 0.05, out); return [[`J_Bip_${s}_UpperArm`, 1 - t], [`J_Bip_${s}_LowerArm`, t]].filter(([, w]) => w); };
 export const legSkin = (s, y) => {
@@ -50,15 +72,16 @@ export const legSkin = (s, y) => {
   return mixSkins([[[[HIPS, 1]], hip], [[[`J_Bip_${s}_UpperLeg`, 1]], (1 - hip) * (1 - knee)], [[[`J_Bip_${s}_LowerLeg`, 1]], knee * (1 - foot)], [[[`J_Bip_${s}_Foot`, 1]], knee * foot]].filter(([, w]) => w > 0));
 };
 
-/** `trunk`: her chest and hips; `arms`, `legs`; `upper`: chest and arms, for the skin of a shoulder. */
-export function measuring({ trunk, arms, legs, upper }) {
+/** `trunk`: her chest and hips; `arms`, `legs`; `upper`: chest and arms, for the skin of a shoulder; `hug`: skirts lie on her hips before they open. */
+export function measuring({ trunk, arms, legs, upper, hug = false }) {
   const waistRing = measure(trunk, [0, WAIST_Y, 0.034], 0.007);
+  const lying = hug && hugging([...trunk.pos, ...legs.pos], waistRing);
   /** A point of cloth `d` below the waist; `flare` 1 is the skirt she already wears. */
   const skirtPoint = (theta, d, extra = 0, flare = 1) => {
     const dir = direction(theta);
     const free = max(0, d - 0.019);
-    const r = ringAt(waistRing, theta) + 0.05 * d + flare * (0.046 * (1 - exp(-free / 0.06)) + 0.29 * free) + extra;
-    return [dir[0] * r, WAIST_Y - d, 0.034 * (1 - smooth(0.02, 0.3, d)) + dir[2] * r];
+    const r = (lying ? lying(theta, d, 0.27 * flare) : ringAt(waistRing, theta) + 0.05 * d + flare * (0.046 * (1 - exp(-free / 0.06)) + 0.29 * free)) + extra;
+    return [dir[0] * r, WAIST_Y - d, axisZ(d) + dir[2] * r];
   };
   // ---- around the chest
   /** Cloth over her chest and shoulders, one ring at each height of `heights`, top to bottom. `gap(y)`: its room; `fall(theta, y, r)`: how it hangs; `swing`: how much of it goes with the skirt bones at the hem, the rest with her hips. */

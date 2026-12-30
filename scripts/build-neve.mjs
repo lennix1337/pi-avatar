@@ -7,7 +7,7 @@
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { axisZ, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { crown, figure } from "./figura.mjs";
@@ -121,6 +121,38 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
   }
   for (const [a, b, c] of shell) skin.idx.push(twin.get(a), twin.get(c), twin.get(b));
 }
+/** Draws the inside of her ears into the picture of her face: a shade in the hollow and the line of the fold, as they look from her side. */
+async function drawEars(picture) {
+  const { skin } = face;
+  const S = 2048;
+  const marks = [1, -1].map((s) => {
+    const triangles = [];
+    for (let i = 0; i < skin.idx.length; i += 3) {
+      const t = skin.idx.slice(i, i + 3);
+      const [a, b, c] = t.map((v) => skin.pos[v]);
+      if (t.some((v) => skin.pos[v][0] * s < 0.060 || skin.pos[v][1] < 1.32 || skin.pos[v][2] > 0.03) || cross(sub(b, a), sub(c, a))[0] * s <= 0) continue;
+      triangles.push([t, a, b, c]);
+    }
+    /** Where the point [z, y] of her side is in the picture: the outermost skin there. */
+    const place = ([z, y]) => {
+      let best = [-1];
+      for (const [t, a, b, c] of triangles) {
+        const area = (b[2] - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (b[1] - a[1]);
+        const q = ((z - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (y - a[1])) / area;
+        const r = ((b[2] - a[2]) * (y - a[1]) - (z - a[2]) * (b[1] - a[1])) / area;
+        if (q < 0 || r < 0 || q + r > 1) continue;
+        const out = abs(a[0]) * (1 - q - r) + abs(b[0]) * q + abs(c[0]) * r;
+        if (out > best[0]) best = [out, [0, 1].map((k) => (skin.uv[t[0]][k] * (1 - q - r) + skin.uv[t[1]][k] * q + skin.uv[t[2]][k] * r) * 2 * S)];
+      }
+      return best[1];
+    };
+    const along = (points) => Array.from({ length: 25 }, (_, i) => place(curve(points, i / 24))).filter(Boolean);
+    const [INK, SHADE] = ["#8a5a55", "#f2c4b5"];
+    const hollow = along([[-0.0335, 1.392], [-0.0362, 1.374], [-0.0315, 1.357], [-0.0215, 1.350], [-0.0140, 1.357], [-0.0150, 1.371], [-0.0225, 1.383], [-0.0335, 1.392]]);
+    return `<path d="M${hollow.map((p) => p.join(" ")).join("L")}Z" fill="${SHADE}"/>${ink(along([[-0.0335, 1.394], [-0.0368, 1.374], [-0.0318, 1.356], [-0.0205, 1.348]]), 7, INK, { belly: 0.45, blunt: 0.3 })}${ink(along([[-0.0140, 1.357], [-0.0125, 1.366], [-0.0165, 1.375]]), 5, INK, { belly: 0.5, blunt: 0.3 })}`;
+  });
+  return paintOver(picture, S, S, [marks.join("")]);
+}
 
 // ---------------------------------------------------------------- outfit
 // theta = 0 looks to the front (+Z) and grows towards her left (+X).
@@ -212,26 +244,36 @@ const WAIST_Y = 0.992;
 const WAIST = [0, WAIST_Y, 0.034];
 const waistRing = measure(WAIST, 0.007);
 const BELT_COVER = 0.019;
+const skirtOut = hugging(bodyPieces.flatMap((p) => p.pos), waistRing);
 const skirtPoint = (theta, d, extra) => {
   const dir = direction(theta);
-  const free = max(0, d - BELT_COVER); // under the belt the cloth follows the waist
-  const r = ringAt(waistRing, theta) + 0.05 * d + 0.046 * (1 - exp(-free / 0.06)) + 0.29 * free + extra;
-  return [dir[0] * r, WAIST_Y - d, 0.034 * (1 - smooth(0.02, 0.3, d)) + dir[2] * r];
+  // Her figure is widened down to the hips after this: below them the cloth keeps up.
+  const r = skirtOut(theta, d, 0.27) + 0.010 * smooth(0.17, 0.27, d) + extra;
+  return [dir[0] * r, WAIST_Y - d, axisZ(d) + dir[2] * r];
 };
 const CHAINS = 8;
 const chainTheta = (c) => ((c + 0.5) / CHAINS) * 2 * PI;
 const isBack = (c) => cos(chainTheta(c)) < 0;
 const chainDrops = (c) => (isBack(c) ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
-const chainName = (c, k) => `Skirt_${c}_${k}`;
+const chainName = (c, k) => `${isBack(c) ? "Skirt" : "SkirtFront"}_${c}_${k}`;
+// The front turns with her thigh at the crease of the hip, and so it covers her lap when she sits.
+const follows = {};
+// At her sides it turns less, and falls over the outside of her thighs.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) for (const [name, much] of [["Lap", 0.80], ["LapSide", 0.45]]) follows[bone(`${name}_${s}`, HIPS, [x, 0.925, 0.075])] = [`J_Bip_${s}_UpperLeg`, much];
+// The back hangs from her hips down to the seat and folds there, away from her. The pet turns a bone with one of these names back by half of
+// what the thigh of its side is lifted, so that two of them, one in the other, make a whole turn.
+const SEAT = 0.19;
+for (const names of [["Skirt_0_0", "Skirt_1_0"], ["Skirt_7_0", "Skirt_6_0"]]) names.forEach((name, k) => bone(name, k ? names[0] : HIPS, [names[0] === "Skirt_0_0" ? 0.07 : -0.07, WAIST_Y - SEAT, -0.075]));
 for (let c = 0; c < CHAINS; c++) {
-  // The front lifts with the thigh; the back hangs from the hips, so it stays behind her when she sits.
-  const root = isBack(c) ? HIPS : chainTheta(c) < PI ? "J_Bip_L_UpperLeg" : "J_Bip_R_UpperLeg";
-  chainDrops(c).forEach((d, k) => bone(chainName(c, k), k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
+  const left = chainTheta(c) < PI;
+  const root = isBack(c) ? HIPS : `${cos(chainTheta(c)) > 0.5 ? "Lap" : "LapSide"}_${left ? "L" : "R"}`;
+  chainDrops(c).forEach((d, k) => bone(chainName(c, k), isBack(c) && k === 1 ? (left ? "Skirt_1_0" : "Skirt_6_0") : k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
+  const swinging = chainDrops(c).map((_, k) => k).slice(isBack(c) ? 1 : 0);
   springs.push({
     name: "Skirt",
     colliderGroups: ["legs"],
-    joints: chainDrops(c).map((_, k, all) => (k === all.length - 1 ? { node: chainName(c, k) } : {
-      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.45,
+    joints: swinging.map((k, i, all) => (i === all.length - 1 ? { node: chainName(c, k) } : {
+      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: isBack(c) && k > 1 ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45,
     })),
   });
 }
@@ -258,7 +300,10 @@ function skirtSkin(theta, d) {
     return [[chainName(c, k), 1 - next - prev], ...(next ? [[chainName(c, k + 1), next]] : []), ...(prev ? [[chainName(c, k - 1), prev]] : [])];
   };
   const free = smooth(0.02, 0.115, d);
-  return mixSkins([[held, 1 - free + 1e-6], [along(floor(x) % CHAINS), (1 - f) * free], [along((floor(x) + 1) % CHAINS), f * free]]);
+  // Over her thighs most of the cloth goes with them.
+  const lap = 0.6 * smooth(0.30, 0.80, cos(theta)) * smooth(0.03, 0.13, d);
+  const left = smooth(-0.55, 0.55, sin(theta));
+  return mixSkins([[held, 1 - free + 1e-6], [along(floor(x) % CHAINS), (1 - f) * free * (1 - lap)], [along((floor(x) + 1) % CHAINS), f * free * (1 - lap)], [[["Lap_L", left], ["Lap_R", 1 - left]], lap * free + 1e-6]]);
 }
 const fromAxis = (p) => [p[0], 0, p[2]];
 // Knife pleats of uneven width: each one rises slowly and drops sharply behind the next.
@@ -268,7 +313,8 @@ const pleatEdges = (() => {
   const total = widths.reduce((a, b) => a + b, 0);
   return widths.reduce((edges, w) => [...edges, edges.at(-1) + w / total], [0]);
 })();
-const pleatDrop = Array.from({ length: PLEATS }, () => (random() - 0.5) * 0.003);
+const pleatDrop = Array.from({ length: PLEATS }, () => (random() - 0.5) * 0.007);
+const pleatDeep = Array.from({ length: PLEATS }, () => 0.65 + random() * 0.7);
 const pleatAt = (u) => {
   const x = ((u % 1) + 1) % 1;
   const k = max(0, pleatEdges.findLastIndex((e) => x >= e));
@@ -280,14 +326,15 @@ const ring = (columns, rows, length, extra, wave) => sheet(columns, rows, (u, v)
   const d = v * length(theta, u);
   return { pos: skirtPoint(theta, d, extra(d) + wave(u, v, d)), skin: skirtSkin(theta, d) };
 }, fromAxis);
-const skirtLength = (theta) => 0.335 + 0.012 * sin(theta - 0.25) - 0.02 * cos(theta);
+// The hem is higher in front, and goes up and down in slow waves that never repeat.
+const skirtLength = (theta) => 0.303 + 0.008 * sin(theta - 0.25) - 0.033 * cos(theta) + 0.0035 * sin(theta * 5 + 0.6) + 0.0025 * sin(theta * 8 + 2);
 const pleatedLength = (theta, u) => {
   const [k, f] = pleatAt(u);
   return skirtLength(theta) + lerp(pleatDrop[k], pleatDrop[(k + 1) % PLEATS], smooth(0.75, 1, f));
 };
 // Under it a petticoat of lace in soft round waves.
 const WAVES = 22;
-const frillSkirt = ring(160, 7, (theta) => skirtLength(theta) + 0.046, (d) => -0.003 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.024 * d * sin(u * 2 * PI * WAVES) * v ** 1.5);
+const frillSkirt = ring(160, 7, (theta) => skirtLength(theta) + 0.036, (d) => -0.0022 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.024 * d * sin(u * 2 * PI * WAVES) * v ** 1.5);
 // The hem turns inwards and goes up again, so the cloth has an inside where the pleats open.
 const HEM = [[1, 0.0004], [0.94, 0.0004], [0.84, 0.0004]];
 const WHITE_ROWS = 10;
@@ -296,21 +343,21 @@ const whiteSkirt = sheet(PLEATS * 5, WHITE_ROWS + HEM.length - 1, (u, x) => {
   const [v, inside] = row < WHITE_ROWS ? [(row / WHITE_ROWS) ** 1.25, 0] : HEM[row - WHITE_ROWS];
   const theta = (u + 0.5) * 2 * PI;
   const d = v * pleatedLength(theta, u);
-  const fold = (0.0055 * smooth(BELT_COVER, 0.032, d) + 0.044 * max(0, d - BELT_COVER)) * pleat(u);
-  return { pos: skirtPoint(theta, d, 0.001 + 0.013 * smooth(BELT_COVER, 0.09, d) + fold - inside), uv: [u, 0.004 + v * 0.992], skin: skirtSkin(theta, d) };
+  const fold = (0.0050 * smooth(BELT_COVER, 0.028, d) + 0.036 * max(0, d - BELT_COVER)) * pleat(u) * pleatDeep[pleatAt(u)[0]];
+  return { pos: skirtPoint(theta, d, 0.001 + 0.003 * smooth(BELT_COVER, 0.09, d) + fold - inside), uv: [u, 0.004 + v * 0.992], skin: skirtSkin(theta, d) };
 }, fromAxis);
 
 // The long back panel, open at the front: white outside, indigo lining. The two share one surface, each seen from its own side,
 // so no gap shows along the cut edge.
 const TAIL = 1.02;
-const TAIL_GAP = 0.024;
+const TAIL_GAP = 0.016;
 const TAIL_FOLDS = 6;
 /** `u` across, `v` from the waist to the hem; the hem is cut in one long curve with round corners. */
 const tailPoint = (u, v, extra) => {
   const x = abs(u - 0.5) * 2;
   const corner = 1 - 0.30 * smooth(0.80, 1, x) ** 2 - 0.13 * smooth(0.35, 1, x);
   const theta = PI + (u - 0.5) * 2 * lerp(TAIL, TAIL * 0.86, v);
-  const d = 0.012 + v * 0.755 * corner;
+  const d = 0.012 + v * 0.735 * corner;
   return { theta, d, pos: skirtPoint(theta, d, 0.0022 + TAIL_GAP * smooth(BELT_COVER, 0.06, d) + extra + max(0, d - BELT_COVER) * (0.075 + 0.09 * smooth(0.3, 0.75, d) + 0.034 * cos((u - 0.5) * 2 * PI * TAIL_FOLDS))) };
 };
 const tailSheet = (extra, outward) => sheet(60, 16, (u, v) => {
@@ -409,14 +456,22 @@ const sleeves = ["L", "R"].map(sleeve);
 
 // ---- boots: official shoes plus a shaft taken from the lower leg
 const SHOES = [0.49, 0, 0.64, 0.13];
-const shoes = cloth.filter((p) => p.u[0] >= 0.5 && p.v[1] < 0.125).map((p) => crop(p, SHOES));
+// Shorter and narrower than the official pair, on a sole half as high that leaves the ground between heel and ball.
+const last = ([x, y, z]) => {
+  const side = sign(x) * 0.0685;
+  const low = 1 - smooth(0.105, 0.135, y);
+  const arch = 0.007 * smooth(-0.022, -0.008, z) * smooth(0.050, 0.020, z) * smooth(0.02, 0, y);
+  return [side + (x - side) * lerp(0.94, 0.88, low), (y < 0.05 ? 0.5 * y : lerp(0.025, 0.12, min(1, (y - 0.05) / 0.07)) + max(0, y - 0.12)) + arch, -0.030 + (z + 0.030) * lerp(0.92, 0.81, low)];
+};
+const shoes = cloth.filter((p) => p.u[0] >= 0.5 && p.v[1] < 0.125).map((p) => crop({ ...p, pos: p.pos.map(last) }, SHOES));
 const SHAFT_TOP = 0.36;
+const SHAFT_ROOM = (y) => 0.0045 + 0.0085 * smooth(0.22, 0.35, y) + 0.008 * (1 - smooth(0.12, 0.17, y));
 const shafts = bodyPieces.filter((p) => p.y[1] > 0.7 && p.y[0] < 0.2 && p.y[0] > 0.1).flatMap((leg) => {
   const cutLeg = subset(leg, (tri) => tri.every((v) => leg.pos[v][1] < SHAFT_TOP));
   const [u0, u1] = leg.x[1] > 0.05 ? [leg.u[1], leg.u[0]] : leg.u;
   const foot = min(...cutLeg.pos.map((p) => p[1]));
   const wall = (part, inset) => {
-    const pushed = push(part, (p) => 0.007 - inset + 0.007 * smooth(0.24, 0.35, p[1]) + 0.012 * (1 - smooth(0.14, 0.19, p[1])));
+    const pushed = push(part, (p) => SHAFT_ROOM(p[1]) - inset);
     // The cuff comes down over the opening of the shoe.
     return crop({ ...pushed, pos: pushed.pos.map(([x, y, z]) => [x, y - 0.012 * (1 - smooth(foot, foot + 0.03, y)), z]) }, [u0, 0.905, u1, 1]);
   };
@@ -455,7 +510,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   for (const h of [1.158, 1.137, 1.117]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
 
   const hips = [[HIPS, 1]];
-  addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 2.3, spread: 0.40, piped: 0.0015, rise: 0.06 });
+  addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 1.35, spread: 0.40, piped: 0.0015, rise: 0.06 });
   // The clasp: a gem in a plate with a crystal of snow behind it.
   const { at: buckle } = beltPoint(0, 0.995, 0.0098);
   const front = [0, 0, 1];
@@ -467,6 +522,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
 // How far the hair reaches from a point along a direction, so that ornaments sit on top of it.
 const hairPoints = [...locks.curtain, ...locks.front, ...locks.back].flatMap((h) => h.pos);
 const hairGold = [];
+const snow = [];
 const hairGems = [];
 const reachOf = (from, normal, width = 0.02) => max(...hairPoints.map((p) => {
   const q = sub(p, from);
@@ -524,26 +580,27 @@ const plaits = [];
   addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16, rest: ([x, y, z]) => [x, y, z - 0.10 * max(0, knot.at[1] - y)] }, hairGold);
   addBow({ centre: add(end.at, [0, 0.004, -0.012]), normal, up, size: 0.034, skin: locks.hangs(end.at), tails: 1.5, spread: 0.5, piped: 0.0008 }, hairGold);
 }
-// Crystals of snow in gold on her left temple, opposite the flower.
-for (const [theta, y, size] of [[0.80, 0.102, 0.0150], [0.99, 0.072, 0.0105], [0.72, 0.066, 0.0078]]) {
+// One large crystal of snow in pale gold on her left temple, opposite the flower: few thick arms, so that it reads from afar.
+{
+  const [theta, y, size] = [0.84, 0.092, 0.0215];
   const from = add(at(HEAD), [0, y, 0]);
   const normal = unit([sin(theta), 0.22, cos(theta)]);
-  const centre = add(from, mul(normal, reachOf(from, normal, 0.014) + 0.0022));
+  const centre = add(from, mul(normal, reachOf(from, normal, 0.016) + 0.0026));
   const side = unit(cross([0, 1, 0], normal));
   const up = cross(normal, side);
   const skin = [[HEAD, 1]];
   const spoke = (a, d) => add(mul(side, sin(a) * d * size), mul(up, cos(a) * d * size));
   for (let k = 0; k < 6; k++) {
     const a = (k * PI) / 3 + 0.12;
-    hairGold.push(piping([[0.1, 1], [0.75, 0.85], [1, 0.12]].map(([d, w]) => ({ at: add(centre, spoke(a, d)), out: normal, skin, size: w })), size * 0.09, { around: 4 }));
-    for (const m of [1, -1]) for (const [d, long] of [[0.40, 0.22], [0.66, 0.28]]) hairGold.push(piping([[0, 0.8], [1, 0.15]].map(([t, w]) => ({ at: add(add(centre, spoke(a, d)), spoke(a + m * 1.0, long * t)), out: normal, skin, size: w })), size * 0.075, { around: 3 }));
+    snow.push(piping([[0.1, 1], [0.7, 1], [1, 0.5]].map(([d, w]) => ({ at: add(centre, spoke(a, d)), out: normal, skin, size: w })), size * 0.105, { around: 5 }));
+    for (const m of [1, -1]) snow.push(piping([[0, 1], [1, 0.5]].map(([t, w]) => ({ at: add(add(centre, spoke(a, 0.52)), spoke(a + m * 1.0, 0.33 * t)), out: normal, skin, size: w })), size * 0.09, { around: 5 }));
   }
-  hairGold.push(...setting(centre, normal, up, size * 0.24, size * 0.24, size * 0.06, skin, { sides: 14, around: 4 }));
-  hairGems.push(gem(centre, normal, up, size * 0.23, size * 0.23, size * 0.2, skin, SMALL.gem, 12, 3));
+  snow.push(...setting(centre, normal, up, size * 0.27, size * 0.27, size * 0.07, skin, { sides: 16, around: 4 }));
+  hairGems.push(gem(centre, normal, up, size * 0.25, size * 0.25, size * 0.2, skin, SMALL.gem, 14, 3));
 }
 {
   const centre = add(at(HEAD), [0, 0.095, 0.01]);
-  const normal = unit([-0.76, 0.30, 0.58]);
+  const normal = unit([-0.84, 0.42, 0.33]);
   const origin = add(centre, mul(normal, reachOf(centre, normal, 0.022)));
   const side = unit(cross([0, 1, 0], normal));
   const up = cross(normal, side);
@@ -560,7 +617,7 @@ for (const [theta, y, size] of [[0.80, 0.102, 0.0150], [0.99, 0.072, 0.0105], [0
       skin: [[HEAD, 1]],
     };
   }, () => normal);
-  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.9, spread: 0.45, piped: 0.0009, depth: 0.17 }, hairGold);
+  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.5, spread: 0.45, piped: 0.0012, hems: [-1], depth: 0.17 }, hairGold);
   for (const a of [2.5, 0.7]) petals.push(petal(a, 0.036, 0.009, 0.004, 0.010, SMALL.leaf, 0.008));
   for (let i = 0; i < 6; i++) petals.push(petal((i / 6) * 2 * PI + 0.2, 0.027, 0.0118, 0.013, 0.008, SMALL.petal, 0.003, add(origin, mul(normal, 0.005))));
   for (let i = 0; i < 6; i++) petals.push(petal(((i + 0.5) / 6) * 2 * PI + 0.2, 0.018, 0.008, 0.014, 0.003, SMALL.inner, 0.002, add(origin, mul(normal, 0.006))));
@@ -579,7 +636,7 @@ Object.assign(paint, await hairPaint());
 
 const fair = (p) => mix(p, [254, 226, 216], 0.6);
 const FLAT = fair([255, 238, 228]);
-const SCALP = rgb("#a39ec8");
+const SCALP = rgb("#d3cce1");
 {
   const skin = recolour(await cut(A.image("Face_00", "_MainTex"), SKIN_CROP, 2048, 2048), (p, x, y) => {
     const dark = y < 0.63 && abs(x - 0.5) > 0 ? 1 - smooth(0.42, 0.66, luma(p)) : 0;
@@ -588,6 +645,7 @@ const SCALP = rgb("#a39ec8");
     return p[3] < 128 && !eye ? [...FLAT, 255] : [...mix(mix(fair(p.slice(0, 3)), FLAT, 0.9), SCALP, dark), p[3]];
   });
   Object.assign(paint, await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP));
+  paint.face = await drawEars(paint.face);
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
@@ -621,13 +679,13 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
       <path d="M${X(0)} 1212H${X(120)}Q${X(70)} 1600 ${X(120)} 2048H${X(0)}Z M${X(494)} 1212H${X(430)}Q${X(462)} 1600 ${X(420)} 2048H${X(494)}Z" fill="${NAVY.shade}"/>
       ${[40, 160, 280, 400].map((x) => crystal(X(x), 1318, 17, "#6660b0", { heart: false })).join("")}`;
   };
-  const garter = (x0) => `<rect x="${x0}" y="1190" width="494" height="78" fill="${NAVY.shade}"/><path d="M${x0} 1268${"q13 20 26 0".repeat(19)}V1240H${x0}Z" fill="${WHITE.lit}" stroke="${WHITE.ink}" stroke-width="2.4"/><rect x="${x0}" y="1196" width="494" height="56" fill="${NAVY.shade}"/>${cord(`M${x0} 1198H${x0 + 494}`, 10, GOLDEN)}${cord(`M${x0} 1254H${x0 + 494}`, 10, GOLDEN)}
+  const garter = (x0) => `<rect x="${x0}" y="1190" width="494" height="78" fill="${NAVY.shade}"/><path d="M${x0} 1268${"q13 20 26 0".repeat(19)}V1240H${x0}Z" fill="${WHITE.lit}" stroke="${WHITE.ink}" stroke-width="2.4"/><rect x="${x0}" y="1196" width="494" height="56" fill="${NAVY.shade}"/>
     ${Array.from({ length: 9 }, (_, k) => crystal(x0 + 30 + k * 54, 1226, k % 2 ? 11 : 20, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}`;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     <path d="M936 300q44 26 70 24M1112 300q-44 26 -70 24" stroke="#e8a592" stroke-opacity=".7" stroke-width="7" fill="none" stroke-linecap="round"/>
     ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
-    ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>${cord(`M${x0} 1122H${x0 + 494}`, 6, GOLDEN)}`).join("")}`]);
+    ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
 }
 
 // ---- the white top, unrolled around her: x is the angle, the front in the middle
@@ -757,6 +815,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
 {
   // Hair of the plait: flat, with shade where a strand goes under the next and one line along it.
   paint.plait = await solid(256, 512, `<rect width="256" height="512" fill="#e7e4f1"/><path d="M0 0H60Q36 256 60 512H0Z M256 0H214Q238 256 214 512H256Z" fill="#c3bada"/>${stroke(120, 40, 380, 16, 8, "#6c6388")}`);
+  paint.paleGold = await solid(8, 8, `<rect width="8" height="8" fill="#f9e6ac"/>`);
   paint.gold = await solid(8, 8, `<rect width="8" height="8" fill="${GOLDEN[1]}"/>`);
 }
 paint.belt = await solid(1024, 128, `<rect width="1024" height="128" fill="${NAVY.lit}"/><path d="M0 76H1024V128H0Z" fill="${NAVY.shade}"/>`);
@@ -834,6 +893,7 @@ const shared = {
   gold: material("Gold", "gold", METAL),
   gems: material("Gems", "small", JEWEL),
   hairGold: material("HairPins", "gold", METAL),
+  snow: material("SnowCrystal", "paleGold", { ...METAL, outlineColour: "#7a5a2c", shade: "#e2c07a" }),
   hairGems: material("HairPinGems", "small", JEWEL),
   hairFront: material("HairFront", "hair", HAIR),
   fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight" }),
@@ -869,14 +929,14 @@ const meshes = [
     ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.map((s) => s.lining), "sleeveLining"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
-  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
+  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
   // Her chest as it is under the clothes, for the outfits that are cut on it. Nothing draws it.
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
-const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.90, waist: 0.95, bust: 0.010 });
+const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.95, bust: 0.010 });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.8, wide: 0.93 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
-writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames });
+writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });

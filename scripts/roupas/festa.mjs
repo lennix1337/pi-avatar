@@ -32,14 +32,14 @@ export default async function festa(kit) {
 
   // ---------------------------------------------------------------- skirts, from the inside out
   const ring = (columns, rows, length, shape) => sheet(columns, rows, (u, v) => { const theta = (u + 0.5) * 2 * PI; const d = 0.004 + v * length(theta); return { pos: skirtPoint(theta, d, shape(u, v, d, theta), 1.06), skin: skirtSkin(theta, d) }; }, outward);
-  const grow = (d) => smooth(0.019, 0.08, d);
+  const grow = (d) => smooth(0.019, 0.13, d);
   const tulle = (length, room, waves, deep, material) => { const part = ring(waves * 6, 9, () => length, (u, v, d) => room * grow(d) + deep * d * v * sin(u * 2 * PI * waves) + 0.012 * d * sin(u * 2 * PI * 7 + length * 30)); wear(part, material); };
   tulle(0.445, -0.014, 34, 0.030, "Tulle");
   tulle(0.418, -0.006, 28, 0.026, "Tulle");
   const FLUTES = 14;
   // One more in front that stays with the hips: seated, it closes the lap between her knees.
   wear(sheet(60, 8, (u, v) => { const theta = (u - 0.5) * 0.9 * PI, d = 0.03 + 0.29 * v; return { pos: skirtPoint(theta, d, 0.010 * smooth(0, 0.4, v) * sin(u * 2 * PI * 11), 0.55), uv: [u * 0.45, 0.004 + 0.74 * v], skin: [[HIPS, 1]] }; }, outward), "Tulle");
-  const skirt = ring(FLUTES * 14, 14, (theta) => 0.385 - 0.012 * cos(theta), (u, v, d) => 0.018 * grow(d) + 0.050 * max(0, d - 0.02) * (0.5 + 0.5 * cos(u * 2 * PI * FLUTES)) ** 0.8);
+  const skirt = ring(FLUTES * 14, 14, (theta) => 0.385 - 0.012 * cos(theta), (u, v, d) => 0.008 * grow(d) + 0.050 * max(0, d - 0.02) * (0.5 + 0.5 * cos(u * 2 * PI * FLUTES)) ** 0.8);
   wear(skirt, "Skirt");
   wear(inside(skirt, 0.0015), "SkirtInside");
 
@@ -54,8 +54,8 @@ export default async function festa(kit) {
     }, outward);
     wear(part, "Petal");
   };
-  for (let k = 0; k < 8; k++) petal(((k + 0.5) / 8) * 2 * PI + PI / 8, 0.36, 0.215, 0.030, 0.016);
-  for (let k = 0; k < 8; k++) petal(((k + 0.5) / 8) * 2 * PI, 0.40, 0.165 + 0.02 * abs(sin(((k + 0.5) / 8) * PI)), 0.038, 0.022);
+  for (let k = 0; k < 8; k++) petal(((k + 0.5) / 8) * 2 * PI + PI / 8, 0.36, 0.215, 0.032, 0.012);
+  for (let k = 0; k < 8; k++) petal(((k + 0.5) / 8) * 2 * PI, 0.40, 0.165 + 0.02 * abs(sin(((k + 0.5) / 8) * PI)), 0.036, 0.016);
 
   // The sash that hides where they all begin.
   const SASH = [[1.014, -0.003], [1.013, 0.003], [1.004, 0.0062], [0.988, 0.0092], [0.975, 0.0125], [0.969, 0.013], [0.967, 0.002]];

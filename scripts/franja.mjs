@@ -28,7 +28,7 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
         const mid = lerp(left[0], right[0], u);
         // Every piece is longest near its tip, and round on both sides of it.
         const [longer, tip] = ends[i];
-        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** (sweep ? 1.5 : 2.2);
+        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** 1.5;
         const rise = lerp(TOP, end, v);
         const near = ([, long]) => clamp(1 - ((rise - end) * 0.118) / (long || 1));
         const open = (slit) => ((slit[2] / 2) * (sweep ? sin(PI * near(slit) ** 0.8) : smooth(0, 1, near(slit)) ** 0.8)) / 0.115;
