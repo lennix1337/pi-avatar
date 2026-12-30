@@ -486,7 +486,7 @@ function sleeve(s) {
   // The inside is shallow: not far from the mouth the lining closes around her arm. When she folds it, her upper arm and her hair are where the bell
   // would be, and this keeps them out of sight.
   const rowAt = (out) => profile[round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS)];
-  const MOUTH = 0.508, THROAT = 0.452, wide = rowAt(MOUTH), tight = rowAt(THROAT);
+  const MOUTH = 0.526, THROAT = 0.488, wide = rowAt(MOUTH), tight = rowAt(THROAT);
   const closing = sheet(36, 5, (u, v) => {
     const a = u * 2 * PI, out = lerp(THROAT, MOUTH, v ** 1.6), radius = lerp(0.014, wide.r - 0.0035 + 0.0085 * wide.open ** 1.7 * cos(a * FLUTES), v);
     const middle = [0, 1].map((k) => lerp(tight.middle[k], wide.middle[k], v)), hangs = smooth(0.1, 0.8, v);

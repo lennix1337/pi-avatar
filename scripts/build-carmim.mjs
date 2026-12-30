@@ -176,8 +176,8 @@ const still = () => [[HEAD, 1]];
 const steps = (n, make) => Array.from({ length: n + 1 }, (_, i) => make(i / n, i));
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
-  slits: [[-0.72, 0, 0], [-0.59, 0.016, 0.0022], [-0.46, 0.054, 0.0072], [-0.33, 0.017, 0.0020], [-0.20, 0.044, 0.0046], [-0.05, 0.016, 0.0022], [0.10, 0.036, 0.0032], [0.30, 0.012, 0.0012], [0.94, 0, 0]],
-  ends: [[-0.05, 1], [0.03, 1], [0.10, 1], [0.15, 1], [0.04, 1], [0.05, 1], [-0.02, 1], [0.02, 1]], round: 0.21, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
+  slits: [[-0.72, 0, 0], [-0.59, 0.016, 0.0022], [-0.46, 0.054, 0.0072], [-0.33, 0.017, 0.0020], [-0.20, 0.044, 0.0046], [-0.05, 0.016, 0.0022], [0.10, 0.036, 0.0032], [0.30, 0.012, 0.0012], [0.58, 0.020, 0.0022], [0.94, 0, 0]],
+  ends: [[-0.05, 1], [0.03, 1], [0.10, 1], [0.15, 1], [0.04, 1], [0.05, 1], [-0.02, 1], [0.06, 1], [0.05, 1]], round: 0.21, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
   hem: (theta) => -0.03 - 0.05 * theta ** 2 - 0.34 * smooth(0.52, 0.94, theta) ** 1.4, low: -0.52, lift: 0.009, root: 0.55,
 };
 {
@@ -214,8 +214,8 @@ const CURTAIN = {
   // Its sides swing apart from its middle, and all that lies between them follows both.
   const swing = ([x, y]) => { const side = smooth(0.012, 0.055, abs(x)); return mixSkins([[groups[1](y), 1 - side], [groups[x < 0 ? 0 : 2](y), side]]); };
   hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: swing });
-  // On the side of the parting two thin locks go the other way and join the one beside her face.
-  hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.02, 0, 0], [-0.86, 0.030, 0.0030], [-0.72, 0, 0]], ends: [[0.26, -1], [0.02, -1]], round: 0.16, sweep: (theta) => -0.05, root: 0, lift: 0.0075, at: onHead, skin: swing }));
+  // On the side of the parting one lock goes the other way, and its edge runs in one curve into the one beside her face.
+  hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.06, 0, 0], [-0.70, 0, 0]], ends: [[0.62, -1]], round: 0.66, sweep: (theta) => -0.05, root: 0, lift: 0.0075, at: onHead, skin: swing }));
 
   // Before each ear one broad lock that ends at her jaw, and one behind it that covers her ear.
   const JAW = 1.262;

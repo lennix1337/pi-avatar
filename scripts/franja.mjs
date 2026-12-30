@@ -16,7 +16,7 @@ const MM = 116; // millimetres in one radian of her head
  * `root`: how much further round her head its first piece begins, where the parting is. `clear`: its tips are see-through. `skin(point)`: its weights.
  */
 export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, root = 0, clear = false, skin }) {
-  const [COLUMNS, ROWS] = [6, 26];
+  const [COLUMNS, ROWS] = [10, 26];
   const wide = max(...slits.map(([t]) => abs(t)));
   return slits.slice(1).map((right, i) => {
     const left = slits[i];
