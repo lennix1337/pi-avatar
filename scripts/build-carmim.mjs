@@ -426,7 +426,7 @@ const freeSkin = (theta, d) => {
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
   follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
-  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.175, -0.095]));
+  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.160, -0.110]));
 }
 /** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
 const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
@@ -579,13 +579,13 @@ const petals = [];
 
 // ---- sleeves: a high shoulder, then close to the arm, with cloth to spare at the elbow
 const SLEEVE = { from: 0.066, to: 0.466 };
-const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0445], [0.150, 0.0405], [0.215, 0.0318], [0.275, 0.0272], [0.335, 0.0282], [0.400, 0.0278], [0.482, 0.0250]], armPlace(out))[1];
+const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0445], [0.150, 0.0405], [0.215, 0.0318], [0.275, 0.0262], [0.330, 0.0232], [0.385, 0.0272], [0.482, 0.0250]], armPlace(out))[1];
 /** Where `out` stands between the points of a list, for a curve through them. */
 const placeIn = (list) => (out) => { const i = clamp(list.findLastIndex((x) => out >= x), 0, list.length - 2); return (i + clamp((out - list[i]) / (list[i + 1] - list[i]))) / (list.length - 1); };
 const ARM_AT = [0.060, 0.100, 0.140, 0.178, 0.257, 0.336, 0.390, 0.440, 0.490, 0.530, 0.570];
 const armLine = ARM_AT.map((out) => { const { middle, radius } = armAt(out); return [...middle, radius]; });
 const armPoint = (out) => curve(armLine, placeIn(ARM_AT)(out));
-const armPlace = placeIn([0.066, 0.086, 0.110, 0.150, 0.215, 0.275, 0.335, 0.400, 0.482]);
+const armPlace = placeIn([0.066, 0.086, 0.110, 0.150, 0.215, 0.275, 0.330, 0.385, 0.482]);
 const armWay = (x0, out, a, r) => { const [y, z] = armPoint(out); return { at: [x0 * out, y + cos(a) * r, z + sin(a) * r], way: [0, cos(a), sin(a)] }; };
 const armOut = (p) => { const [y, z] = armPoint(abs(p[0])); return [0, p[1] - y, p[2] - z]; };
 const upperArms = join([torso, ...armPieces]);

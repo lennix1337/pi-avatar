@@ -178,12 +178,17 @@ function mouthOf(skin) {
   const from = (way, u) => { const x = u * (way.length - 1); const i = min(floor(x), way.length - 2); return [[way[i], 1 - (x - i)], [way[i + 1], x - i]]; };
   const at = [];
   for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) at.push([...from(upper, c / COLUMNS).map(([v, w]) => [v, w * (1 - r / ROWS)]), ...from(lower, c / COLUMNS).map(([v, w]) => [v, w * (r / ROWS)])]);
+  // A thread of ink along her upper lip: what is painted on her skin there folds away when she shuts her mouth hard.
+  const sheet = at.length;
+  for (let c = 0; c <= COLUMNS; c++) for (let k = 0; k < 2; k++) at.push(from(upper, c / COLUMNS));
+  const thread = (i) => ((i - sheet) % 2 ? -1 : 1) * 0.00046 * smooth(0, 0.14, floor((i - sheet) / 2) / COLUMNS) * smooth(1, 0.86, floor((i - sheet) / 2) / COLUMNS);
   const mixed = (list) => at.map((four) => four.reduce((s, [v, w]) => add(s, mul(list[v], w)), [0, 0, 0]));
   const idx = [];
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }
+  for (let c = 0; c < COLUMNS; c++) { const i = sheet + c * 2; idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3); }
   return {
-    ...skin, idx, pos: mixed(skin.pos).map((p) => add(p, [0, 0, 0.0004])), nor: at.map(() => [0, 0, 1]), skin: at.map((four) => skin.skin[four[0][0]]),
-    uv: at.map((_, i) => [(i % (COLUMNS + 1)) / COLUMNS, floor(i / (COLUMNS + 1)) / ROWS]), targets: skin.targets.map((t) => ({ pos: mixed(t.pos), nor: at.map(() => [0, 0, 0]) })),
+    ...skin, idx, pos: mixed(skin.pos).map((p, i) => add(p, [0, i < sheet ? 0 : thread(i), i < sheet ? 0.0004 : 0.0024])), nor: at.map(() => [0, 0, 1]), skin: at.map((four) => skin.skin[four[0][0]]),
+    uv: at.map((_, i) => (i < sheet ? [(i % (COLUMNS + 1)) / COLUMNS, floor(i / (COLUMNS + 1)) / ROWS] : [0.5, 0.012])), targets: skin.targets.map((t) => ({ pos: mixed(t.pos), nor: at.map(() => [0, 0, 0]) })),
   };
 }
 
