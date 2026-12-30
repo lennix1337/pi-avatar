@@ -1,0 +1,67 @@
+/// Os modelos: o ONNX Runtime e a voz natural, por uma ponte em C (`nativo/`).
+namespace cerebro
+
+shareable extern service Ort {
+    fn open(path: [u8]) -> i32 = "rk_ort_open"
+    fn model(path: [u8], intra: i32, inter: i32) -> u64 = "rk_ort_model"
+    fn call() -> u64 = "rk_ort_call"
+    fn put_f32(call: u64, name: [u8], shape: [i64], data: [f32]) -> i32 = "rk_ort_f32"
+    fn put_i64(call: u64, name: [u8], shape: [i64], data: [i64]) -> i32 = "rk_ort_i64"
+    fn put_i32(call: u64, name: [u8], shape: [i64], data: [i32]) -> i32 = "rk_ort_i32"
+    fn run(model: u64, call: u64) -> i32 = "rk_ort_run"
+    fn shape(model: u64, call: u64, name: [u8], mut shape: [i64], mut at: u64) -> i64 = "rk_ort_shape"
+    fn take_f32(call: u64, at: u64, mut out: [f32]) -> i32 = "rk_ort_take_f32"
+    fn take_i64(call: u64, at: u64, mut out: [i64]) -> i32 = "rk_ort_take_i64"
+    fn done(call: u64) = "rk_ort_done"
+}
+
+shareable extern service Pokka {
+    fn open(lib: [u8], dir: [u8]) -> u64 = "rk_pokka_open"
+    fn encode(engine: u64, audio: [f32], mut out: [f32]) -> i64 = "rk_pokka_encode"
+    fn start(engine: u64, words: [u8], lang: [u8], variety: [u8], voice: [f32], temp: f32) -> u64 = "rk_pokka_start"
+    fn next(stream: u64, mut out: [f32]) -> i64 = "rk_pokka_next"
+    fn stop(stream: u64) = "rk_pokka_stop"
+}
+
+/// Um modelo aberto. Nunca é fechado: vive até o fim do processo.
+@derive(Copy)
+pub struct Model { handle: u64 }
+/// Uma chamada ao modelo: as entradas, e depois as saídas.
+pub struct Asked { model: Model, call: u64, fine: bool }
+pub struct Broken { what: str }
+
+fn open_model(path: str, intra: i32, inter: i32) -> Model needs { Ort } fails { Broken } {
+    let handle = Ort.model(std.bytes.of_str(path), intra, inter)
+    if handle == 0 { fail Broken { what: "sem o modelo $path" } }
+    Model { handle }
+}
+fn Model.ask(m: Model) -> Asked needs { Ort } { Asked { model: m, call: Ort.call(), fine: true } }
+fn Asked.f32s(mut a: Asked, name: str, shape: [i64], data: [f32]) needs { Ort } { a.fine = Ort.put_f32(a.call, std.bytes.of_str(name), shape, data) != 0 && a.fine }
+fn Asked.i64s(mut a: Asked, name: str, shape: [i64], data: [i64]) needs { Ort } { a.fine = Ort.put_i64(a.call, std.bytes.of_str(name), shape, data) != 0 && a.fine }
+fn Asked.i32s(mut a: Asked, name: str, shape: [i64], data: [i32]) needs { Ort } { a.fine = Ort.put_i32(a.call, std.bytes.of_str(name), shape, data) != 0 && a.fine }
+fn Asked.run(mut a: Asked) needs { Ort } fails { Broken } {
+    if !a.fine || Ort.run(a.model.handle, a.call) == 0 {
+        a.end()
+        fail Broken { what: "o modelo não respondeu" }
+    }
+}
+/// A saída `name`, em fila, e a forma dela.
+fn Asked.out(a: Asked, name: str) -> (Vec<f32>, [i64; 5]) needs { Ort } fails { Broken } {
+    let shape: [i64; 5] = [0; 5]
+    let at: u64 = 0
+    let count = Ort.shape(a.model.handle, a.call, std.bytes.of_str(name), mut shape, mut at)
+    if count < 0 { fail Broken { what: "o modelo não tem a saída $name" } }
+    let out: Vec<f32> = Vec.filled(count.to_u64(), 0.0)
+    if Ort.take_f32(a.call, at, mut out) == 0 { fail Broken { what: "a saída $name não veio" } }
+    (out, shape)
+}
+fn Asked.out_i64(a: Asked, name: str) -> Vec<i64> needs { Ort } fails { Broken } {
+    let shape: [i64; 5] = [0; 5]
+    let at: u64 = 0
+    let count = Ort.shape(a.model.handle, a.call, std.bytes.of_str(name), mut shape, mut at)
+    if count < 0 { fail Broken { what: "o modelo não tem a saída $name" } }
+    let out: Vec<i64> = Vec.filled(count.to_u64(), 0)
+    if Ort.take_i64(a.call, at, mut out) == 0 { fail Broken { what: "a saída $name não veio" } }
+    out
+}
+fn Asked.end(a: Asked) needs { Ort } { Ort.done(a.call) }

@@ -1,0 +1,17 @@
+[package]
+name = "rika-pokka"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "rika_pokka"
+crate-type = ["cdylib"]
+
+[dependencies]
+pokka-core = { git = "https://github.com/bgub/pokka", tag = "v1.0.8" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

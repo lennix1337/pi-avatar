@@ -1,0 +1,80 @@
+/// Os comandos do cérebro.
+namespace cerebro
+
+fn say(line: str) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out("$line\n")? } }
+
+/// Um WAV de 16 bits, um canal.
+fn read_wav(path: str) -> Vec<f32> needs { std.sys.Fs } {
+    let b = std.sys.Fs.read(path) ?? []
+    let out: Vec<f32> = []
+    let i: u64 = 44
+    while i + 1 < b.len() {
+        out.push((b[i].to_u16() | (b[i + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0)
+        i += 2
+    }
+    out
+}
+fn write_f32(path: str, x: [f32]) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.with_capacity(x.len() * 4)
+    for v in x { out.push_u32_le(v.to_bits()) }
+    let _ = try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? }
+}
+fn since(t: u64) -> str needs { std.sys.Clock } { "${(std.sys.Clock.now() - t) / 1_000_000} ms" }
+
+fn pss() -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("/proc/self/smaps_rollup") ?? ""
+    let out = ""
+    for line in text.lines() { if line.starts_with("Pss:") || line.starts_with("Rss:") { out.push("${line.replace(" ", "")} ") } }
+    out
+}
+
+fn proof(home: str, wav: str, out: str) needs { Ort, Pokka, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Broken } {
+    let cache = "$home/.cache/pi-avatar"
+    say("inicio ${pss()}")
+    if Ort.open(std.bytes.of_str("$cache/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) == 0 { fail Broken { what: "sem o ONNX Runtime" } }
+    let t = std.sys.Clock.now()
+    let l = open_listener("$cache/parakeet", 3)?
+    say("escuta aberta em ${since(t)} ${pss()}")
+    let audio = read_wav(wav)
+    for i in 0..5 {
+        t = std.sys.Clock.now()
+        let text = l.hear(audio)?
+        say("ouvi ${audio.len().to_f64() / 16000.0} s em ${since(t)}: $text")
+    }
+    say("escuta em uso ${pss()}")
+    t = std.sys.Clock.now()
+    let dir = "$home/.cache/huggingface/hub/models--bgub--pokka/snapshots/1d01f1defb43f71f35869675f0dd00be3a366ed1/pokka-q8"
+    let engine = Pokka.open(std.bytes.of_str("$cache/nativo/librika_pokka.so"), std.bytes.of_str(dir))
+    if engine == 0 { fail Broken { what: "sem a voz natural" } }
+    say("voz aberta em ${since(t)} ${pss()}")
+    let raw = std.sys.Fs.read("$out/tom.f32") ?? []
+    let tone: Vec<f32> = []
+    for i in 0..raw.len() / 4 { tone.push(f32_at(raw, i * 4)) }
+    let room: Vec<f32> = Vec.filled(24_000, 0.0)
+    for turn in 0..5 {
+        t = std.sys.Clock.now()
+        let s = Pokka.start(engine, std.bytes.of_str("Eita, você viu isso? Eu acho que hoje vai dar tudo certo, pode confiar em mim."), std.bytes.of_str("pt"), std.bytes.of_str("pt-BR"), tone, 0.25)
+        let sound: Vec<f32> = []
+        let first = ""
+        while true {
+            let n = Pokka.next(s, mut room)
+            if n <= 0 { break }
+            if first.is_empty() { first = since(t) }
+            for i in 0..n.to_u64() { sound.push(room[i]) }
+        }
+        Pokka.stop(s)
+        say("falei ${sound.len().to_f64() / 24000.0} s em ${since(t)}, 1o som em $first")
+        if turn == 4 { write_f32("$out/blood.f32", sound) }
+    }
+    say("tudo em uso ${pss()}")
+}
+fn f32_at(b: [u8], i: u64) -> f32 { std.f32.from_bits(b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)) }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka } {
+        let args = std.os.args()
+        let done = try { proof(std.os.env("HOME") ?? "", args[0], args[1])? }
+        if done is .Err(e) { say(e.what) }
+        0
+    }
+}
