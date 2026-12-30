@@ -490,7 +490,7 @@ priv fn kind_of(m: std.json.Value) -> u32 {
 }
 
 priv fn material(m: std.json.Value) -> VrmMaterial {
-    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0, ink: [0.0; 4], kind: kind_of(m), spare: [0.0; 3] }
+    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0, ink: [0.0; 4], kind: kind_of(m), spare: [if m.get_view("extras") is .Some(e) { rika.real(e, "clear", 0.0) } else { 0.0 }, 0.0, 0.0] }
     let base: Option<u64> = .None
     if m.get_view("pbrMetallicRoughness") is .Some(p) {
         if p.get_view("baseColorFactor") is .Some(c) { if c.len() == 4 { u.base_color = [rika.item(c, 0), rika.item(c, 1), rika.item(c, 2), rika.item(c, 3)] } }

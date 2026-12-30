@@ -145,7 +145,11 @@ const wearLock = (list, name, points, options) => { list.push(...lock(points, op
 const wisp = (points, wide, skin) => { const middle = []; return sheet(4, 5 * (points.length - 1), (u, v) => { const c = curve(points, v); const a = u * 2 * PI; const r = wide * sin(PI * (0.10 + 0.90 * v)) ** 0.8; middle.push(c); return { pos: add(c, [cos(a) * r, sin(a) * r * 0.5, sin(a) * r]), uv: [0.004, 0.02], skin: skin(c[1]) }; }, (p, i) => sub(p, middle[i])); };
 const still = () => [[HEAD, 1]];
 /** Her fringe, for `fringe` and `fringePaint`. */
-const CURTAIN = { slits: [[-0.92, 0, 0], [-0.54, 0.016, 0.0026], [-0.24, 0.024, 0.0030], [0.10, 0.015, 0.0022], [0.44, 0.026, 0.0030], [0.92, 0, 0]], hem: (theta) => -0.085 - 0.10 * theta ** 2, low: -0.26, lift: 0.009 };
+const CURTAIN = {
+  slits: [[-0.84, 0, 0], [-0.44, 0.040, 0.0056], [-0.12, 0.052, 0.0070], [0.20, 0.036, 0.0050], [0.50, 0.050, 0.0064], [0.94, 0, 0]],
+  ends: [[-0.02, 0.92], [0.03, 0.95], [0.0, 0.95], [0.05, 0.92], [0.11, 0.6]], round: 0.095, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
+  hem: (theta) => -0.03 - 0.05 * theta ** 2, low: -0.30, lift: 0.009,
+};
 {
   // Under all of it, close to her head, what the locks leave open.
   hair.back.push(sheet(32, 7, (u, v) => {
@@ -273,26 +277,27 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.12, high: 1.15, slant: 0.075, brow: 3.0 },
+  eye: { wide: 1.12, high: 1.24, slant: 0.03, brow: 4.4, apart: 1.3 },
   mouth: { narrow: 0.70, down: 6 },
   short: 0.09,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
   iris: {
-    wide: 1.05, high: 1.16, up: 0.4, size: [12.3, 14.7], pupil: 0.17,
+    wide: 1.1, high: 1.25, up: 0.5, size: [12.8, 15.9], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
     // The light in her eye is a drop.
     light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#1d1013", thick: 3.3, wing: [5.6, -2.2], outer: 0.74, points: [0.30, 0.38, 0.46],
+    colour: "#1d1013", thick: 2.5, wing: [5.4, -1.8], outer: 0.74, points: [0.30, 0.38, 0.46],
     hairs: [[0.06, 3.0, -2.8, 1.0], [0.20, 4.2, -2.4, 1.0], [0.38, 4.6, -0.8, 1.0], [0.58, 4.8, 1.6, 1.0], [0.78, 3.8, 3.4, 1.05], [0.93, 1.8, 4.2, 1.0]],
-    above: [[[27.0, 85.2], [33.4, 87.9], [41.4, 88.5], [48.2, 87.7]]],
+    fold: [0.20, 0.82, 5.0],
   },
-  brow: { colour: "#3b2a2e", thick: 1.5, arch: 1.4, tilt: 0.6 },
+  brow: { colour: "#6d4a55", thick: 1.5, arch: 1.4, tilt: 0.6 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
+  fangs: [146, 366],
   mouthLine: {
-    thick: 1.15, strokes: [[[-14, 17.6], [-9.6, 14.4], [-4.6, 12.8], [-1.4, 12.5]], [[1.4, 12.5], [4.6, 12.8], [9.6, 14.4], [14, 17.6]]],
+    thick: 1.15, strokes: [[[-12, 15.6], [-8.6, 13.6], [-4.6, 12.7], [-1.4, 12.5]], [[1.4, 12.5], [4.6, 12.7], [8.6, 13.6], [12, 15.6]]],
     lip: { colour: "#e2606a", spark: 10.7, shape: "M-9.4 -14.3C-5.6 -12.2 5.6 -12.2 9.4 -14.3C6.4 -9.9 3.2 -8.8 0 -8.8C-3.2 -8.8 -6.4 -9.9 -9.4 -14.3Z" },
   },
   skin: { ink: "#3c1a20", nose: 36.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
@@ -805,7 +810,7 @@ const shineColumn = (k, size, ring, dye, high, ovals) => {
   paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.026, ovals)).join("")}`);
   Object.assign(paint, await fringePaint({
     wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
-    lines: [[-0.54, -0.02, 0.50, 1.1], [-0.24, 0.02, 0.76, 1.2], [0.10, -0.01, 0.46, 1.1], [0.44, 0.02, 0.80, 1.2], [-0.70, 0.12, 0.60, 0.8], [0.27, 0.36, 0.90, 0.8]],
+lines: [[-0.44, 0.34, 0.98, 1.2], [-0.12, 0.44, 1.12, 1.3], [0.20, 0.30, 0.80, 1.1], [0.50, 0.42, 1.08, 1.2], [-0.64, 0.20, 0.74, 0.9], [0.34, 0.12, 0.52, 0.8], [0.72, 0.10, 0.70, 0.9]],
     ovals: [[-0.62, 0.50, 1.1, 3.6], [-0.38, 0.52, 0.8, 2.2], [-0.10, 0.53, 1.4, 4.6], [-0.02, 0.49, 0.7, 2.0], [0.30, 0.52, 1.1, 3.4]],
   }));
   paint.drip = await png(sharp(svg(128, 256, `<rect width="128" height="256" fill="${BLOOD.base}"/><rect width="38" height="256" fill="${BLOOD.deep}"/><ellipse cx="78" cy="192" rx="9" ry="17" fill="#fff"/>`)).removeAlpha());
@@ -1031,6 +1036,7 @@ const CRIMSON_CLOTH = { ...CLOTH, shade: "#92566c", outlineColour: "#24040c" };
 const PALE = { ...CLOTH, shade: "#c3b3c4", outlineColour: "#3a2a33", outline: 0.0007 };
 const HAIR_LOOK = { made: "hair", shade: "#8b7a84", outline: 0.0009, outlineColour: "#120a0e", shift: 0.04, toony: 0.9, twoSided: false };
 const shared = {
+  mouth: material("Mouth", "mouth", { made: "eye", alpha: "OPAQUE" }),
   faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f0dfe2" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
@@ -1079,7 +1085,7 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const isHead = (p) => p.skin[0][0][0] === HEAD;
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"),
+    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [

@@ -1,5 +1,5 @@
-// The fringe as a sheet draws it: one round curtain from her crown to her lashes, cut by a few thin slits, with an even hem. Tufts that each
-// end in a point look like wet hair.
+// The fringe as a sheet draws it: one round curtain from her crown to her lashes, cut by a few slits that open towards the hem. Its pieces are
+// wide and end close to each other: tufts that each end in a point look like wet hair, and a straight hem looks like a visor.
 import { add, clamp, cross, finish, lerp, mul, smooth, sub, svg, unit } from "./pano.mjs";
 import { ink } from "./rosto.mjs";
 import { linearGradient, png, sharp } from "./vroid.mjs";
@@ -10,9 +10,11 @@ const MM = 116; // millimetres in one radian of her head
 
 /**
  * `at(theta, rise, lift)`: a point over her head. `slits`: [theta, how long, how open at the hem], in metres, from her right to her left; the first
- * and the last are its edges. `hem(theta)`: the rise where it ends. `fades`: it goes over into her skin, and its hem has no line. `skin(point)`: its weights.
+ * and the last are its edges. `hem(theta)`: the rise where it ends; `ends`: for each piece, [how much further it goes, where its tip is from -1 to 1], and `round`: how much
+ * shorter it is at its sides; `sweep(theta)`: how far
+ * it is combed to a side on its way down; combed hair opens in the middle of a slit and closes at its end. `fades`: it goes over into her skin, and its hem has no line. `skin(point)`: its weights.
  */
-export function fringe({ at, slits, hem, low, lift = 0.006, fades = false, skin }) {
+export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, fades = false, skin }) {
   const [COLUMNS, ROWS] = [10, 26];
   const wide = max(...slits.map(([t]) => abs(t)));
   return slits.slice(1).map((right, i) => {
@@ -23,13 +25,15 @@ export function fringe({ at, slits, hem, low, lift = 0.006, fades = false, skin 
         const [u, v] = [c / COLUMNS, 1 - (1 - r / ROWS) ** 1.25];
         const x = 2 * u - 1;
         const mid = lerp(left[0], right[0], u);
-        // The corners of the hem are round, and a little shorter than its middle.
-        const end = hem(mid) + 0.010 * abs(x) ** 6;
+        // Every piece is longest near its tip, and round on both sides of it.
+        const [longer, tip] = ends[i];
+        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** 2.2;
         const rise = lerp(TOP, end, v);
-        const open = ([, long, gap]) => ((gap / 2) * smooth(long || 1, 0, (rise - end) * 0.118) ** 0.8) / 0.115;
-        const theta = mid + lerp(open(left), -open(right), u);
+        const near = ([, long]) => clamp(1 - ((rise - end) * 0.118) / (long || 1));
+        const open = (slit) => ((slit[2] / 2) * (sweep ? sin(PI * near(slit) ** 0.8) : smooth(0, 1, near(slit)) ** 0.8)) / 0.115;
+        const theta = mid + lerp(open(left), -open(right), u) + (sweep ? sweep(mid) * clamp((1.15 - rise) / 1.25) ** 2.2 : 0);
         const body = smooth(1.2, 0.1, rise);
-        part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift + body * ((i % 2 ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0024 : 0)));
+        part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift * smooth(-0.25, 0.35, rise) + 0.002 + body * ((i % 2 ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0024 : 0)));
         part.uv.push([(theta / wide + 1) / 2, (TOP - rise) / (TOP - low)]);
         part.skin.push(null);
       }

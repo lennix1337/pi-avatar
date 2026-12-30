@@ -52,7 +52,8 @@ float3 pixel_eye() { return -normalize(view_proj[3].xyz); }
 float3 key_way() { return -normalize(light[2].xyz); }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
-struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; };
+// `fore`: how far her head is bent, as the height of what looks ahead.
+struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; float fore : FORE; };
 
 [RootSignature(ROOT)]
 VsOut vs_main(VsIn v) {
@@ -60,6 +61,7 @@ VsOut vs_main(VsIn v) {
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
+    o.fore = m._m12 / length(float3(m._m02, m._m12, m._m22));
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.
         if (kind == KIND_FACE) world.xyz -= key_way() * 0.048;
@@ -136,7 +138,7 @@ float reached(float3 at, float3 n, float away) {
 float4 shade(VsOut i, bool front) {
     float3 n = normalize(i.normal);
     if (!front) n = -n;
-    float4 s = base_tex.Sample(wrap8, i.uv);
+    float4 s = base_tex.SampleBias(wrap8, i.uv, kind == KIND_FACE || kind == KIND_EYE || kind == KIND_LASH ? -0.8 : 0);
     float3 glow = emissive_tex.Sample(wrap8, i.uv).rgb;
     float alpha = s.a * base_color.a;
     if (alpha < alpha_cutoff) discard;
@@ -149,8 +151,9 @@ float4 shade(VsOut i, bool front) {
         float ndl = dot(n, key_way());
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
-        // Of the shade of her fringe only a narrow band is left on her brow: her eyes stay in the light, as they are drawn.
-        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.022, 0), n, 0.0015) : reached(i.at, n, 0.004));
+        // Of the shade of her fringe only a narrow band is left on her brow, however she bends her head: her eyes stay in the light, as they
+        // are drawn. `spare.x`: how much less than that, for a fringe that goes over into her skin.
+        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015) : reached(i.at, n, 0.004));
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;
@@ -173,6 +176,8 @@ float4 shade(VsOut i, bool front) {
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
         c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06)) * edge * (kind == KIND_FACE ? 0.25 : 0.6) * (0.35 + 0.65 * key);
     }
+    // Small as she lives on the desktop, the rings of her eye run together to grey: its colour comes back.
+    if (kind == KIND_EYE) { float small = smoothstep(1.0 / 520, 1.0 / 260, pixel.x); c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
     if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;
     if (frost.y > 0.0) {
         float4 ice = climb(i.at);
@@ -184,7 +189,7 @@ float4 shade(VsOut i, bool front) {
 float4 fs_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target { return float4(shade(i, front).rgb, 1); }
 // BLEND materials (iris, eye highlight), premultiplied for the transparent window.
 [RootSignature(ROOT)]
-float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); if (PASS == PASS_THROUGH) c.a *= 0.42; return float4(c.rgb * c.a, c.a); }
+float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); if (PASS == PASS_THROUGH) c.a *= 0.8; return float4(c.rgb * c.a, c.a); }
 // Her line has the colour of what it closes, much deeper.
 [RootSignature(ROOT)]
 float4 fs_line(VsOut i) : SV_Target {

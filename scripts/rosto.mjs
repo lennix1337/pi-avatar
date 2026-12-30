@@ -15,7 +15,7 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   if (pz > 0.03) {
     const [dx, dy] = [abs(x) - EYE[0], y - EYE[1]];
     const w = 1 - smooth(1.0, 1.95, hypot(dx / 24, dy / 16));
-    x = side * (abs(x) + w * dx * (eye.wide - 1));
+    x = side * (abs(x) + w * (dx * (eye.wide - 1) + eye.apart));
     y += w * (dy * (eye.high - 1) + eye.slant * dx) + eye.brow * smooth(86, 91, y) * smooth(116, 108, y);
     const m = (1 - smooth(7, 15, abs(y - 19))) * (1 - smooth(23, 40, abs(x)));
     x *= 1 - m * (1 - mouth.narrow);
@@ -25,6 +25,21 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   x *= lerp(1, curve(cheeks, (y + 14) / 60)[0], smooth(-0.012, 0.012, pz));
   return [x / 1000, y / 1000 + 1.3, pz];
 };
+
+/**
+ * What the sample leaves out of its shapes: next to nothing moves in its sad eye, and an open mouth stays as narrow as a calm one.
+ * Gives how far a point of her calm face goes, in mm; `brow`: how far along her brow it is, from the nose, or nothing.
+ */
+function acting(name, [x, y], brow) {
+  const [side, out] = [sign(x) || 1, abs(x) - EYE[0]];
+  if (brow !== undefined) return [0, { BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
+  const eye = 1 - smooth(1.0, 1.7, hypot(out / 24, (y - EYE[1]) / 16));
+  const lid = smooth(-10, 4, y - EYE[1]);
+  if (name === "EYE_Sorrow") return [0, -0.25 * out * eye * lerp(0.35, 1, lid)];
+  if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
+  const wide = { MTH_Joy: 0.75, MTH_Surprised: 0.40, MTH_A: 0.36, MTH_E: 0.28, MTH_I: 0.22, MTH_O: 0.22 }[name];
+  return wide ? [x * wide * (1 - smooth(7, 15, abs(y - 19))) * (1 - smooth(20, 34, abs(x))), 0] : [side * 0, 0];
+}
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -36,12 +51,21 @@ export function shapeFace(B, style, extra = () => {}) {
   const calm = style.blend.map(([name, w]) => [names.indexOf(name), w]);
   const moved = reshape(style);
   // The iris is larger than the one of the sample: her lids cut it above and nearly touch it below.
-  const grown = ([x, y, z]) => { const s = sign(x); const [px, py] = mm([x, y]); return [(s * (IRIS[0] + (abs(px) - IRIS[0]) * style.iris.wide)) / 1000, 1.3 + (IRIS[1] + style.iris.up + (py - IRIS[1]) * style.iris.high) / 1000, z]; };
+  const grown = ([x, y, z]) => { const s = sign(x); const [px, py] = mm([x, y]); return [(s * (IRIS[0] + style.eye.apart + (abs(px) - IRIS[0]) * style.iris.wide)) / 1000, 1.3 + (IRIS[1] + style.iris.up + (py - IRIS[1]) * style.iris.high) / 1000, z]; };
   for (const [name, p] of Object.entries(face)) {
     const to = p.pos.length === iris.pos.length && (name === "iris" || name === "shine") ? grown : moved;
     const rest = p.pos.map((q, i) => calm.reduce((s, [t, w]) => add(s, mul(p.targets[t].pos[i], w)), q));
     p.pos = rest.map(to);
-    for (const t of p.targets) t.pos = t.pos.map((d, i) => (hypot(...d) > 1e-7 ? sub(to(add(rest[i], d)), p.pos[i]) : d));
+    const high = name.startsWith("lid") && rest.every((q) => mm(q)[1] > 82);
+    const far = rest.map((q) => abs(mm(q)[0]));
+    const along = high ? far.map((x) => (x - min(...far)) / (max(...far) - min(...far))) : [];
+    p.targets.forEach((t, k) => {
+      const shape = names[k].replace("Fcl_", "");
+      t.pos = t.pos.map((d, i) => {
+        const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
+        return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000, y / 1000, 0]))), p.pos[i]) : d;
+      });
+    });
   }
   face.shine.pos = face.shine.pos.map((p) => add(p, [0, 0, 0.0012]));
   extra(face, style);
@@ -61,8 +85,10 @@ export function shapeFace(B, style, extra = () => {}) {
   face.white = { ...face.parts, idx: [], uv: face.parts.pos.map((q) => { const [u, v] = onSheet(mm(q)); return [u, v + 0.5]; }) };
   const inside = [];
   for (let i = 0; i < face.parts.idx.length; i += 3) { const tri = face.parts.idx.slice(i, i + 3); (tri.every((v) => white.has(face.parts.pos[v].join())) ? face.white.idx : inside).push(...tri); }
-  face.parts.idx = inside;
-  const eyeUv = (cell) => (q) => { const [x, y] = mm(q); return [cell + 0.25 + (x - sign(x) * IRIS[0]) / (2 * IRIS_BOX), 0.5 - (y - IRIS[1] - style.iris.up) / IRIS_BOX]; };
+  // Her mouth is drawn, as her eyes are: what the sample has in it goes.
+  face.parts.idx = inside.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].some((k) => face.parts.pos[all[t + k]][1] > 1.345); });
+  face.mouth = mouthOf(skin);
+  const eyeUv = (cell) => (q) => { const [x, y] = mm(q); return [cell + 0.25 + (x - sign(x) * (IRIS[0] + style.eye.apart)) / (2 * IRIS_BOX), 0.5 - (y - IRIS[1] - style.iris.up) / IRIS_BOX]; };
   face.iris.uv = face.iris.pos.map(eyeUv(0));
   face.shine.uv = face.shine.pos.map(eyeUv(0.5));
   // The middle of her left brow, from the nose outwards: the line is drawn where the mesh is.
@@ -79,16 +105,46 @@ const SHEET = { x: -80, y: 124, w: 160, h: 80 };
 const onSheet = ([x, y]) => [(x - SHEET.x) / SHEET.w, (SHEET.y - y) / SHEET.h / 2];
 const IRIS_BOX = 44;
 
-/** The edge of her left eye, from the inner corner over the top to the outer one, and back below. */
-function openings(skin) {
+/** The edges of her skin where there is a hole in it: loops of points by their key, the one that begins at `start(points)`. */
+function rimOf(skin, start) {
   const key = (v) => skin.pos[v].map((x) => x.toFixed(6)).join();
   const count = new Map();
   for (let i = 0; i < skin.idx.length; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const k = [key(skin.idx[i + a]), key(skin.idx[i + b])].sort().join("|"); count.set(k, (count.get(k) ?? 0) + 1); }
   const next = new Map();
   for (const [k, n] of count) if (n === 1) { const [a, b] = k.split("|"); next.set(a, [...(next.get(a) ?? []), b]); next.set(b, [...(next.get(b) ?? []), a]); }
-  const start = [...next.keys()].filter((k) => { const [x, y] = k.split(",").map(Number); return x > 0.02 && x < 0.066 && y > 1.348 && y < 1.392; }).sort((a, b) => +a.split(",")[0] - +b.split(",")[0])[0];
-  const loop = [start];
-  for (let at = start; ;) { const to = next.get(at).find((k) => !loop.includes(k)); if (!to) break; loop.push(to); at = to; }
+  const first = start([...next.keys()].map((k) => [k, k.split(",").map(Number)]));
+  const loop = [first];
+  for (let at = first; ;) { const to = next.get(at).find((k) => !loop.includes(k)); if (!to) break; loop.push(to); at = to; }
+  return { loop, key };
+}
+
+/** Her mouth: a sheet hung from her upper lip to her lower one, that opens as they do. */
+function mouthOf(skin) {
+  const { loop, key } = rimOf(skin, (points) => points.filter(([, [x, y, z]]) => abs(x) < 0.03 && y > 1.295 && y < 1.335 && z > 0.03).sort((a, b) => a[1][0] - b[1][0])[0][0]);
+  const vertex = new Map(skin.pos.map((_, v) => [key(v), v]));
+  const rim = loop.map((k) => vertex.get(k));
+  const end = rim.reduce((best, v, i) => (skin.pos[v][0] > skin.pos[rim[best]][0] ? i : best), 0);
+  const ways = [rim.slice(0, end + 1), [rim[0], ...rim.slice(end).reverse()]];
+  // Which of the two is the upper lip shows when she opens her mouth.
+  const open = skin.targets[skin.targetNames.indexOf("Fcl_MTH_A")];
+  const falls = (way) => way.reduce((s, v) => s + skin.pos[v][1] + open.pos[v][1], 0) / way.length;
+  const [upper, lower] = falls(ways[0]) > falls(ways[1]) ? ways : [ways[1], ways[0]];
+  const [COLUMNS, ROWS] = [24, 8];
+  const from = (way, u) => { const x = u * (way.length - 1); const i = min(floor(x), way.length - 2); return [[way[i], 1 - (x - i)], [way[i + 1], x - i]]; };
+  const at = [];
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) at.push([...from(upper, c / COLUMNS).map(([v, w]) => [v, w * (1 - r / ROWS)]), ...from(lower, c / COLUMNS).map(([v, w]) => [v, w * (r / ROWS)])]);
+  const mixed = (list) => at.map((four) => four.reduce((s, [v, w]) => add(s, mul(list[v], w)), [0, 0, 0]));
+  const idx = [];
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }
+  return {
+    ...skin, idx, pos: mixed(skin.pos).map((p) => add(p, [0, 0, 0.0004])), nor: at.map(() => [0, 0, 1]), skin: at.map((four) => skin.skin[four[0][0]]),
+    uv: at.map((_, i) => [(i % (COLUMNS + 1)) / COLUMNS, floor(i / (COLUMNS + 1)) / ROWS]), targets: skin.targets.map((t) => ({ pos: mixed(t.pos), nor: at.map(() => [0, 0, 0]) })),
+  };
+}
+
+/** The edge of her left eye, from the inner corner over the top to the outer one, and back below. */
+function openings(skin) {
+  const { loop } = rimOf(skin, (all) => all.filter(([, [x, y]]) => x > 0.02 && x < 0.066 && y > 1.348 && y < 1.392).sort((a, b) => a[1][0] - b[1][0])[0][0]);
   const points = loop.map((k) => mm(k.split(",").map(Number)));
   const outer = points.reduce((best, p, i) => (p[0] > points[best][0] ? i : best), 0);
   const [one, two] = [points.slice(0, outer + 1), [points[0], ...points.slice(outer).reverse()]];
@@ -140,7 +196,7 @@ function drawLines({ upper, lower, spine }, { lash, brow }) {
   const point = (t) => { const p = walk(lower, t); return ink([[p[0], p[1] - 0.2], [p[0] + 0.15, p[1] - 1.5]], (k) => 0.95 * (1 - k) + 0.1, lash.colour); };
   const outer = Array.from({ length: 9 }, (_, i) => walk(lower, lerp(1, lash.outer, i / 8)));
   const line = spine.map(([x, y], i) => [x, y + brow.arch * sin((PI * i) / 8) + brow.tilt * (i / 8 - 0.5)]);
-  return mirrored(`${mass}${lash.hairs.map(hair).join("")}${lash.above.map((points) => ink(points, taper(0.75, 0.3, 0.5), lash.colour, 0.9)).join("")}
+  return mirrored(`${mass}${lash.hairs.map(hair).join("")}${ink(Array.from({ length: 9 }, (_, i) => off(lerp(lash.fold[0], lash.fold[1], i / 8), lash.fold[2] + 0.8 * sin((PI * i) / 8))), taper(0.85, 0.3, 0.6), lash.colour, 0.85)}
     ${ink(outer, (t) => 0.95 * (1 - 0.7 * t) + 0.05, lash.colour)}${lash.points.map(point).join("")}
     ${ink(line, (t) => brow.thick * smooth(-0.05, 0.22, t) * (1 - 0.8 * smooth(0.55, 1, t)) + 0.1, brow.colour)}`);
 }
@@ -177,6 +233,11 @@ function drawSkin(_, { skin, mouthLine: m }) {
     ${ink([[-0.35, skin.nose + 0.7], [0.35, skin.nose - 1.0]], (t) => 1.15 * sin(PI * (0.15 + 0.75 * t)), skin.ink)}
     ${m.lip ? `<path d="${m.lip.shape}" fill="${m.lip.colour}"/><ellipse cx="0" cy="${-m.lip.spark}" rx="2" ry=".7" fill="#fff" fill-opacity=".65"/>` : ""}${mouth}${skin.more ?? ""}`;
 }
+
+/** The inside of her mouth, from lip to lip: a dark hollow, a row of teeth above, her tongue below, and the line around it. */
+const drawMouth = ({ fangs }) => svg(512, 256, `<rect width="512" height="256" fill="#6d2230"/><ellipse cx="256" cy="262" rx="176" ry="128" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="120" ry="112" fill="#f6a6a4"/>
+    <path d="M54 0H458Q420 60 256 64Q92 60 54 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 26} 40L${x} 116L${x + 26} 40Z" fill="#fffdfb"/>`).join("")}
+    <path d="M0 0H512V256H0Z" fill="none" stroke="#3a1a20" stroke-width="22"/><path d="M0 0H512V13H0Z" fill="#3a1a20"/>`);
 
 /** Where her face changes with what she feels: red for a blush over cheeks and nose, green for the shade that falls from her brow, blue for strokes. */
 function drawMoods({ skin }) {
@@ -240,8 +301,10 @@ export async function paintFace({ face, rim }, style, base, box) {
   const [one, two] = await Promise.all([eye(body), eye(light)]);
   const blank = (w, h) => sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
   const S = 1024;
+  const mouth = await png(sharp(drawMouth(style)).removeAlpha());
   const moods = await lay({ data: Buffer.alloc(S * S * 4, 0).map((_, i) => (i % 4 === 3 ? 255 : 0)), w: S, h: S }, face.skin, drawMoods(style), box);
   return {
+    mouth,
     moods: await png(sharp(await encode(moods)).removeAlpha()),
     face: await png(sharp(await encode(await lay(base, face.skin, drawSkin(rim, style), box)))),
     lines: await png(blank(W, W).composite([{ input: lines, left: 0, top: 0 }, { input: whites, left: 0, top: W / 2 }])),
