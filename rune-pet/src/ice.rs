@@ -1129,8 +1129,8 @@ impl Work {
         const DEEP: usize = 23;
         let from = -0.36 + 0.46 * over;
         let breath = 0.006 * (p.t * std::f32::consts::TAU / 4.5).sin();
-        // How high she is under it, from her feet to her waist: feet, shins, knees, hips.
-        let body = along(&[(-0.72, 0.05), (-0.62, 0.20), (-0.45, 0.29), (-0.28, 0.37), (-0.10, 0.39), (0.04, 0.34), (0.12, 0.30)]);
+        // How high she is under it, from her feet to her waist. Her boots lie at the back, so it stays high there too.
+        let body = along(&[(-0.71, 0.24), (-0.66, 0.33), (-0.45, 0.37), (-0.28, 0.39), (-0.10, 0.39), (0.04, 0.34), (0.12, 0.30)]);
         let rows: Vec<[Vec3; DEEP]> = (0..=LONG).map(|i| {
             let x = -0.705 + (from + 0.705) * i as f32 / LONG as f32;
             let high = 0.045 + (body(x) + breath - 0.045) * over;
@@ -1143,7 +1143,7 @@ impl Work {
                 let z = -0.70 + (0.79 + 0.09 * over) * (v / 0.78).min(1.0);
                 // Her knees come forward: it stays high almost to the edge, then goes down round.
                 let edge = ((z + 0.10) / 0.28).clamp(0.0, 1.0);
-                let hill = smooth((z + 0.70) / 0.22) * (1.0 - edge * edge).sqrt();
+                let hill = smooth((z + 0.70) / 0.10) * (1.0 - edge * edge).sqrt();
                 let crease = 0.007 * ((x * 23.0 + z * 9.0).sin() + (x * 11.0 - z * 17.0).sin()) * over;
                 let wave = 0.012 * (x * 21.0 + 1.3).sin() * hang;
                 let y = 0.022 + (high - 0.022) * hill + crease + fold - hang * hang * 0.02 - hang * (0.17 + 0.02 * (x * 17.0).sin());
