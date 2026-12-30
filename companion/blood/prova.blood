@@ -16,6 +16,7 @@ fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
     let lips = Lips.new()
     need(lips.track(hum, OUT_RATE, FPS).len() == FPS, "a boca não acompanhou o som")?
     let rate: i64 = 0
-    need(Mp3.open([], mut hum, mut rate) == -1, "o leitor de MP3 aceitou um arquivo vazio")?
+    // -2 é a falta da biblioteca; um arquivo vazio passa por ela toda e dá -1.
+    need(Mp3.open([], mut hum, mut rate) == -1, "sem a biblioteca libmpg123 (pacote libmpg123-0)")?
     say("prova: ok")
 }

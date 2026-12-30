@@ -30,9 +30,9 @@ static int ready(void) {
     return fine = so && init_ && new_ && param_ && open_feed_ && decode_ && format_ && delete_ && init_() == OK;
 }
 
-// O som de um canal. Devolve quantos números escreveu em `out`, ou -1. `rate`: as amostras por segundo.
+// O som de um canal. Devolve quantos números escreveu em `out`, -1 se não deu, ou -2 sem a biblioteca. `rate`: as amostras por segundo.
 int64_t rk_mp3(const uint8_t *mp3, size_t n, float *out, size_t room, int64_t *rate) {
-    if (!ready()) return -1;
+    if (!ready()) return -2;
     int err = 0, channels = 1, encoding = 0;
     void *m = new_(NULL, &err);
     if (!m) return -1;

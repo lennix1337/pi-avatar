@@ -7,6 +7,7 @@ pub struct Stopped {}
 /// Por que uma espera não deu em nada: pediram para parar, o prazo acabou, ou o outro lado falhou.
 pub enum Fault { Stopped, Late, Broken(str) }
 priv const BELLS: u64 = 400
+priv const CROWD: u64 = 399   // o sino de quem chegou quando não havia mais nenhum: ninguém o toca
 
 /// O que está em curso. `bell`: o sino em que ela espera.
 pub struct Thread { id: u64, bell: u64, stop: bool = false, over: bool = false, stopped: bool = false }
@@ -14,7 +15,7 @@ pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh:
 pub fn Loom.new() -> Loom {
     let free: Vec<u64> = []
     // O sino 0 é de quem abre as tarefas.
-    for i in 1..BELLS { free.push(BELLS - i) }
+    for i in 1..CROWD { free.push(CROWD - i) }
     Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false }
 }
 pub fn bells() -> Vec<std.sync.Semaphore> {
@@ -58,7 +59,7 @@ pub fn S.spawn(mut s: S, move job: Job) -> u64 {
         for i in 0..n { if !s.loom.threads[i].over || i + 200 > n { kept.push(s.loom.threads[i].clone()) } }
         s.loom.threads = kept
     }
-    let bell = s.loom.free.pop() catch { _ => 1 }
+    let bell = s.loom.free.pop() catch { _ => CROWD }
     s.loom.threads.push(Thread { id, bell })
     s.loom.jobs.push((id, job))
     s.loom.fresh.push(id)
@@ -84,30 +85,55 @@ priv fn S.asked_to_stop(mut s: S, me: u64) -> bool {
     asked
 }
 
-/// Espera `f` dar um valor. `seconds` negativo: sem prazo.
+/// Espera `f` dar um valor. `seconds` negativo: sem prazo. `me` zero: quem espera não é uma tarefa daqui, e usa um sino emprestado.
 pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Fault } {
     let end = mono() + seconds
+    let (mine, lent): (u64, bool) = std.sync.Shared.with_mutex(st) { mut s => if s.thread(me) is .Some(i) { (s.loom.threads[i].bell, false) } else { (s.loom.free.pop() catch { _ => CROWD }, true) } }
+    // Posto na lista, o sino vai tocar uma vez, ou sai de lá com `unpost`: nunca sobra um toque nem um lugar.
+    let posted = false
     while true {
         // Entra na lista antes de olhar: o que mudar depois disso a acorda.
-        let bell: Option<u64> = std.sync.Shared.with_mutex(st) { mut s =>
-            if s.asked_to_stop(me) { return Option<u64>.None }
-            let mine: u64 = if s.thread(me) is .Some(i) { s.loom.threads[i].bell } else { 1 }
-            s.loom.waiting.push(mine)
-            .Some(mine)
+        let goes = std.sync.Shared.with_mutex(st) { mut s =>
+            if s.asked_to_stop(me) { return false }
+            if !posted && mine != CROWD { s.loom.waiting.push(mine) }
+            true
         }
-        let .Some(mine) = bell else { fail Fault.Stopped }
+        if !goes {
+            unpost(a, st, mine, posted, lent)
+            fail Fault.Stopped
+        }
+        posted = mine != CROWD
         let got = std.sync.Shared.with_mutex(st, f)
         wake(a, st)
-        if move got is .Some(r) { return r }
-        if seconds < 0.0 {
-            a.bells[mine].acquire(1)
-            continue
+        if move got is .Some(r) {
+            unpost(a, st, mine, posted, lent)
+            return r
         }
-        let left = end - mono()
-        if left <= 0.0 { fail Fault.Late }
-        let _ = a.bells[mine].acquire_timeout(1, std.time.nanos((std.num.min(left, 1.0e6) * 1.0e9).to_u64() + 1))
+        let left = if seconds < 0.0 { 1.0e6 } else { std.num.min(end - mono(), 1.0e6) }
+        if left <= 0.0 {
+            unpost(a, st, mine, posted, lent)
+            fail Fault.Late
+        }
+        // Sem sino livre, olha de novo de tempos em tempos.
+        if mine == CROWD { left = std.num.min(left, 0.05) }
+        if a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1)) { posted = false }
     }
     fail Fault.Late
+}
+/// Fim da espera. Se alguém já tirou o sino da lista, o toque dele está a caminho: é gasto aqui.
+priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64, posted: bool, lent: bool) {
+    if mine == CROWD { return }
+    let taken = std.sync.Shared.with_mutex(st) { mut s =>
+        if !posted { return false }
+        for i in 0..s.loom.waiting.len() { if s.loom.waiting[i] == mine {
+            s.loom.waiting[i] = s.loom.waiting[s.loom.waiting.len() - 1]
+            s.loom.waiting.truncate(s.loom.waiting.len() - 1)
+            return false
+        } }
+        true
+    }
+    if taken { a.bells[mine].acquire(1) }
+    if lent { std.sync.Shared.with_mutex(st) { mut s => s.loom.free.push(mine) } }
 }
 /// Espera sem prazo.
 pub fn wait_for<R>(a: App, st: view Shared<Mutex<S>>, me: u64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Stopped } {
@@ -147,7 +173,10 @@ priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
     let job: Option<Job> = locked(a, st) { mut s =>
         for i in 0..s.loom.jobs.len() { if s.loom.jobs[i].0 == id {
             let one = s.loom.jobs.remove(i) catch { _ => return .None }
-            return if s.asked_to_stop(id) { .None } else { .Some(one.1.clone()) }
+            if !s.asked_to_stop(id) { return .Some(one.1.clone()) }
+            // O que quem a abriu guardou por ela sai aqui, já que o corpo não vai correr.
+            if one.1 is .Speak(_) { s.speak_ends(id) }
+            return .None
         } }
         .None
     }
@@ -156,7 +185,7 @@ priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
         if s.thread(id) is .Some(i) {
             s.loom.threads[i].over = true
             s.loom.threads[i].stopped = done is .Err(_)
-            s.loom.free.push(s.loom.threads[i].bell)
+            if s.loom.threads[i].bell != CROWD { s.loom.free.push(s.loom.threads[i].bell) }
         }
         s.stir()
     }

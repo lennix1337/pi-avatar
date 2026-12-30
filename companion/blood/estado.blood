@@ -35,7 +35,7 @@ pub fn Rules.new() -> Rules fails { Broken } {
 /// O que não muda. `data`: a pasta com personas, vozes e jogos; `models`: a dos modelos; `weights`: a do Hugging Face; `reserve`: a da voz reserva; `env` e `path`: o que os programas filhos recebem.
 pub struct App {
     cfg: Config, data: str, models: str, weights: str, reserve: str, path: str, env: Vec<str>, token: str, tls: u64, games_at: str, by_sound: bool
-    bells: Vec<std.sync.Semaphore>, rules: Rules, cuts: Cuts, body: Anatomy, tones: Tones, lips: Lips, spoken: Option<Spoken>, vad: Model, net: Option<NameNet>
+    bells: Vec<std.sync.Semaphore>, rules: Rules, cuts: Cuts, body: Anatomy, tones: Tones, lips: Lips, spoken: Option<Spoken>, vad: Option<Model>, net: Option<NameNet>
 }
 /// Tudo o que muda, atrás de uma tranca só. `talk_writer`: a tarefa em que o modelo escreve a resposta em curso.
 pub struct S {
@@ -62,6 +62,7 @@ fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World }
         .SettleLater(wait) => {
             rest(a, st, me, wait)?
             locked(a, st) { mut s =>
+                if s.bodies.settling != me { return }
                 s.bodies.settling = 0
                 s.settle_in(0.0)
             }

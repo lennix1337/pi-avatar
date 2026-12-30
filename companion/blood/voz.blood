@@ -81,7 +81,8 @@ fn S.mic_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
     let raw = std.enc.base64_decode_vec(bytes_of(msg.text("pcm")), .Standard) catch { _ => return }
     let audio: Vec<f32> = Vec.with_capacity(raw.len() / 2)
     for i in 0..raw.len() / 2 { audio.push((raw[2 * i].to_u16() | (raw[2 * i + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0f32) }
-    if s.mic_at(id) is .None { s.voice.mics.push(Mic { body: id, vad: Vad.new(a.vad), ear: if a.by_sound { .Some(Ear.new()) } else { .None }, segmenter: Segmenter.new() }) }
+    let .Some(vad) = a.vad else { return }
+    if s.mic_at(id) is .None { s.voice.mics.push(Mic { body: id, vad: Vad.new(vad), ear: if a.by_sound { .Some(Ear.new()) } else { .None }, segmenter: Segmenter.new() }) }
     let at = s.mic_at(id) ?? 0
     s.voice.mics[at].to_her = msg.yes("to_her")
     let threshold: f64 = if s.voice.speaks.len() > 0 { WHILE_SPEAKING } else { 0.5 }
@@ -315,6 +316,7 @@ fn S.wait_for_him(mut s: S) { if s.lesson.on && s.voice.speaks.len() == 0 && s.v
 fn no_take(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     rest(a, st, me, WAIT_S)?
     locked(a, st) { mut s =>
+        if s.voice.waiting != me { return }
         s.voice.waiting = 0
         if s.lesson.on && s.voice.speaks.len() == 0 {
             let line = s.lesson_silence()
@@ -340,6 +342,8 @@ fn S.speak_at(s: S, id: u64) -> Option<u64> {
     for i in 0..s.voice.speaks.len() { if s.voice.speaks[i].task == id { return .Some(i) } }
     .None
 }
+/// Sai da fila, tenha tocado ou não: a que fica na frente cala todas as outras.
+fn S.speak_ends(mut s: S, id: u64) { if s.speak_at(id) is .Some(i) { let _ = try { s.voice.speaks.remove(i)? } } }
 /// Uma fala nova entra na fila; uma toca por vez, na ordem.
 pub fn S.speak(mut s: S, text: str, emotion: str, lang: str, laugh: str) -> u64 {
     let id = s.spawn(.Speak(Line { text: text.clone(), emotion: emotion.clone(), lang: lang.clone(), laugh: laugh.clone() }))
@@ -352,7 +356,7 @@ fn speak(a: App, st: view Shared<Mutex<S>>, me: u64, line: Line) needs { World }
     let done = try { play(a, st, me)? }
     locked(a, st) { mut s =>
         s.stop(maker)
-        if s.speak_at(me) is .Some(i) { let _ = try { s.voice.speaks.remove(i)? } }
+        s.speak_ends(me)
         s.wait_for_him()
         // Fala que ela puxou não abre a escuta.
         if s.voice.speaks.len() == 0 && mono() < s.voice.talking_until {

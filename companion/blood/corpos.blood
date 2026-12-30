@@ -333,7 +333,8 @@ fn push_all(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, data: [u8]) ->
     let at: u64 = 0
     while at < data.len() {
         if !ready(raw, true, 1.0) {
-            if (locked(a, st) { mut s => s.link_gone(id) }) { return false }
+            // Quem não lê e já teve o outro lado encerrado não segura a conexão.
+            if (locked(a, st) { mut s => if s.link(id) is .Some(i) { s.bodies.links[i].gone || s.bodies.links[i].over } else { true } }) { return false }
             continue
         }
         let n = std.os.Libc.write(raw, data[at..std.num.min(data.len(), at + 262_144)]) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }

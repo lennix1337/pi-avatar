@@ -43,6 +43,16 @@ fn options(args: [str]) -> Options {
     o
 }
 
+/// Um modelo sem o qual ela ainda conversa por escrito.
+fn opened(path: str) -> Option<Model> needs { World } {
+    match try { open_model(path, 1, 1)? } {
+        .Ok(m) => .Some(m)
+        .Err(e) => {
+            note("companion.speech", "sem ouvir o microfone: ${e.what}")
+            .None
+        }
+    }
+}
 /// Junta tudo o que o serviço precisa e nunca mais muda.
 fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Broken } {
     let profile = if o.profile.is_empty() { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/pi-avatar" } else { o.profile.clone() }
@@ -67,7 +77,7 @@ fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Brok
     App {
         token, tls: tls_roots(), data: o.data.clone(), models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
         path: std.sys.Env.var("PATH") ?? "/usr/bin:/bin", env, games_at: "http://${c.remote.host}:${c.remote.games_port}", by_sound: c.remote.name_by_sound && net is .Some(_), bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
-        lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: open_model("$models/silero_vad.onnx", 1, 1)?, net, cfg: c
+        lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: opened("$models/silero_vad.onnx"), net, cfg: c
     }
 }
 /// O que ela sabe ao abrir: a memória do disco e as primeiras tarefas.

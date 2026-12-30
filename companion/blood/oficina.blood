@@ -83,21 +83,24 @@ fn heard_text(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> str needs 
 // --- a escuta
 
 fn ear_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
-    let l = open_listener("${a.models}/parakeet", (a.cfg.remote.threads + 1).to_i32()) catch { e => {
-        note("companion.speech", "sem a escuta: ${e.what}")
-        std.sys.Process.exit(1)
-        return
-    } }
-    let _ = l.hear(Vec<f32>.filled(MIC_SR, 0.0)) catch { _ => "" }
-    Heavy.trim()
-    note("companion.speech", "escuta pronta")
+    let ear: Option<Listener> = .None
+    match try { open_listener("${a.models}/parakeet", (a.cfg.remote.threads + 1).to_i32())? } {
+        .Ok(l) => {
+            let _ = l.hear(Vec<f32>.filled(MIC_SR, 0.0)) catch { e => e.what }
+            Heavy.trim()
+            note("companion.speech", "escuta pronta")
+            ear = .Some(l)
+        }
+        // Sem ela, a conversa por escrito e o pet continuam.
+        .Err(e) => note("companion.speech", "sem a escuta: ${e.what}")
+    }
     while true {
         let (id, work) = next_order(a, st, me, EAR)?
         if work is .Hear(audio) {
-            let text = l.hear(audio) catch { e => {
+            let text = if ear is .Some(l) { l.hear(audio) catch { e => {
                 note("companion.speech", "não transcrevi: ${e.what}")
                 ""
-            } }
+            } } } else { "" }
             locked(a, st) { mut s =>
                 s.deliver(id, .Text(trimmed(text)))
                 s.finish(id)
