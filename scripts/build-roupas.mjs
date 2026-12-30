@@ -10,7 +10,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
-import { RING, HIPS, WAIST_Y, armSkin, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
 const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -158,12 +158,45 @@ async function unseen(drawn) {
   return sharp(data, { raw: info });
 }
 
+// ---------------------------------------------------------------- her lap
+const FRONT = /^Skirt_([0167])_(\d)/;
+const hangs = (skin) => skin.some(([joint]) => FRONT.test(joint));
+/**
+ * Seated, a skirt covers her thighs and hangs over her knees, as the dress of neve.vrm does (`OVER_KNEE` in build-neve.mjs). For each leg a bone
+ * turns with the thigh, and one inside it turns back by as much: what is left moves the cloth and does not turn it. `outfit.lap`: `way`, how far
+ * up and forward the hem goes when she sits, in metres; `from` and `to`, how far below her waist the cloth begins to go, and goes all the way.
+ * Behind her the cloth folds on the seat: her outfits have the bones for it, which the pet turns by less than a quarter of the thigh each.
+ */
+function coverLap(outfit) {
+  const { way: [up, forward], from, to } = outfit.lap;
+  const between = [0, -(up + forward) / 2, (up - forward) / 2];
+  outfit.bones ??= [];
+  for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
+    const crease = [x, 0.925, 0.075];
+    outfit.bones.push({ name: `LapTurn_${s}`, parent: HIPS, at: crease, follows: [`J_Bip_${s}_UpperLeg`, 1] }, { name: `LapWay_${s}`, parent: `LapTurn_${s}`, at: add(crease, between), follows: [`J_Sec_${s}_SkirtFront_01`, 1] });
+  }
+  outfit.follows = { Skirt_0_0: ["J_Sec_L_SkirtFront_01", 0.78], Skirt_7_0: ["J_Sec_R_SkirtFront_01", 0.78] };
+  for (const part of outfit.parts) part.skin = part.skin.map((skin, i) => {
+    const [x, y, z] = part.pos[i];
+    const d = WAIST_Y - y;
+    const theta = Math.atan2(x, z - axisZ(d));
+    const front = smooth(-0.80, 0, cos(theta));
+    const gone = min(1, max(0, d - from) / (to - from));
+    if (!front || !skin.some(([joint]) => /^Skirt_/.test(joint))) return skin;
+    const left = smooth(-0.55, 0.55, sin(theta));
+    const sway = 0.15 * smooth(0.5, 1, gone);
+    const still = skin.map(([joint, w]) => [joint.startsWith("Skirt_") ? HIPS : joint, w]);
+    return mixSkins([[skin, 1 - front + front * gone * sway + 1e-6], [still, front * (1 - gone)], [[["LapWay_L", left], ["LapWay_R", 1 - left]], front * gone * (1 - sway) + 1e-6]]);
+  });
+}
+
 // ---------------------------------------------------------------- writing
 async function build(name) {
   const outfit = await (await import(`./roupas/${name}.mjs`)).default(kit);
-  // In front her skirts hang from the bones that turn at the crease of the hip, and over her thighs most of the cloth goes with them.
-  for (const part of outfit.parts) if (part.skin.some((skin) => skin.some(([joint]) => /^Skirt_[0167]_/.test(joint)))) part.skin = part.skin.map((skin) => mixSkins(skin.flatMap(([joint, w]) => {
-    const [, chain, k] = /^Skirt_([0167])_(\d)/.exec(joint) ?? [];
+  if (outfit.lap) coverLap(outfit);
+  // In front a hem hangs from the bones that turn at the crease of the hip, and over her thighs most of the cloth goes with them.
+  for (const part of outfit.parts) if (part.skin.some(hangs)) part.skin = part.skin.map((skin) => mixSkins(skin.flatMap(([joint, w]) => {
+    const [, chain, k] = FRONT.exec(joint) ?? [];
     if (!chain) return [[[[joint, 1]], w]];
     const lap = k === "1" ? (/[07]/.test(chain) ? 0.70 : 0.62) : 0;
     return [[[[`SkirtFront_${chain}_${k}`, 1]], w * (1 - lap)], [[[chain < 2 ? "Lap_L" : "Lap_R", 1]], w * lap + 1e-6]];
@@ -225,9 +258,11 @@ async function build(name) {
   // New bones come after hers, so that every number of hers stays.
   const nodes = structuredClone(base.nodes);
   const bones = new Map(baseBones);
-  for (const { name: bone, parent, at } of outfit.bones ?? []) {
+  const turnsWith = ([source, weight]) => ({ extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: nodes.findIndex((n) => n.name === source), weight } } } } });
+  for (const [bone, follows] of Object.entries(outfit.follows ?? {})) Object.assign(nodes.find((n) => n.name === bone), turnsWith(follows));
+  for (const { name: bone, parent, at, follows } of outfit.bones ?? []) {
     (nodes.find((n) => n.name === parent).children ??= []).push(nodes.length);
-    nodes.push({ name: bone, translation: sub(at, bones.get(parent)) });
+    nodes.push({ name: bone, translation: sub(at, bones.get(parent)), ...(follows && turnsWith(follows)) });
     bones.set(bone, at);
   }
   const nodeOf = (bone) => { const i = nodes.findIndex((n) => n.name === bone); if (i < 0) throw new Error(`no bone ${bone}`); return i; };

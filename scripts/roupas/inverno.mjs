@@ -134,7 +134,7 @@ export default function inverno(kit) {
   }
 
   return {
-    under: neck,
+    under: neck, lap: { way: [0.285, 0.25], from: 0.06, to: 0.40 },
     parts, bones: bones.map(({ t, ...b }) => b), springs,
     wear: {
       ...keepAt("plait"),

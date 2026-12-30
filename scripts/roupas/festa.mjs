@@ -37,8 +37,6 @@ export default async function festa(kit) {
   tulle(0.445, -0.014, 34, 0.030, "Tulle");
   tulle(0.418, -0.006, 28, 0.026, "Tulle");
   const FLUTES = 14;
-  // One more in front that stays with the hips: seated, it closes the lap between her knees.
-  wear(sheet(60, 8, (u, v) => { const theta = (u - 0.5) * 0.9 * PI, d = 0.03 + 0.29 * v; return { pos: skirtPoint(theta, d, 0.010 * smooth(0, 0.4, v) * sin(u * 2 * PI * 11), 0.55), uv: [u * 0.45, 0.004 + 0.74 * v], skin: [[HIPS, 1]] }; }, outward), "Tulle");
   const skirt = ring(FLUTES * 14, 14, (theta) => 0.385 - 0.012 * cos(theta), (u, v, d) => 0.008 * grow(d) + 0.050 * max(0, d - 0.02) * (0.5 + 0.5 * cos(u * 2 * PI * FLUTES)) ** 0.8);
   wear(skirt, "Skirt");
   wear(inside(skirt, 0.0015), "SkirtInside");
@@ -129,7 +127,7 @@ export default async function festa(kit) {
   wear({ ...legs, uv: legs.uv.map(([u, v]) => [u * 0.24, 0.6 + v * 0.35]) }, "Stockings");
 
   return {
-    parts,
+    parts, lap: { way: [0.165, 0.25], from: 0.045, to: 0.28 },
     wear: {
       ...keepAt("flower", "back", "plait"),
       Body: [{ keep: ([x, y]) => y > 1.262 && abs(x) < 0.058 }, { keep: ([x, y]) => y > 1.19 && y < 1.29 && abs(x) > 0.045 && abs(x) < 0.12, as: "Veil" }, { keep: ([x]) => abs(x) > 0.5, as: "Hands" }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.99, as: "Stockings" }],
