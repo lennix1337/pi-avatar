@@ -239,7 +239,7 @@ static HRESULT STDMETHODCALLTYPE dt_query(IDropTarget *t, REFIID id, void **o) {
 static ULONG STDMETHODCALLTYPE dt_ref(IDropTarget *t) { (void)t; return 1; }
 static FORMATETC hdrop = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 static void over_at(int kind, POINTL p, int data) { POINT s = {p.x, p.y}, c = s; ScreenToClient(g.hwnd, &c); tell((Event){kind, c.x, c.y, s.x, s.y, 0, data}); }
-static HRESULT STDMETHODCALLTYPE dt_enter(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *e) { (void)t; (void)k; has_files = IDataObject_QueryGetData(d, &hdrop) == S_OK; *e = has_files ? DROPEFFECT_COPY : DROPEFFECT_NONE; if (has_files) over_at(EV_HOVER, p, 1); return S_OK; }
+static HRESULT STDMETHODCALLTYPE dt_enter(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *e) { (void)t; (void)k; /* Her own drag marks the window: it does not fall back on her. */ has_files = !GetPropW(g.hwnd, L"rika.drag") && IDataObject_QueryGetData(d, &hdrop) == S_OK; *e = has_files ? DROPEFFECT_COPY : DROPEFFECT_NONE; if (has_files) over_at(EV_HOVER, p, 1); return S_OK; }
 static HRESULT STDMETHODCALLTYPE dt_over(IDropTarget *t, DWORD k, POINTL p, DWORD *e) { (void)t; (void)k; (void)p; *e = has_files ? DROPEFFECT_COPY : DROPEFFECT_NONE; return S_OK; }
 static HRESULT STDMETHODCALLTYPE dt_leave(IDropTarget *t) { (void)t; if (has_files) tell((Event){EV_HOVER}); has_files = 0; return S_OK; }
 static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *t, IDataObject *d, DWORD k, POINTL p, DWORD *e) {

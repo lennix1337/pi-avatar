@@ -88,7 +88,8 @@ pub struct Renderer {
     /// Size of what she is drawn in, before supersampling. 0 by 0: none yet.
     priv out_size: (u32, u32)
     priv strip: (u32, u32)
-    priv last_frame: u64
+    /// When she was drawn last, in nanoseconds.
+    pub last_frame: u64
     pub metrics: RenderMetrics
     /// `--frames-file`
     pub logs_frames: bool
@@ -425,5 +426,11 @@ pub fn save(path: str) -> bool needs { std.sys.Fs, rika.Host } {
     try { std.sys.Fs.write(path, px)? } catch { _ => return false }
     true
 }
-/// Without its alpha.
-priv fn apart(c: u8, a: u32) -> u8 { if a == 0 { 0 } else { std.num.min<u32>((c.to_u32() * 255 + a / 2) / a, 255).to_u8() } }
+/// Without its alpha, that was multiplied in linear light.
+priv fn apart(c: u8, a: u32) -> u8 {
+    if a == 255 { return c }
+    if a == 0 { return 0 }
+    let x: f32 = c.to_f32() / 255.0
+    let linear = std.f32.min((if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }) * 255.0 / a.to_f32(), 1.0)
+    std.f32.round((if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * std.f32.pow(linear, 1.0 / 2.4) - 0.055 }) * 255.0).to_u8()
+}

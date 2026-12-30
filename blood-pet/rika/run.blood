@@ -114,7 +114,6 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
     s.refresh_characters()
     if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) }
     let window = rika.Host.window()
-    let _ = rika.parcel.accepts(window)
     let pixels: Vec<u8> = Vec.filled(4096, 0u8)
     let _ = rika.ui.Paint.icon(mut pixels[0..4096])
     let tray: Option<rika.tray.Tray> = rika.tray.Tray.new(APP_NAME, 32, 32, pixels, tray_menu(s.tray_state))
@@ -132,18 +131,6 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
 
         // What he does with the mouse on her.
         while rika.next_event() is .Some(e) { mouse(mut s, w, window, e, mut over_sheet) }
-        while rika.parcel.next_drop() is .Some(drop) {
-            match drop {
-                .Over(over) => rika.parcel.sees_file(mut s, over)
-                .Files(files) => {
-                    if files.len() == 1 && std.text.lower(files[0]).ends_with(".vrm") {
-                        rika.parcel.sees_file(mut s, false)
-                        s.add_character(w, files[0])
-                    } else { rika.parcel.give_file(mut s, w.net, files) }
-                }
-            }
-        }
-
         let quit = false
         if tray is .Some(icon) {
             while icon.event() is .Some(e) { if e is .Menu(id) { quit = menu(mut s, w, id) || quit } }
@@ -220,7 +207,6 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
     }
     emit_measurement_report(c, r.metrics, c.measure_secs is .Some(_))
     if s.card_shown { let _ = rika.ui.Paint.card_hide() }
-    rika.parcel.refuses(window)
     if tray is .Some(icon) { icon.close() }
 }
 
@@ -258,6 +244,14 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
     let (x, y) = (e.sx, e.sy)
     let (px, py) = (x.to_f32(), y.to_f32())
     match e.kind {
+        rika.EV_HOVER => rika.parcel.sees_file(mut s, e.data != 0)
+        rika.EV_FILES => {
+            let files = rika.dropped_files()
+            if files.len() == 1 && rika.characters.is_vrm(files[0]) {
+                rika.parcel.sees_file(mut s, false)
+                s.add_character(w, files[0])
+            } else { rika.parcel.give_file(mut s, w.net, files) }
+        }
         rika.EV_DOUBLE => {
             if !s.play.is_on() {
                 // A slow second click may have opened the card already: undo it.
@@ -280,12 +274,14 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             if e.data == 0 || s.play.has_him() { return }
             if !s.drag_active {
                 if s.press_origin_px is .Some(o) {
-                    let thresh = std.num.max(rika.pet_state.scaled_px(rika.pet_state.DRAG_THRESHOLD_DIP, s.scale), 4).to_f32()
+                    let thresh = if over_sheet { rika.parcel.DRAG_AFTER * s.scale.to_f32() } else { std.num.max(rika.pet_state.scaled_px(rika.pet_state.DRAG_THRESHOLD_DIP, s.scale), 4).to_f32() }
                     if std.f32.hypot(px - o.0, py - o.1) >= thresh {
                         if over_sheet {
                             // The file goes with his pointer, not she.
                             s.press_origin_px = .None
-                            if rika.parcel.drags_out(mut s, window) { return }
+                            s.press_window_pt = .None
+                            let _ = rika.parcel.drags_out(mut s, window)
+                            return
                         }
                         s.drag_active = true
                         if s.is_big() { s.stream.grab(o.0.to_i32(), o.1.to_i32(), s.view.frame) } else { s.pet.start_drag(o.0, o.1) }

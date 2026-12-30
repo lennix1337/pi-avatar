@@ -47,7 +47,7 @@ pub fn Glb.open(path: str) -> Glb needs { std.sys.Fs } fails { Broken } {
             let name = name_of(other, "uri")
             if name.is_empty() { fail Broken { why: "falta uma parte do arquivo" } }
             let dir = std.path.parent(path) ?? ""
-            let part = std.sys.Fs.read(std.path.join(dir, name)) catch { e => fail Broken { why: "não li $name: $e" } }
+            let part = std.sys.Fs.read(std.path.join(dir, name)) catch { std.sys.IoError { kind, .. } => fail Broken { why: "não li $name: $kind" } }
             if part.len() != num(other, "byteLength", FAR) { fail Broken { why: "$name mudou depois que esta roupa foi feita" } }
             while g.bin.len() % 4 != 0 { g.bin.push(0) }
             g.starts.push(g.bin.len())
