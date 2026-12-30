@@ -229,15 +229,18 @@ const corset = sheet(96, 9, (u, v, _, r) => {
 }, spineOut);
 gold.push(along3(steps(72).map((u) => { const t = (u - 0.5) * 2 * PI; return [t, corsetTop(t)]; }), 0.0030, 0.0016, { closed: true, calm: 0 }));
 
-// ---- the collar stands around her neck
+// ---- the collar stands around her neck, white, and ends in points like the petals of a flower
+const PETALS = 9;
+/** 1 at the tip of each, 0 between two; one of the gaps is in front. */
+const petal = (theta) => { const x = ((theta / (2 * PI)) * PETALS + 0.5 * PETALS + 20) % 1; return 1 - abs(2 * x - 1); };
 const neckRing = measureOut(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
 const collarAt = (theta, v, out = 0) => {
   const r = min(ringOn(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
-  const d = direction(theta);
-  return { at: [d[0] * r, 1.2570 + 0.0275 * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * r], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
+  const tip = 0.0215 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
+  return { at: [d[0] * wide, 1.2570 + tip + 0.0275 * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
 };
-const collar = sheet(44, 4, (u, v) => { const p = collarAt((u - 0.5) * 2 * PI, v); return { pos: p.at, skin: p.skin }; }, spineOut);
-for (const v of [0.04, 1]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
+const collar = sheet(PETALS * 8, 6, (u, v) => { const p = collarAt((u - 0.5) * 2 * PI, v); return { pos: p.at, skin: p.skin }; }, spineOut);
+for (const v of [0.04]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
 
 // ---- skirts
 const WAIST_Y = 0.992;
@@ -454,7 +457,7 @@ function sleeve(s) {
       const { middle, r } = profile[min(ROWS, round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS))];
       bone(`Sleeve_${s}_${k}_${j}`, j ? `Sleeve_${s}_${k}_${j - 1}` : `J_Bip_${s}_LowerArm`, [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r]);
     });
-    springs.push({ name: `Sleeve_${s}`, colliderGroups: [], joints: FALLS.map((_, j) => (j === 2 ? { node: `Sleeve_${s}_${k}_2` } : { node: `Sleeve_${s}_${k}_${j}`, hitRadius: 0.006, stiffness: j ? 0.35 : 0.8, gravityPower: 1.1, gravityDir: [0, -1, 0], dragForce: 0.32 })) });
+    springs.push({ name: `Sleeve_${s}`, colliderGroups: [], joints: FALLS.map((_, j) => (j === 2 ? { node: `Sleeve_${s}_${k}_2` } : { node: `Sleeve_${s}_${k}_${j}`, hitRadius: j ? 0.012 : 0.019, stiffness: j ? 0.35 : 0.8, gravityPower: 1.1, gravityDir: [0, -1, 0], dragForce: 0.32 })) });
   }
   /** What the threads on both sides of an angle do to a point so far out. */
   const threads = (a, out) => {
@@ -673,7 +676,7 @@ const plaits = [];
 // ---------------------------------------------------------------- paint
 // Two flat tones of each cloth and the colour of the lines drawn on it. `light` is a seam that catches the light.
 const WHITE = { lit: "#f5f3fa", shade: "#d3cce3", ink: "#776e9c" };
-const NAVY = { light: "#6660b0", lit: "#3b3785", shade: "#2a2666", ink: "#15123c" };
+const NAVY = { light: "#a08ae0", lit: "#6a51b4", shade: "#4e3990", ink: "#291b55" };
 const paint = {};
 const draw = (w, h, content, box) => png(sharp(svg(w, h, content, box)));
 const solid = (w, h, content, box) => png(sharp(svg(w, h, content, box)).removeAlpha());
@@ -775,7 +778,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     <rect x="${X(0) - front}" width="${front * 2}" height="${H}" fill="${WHITE.lit}"/><path d="M${X(0) - front} 0H${X(0) - front * 0.62}Q${X(0) - front * 0.75} 260 ${X(0) - front * 0.62} ${H}H${X(0) - front}Z M${X(0) - front} 0H${X(0) + front}V34H${X(0) - front}Z" fill="${WHITE.shade}"/>
     ${lace.map((y) => cross2(y, 1) + cross2(y, -1)).join("")}
     ${[1, -1].map((m) => `<path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.ink}" stroke-width="26"/><path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.shade}" stroke-width="20"/>${lace.map((y) => `<circle cx="${X(0) + m * front}" cy="${y}" r="10" fill="${GOLDEN[0]}"/><circle cx="${X(0) + m * front}" cy="${y - 1}" r="8" fill="${GOLDEN[1]}"/><circle cx="${X(0) + m * front}" cy="${y}" r="3.6" fill="${NAVY.ink}"/>`).join("")}`).join("")}`);
-  paint.collar = await solid(1024, 128, `<rect width="1024" height="128" fill="${NAVY.lit}"/><path d="M0 0H1024V44Q900 24 780 40T512 34T240 44T0 34Z" fill="${NAVY.shade}"/>${Array.from({ length: 12 }, (_, k) => crystal((k + 0.5) * 1024 / 12, 66, k % 2 ? 13 : 25, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}`);
+  paint.collar = await solid(1024, 128, `<rect width="1024" height="128" fill="${WHITE.lit}"/><rect y="84" width="1024" height="44" fill="${WHITE.shade}"/><rect y="0" width="1024" height="4" fill="${WHITE.ink}"/><rect y="15" width="1024" height="15" fill="${NAVY.lit}"/><rect y="28" width="1024" height="2.5" fill="${NAVY.ink}"/>`);
 }
 
 {
@@ -960,7 +963,7 @@ const covers = ([x, y, z]) => {
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
 const hidden = (v) => {
   const [x, y] = body.pos[v];
-  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.33;
+  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.285;
   if (y < SHAFT_TOP - 0.05) return true;
   return y > 0.955 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.pos[v]));
 };
