@@ -1,6 +1,24 @@
 # pi-avatar
 
-Pet de mesa nativo para Windows, escrito em [Blood](https://github.com/anomalyco/blood): um avatar 3D VRM que anda pela barra de tarefas, sobe nas janelas, conversa, brinca e reage ao seu harness de agentes (CI vermelho, PR mesclado, sua vez). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo.
+<!-- filme -->
+
+**Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme na cama de cristal dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
+
+Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo no Windows.
+
+![Carmim conversa, sobe num pilar de cristal, mostra o cartão, brinca, guarda um arquivo, assiste a um filme, dorme e patina](blood-pet/docs/carmim.jpg)
+
+## Personagens
+
+| | |
+| --- | --- |
+| **Carmim** | A maga de sangue. O gelo dela é cristal de sangue. |
+| **Neve** | A maga de gelo, com quatro roupas. |
+| **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
+
+A escolha fica no cartão, que abre com um clique nela.
+
+## O que tem aqui
 
 - `blood-pet/`: o pet. Como compilar, medidas e comparação no [README dele](blood-pet/README.md).
 - `rune-pet/`: o pet anterior, em Rust, com o mesmo comportamento. Fica como referência.
@@ -25,6 +43,4 @@ Para ligar o humor do pet a um harness, passe `--state-file caminho\estado.json`
 
 ## Medido
 
-RTX 4070 SUPER, contra o mesmo pet em Rust: abre em 535 ms (antes 1.188), usa 130 MB (antes 144) e 5 MB de disco (antes 29). A tabela inteira está no [README do pet](blood-pet/README.md).
-
-![brincadeiras e roupas](blood-pet/docs/brincar.jpg)
+RTX 4070 SUPER, contra o mesmo pet em Rust: abre em 535 ms (antes 1.188), usa 130 MB (antes 144) e 5 MB de disco (antes 29). A tabela inteira e as imagens lado a lado estão no [README do pet](blood-pet/README.md).

@@ -54,17 +54,17 @@ pub struct MoodPresentation {
 
 pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
     match mood {
-        .Worried => MoodPresentation { mood, pose: "think", expression: "sad", bubble_text: "CI vermelho!", accent_rgb: [239, 68, 68] }
-        .Celebrate => MoodPresentation { mood, pose: "cheer", expression: "happy", bubble_text: "PR mergeado!", accent_rgb: [16, 185, 129] }
-        .Wave => MoodPresentation { mood, pose: "wave", expression: "happy", bubble_text: "Sua vez!", accent_rgb: [245, 158, 11] }
+        .Worried => MoodPresentation { mood, pose: "think", expression: "sad", bubble_text: "CI vermelho!", accent_rgb: [255, 14, 24] }
+        .Celebrate => MoodPresentation { mood, pose: "cheer", expression: "happy", bubble_text: "PR mergeado!", accent_rgb: [101, 159, 84] }
+        .Wave => MoodPresentation { mood, pose: "wave", expression: "happy", bubble_text: "Sua vez!", accent_rgb: [222, 116, 27] }
         .Working => MoodPresentation {
             mood
             pose: "idle"
             expression: "neutral"
             bubble_text: if workers <= 1 { "1 worker ativo" } else { "$workers workers ativos" }
-            accent_rgb: [59, 130, 246]
+            accent_rgb: [200, 194, 182]
         }
-        .Sleep => MoodPresentation { mood, pose: "sit", expression: "relaxed", eyes_closed: true, bubble_text: "Zzz...", accent_rgb: [139, 92, 246] }
+        .Sleep => MoodPresentation { mood, pose: "sit", expression: "relaxed", eyes_closed: true, bubble_text: "Zzz...", accent_rgb: [78, 70, 63] }
     }
 }
 

@@ -57,6 +57,8 @@ Os dois programas fizeram as mesmas cenas, com o mesmo relógio, e as imagens fo
 
 ## Diferente do `rune-pet`
 
+- O tema: cartão, balões e ícone em tinta, osso e carmim (`rika/theme.blood`). As imagens acima são de antes dele.
+- A magia vem do modelo: com `asset.extras.magic: "blood"` no VRM, o gelo vira cristal de sangue. `asset.extras.arms_open` abre os braços dela, em radianos, para a mão não entrar na saia.
 - Ela acha a batida da música e dança. No `rune-pet` a captura do som do PC não entrega nada (cpal 0.18.2).
 - O ícone da bandeja volta quando o Explorer reinicia.
 - Enquanto ele arrasta um arquivo dos braços dela, ela continua se mexendo.

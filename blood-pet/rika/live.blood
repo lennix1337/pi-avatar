@@ -343,7 +343,7 @@ pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
     // The conversation owns the bubble (subtitles), and the open card says it all.
     if s.conv.is_active() || s.card_shown || s.is_big() { return .None }
     if s.active_mood() is .Some(m) { return .Some((m.bubble_text.clone(), m.detail.clone(), m.accent_rgb)) }
-    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [139u8, 92u8, 246u8])) }
+    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [78u8, 70u8, 63u8])) }
     .None
 }
 
