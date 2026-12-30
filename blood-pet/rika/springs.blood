@@ -41,6 +41,8 @@ pub struct Joint {
     /// The same place on the threads at both sides of it, and how far they are when the cloth is flat: cloth folds, it does not stretch.
     beside: [u32; 2]
     gaps: [f32; 2]
+    /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
+    lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
     rush: f32
     /// The most it bends from the joint before it: hair curves, it does not fold.
@@ -207,6 +209,10 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     if solid.is_there { tip = solid.clears(tip, j.radius) }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
+                if j.lies && solid.is_there {
+                    tip = solid.lies(tip, j.radius)
+                    tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                }
                 for i in j.first.to_u64()..j.last.to_u64() {
                     let w = st.walls[i]
                     let along = std.f32.clamp(tip.sub(w.from).dot(w.line) * w.inverse, 0.0, 1.0)
@@ -291,6 +297,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             let bent = hair && long > 0.0
             out.joints.push(Joint {
                 beside: [NONE; 2]
+                lies: hair && long > 0.0 && link > 0
                 gaps: [0.0; 2]
                 node: node.to_u32()
                 tail: nodes[after].at

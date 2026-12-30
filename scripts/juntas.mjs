@@ -6,6 +6,8 @@ const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
 /** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
 const TIP = [0.012, 0.007];
+/** So much of the arm at both sides of the joint goes with it: the end of a bent elbow is a knuckle, not the point of a blade. */
+const BLUNT = 0.013;
 
 /**
  * The arms of the VRoid samples are a fifth too long for the way she is drawn: hanging, her elbow has to be at her waist and her wrist where her legs
@@ -69,7 +71,7 @@ export function jointed(bones, skin, [x, y, z]) {
     if (own) {
       const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 1.15, 0.034, 0.062), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
       const share = bend(between([
-        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at, `Elbow_${s}`, true],
+        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at - BLUNT, `Elbow_${s}`, true], [at + BLUNT, `Elbow_${s}`, true],
         [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],
       ], far), `Elbow_${s}`, `ElbowTip_${s}`, smooth(-0.1, 0.8, (elbow[2] - z) / max(thick, 0.01)));
       swap(limb, share.map(([n, w]) => [n, w * own]));

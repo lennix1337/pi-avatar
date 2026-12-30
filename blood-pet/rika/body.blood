@@ -15,6 +15,10 @@ const MOST: f32 = 0.6
 /// An arm that hangs straighter than this is a doll's, in degrees; and the most a wrist bends.
 const LOCKED: f32 = 10.0
 const WRIST: f32 = 75.0
+/// How far what she wears on her upper arm stands off it, in metres: the mouth of a sleeve falls over it when she folds her arm.
+const WORN: f32 = 0.022
+/// Room for the thickness of a lock and for the lace it lies on, in metres.
+const LIES: f32 = 0.012
 const RING: f32 = 0.055
 /// Cloth and flesh give this much before it can be seen, in metres.
 const GIVES: f32 = 0.008
@@ -361,6 +365,16 @@ pub fn Shape.stand(b: Shape, m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> So
     out
 }
 
+/// Where a lock of hair that is at `p` ends up: on her chest or her back, never in them.
+pub fn Solid.lies(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
+    let p = at
+    for x in 1..4u64 {
+        let hit = s.shape.trunk[x].holds(s.at[x], s.turns[x], s.scale, p, r + LIES)
+        if hit.0 > 0.0 { p = p.add(hit.1.scale(hit.0)) }
+    }
+    p
+}
+
 /// Where cloth that is at `p` ends up: outside of her trunk and of both her arms.
 pub fn Solid.clears(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
     let p = at
@@ -370,7 +384,7 @@ pub fn Solid.clears(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
             let line = j[k + 1].sub(j[k])
             let on = j[k].add(line.scale(std.f32.clamp(p.sub(j[k]).dot(line) / std.f32.max(line.len2(), 0.000001), 0.0, 1.0)))
             let away = p.sub(on)
-            let room = (s.shape.arm[k] + r) * s.scale
+            let room = (s.shape.arm[k] + r + if k == 0 { WORN } else { 0.0 }) * s.scale
             if away.len2() < room * room { p = on.add(away.unit_or(rika.v3(0.0, 1.0, 0.0)).scale(room)) }
         }
     }

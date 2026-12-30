@@ -18,7 +18,7 @@ const VISIT: (f32, f32) = (70.0, 160.0)
 const COMES: f32 = 0.7
 /// Sitting on her it makes itself small, and leaves her face alone.
 const SMALLER: f32 = 0.74
-const INK_WIDE: f32 = 0.055
+const INK_WIDE: f32 = 0.032
 const WHITE: rika.V3 = rika.V3 { x: 1.0, y: 1.0, z: 1.0 }
 
 pub struct Familiar {
@@ -76,7 +76,7 @@ pub fn Familiar.feel(mut f: Familiar, bone: str -> Option<(rika.V3, rika.Q, f32)
     f.shoulders = .None
     if bone("leftUpperArm") is .Some(l) { if bone("rightUpperArm") is .Some(r) { if bone("neck") is .Some(n) {
         // At the end of her shoulder, before her hair.
-        f.shoulders = .Some([l.0.lerp(n.0, -0.12).add(rika.v3(0.0, 0.030, 0.0)), r.0.lerp(n.0, -0.12).add(rika.v3(0.0, 0.030, 0.0))])
+        f.shoulders = .Some([l.0.lerp(n.0, 0.10).add(rika.v3(0.0, 0.030, 0.0)), r.0.lerp(n.0, 0.10).add(rika.v3(0.0, 0.030, 0.0))])
     } } }
     if !f.settled() { return }
     if f.shoulders is .Some(s) { f.at = f.seat(s, f.big) }
@@ -85,7 +85,7 @@ pub fn Familiar.feel(mut f: Familiar, bone: str -> Option<(rika.V3, rika.Q, f32)
 /// It sits on her: it goes where she goes.
 priv fn Familiar.settled(f: Familiar) -> bool { ((f.mode is .Rests) || (f.mode is .Sleeps)) && (f.since >= 1.2 || (f.mode is .Sleeps)) }
 
-priv fn Familiar.seat(f: Familiar, s: [rika.V3; 2], big: f32) -> rika.V3 { s[if f.right { 1u64 } else { 0u64 }].add(rika.v3((if f.right { -1.0 } else { 1.0 }) * 0.050, size_of(big) * SMALLER * 0.62 - 0.026, 0.13)) }
+priv fn Familiar.seat(f: Familiar, s: [rika.V3; 2], big: f32) -> rika.V3 { s[if f.right { 1u64 } else { 0u64 }].add(rika.v3((if f.right { -1.0 } else { 1.0 }) * 0.022, size_of(big) * SMALLER * 0.62 - 0.026, 0.13)) }
 
 priv fn size_of(mix: f32) -> f32 { SIZE * (1.0 + (IN_BIG - 1.0) * mix) }
 

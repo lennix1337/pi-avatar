@@ -483,6 +483,15 @@ function sleeve(s) {
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
     return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [threads(a, out), free]]) };
   }, (p) => mul([0, p[1] - profile[ROWS / 2].middle[0], p[2] - profile[ROWS / 2].middle[1]], inward ? -1 : 1));
+  // The inside is shallow: not far from the mouth the lining closes around her arm. When she folds it, her upper arm and her hair are where the bell
+  // would be, and this keeps them out of sight.
+  const rowAt = (out) => profile[round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS)];
+  const MOUTH = 0.508, THROAT = 0.452, wide = rowAt(MOUTH), tight = rowAt(THROAT);
+  const closing = sheet(36, 5, (u, v) => {
+    const a = u * 2 * PI, out = lerp(THROAT, MOUTH, v ** 1.6), radius = lerp(0.014, wide.r - 0.0035 + 0.0085 * wide.open ** 1.7 * cos(a * FLUTES), v);
+    const middle = [0, 1].map((k) => lerp(tight.middle[k], wide.middle[k], v)), hangs = smooth(0.1, 0.8, v);
+    return { pos: [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius], uv: [u, 0.30 + 0.25 * v], skin: mixSkins([[tight.skin, 1 - hangs + 1e-6], [threads(a, out), hangs + 1e-6]]) };
+  }, () => [x0, 0, 0]);
   // From the hem hangs a thin veil in small waves; it moves with it.
   const last = profile[ROWS];
   const veil = sheet(96, 3, (u, v) => {
@@ -503,7 +512,7 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  return { outer: tube(0, 0, false), lining: tube(8, 0.0055, true), veil };
+  return { outer: tube(0, 0, false), lining: tube(8, 0.0055, true), closing, veil };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -984,7 +993,7 @@ const meshes = [
   ] },
   { name: "Body", parts: [
     ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),
-    ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.map((s) => s.lining), "sleeveLining"), ...wear(shoes, "shoes"),
+    ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.flatMap((s) => [s.lining, s.closing]), "sleeveLining"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
   { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
