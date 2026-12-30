@@ -1119,7 +1119,7 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.93, bust: 0.016 });
+const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.93, bust: 0.027 });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.86, wide: 0.86 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
