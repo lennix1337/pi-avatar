@@ -174,7 +174,8 @@ float4 shade(VsOut i, bool front) {
             float red = glow.r * pixel.y;
             lit = lerp(lit, lit * float3(1.0, 0.52, 0.50), red);
             lit = lerp(lit, float3(0.62, 0.10, 0.13), glow.b * smoothstep(0.35, 0.9, pixel.y) * 0.75);
-            key = min(key, 1.0 - smoothstep(0.35, 0.65, glow.g * pixel.z * 1.25));
+            // It thins out towards her eyes: an edge there would be a mask.
+            key = min(key, 1.0 - 0.75 * smoothstep(0.0, 1.0, glow.g * pixel.z * 1.25));
         }
         float3 dark = lit * shade_color.rgb;
         // Where the edge runs over skin the blood shows through it.
@@ -203,7 +204,7 @@ float4 shade(VsOut i, bool front) {
 float4 fs_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target { return float4(shade(i, front).rgb, 1); }
 // BLEND materials (iris, eye highlight), premultiplied for the transparent window.
 [RootSignature(ROOT)]
-float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); if (PASS == PASS_THROUGH) c.a *= 0.8; return float4(c.rgb * c.a, c.a); }
+float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); return float4(c.rgb * c.a, c.a); }
 // Her line has the colour of what it closes, much deeper.
 [RootSignature(ROOT)]
 float4 fs_line(VsOut i) : SV_Target {

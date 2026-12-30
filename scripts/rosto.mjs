@@ -253,7 +253,7 @@ const drawMouth = ({ fangs }) => svg(512, 256, `<rect width="512" height="256" f
 function drawMoods({ skin }) {
   const [bx, by] = skin.blush.at;
   const strokes = [-7.5, -4, -0.5, 3].map((d) => ink([[bx + d + 1.3, by + 3.6], [bx + d - 1.3, by - 3.2]], taper(0.95, 0.25, 0.55), "#0000ff")).join("");
-  return `<defs>${radialGradient("mb", [[0, "#f00", 1], [0.5, "#f00", 0.7], [1, "#f00", 0]])}${linearGradient("mg", [[0, "#0f0", 1], [0.72, "#0f0", 1], [1, "#0f0", 0]])}</defs>
+  return `<defs>${radialGradient("mb", [[0, "#f00", 1], [0.5, "#f00", 0.7], [1, "#f00", 0]])}${linearGradient("mg", [[0, "#0f0", 1], [0.42, "#0f0", 1], [1, "#0f0", 0]])}</defs>
     <g style="mix-blend-mode:screen"><rect x="-80" y="-124" width="160" height="72" fill="url(#mg)"/></g>
     <g style="mix-blend-mode:screen">${mirrored(`<ellipse cx="${bx - 6}" cy="${-by}" rx="30" ry="14" fill="url(#mb)"/>`)}<ellipse cx="0" cy="${-by - 1}" rx="24" ry="5" fill="url(#mb)" fill-opacity=".5"/></g>
     <g style="mix-blend-mode:screen">${mirrored(strokes)}</g>`;

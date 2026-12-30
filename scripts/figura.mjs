@@ -5,12 +5,13 @@ import { along, smooth } from "./pano.mjs";
 const { hypot, min, max, exp, abs, sign } = Math;
 
 /**
- * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `waist`; `bust`: how far forward, in metres.
+ * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `knees`, what is left of them; `waist`; `bust`: how far forward, in metres.
  * Gives a function that moves the parts of a mesh.
  */
-export function figure({ hips, thighs, calves, ankles, waist, bust }) {
+export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust }) {
   const round = [[0.74, hips], [0.86, hips], [0.95, 1 + (hips - 1) * 0.45], [1.03, waist], [1.09, 1], [1.14, 1]];
   const leg = [[0.06, 1], [0.13, ankles], [0.36, calves], [0.50, 1 + (thighs - 1) * 0.15], [0.70, thighs], [0.80, thighs]];
+  const knee = (y) => 1 - (1 - knees) * exp(-(((y - 0.495) / 0.060) ** 2));
   const move = ([x, y, z]) => {
     const [px, py, pz] = [x, y, z];
     // Around the trunk, down to where the legs part.
@@ -25,7 +26,7 @@ export function figure({ hips, thighs, calves, ankles, waist, bust }) {
     if (legs && py > 0.06) {
       const [ax, az] = [sign(px) * 0.073, along([[0.06, -0.03], [0.36, -0.042], [0.5, -0.012], [0.8, 0.0]], py)];
       const r = hypot(px - ax, pz - az) || 1e-6;
-      const push = (along(leg, py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
+      const push = (along(leg, py) * knee(py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
       if (sign(x) !== sign(px)) x = 0;
     }

@@ -52,7 +52,7 @@ const TINTA = `
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
       clara = mix(clara, clara * vec3(1., .52, .5), figura.r * humor.x); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * .75);
-      luz = min(luz, 1. - smoothstep(.35, .65, figura.g * humor.y * 1.25));
+      luz = min(luz, 1. - .75 * smoothstep(0., 1., figura.g * humor.y * 1.25));
     #endif
     vec3 escura = clara * shadeColorFactor;
     // Na beira da sombra, o sangue aparece sob a pele.
@@ -75,9 +75,6 @@ const TINTA = `
     col += figura * emissive;
   #endif
   col = saturate(col) * luzCor;
-  #ifdef ATRAVES
-    diffuseColor.a *= .8;
-  #endif
 
   `;
 

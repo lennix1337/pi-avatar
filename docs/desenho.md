@@ -22,7 +22,7 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 | Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
 | Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
 | Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 4,8 cm atrás, e o nariz não suja a bochecha |
-| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo a 80% |
+| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo por cima |
 | Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
 | Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
 | Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |

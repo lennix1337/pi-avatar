@@ -29,8 +29,11 @@ const outside = (k) => COLUMN(k % 5);
 const within = (k) => COLUMN(5 + (k % 2));
 const FINE = COLUMN(7);
 /** Her fringe, for `fringe` and `fringePaint`. */
-const CURTAIN = { slits: [[-0.86, 0, 0], [-0.52, 0.030, 0.0050], [-0.24, 0.022, 0.0034], [0.10, 0.032, 0.0056], [0.36, 0.020, 0.0032], [0.60, 0.028, 0.0046], [0.86, 0, 0]], ends: [[0.05, 0.5], [0.0, -0.3], [0.07, 0.3], [0.01, -0.2], [0.06, -0.4], [0.02, -0.5]],
-  hem: (theta) => -0.105 - 0.05 * theta ** 2, low: -0.26, fades: true };
+const CURTAIN = {
+  slits: [[-0.88, 0, 0], [-0.73, 0.018, 0.0026], [-0.58, 0.030, 0.0040], [-0.42, 0.020, 0.0026], [-0.27, 0.034, 0.0042], [-0.13, 0.018, 0.0024], [0.02, 0.028, 0.0036], [0.16, 0.038, 0.0046], [0.30, 0.019, 0.0024], [0.44, 0.031, 0.0040], [0.59, 0.021, 0.0028], [0.73, 0.028, 0.0036], [0.88, 0, 0]],
+  ends: [[0.08, 0.4], [0.02, 0.5], [0.055, 0.2], [0.0, 0.4], [0.05, -0.3], [0.09, 0.3], [0.03, -0.4], [0.07, -0.2], [0.0, -0.5], [0.05, -0.3], [0.015, -0.5], [0.08, -0.4]],
+  round: 0.085, hem: (theta) => -0.075 - 0.07 * theta ** 2, low: -0.26,
+};
 /** The height where the light lies on her head, and where the picture has it. */
 const BAND = SKULL[1] + UP * sin(0.60);
 const BAND_AT = 0.2;
@@ -274,9 +277,9 @@ export async function hairPaint() {
   const ovals = [oval(92, 6, 10, 40) + oval(124, -8, 7, 25) + oval(150, 20, 4.5, 14), "", oval(118, 0, 9, 34) + oval(148, 14, 5, 17), "", oval(134, 4, 6, 22)];
   const light = svg(W / 2, H / 2, `<rect width="${W}" height="${H}" fill="#000"/><filter id="s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><g fill="#b4b0b8" filter="url(#s)">${ovals.map((o, k) => column(k, o)).join("")}</g>`, `0 0 ${W} ${H}`);
   return { hair: await png(sharp(picture).removeAlpha()), hairLight: await png(sharp(light).removeAlpha()), ...await fringePaint({
-    wide: 0.86, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: ["#fee6dc", 30],
+    wide: 0.86, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: ["#f6e3e4", 14],
     // Above every slit the line goes on; two or three more follow the fall.
-    lines: [[-0.52, 0.14, 0.72, 1.0], [-0.24, 0.07, 0.48, 0.9], [0.10, 0.16, 0.86, 1.1], [0.36, 0.05, 0.42, 0.9], [0.60, 0.12, 0.66, 1.0], [-0.38, 0.40, 0.92, 0.7], [0.24, 0.52, 1.0, 0.7]],
+    lines: [[-0.73, 0.08, 0.40, 0.8], [-0.58, 0.18, 0.72, 1.1], [-0.42, 0.10, 0.44, 0.8], [-0.27, 0.22, 0.96, 1.2], [-0.13, 0.08, 0.36, 0.8], [0.02, 0.16, 0.66, 1.0], [0.16, 0.25, 1.04, 1.2], [0.30, 0.09, 0.42, 0.8], [0.44, 0.19, 0.80, 1.1], [0.59, 0.11, 0.48, 0.8], [0.73, 0.16, 0.62, 1.0], [-0.35, 0.52, 1.02, 0.7], [0.23, 0.60, 1.10, 0.7], [0.52, 0.46, 0.94, 0.7], [-0.66, 0.44, 0.88, 0.7]],
     ovals: [[-0.56, 0.50, 1.0, 3.6], [-0.33, 0.52, 0.7, 2.2], [-0.06, 0.54, 1.3, 4.6], [0.01, 0.50, 0.7, 2.0], [0.42, 0.52, 1.1, 3.4]],
   }) };
 }
