@@ -1,4 +1,4 @@
-"""O que ela guarda das brincadeiras com ele na área de trabalho. Quem brinca é o corpo (rune-pet/src/play.rs); aqui fica o arquivo que ele deixou
+"""O que ela guarda das brincadeiras com ele na área de trabalho. Quem brinca é o corpo (blood-pet/rika/play.blood); aqui fica o arquivo que ele deixou
 nos braços dela e a decisão, quase sempre negativa, de comentar."""
 
 from __future__ import annotations

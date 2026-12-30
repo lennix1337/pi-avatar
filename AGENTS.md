@@ -1,7 +1,7 @@
 # pi-avatar
 
 A Rika: um avatar VRM que vive na área de trabalho. O pet é o `blood-pet/`, escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27.
-O `rune-pet/` (Rust) é o anterior, com o mesmo comportamento: serve de referência para comparar. **Mudança de comportamento entra no `blood-pet/`.**
+O anterior, em Rust, está no histórico do Git até a #119 (`git show 15e054b:rune-pet/`).
 
 - `companion/`: cérebro e voz, em Python. O contrato com os corpos é `companion/PROTOCOL.md`; quem muda uma mensagem muda os dois lados.
 - `web/`: o painel. `models/`, `models/anim/`, `poses.json`: o que os dois corpos leem. São gerados pelos `scripts/build-*.mjs`: mude o script, não o arquivo.

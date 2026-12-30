@@ -25,7 +25,6 @@ A escolha fica no cartão, que abre com um clique nela. As magias saem sozinhas 
 ## O que tem aqui
 
 - `blood-pet/`: o pet. Como compilar, medidas e comparação no [README dele](blood-pet/README.md).
-- `rune-pet/`: o pet anterior, em Rust, com o mesmo comportamento. Fica como referência.
 - `companion/`: o cérebro e a voz, em Python. O contrato com o pet está em `companion/PROTOCOL.md`.
 - `models/avatar.vrm`: modelo de exemplo (licença MIT da pixiv, em `models/avatar.vrm.LICENSE.txt`).
 - `models/neve.vrm` e `models/carmim.vrm`: as personagens da casa, geradas por `scripts/build-neve.mjs` e `scripts/build-carmim.mjs` (origem e licença no `.LICENSE.txt` de cada uma). Os scripts dividem `vroid.mjs` (leitura, tinta e gravação), `medidas.mjs` (roupa medida no corpo) e `pano.mjs` (costura e desenho).

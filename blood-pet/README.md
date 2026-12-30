@@ -1,7 +1,7 @@
 # Rika em Blood
 
-O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27. Faz o que o `rune-pet` faz, com os mesmos argumentos, os mesmos
-modelos e o mesmo `pet.json`. Lê `../models` e `../poses.json`.
+O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27. Lê `../models` e `../poses.json`.
+Ele tomou o lugar de um pet em Rust (`rune-pet`), que está no histórico do Git até a #119.
 
 - `rika/*.blood`: toda a lógica, do esqueleto à conversa.
 - `rika/win/*.c`, `*.cpp`: só a conversa com o Windows (janela e Direct3D 12, letras, som, teclas, OCR, bandeja, arrastar arquivos).
@@ -20,7 +20,7 @@ pwsh blood-pet/scripts/compilar.ps1    # blood-pet/target/pi-avatar.exe
 
 `--test-instance` abre uma segunda, sem tocar na que está em uso.
 
-## Medido contra o `rune-pet`
+## Medido contra o pet em Rust
 
 Os dois pets completos, no mesmo PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), em voltas alternadas de 10 s, sem jogo e sem compilação. Mediana.
 
@@ -42,7 +42,7 @@ Os dois pets completos, no mesmo PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), e
 - A tabela é da 0.0.26. A 0.0.27, em voltas alternadas com ela, deu o mesmo dentro da variação: abrir em 563 contra 557 ms, 130 contra 130 MB andando (`docs/medidas/0.0.27.jsonl`; `b26` e `b27` são as versões).
 - Roteiro em `scripts/medir.ps1`, dados em `docs/medidas/completos.jsonl`.
 
-## Igual ao `rune-pet`
+## Igual ao pet em Rust
 
 Os dois programas fizeram as mesmas cenas, com o mesmo relógio, e as imagens foram comparadas ponto a ponto. Rust à esquerda, Blood à direita.
 
@@ -55,11 +55,11 @@ Os dois programas fizeram as mesmas cenas, com o mesmo relógio, e as imagens fo
 ![rosto](docs/rosto.jpg)
 ![cartão e fala](docs/texto.jpg)
 
-## Diferente do `rune-pet`
+## Diferente do pet em Rust
 
 - O tema: cartão, balões e ícone em tinta, osso e carmim (`rika/theme.blood`). As imagens acima são de antes dele.
 - A magia vem do modelo: com `asset.extras.magic: "blood"` no VRM, cada peça de `rika/ice.blood` é desenhada por `rika/blood.blood` (sangue líquido, laca, osso e carne em `win/props.hlsl`), e o que ela segura troca `ice_x` por `blood_x` em `models/anim/props.json`. As magias só da Neve estão em `rika/winter.blood`. `asset.extras.arms_open` abre os braços dela, em radianos, para a mão não entrar na saia.
-- Ela acha a batida da música e dança. No `rune-pet` a captura do som do PC não entrega nada (cpal 0.18.2).
+- Ela acha a batida da música e dança. No Rust a captura do som do PC não entrega nada (cpal 0.18.2).
 - O ícone da bandeja volta quando o Explorer reinicia.
 - Enquanto ele arrasta um arquivo dos braços dela, ela continua se mexendo.
 
