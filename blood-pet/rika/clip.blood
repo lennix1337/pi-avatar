@@ -113,6 +113,8 @@ pub struct Clip {
     pub fade_out: f32
     pub emotions: Vec<rika.protocol.EmotionKind>
     pub weight: f32
+    /// Only for who stands this way, by the clip of `Motion.stance`; empty when it is for all.
+    pub of: str
     /// The face it is made with.
     pub face: Option<rika.protocol.EmotionKind>
     /// `[time, open, round]` and `[time, left, right]` lids.
@@ -234,6 +236,7 @@ pub fn Clip.read(g: File, entry: std.json.Value, kind: str, goes: bool) -> Clip 
         fade_out: rika.wire.real_or(entry, "out", 0.25)?
         emotions
         weight: std.f32.max(rika.wire.real_or(entry, "weight", 1.0)?, 0.0)
+        of: rika.wire.text_or(entry, "of", "")?
         face: rika.protocol.EmotionKind.from_name(rika.wire.text_or(entry, "face", "")?)
         mouth: rika.wire.keys3_or(entry, "mouth")?
         eyes: rika.wire.keys3_or(entry, "eyes")?
@@ -365,9 +368,10 @@ priv fn Clip.fill(mut c: Clip, g: File) fails { rika.Broken } {
             }
         }
     }
-    // She stays where the pet puts her: only the sway around the clip's own middle is kept. A clip that goes
-    // somewhere already has its way taken out.
-    if !c.goes {
+    // She stays where the pet puts her. What she does standing is made on the same two feet, and her hips go over one or the other;
+    // of the rest only the sway around the clip's own middle is kept. A clip that goes somewhere already has its way taken out.
+    let stands = c.kind == .Idle || c.kind == .Talk || (c.kind == .Gesture && !c.looped)
+    if !c.goes && !stands {
         let middle = rika.ZERO
         for h in c.hips { middle = middle.add(h) }
         middle = middle.scale(1.0 / count.to_f32())

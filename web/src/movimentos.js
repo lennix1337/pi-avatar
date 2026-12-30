@@ -98,7 +98,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       if (falando && (trocar -= dt) < 0) conversa();
       brincou -= dt;
       if (pilha.length) proxima = VARIA[0] + random() * (VARIA[1] - VARIA[0]);
-      else if ((proxima -= dt) < 0) { const nome = sortear([...dotipo('idle'), ...(comOrbe() && brincou < 0 ? dotipo('orb') : [])].filter((n) => n !== REPOUSO && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome && orbita(nome)) brincou = BRINCA + random() * BRINCA; if (nome) por(nome, 'acaso', { vezes: 1 }); }
+      else if ((proxima -= dt) < 0) { const nome = sortear([...dotipo('idle'), ...(comOrbe() && brincou < 0 ? dotipo('orb') : [])].filter((n) => n !== REPOUSO && !catalogo()[n].of && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome && orbita(nome)) brincou = BRINCA + random() * BRINCA; if (nome) por(nome, 'acaso', { vezes: 1 }); }
       const resta = { pernas: 1, tronco: 1, bracos: 1 };
       for (let i = pilha.length - 1; i >= 0; i -= 1) {
         const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out || (c.toca && !c.toca())) c.saindo = true;
