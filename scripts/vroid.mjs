@@ -356,6 +356,9 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
     const limb = (from, to, radius) => colliders.push({ node: names.indexOf(from), shape: { capsule: { offset: [0, 0, 0], radius, tail: sub(at(to), at(from)) } } }) - 1;
     colliderGroups.push({ name: `arm_${side}`, colliders: [limb(elbow, wrist, 0.022), limb(wrist, finger, 0.036)] });
   }
+  // Her skull and her jaw, for a collar that stands around her neck.
+  const head = names.indexOf("J_Bip_C_Head");
+  if (head >= 0) colliderGroups.push({ name: "head", colliders: [[[0, 0.104, -0.014], 0.100], [[0, 0.052, 0.022], 0.056]].map(([offset, radius]) => colliders.push({ node: head, shape: { sphere: { offset, radius } } }) - 1) });
   const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {

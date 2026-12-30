@@ -19,6 +19,11 @@ const GROSSURA = 0.026, LARGURA = 0.055;
 /** O quanto cada pedaço de um fio da manga dobra, em radianos: pano pende, não vira do avesso. */
 const DOBRA_MANGA = [0.62, 0.55];
 
+/** A cabeça é tão longe do meio quanto a malha diz, em tantas direções em volta e tantas de cima a baixo; e do osso ao meio dela, em metros. */
+const VOLTA = 16, DESCE = 8, MEIO = 0.095;
+/** O pescoço cede esta parte do que um braço entra na cabeça, até este tanto, em radianos. */
+const CEDE_PESCOCO = 0.4, PENDE = 0.35;
+
 const TRONCO = ['hips', 'spine', 'chest', 'upperChest'], LADOS = [['left', 1], ['right', -1]];
 const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z), soma = (a, b, k = 1) => a.clone().addScaledVector(b, k), menos = (a, b) => a.clone().sub(b);
 const gira = (q, p) => p.clone().applyQuaternion(q), vezes = (a, b) => a.clone().multiply(b), volta = (q) => q.clone().invert(), limita = (x, a = 0, b = 1) => min(b, max(a, x));
@@ -30,7 +35,7 @@ const ate = (todos, parte) => { if (!todos.length) return 0; todos.sort((a, b) =
  * As mesmas regras do pet, em `body.blood` e `rig.blood`; mudou lá, mude aqui.
  */
 export function criarSolido() {
-  let vrm, corpo, desvio, mangas = [], porCima = 0;
+  let vrm, corpo, desvio, mangas = [], porCima = 0; const cedeu = v();
   const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), cru = (nome) => vrm.humanoid.getRawBoneNode(nome);
 
   /** Mede-se de pé, de braços abertos, pela malha que veste. */
@@ -38,25 +43,29 @@ export function criarSolido() {
     vrm.scene.updateWorldMatrix(true, true);
     const nomes = [...TRONCO, 'neck', 'head', ...LADOS.flatMap(([l]) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand'].map((p) => l + p))]; if (nomes.some((n) => !osso(n))) return undefined;
     const base = vrm.scene.matrixWorld.clone().invert(), lugar = Object.fromEntries(nomes.map((n) => [n, osso(n).getWorldPosition(v()).applyMatrix4(base)]));
-    const donos = new Map(nomes.map((n) => [cru(n), n])), braco = { LowerArm: [], Hand: [] }, pontas = [], fatias = Object.fromEntries([...TRONCO, 'head'].map((n) => [n, []])), p = v();
+    const donos = new Map(nomes.map((n) => [cru(n), n])), braco = { LowerArm: [], Hand: [] }, pontas = [], cima = [], jeitos = Array.from({ length: VOLTA * DESCE }, () => []), meio = v(0, MEIO).add(lugar.head), fatias = Object.fromEntries(TRONCO.map((n) => [n, []])), p = v();
     vrm.scene.traverse((o) => {
       if (!o.isSkinnedMesh) return;
       const { position: lugares, skinIndex: quais, skinWeight: pesos } = o.geometry.attributes;
+      const feito = [o.material].flat()[0]?.name ?? '', cabelo = /^(Hair(?!Pin)|Fringe|Plait)/.test(feito), pele = /^(Face|Body)/.test(feito);
       for (let i = 0; i < lugares.count; i += 3) {
         let c = 0; for (let k = 1; k < 4; k += 1) if (pesos.getComponent(i, k) > pesos.getComponent(i, c)) c = k;
-        if (pesos.getComponent(i, c) < 0.5) continue;
-        const nome = donos.get(o.skeleton.bones[quais.getComponent(i, c)]); if (!nome) continue;
+        const nome = donos.get(o.skeleton.bones[quais.getComponent(i, c)]), firme = pesos.getComponent(i, c) >= 0.5;
+        if (cabelo || (pele && firme && nome === 'head')) { p.fromBufferAttribute(lugares, i).sub(meio); const longe = p.length(); if (longe > 0.001 && (!cabelo || (p.y > -0.03 && longe < 0.18))) { const [a, d] = direcao(p.divideScalar(longe)); jeitos[min(DESCE - 1, Math.floor(d)) * VOLTA + (Math.floor(a + 0.5) % VOLTA)].push(longe); } }
+        if (!nome || !firme) continue;
         p.fromBufferAttribute(lugares, i).sub(lugar[nome]);
         if (fatias[nome]) fatias[nome].push([p.x, p.y, p.z]);
-        else if (nome === 'leftLowerArm' || nome === 'leftHand') { const parte = nome.slice(4); braco[parte].push(Math.hypot(p.y, p.z)); if (parte === 'Hand') pontas.push(p.x); }
+        else if (nome === 'leftUpperArm') cima.push(Math.hypot(p.y, p.z)); else if (nome === 'leftLowerArm' || nome === 'leftHand') { const parte = nome.slice(4); braco[parte].push(Math.hypot(p.y, p.z)); if (parte === 'Hand') pontas.push(p.x); }
       }
     });
-    const altura = { hips: lugar.spine.y - lugar.hips.y, spine: lugar.chest.y - lugar.spine.y, chest: lugar.upperChest.y - lugar.chest.y, upperChest: lugar.neck.y - lugar.upperChest.y, head: 0.2 };
+    const altura = { hips: lugar.spine.y - lugar.hips.y, spine: lugar.chest.y - lugar.spine.y, chest: lugar.upperChest.y - lugar.chest.y, upperChest: lugar.neck.y - lugar.upperChest.y };
     const fatia = (n) => { const t = fatias[n], frente = ate(t.map((q) => q[2]), 0.93), tras = ate(t.map((q) => q[2]), 0.07); return { meio: v(0, 0, (frente + tras) / 2), larga: ate(t.map((q) => abs(q[0])), 0.9), funda: (frente - tras) / 2, baixo: n === 'hips' ? -0.08 : 0, alto: altura[n] }; };
     const f = Object.fromEntries(Object.keys(fatias).map((n) => [n, fatia(n)]));
     // A cintura tem pouco que é só dela: é o que está entre o quadril e o peito.
     for (const [n, a, b] of [['spine', 'hips', 'chest'], ['chest', 'spine', 'upperChest']]) { const menor = min(f[a].larga, f[b].larga) * 0.8; if (f[n].larga < menor) Object.assign(f[n], { larga: menor, funda: min(f[a].funda, f[b].funda) * 0.85, meio: f[a].meio.clone().lerp(f[b].meio, 0.5) }); }
-    return { lugar, fatias: [...TRONCO, 'head'].map((n) => f[n]), antebraco: ate(braco.LowerArm, CONTA), mao: ate(braco.Hand, CONTA), palma: ate(pontas, 0.95) };
+    // Onde nada foi medido, ela é como é em volta.
+    let cabeca = jeitos.map((t) => ate(t, 0.85)); for (let vez = 0; vez < DESCE; vez += 1) cabeca = cabeca.map((x, k, era) => { if (x) return x; const l = Math.floor(k / VOLTA) * VOLTA, i = k - l, perto = [era[l + ((i + 1) % VOLTA)], era[l + ((i + VOLTA - 1) % VOLTA)], era[k - VOLTA], era[k + VOLTA]].filter(Boolean); return perto.length ? perto.reduce((a, b) => a + b) / perto.length : 0; });
+    return { lugar, cabeca, braco: ate(cima, CONTA), fatias: TRONCO.map((n) => f[n]), antebraco: ate(braco.LowerArm, CONTA), mao: ate(braco.Hand, CONTA), palma: ate(pontas, 0.95) };
   }
 
   const dentro = (s, em, giro, p, r) => {
@@ -68,6 +77,19 @@ export function criarSolido() {
   };
   const naLinha = (b, k) => (k < 4 ? b.cotovelo.clone().lerp(b.pulso, 0.4 + 0.2 * k) : b.pulso.clone().lerp(b.nos, (k - 3) / 3)), grosso = (k) => (k < 4 ? corpo.antebraco : corpo.mao);
 
+  /** Para que lado do meio da cabeça, em lugares de `cabeca`. */
+  function direcao(d) { const a = (Math.atan2(d.x, d.z) / (2 * PI)) * VOLTA; return [a < 0 ? a + VOLTA : a, (acos(limita(d.y, -1, 1)) / PI) * DESCE]; }
+  /** Quanto um braço entra na cabeça, por onde sai, quanto pulso e cotovelo andam para ele andar um, e onde é. */
+  function naCabeca(em, giro, b) {
+    let pior = [0]; const meio = soma(em, gira(giro, v(0, MEIO)));
+    for (let k = 0; k < 11; k += 1) {
+      const f = [0.5, 0.75, 1][k], p = k < 3 ? b.ombro.clone().lerp(b.cotovelo, f) : k === 3 ? b.cotovelo.clone().lerp(b.pulso, 0.2) : naLinha(b, k - 4), fora = menos(p, meio), longe = fora.length(); if (longe > 0.25 || longe < 1e-4) continue;
+      fora.divideScalar(longe); const [a, d] = direcao(gira(volta(giro), fora)), i = Math.floor(a) % VOLTA, j = (i + 1) % VOLTA, desce = limita(d - 0.5, 0, DESCE - 1), l = min(Math.floor(desce), DESCE - 2), x = a - Math.floor(a), y = desce - l, c = corpo.cabeca, linha = (n) => c[n * VOLTA + i] * (1 - x) + c[n * VOLTA + j] * x;
+      const fundo = linha(l) * (1 - y) + linha(l + 1) * y + (k < 3 ? corpo.braco : k < 8 ? corpo.antebraco : corpo.mao) - longe; if (fundo > pior[0]) pior = [fundo, fora, k < 3 ? 1 / f : 1, k < 3 ? 1 / f : k === 3 ? 1 : 0.6, p];
+    }
+    return pior;
+  }
+
   /** Tronco e braços da pose de agora, a partir do quadril. */
   function ler() {
     const l = corpo.lugar, giros = [osso('hips').quaternion.clone()], em = [l.hips.clone()];
@@ -77,7 +99,7 @@ export function criarSolido() {
       const ombro = soma(base, gira(acima, menos(l[u], l[o]))), cima = vezes(acima, osso(u).quaternion), cotovelo = soma(ombro, gira(cima, menos(l[a], l[u]))), baixo = vezes(cima, osso(a).quaternion), pulso = soma(cotovelo, gira(baixo, menos(l[m], l[a]))), mao = vezes(baixo, osso(m).quaternion);
       return { lado, s, acima, ombro, cotovelo, pulso, giros: [cima, baixo, mao], nos: soma(pulso, gira(mao, v(s)), corpo.palma), um: l[u].distanceTo(l[a]), dois: l[a].distanceTo(l[m]) };
     });
-    return { giros: [...giros.slice(0, 4), giros[5]], em: [...em.slice(0, 4), em[5]], bracos };
+    return { giros: [...giros.slice(0, 4), giros[5]], em: [...em.slice(0, 4), em[5]], pescoco: em[4], bracos };
   }
 
   /** A mesma mão, com o pulso em `pulso` e o cotovelo tão perto de `cotovelo` quanto o braço deixa. */
@@ -106,11 +128,16 @@ export function criarSolido() {
     /** Depois que tudo já mexeu nos braços. `presas`: quanto cada mão, esquerda e direita, está presa a uma coisa e não desvia. `guardar(osso)` desfaz no quadro seguinte. */
     acomodar(dt, presas, guardar) {
       if (!corpo) return;
-      const { giros, em, bracos: era } = ler(), peito = giros[3], solto = era.map((b) => SOLTO * limita(((b.ombro.y - b.pulso.y) / max(b.pulso.distanceTo(b.ombro), 0.01) - 0.6) / 0.25)); let agora = era.map((b, i) => dobrar(b, b.pulso, b.cotovelo, solto[i]));
+      let { giros, em, pescoco, bracos: era } = ler(); const peito = giros[3], calma = desvio && dt > 0 ? 1 - exp(-dt / DESVIA) : 1;
+      // O braço que passa por cima da cabeça se apoia nela, e o pescoço cede.
+      const pende = v(); for (const b of era) { const [fundo, fora, , , p] = naCabeca(em[4], giros[4], b); if (fundo > CEDE) { const de = menos(p, pescoco); pende.addScaledVector(de.clone().cross(fora), (-CEDE_PESCOCO * (fundo - CEDE)) / max(de.lengthSq(), 0.004)); } }
+      if (pende.length() > PENDE) pende.setLength(PENDE); cedeu.lerp(gira(volta(peito), pende), calma);
+      if (cedeu.lengthSq() > 1e-6) { guardar(osso('neck')); osso('neck').quaternion.premultiply(new Quaternion().setFromAxisAngle(cedeu.clone().normalize(), cedeu.length())); ({ giros, em, bracos: era } = ler()); }
+      const solto = era.map((b) => SOLTO * limita(((b.ombro.y - b.pulso.y) / max(b.pulso.distanceTo(b.ombro), 0.01) - 0.6) / 0.25)); let agora = era.map((b, i) => dobrar(b, b.pulso, b.cotovelo, solto[i]));
       for (let vez = 0; vez < OLHADAS; vez += 1) {
         agora = agora.map((b, i) => {
-          let pior = [0]; for (let k = 0; k < 7; k += 1) { const p = naLinha(b, k); corpo.fatias.forEach((f, x) => { const bate = dentro(f, em[x], giros[x], p, grosso(k)); if (bate[0] > pior[0]) pior = bate; }); }
-          return pior[0] > CEDE / 2 ? dobrar(era[i], soma(b.pulso, pior[1], pior[0] - CEDE / 2), soma(b.cotovelo, pior[1], (pior[0] - CEDE / 2) * 0.6), solto[i]) : b;
+          let pior = naCabeca(em[4], giros[4], b); for (let k = 0; k < 7; k += 1) { const p = naLinha(b, k); corpo.fatias.forEach((f, x) => { const bate = dentro(f, em[x], giros[x], p, grosso(k)); if (bate[0] > pior[0]) pior = [...bate, 1, 0.6]; }); }
+          return pior[0] > CEDE / 2 ? dobrar(era[i], soma(b.pulso, pior[1], (pior[0] - CEDE / 2) * pior[2]), soma(b.cotovelo, pior[1], (pior[0] - CEDE / 2) * pior[3]), solto[i]) : b;
         });
         // Um braço no outro: o da frente sai mais, o de trás entra um pouco.
         // Mãos deitadas uma na outra: a face em comum, qual está por cima e quanto uma entra na outra. Não trocam de lugar enquanto se tocam.
@@ -128,7 +155,7 @@ export function criarSolido() {
         }
         if (funda > 0.001) agora = agora.map((b, n) => dobrar(era[n], soma(b.pulso, face, funda * porCima * (n ? -1 : 1) * ((n ? -porCima : porCima) > 0 ? 0.85 : 0.15)), b.cotovelo, solto[n]));
       }
-      const k = desvio && dt > 0 ? 1 - exp(-dt / DESVIA) : 1, tras = volta(peito); desvio ??= [0, 1].map(() => ({ mao: v(), cotovelo: v() }));
+      const k = calma, tras = volta(peito); desvio ??= [0, 1].map(() => ({ mao: v(), cotovelo: v() }));
       era.forEach((b, i) => {
         const d = desvio[i], minha = 1 - presas[i]; d.mao.lerp(gira(tras, menos(agora[i].pulso, b.pulso)), k); d.cotovelo.lerp(gira(tras, menos(agora[i].cotovelo, b.cotovelo)), k);
         const feito = dobrar(b, soma(b.pulso, gira(peito, d.mao), minha), soma(b.cotovelo, gira(peito, d.cotovelo), minha), 0); feito.giros[0] = dobradica(feito); const partes = ['UpperArm', 'LowerArm', 'Hand'].map((p) => osso(b.lado + p));

@@ -221,6 +221,7 @@ fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64)
     let nothing: Vec<rika.props.PropVertex> = []
     rika.play.draw_with_her(mut s, { b => t.model.bone_frame(t.rig, b) }, mut nothing)
     s.crew.feel({ b => t.model.bone_frame(t.rig, b) })
+    s.feel_floor({ b => t.model.bone_frame(t.rig, b) })
     let v = s.view
     let (rx, ry, rw, rh) = v.region()
     let lens = v.view_proj()
@@ -253,7 +254,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
         // Counted in whole sixtieths of a second.
         let when = (at.to_f32() * 60.0).to_u64().to_f32() / 60.0
         let what = l[cut + 1..l.len()].clone()
-        needs_bones = needs_bones || what.starts_with("hand") || what.contains("\"crew\"")
+        needs_bones = needs_bones || what.starts_with("hand") || what == "drop" || what.contains("\"skate\"") || what.contains("\"crew\"")
         // `hand x y [down|up]` moves a pointer that is not his: straight from one to the next.
         if what.starts_with("hand ") {
             let p: Vec<str> = [v.clone() for v in what.split(" ")]

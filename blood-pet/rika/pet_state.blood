@@ -469,6 +469,9 @@ pub struct PetStateMachine {
     priv lean: f32 = 0.0
     priv thrown_vy: f32 = 0.0
     priv tumble: Option<Tumble> = .None
+    /// How far towards him her feet are, and what she sits on, in metres, as her bones have it; and where her trail ended.
+    pub deep: (f32, f32) = middle()
+    priv trail_deep: f32 = 0.0
     /// For the captures: how she comes down from the next throw, on her ice.
     pub comes_down: str = ""
     priv window_candidates: Vec<WindowCandidate> = []
@@ -1226,6 +1229,8 @@ pub fn PetStateMachine.is_thrown(s: PetStateMachine) -> bool { if s.air is .Some
 /// Seconds until she has fallen `left` from here, up first when she goes up.
 priv fn until_floor(v: f32, left: f32, gravity: f32) -> f32 { (-v + std.f32.sqrt(std.f32.max(v * v + 2.0 * gravity * std.f32.max(left, 0.0), 0.0))) / gravity }
 
+priv fn middle() -> (f32, f32) { (0.0, 0.0) }
+
 /// Neither standing nor sitting anywhere yet.
 pub fn PetStateMachine.airborne(s: PetStateMachine) -> bool { s.mode is .Fall | .Climb }
 
@@ -1311,7 +1316,12 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
             if s.ice.last_trail() is .Some(t) { if t < 0.5 { older = t } }
             let fast: f32 = gone / std.f32.max(dt, 0.001) / s.hips_px()
             let spray: f32 = if s.is_doing("ice_brake") { std.f32.min(fast / 2.5, 1.0) } else { 0.0 }
-            s.ice.add(rika.ice.Piece.new(.Trail { back: s.skated, older, spray }, (her.0, her.1 - sole), 0.0, 0.9).mirrored(her.0 < was.0))
+            let to = if s.is_doing("land_sit") { s.deep.1 } else { s.deep.0 }
+            if older > 1.0 { s.trail_deep = to }
+            // It bends after her, and never jumps.
+            let before = s.trail_deep
+            s.trail_deep += std.f32.clamp(to - before, -0.35 * s.skated / s.hips_px(), 0.35 * s.skated / s.hips_px())
+            s.ice.add(rika.ice.Piece.new(.Trail { back: s.skated, older, spray }, (her.0, her.1 - sole), 0.0, 0.9).mirrored(her.0 < was.0).deeper(s.trail_deep, before))
             s.skated = 0.0
         }
     } else {

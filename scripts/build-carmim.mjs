@@ -3,7 +3,7 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
-import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
@@ -383,10 +383,11 @@ const collarAt = (u, v, extra = 0) => {
   return { theta, pos: [d[0] * r, 1.254 + height * v, spineZ(1.268) + d[2] * r - 0.006 * v] };
 };
 const collarSkin = (v) => mixSkins([[[[CHEST, 1]], 1 - smooth(0.05, 0.6, v) * 0.75], [[[NECK, 1]], smooth(0.05, 0.6, v) * 0.75 + 1e-6]]);
-const collarSheet = (extra, way) => sheet(56, 6, (u, v) => ({ pos: collarAt(u, v, extra).pos, skin: collarSkin(v) }), (p) => mul(spineOut(p), way));
+const collarStands = standing({ bone, springs }, CHEST, NECK, 13, (u, v) => collarAt(u, v).pos);
+const collarSheet = (extra, way) => sheet(56, 6, (u, v) => ({ pos: collarAt(u, v, extra).pos, skin: collarStands(u, v) }), (p) => mul(spineOut(p), way));
 const collar = { outer: collarSheet(0.0010, 1), inner: collarSheet(-0.0010, -1) };
 // Up one front edge of the collar, around its top, and down the other.
-silver.push(piping([...steps(6, (t) => [0, t]).slice(0, -1), ...steps(64, (t) => [t, 1]), ...steps(6, (t) => [1, 1 - t]).slice(1)].map(([u, v]) => { const p = collarAt(u, v); return { at: p.pos, out: direction(p.theta), skin: collarSkin(v) }; }), 0.0014));
+silver.push(piping([...steps(6, (t) => [0, t]).slice(0, -1), ...steps(64, (t) => [t, 1]), ...steps(6, (t) => [1, 1 - t]).slice(1)].map(([u, v]) => { const p = collarAt(u, v); return { at: p.pos, out: direction(p.theta), skin: collarStands(u, v) }; }), 0.0014));
 // A ribbon around her neck, where the collar of a shirt would be.
 const band = sheet(48, 2, (u, v) => { const theta = u * 2 * PI, d = direction(theta), r = min(ringAt(neckRing, theta), 0.056) + 0.0012; return { pos: [d[0] * r, 1.2715 + 0.0085 * v - 0.003 * cos(theta), spineZ(1.268) + d[2] * r], skin: collarSkin(0.45) }; }, spineOut);
 
@@ -828,14 +829,16 @@ const BLOOD = { base: "#c01b34", deep: "#7c1026", ink: "#33050f" };
  * One lock of hair: one tone, one deeper tone with a hard edge in an S down its side, and at most two lines in `lines`: [x, from, to] each, thick in
  * their middle. `dye`: from where to where its end goes over into blood. `shade`: [from, to, side], the S.
  */
-const lockColumn = (k, size, dye, lines, shade, colours = NIGHT) => {
+const lockColumn = (k, size, dye, lines, shade, colours = NIGHT, tongues) => {
   const w = size / 8;
   const x0 = k * w;
   const at = (x, y) => [x0 + x * w, y * size];
   const over = (id, a, b) => linearGradient(id, [[0, a], [dye[0], a], [lerp(...dye, 0.5), mixHex(a, b, 0.42)], [dye[1], b], [1, b]], `gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${size}"`);
   const run = (side, x) => (side > 0 ? x : 1 - x);
+  // The colour climbs along the strands, each to its own height: a level edge would be a sticker.
+  const climbs = tongues?.length ? `<path d="M${at(0, 1)}${tongues.map((high, i) => { const n = tongues.length, x = (i + 0.5) / n; return `L${at(i / n, 0.985)}Q${at(x - 0.25 / n, lerp(0.985, high, 0.6))} ${at(x, high)}Q${at(x + 0.25 / n, lerp(0.985, high, 0.6))} ${at((i + 1) / n, 0.985)}`; }).join("")}L${at(1, 1)}Z" fill="${BLOOD.base}"/>` : "";
   return `<svg x="${x0}" y="0" width="${w}" height="${size}" viewBox="${x0} 0 ${w} ${size}"><defs>${over(`l${k}`, colours.base, BLOOD.base)}${over(`d${k}`, colours.deep, BLOOD.deep)}</defs><rect x="${x0}" width="${w}" height="${size}" fill="url(#l${k})"/>
-    ${shade ? tone([0, 0.5, 1].map((f) => at(run(shade[2], 1.1), lerp(shade[0], shade[1], f))), steps(18, (f) => at(run(shade[2], 1.02 - 0.46 * smooth(0, 0.55, f) + 0.14 * f * sin(PI * 2.4 * f)), lerp(shade[0], shade[1], f))), `url(#d${k})`) : ""}
+    ${shade ? tone([0, 0.5, 1].map((f) => at(run(shade[2], 1.1), lerp(shade[0], shade[1], f))), steps(18, (f) => at(run(shade[2], 1.02 - 0.46 * smooth(0, 0.55, f) + 0.14 * f * sin(PI * 2.4 * f)), lerp(shade[0], shade[1], f))), `url(#d${k})`) : ""}${climbs}
     ${lines.map(([x, from, to, bend = 0.10]) => ink([at(x, from), at(x + bend, lerp(from, to, 0.5)), at(x + bend * 0.3, to)], w * 0.040, colours.ink, { root: from > 0.9 ? 1 : 0.05, tip: 0.02, belly: from > 0.9 ? 0.25 : 0.95 })).join("")}</svg>`;
 };
 const mixHex = (a, b, f) => `#${mix(rgb(a), rgb(b), f).map((x) => round(x).toString(16).padStart(2, "0")).join("")}`;
@@ -863,8 +866,8 @@ const shineColumn = (k, size, ring, dye, high, ovals, narrow = 1) => {
   paint.hairBack = await picture(`${BACK.map(([dye, lines, shade], k) => lockColumn(k, size, dye, lines, shade)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}${lockColumn(7, size, [0.70, 0.92], [[0.5, 1, 0.7]], null, { ...NIGHT, base: NIGHT.deep })}`);
   paint.hairBackLight = await picture(`${black}${BACK.map(([dye, , , ovals], k) => shineColumn(k, size, RING_V, dye, size * 0.017, ovals)).join("")}`);
   // The front: the locks before her ears.
-  const FRONT = [, , , , [[0.74, 0.95], [[0.52, 0.12, 0.60, 0.10]], [0.40, 1.0, 1], [[0.52, 0.1, 0.9], [0.66, 0.5, 0.5]]], [[0.74, 0.95], [], [0.46, 1.0, -1], [[0.50, 0.3, 0.8]]]];
-  paint.hairFront = await picture(`${FRONT.map(([dye, lines, shade], k) => lockColumn(k, size, dye, lines, shade)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}`);
+  const FRONT = [, , , , [[0.90, 1.0], [[0.52, 0.12, 0.60, 0.10]], [0.40, 1.0, 1], [[0.52, 0.1, 0.9], [0.66, 0.5, 0.5]], [0.90, 0.80, 0.87, 0.78, 0.89]], [[0.90, 1.0], [], [0.46, 1.0, -1], [[0.50, 0.3, 0.8]], [0.86, 0.79, 0.90, 0.82, 0.88]]];
+  paint.hairFront = await picture(`${FRONT.map(([dye, lines, shade, , tongues], k) => lockColumn(k, size, dye, lines, shade, NIGHT, tongues)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}`);
   paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.022, ovals)).join("")}`);
   Object.assign(paint, await fringePaint({
     wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem, colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#a8949f" },
