@@ -1,10 +1,10 @@
 name: rune-pet
 on:
   pull_request:
-    paths: [rune-pet/**, .github/workflows/rune-pet.yml]
+    paths: [rune-pet/**, models/**, poses.json, .github/workflows/rune-pet.yml]
   push:
     branches: [main]
-    paths: [rune-pet/**, .github/workflows/rune-pet.yml]
+    paths: [rune-pet/**, models/**, poses.json, .github/workflows/rune-pet.yml]
 permissions:
   contents: read
 concurrency:
