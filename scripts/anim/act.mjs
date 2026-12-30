@@ -1,6 +1,6 @@
 // Pose-to-pose acting on top of a living base: hands are placed by targets, feet stay planted, and
 // every joint further from the hips arrives a little later than the one before it. `loosen` is the last pass of every clip.
-import { BONES, FPS, Quaternion, SPINE, UPPER, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, rest, sample, still, turned, vectorOf, world } from "./motion.mjs";
+import { BONES, FPS, Quaternion, SPINE, UPPER, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, remap, rest, sample, still, turned, vectorOf, world } from "./motion.mjs";
 
 const SIDES = ["left", "right"], sign = (side) => (side === "left" ? 1 : -1);
 /** Ankles and turn-out of the shared standing stance: weight on the left leg, right foot a little ahead. */
@@ -20,9 +20,11 @@ const SHAPES = {
   thumb: { Index: [70, 90, 55], Middle: [74, 92, 58], Ring: [76, 92, 58], Little: [78, 90, 56], Thumb: [-34, -8, -10, -20], spread: 0 },
   pinch: { Index: [38, 48, 24], Middle: [58, 66, 38], Ring: [64, 70, 40], Little: [66, 70, 40], Thumb: [22, 18, 16, 26], spread: 0 },
   paw: { Index: [34, 74, 46], Middle: [36, 76, 48], Ring: [38, 78, 48], Little: [40, 78, 48], Thumb: [22, 20, 18], spread: 2 },
+  // Round an arm: the fingers over it, the thumb along it. And flat under one, out of sight.
+  wrap: { Index: [22, 34, 18], Middle: [26, 38, 20], Ring: [30, 40, 22], Little: [34, 40, 22], Thumb: [26, 14, 12, 8], spread: 2 },
   grip: { Index: [40, 52, 30], Middle: [44, 56, 32], Ring: [48, 58, 34], Little: [50, 58, 34], Thumb: [18, 16, 14, 18], spread: 0 },
   cup: { Index: [18, 26, 14], Middle: [20, 28, 15], Ring: [22, 29, 16], Little: [24, 30, 17], Thumb: [10, 10, 8, 10], spread: 0 },
-  heart: { Index: [30, 50, 34], Middle: [33, 52, 36], Ring: [32, 62, 42], Little: [40, 64, 42], Thumb: [-92, 4, 4, 74], spread: 0 },
+  heart: { Index: [39, 32, 38], Middle: [43, 36, 42], Ring: [49, 38, 42], Little: [55, 38, 40], Thumb: [-20, -20, -20, 90], spread: 0 },
 };
 const SPREAD = { Index: 1, Middle: 0.2, Ring: -0.6, Little: -1.4, Thumb: 0 };
 function curl(side, finger, joint, shape) {
@@ -102,14 +104,67 @@ function elbow(from, to, k) {
 export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
 
 /**
+ * What her shoulder blade adds to an arm, in degrees up and back: nothing until the arm leaves her side, then it climbs with the arm itself
+ * and not with the hand; it goes round to the front with an arm that reaches, and draws back with one that is over her shoulder.
+ */
+function girdle(side, w) {
+  const way = w[`${side}LowerArm`].p.clone().sub(w[`${side}UpperArm`].p).normalize().applyQuaternion(w.upperChest.q.clone().invert()), raised = (Math.acos(clamp(-way.y, -1, 1)) * 180) / Math.PI, ahead = ease((way.z - 0.25) / 0.65);
+  return { up: 14 * ease((raised - 25) / 115), back: 14 * ease((raised - 85) / 60) * (1 - ahead) - 9 * ahead };
+}
+/** What she takes up, the wider of the two bodies: [half her width, half her depth, how far before the bone its middle is, from, to], in metres (`--check-body` prints them). */
+const SOLID = { hips: [0.114, 0.106, 0.02, -0.08, 0.13], spine: [0.068, 0.068, 0.018, 0, 0.103], chest: [0.085, 0.08, 0.014, 0, 0.098], upperChest: [0.07, 0.084, 0.032, 0, 0.118], head: [0.09, 0.1, 0, 0, 0.2] };
+/** An arm that is asked for all of its length keeps some of the bend it had: a locked elbow is a doll's. */
+function short(goal, pose, side, whole, w) {
+  const from = w[`${side}UpperArm`].p, way = goal.clone().sub(from), far = way.length() / whole, free = 0.94, more = 0.045;
+  if (far > free) goal.copy(from).addScaledVector(way, (free + more * (1 - Math.exp((free - far) / more))) / far);
+}
+/** A wrist bends freely up to 45 degrees and then less and less, never past 58: the rest of what was asked for goes to the arm. */
+function eased(side, hand) {
+  const palm = V(sign(side)).applyQuaternion(hand), bent = Math.acos(clamp(palm.x * sign(side), -1, 1)), free = 0.785, more = 0.23; if (bent <= free) return;
+  hand.premultiply(new Quaternion().setFromAxisAngle(palm.cross(V(sign(side))).normalize(), bent - free - more * (1 - Math.exp((free - bent) / more))));
+}
+/** The way out of her for the forearm and the hand of one side, or nothing when they are clear: the same law as the live one, `Slice.holds` in `body.blood`. */
+function inside(side, w) {
+  const [elbow, wrist] = [w[`${side}LowerArm`].p, w[`${side}Hand`].p], knuckles = V(sign(side) * 0.056).applyQuaternion(w[`${side}Hand`].q).add(wrist); let worst = 0.002, way = null;
+  for (let k = 0; k < 7; k += 1) for (const [bone, [wide, deep, ahead, low, high]] of Object.entries(SOLID)) {
+    const p = k < 4 ? elbow.clone().lerp(wrist, 0.4 + 0.2 * k) : wrist.clone().lerp(knuckles, (k - 3) / 3), r = k < 4 ? 0.031 : 0.019, q = p.sub(w[bone].p).applyQuaternion(w[bone].q.clone().invert()), a = wide + r, b = deep + r, z = q.z - ahead;
+    if (q.y < low || q.y > high || Math.hypot(q.x / a, z / b) >= 1) continue;
+    const out = V(q.x / a, 0, z / b + clamp((z / b + 0.35) / 0.3) * 1.6).normalize(), u = (out.x / a) ** 2 + (out.z / b) ** 2, v = (q.x * out.x) / (a * a) + (z * out.z) / (b * b), far = (Math.sqrt(v * v - u * ((q.x / a) ** 2 + (z / b) ** 2 - 1)) - v) / u;
+    if (far > worst) { worst = far; way = out.multiplyScalar(far + 0.002).applyQuaternion(w[bone].q); }
+  }
+  return way;
+}
+/** The same arm with its wrist moved by `push`: the elbow goes along and keeps to its side, and the hand looks where it looked. */
+function nudge(m, i, side, push, w = world(m, i)) {
+  const [S, E, H] = ["UpperArm", "LowerArm", "Hand"].map((p) => w[`${side}${p}`]), a = E.p.distanceTo(S.p), b = H.p.distanceTo(E.p), way = H.p.clone().add(push).sub(S.p), far = clamp(way.length(), Math.abs(a - b) + 0.02, (a + b) * 0.995); way.normalize();
+  const on = (a * a - b * b + far * far) / (2 * far), out = E.p.clone().sub(S.p).addScaledVector(push, 0.6); out.addScaledVector(way, -out.dot(way)).normalize();
+  const elbow = S.p.clone().addScaledVector(way, on).addScaledVector(out, Math.sqrt(Math.max(0, a * a - on * on))), wrist = S.p.clone().addScaledVector(way, far), arc = (from, to) => new Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
+  const upper = arc(E.p.clone().sub(S.p), elbow.clone().sub(S.p)).multiply(S.q), carried = upper.clone().multiply(S.q.clone().invert()), lower = arc(H.p.clone().sub(E.p).applyQuaternion(carried), wrist.sub(elbow)).multiply(carried).multiply(E.q);
+  m.q[`${side}UpperArm`][i].copy(w[`${side}Shoulder`].q).invert().multiply(upper); m.q[`${side}LowerArm`][i].copy(upper).invert().multiply(lower); m.q[`${side}Hand`][i].copy(lower).invert().multiply(H.q);
+}
+/** Whatever an arm does on its way, it goes round her: first how far out each frame has to be, then all of it as one movement. */
+function around(m) {
+  for (const side of SIDES) {
+    if (m.held?.[side]) continue;
+    const trial = clone(m), at = (l, i) => l[m.loop ? ((i % m.n) + m.n) % m.n : clamp(i, 0, m.n - 1)];
+    const need = m.p.map((_, i) => { const sum = V(); for (let round = 0; round < 5; round += 1) { const way = inside(side, world(trial, i)); if (!way) break; sum.add(way); nudge(trial, i, side, way); } return sum; });
+    if (!need.some((v) => v.length() > 0.001)) continue;
+    const wide = need.map((_, i) => [-3, -2, -1, 0, 1, 2, 3].map((d) => at(need, i + d)).reduce((a, b) => (b.length() > a.length() ? b : a)));
+    wide.forEach((_, i) => { const v = V(); let n = 0; for (let d = -4; d <= 4; d += 1) { const k = Math.exp(-(d * d) / 6); v.addScaledVector(at(wide, i + d), k); n += k; } if (v.length() > 0.0005) nudge(m, i, side, v.divideScalar(n)); });
+  }
+}
+/** Looks before she moves: a head that is keyed with the hands sets out this much sooner, and is back in time before the end. */
+const sooner = (seconds) => (t) => t + 0.32 * ease(t / 0.18) * (1 - ease((t - 0.25) / (seconds * 0.6)));
+
+/**
  * Acts `seconds` of motion over `base`.
  * hips: [t, x, y, z] in cm; turns: { torso | look | bone: [t, x, y, z] } in degrees; left/right: [t, target | 0];
- * frames: t → more frames for the hands, such as the wall she climbs; fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
+ * lead: false when the keys of the look say already when it goes; frames: t → more frames for the hands, such as the wall she climbs; fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
  */
-export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb, frames }) {
+export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb, frames, lead = !loop && Boolean(left || right) }) {
   const n = Math.round(seconds * FPS) + (loop ? 0 : 1), period = loop ? seconds : undefined, m = still(n); m.loop = loop;
   const move = hips && track(hips, period), light = orb && track(orb, period), spin = [];
-  for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) spin.push([bone, share, late, track(keys, period)]);
+  for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) { const line = track(keys, period), when = sooner(seconds); spin.push([bone, share, late, lead && name === "look" ? (t) => line(when(t)) : line]); }
   const arms = Object.entries({ left, right }).filter(([, k]) => k).map(([side, keys]) => {
     const solid = keys.map((k, i) => [k[0], k[1] || keys.slice(i).find((x) => x[1])?.[1] || keys.slice(0, i).reverse().find((x) => x[1])[1]]), flat = (f) => track(solid.map(([t, s]) => [t, ...f(s)]), period);
     // On the way from one place to the next a hand keeps its distance from the shoulder: it swings, it does not cut across.
@@ -118,6 +173,7 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
     if (solid.some(([, k]) => !(k.frame in SHOULDER))) (m.held ??= {})[side] = true;
     return { side, s: sign(side), on: presence(keys, period), frames: solid, at: swung, turn: spun(solid.map(([t, s]) => [t, palmTurn(side, V(s.points[0] * sign(side), s.points[1], s.points[2]), V(s.palm[0] * sign(side), s.palm[1], s.palm[2]))]), period), pole: flat((k) => k.pole), roll: {} };
   });
+  const whole = rest().world.leftUpperArm.distanceTo(rest().world.leftLowerArm) + rest().world.leftLowerArm.distanceTo(rest().world.leftHand); let asked = 0;
   for (let i = 0; i < n; i += 1) {
     const t = i / FPS, b = sample(base, (from + t) * FPS);
     m.p[i].copy(b.p); for (const bone of BONES) m.q[bone][i].copy(b.q[bone]);
@@ -127,7 +183,7 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
       const up = clamp((a.at(t)[1] + 0.12 + (frames && a.frames[0][1].frame === "wall" ? frames(t).wall.p.y - 1.2 : 0)) / 0.45) * a.on(t) * (a.frames[0][1].frame === "hips" ? 0 : 1);
       // It dips before it goes up and goes a little too far before it stays: the bend of the way itself, seen from a moment ahead.
       const snap = (2 * a.on(t + 0.04) - a.on(t - 0.06) - a.on(t + 0.14)) * lean;
-      m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * (up * 13 + snap * 30))); m.q.spine[i].premultiply(deg(-snap * 14, 0, a.s * snap * 8)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
+      m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * snap * 30)); m.q.spine[i].premultiply(deg(-snap * 14, 0, a.s * snap * 8)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
     }
     const pose = { ...m, n: 1, p: [m.p[i]], q: Object.fromEntries(BONES.map((x) => [x, [m.q[x][i]]])) };
     for (const a of arms) {
@@ -140,11 +196,17 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
       const fr = blendAt(((t % (period ?? 1e9)) + 1e-6)), aim = ([x, y, z]) => V(x * a.s, y, z).applyQuaternion(fr.q), late = t - 0.05;
       // From her side to the front of her a hand goes round the skirt, not through it.
       const place = a.at(t); place[2] += 0.16 * (1 - a.on(t)) * clamp(place[2] / 0.15);
-      grab(pose, 0, side, aim(place).add(fr.p), aim(a.pole(t)), fr.q.clone().multiply(a.turn(late)), a.roll);
-      bones.forEach((x, j) => { const goal = pose.q[x][0].clone(); const k = a.on(t + 0.02 - j * 0.05); pose.q[x][0].copy(j === 1 ? elbow(before[j], goal, k) : before[j].slerp(goal, k)); });
+      if (a.on(t) > 0.99) asked = Math.max(asked, aim(place).add(fr.p).distanceTo(w[`${side}UpperArm`].p) / whole);
+      const goal = aim(place).add(fr.p); if (!m.held?.[side]) short(goal, pose, side, whole, w);
+      const reaches = () => { grab(pose, 0, side, goal, aim(a.pole(t)), fr.q.clone().multiply(a.turn(late)), a.roll); if (!m.held?.[side]) eased(side, pose.q[`${side}Hand`][0]); };
+      reaches();
+      const { up, back } = girdle(side, world(pose, 0)), k = a.on(t);
+      pose.q[`${side}Shoulder`][0].premultiply(deg(0, a.s * back * k, a.s * up * k)); reaches();
+      if (!m.held?.[side]) for (let round = 0; round < 4; round += 1) { const way = inside(side, world(pose, 0)); if (!way) break; goal.add(way); reaches(); }
+      bones.forEach((x, j) => { const goal = pose.q[x][0].clone(), k = a.on(t + 0.02 - j * 0.05); pose.q[x][0].copy(j === 1 ? elbow(before[j], goal, k) : before[j].slerp(goal, k)); });
     }
   }
-  continuous(m); fingers(m, shapes);
+  m.asked = arms.length ? Math.max(base.asked ?? 0, asked) : base.asked; continuous(m); fingers(m, shapes);
   return planted ? stand(m, { lift, feet }) : m;
 }
 
@@ -158,6 +220,19 @@ export function alive(m, k = 1, seed = 1) {
     m.q.head[i].premultiply(deg(hx(t) * 1.8 * k, yy(t) * 2.4 * k, hz(t) * 2 * k));
   }
   return continuous(m);
+}
+/**
+ * A gesture stays a moment where it is raised and slowest, for `seconds` more: time all but stops there, and nothing freezes. Gives back the
+ * new motion and what a moment of the old one became, for the props and the face that go with it.
+ */
+export function linger(m, seconds) {
+  const away = [], pace = []; let first; for (let i = 0; i < m.n; i += 1) { const w = world(m, i), h = SIDES.map((s) => w[`${s}Hand`].p.clone().sub(w.upperChest.p)); first ??= h; away.push(Math.max(...h.map((p, k) => p.distanceTo(first[k])))); pace.push({ h, q: w.head.q }); }
+  const top = Math.max(...away), at = (i) => pace[clamp(i, 0, m.n - 1)], speed = pace.map((_, i) => at(i + 2).h.reduce((s, p, k) => s + p.distanceTo(at(i - 2).h[k]), 0) + at(i + 2).q.angleTo(at(i - 2).q) * 0.12);
+  let best = -1; for (let i = 0; i < m.n; i += 1) if (away[i] > top * 0.7 && i > 0.25 * FPS && (best < 0 || speed[i] < speed[best])) best = i;
+  const slow = 0.08, edge = 0.14, long = seconds / (1 - slow) + edge, map = [0]; // seconds of the new one, by frame, as frames of the old one
+  for (let k = 0; map.at(-1) < m.n - 1; k += 1) { const t = (k - best) / FPS + edge / 2, inside = ease(t / edge) * (1 - ease((t - long) / edge)); map.push(Math.min(m.n - 1, map.at(-1) + 1 - (1 - slow) * inside)); }
+  const out = remap(m, map.length, (i) => map[i], false); out.asked = m.asked; out.held = m.held;
+  return { motion: out, when: (t) => { let k = map.findIndex((x) => x >= t * FPS - 1e-6); if (k < 0) k = map.length - 1 + (t * FPS - (m.n - 1)); return k / FPS; } };
 }
 /** Breath: chest opens, shoulders follow. */
 export function breathe(m, every = 3.6, k = 1) {
@@ -233,6 +308,7 @@ export function loosen(m) {
     const x = world(m, i), look = V(0, 0, 1).applyQuaternion(x.head.q), aside = Math.abs(Math.atan2(look.x, look.z)) * 180 / Math.PI, over = (Math.asin(look.y) * 180) / Math.PI - 19 - 50 * ease((30 - aside) / 12);
     if (over > 0) m.q.head[i].premultiply(turned(V(-look.z, 0, look.x).normalize().multiplyScalar(((-over * Math.PI) / 180) * (1 - ease((look.y - 0.7) / 0.25))).applyQuaternion(x.neck.q.clone().invert())));
   }
+  around(m);
   return continuous(m);
 }
 export { SPINE, clone, Quaternion };

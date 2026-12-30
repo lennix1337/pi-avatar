@@ -671,7 +671,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
                 named[CONV[i]] = true
             }
         }
-        if feels || b.eyes[0].abs() > 0.0001 || b.eyes[1].abs() > 0.0001 || b.life.offset(L_EYE)[1].abs() > 0.0001 {
+        if feels || b.motion.lead[0].abs() + b.motion.lead[1].abs() > 0.0001 || b.eyes[0].abs() > 0.0001 || b.eyes[1].abs() > 0.0001 || b.life.offset(L_EYE)[1].abs() > 0.0001 {
             named[L_EYE] = true
             named[R_EYE] = true
         }
@@ -717,6 +717,12 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
             }
             NECK => { extra[0] += 0.14 * b.droop * clip }
             SPINE | CHEST => { extra[0] += 0.06 * b.droop * clip }
+            L_EYE | R_EYE => {
+                if live {
+                    extra[0] += b.motion.lead[0]
+                    extra[1] += b.motion.lead[1]
+                }
+            }
             _ => {}
         }
         let base = b.pose_current.turn[bone]

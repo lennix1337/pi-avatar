@@ -4,7 +4,7 @@
 // A clip that stands leaves the shared stance and comes back to it; the ones that talk and sit are closed loops.
 import * as M from "./motion.mjs";
 import { BALL, STANCE, hand } from "./act.mjs";
-import { arm, armBeats, behind, belly, clasp, curl, fly, heart, mouth, moved, palmUp, pop, ready, rise, to, waist } from "./actions.mjs";
+import { arm, armBeats, behind, belly, clasp, claspOver, curl, fly, heart, mouth, moved, palmUp, pop, ready, rise, to, waist } from "./actions.mjs";
 
 const { PI, sin, cos, abs, max, min, hypot } = Math, RAD = PI / 180, SIDES = ["left", "right"];
 const FIELDS = ["x", "z", "turn", "ball", "air", "toe"];
@@ -30,13 +30,13 @@ const lids = (...keys) => keys.map(([t, v]) => [t, v, v]);
 
 // Hands. x grows away from the midline.
 const glass = hand("chest", [0.15, 0.185, 0.29], [0.02, 1, 0.1], [-0.05, 0, 1], [0.8, -1, -0.1]);
-const hem = hand("hips", [0.235, 0.01, 0.075], [0.25, -1, 0.15], [-0.3, 0.1, -1], [0.75, 0.1, -0.7]);
+const hem = hand("hips", [0.225, 0.02, 0.075], [0.25, -1, 0.15], [-0.3, 0.1, -1], [0.7, -0.3, -0.8]);
 const flung = (x = 0.36, y = 0.12, z = 0.1) => hand("chest", [x, y, z], [0.9, 0.5, 0.25], [-0.1, -0.6, 0.8], [0.4, -1, -0.35]);
 /** On the way round the skirt: in front of it, and beside it. */
 const before = hand("hips", [0.15, 0.05, 0.225], [-0.2, -0.35, 1], [-0.7, -0.6, 0], [0.85, -0.2, -0.7]), beside = hand("hips", [0.24, 0.0, 0.03], [0.1, -1, 0.2], [-0.9, 0, -0.3], [0.8, 0, -0.9]);
 const cradle = hand("chest", [-0.035, -0.135, 0.165], [-1, 0.12, 0.05], [0, 0.9, -0.45], [0.8, -0.7, -0.1]);
-/** Arms folded: the left one under the right. */
-export const under = hand("chest", [-0.045, -0.085, 0.178], [-1, 0.1, 0.02], [0.05, 0.25, -1], [0.95, -0.75, -0.15]), over = hand("chest", [-0.075, -0.03, 0.222], [-0.95, 0.25, -0.15], [0.1, -0.35, -1], [0.95, -0.75, 0]);
+/** Arms folded: the left hand goes out of sight under the right arm, and the right one rests round the left. */
+export const under = hand("chest", [-0.05, -0.108, 0.085], [-0.86, 0.3, -0.4], [0.35, 0.1, -0.9], [0.75, -1, 0.1]), over = hand("chest", [-0.05, -0.042, 0.132], [-0.86, 0.36, -0.36], [-0.3, -0.1, -0.95], [0.75, -0.9, 0.1]);
 
 const idle = (emotions, weight, make, more = {}) => ({ kind: "idle", emotions, weight, in: 0.5, out: 0.6, make, ...more });
 const talk = (emotions, weight, make, more = {}) => ({ kind: "talk", loop: true, emotions, weight, in: 0.5, out: 0.6, make, ...more });
@@ -145,7 +145,7 @@ export const idles = (pose) => ({
   idle_doze: idle(["bored", "relaxed", "sad", "neutral"], 0.5, () => {
     const eye = hand("head", [0.062, 0.004, 0.128], [-0.42, 1, -0.2], [-0.35, 0, -1], [0.8, -1, 0.3]);
     return pose(8.6, {
-      left: arm(8.6, [0.9, clasp], [3.95, moved(clasp, 0, -0.02)], [4.2, flung(0.27, -0.06, 0.15)], [4.9, moved(belly, 0.01, 0.01)], [7, moved(belly, 0.01, 0.01)]), right: arm(8.6, [0.95, moved(clasp, -0.005, 0.018, 0.012)], [3.95, moved(clasp, -0.005, 0, 0.012)], [4.2, flung(0.27, -0.03, 0.15)], [4.75, moved(ready, 0.02, 0.0)], [5.3, eye], [5.65, moved(eye, 0.012, -0.012)], [5.95, eye], [6.25, moved(eye, 0.012, -0.012)], [6.85, moved(ready, 0.02, 0.0)]),
+      left: arm(8.6, [0.9, clasp], [3.95, moved(clasp, 0, -0.02)], [4.2, flung(0.27, -0.06, 0.15)], [4.9, moved(belly, 0.01, 0.01)], [7, moved(belly, 0.01, 0.01)]), right: arm(8.6, [0.95, claspOver], [3.95, moved(claspOver, 0, -0.018)], [4.2, flung(0.27, -0.03, 0.15)], [4.75, moved(ready, 0.02, 0.0)], [5.3, eye], [5.65, moved(eye, 0.012, -0.012)], [5.95, eye], [6.25, moved(eye, 0.012, -0.012)], [6.85, moved(ready, 0.02, 0.0)]),
       fingers: { left: [[0, "relaxed"], [0.9, "soft"], [4.15, "open", 0.15], [4.9, "soft", 0.4], [7.6, "relaxed", 0.5]], right: [[0, "relaxed"], [0.9, "soft"], [4.15, "open", 0.15], [5.2, "paw", 0.4], [7.4, "relaxed", 0.5]] },
       hips: to(8.6, [1.4, 0.6, -0.6, 0], [2.4, 1.6, -1.2, 0.3], [2.8, 1.2, -0.8, 0], [3.7, 3, -2.6, 0.8], [3.98, 3.4, -3.4, 1], [4.2, 0.4, 1, -1.4], [4.6, 0, -0.6, -0.4], [5.6, -1, -0.6, 0], [7, -0.6, 0, 0]),
       turns: { torso: to(8.6, [1.4, 2, 0, 0], [2.4, 6, 1, -2], [2.75, 3, 0, 0], [3.9, 12, 2, -6], [4.2, -8, 0, 2], [4.7, 1, 0, 0], [5.6, 4, -2, 0], [6.8, -2, 0, 0]), look: to(8.6, [1.2, 2, 2, 2], [2.2, 14, 3, 5], [2.5, 15, 3, 6], [2.8, 2, 1, 2], [3.9, 25, 4, 9], [4.02, 27, 4, 10], [4.22, -9, 0, 0], [4.6, 1, 0, 0], [4.85, 1, -9, 0], [5.02, 1, 8, 0], [5.4, 9, -4, -4], [6.1, 9, -4, -5], [6.8, -2, 0, 0], [7.2, 0, 10, 3], [7.8, 1, 4, 3]), leftShoulder: to(8.6, [3.9, 0, 0, -5], [4.2, 0, 0, 12], [4.8, 0, 0, 0]), rightShoulder: to(8.6, [3.9, 0, 0, 5], [4.2, 0, 0, -12], [4.8, 0, 0, 0]) },
@@ -215,7 +215,7 @@ export const idles = (pose) => ({
   idle_tap: idle(["neutral", "bored", "angry", "smug", "confused"], 0.7, () => {
     const hits = [1.6, 1.95, 2.3, 2.65, 4.5, 4.8, 5.1, 5.4];
     return pose(7.4, {
-      left: arm(7.4, [0.46, before], [0.95, under], [6.1, under], [6.65, before]), right: arm(7.4, [0.52, moved(before, 0, 0.03, 0.02)], [1.05, over], [3.1, over], [6, over], [6.6, moved(before, 0, 0.03, 0.02)]), fingers: { left: curl("soft", 0.7, 6.6), right: [[0, "relaxed"], [0.8, "flat"], ...hits.flatMap((t) => [[t - 0.12, "soft", 0.15], [t + 0.05, "flat", 0.12]]), [6.8, "relaxed", 0.5]] },
+      left: arm(7.4, [0.46, before], [0.95, under], [6.25, under], [6.75, before]), right: arm(7.4, [0.5, moved(before, 0, 0.05, 0.04)], [0.8, moved(over, 0.08, 0.01, 0.1)], [1.1, over], [3.1, over], [5.95, over], [6.2, moved(over, 0.08, 0, 0.09)], [6.6, moved(before, 0, 0.03, 0.02)]), fingers: { left: curl("fist", 0.7, 6.6), right: [[0, "relaxed"], [0.8, "wrap"], ...hits.flatMap((t) => [[t - 0.12, "flat", 0.15], [t + 0.05, "wrap", 0.12]]), [6.8, "relaxed", 0.5]] },
       feet: steps({ right: back(7.4, [0.5, {}], [1.1, { x: -0.07, z: 0.07, turn: -14 }], ...hits.flatMap((t) => [[t - 0.17, { x: -0.07, z: 0.07, turn: -14, toe: 17 }], [t, { x: -0.07, z: 0.07, turn: -14 }]]), [6.2, { x: -0.07, z: 0.07, turn: -14 }]) }),
       hips: to(7.4, [0.5, -0.6, 0, 0], [1.2, 4.4, -0.8, -0.4], [3.2, 4, -0.8, -0.4], [4.2, 4.8, -1, -0.4], [6.1, 4.2, -0.8, -0.4]),
       turns: { hips: to(7.4, [1.2, 0, 7, 6], [6.1, 0, 6, 6]), torso: to(7.4, [0.6, 2, 0, 0], [1.2, -4, -7, -7], [3.2, -3, -9, -7], [3.9, -8, -8, -5], [4.3, 0, -6, -7], [6.1, -2, -7, -7]), look: to(7.4, [1.1, -3, 6, -4], [2, -5, 19, -3], [2.8, -7, 21, -2], [3.3, -9, 10, 2], [3.9, -13, 3, 4], [4.35, 3, -4, 7], [5, 1, -14, 8], [5.6, 2, -13, 8], [6.2, 0, 3, 5]), leftShoulder: to(7.4, [3.3, 0, 0, 0], [3.9, 0, 0, 10], [4.35, 0, 0, -3]), rightShoulder: to(7.4, [3.3, 0, 0, 0], [3.9, 0, 0, -10], [4.35, 0, 0, 3]) },
@@ -313,11 +313,11 @@ export const talks = (pose) => {
     talk_stern: talk(["angry", "smug", "serious", "bored"], 0.9, () => {
       const flick = hand("chest", [0.21, 0.02, 0.23], [0.35, 0.55, 0.8], [-0.2, 0.85, 0.35], [0.65, -1, -0.25]), chop = (y) => hand("chest", [0.1, y, 0.265], [-0.2, 0.25, 1], [-1, -0.1, 0.1], [0.75, -1, -0.25]);
       return pose(9.8, {
-        loop: true, left: [[0, under], [5, moved(under, 0, 0.006)]], right: [[0, over], [1, over], [1.6, moved(flick, -0.02, 0.02)], [1.85, moved(flick, 0.03, -0.02)], [2.3, moved(flick, 0.02, -0.01)], [3.1, over], [4.8, over], [5.5, chop(0.09)], [5.72, chop(-0.03)], [6.05, chop(0.07)], [6.27, chop(-0.035)], [6.8, chop(-0.02)], [7.7, over]],
+        loop: true, left: [[0, under], [5, moved(under, 0, 0.006)]], right: [[0, over], [1, over], [1.6, moved(flick, -0.02, 0.02)], [1.85, moved(flick, 0.03, -0.02)], [2.3, moved(flick, 0.02, -0.01)], [2.75, moved(over, 0.09, 0.02, 0.09)], [3.1, over], [4.8, over], [5.5, chop(0.09)], [5.72, chop(-0.03)], [6.05, chop(0.07)], [6.27, chop(-0.035)], [6.8, chop(-0.02)], [7.2, moved(over, 0.1, 0.05, 0.12)], [7.7, over]],
         feet: steps({ right: [[0, { x: -0.05, z: 0.05, turn: -12 }], [4.4, { x: -0.05, z: 0.05, turn: -12 }], [5, {}], [8, {}], [8.7, { x: -0.05, z: 0.05, turn: -12 }]], left: [[0, {}], [7.4, {}], [7.6, { toe: 14 }], [7.75, {}], [7.95, { toe: 13 }], [8.1, {}]] }, { loop: 9.8 }),
         hips: [[0, 3.8, -0.8, -0.4], [1.7, 3.2, -0.7, 0], [3.4, 4.2, -0.9, -0.5], [5.4, -0.6, -0.4, 0.4], [5.75, -0.8, -1.6, 1.4], [6.3, -0.8, -1.6, 1.5], [7.4, -3, -0.7, 0], [8.8, 2.4, -0.7, -0.3]],
         turns: { hips: [[0, 0, 7, 5], [3.4, 0, 6, 6], [5.2, 0, 0, 0], [7.4, 0, -5, -4], [8.8, 0, 5, 3]], torso: [[0, -3, -4, -6], [1.2, -2, 0, -5], [1.85, -3, -12, -5], [3.2, -3, -3, -7], [4.6, -6, -6, -4], [5.5, -2, 3, 0], [5.75, 7, -2, 0], [6.3, 8, -2, 0], [7.5, -5, 6, 4], [8.8, -4, -2, -4]], look: [[0, -3, 6, 6], [1.1, 2, 2, 8], [1.85, -5, 14, 3], [2.6, -3, 18, 2], [3.4, 0, -2, 7], [4.4, -7, -9, 5], [5.5, -4, 0, -2], [5.75, 7, 2, 0], [6.05, 1, 2, 0], [6.3, 8, 2, 0], [7.2, 1, -2, -5], [8, -5, -14, -6], [9, -4, 4, 2]] },
-        fingers: { left: [[0, "soft"]], right: [[0, "flat"], [1.5, "open"], [2.9, "flat"]] },
+        fingers: { left: [[0, "fist"]], right: [[0, "wrap"], [1.5, "open"], [2.9, "wrap"]] },
       });
     }),
 

@@ -9,7 +9,7 @@ export const to = (s, ...keys) => [[0, 0, 0, 0], ...keys, [s - 0.12, 0, 0, 0], [
 export const arm = (s, ...keys) => [[0, 0], [min(0.12, keys[0][0] * 0.25), 0], ...keys, [s - 0.12, 0], [s, 0]];
 const late = (keys, by = 0.05, change = (k) => k) => keys.map(([t, k], i) => [i && i < keys.length - 1 ? t + by : t, k && change(k)]);
 /** Both arms, the right one a breath behind and never quite the mirror of the left. */
-const both = (s, ...keys) => ({ left: arm(s, ...keys), right: late(arm(s, ...keys), 0.045, (k) => ({ ...k, at: [k.at[0] - 0.005, k.at[1] + 0.008, k.at[2] + 0.004] })) });
+const both = (s, ...keys) => ({ left: arm(s, ...keys), right: late(arm(s, ...keys), 0.045, (k) => ({ ...k, at: [k.at[0] - 0.004, k.at[1] + 0.015, k.at[2] + 0.018] })) });
 export const curl = (shape, from, until, back = 0.5) => [[0, "relaxed"], [from, shape], [until, "relaxed", back]];
 const pair = (...a) => ({ left: curl(...a), right: curl(...a) });
 export const moved = (k, x = 0, y = 0, z = 0, more = {}) => ({ ...k, at: [k.at[0] + x, k.at[1] + y, k.at[2] + z], ...more });
@@ -30,11 +30,13 @@ export const pop = (shape, at, stay, [x, y, z] = [0.17, 0.2, 0.06], size = 1) =>
 export const fly = (shape, bone, at, ...path) => ({ shape, bone, turn: "camera", over: true, keys: [[at, ...path[0].slice(0, 4), 0], ...path.map((p, i) => [at + 0.12 + i * (p[4] ?? 0.4), ...p.slice(0, 4), i === path.length - 1 ? 0 : 1])] });
 
 // Hands. x grows away from the midline.
-const side = hand("hips", [0.187, -0.085, 0.065], [-0.02, -1, 0.22], [-1, 0, -0.2], [0.75, 0, -1]);
-// On the bone of the hip and not at the waist: so near her shoulder her arm would fold double and her elbow stand out at the height of her chest.
-export const waist = hand("hips", [0.172, 0.005, 0.0], [-0.12, -0.62, 0.78], [-1, 0.05, -0.1], [0.72, -0.2, -0.9]);
-export const clasp = hand("hips", [0.035, 0.03, 0.166], [-0.55, -0.75, 0.2], [-0.35, 0.1, -1], [0.7, -0.35, -0.8]);
-export const behind = hand("hips", [0.06, 0.02, -0.15], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
+/** An arm that hangs. It stays short of its full length: one that is asked further than it goes locks its elbow like a doll's. */
+export const side = hand("hips", [0.165, -0.036, 0.05], [-0.02, -1, 0.22], [-1, 0, -0.2], [0.75, 0, -1]), sideBack = hand("hips", [0.162, -0.022, 0.0], [0.02, -1, 0.1], [-1, 0, -0.35], [0.7, 0, -1]);
+/** On top of the hip, where the picture of her from the waist up still shows it. */
+export const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
+/** Before her: one hand, and the other over it. */
+export const clasp = hand("hips", [0.055, 0.115, 0.155], [-0.75, -0.42, 0.34], [-0.4, 0.1, -0.9], [0.7, -0.4, -0.8]), claspOver = moved(clasp, 0.006, 0.02, 0.032);
+export const behind = hand("hips", [0.06, 0.05, -0.145], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
 export const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
 export const belly = hand("chest", [-0.01, -0.125, 0.168], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
 const cheek = hand("head", [0.082, -0.078, 0.082], [-0.12, 1, 0.05], [-1, 0, -0.35], [0.75, -1, 0.25]);
@@ -70,7 +72,7 @@ export const actions = (pose, { seated }) => {
   return {
     // ------------------------------------------------------------ feelings
     pout: G(["angry", "embarrassed", "teasing"], 1, () => {
-      const fist = hand("hips", [0.2, 0.0, 0.02], [0.02, -1, 0.05], [-0.4, 0, -1], [0.9, 0, -0.7]);
+      const fist = hand("hips", [0.19, 0.01, 0.02], [0.02, -1, 0.05], [-0.4, 0, -1], [0.6, -0.4, -0.8]);
       return pose(3.6, { ...both(3.6, [0.5, fist], [0.8, moved(fist, 0.012, -0.012)], [2.8, fist]), fingers: pair("fist", 0.45, 3.1), hips: to(3.6, [0.4, 0, -1.2, 0], [0.75, 1.4, 0.2, -0.5], [2.8, 1.2, 0, -0.5]), turns: { leftShoulder: to(3.6, [0.55, 0, 0, 12], [2.7, 0, 0, 10]), rightShoulder: to(3.6, [0.55, 0, 0, -12], [2.7, 0, 0, -10]), torso: to(3.6, [0.35, 5, 0, 0], [0.8, -4, 9, 0], [2.7, -3, 10, 0]), look: to(3.6, [0.35, 7, -4, 0], [0.85, -3, 20, -7], [1.7, -1, 24, -8], [2.1, 2, 12, -6], [2.75, -3, 22, -8]) } });
     }, { face: "angry", mouth: [[0.5, 0, 0], [0.8, 0, 0.35], [2.7, 0, 0.35], [3.1, 0, 0]], props: [{ ...pop("puff", 0.95, 0.9, [0.13, 0.02, 0.14], 0.9) }] }),
     giggle: G(["happy", "teasing", "embarrassed"], 1, () => pose(2.8, { right: arm(2.8, [0.45, moved(mouth, -0.01, 0.005, 0.0)], [2.05, mouth]), left: arm(2.8, [0.6, behind], [2.1, behind]), fingers: { right: curl("soft", 0.4, 2.5), left: curl("soft", 0.5, 2.4) }, hips: to(2.8, [0.5, -1, -0.4, 0], [1.4, -1.4, -0.3, 0], [2.1, -0.6, 0, 0]), turns: { torso: to(2.8, ...beats(0.55, 8, 0.17, (s, k) => [6 + s * 1.6 * k, -7, s * 0.8 * k]), [2.2, 2, -3, 0]), look: to(2.8, [0.2, -3, 0, 0], [0.55, 6, -8, 9], ...beats(0.75, 6, 0.2, (s, k) => [5 + s * 2.4 * k, -7, 10]), [2.2, 1, -2, 4]), rightShoulder: to(2.8, ...beats(0.55, 8, 0.17, (s, k) => [0, 0, -4 - s * 2.6 * k])) } }), { ...upper, face: "happy" }),
@@ -79,9 +81,9 @@ export const actions = (pose, { seated }) => {
       return pose(3.6, { right: arm(3.6, [0.55, moved(face, 0.02, -0.05, 0.05)], [0.72, face], [1.3, moved(face, 0, -0.004)], [2.3, moved(face, 0, -0.05, 0.004)], [2.75, moved(face, 0.03, -0.12, 0.05)]), left: arm(3.6, [0.8, belly], [2.6, belly]), fingers: { right: curl("flat", 0.5, 3.1), left: curl("soft", 0.7, 3) }, hips: to(3.6, [0.5, 0, -0.6, 0], [0.9, 0, -1.4, -0.9], [2.4, 0, -1.2, -0.8]), turns: { torso: to(3.6, [0.35, -4, 0, 0], [0.8, 11, 0, 0], [1.6, 8, 0, 0], [2.3, 11, 0, 0]), look: to(3.6, [0.4, -5, 0, 0], [0.76, 17, 0, 0], [1.1, 14, -6, 0], [1.5, 15, 6, 0], [1.9, 14, -4, 0], [2.4, 12, 0, 3], [2.9, -3, 0, 4]) } });
     }, { ...upper, face: "bored", eyes: [[0.5, 0, 0], [0.7, 1, 1], [2.4, 1, 1], [2.7, 0, 0]] }),
     sulk: G(["sad", "embarrassed", "bored"], 1, () => {
-      const tip = (s) => hand("chest", [0.066 + s, -0.115, 0.19], [-0.86, 0.42, 0.3], [-0.2, -0.75, -0.55], [1, -0.75, 0.05]);
+      const tip = (s) => hand("chest", [0.066 + s, -0.085, 0.19], [-0.86, 0.42, 0.3], [-0.2, -0.75, -0.55], [1, -0.75, 0.05]);
       const poke = [[0.6, tip(0.02)], ...armBeats(0.95, 9, 0.24, (s, k) => tip(s < 0 ? 0 : 0.024 * k)), [3.4, tip(0.02)]];
-      return pose(4.2, { left: arm(4.2, ...poke), right: arm(4.2, ...poke), fingers: pair("point", 0.55, 3.7), hips: to(4.2, [0.7, 0, -1.4, -0.8], [2, 1.2, -1.2, -0.8], [3.3, -1, -1.2, -0.8]), turns: { torso: to(4.2, [0.7, 12, 3, 0], [2, 12, -4, 2], [3.4, 11, 3, -1]), look: to(4.2, [0.6, 14, 6, 6], [1.5, 15, 7, 8], [1.9, -4, 2, 6], [2.5, -3, 0, 6], [2.9, 15, -6, -4], [3.5, 12, 0, 0]) } });
+      return pose(4.2, { left: arm(4.2, ...poke), right: arm(4.2, ...poke.map(([t, k]) => [t, moved(k, 0.004, 0.024, 0.026)])), fingers: pair("point", 0.55, 3.7), hips: to(4.2, [0.7, 0, -1.4, -0.8], [2, 1.2, -1.2, -0.8], [3.3, -1, -1.2, -0.8]), turns: { torso: to(4.2, [0.7, 12, 3, 0], [2, 12, -4, 2], [3.4, 11, 3, -1]), look: to(4.2, [0.6, 14, 6, 6], [1.5, 15, 7, 8], [1.9, -4, 2, 6], [2.5, -3, 0, 6], [2.9, 15, -6, -4], [3.5, 12, 0, 0]) } });
     }, { face: "sad", ...upper, props: [pop("gloom", 0.8, 2.4, [0.14, 0.17, 0.05], 1.05)] }),
     gasp: G(["surprised"], 1, () => {
       const cover = hand("head", [0.05, -0.078, 0.135], [-0.72, 0.7, -0.05], [-0.3, -0.05, -1], [0.75, -1, 0.15]);
@@ -128,7 +130,7 @@ export const actions = (pose, { seated }) => {
     swoon: G(["happy", "embarrassed"], 0.9, () => {
       const press = hand("head", [0.012, -0.108, 0.118], [-0.25, 0.95, 0.1], [-1, 0.05, 0], [0.85, -1, -0.05]);
       const tilt = (dx) => ({ ...press, at: [press.at[0] + dx, press.at[1], press.at[2]] });
-      return pose(4, { left: arm(4, [0.6, tilt(0.05)], [3.1, tilt(0.05)]), right: arm(4, [0.65, tilt(-0.03)], [3.1, tilt(-0.03)]), fingers: pair("flat", 0.55, 3.5), hips: to(4, [0.6, -1, -0.5, 0], [1.3, -2.6, -0.4, 0.4], [2.2, 1.8, -0.4, 0.4], [3.1, -1.6, -0.3, 0]), turns: { hips: to(4, [1.3, 0, 5, 2], [2.2, 0, -5, -2], [3.1, 0, 3, 1]), torso: to(4, [0.6, -2, 0, 0], [1.3, -2, 5, 5], [2.2, -3, -5, -4], [3.1, -1, 3, 3]), look: to(4, [0.6, 2, 4, -8], [1.3, -2, 6, -15], [2.2, -3, 4, -12], [3.1, 0, 3, -13]) } });
+      return pose(4, { left: arm(4, [0.6, tilt(0.05)], [3.1, tilt(0.05)]), right: arm(4, [0.65, tilt(-0.045)], [3.1, tilt(-0.045)]), fingers: pair("flat", 0.55, 3.5), hips: to(4, [0.6, -1, -0.5, 0], [1.3, -2.6, -0.4, 0.4], [2.2, 1.8, -0.4, 0.4], [3.1, -1.6, -0.3, 0]), turns: { hips: to(4, [1.3, 0, 5, 2], [2.2, 0, -5, -2], [3.1, 0, 3, 1]), torso: to(4, [0.6, -2, 0, 0], [1.3, -2, 5, 5], [2.2, -3, -5, -4], [3.1, -1, 3, 3]), look: to(4, [0.6, 2, 4, -8], [1.3, -2, 6, -15], [2.2, -3, 4, -12], [3.1, 0, 3, -13]) } });
     }, { face: "happy", props: [0.7, 1.3, 1.9].map((t, i) => fly("heart", "head", t, [i % 2 ? -0.14 : 0.15, 0.12, 0.06, 0.4], [i % 2 ? -0.17 : 0.19, 0.24, 0.06, 0.85, 0.5], [i % 2 ? -0.13 : 0.15, 0.34, 0.05, 0.7, 0.45])) }),
     pray: G(["sad", "teasing", "embarrassed"], 1, () => {
       const palms = hand("chest", [0.013, 0.045, 0.2], [-0.02, 1, 0.15], [-1, 0, 0], [0.95, -0.85, -0.1]);
@@ -315,7 +317,7 @@ export const actions = (pose, { seated }) => {
       return pose(6, { left: arm(6, [0.6, under], [5.2, under]), right: arm(6, [0.8, moved(under, 0.004, -0.004)], [2.0, moved(under, 0.004, -0.004)], [2.4, swipe], [2.75, moved(swipe, -0.085, -0.01)], [3.2, moved(under, 0.004, -0.004)], [4.2, moved(under, 0.004, -0.004)], [4.5, swipe], [4.8, moved(swipe, -0.085, -0.01)]), fingers: { left: curl("cup", 0.55, 5.6), right: [[0, "relaxed"], [0.7, "cup"], [2.4, "point", 0.25], [3.2, "cup", 0.3], [4.45, "point", 0.25], [5.5, "relaxed", 0.4]] }, hips: to(6, [0.8, 1.2, -0.4, 0], [3, -0.8, -0.4, 0], [5, 0.6, -0.2, 0]), turns: { torso: to(6, [0.7, 5, -2, 0], [3, 5, 3, 0], [5, 4, -1, 0]), look: to(6, [0.7, 15, -6, 0], [1.3, 14, 5, 0], [1.5, 16, -6, 0], [2.1, 15, 5, 0], [2.6, 15, 0, 2], [3.2, 16, -6, 3], [3.9, 14, 5, 6], [4.6, 15, 0, 4], [5.1, 12, -3, 2]) } });
     }, { ...upper, in: 0.3, props: [prop("tablet", "upperChest", 0.45, 5.5, [0, 0.02, 0.27], { turn: [-24, 0, 0] })] }),
     write_note: G(["neutral", "happy"], 1, () => {
-      const pad = hand("chest", [0.02, -0.105, 0.2], [-0.35, 0.55, 0.75], [-0.3, 0.75, -0.55], [0.95, -0.9, -0.2]), nib = (x, y) => hand("chest", [0.055 + x, -0.05 + y, 0.265], [-0.55, 0.1, 0.55], [-0.75, -0.6, -0.1], [0.9, -0.9, -0.15]);
+      const pad = hand("chest", [0.02, -0.125, 0.2], [-0.35, 0.55, 0.75], [-0.3, 0.75, -0.55], [0.95, -0.9, -0.2]), nib = (x, y) => hand("chest", [0.055 + x, -0.05 + y, 0.265], [-0.55, 0.1, 0.55], [-0.75, -0.6, -0.1], [0.9, -0.9, -0.15]);
       const lines = Array.from({ length: 30 }, (_, i) => { const row = Math.floor(i / 10), x = (i % 10) / 9; return [0.95 + i * 0.105, nib(0.035 - 0.07 * x, 0.02 - row * 0.022 + (i % 2 ? 0.007 : -0.004))]; });
       return pose(5.2, { left: arm(5.2, [0.6, pad], [4.4, pad]), right: arm(5.2, [0.7, nib(0.03, 0.03)], ...lines, [4.25, nib(-0.01, 0.045)], [4.42, nib(-0.01, -0.03)]), fingers: { left: curl("cup", 0.55, 4.8), right: curl("pinch", 0.6, 4.8) }, hips: to(5.2, [0.8, 1, -0.4, 0], [4.3, 0.6, -0.4, 0]), turns: { torso: to(5.2, [0.7, 6, 3, 0], [4.2, 6, 2, 0]), look: to(5.2, [0.7, 17, 3, 3], [1.9, 16, -3, 3], [2.1, 17, 3, 4], [3.1, 16, -3, 4], [3.9, 14, -4, 3], [4.4, -1, 0, 6]) } });
     }, { ...upper, in: 0.3, props: [prop("note", "upperChest", 0.45, 4.9, [0.02, 0.005, 0.255], { turn: [-38, 0, 0] }), { shape: "pen", bone: "rightHand", turn: facing([0.35, 0.8, 0.55], [0, 0, 1]), keys: [[0.5, -0.098, -0.052, 0.03, 0.5, 0], [0.75, -0.098, -0.052, 0.03, 1, 1], [4.6, -0.098, -0.052, 0.03, 1, 1], [4.9, -0.098, -0.052, 0.03, 0.5, 0]] }] }),
