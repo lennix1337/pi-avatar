@@ -269,6 +269,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
     let hz = (std.num.parse_f64(env("RIKA_HZ")) ?? 60.0).to_f32()
     let done: f32 = -1.0
     let pressed = false
+    let hand_was: (f32, f32) = (0.0, 0.0)
     let frames = std.f32.round(seconds * hz).to_u64()
     for frame in 0..frames {
         let now = frame.to_f32() / hz
@@ -311,8 +312,9 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         else if what.starts_with("quiet ") { s.pet.tire() }
                         else if what.starts_with("over ") { rika.parcel.sees_file(mut s, what == "over 1") }
                         else if what.starts_with("hand ") {}
-                        // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`.
+                        // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`. `touches`: she may take his pointer.
                         else if what.starts_with("click ") { s.touch(w.lib, if what == "click head" { "poke_head" } else if what == "click feet" { "poke_feet" } else { "poke" }) }
+                        else if what == "touches" { s.touches = true }
                         else if what == "double" { s.touch(w.lib, "poke_double") }
                         else if what == "grab" { s.drag_active = true; s.pet.start_drag(x, y - 150.0) }
                         else if what.starts_with("pull ") {
@@ -331,7 +333,10 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         let (a, b) = (if next > 0 { next - 1 } else { 0 }, std.num.min(next, hands.len() - 1))
                         let k = if hands[b].at > hands[a].at { std.f32.clamp((now - hands[a].at) / (hands[b].at - hands[a].at), 0.0, 1.0) } else { 0.0f32 }
                         let (hx, hy) = (rika.mix(hands[a].x, hands[b].x, k), rika.mix(hands[a].y, hands[b].y, k))
-                        let cursor = (std.f32.round(hx).to_i32(), std.f32.round(hy).to_i32())
+                        // In her hand it goes with her, and what he moves it is a pull.
+                        let his = if s.play.chase.holds() is .Some(p) { (p.0 + hx - hand_was.0, p.1 + hy - hand_was.1) } else { (hx, hy) }
+                        hand_was = (hx, hy)
+                        let cursor = (std.f32.round(his.0).to_i32(), std.f32.round(his.1).to_i32())
                         s.pretend = .Some(rika.sense.Look { cursor, pressed, input: 1, front: .Some(SCENE_WORK) })
                         for h in hands {
                             if h.at > now + 0.0001 || h.at <= done { continue }

@@ -22,6 +22,10 @@ Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electr
 
 A escolha fica no cartão, que abre com um clique nela. As magias saem sozinhas de vez em quando, ou quando você pede: "faz a lua", "chama os soldados", "vira morcego".
 
+**Pegue e jogue.** Ela balança na sua mão, voa com a velocidade do arremesso e gira conforme ele. No chão ela corre, desliza ou patina no gelo ou no sangue dela.
+
+**Ela mexe no seu PC, se você deixar.** Provoque com o mouse perto dela: ela tenta pegar, e quando pega leva o ponteiro na mão por um instante. Um puxão devolve. Peça "tela cheia", "maximiza" ou "minimiza" e ela muda a janela em que você está. Sozinha, ela aumenta o vídeo que você parou para ver e pausa a música numa chamada. No menu da bandeja, "Não mexer no mouse e nas janelas" desliga tudo isso. Ela nunca clica nem escreve.
+
 ## O que tem aqui
 
 - `blood-pet/`: o pet. Como compilar, medidas e comparação no [README dele](blood-pet/README.md).

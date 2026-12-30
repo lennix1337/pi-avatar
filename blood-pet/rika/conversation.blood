@@ -578,7 +578,7 @@ pub fn Conversation.handle(mut c: Conversation, move msg: rika.protocol.Incoming
             c.nod = 0.0
             c.heard = subtitle_of(text, c.line_width, .Some(SUBTITLE_HOLD_SEC - HEARD_SEC))
         }
-        .Audio(_) | .Trick(_, _) | .File(_, _) | .Hush(_) | .Board(_) | .Crew(_) | .Acted { .. } | .Open(_) | .Look(_) | .Outfit(_) | .Home { .. } | .Attend(_) | .Glance(_, _) | .Watch { .. } | .Sound(_, _) | .Launch(_, _) | .Show { .. } | .Lost => {}
+        .Audio(_) | .Trick(_, _) | .File(_, _) | .Hush(_) | .Board(_) | .Crew(_) | .Acted { .. } | .Open(_) | .Look(_) | .Outfit(_) | .Home { .. } | .Attend(_) | .Glance(_, _) | .Watch { .. } | .Sound(_, _) | .Launch(_, _) | .Window(_, _) | .Show { .. } | .Lost => {}
     }
 }
 

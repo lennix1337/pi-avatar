@@ -25,6 +25,12 @@ WHO = {"carmim": ("você está no corpo da Carmim, uma maga de sangue de casaco 
        "neve": ("você está no corpo da Neve, uma maga de gelo. Só suas: `[magia:aurora]` (acende uma aurora no céu atrás de você), `[magia:boneco]` (um boneco de neve se monta do seu lado e acena para ele) "
                 "e `[magia:castelo]` (um castelo de gelo cresce atrás de você)")}
 
+WINDOW = {"grande": "large", "maximizar": "large", "cheia": "full", "tela cheia": "full", "normal": "before", "voltar": "before", "minimizar": "away", "guardar": "away"}
+# O que ela sabe das próprias mãos, a cada fala.
+WINDOW_HOW = ("na janela em que ele está você mexe na hora, se ele pedir: comece com [janela:grande] (maximiza), [janela:cheia] (tela cheia), [janela:normal] (volta ao tamanho de antes) "
+              "ou [janela:minimizar]; para isso não use [pc]")
+WINDOW_NOT = {"desligado": "[teasing] Você me proibiu de mexer nas suas janelas. Libera no meu menu?", "jogo": "[serious] Na janela do jogo eu não mexo.",
+              "sem janela": "[confused] Que janela? Não tem nenhuma na frente.", "não deixou": "[sad] Essa janela não muda de tamanho."}
 ERRANDS = {"abrir": "open", "mostrar": "show", "mostrar na pasta": "show", "devolver": "return"}
 NO_FILE = "[confused] Ué, não tô com arquivo nenhum. Arrasta ele até mim?"
 NOT_DONE = {"sem arquivo": NO_FILE, "programa": "[serious] Isso é um programa. Esse eu não abro só de ouvir, abre você.", "sumiu": "[surprised] Ele não está mais no lugar onde estava."}
@@ -77,6 +83,14 @@ class Instant:
             return "[confused] Essa magia eu não conheço."
         ok = await self._ask({"t": "trick", "name": name}, ANSWER_S)
         return None if ok else WHY_NOT.get(self._why if ok is False else "", NO_BODY)
+
+    async def window(self, arg: str) -> str | None:
+        """A janela em que ele está. Devolve a frase a dizer quando não dá."""
+        what = WINDOW.get(arg.strip().lower())
+        if not what:
+            return "[confused] Quer grande, tela cheia, normal ou minimizada?"
+        ok = await self._ask({"t": "window", "do": what}, ANSWER_S)
+        return None if ok else WINDOW_NOT.get(self._why if ok is False else "", NO_BODY)
 
     async def file(self, arg: str) -> str | None:
         """O que fazer com o arquivo que ele deixou nos braços dela. Devolve a frase a dizer quando não dá."""

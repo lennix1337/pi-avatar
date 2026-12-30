@@ -1,0 +1,40 @@
+/// What she does to his windows with her own hands. Nothing is clicked and nothing is written; the only key is F11, in a browser.
+namespace rika.touch
+
+@derive(Copy, Eq)
+pub enum Order {
+    Large
+    /// The whole screen where the program can, else as large as it goes.
+    Full
+    AsBefore
+    Away
+}
+
+pub fn Order.read(name: str) -> Option<Order> {
+    match name {
+        "large" => .Some(.Large)
+        "full" => .Some(.Full)
+        "before" => .Some(.AsBefore)
+        "away" => .Some(.Away)
+        _ => .None
+    }
+}
+
+const BROWSERS: [str; 7] = ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc"]
+
+/// The window he works in, away from the frame (to be forked); with `only`, just if it is still the one there. `.Err` says why not, in a word or two.
+pub fn run_obey(order: Order, only: Option<rika.Rect>) -> Result<(), str> needs { rika.win32.Sys } {
+    let .Some(front) = rika.win32.front_window() else { return .Err("sem janela") }
+    if only is .Some(there) && there != front.rect { return .Err("outra janela") }
+    if front.game { return .Err("jogo") }
+    let browser = false
+    for b in BROWSERS { browser = browser || b == front.program }
+    let full = if rika.win32.point_monitor(front.rect.x + front.rect.width / 2, front.rect.y + front.rect.height / 2) is .Some(m) { m.1 == front.rect } else { false }
+    let what: i32 = match order {
+        .Large => 1
+        .Full => if full { return .Ok(()) } else if browser { 4 } else { 1 }
+        .AsBefore => if full && browser { 4 } else { 2 }
+        .Away => 3
+    }
+    if rika.win32.window_do(front.id, what) { .Ok(()) } else { .Err("não deixou") }
+}
