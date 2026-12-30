@@ -37,7 +37,9 @@ float chega(vec3 onde) {
 const TINTA = `
   vec3 clara = diffuseColor.rgb, col = clara, figura = vec3(0.);
   #ifdef USE_EMISSIVEMAP
-    figura = texture2D(emissiveMap, (emissiveMapUvTransform * vec3(uv, 1)).xy).rgb;
+    // As gotas de luz no cabelo ficam debaixo da lâmpada: escorregam pela cabeça quando ela olha para baixo ou para cima.
+    float lampada = FEITO == HAIR ? clamp((normalize((vec4(normal, 0.) * viewMatrix).xyz).y - .55) * .055, -.022, .022) : 0.;
+    figura = texture2D(emissiveMap, (emissiveMapUvTransform * vec3(uv.x, uv.y + lampada, 1)).xy).rgb;
   #endif
   #if defined(OUTLINE)
     col = mix(outlineColorFactor, clara * shadeColorFactor * .3, .35);

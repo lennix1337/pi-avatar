@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 
 const { sin, exp, max, min, round, hypot } = Math, misto = (a, b, k) => a + (b - a) * k;
 /** O passo em que a física foi afinada: com 30 quadros por segundo ela dá dois, e o cabelo pesa o mesmo. */
@@ -8,6 +8,21 @@ const QUEDA = 0.28;
 /** Sem arrasto nenhum, o casaco dela balançava sem parar. */
 const ARRASTO = 0.12;
 const SOPRO_S = 1.1;
+/** A mecha comprida guarda a curva em que foi desenhada (como em `springs.blood`): da raiz à ponta, quanto ela mira nessa curva, a rigidez, o arrasto e o peso. */
+const DESENHO = [0.8, 0.6], RIGIDEZ = [0.7, 0.18], SOLTURA = [0.2, 0.1], PESO = 0.12, PRESSA = 2, VENTO = 0.18;
+/** Ao lado de cada osso das mechas de trás há um que chega depois, em segundos na raiz e na ponta: parado o cabelo é um só, em movimento se abre em fios. */
+const DEPOIS = [0.045, 0.13];
+/** Grossura da manga larga no cotovelo, em metros. */
+const MANGA = 0.048;
+const meio = new Vector3(), eixo = new Vector3(), mira = new Vector3(), ida = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m4 = new Matrix4(), um = new Vector3(1, 1, 1);
+/** Aponta uma junta que já andou para outro lugar, sem mudar o comprimento dela. */
+function apontar(j, para) {
+  m4.multiplyMatrices(j.bone.parent.matrixWorld, j._initialLocalMatrix).invert(); mira.setFromMatrixPosition(j.bone.matrixWorld);
+  j._currentTail.copy(para).sub(mira).normalize().multiplyScalar(j._worldSpaceBoneLength).add(mira);
+  j.bone.quaternion.setFromUnitVectors(j._boneAxis, para.copy(j._currentTail).applyMatrix4(m4).normalize()).premultiply(j._initialLocalRotation); j.bone.updateMatrix(); j.bone.matrixWorld.multiplyMatrices(j.bone.parent.matrixWorld, j.bone.matrix);
+}
+/** Para onde ela olha, sem o quanto inclina a cabeça: de uma cabeça baixa o cabelo cai reto. */
+const rumo = (de, em) => (de.y ** 2 + de.w ** 2 < 1e-4 ? em.identity() : em.set(0, de.y, 0, de.w).normalize());
 
 /** De 0 a 1: quase sempre calmo, com uma rajada a cada dez a vinte segundos. */
 const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * sin(t * 0.97) - 0.2) ** 1.3;
@@ -17,7 +32,98 @@ const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * si
  * `mover(t, quieto)` atualiza o vento; `soprar` empurra o que está perto de um ponto, em metros.
  */
 export function criarCabelo() {
-  let juntas = [], sopros = [], antes = 0;
+  let juntas = [], sopros = [], antes = 0, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map();
+  const daCabeca = new Quaternion(), dasCostas = new Quaternion(), cena = new Quaternion();
+  /** Mangas largas como estão penduradas: cone do cotovelo ao meio da boca. */
+  function medirMangas() {
+    for (const m of mangas) {
+      m.cotovelo.setFromMatrixPosition(m.braco.matrixWorld); m.vao.set(0, 0, 0); for (const j of m.bocas) m.vao.addScaledVector(j._currentTail, 1 / m.bocas.length);
+      m.larga = m.bocas.reduce((s, j) => s + j._currentTail.distanceTo(m.vao) / m.bocas.length, 0); m.vao.sub(m.cotovelo);
+    }
+  }
+  /** Tira um ponto de dentro das mangas. */
+  function foraDaManga(p) {
+    for (const m of mangas) {
+      const k = ida.subVectors(p, m.cotovelo).dot(m.vao) / max(1e-6, m.vao.lengthSq()); if (k < -0.1 || k > 1.15) continue;
+      const em = min(1, max(0, k)), larga = (misto(MANGA, m.larga, em) + 0.018) * min(1, (1.15 - k) / 0.15), d = ida.addScaledVector(m.vao, -em).length();
+      if (d < larga && d > 1e-5) p.addScaledVector(ida, (larga - d) / d);
+    }
+  }
+  /** Quem é das mechas compridas passa a mirar na curva do desenho; as de trás se seguram umas nas outras e deitam nas costas dela. */
+  function desenhar(vrm, fisica) {
+    desenhadas = []; tardias = []; mangas = []; donos = new Map(); quadril = vrm.humanoid?.getRawBoneNode('hips'); cabeca = vrm.humanoid?.getRawBoneNode('head'); peito = vrm.humanoid?.getRawBoneNode('upperChest') ?? vrm.humanoid?.getRawBoneNode('chest'); if (!cabeca) return;
+    vrm.scene.updateWorldMatrix(true, true); vrm.scene.getWorldQuaternion(cena); cabeca.getWorldQuaternion(q);
+    if (Math.abs(q.dot(cena)) < 0.9999) return; // a cabeça que já nasce girada não diz para onde olha
+    const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), paraCabeca = new Matrix4().copy(cabeca.matrixWorld).invert(), onde = (j) => j.child.getWorldPosition(new Vector3()).applyMatrix4(paraCabeca), mechas = [], saias = [...fisica.joints].filter((j) => j.child && /^Skirt/.test(j.bone.name));
+    for (const lado of ['L', 'R']) { const bocas = [...fisica.joints].filter((j) => new RegExp(`^Sleeve_${lado}_\\d+_1$`).test(j.bone.name)), braco = vrm.humanoid.getRawBoneNode(lado === 'L' ? 'leftLowerArm' : 'rightLowerArm'); if (bocas.length > 2) mangas.push({ bocas, braco, cotovelo: new Vector3(), vao: new Vector3(), larga: 0 }); }
+    for (const raiz of fisica.joints) {
+      const fita = /^Ribbon_/.test(raiz.bone.name) && !/Cap/.test(raiz.bone.name), pai = raiz.bone.parent;
+      if (dono.has(pai) || !(fita || (/hair/i.test(raiz.bone.name) && pai === cabeca))) continue;
+      const fila = []; for (let j = raiz; j?.child; j = dono.get(j.child)) fila.push(j);
+      if (fila.length < 3) continue;
+      const atras = !/Long/.test(raiz.bone.name) && fila[0].bone.children.some((o) => o.name.endsWith('_late')), nasCostas = atras || (fita && pai === cabeca);
+      if (pai !== cabeca && !donos.has(pai)) donos.set(pai, new Quaternion());
+      const olha = nasCostas ? dasCostas : pai === cabeca ? daCabeca : donos.get(pai);
+      const elos = fila.map((junta, i) => {
+        const r = i / (fila.length - 1), s = junta.settings, ponta = onde(junta), longa = min(1, (fila.length - 2) / 3), antiga = fita ? 1 : misto(1, misto(0.85, 0.34, longa), r);
+        s.stiffness = (s.stiffness / antiga) * misto(...RIGIDEZ, r); s.dragForce = misto(...SOLTURA, r);
+        const e = { junta, ponta, r, atras, mira: ponta.clone().sub(junta.bone.getWorldPosition(new Vector3()).applyMatrix4(paraCabeca)).normalize(), quanto: misto(...DESENHO, r), solta: s.dragForce, sopro: new Vector3(0, -PESO, 0), lados: [], sobre: [] };
+        const passo = junta.update.bind(junta);
+        junta.update = (dt) => {
+          for (const [outro, vao, perto, longe] of e.lados) {
+            const d = ida.subVectors(outro.junta._currentTail, junta._currentTail), l = d.length() || 1e-6, falta = l > vao * longe ? 1 - (vao * longe) / l : l < vao * perto ? 1 - (vao * perto) / l : 0;
+            if (falta) { d.multiplyScalar(0.5 * falta); junta._currentTail.add(d); junta._prevTail.add(d); }
+          }
+          m4.multiplyMatrices(junta.bone.parent.matrixWorld, junta._initialLocalMatrix); eixo.copy(junta._boneAxis).transformDirection(m4);
+          mira.copy(e.mira).applyQuaternion(olha).lerp(eixo, 1 - e.quanto).normalize();
+          s.gravityDir.copy(e.sopro).addScaledVector(mira.sub(eixo), s.stiffness);
+          s.dragForce = 1 - (1 - e.solta) / (1 + (PRESSA * ida.subVectors(junta._currentTail, junta._prevTail).length()) / max(1e-4, junta._worldSpaceBoneLength));
+          // A faixa fica por cima da saia: nunca entra por baixo dela.
+          for (const [pano, vao] of e.sobre) { const fora = ida.copy(pano._currentTail).sub(meio).setY(0).normalize(), falta = vao - junta._currentTail.dot(fora) + pano._currentTail.dot(fora); if (falta > 0) junta._currentTail.addScaledVector(fora, falta); }
+          passo(dt);
+          if (mangas.length) { eixo.copy(junta._currentTail); foraDaManga(eixo); if (!eixo.equals(junta._currentTail)) apontar(junta, eixo); }
+        };
+        const depois = junta.bone.children.find((o) => o.name.endsWith('_late'));
+        if (depois) { depois.matrixAutoUpdate = depois.matrixWorldAutoUpdate = false; e.depois = { osso: depois, rumo: null, fim: new Vector3(), atraso: misto(...DEPOIS, r) }; }
+        return e;
+      });
+      if (fita && pai !== cabeca) for (const e of elos) {
+        const perto = saias.map((j) => [j, onde(j)]).map(([j, p]) => [j, p, p.distanceTo(e.ponta)]).filter(([, , d]) => d < 0.22).sort((a, b) => a[2] - b[2]).slice(0, 2);
+        e.sobre = perto.map(([j, p]) => { const fora = p.clone().setY(0).normalize(); return [j, max(0, e.ponta.clone().sub(p).dot(fora))]; });
+      }
+      desenhadas.push(...elos); if (atras) mechas.push(elos); else if (elos[0].depois) tardias.push(elos.filter((e) => e.depois));
+    }
+    mechas.sort((a, b) => a[0].ponta.x - b[0].ponta.x);
+    mechas.forEach((elos, i) => {
+      for (const [n, e] of elos.entries()) for (const lado of [mechas[i - 1], mechas[i + 1]]) {
+        const outro = lado?.reduce((a, b) => (Math.abs(b.ponta.y - e.ponta.y) < Math.abs(a.ponta.y - e.ponta.y) ? b : a));
+        if (outro && Math.abs(outro.ponta.y - e.ponta.y) < 0.06) e.lados.push([outro, outro.ponta.distanceTo(e.ponta), 0.55, 1.08 + 0.55 * ((n + 1) / elos.length) ** 3]);
+      }
+      tardias.push(elos.filter((e) => e.depois));
+    });
+  }
+  /** Uma vez por passo: como a cabeça e as costas seguram o cabelo. */
+  function segurar() {
+    if (!desenhadas.length) return;
+    rumo(cabeca.getWorldQuaternion(q), daCabeca); dasCostas.copy(daCabeca);
+    for (const [osso, em] of donos) rumo(osso.getWorldQuaternion(q), em);
+    if (quadril) meio.setFromMatrixPosition(quadril.matrixWorld); medirMangas();
+    if (peito) { peito.getWorldQuaternion(q); dasCostas.premultiply(q.multiply(rumo(q, q2).invert())); }
+  }
+  /** Os ossos que chegam depois. */
+  function atrasar(dt) {
+    for (const elos of tardias) {
+      let fim = null;
+      for (const { junta, depois: d } of elos) {
+        const { bone } = junta; ida.setFromMatrixPosition(junta.child.matrixWorld.multiplyMatrices(bone.matrixWorld, junta.child.matrix)); mira.setFromMatrixPosition(bone.matrixWorld);
+        const vao = ida.sub(mira).length(); ida.normalize();
+        d.rumo = d.rumo ? d.rumo.lerp(ida, 1 - exp(-dt / d.atraso)).normalize() : ida.clone();
+        if (mangas.length) { const guia = eixo.copy(ida), de = fim ?? mira, p = d.fim.copy(de).addScaledVector(d.rumo, vao); foraDaManga(p); d.rumo.copy(p).sub(de).normalize(); ida.copy(guia); }
+        bone.getWorldQuaternion(q2).premultiply(q.setFromUnitVectors(ida, d.rumo));
+        const de = fim ?? mira; d.osso.matrixWorld.compose(de, q2, um.setScalar(bone.matrixWorld.getMaxScaleOnAxis())); fim = d.fim.copy(de).addScaledVector(d.rumo, vao);
+      }
+    }
+  }
   /** Dá peso e soltura às molas `novas`; a mecha inteira de cada uma sai de `fisica`. */
   function soltar(fisica, novas) {
     const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), fundo = (j) => { let n = 0; for (let o = j.bone.parent; dono.has(o); o = o.parent) n += 1; return n; };
@@ -28,7 +134,7 @@ export function criarCabelo() {
       const peso = max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = max(s.dragForce, ARRASTO);
       // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
       if (cabelo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
-      if (solta) juntas.push({ v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9 + mecha * (cabelo ? 0.45 : 0.7), peso, cabelo });
+      if (solta) juntas.push({ junta: j, v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9 + mecha * (cabelo ? 0.45 : 0.7), peso, cabelo });
     }
   }
   return {
@@ -36,8 +142,9 @@ export function criarCabelo() {
       juntas = []; sopros = [];
       const fisica = vrm.springBoneManager; if (!fisica) return;
       soltar(fisica, [...fisica.joints]);
+      desenhar(vrm, fisica);
       const passo = fisica.update.bind(fisica);
-      fisica.update = (dt) => { const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); };
+      fisica.update = (dt) => { segurar(); const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); atrasar(dt); };
     },
     /** Panos que chegaram com uma roupa; os da que saiu deixam de contar. */
     juntar(vrm, novas) { const vivas = new Set([...vrm.springBoneManager.joints].map((j) => j.settings.gravityDir)); juntas = juntas.filter((j) => vivas.has(j.v)); soltar(vrm.springBoneManager, novas); },
@@ -47,11 +154,12 @@ export function criarCabelo() {
       for (const s of sopros) s.idade += dt;
       sopros = sopros.filter((s) => s.idade < SOPRO_S);
       const forte = quieto ? 0 : rajada(t);
-      for (const { v, m, ponta, atraso, peso, cabelo } of juntas) {
-        const x = m[12], onda = t * 1.55 - atraso - x * 4, brisa = quieto ? 0 : (cabelo ? 0.07 + 0.15 * forte : 0.05 + 0.03 * forte) * ponta;
+      const deSopro = new Map(desenhadas.map((e) => [e.junta, e.sopro]));
+      for (const { junta, v, m, ponta, atraso, peso, cabelo } of juntas) {
+        const x = m[12], onda = t * 1.55 - atraso - x * 4, minha = deSopro.get(junta), brisa = (minha ? VENTO : 1) * (quieto ? 0 : (cabelo ? 0.07 + 0.15 * forte : 0.05 + 0.03 * forte)) * ponta;
         let vx = brisa * (0.45 + 0.8 * sin(onda) + 0.35 * sin(onda * 2.3 + 1)), vy = brisa * 0.35 * sin(onda * 1.4 + 2), vz = brisa * 0.8 * sin(onda * 0.73 + 2);
         for (const s of sopros) { const k = exp(-(hypot(x - s.x, m[13] - s.y) ** 2) / (s.raio * s.raio)) * exp(-s.idade * 3.2) * ponta; vx += s.vx * k; vy += s.vy * k; vz += s.vz * k; }
-        v.set(vx, vy - peso, vz);
+        (minha ?? v).set(vx, vy - (minha ? PESO : peso), vz);
       }
     },
   };

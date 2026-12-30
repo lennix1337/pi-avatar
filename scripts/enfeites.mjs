@@ -132,7 +132,7 @@ export function pendant(top, normal, up, wide, long, skin, box = [0, 0, 1, 1]) {
  * shows; it is gathered at the knot and full at the end. `boxes`: { loop, lining, tail, knot }; `piped`: the cord on its edges, or with no `hems` on its ends alone; `rest(p)`:
  * keeps the tails off what is under them.
  */
-export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p }) {
+export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p, hang }) {
   const place0 = frameOf(centre, normal, up);
   const place = (x, y, z) => place0(x * size, y * size, z * size);
   const [cloth, cords] = [[], []];
@@ -159,10 +159,13 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
         const wave = 0.05 * sin(d * 6.2 + x * 0.9 + s) * smooth(0, 0.3, d) + 0.03 * cos(x * PI * 1.5) * (1 - 0.4 * d);
         return rest(place(s * (0.04 + spread * d ** 0.85 + 0.045 * sin(d * 5)) + x * w, -0.02 - d * tails + s * x * 0.10 * d, 0.0 + wave));
       };
-      const front = sheet(4, 11, (u, v) => ({ pos: tail(v, u * 2 - 1), uv: [lerp(boxes.tail[0], boxes.tail[2], 0.02 + 0.96 * u), lerp(boxes.tail[1], boxes.tail[3], 0.01 + 0.98 * v)], skin }), () => normal);
+      // `hang(side, points)`: bones of its own for this end, and the skin along it.
+      const own = hang?.(s, [0.05, 0.30, 0.54, 0.78, 1].map((v) => tail(v, 0)));
+      const wears = (v) => (own ? own(clamp((v - 0.05) / 0.95)) : skin);
+      const front = sheet(4, 11, (u, v) => ({ pos: tail(v, u * 2 - 1), uv: [lerp(boxes.tail[0], boxes.tail[2], 0.02 + 0.96 * u), lerp(boxes.tail[1], boxes.tail[3], 0.01 + 0.98 * v)], skin: wears(v) }), () => normal);
       cloth.push(front, { ...front, pos: front.pos.map((p, i) => sub(p, mul(front.nor[i], size * 0.010))), nor: front.nor.map((n) => mul(n, -1)), uv: front.uv.map(([a, b]) => [lerp(boxes.lining[0], boxes.lining[2], 0.3 + 0.2 * (a - boxes.tail[0])), lerp(boxes.lining[1], boxes.lining[3], 0.4 + 0.2 * (b - boxes.tail[1]))]), idx: front.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) });
-      if (piped && !hems.length) cords.push(piping(Array.from({ length: 7 }, (_, i) => ({ at: tail(0.995, -1 + i / 3), out: normal, skin })), piped, { around: 4 }));
-      else if (piped) cords.push(piping([...Array.from({ length: 11 }, (_, i) => [0.12 + 0.88 * (i / 10), -1]), ...Array.from({ length: 6 }, (_, i) => [1, -1 + (i + 1) / 3]), ...Array.from({ length: 10 }, (_, i) => [1 - 0.88 * ((i + 1) / 10), 1])].map(([v, x]) => ({ at: tail(v, x), out: normal, skin })), piped, { around: 4 }));
+      if (piped && !hems.length) cords.push(piping(Array.from({ length: 7 }, (_, i) => ({ at: tail(0.995, -1 + i / 3), out: normal, skin: wears(1) })), piped, { around: 4 }));
+      else if (piped) cords.push(piping([...Array.from({ length: 11 }, (_, i) => [0.12 + 0.88 * (i / 10), -1]), ...Array.from({ length: 6 }, (_, i) => [1, -1 + (i + 1) / 3]), ...Array.from({ length: 10 }, (_, i) => [1 - 0.88 * ((i + 1) / 10), 1])].map(([v, x]) => ({ at: tail(v, x), out: normal, skin: wears(v) })), piped, { around: 4 }));
     }
   }
   if (knot) cloth.push(sheet(8, 6, (u, v) => {

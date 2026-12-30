@@ -486,6 +486,9 @@ pub fn PoseBlender.set_expr_target(mut b: PoseBlender, name: str, duration_ms: f
     if duration_ms <= 0.0 { b.expr_weights = b.expr_to }
 }
 
+/// Turned like this at once: for pictures.
+pub fn PoseBlender.turn_to(mut b: PoseBlender, yaw: f32) { b.facing_current = yaw }
+
 pub fn PoseBlender.apply_preview(mut b: PoseBlender, pose_name: str, expr_name: str, eyes_closed: bool) {
     b.set_pose_target(pose_name, 0.0)
     b.set_expr_target(expr_name, 0.0)

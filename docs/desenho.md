@@ -92,6 +92,7 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - O contorno se compara inteiro, sobreposto à ficha, nunca por uma largura só. Meia largura por altura abaixo dos olhos, tudo em distâncias entre as pupilas: 0,50 → 0,78; 0,62 → 0,73; 0,72 → 0,65; 0,86 → 0,49; 0,94 → 0,38; 1,02 → 0,25; 1,10 → 0,08; o queixo acaba em 1,14. Cinco por cento mais estreito em toda a volta já parece osso. `cheeks` em cada `build-*.mjs` faz a curva: perto de 1 ou acima, porque o modelo de base já é redondo.
 - O braço não é um tubo e nunca é igual dos dois lados. A ficha dele está em `ARM`, em `scripts/braco.mjs`: quanto mede para cima, para baixo, para a frente e para trás em cada altura. Ombro cheio que acaba mais alto por fora; mais fino logo antes do cotovelo; antebraço mais grosso um palmo abaixo dele, mais alto do lado do polegar; pulso achatado, com 0,7 da parte mais grossa. A pele toma essa forma e a manga só diz a folga que tem dela. Mude o braço na ficha, nunca na manga.
 - Cotovelo dobrado são duas retas e um canto curto, não uma curva. Dois tubos dobrados fazem um canto que sai 1,41 raio para fora a 90°; na ficha da Elsa ele sai 1,25. O motor calcula esse canto a cada quadro (`point_elbows` em `blood-pet/rika/rig.blood`).
+- Mão que descansa na outra fica por cima dela, medida pela face e não pelo centro (`THICK`, `BROAD`), e não troca de lugar enquanto as duas se tocam. Sem isso os dedos afundam.
 - Cotovelo é dobradiça: dobra só para a frente do braço. O clipe diz onde ficam a mão e o cotovelo; o motor gira o braço no ombro até as costas dele ficarem no canto (`hinged` em `blood-pet/rika/body.blood`). Sem isso, a ponta do osso sai do lado errado e o cotovelo parece uma salsicha. `--check-body` conta os que dobram de lado.
 - Braço dobrado atrás da cabeça: a mão vai para o alto da cabeça, não para a nuca. Com o pulso na altura do ombro, os dois ossos se sobrepõem e viram uma nadadeira.
 - O painel segue as mesmas regras em `web/src/solido.js`, as da roupa em `web/src/medida.js` e o desenho dos bichinhos em `web/src/bichinho.js`. Mudou um número no pet, mude lá também.
@@ -117,6 +118,19 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
   - **Cabelo claro** (`clear`): a ponta fica transparente onde há rosto atrás e é cabelo até o fim quando vista de lado. Cor de pele pintada na ponta vira placa quando ela cora. Sem contorno: linhas longas, da raiz à ponta, continuam por cima da pele.
   - **Cabelo escuro:** poucas fendas fundas de larguras diferentes, as outras só linha, e cada ponta em gancho para o mesmo lado.
 - Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
+- **Pontas:** cada mecha larga acaba em duas pontas desiguais: uma menor sai de um lado dela, mais curta ou mais comprida. Ela nasce em ponta e por baixo; topo quadrado aparece como remendo. Fio solto só nos lados, dois ou três, numa curva longa: fio fino no meio das costas parece arame.
+- **Luz:** quatro a seis gotas separadas, na mesma altura de frente e de lado, nunca uma faixa. Elas ficam debaixo da lâmpada e escorregam pela cabeça quando ela olha para baixo.
+- **Cabelo preto** é um cinza quente (`NIGHT` em `scripts/build-carmim.mjs`), com sombra e linha mais escuras que ele. Preto de verdade não deixa ver mecha nenhuma.
+
+#### Em movimento
+Jogo grande simula o cabelo fio a fio, e só isso custa mais de 9 ms por quadro. Aqui poucas mechas são simuladas e muitas as seguem (`blood-pet/rika/springs.blood`; no painel, `web/src/cabelo.js`):
+- **A mecha guarda a curva do desenho** (`DRAWN`): cada junta mira no lugar em que foi desenhada, e não só na junta de antes. Sem isso a ponta vai primeiro para o lado contrário.
+- **Cabeça baixa não entorta o cabelo:** ele segue para onde ela olha, não o quanto ela se inclina. O das costas deita nas costas dela.
+- **As mechas de trás se seguram** nas vizinhas (`HairBack`): perto da cabeça andam como um lençol, na ponta se abrem.
+- **Cada osso de trás tem um que chega depois** (`_late`, de 45 a 130 ms). A mecha que pesa mais nele se atrasa mais: parado o cabelo é um só, em movimento se abre em fios. Quem não conhece esses ossos vê o cabelo inteiro andar junto.
+- **Manga larga empurra o cabelo:** o motor mede a boca da manga onde ela está pendurada, e a mecha passa por fora.
+- **Ponta de faixa e de laço** pende como mecha: ossos próprios (`looseEnd` em `scripts/pano.mjs`, grupo `Ribbon`) e a mesma física. A que fica sobre a saia guarda de que lado dela foi desenhada (`under`) e nunca entra por baixo.
+- `--time-rig modelo.vrm` diz quanto custa cada etapa do quadro e como a ponta do cabelo responde quando ela anda 10 cm.
 
 ### Roupa
 - 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.
