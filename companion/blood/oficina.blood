@@ -11,8 +11,8 @@ pub const BACKUP: u64 = 4   // a voz reserva
 pub struct Piece { pcm: Vec<u8>, mouth: Vec<[f64; 5]>, seconds: f64, rate: i64, words: Vec<(i64, f64)> = [] }
 pub enum Work { Hear(Vec<f32>), Ended(Vec<f32>), Take(Vec<f32>, str), Sing(str, str, str), Say(str, str, str) }
 pub enum Made { Text(str), Odds(Option<f64>), Sound(Vec<f32>), Voice(Piece), Fail(str) }
-/// `kept`: alguém ainda vai buscar o resultado, mesmo que quem pediu o largue.
-pub struct Order { id: u64, lane: u64, work: Work, begun: bool = false, dropped: bool = false, kept: bool = false, out: Vec<Made> = [], over: bool = false }
+/// `kept`: alguém ainda vai buscar o resultado, mesmo que quem pediu o largue. `live`: o corpo de quem ainda fala o que se escuta aqui.
+pub struct Order { id: u64, lane: u64, work: Work, begun: bool = false, dropped: bool = false, kept: bool = false, out: Vec<Made> = [], over: bool = false, live: u64 = 0 }
 pub struct Shop { orders: Vec<Order>, next: u64 }
 pub fn Shop.new() -> Shop { Shop { orders: [], next: 1 } }
 
@@ -102,6 +102,7 @@ fn ear_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { 
                 ""
             } } } else { "" }
             locked(a, st) { mut s =>
+                if s.order_at(id) is .Some(i) { s.so_far(a, s.shop.orders[i].live, trimmed(text)) }
                 s.deliver(id, .Text(trimmed(text)))
                 s.finish(id)
             }

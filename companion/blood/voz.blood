@@ -156,9 +156,16 @@ fn S.mic_ahead(mut s: S, at: u64) needs { World } {
         let said = s.voice.mics[at].segmenter.frames.clone()
         let early = s.order(EAR, .Hear(said.clone()))
         s.voice.mics[at].early = early
+        if s.order_at(early) is .Some(k) { s.shop.orders[k].live = s.voice.mics[at].body }
         let odds = s.order(TURN, .Ended(said))
         let _ = s.spawn(.Judge(s.voice.mics[at].body, early, odds))
     }
+}
+/// O que ela já entendeu, enquanto ele fala: é a prova de que ela escuta.
+fn S.so_far(mut s: S, a: App, body: u64, text: str) needs { World } {
+    let .Some(at) = s.mic_at(body) else { return }
+    let hers = s.voice.mics[at].to_her || s.voice.mics[at].named || s.in_talk(a)
+    if !text.is_empty() && hers && s.voice.mics[at].segmenter.in_turn() && !s.lesson.on { s.broadcast(obj([("t", js("hearing")), ("text", js(text))])) }
 }
 /// Quanto esperar nesta pausa: a entonação diz se ele terminou. Abaixo da metade, é de quem parou no meio.
 fn judge(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, early: u64, order: u64) needs { World } fails { Stopped } {

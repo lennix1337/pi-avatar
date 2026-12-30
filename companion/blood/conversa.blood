@@ -33,7 +33,7 @@ pub fn Cuts.new() -> Cuts fails { Broken } {
         open_tag: Re.new(r"\[[^\[\]]*(?:\]|$)")?
         tag: Re.new(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")?
         body: Re.new(r"(?i)\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))")?
-        command: Re.new(r"(?i)\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|magia|arquivo|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]")?
+        command: Re.new(r"(?i)\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]")?
         stray: Re.new(r"\[[^\[\]\n]{1,30}\]")?
     }
 }
