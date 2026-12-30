@@ -572,6 +572,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   const up = [0, 1, 0];
   const centre = add(clothAt(0, y).pos, mul(normal, 0.003));
   addBow({ centre, normal, up, size: 0.068, skin, tails: 1.15, spread: 0.46, piped: 0.0011, knot: false, rest: (p) => lie(p, 0.0135) });
+  const [goldFrom, gemsFrom, smallFrom] = [gold.length, gems.length, small.length];
   const heart = add(centre, mul(normal, 0.0125));
   gold.push(...setting(heart, normal, up, 0.0118, 0.0138, 0.0021, skin, { beads: 12, bead: 0.0017 }));
   gems.push(gem(heart, normal, up, 0.0110, 0.0130, 0.0078, skin, SMALL.gem));
@@ -579,6 +580,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   const low = add(heart, mul(cross(normal, unit(cross(up, normal))), -0.0175));
   gems.push(pendant(low, normal, up, 0.0042, 0.0165, skin, SMALL.drop));
   gold.push(gem(low, normal, up, 0.0022, 0.0022, 0.002, skin, undefined, 8, 2));
+  for (const p of [...gold.slice(goldFrom), ...gems.slice(gemsFrom), ...small.slice(smallFrom)]) p.hung = y;
   // Buttons down the front.
   for (const h of [1.112]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
 

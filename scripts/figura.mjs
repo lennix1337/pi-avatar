@@ -34,10 +34,17 @@ export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust, a
       if (sign(x) !== sign(px)) x = 0;
     }
     // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
-    const breast = bust * exp(-(((abs(px) - 0.052) / 0.048) ** 2)) * smooth(-0.005, 0.05, pz) * exp(-(((py - 1.116) / (py < 1.116 ? 0.030 : 0.052)) ** 2));
-    return [x + sign(px) * breast * 0.55, y - breast * 0.16, z + breast * 0.92];
+    // Close together: each side leans to the middle, and falls away faster towards it than towards her arm.
+    const [across, high] = [abs(px), exp(-(((py - 1.116) / (py < 1.116 ? 0.030 : 0.052)) ** 2)) * smooth(-0.005, 0.05, pz)];
+    const breast = bust * exp(-(((across - 0.043) / (across < 0.043 ? 0.034 : 0.052)) ** 2)) * high;
+    // The middle stays as it is, so that what hangs there is not squeezed.
+    const together = 0.012 * smooth(0.012, 0.040, across) * exp(-((max(0, across - 0.034) / 0.045) ** 2)) * high;
+    const side = breast * 0.55 * smooth(0.040, 0.075, across);
+    return [x + sign(px) * (side - together), y - breast * 0.16, z + breast * 0.92];
   };
-  return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => limb(move(q))) }));
+  // A jewel is hard: it goes forward and down with the chest at its height (`hung`), only made wider so it still reads.
+  const carried = (hung) => { const [, y, z] = move([0.012, hung, 0.1]); return ([px, py, pz]) => [px * 1.3, py + y - hung, pz + z - 0.1]; };
+  return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => limb((p.hung ? carried(p.hung) : move)(q))) }));
 }
 
 const EYES = 1.37;
@@ -57,5 +64,5 @@ export function crown({ high, wide }) {
 
 /** Where her breasts meet, on the picture of her skin (2048 wide): a soft shade that opens upwards, and a line that ends in a point. */
 export const cleavage = (shade, line) => `<filter id="between" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="7"/></filter>
-    <path d="M1024 408Q1008 470 978 520Q1008 560 1010 620H1038Q1040 560 1070 520Q1040 470 1024 408Z" fill="${shade}" fill-opacity=".62" filter="url(#between)"/>
-    <path d="M1024 432Q1027.500 500 1027 620H1021Q1020.500 500 1024 432Z" fill="${line}" fill-opacity=".85"/>`;
+    <path d="M1024 376Q1012 450 988 512Q1010 560 1011 620H1037Q1038 560 1060 512Q1036 450 1024 376Z" fill="${shade}" fill-opacity=".62" filter="url(#between)"/>
+    <path d="M1024 396Q1028 480 1027.500 620H1020.500Q1020 480 1024 396Z" fill="${line}" fill-opacity=".85"/>`;

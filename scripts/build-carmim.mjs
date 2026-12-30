@@ -735,6 +735,7 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
 {
   // A stone in silver closes the shirt where it opens. The vial hangs from it, on the lace.
   const skin = inBone(CHEST);
+  const [silverFrom, smallFrom] = [silver.length, small.length];
   const stone = add(shirt.at(0, 1.144), [0, 0, 0.0170]);
   small.push({ ...dome(stone, unit([0, 0.12, 1]), [0, 1, 0], 0.0092, 0.0108, 0.0070, skin, SMALL.gloss) });
   silver.push(piping(steps(24, (t) => { const a = t * 2 * PI; return { at: add(stone, [cos(a) * 0.0098, sin(a) * 0.0114, 0.0004]), out: [0, 0, 1], skin }; }), 0.0018, 5));
@@ -744,6 +745,7 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
   const neck = add(p, [0, 0.0205, -0.0020]);
   silver.push(sheet(12, 6, (u, v, _, r) => { const [h, w] = [[0.0062, 0], [0.0062, 0.0036], [0.0036, 0.0050], [0.0012, 0.0036], [-0.0020, 0.0044], [-0.0060, 0.0050], [-0.0085, 0.0062]][r]; const a = u * 2 * PI; return { pos: add(neck, [cos(a) * w, h, sin(a) * w]), uv: [0.5, 0.5], skin }; }, (q) => sub(q, neck)));
   silver.push(piping(steps(14, (t) => { const y = lerp(stone[1] - 0.010, neck[1] + 0.006, t); return { at: [0, y, lerp(max(stone[2], shirt.at(0, y)[2] + 0.0185), neck[2], t ** 3)], out: [0, 0, 1], skin }; }), (r) => (r % 2 ? 0.0016 : 0.0009), 5));
+  for (const p of [...silver.slice(silverFrom), ...small.slice(smallFrom)]) p.hung = 1.12;
   // Drops for buttons, down both sides of the coat, each on a clasp of silver.
   for (const side of [1, -1]) for (const [theta, h] of [[0.86, 1.112], [0.72, 1.082], [0.60, 1.052]]) {
     const q = coat.at(side * theta, h);
