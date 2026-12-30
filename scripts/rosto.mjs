@@ -9,12 +9,12 @@ const IRIS = [38.05, 69.75];
 const mm = ([x, y]) => [x * 1000, (y - 1.3) * 1000];
 
 const near = (v, at, wide) => Math.exp(-(((v - at) / wide) ** 2));
-const fullness = (x, y) => near(y, 18, 17) * near(abs(x), 33, 15);
+const fullness = (x, y) => near(y, 30, 15) * near(abs(x), 40, 17);
 /**
  * How far forward a point goes, in mm, for the depth of a drawn face: one nearly flat plane with the eyes on it, no hollow between them, a small
- * nose, mouth and chin that stay behind it, and a full cheek at the height of the mouth. The sample has a muzzle that shows when she looks up.
+ * nose, lips that stay behind the line from it to the chin, and a cheek that is fullest beside the nose. The sample has a muzzle that shows when she looks up.
  */
-const depth = (x, y) => 6 * near(y, 70, 15) * near(x, 0, 17) + 6 * near(y, 72, 19) * near(abs(x), 38, 15) - 3 * near(y, 36, 8) * near(x, 0, 8) - 7 * smooth(32, 14, y) * near(x, 0, 20) + 3 * fullness(x, y);
+const depth = (x, y) => 6 * near(y, 70, 15) * near(x, 0, 17) + 6 * near(y, 72, 19) * near(abs(x), 38, 15) - 3 * near(y, 36, 8) * near(x, 0, 8) + (3 * smooth(12, -1, y) - 3 * near(y, 20, 9)) * near(x, 0, 20) + 3 * fullness(x, y);
 
 /** Where a point of the sample goes: eyes of another size and slant, a small low mouth, and the line of the cheeks and chin. */
 const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
@@ -31,7 +31,7 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   }
   const front = smooth(0, 0.03, pz);
   const deep = depth(x, y) * front;
-  x += side * 2.5 * fullness(x, y) * front;
+  x += side * 3 * fullness(x, y) * front;
   y += short * max(0, 44 - y) * smooth(-0.012, 0.03, pz);
   x *= lerp(1, curve(cheeks, (y + 14) / 60)[0], smooth(-0.012, 0.012, pz));
   return [x / 1000, y / 1000 + 1.3, pz + deep / 1000];
@@ -51,6 +51,8 @@ function acting(name, [x, y], brow) {
   const wide = { MTH_Joy: 0.75, MTH_Surprised: 0.40, MTH_A: 0.36, MTH_E: 0.28, MTH_I: 0.22, MTH_O: 0.22 }[name];
   return wide ? [x * wide * (1 - smooth(7, 15, abs(y - 19))) * (1 - smooth(20, 34, abs(x))), 0] : [side * 0, 0];
 }
+
+const OPENS = { MTH_Joy: 0.8, MTH_Surprised: 0.7, MTH_A: 0.45, MTH_O: 0.4, MTH_E: 0.3 };
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -74,7 +76,9 @@ export function shapeFace(B, style, extra = () => {}) {
       const shape = names[k].replace("Fcl_", "");
       t.pos = t.pos.map((d, i) => {
         const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
-        return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000, y / 1000, 0]))), p.pos[i]) : d;
+        // An open mouth of the sample is a slit: hers drops further, and her chin with it only a little.
+        const drop = d[1] < 0 ? (OPENS[shape] ?? 0) * smooth(2, 13, mm(rest[i])[1]) * (1 - smooth(22, 40, abs(mm(rest[i])[0]))) * d[1] : 0;
+        return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000, y / 1000 + drop, 0]))), p.pos[i]) : d;
       });
     });
   }
@@ -100,6 +104,8 @@ export function shapeFace(B, style, extra = () => {}) {
   const whites = pieces(face.parts).filter((p) => p.v[0] > 0.29 && p.v[1] < 0.48).flatMap((p) => p.pos.map((q) => q.join()));
   const white = new Set(whites);
   face.white = { ...face.parts, idx: [], uv: face.parts.pos.map((q) => { const [u, v] = onSheet(mm(q)); return [u, v + 0.5]; }) };
+  // Behind her lids all around, or it would swell out of the corner by her nose.
+  face.white.pos = face.white.pos.map((p) => sub(p, [0, 0, 0.0009]));
   const inside = [];
   for (let i = 0; i < face.parts.idx.length; i += 3) { const tri = face.parts.idx.slice(i, i + 3); (tri.every((v) => white.has(face.parts.pos[v].join())) ? face.white.idx : inside).push(...tri); }
   // Her mouth is drawn, as her eyes are: what the sample has in it goes.
@@ -115,6 +121,13 @@ export function shapeFace(B, style, extra = () => {}) {
   const [a, b, c] = [third(0.15), third(0.5), third(0.85)];
   const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 6.4, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
   return { face, targetNames: names, rim: { ...openings(skin), spine } };
+}
+
+/** Her skin in two: the face, which is drawn in one tone whatever way she turns, and the ears, which are round. */
+export function faceAndEars(skin) {
+  const ears = [], front = [];
+  for (let i = 0; i < skin.idx.length; i += 3) { const tri = skin.idx.slice(i, i + 3); (tri.every((v) => abs(skin.pos[v][0]) > 0.078 && skin.pos[v][2] < 0.02) ? ears : front).push(...tri); }
+  return [{ ...skin, idx: front }, { ...skin, idx: ears }];
 }
 
 /** The part of the drawing with her eyes and brows: 160 by 80 mm; the same again below it for the whites. */
@@ -232,7 +245,7 @@ function drawLines({ upper, lower, spine }, { lash, brow }) {
 /** The whites of her eyes, in the shade of the lid. */
 function drawWhites({ upper }, { white }) {
   const shade = (deep) => `<path d="${flow([[upper[0][0] - 6, upper[0][1] + 6], ...upper.map(([x, y], i) => [x, y - deep * sin(PI * clamp(0.10 + (0.80 * i) / (upper.length - 1)))]), [upper.at(-1)[0] + 6, upper.at(-1)[1] + 2]])}L90 -124L0 -124Z" fill="${white.shade}"/>`;
-  return `<rect x="-80" y="-124" width="160" height="80" fill="${white.colour}"/>${mirrored(`<clipPath id="half"><rect x="0" y="-124" width="80" height="80"/></clipPath><g clip-path="url(#half)">${shade(4.2)}</g>`)}`;
+  return `<rect x="-80" y="-124" width="160" height="80" fill="${white.colour}"/>${mirrored(`<clipPath id="half"><rect x="0" y="-124" width="80" height="80"/></clipPath><g clip-path="url(#half)">${shade(2.6)}</g>`)}`;
 }
 
 /** Her iris, in a box of 44 mm around its middle; the light on it goes on a sheet of its own, which an expression can hide. */

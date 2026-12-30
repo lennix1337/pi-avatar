@@ -166,8 +166,8 @@ float4 shade(VsOut i, bool front) {
         float ndl = dot(n, key_way());
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
-        // Nothing throws a shade on her face: however she turns, a torn edge on it reads as a bone. It darkens as a whole, on its far side.
-        key = kind == KIND_FACE ? smoothstep(-0.05, 0.05, ndl + 0.10) : min(turned, reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
+        // Her face is one tone whatever way she turns, as it is drawn: any edge of shade on it reads as a bone. The shade begins at her neck.
+        key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;

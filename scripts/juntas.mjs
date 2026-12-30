@@ -1,0 +1,76 @@
+// The bones between her joints. A joint of cloth and skin that hangs from two bones alone caves in when it bends and wrings when it turns, so
+// between them stand bones that no clip moves: each copies part of what its joint does (VRMC_node_constraint), in the pet and in the panel.
+import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
+
+const { min, max, hypot, abs } = Math;
+const J = (s, name) => `J_Bip_${s}_${name}`;
+/** How thick an elbow and a knee are; and from where on the joint their outer side turns, so that it comes to a point as a bent limb does. */
+const ELBOW = 0.038, KNEE = 0.050, AHEAD = 0.4, INSIDE = 0.2;
+
+/**
+ * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.
+ *
+ * An arm turns along its whole length and bends only at its joints: `ArmSwing` and `ForeSwing` go where the limb points and do not turn with it,
+ * `ArmHalf` and `ForeHalf` turn by half. `Elbow`, `ShoulderHalf` and `WristHalf` bend by half of what their joint does.
+ */
+export function joints(bones) {
+  const does = {};
+  const bone = (name, parent, at, what) => { bones.set(name, { parent, at }); does[name] = what; };
+  const half = (source) => ({ rotation: { source, weight: 0.5 } });
+  for (const [s, x] of [["L", 1], ["R", -1]]) {
+    const [arm, elbow, wrist, knee] = ["UpperArm", "LowerArm", "Hand", "LowerLeg"].map((n) => bones.get(J(s, n)).at);
+    const along = (source) => ({ aim: { source, aimAxis: x > 0 ? "PositiveX" : "NegativeX", weight: 1 } }), turn = (source) => ({ roll: { source, rollAxis: "X", weight: 0.5 } });
+    bone(`ArmSwing_${s}`, J(s, "Shoulder"), arm, along(J(s, "LowerArm")));
+    bone(`ArmHalf_${s}`, `ArmSwing_${s}`, arm, turn(J(s, "UpperArm")));
+    bone(`ShoulderHalf_${s}`, J(s, "Shoulder"), arm, half(`ArmSwing_${s}`));
+    bone(`ForeSwing_${s}`, J(s, "UpperArm"), elbow, along(J(s, "Hand")));
+    bone(`ForeHalf_${s}`, `ForeSwing_${s}`, elbow, turn(J(s, "LowerArm")));
+    bone(`Elbow_${s}`, J(s, "UpperArm"), elbow, half(`ForeSwing_${s}`));
+    bone(`ElbowTip_${s}`, J(s, "UpperArm"), add(elbow, [x * AHEAD * ELBOW, 0, INSIDE * ELBOW]), half(`ForeSwing_${s}`));
+    bone(`WristHalf_${s}`, J(s, "LowerArm"), wrist, half(J(s, "Hand")));
+    bone(`Knee_${s}`, J(s, "UpperLeg"), knee, half(J(s, "LowerLeg")));
+    bone(`KneeTip_${s}`, J(s, "UpperLeg"), add(knee, [0, -AHEAD * KNEE, -INSIDE * KNEE]), half(J(s, "LowerLeg")));
+  }
+  return does;
+}
+
+/** Weights of the bones of `stops`, [place, bone] in order, at `x`. */
+const between = (stops, x) => {
+  const k = clamp(stops.findLastIndex(([at]) => x >= at), 0, stops.length - 2);
+  const t = smooth(stops[k][0], stops[k + 1][0], x);
+  return [[stops[k][1], 1 - t], [stops[k + 1][1], t]];
+};
+/** The bend itself: `out` along the limb, `back` 1 on its outer side. */
+const bend = (skin, middle, tip, back) => skin.flatMap(([name, w]) => (name === middle ? [[middle, w * (1 - back)], [tip, w * back]] : [[name, w]]));
+
+/** Shares what a point has of an arm or a leg among the bones along it, by where on the limb it is. The rest of its weights stay. */
+export function jointed(bones, skin, [x, y, z]) {
+  let out = skin;
+  for (const s of ["L", "R"]) {
+    const of = (names) => out.filter(([n]) => names.includes(n)).reduce((t, [, w]) => t + w, 0);
+    const swap = (names, now) => { out = [...out.filter(([n]) => !names.includes(n)), ...now]; };
+    const [arm, elbow, wrist, knee] = ["UpperArm", "LowerArm", "Hand", "LowerLeg"].map((n) => bones.get(J(s, n)).at);
+    const limb = [J(s, "UpperArm"), J(s, "LowerArm"), ...["ArmSwing", "ArmHalf", "ForeSwing", "ForeHalf", "Elbow", "ElbowTip"].map((n) => `${n}_${s}`)];
+    const own = of(limb);
+    if (own) {
+      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 1.15, 0.034, 0.062), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
+      const share = bend(between([
+        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at, `Elbow_${s}`],
+        [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],
+      ], far), `Elbow_${s}`, `ElbowTip_${s}`, smooth(-0.1, 0.8, (elbow[2] - z) / max(thick, 0.01)));
+      swap(limb, share.map(([n, w]) => [n, w * own]));
+      const body = out.filter(([n]) => /_C_|_Shoulder$|Bust/.test(n)).reduce((t, [, w]) => t + w, 0);
+      const both = 2 * min(own, body);
+      if (both > 0.02 && !of([`ShoulderHalf_${s}`])) out = [...out.map(([n, w]) => [n, limb.includes(n) ? w * (1 - both / 2 / own) : /_C_|_Shoulder$|Bust/.test(n) ? w * (1 - both / 2 / body) : w]), [`ShoulderHalf_${s}`, both]];
+      const hand = of([J(s, "Hand")]), turns = 2 * min(own, hand);
+      if (turns > 0.02 && !of([`WristHalf_${s}`])) out = [...out.map(([n, w]) => [n, limb.includes(n) ? w * (1 - turns / 2 / own) : n === J(s, "Hand") ? w * (1 - turns / 2 / hand) : w]), [`WristHalf_${s}`, turns]];
+    }
+    const leg = [J(s, "UpperLeg"), J(s, "LowerLeg"), `Knee_${s}`, `KneeTip_${s}`], stands = of(leg);
+    if (stands && abs(y - knee[1]) < 0.09) {
+      const thick = hypot(x - knee[0], z - knee[2]), wide = clamp(thick * 1.15, 0.045, 0.075);
+      const share = bend(between([[-knee[1] - wide, J(s, "UpperLeg")], [-knee[1], `Knee_${s}`], [-knee[1] + wide, J(s, "LowerLeg")]], -y), `Knee_${s}`, `KneeTip_${s}`, smooth(-0.1, 0.8, (z - knee[2]) / max(thick, 0.01)));
+      swap(leg, share.map(([n, w]) => [n, w * stands]));
+    }
+  }
+  return mixSkins([[out.filter(([, w]) => w > 1e-5), 1]]);
+}
