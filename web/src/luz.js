@@ -61,7 +61,7 @@ const TINTA = `
       // Metal é uma faixa escura entre duas claras.
       float m = dot(reflect(-olho, n), normalize(vec3(.25, .85, .45))); col = col * mix(.62, 1., smoothstep(-.25, .05, m)) + clara * .9 * smoothstep(.8, .88, m) * (.3 + .7 * luz);
     #endif
-    col += (clara * .55 + .1) * smoothstep(.66, .74, 1. - frente) * smoothstep(.05, .35, dot(n, normalize(vec3(.9, .7, -.2)))) * (FEITO == FACE ? .25 : .6) * (.35 + .65 * luz);
+    col += (clara * .55 + (FEITO == HAIR ? .015 : .06)) * smoothstep(.66, .74, 1. - frente) * smoothstep(.05, .35, dot(n, normalize(vec3(.9, .7, -.2)))) * (FEITO == FACE ? .25 : .6) * (.35 + .65 * luz);
     #if NUM_POINT_LIGHTS > 0
       // O orbe clareia só a sombra: o que já está claro fica na cor pintada.
       IncidentLight orbe; getPointLightInfo(pointLights[0], -vViewPosition, orbe); col += max(clara - col, 0.) * saturate(orbe.color * RECIPROCAL_PI) * smoothstep(-pena, pena, dot(normal, orbe.direction));
