@@ -12,7 +12,7 @@
   "idle_who": {"kind":"idle","of":"idle_waist","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","smug","teasing","happy","surprised"],"weight":1.8,"reach":[-0.07,0.48]},
   "idle_warn": {"kind":"idle","of":"idle_waist","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["teasing","smug","angry","serious","neutral"],"weight":1.6,"reach":[-0.15,0.35]},
   "idle_disdain": {"kind":"idle","of":"idle_waist","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","bored","angry","serious","smug"],"weight":2.2,"reach":[-0.36,0.21],"turns":true},
-  "idle_nape": {"kind":"idle","of":"idle_waist","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","relaxed","bored","teasing","happy"],"weight":2,"reach":[0.1,0.42]},
+  "idle_nape": {"kind":"idle","of":"idle_waist","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","relaxed","bored","teasing","happy"],"weight":2,"reach":[0.01,0.21]},
   "idle_vow": {"kind":"idle","of":"idle_clasp","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","happy","serious","relaxed","sad"],"weight":2.2,"reach":[-0.1,0.11]},
   "idle_cupped": {"kind":"idle","of":"idle_clasp","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","happy","relaxed","embarrassed"],"weight":2.2,"reach":[-0.18,0.11],"turns":true},
   "idle_cheek": {"kind":"idle","of":"idle_clasp","body":"full","loop":false,"in":0.4,"out":0.4,"emotions":["neutral","embarrassed","happy","relaxed"],"weight":1.8,"reach":[0.02,0.12]},

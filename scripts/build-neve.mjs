@@ -433,6 +433,7 @@ const FLUTES = 6;
 const GATHERS = 18;
 const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.532 };
 const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) => p.y[0] > 1.1 && p.pos.length > 400 && (s === "L" ? p.x[0] > 0 : p.x[1] < 0))]));
+const bareArm = measured([...arms.L.pos, ...arms.R.pos]);
 function sleeve(s) {
   const x0 = s === "L" ? 1 : -1;
   const arm = arms[s];
@@ -447,7 +448,7 @@ function sleeve(s) {
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
     // A small puff under the band, close to her arm down to the elbow, and from there it opens.
-    const loose = 0.0375 + 0.0050 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
+    const loose = 0.0375 + 0.0018 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
     const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
@@ -513,7 +514,13 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  return { outer: tube(0, 0, false), lining: tube(8, 0.0055, true), closing, veil };
+  // The arm goes into the dark of the sleeve: a shadow on the skin, that ends before the wrist.
+  const shadow = sheet(20, 6, (u, v) => {
+    const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0008;
+    return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
+  }, (p) => [0, p[1] - tight.middle[0], p[2] - tight.middle[1]]);
+  // The lining only goes as deep as it is seen: at the elbow it would show through the folds.
+  return { outer: tube(0, 0, false), lining: tube(round(((0.445 - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS), 0.0055, true), closing, veil, shadow };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -876,6 +883,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
   const n = 48;
   const c = W / n;
   const wave = `M0 0V196${`q${c / 2} 54 ${c} 0`.repeat(n)}V0Z`;
+  paint.wrist = await png(sharp(svg(16, 64, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#54498a" stop-opacity="1"/><stop offset="0.35" stop-color="#6d5a94" stop-opacity="0.8"/><stop offset="1" stop-color="#b58fa8" stop-opacity="0"/></linearGradient><rect width="16" height="64" fill="url(#g)"/>`)));
   paint.veil = await draw(1024, 128, `<path d="${wave}" fill="#e3e4f6"/>${Array.from({ length: 24 }, (_, k) => { const x = (k + 0.5) * W / 24; return `<path d="M${x} 20Q${x - 16} 120 ${x - 22} 236H${x + 20}Q${x + 14} 120 ${x} 20Z" fill="#c3c4e2"/>`; }).join("")}<path d="M0 196${`q${c / 2} 54 ${c} 0`.repeat(n)}" fill="none" stroke="#ffffff" stroke-width="13"/><path d="M0 168H${W}" stroke="#ffffff" stroke-width="5"/>${Array.from({ length: n }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="196" r="7" fill="#8a8ab8"/>`).join("")}`, `0 0 ${W} 256`);
 }
 {
@@ -934,6 +942,7 @@ const DARK = { ...CLOTH, outlineColour: "#131033", shade: "#a099cc" };
 const HAIR = { made: "hair", light: "hairLight", alpha: "OPAQUE", twoSided: false, shade: "#c9bfe0", outline: 0.0007, outlineColour: "#564d70", shift: 0.10, toony: 0.9 };
 const shared = {
   mouth: material("Mouth", "mouth", { made: "eye", alpha: "OPAQUE" }),
+  wrist: material("WristShade", "wrist", { alpha: "BLEND", twoSided: false, shade: "#e6d5e6" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
@@ -996,7 +1005,7 @@ const meshes = [
   ] },
   { name: "Body", parts: [
     ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),
-    ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.flatMap((s) => [s.lining, s.closing]), "sleeveLining"), ...wear(shoes, "shoes"),
+    ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.flatMap((s) => [s.lining, s.closing]), "sleeveLining"), ...wear(sleeves.map((s) => s.shadow), "wrist"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
   { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
@@ -1004,7 +1013,7 @@ const meshes = [
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
-const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.92, bust: 0.024, arm: measured([...arms.L.pos, ...arms.R.pos]) });
+const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.92, bust: 0.024, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.8, wide: 0.93 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);

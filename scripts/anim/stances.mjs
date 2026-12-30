@@ -35,7 +35,7 @@ const CARMIM = {
   // Chin up, an arm across her waist: beneath her.
   idle_disdain: { hips: [5, -1, 8, -8], chest: [-5, -8, -5], face: [-5, 8, 6], left: hang(0.168, -0.01, 0.06), right: hand("chest", [-0.075, -0.15, 0.15], [-0.93, -0.2, -0.1], [0.1, 0.2, -1], [0.6, -0.9, -0.2]), fingers: ["soft", "wrap"] },
   // A hand up under her hair, and all of that side of her open.
-  idle_nape: { hips: [-5, -1.2, -9, 8], chest: [-7, 10, 6], face: [2, -10, -11], left: waist, right: hand("head", [0.11, -0.02, -0.03], [-0.5, 0.5, -0.7], [-0.7, 0, -0.7], [1, 0.2, 0.3]), fingers: ["soft", "soft"] },
+  idle_nape: { hips: [-5, -1.2, -9, 8], chest: [-7, 10, 6], face: [2, -10, -11], left: waist, right: hand("head", [0.11, -0.02, -0.03], [-0.5, 0.5, -0.7], [-0.7, 0, -0.7], [1, 0.32, 0.62]), fingers: ["soft", "soft"] },
 };
 
 /** The forearm comes from well before her, so that a wide sleeve hangs clear of her belt. */
