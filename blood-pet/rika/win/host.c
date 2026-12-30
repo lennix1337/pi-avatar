@@ -584,7 +584,7 @@ int32_t rk_show(const Shot *s) {
     D3D12_GPU_VIRTUAL_ADDRESS hers = ID3D12Resource_GetGPUVirtualAddress(g.ring[g.now].r) + g.ring[g.now].used - ((sizeof(FrameU) + 255) & ~255ull);
     ID3D12GraphicsCommandList_SetPipelineState(c, g.solid); wear(on, 0, 0, PASS_HER); wear(off, 0, 1, PASS_HER);
     ID3D12GraphicsCommandList_SetPipelineState(c, g.line); wear(on, 0, 0, PASS_LINE); wear(off, 0, 1, PASS_LINE);
-    ID3D12GraphicsCommandList_SetPipelineState(c, g.blend); wear(on, 1, 0, PASS_THROUGH); wear(on, 1, 0, PASS_HER); wear(off, 1, 1, PASS_HER);
+    ID3D12GraphicsCommandList_SetPipelineState(c, g.blend); wear(on, 1, 0, PASS_HER); wear(on, 1, 0, PASS_THROUGH); wear(off, 1, 1, PASS_HER);
     triangles(g.hidden, 0, s->hidden); triangles(g.over, s->hidden, s->over); flatten(&g.her);
     int frosted = g.strip.color && s->strip[2] > 0;
     if (frosted) { clear(FRAMES + 1, 0); look_at(0, 0, s->strip[2], s->strip[3]); frame(s, s->strip_camera, 1, 1, s->presence, 0); triangles(g.frost, s->over, s->frosted); flatten(&g.strip); }

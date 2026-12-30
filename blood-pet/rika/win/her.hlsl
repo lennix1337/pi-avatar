@@ -155,11 +155,13 @@ float4 shade(VsOut i, bool front) {
         }
     }
     float3 glow = emissive_tex.Sample(wrap8, i.uv).rgb;
+    float3 eye = pixel_eye();
+    float facing = saturate(dot(n, eye));
+    // The tips of a clear fringe let her skin through where her face is behind them; seen from the side they are hair to the end.
+    if (kind == KIND_HAIR && spare.x > 0) { if (!front) discard; s.a = lerp(1, s.a, smoothstep(0.55, 0.80, facing)); }
     float alpha = s.a * base_color.a;
     if (alpha < alpha_cutoff) discard;
     float3 lit = s.rgb * base_color.rgb;
-    float3 eye = pixel_eye();
-    float facing = saturate(dot(n, eye));
     float key = 1.0;
     float3 c = lit;
     if (kind != KIND_EYE && kind != KIND_LASH) {
@@ -168,7 +170,7 @@ float4 shade(VsOut i, bool front) {
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         // Of the shade of her fringe only a narrow band is left on her brow, however she bends her head: her eyes stay in the light, as they
         // are drawn. `spare.x`: how much less than that, for a fringe that goes over into her skin.
-        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 1) : reached(i.at, n, 0.004, max(1, spare.z)));
+        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 1) : reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;

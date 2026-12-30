@@ -47,7 +47,7 @@ const TINTA = `
     if (luz > 0.) {
       // No rosto sobra só uma faixa da sombra da franja, por mais que ela abaixe a cabeça: os olhos ficam na luz.
       vec3 onde = vMundo; if (FEITO == FACE) onde.y -= .028 * tan(clamp(.74 - asin(clamp(vAdiante, -1., 1.)), .3, 1.32)) - .006 + LIVRE;
-      luz = min(luz, chega(onde + n * (FEITO == FACE ? .0015 : .004) + luzVem * .002));
+      luz = min(luz, chega(onde + n * (FEITO == FACE ? .0015 : FEITO == HAIR && LIVRE > 0. ? .014 : .004) + luzVem * .002));
     }
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
@@ -60,6 +60,8 @@ const TINTA = `
     // Um segundo tom, mais fundo, longe da luz.
     escura *= mix(.86, 1., smoothstep(-.62, -.5, ndl + .35 * n.y)); col = mix(escura, clara, luz);
     #if FEITO == HAIR
+      // A ponta da franja clara deixa ver a pele quando o rosto está atrás dela; de lado, é cabelo até o fim.
+      if (LIVRE > 0.) diffuseColor.a = mix(1., diffuseColor.a, smoothstep(.55, .8, frente));
       col += figura * emissive * (.18 + .82 * luz) * smoothstep(.25, .75, frente);
     #elif FEITO == METAL
       // Metal é uma faixa escura entre duas claras.
@@ -103,8 +105,9 @@ export function criarLuz(luz) {
       for (const o of malhas) {
         const todos = [o.material].flat(), feito = feitoDe(todos[0]);
         // Outra vez, por cima da franja e bem mais clara. O rosto se mexe nas duas: as formas são as mesmas.
-        if (feito === 'lash') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 0; pintar(outra.material, feito, { ATRAVES: '' }); o.parent.add(outra); }
+        if (feito === 'lash') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 2; pintar(outra.material, feito, { ATRAVES: '' }); o.parent.add(outra); }
         for (const m of todos) pintar(m, feito);
+        if (feito === 'hair' && todos[0].transparent) o.renderOrder = 1; // a franja clara: depois dos olhos, antes da sobrancelha
         o.castShadow = !todos[0].transparent && !todos[0].userData.airy; if (feito === 'face') o.customDepthMaterial = recuado;
         // A linha não faz sombra: a vez dela no mapa passa em branco.
         o.onBeforeShadow = (...[, , , , malha, , grupo]) => { if (grupo?.materialIndex) malha.setDrawRange(0, 0); }; o.onAfterShadow = (...[, , , , malha]) => malha.setDrawRange(0, Infinity);

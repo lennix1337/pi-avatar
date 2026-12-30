@@ -932,7 +932,7 @@ const shared = {
   hairGems: material("HairPinGems", "small", JEWEL),
   hairFront: material("HairFront", "hair", HAIR),
   // Without a contour: it fades into her skin, and its strands are painted.
-  fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight", outline: 0 }),
+  fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight", outline: 0, alpha: "BLEND", clear: 1 }),
   // Inside the mass of her hair the lines stay pale: from afar they would be a scribble.
   hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outline: 0.0005, outlineColour: "#8d83ac" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),

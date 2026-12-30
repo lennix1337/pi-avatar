@@ -5336,7 +5336,7 @@ float chega(vec3 onde) {
     if (luz > 0.) {
       // No rosto sobra s\xF3 uma faixa da sombra da franja, por mais que ela abaixe a cabe\xE7a: os olhos ficam na luz.
       vec3 onde = vMundo; if (FEITO == FACE) onde.y -= .028 * tan(clamp(.74 - asin(clamp(vAdiante, -1., 1.)), .3, 1.32)) - .006 + LIVRE;
-      luz = min(luz, chega(onde + n * (FEITO == FACE ? .0015 : .004) + luzVem * .002));
+      luz = min(luz, chega(onde + n * (FEITO == FACE ? .0015 : FEITO == HAIR && LIVRE > 0. ? .014 : .004) + luzVem * .002));
     }
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os tra\xE7os da bochecha.
@@ -5349,6 +5349,8 @@ float chega(vec3 onde) {
     // Um segundo tom, mais fundo, longe da luz.
     escura *= mix(.86, 1., smoothstep(-.62, -.5, ndl + .35 * n.y)); col = mix(escura, clara, luz);
     #if FEITO == HAIR
+      // A ponta da franja clara deixa ver a pele quando o rosto est\xE1 atr\xE1s dela; de lado, \xE9 cabelo at\xE9 o fim.
+      if (LIVRE > 0.) diffuseColor.a = mix(1., diffuseColor.a, smoothstep(.55, .8, frente));
       col += figura * emissive * (.18 + .82 * luz) * smoothstep(.25, .75, frente);
     #elif FEITO == METAL
       // Metal \xE9 uma faixa escura entre duas claras.
@@ -5372,7 +5374,7 @@ float chega(vec3 onde) {
  #ifdef USE_SKINNING
  adiante = skinMatrix * adiante;
  #endif
- vAdiante = normalize((modelMatrix * adiante).xyz).y;`),c.fragmentShader=uv+c.fragmentShader.replace("// == main procedure",`${FC}// == main procedure`).replace(/\/\/ #include <emissivemap_fragment>[\s\S]*(?=#ifdef OPAQUE)/,BC),c.shadowSide=2,c.needsUpdate=!0)}return{vestir(c){let u=[];c.traverse(h=>{[h.material??[]].flat()[0]?.isMToonMaterial&&u.push(h)});for(let h of u){let d=[h.material].flat(),f=UC(d[0]);if(f==="lash"){let p=h.clone();p.material=d[0].clone(),p.morphTargetInfluences=h.morphTargetInfluences,p.renderOrder=0,l(p.material,f,{ATRAVES:""}),h.parent.add(p)}for(let p of d)l(p,f);h.castShadow=!d[0].transparent&&!d[0].userData.airy,f==="face"&&(h.customDepthMaterial=a),h.onBeforeShadow=(...[,,,,p,,_])=>{_?.materialIndex&&p.setDrawRange(0,0)},h.onAfterShadow=(...[,,,,p])=>p.setDrawRange(0,1/0)}},mover(c,u,h){let d=2*gl/hh,f=g=>LC(g.dot(c)/d)*d,p=f(r),_=f(s),m=Vo.dot(c);t.position.set(0,0,0).addScaledVector(r,p).addScaledVector(s,_).addScaledVector(Vo,m),i.position.copy(t.position).addScaledVector(Vo,cv),t.updateMatrixWorld(),o.humor.value.set(u,h)},medir(c){o.ponto.value=1/c}}}var HC=["swirl","dust","snow","breath","spirits","frost"],Wp=160,VC=`
+ vAdiante = normalize((modelMatrix * adiante).xyz).y;`),c.fragmentShader=uv+c.fragmentShader.replace("// == main procedure",`${FC}// == main procedure`).replace(/\/\/ #include <emissivemap_fragment>[\s\S]*(?=#ifdef OPAQUE)/,BC),c.shadowSide=2,c.needsUpdate=!0)}return{vestir(c){let u=[];c.traverse(h=>{[h.material??[]].flat()[0]?.isMToonMaterial&&u.push(h)});for(let h of u){let d=[h.material].flat(),f=UC(d[0]);if(f==="lash"){let p=h.clone();p.material=d[0].clone(),p.morphTargetInfluences=h.morphTargetInfluences,p.renderOrder=2,l(p.material,f,{ATRAVES:""}),h.parent.add(p)}for(let p of d)l(p,f);f==="hair"&&d[0].transparent&&(h.renderOrder=1),h.castShadow=!d[0].transparent&&!d[0].userData.airy,f==="face"&&(h.customDepthMaterial=a),h.onBeforeShadow=(...[,,,,p,,_])=>{_?.materialIndex&&p.setDrawRange(0,0)},h.onAfterShadow=(...[,,,,p])=>p.setDrawRange(0,1/0)}},mover(c,u,h){let d=2*gl/hh,f=g=>LC(g.dot(c)/d)*d,p=f(r),_=f(s),m=Vo.dot(c);t.position.set(0,0,0).addScaledVector(r,p).addScaledVector(s,_).addScaledVector(Vo,m),i.position.copy(t.position).addScaledVector(Vo,cv),t.updateMatrixWorld(),o.humor.value.set(u,h)},medir(c){o.ponto.value=1/c}}}var HC=["swirl","dust","snow","breath","spirits","frost"],Wp=160,VC=`
 attribute vec4 sorte; uniform float t, dura, tipo, largo, quantos, escala, forca, sangue; uniform vec3 rumo, onde; varying float luz, forma, vira, bate, sorteado;
 void main() {
   vec4 s = sorte; vec3 p = vec3(0.); float vida = clamp(t / dura, 0., 1.), entra = smoothstep(0., .4, t) * smoothstep(0., .5, dura - t), grao = .008, giro = s.x * 6.2832; luz = entra; forma = 1.;
