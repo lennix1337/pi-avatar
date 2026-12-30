@@ -72,10 +72,7 @@ void rk_go_free(uint64_t job) {
     free(j);
 }
 
-// Pedaço grande volta ao sistema quando é solto, em vez de ficar no processo; e o que ele grava só o dono lê.
-void rk_settle(void) {
-    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-    mallopt(M_ARENA_MAX, 2);
-    umask(077);
-}
+// Só o dono lê o que este processo escreve.
+void rk_settle(void) { umask(077); }
+// Devolve ao sistema a memória que a abertura de um modelo usou e largou.
 void rk_trim(void) { malloc_trim(0); }
