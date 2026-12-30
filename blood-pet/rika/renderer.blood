@@ -170,7 +170,7 @@ priv fn Renderer.ensure_gpu(mut r: Renderer) -> bool needs { std.sys.Fs, std.tas
     r.fold_away()
     // Reload textures & static geometry from disk only if recovering from a lost GPU device.
     if !r.model.has_textures() {
-        if move rika.vrm.VrmModel.load(r.path) is .Ok(again) {
+        if move rika.vrm.VrmModel.load_dressed(r.model.own, r.path, []) is .Ok(again) {
             again.fit_to_window(rika.small_window())
             r.model = move again
         }

@@ -4,8 +4,9 @@
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
-import { CHAINS, HIPS, WAIST_Y, armShape, armSkin, elbowFolds, elbowPoint, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
+import { measured } from "./braco.mjs";
 import { crown, figure } from "./figura.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
@@ -577,13 +578,15 @@ const petals = [];
 
 // ---- sleeves: a high shoulder, then close to the arm, with cloth to spare at the elbow
 const SLEEVE = { from: 0.066, to: 0.466 };
-const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0400], [0.150, 0.0355], [0.215, 0.0298], [0.275, 0.0258], [0.330, 0.0226], [0.385, 0.0243], [0.482, 0.0212]], armPlace(out))[1];
+const bareArm = measured(armPieces.flatMap((p) => p.pos));
+/** A shoulder that stands up, and from there on only the cloth: `gap` from her skin, whatever arm she has. */
+const sleeveRadius = (out, a = PI / 2) => lerp(curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0390], [0.150, 0.0345]], armPlace(out))[1], bareArm.radius(out, a) + 0.0024 + 0.0008 * Math.exp(-(((out - 0.326) / 0.03) ** 2)), smooth(0.104, 0.146, out));
 /** Where `out` stands between the points of a list, for a curve through them. */
 const placeIn = (list) => (out) => { const i = clamp(list.findLastIndex((x) => out >= x), 0, list.length - 2); return (i + clamp((out - list[i]) / (list[i + 1] - list[i]))) / (list.length - 1); };
 const ARM_AT = [0.060, 0.100, 0.140, 0.178, 0.257, 0.336, 0.390, 0.440, 0.490, 0.530, 0.570];
 const armLine = ARM_AT.map((out) => { const { middle, radius } = armAt(out); return [...middle, radius]; });
 const armPoint = (out) => curve(armLine, placeIn(ARM_AT)(out));
-const armPlace = placeIn([0.066, 0.086, 0.110, 0.150, 0.215, 0.275, 0.330, 0.385, 0.482]);
+const armPlace = placeIn([0.066, 0.086, 0.110, 0.150]);
 const armWay = (x0, out, a, r) => { const [y, z] = armPoint(out); return { at: [x0 * out, y + cos(a) * r, z + sin(a) * r], way: [0, cos(a), sin(a)] }; };
 const armOut = (p) => { const [y, z] = armPoint(abs(p[0])); return [0, p[1] - y, p[2] - z]; };
 const upperArms = join([torso, ...armPieces]);
@@ -592,7 +595,7 @@ const sleeves = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(48, 72, (u, v) => {
   // It leaves the coat at a steep angle, so that the seam between them is one clean line.
   const out = lerp(SLEEVE.from, SLEEVE.to, v);
   const a = u * 2 * PI + PI; // the seam runs under the arm
-  const { at } = armWay(x0, out, a, elbowPoint(a, out, sleeveRadius(out) + armShape(a, out)) + elbowFolds(a, out, 0.0018));
+  const { at } = armWay(x0, out, a, sleeveRadius(out, a) + elbowFolds(a, out, 0.0010));
   return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.003 + 0.994 * v], skin: shoulderSkin(s, at, out) };
 }, armOut));
 // Over the shoulder two caps that end in a point, black over crimson.
@@ -606,7 +609,7 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
     const side = abs(u * 2 - 1);
     const end = 0.093 + more + 0.086 * (1 - side ** 1.25);
     const out = lerp(0.080, end, v);
-    const p = armWay(x0, out, a, sleeveRadius(out) + lift + 0.0030 * v + 0.0016);
+    const p = armWay(x0, out, a, sleeveRadius(out, a) + lift + 0.0030 * v + 0.0016);
     return { at: p.at, way: p.way, skin: shoulderSkin(s, p.at, out) };
   };
   const cap = (more, lift, from, rows) => sheet(24, rows, (u, t) => { const v = lerp(from, 1, t); const p = capAt(u, v, more, lift); return { pos: p.at, uv: [u, 0.004 + 0.992 * v], skin: p.skin }; }, armOut);
@@ -617,16 +620,16 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
     const full = long * (0.86 + 0.20 * abs(sin(i * 2.4 + many))), slant = 0.10 * sin(i * 1.9 + many);
     plumes.push(calm(sheet(5, 7, (u, v) => {
       const x = (u - 0.5) * 2, out = from + full * v, wide = 0.0125 * sin(PI * min(1, v * 0.76 + 0.24)) ** 0.7 * (v > 0.98 ? 0.2 : 1);
-      const q = armWay(x0, out, a + (x * wide) / 0.045 + slant * v * v, sleeveRadius(out) + lift + 0.0050 * v - 0.0016 * x * x + 0.0010 * (i % 2));
+      const q = armWay(x0, out, a + (x * wide) / 0.045 + slant * v * v, sleeveRadius(out, a) + lift + 0.0050 * v - 0.0016 * x * x + 0.0010 * (i % 2));
       return { pos: q.at, uv: [0.03 + 0.94 * u, 0.01 + 0.98 * v], skin: shoulderSkin(s, q.at, out) };
     }, armOut), 0.6, (p) => unit(armOut(p))));
   }
   silver.push(piping(steps(24, (u) => { const p = capAt(u, 1, 0, 0.0022); return { at: p.at, out: p.way, skin: p.skin }; }), 0.0012, 4));
 }
 // Deep cuffs, turned back and wider towards the elbow, crimson inside. The upper edge rises to a point on the outer side.
-const CUFF = { from: 0.424, to: 0.520 };
-const cuffRadius = (v) => lerp(0.0365, 0.0280, smooth(-0.1, 1.05, v)) + 0.0016;
-const cuffAt = (x0, a, v) => { const out = lerp(CUFF.from - 0.016 * (0.5 + 0.5 * cos(a)) ** 3, CUFF.to, v); return { out, ...armWay(x0, out, a, cuffRadius(v)) }; };
+const CUFF = { from: 0.468, to: 0.522 };
+const cuffRadius = (v, out, a) => bareArm.radius(out, a) + lerp(0.0072, 0.0060, smooth(-0.1, 1.05, v));
+const cuffAt = (x0, a, v) => { const out = lerp(CUFF.from - 0.016 * (0.5 + 0.5 * cos(a)) ** 3, CUFF.to, v); return { out, ...armWay(x0, out, a, cuffRadius(v, out, a)) }; };
 const cuffs = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(36, 6, (u, v) => { const { at, out } = cuffAt(x0, u * 2 * PI + PI, v); return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.004 + 0.992 * v], skin: armSkin(s, out) }; }, armOut));
 const cuffLinings = cuffs.map((c) => inside(c, 0.0016));
 for (const [s, x0] of [["L", 1], ["R", -1]]) for (const v of [0, 1]) silver.push(piping(steps(36, (t) => { const { at, way, out } = cuffAt(x0, t * 2 * PI, v); return { at, out: way, skin: armSkin(s, out) }; }), 0.0013, 4));
@@ -638,7 +641,7 @@ const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0262, 0.
   return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
 }, { long, deep: 0.0082, rows: 4, each: 6 })));
 // And no light goes past the wrist.
-const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0278, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
+const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0278, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.05]) }));
 
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
@@ -1024,8 +1027,8 @@ const both = (draw) => [1, -1].map(draw).join("");
   const V = (out) => ((out - SLEEVE.from) / (SLEEVE.to - SLEEVE.from)) * 1024;
   const wrap = (draw) => [0, 1024, -1024].map(draw).join("");
   // They all come from the inside of the elbow; two more from under her arm.
-  const folds = [[0.02, 0.322, 0.26, 0.300, 0.42, 0.264], [0.02, 0.334, 0.24, 0.352, 0.38, 0.390], [-0.02, 0.318, -0.24, 0.288, -0.36, 0.246], [-0.02, 0.336, -0.22, 0.360, -0.40, 0.394], [0.05, 0.190, 0.12, 0.222, 0.13, 0.262]];
-  paint.sleeves = await picture(1024, 1024, `${all(1024, 1024, BLACK.base)}${wrap((d) => `${tone([[d - 190, 0], [d - 150, 512], [d - 170, 1024]], [[d + 190, 0], [d + 160, 512], [d + 190, 1024]], BLACK.deep)}${folds.map(([u0, o0, u1, o1, u2, o2], i) => pull([[u0, o0], [u1, o1], [u2, o2]].map(([u, o]) => [d + (u + 0.06) * 1024, V(o)]), 13, BLACK, i % 2 ? 1 : -1)).join("")}`)}
+  const folds = [[0.02, 0.320, 0.12, 0.306, 0.21, 0.290], [-0.02, 0.334, -0.12, 0.346, -0.22, 0.362], [0.05, 0.190, 0.12, 0.222, 0.13, 0.262]];
+  paint.sleeves = await picture(1024, 1024, `${all(1024, 1024, BLACK.base)}${wrap((d) => `${tone([[d - 190, 0], [d - 150, 512], [d - 170, 1024]], [[d + 190, 0], [d + 160, 512], [d + 190, 1024]], BLACK.deep)}${folds.map(([u0, o0, u1, o1, u2, o2], i) => pull([[u0, o0], [u1, o1], [u2, o2]].map(([u, o]) => [d + (u + 0.06) * 1024, V(o)]), 9, BLACK, i % 2 ? 1 : -1)).join("")}`)}
     ${seam([[532, V(0.16)], [532, V(0.32)], [532, 1024]], 9)}`);
   // What has a trimmed edge, which is below: her cuffs and the tops of her boots; and her shoulders, each with a drop of blood on its point.
   const edged = (more) => `${all(1024, 256, "#3b3442")}<path d="M0 0H1024V60L860 104L760 66L640 96L512 60L380 96L264 66L160 104L0 60Z" fill="${BLACK.deep}"/><path d="M0 206H1024" stroke="${THREAD}" stroke-width="11"/>${more}`;
@@ -1122,7 +1125,7 @@ const meshes = [
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [
-    ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band, ...stops], "linen"), ...wear([...jabot, ...laceCuffs, hemLace], "lace"), ...wear(coat.part, "coat"), ...wear(plumes, "plume"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),
+    ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band], "linen"), ...wear([...jabot, ...laceCuffs, hemLace, ...stops], "lace"), ...wear(coat.part, "coat"), ...wear(plumes, "plume"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),
     ...wear(lapels, "lapel"), ...wear(underLapels.map((p) => ({ ...p, uv: p.uv.map(([u, v]) => [0.54 + 0.06 * u, 0.64 + 0.32 * v]) })), "lining"), ...wear(panels.map((p) => p.outer), "panels"), ...wear(facing, "panels"), ...wear(linings, "lining"), ...wear(under, "under"), ...wear(sash, "sash"), ...wear(tails, "tails"), ...wear(petals, "petal"),
     ...wear(sleeves, "sleeves"), ...wear(caps, "shoulders"), ...wear([...cuffs.map((c) => ({ ...c, uv: c.uv.map(([u, v]) => [u, 1 - v]) })), ...boots.map((b) => b.cuff)], "trim"), ...wear([...underCaps, ...cuffLinings, ...boots.map((b) => b.lining)], "collarLining"),
     ...wear(boots.map((b) => b.outer), "boots"), ...wear(boots.flatMap((b) => b.straps), "boots"), ...wear(boots.flatMap((b) => b.soles), "soles"), ...wear(pipes, "pipes"), ...wear(silver.filter((p) => !isHead(p)), "silver"), ...wear(small.filter((p) => !isHead(p)), "small"),
@@ -1132,12 +1135,14 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.88, bust: 0.034 });
+const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.88, bust: 0.034, arm: bareArm });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.86, wide: 0.86 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
+const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, {
+  form,
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
   extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },

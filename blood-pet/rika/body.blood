@@ -15,6 +15,8 @@ const MOST: f32 = 0.6
 /// An arm that hangs straighter than this is a doll's, in degrees; and the most a wrist bends.
 const LOCKED: f32 = 10.0
 const WRIST: f32 = 75.0
+/// The most the corner of a bent elbow leaves the back of the arm, in degrees.
+const HINGE: f32 = 30.0
 /// How far what she wears on her upper arm stands off it, in metres: the mouth of a sleeve falls over it when she folds her arm.
 const WORN: f32 = 0.022
 /// What of her trunk comes between two threads of cloth, in metres.
@@ -85,6 +87,8 @@ pub struct Report {
     pub head: Worst = Worst {}
     pub arms: Worst = Worst {}
     pub wrist: Worst = Worst {}
+    /// How far from the back of her arm the corner of a bent elbow is, in degrees: an elbow is a hinge.
+    pub hinge: Worst = Worst {}
     /// Share of the time that both elbows are locked, that the arms mirror each other, and that her weight is over no foot.
     pub locked: f32 = 0.0
     pub twin: f32 = 0.0
@@ -283,6 +287,23 @@ priv fn Shape.pressed(b: Shape, c: Core, a: Arm) -> (f32, rika.V3) {
     worst
 }
 
+/// An elbow is a hinge: it bends to the front of the arm and to no other side. A clip says where her hand is and where her elbow; the upper arm turns
+/// in the shoulder until its back is on the corner, and the forearm, which stays as it is, takes up the difference on its way to the wrist, as two
+/// bones that cross do.
+priv fn hinged(a: Arm, side: u64) -> rika.Q {
+    let u = a.elbow.sub(a.shoulder).unit()
+    let f = a.wrist.sub(a.elbow).unit()
+    // An arm that is straight has no corner.
+    let much = std.f32.clamp((std.f32.acos(std.f32.clamp(u.dot(f), -1.0, 1.0)) - 0.12) / 0.45, 0.0, 1.0)
+    if much <= 0.0 { return a.turns[0] }
+    let corner = u.scale(u.dot(f)).sub(f)
+    let back = a.turns[0].turn(rika.v3(0.0, 0.0, -1.0))
+    back = back.sub(u.scale(back.dot(u)))
+    if corner.len2() < 0.000001 || back.len2() < 0.000001 { return a.turns[0] }
+    let angle = std.f32.atan2(back.cross(corner).dot(u), back.dot(corner))
+    rika.Q.about(u, angle * much).mul(a.turns[0]).unit()
+}
+
 /// Both arms where a body lets them be. `free`: how much each hand is hers to move; one that holds something stays.
 pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32) {
     if !b.has { return }
@@ -331,8 +352,8 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32) {
         y.hand[side] = y.hand[side].lerp(back.turn(now[side].wrist.sub(was[side].wrist)), k)
         y.elbow[side] = y.elbow[side].lerp(back.turn(now[side].elbow.sub(was[side].elbow)), k)
         let mine = 1.0 - p.placed[side]
-        if mine <= 0.0 { continue }
         let done = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
+        done.turns[0] = hinged(done, side)
         let a = ARMS[side]
         p.turns[a] = done.above.inv().mul(done.turns[0]).unit()
         p.turns[a + 1] = done.turns[0].inv().mul(done.turns[1]).unit()
@@ -428,6 +449,12 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
             let j = arm[side]
             bend[side] = degrees(j[1].sub(j[0]), j[2].sub(j[1]))
             out.wrist.sees(degrees(j[2].sub(j[1]), j[3].sub(j[2])), t)
+            if bend[side] > 40.0 {
+                let u = j[1].sub(j[0]).unit()
+                let f = j[2].sub(j[1]).unit()
+                let corner = u.scale(u.dot(f)).sub(f)
+                out.hinge.sees(degrees(corner, s.turns[m.bones[ARMS[side]].node.to_u64()].turn(rika.v3(0.0, 0.0, -1.0))), t)
+            }
             for k in 0..7u64 {
                 let p = along(j, k)
                 let r = (if k < 4 { b.arm[1] } else { b.arm[2] })
@@ -482,7 +509,7 @@ pub fn check(root: str, file: str, lib: rika.motion.Library) needs { std.sys.Hos
     let names: Vec<str> = []
     lib.names.for_each { name, _ => names.push(name.clone()) }
     for solid in [false, true] {
-        let sums: [u64; 7] = [0; 7]
+        let sums: [u64; 8] = [0; 8]
         for name in names {
             let .Some(i) = lib.names.lookup(name) else { continue }
             // A nod leaves her arms to what she does already.
@@ -493,11 +520,12 @@ pub fn check(root: str, file: str, lib: rika.motion.Library) needs { std.sys.Hos
             if r.head.much > GIVES { sums[1] += 1; words.push("cabeça ${mm(r.head.much)} mm em ${when(r.head.at)} s") }
             if r.arms.much > GIVES { sums[2] += 1; words.push("braço no braço ${mm(r.arms.much)} mm em ${when(r.arms.at)} s") }
             if r.wrist.much > WRIST { sums[3] += 1; words.push("punho ${std.text.fmt_f64_fixed(r.wrist.much.to_f64(), 0)}° em ${when(r.wrist.at)} s") }
+            if r.hinge.much > HINGE { sums[7] += 1; words.push("cotovelo de lado ${std.text.fmt_f64_fixed(r.hinge.much.to_f64(), 0)}° em ${when(r.hinge.at)} s") }
             if r.locked > 0.3 { sums[4] += 1; words.push("cotovelos travados ${part(r.locked)}%") }
             if r.twin > 0.5 { sums[5] += 1; words.push("braços em espelho ${part(r.twin)}%") }
             if r.falls > 0.1 { sums[6] += 1; words.push("sem apoio ${part(r.falls)}%") }
             if solid && !words.is_empty() { std.sys.Stdio.eprintln("$name: ${std.text.join(words, "; ")}") }
         }
-        std.sys.Stdio.eprintln("${if solid { "ao vivo" } else { "gravado" }}, ${names.len()} clipes: tronco ${sums[0]}, cabeça ${sums[1]}, braço no braço ${sums[2]}, punho ${sums[3]}, travados ${sums[4]}, espelho ${sums[5]}, sem apoio ${sums[6]}")
+        std.sys.Stdio.eprintln("${if solid { "ao vivo" } else { "gravado" }}, ${names.len()} clipes: tronco ${sums[0]}, cabeça ${sums[1]}, braço no braço ${sums[2]}, punho ${sums[3]}, travados ${sums[4]}, espelho ${sums[5]}, cotovelo de lado ${sums[7]}, sem apoio ${sums[6]}")
     }
 }

@@ -1,4 +1,5 @@
 // What a finished clip may not do, measured on the clip itself. The build prints what fails; whether she has charm is for the eye.
+import { passing } from "./act.mjs";
 import { FPS, V, clamp, world } from "./motion.mjs";
 
 const SIDES = ["left", "right"], sign = (side) => (side === "left" ? 1 : -1), DEG = 180 / Math.PI;
@@ -41,6 +42,7 @@ export function faults(name, m, { kind, bones, stance } = {}) {
       const face = V(0, 0.03, 0.07).applyQuaternion(w.head.q).add(w.head.p), away = flat(H[i].p.clone().sub(face)); return away.length() < 0.05 ? 0 : flat(E[i].p.clone().sub(S[i].p)).angleTo(away) * DEG;
     }), odd = longest(off.map((x) => x > 28)); if (!rest && odd > 0.3 * FPS) out.push(["cotovelo fora do plano", `${side} ${Math.max(...off).toFixed(0)}° por ${sec(odd)} s`]);
   }
+  for (const side of SIDES) { const n = passing(m, side, W).filter(Boolean).length; if (!rest && n > 0.2 * FPS) out.push(["antebraço some atrás da mão", `${side} ${sec(n)} s`]); }
   if ((m.asked ?? 0) > 0.99 && !may("straight") && !rest) out.push(["alvo além do braço", `${(m.asked * 100).toFixed(0)}%`]);
   const mirrored = W.filter((_, i) => { const [l, r] = SIDES.map((x) => hands[x][i]); return Math.abs(l.x + r.x) < 0.02 && Math.abs(l.y - r.y) < 0.015 && Math.abs(l.z - r.z) < 0.02 && Math.abs(bend.left[i] - bend.right[i]) < 8; }).length / m.n;
   if (!may("twin") && kind !== "move" && mirrored > 0.5) out.push(["braços em espelho", `${(mirrored * 100).toFixed(0)}%`]);

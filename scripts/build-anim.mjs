@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as M from "./anim/motion.mjs";
-import { STANCE, act, alive, breathe, fingers, hand, linger, loosen, narrow, restage, stand } from "./anim/act.mjs";
+import { STANCE, act, alive, breathe, fingers, hand, linger, loosen, narrow, passing, restage, seen, stand, unused } from "./anim/act.mjs";
 import { actions, clasp, claspOver, moved, side, sideBack, waist } from "./anim/actions.mjs";
 import { bed } from "./anim/bed.mjs";
 import { crew } from "./anim/crew.mjs";
@@ -235,7 +235,7 @@ const CLIPS = {
     kind: "gesture", emotions: ["happy", "excited", "neutral"], weight: 1, in: 0.2, out: 0.45,
     make: () => pose(3.4, {
       left: [[0, 0], [0.12, 0], [0.8, moved(side, 0.026, 0.022, -0.02)], [2.5, moved(side, 0.022, 0.018, -0.014)], [3.2, 0], [3.4, 0]],
-      right: [[0, 0], [0.1, 0], [0.62, rise(0.2, 0.13, 0.07, 0.1)], ...swing(0.88, 5, 0.24, (s, k) => rise(0.225 + s * 0.055 * k, 0.145 - s * 0.01 * k, 0.055, s * 0.62 * k + 0.12)), [2.05, rise(0.215, 0.15, 0.06, 0.2)], [2.6, rise(0.212, 0.146, 0.062, 0.18)], [2.88, hand("chest", [0.17, 0.0, 0.17], [0, 0.9, 0.5], [-0.5, -0.1, 0.7], [0.8, -1, -0.15])], [3.3, 0], [3.4, 0]],
+      right: [[0, 0], [0.1, 0], [0.62, rise(0.215, 0.13, 0.03, 0.1)], ...swing(0.88, 5, 0.24, (s, k) => rise(0.24 + s * 0.055 * k, 0.15 - s * 0.01 * k, -0.005, s * 0.62 * k + 0.12)), [2.05, rise(0.23, 0.155, 0.0, 0.2)], [2.6, rise(0.227, 0.151, 0.0, 0.18)], [2.88, hand("chest", [0.17, 0.0, 0.17], [0, 0.9, 0.5], [-0.5, -0.1, 0.7], [0.8, -1, -0.15])], [3.3, 0], [3.4, 0]],
       hips: [[0, 0, 0, 0], [0.22, -0.8, -1, 0], [0.75, 1.8, 0.4, 0], ...swing(1.0, 5, 0.25, (s, k) => [1.5 - s * 0.35 * k, 0.1, 0]).map(([t, v]) => [t, ...v]), [2.9, 0, 0, 0], [3.4, 0, 0, 0]],
       // The whole of her goes with it: chest against the hand, and the head a little after the chest.
       turns: { rightShoulder: [[0, 0, 0, 0], [0.55, 0, 0, -6], [2.6, 0, 0, -4], [3.3, 0, 0, 0], [3.4, 0, 0, 0]], leftShoulder: [[0, 0, 0, 0], [0.6, 0, 0, -3], [2.6, 0, 0, -2], [3.3, 0, 0, 0], [3.4, 0, 0, 0]], hips: [[0, 0, 0, 0], [0.8, 0, 2, 2.4], [2.2, 0, 2, 2], [2.95, 0, 0, 0], [3.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.22, 4, 3, -1.5], [0.8, -3, -5, 2], ...swing(0.98, 5, 0.25, (s, k) => [-2, -4 + s * 1.5 * k, 1 - s * 2.4 * k]).map(([t, v]) => [t, ...v]), [2.9, 0, 0, 0], [3.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.2, 5, -2, -2], [0.8, -4, 3, 9], ...swing(1.08, 5, 0.25, (s, k) => [-2, 2, 9 - s * 2.6 * k]).map(([t, v]) => [t, ...v]), [2.75, 2, 0, 2], [3.05, 0, 0, 0], [3.4, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.36, "open", 0.26], [3, "relaxed", 0.5]] },
@@ -260,7 +260,7 @@ const CLIPS = {
   },
   point: {
     kind: "gesture", emotions: ["neutral", "excited", "smug"], weight: 1, in: 0.2, out: 0.45,
-    make: () => { const back = hand("chest", [0.13, 0.02, 0.14], [-0.1, 0.8, 0.5], [-0.8, -0.3, -0.2], [0.9, -1, -0.3]), aim = hand("chest", [0.31, 0.11, 0.3], [0.62, 0.22, 0.8], [-0.35, -0.9, 0.2], [0.6, -1, -0.1]); return pose(2.8, { right: [[0, 0], [0.38, back], [0.72, aim], [0.95, { ...aim, at: [0.3, 0.1, 0.29] }], [1.9, { ...aim, at: [0.305, 0.105, 0.295] }], [2.6, 0], [2.8, 0]], left: [[0, 0], [0.75, waist], [2, waist], [2.65, 0], [2.8, 0]], hips: [[0, 0, 0, 0], [0.35, 0.8, -0.4, -0.5], [0.75, -1.4, -0.2, 0.8], [1.9, -1.2, 0, 0.6], [2.7, 0, 0, 0], [2.8, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.35, 1, 5, 0], [0.75, 2, -12, 1], [1.9, 1, -10, 1], [2.6, 0, 0, 0], [2.8, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 1, 2, 0], [0.62, -2, -14, 3], [1.3, -2, -12, 4], [1.6, 0, 8, 7], [2, 1, 6, 5], [2.6, 0, 0, 0], [2.8, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.6, "point"], [2.4, "relaxed", 0.5]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
+    make: () => { const back = hand("chest", [0.13, 0.02, 0.14], [-0.1, 0.8, 0.5], [-0.8, -0.3, -0.2], [0.9, -1, -0.3]), aim = hand("chest", [0.34, 0.12, 0.29], [0.66, 0.24, 0.76], [-0.35, -0.9, 0.2], [1, -0.35, -0.1]); return pose(2.8, { right: [[0, 0], [0.38, back], [0.72, aim], [0.95, { ...aim, at: [0.33, 0.11, 0.28] }], [1.9, { ...aim, at: [0.335, 0.115, 0.285] }], [2.6, 0], [2.8, 0]], left: [[0, 0], [0.75, waist], [2, waist], [2.65, 0], [2.8, 0]], hips: [[0, 0, 0, 0], [0.35, 0.8, -0.4, -0.5], [0.75, -1.4, -0.2, 0.8], [1.9, -1.2, 0, 0.6], [2.7, 0, 0, 0], [2.8, 0, 0, 0]], turns: { torso: [[0, 0, 0, 0], [0.35, 1, 5, 0], [0.75, 2, -12, 1], [1.9, 1, -10, 1], [2.6, 0, 0, 0], [2.8, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 1, 2, 0], [0.62, -2, -14, 3], [1.3, -2, -12, 4], [1.6, 0, 8, 7], [2, 1, 6, 5], [2.6, 0, 0, 0], [2.8, 0, 0, 0]] }, fingers: { right: [[0, "relaxed"], [0.6, "point"], [2.4, "relaxed", 0.5]], left: [[0, "relaxed"], [0.7, "soft"]] } }); },
   },
   bow: {
     kind: "gesture", emotions: ["neutral", "happy", "sad", "embarrassed"], weight: 1, in: 0.25, out: 0.45,
@@ -374,17 +374,21 @@ function swingOf(m, props) {
 }
 
 fs.mkdirSync(out, { recursive: true });
-let total = 0; const reach = {}, turns = {}, swings = {}, wrong = [], STANDS = { idle: 3, idle_waist: 6, idle_clasp: 3 };
+let total = 0; const reach = {}, turns = {}, swings = {}, free = {}, wrong = [], STANDS = { idle: 3, idle_waist: 6, idle_clasp: 3 };
 for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   let m = make();
   // A gesture that never stops is not seen: it waits where it says the most, and what goes with it waits too.
   const short = CLIPS[name].kind === "gesture" && !m.loop && !bones ? 0.62 - held(name, m) : 0;
   if (short > 0) { const { motion, when } = linger(m, short + 0.1), late = (keys) => keys?.map(([t, ...k]) => [when(t), ...k]), c = CLIPS[name]; m = motion; Object.assign(c, { mouth: late(c.mouth), eyes: late(c.eyes), props: c.props?.map((p) => ({ ...p, keys: late(p.keys) })), fx: c.fx?.map((f) => ({ ...f, from: when(f.from), until: when(f.until) })) }); }
-  loosen(m); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
+  const { kind } = CLIPS[name], acts = kind === "gesture" || kind === "talk";
+  if (acts || kind === "idle") seen(m);
+  // An arm that a gesture has no use for stays as it was: she waves with one hand and leaves the other on her hip.
+  const still = acts && !bones ? unused(m, BASE_LOOP) : [];
+  loosen(m); if (acts || kind === "idle") for (let k = 0; k < 4 && ["left", "right"].some((side) => passing(m, side).some(Boolean)); k += 1) seen(m); if (still.length) free[name] = still; reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
   if (CLIPS[name].swings) { swings[name] = swingOf(m, CLIPS[name].props); reach[name] = CLIPS[name].swings; }
   if (only.length && !only.includes(name)) continue;
   wrong.push([name, faults(name, m, { kind: CLIPS[name].kind, bones, stance: STANDS[name] })]);
-  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
+  const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, (bones ?? (body === "upper" ? M.UPPER : M.BONES)).filter((b) => !still.some((side) => new RegExp(`^${side}(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)`).test(b)))); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
@@ -406,4 +410,5 @@ for (const [name, { motion: m }] of Object.entries(pet)) {
 const petIndex = Object.entries(pet).map(([name, { motion: m, root, loop, ...c }]) => [name, { seconds: +((loop ? m.n : m.n - 1) / m.fps).toFixed(6), loop: Boolean(loop), in: 0.22, reach: reachOf(m), root: M.straighten(root).map(tidy), ...tidy(c) }]);
 fs.writeFileSync(path.join(petOut, "index.json"), `{\n${petIndex.map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 console.log(`total ${(total / 1024).toFixed(0)} KB`);
+console.log(`braço livre fica como estava: ${Object.entries(free).map(([n, l]) => `${n} (${l.join("+")})`).join(", ")}`);
 console.log(`${wrong.filter(([, l]) => l.length).length} de ${wrong.length} clipes com defeito\n${verdict(wrong)}`);

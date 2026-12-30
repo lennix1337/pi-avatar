@@ -14,7 +14,7 @@ const moved = (k, x = 0, y = 0, z = 0) => ({ ...k, at: [k.at[0] + x, k.at[1] + y
 
 // ------------------------------------------------------------------ hands, x outwards from the midline
 /** An arm that hangs, with some bend left in it. */
-const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x, y, z], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
+const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x - 0.004, y + 0.03, z + 0.005], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
 const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
 /** Before her, one hand over the other, where the picture of her waist still shows them. */
 const folded = (over = 0) => hand("hips", [0.02 + over * 0.15, 0.129 + over * 0.7, 0.19 + over], [-0.92, -0.3, 0.1], [-0.12, 0.1, -1], [0.6, -0.4, -0.8]);
@@ -35,7 +35,7 @@ const CARMIM = {
   // Chin up, an arm across her waist: beneath her.
   idle_disdain: { hips: [5, -1, 8, -8], chest: [-5, -8, -5], face: [-5, 8, 6], left: hang(0.168, -0.01, 0.06), right: hand("chest", [-0.075, -0.15, 0.15], [-0.93, -0.2, -0.1], [0.1, 0.2, -1], [0.6, -0.9, -0.2]), fingers: ["soft", "wrap"] },
   // A hand up under her hair, and all of that side of her open.
-  idle_nape: { hips: [-5, -1.2, -9, 8], chest: [-7, 10, 6], face: [2, -10, -11], left: waist, right: hand("head", [0.11, -0.02, -0.03], [-0.5, 0.5, -0.7], [-0.7, 0, -0.7], [1, 0.2, 0.3]), fingers: ["soft", "soft"] },
+  idle_nape: { hips: [-5, -1.2, -9, 8], chest: [-7, 10, 6], face: [2, -10, -11], left: waist, right: hand("head", [0.095, 0.135, -0.035], [-0.75, 0.35, -0.5], [-0.45, -0.85, -0.1], [1, 0.25, 0.1]), fingers: ["soft", "soft"] },
 };
 
 /** The forearm comes from well before her, so that a wide sleeve hangs clear of her belt. */

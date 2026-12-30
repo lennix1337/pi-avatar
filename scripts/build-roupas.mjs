@@ -339,8 +339,10 @@ async function build(name) {
   physics.springs = physics.springs.filter((s) => !/^(Skirt|Sleeve)/.test(s.name) || s.joints.some((j) => worn.has(base.nodes[j.node].name)));
   for (const s of outfit.springs ?? []) physics.springs.push({ name: s.name, joints: s.joints.map((j) => ({ ...j, node: nodeOf(j.node) })), ...(s.colliderGroups && { colliderGroups: s.colliderGroups }), center: nodeOf("Root") });
 
+  // The body it was cut on: `fit.blood` makes it to the measure of another.
+  const form = oldAccessor(base.asset.extras.form);
   const json = Buffer.from(JSON.stringify({
-    asset: { version: "2.0", generator: "pi-avatar build-roupas" },
+    asset: { version: "2.0", generator: "pi-avatar build-roupas", extras: { form } },
     extensionsUsed: base.extensionsUsed, scene: 0, scenes: base.scenes, nodes, meshes, skins, materials, images,
     textures: images.map((_, i) => ({ sampler: 0, source: i })), samplers: base.samplers, accessors, bufferViews: views,
     buffers: [{ byteLength: own }, { uri: `../${BASE}`, byteLength: file.length }],
