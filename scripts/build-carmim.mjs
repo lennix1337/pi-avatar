@@ -177,8 +177,8 @@ const steps = (n, make) => Array.from({ length: n + 1 }, (_, i) => make(i / n, i
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
   slits: [[-0.72, 0, 0], [-0.59, 0.016, 0.0022], [-0.46, 0.054, 0.0072], [-0.33, 0.017, 0.0020], [-0.20, 0.044, 0.0046], [-0.05, 0.016, 0.0022], [0.10, 0.036, 0.0032], [0.30, 0.012, 0.0012], [0.94, 0, 0]],
-  ends: [[-0.05, 1], [0.03, 1], [0.10, 1], [0.15, 1], [0.04, 1], [0.05, 1], [-0.02, 1], [0.05, 0.75]], round: 0.21, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
-  hem: (theta) => -0.03 - 0.05 * theta ** 2, low: -0.34, lift: 0.009, root: 0.55,
+  ends: [[-0.05, 1], [0.03, 1], [0.10, 1], [0.15, 1], [0.04, 1], [0.05, 1], [-0.02, 1], [0.02, 1]], round: 0.21, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
+  hem: (theta) => -0.03 - 0.05 * theta ** 2 - 0.34 * smooth(0.52, 0.94, theta) ** 1.4, low: -0.52, lift: 0.009, root: 0.55,
 };
 {
   // Under all of it, close to her head, what the locks leave open.
@@ -214,6 +214,8 @@ const CURTAIN = {
   // Its sides swing apart from its middle, and all that lies between them follows both.
   const swing = ([x, y]) => { const side = smooth(0.012, 0.055, abs(x)); return mixSkins([[groups[1](y), 1 - side], [groups[x < 0 ? 0 : 2](y), side]]); };
   hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: swing });
+  // On the side of the parting two thin locks go the other way and join the one beside her face.
+  hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.02, 0, 0], [-0.86, 0.030, 0.0030], [-0.72, 0, 0]], ends: [[0.26, -1], [0.02, -1]], round: 0.16, sweep: (theta) => -0.05, root: 0, lift: 0.0075, at: onHead, skin: swing }));
 
   // Before each ear one broad lock that ends at her jaw, and one behind it that covers her ear.
   const JAW = 1.262;
@@ -279,7 +281,7 @@ const FACE = {
   mouth: { narrow: 0.70, down: 6 },
   short: -0.07,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[0.84], [0.87], [0.935], [0.945], [0.94], [0.965], [1]],
+  cheeks: [[1.08], [1.045], [1.045], [1.015], [1.0], [0.985], [1]],
   iris: {
     wide: 1.1, high: 1.25, up: 0.5, size: [12.8, 15.9], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
@@ -842,7 +844,7 @@ const shineColumn = (k, size, ring, dye, high, ovals, narrow = 1) => {
   paint.hairFront = await picture(`${FRONT.map(([dye, lines, shade], k) => lockColumn(k, size, dye, lines, shade)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}`);
   paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.022, ovals)).join("")}`);
   Object.assign(paint, await fringePaint({
-    wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
+    wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem, colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
 lines: [[-0.59, 0.10, 0.78, 1.0], [-0.46, 0.38, 1.02, 1.2], [-0.33, 0.12, 0.90, 1.1], [-0.20, 0.36, 1.14, 1.3], [-0.05, 0.10, 0.74, 1.0], [0.10, 0.32, 0.98, 1.1], [0.26, 0.10, 0.84, 1.0], [0.46, 0.12, 1.06, 1.1], [0.66, 0.02, 0.76, 1.0], [-0.26, 0.76, 1.18, 0.7], [0.20, 0.72, 1.14, 0.7]],
     ovals: [[-0.62, 0.50, 1.1, 3.6], [-0.38, 0.52, 0.8, 2.2], [-0.10, 0.53, 1.4, 4.6], [-0.02, 0.49, 0.7, 2.0], [0.30, 0.52, 1.1, 3.4]],
   }));

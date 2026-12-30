@@ -17,8 +17,8 @@ const BEND: f32 = 0.61
 const CLOTH_BEND: f32 = 0.55
 /// A sleeve at its two joints: it hangs from an arm held out, and never turns inside out over one that is up.
 const SLEEVE_BEND: [f32; 2] = [0.62, 0.55]
-/// From the middle of her forearm to the cloth that lies on it, in metres.
-const ARM_ROOM: f32 = 0.034
+/// From the middle of a forearm that stands up to the cloth around it, in metres; on one that is level it lies close.
+const ARM_ROOM: f32 = 0.018
 const LONG_WEIGHT: f32 = 1.5
 /// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
 const HAIR_AIR: (f32, f32) = (0.07, 0.15)
@@ -215,7 +215,8 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     if j.limb != NONE {
                         // Every thread stays on its own side of her arm: so the ring goes around it wherever it falls, and she never slips out between two.
                         let out = turns[j.limb.to_u64()].turn(j.side)
-                        let short = ARM_ROOM * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
+                        let steep = std.f32.clamp((turns[j.limb.to_u64()].turn(v3(1.0, 0.0, 0.0)).y.abs() - 0.45) / 0.35, 0.0, 1.0)
+                        let short = ARM_ROOM * steep * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
                         if short > 0.0 { tip = tip.add(out.scale(short)) }
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))

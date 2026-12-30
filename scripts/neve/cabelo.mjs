@@ -30,9 +30,10 @@ const within = (k) => COLUMN(5 + (k % 2));
 const FINE = COLUMN(7);
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
-  slits: [[-0.88, 0, 0], [-0.70, 0.014, 0.0030], [-0.52, 0.014, 0.0036], [-0.35, 0.010, 0.0024], [-0.17, 0.011, 0.0030], [0.02, 0.010, 0.0024], [0.21, 0.014, 0.0036], [0.38, 0.010, 0.0024], [0.55, 0.013, 0.0036], [0.71, 0.012, 0.0030], [0.88, 0, 0]],
-  ends: [[0.03, 0.5], [0.0, 0.6], [0.03, 0.4], [0.02, 0.3], [0.045, 0.2], [0.03, -0.2], [0.01, -0.3], [0.03, -0.4], [0.0, -0.6], [0.03, -0.5]],
-  round: 0.13, hem: (theta) => -0.085 - 0.10 * theta ** 2, low: -0.30, clear: true,
+  slits: [[-0.90, 0, 0], [-0.66, 0.020, 0.0026], [-0.27, 0.016, 0.0030], [0.10, 0.012, 0.0022], [0.41, 0.018, 0.0030], [0.67, 0.018, 0.0024], [0.90, 0, 0]],
+  ends: [[0.02, -1], [0.02, -0.5], [0.0, -0.3], [0.02, 0.2], [0.0, 0.5], [0.02, 1]],
+  // Round over her brows, and at her temples it comes down and becomes the lock beside her face.
+  round: 0.055, hem: (theta) => -0.075 - 0.08 * theta ** 2 - 0.36 * smooth(0.46, 0.92, abs(theta)) ** 1.5, low: -0.62, clear: true,
 };
 /** The height where the light lies on her head, and where the picture has it. */
 const BAND = SKULL[1] + UP * sin(0.60);
@@ -346,9 +347,9 @@ export async function hairPaint() {
   const ovals = [oval(84, 6, 7, 21) + oval(120, -10, 6, 15), "", oval(110, 0, 7, 20) + oval(142, 14, 4.5, 11), "", oval(134, 4, 6, 16)];
   const light = svg(W / 2, H / 2, `<rect width="${W}" height="${H}" fill="#000"/><filter id="s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><g fill="#b4b0b8" filter="url(#s)">${ovals.map((o, k) => column(k, o)).join("")}</g>`, `0 0 ${W} ${H}`);
   return { hair: await png(sharp(picture).removeAlpha()), hairLight: await png(sharp(light).removeAlpha()), ...await fringePaint({
-    wide: 0.86, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: 22,
+    wide: 0.86, low: CURTAIN.low, end: CURTAIN.hem, colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: (theta) => lerp(22, 12, smooth(0.5, 0.85, abs(theta))),
     // Above every slit the line goes on; two or three more follow the fall.
-    lines: [[-0.76, -0.12, 0.62, 1.1], [-0.70, -0.06, 0.40, 0.9], [-0.52, 0.0, 1.02, 1.25], [-0.40, -0.09, 0.46, 1.0], [-0.27, -0.07, 0.84, 1.2], [-0.17, 0.02, 0.60, 0.9], [-0.04, -0.06, 0.52, 1.0], [0.09, -0.07, 1.06, 1.25], [0.21, 0.04, 0.72, 0.9], [0.33, -0.08, 0.88, 1.2], [0.44, -0.07, 0.44, 0.9], [0.55, 0.0, 1.04, 1.25], [0.68, -0.08, 0.50, 0.9], [0.76, -0.12, 0.70, 1.1], [-0.36, 0.62, 1.12, 0.7], [0.22, 0.86, 1.22, 0.7]],
+    lines: [[-0.74, -0.24, 0.86, 1.1], [-0.65, -0.12, 0.44, 0.9], [-0.34, -0.06, 0.38, 0.9], [-0.27, -0.02, 0.98, 1.25], [0.03, -0.06, 0.30, 0.8], [0.10, -0.03, 0.66, 1.1], [0.41, -0.02, 1.04, 1.25], [0.47, -0.07, 0.40, 0.9], [0.68, -0.14, 0.62, 1.1], [0.76, -0.26, 0.92, 0.9], [-0.40, 0.66, 1.12, 0.7], [0.22, 0.86, 1.22, 0.7]],
     ovals: [[-0.56, 0.50, 1.0, 3.6], [-0.33, 0.52, 0.7, 2.2], [-0.06, 0.54, 1.3, 4.6], [0.01, 0.50, 0.7, 2.0], [0.42, 0.52, 1.1, 3.4]],
   }) };
 }

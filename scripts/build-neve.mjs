@@ -78,7 +78,7 @@ const FACE = {
   mouth: { narrow: 0.62, down: 7 },
   short: -0.06,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[0.86], [0.885], [0.95], [0.955], [0.945], [0.965], [1]],
+  cheeks: [[1.12], [1.065], [1.065], [1.03], [1.01], [0.985], [1]],
   iris: {
     wide: 1.1, high: 1.28, up: 0.6, size: [12.8, 16.2], pupil: 0.20,
     colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
