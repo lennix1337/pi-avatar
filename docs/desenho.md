@@ -1,0 +1,78 @@
+# Como desenhar uma personagem
+
+O que faz um desenho de anime parecer caro, como o pet faz cada coisa e onde mexer. Use antes de criar ou mudar uma personagem, uma roupa ou uma magia.
+
+## O que faltava
+
+A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais ao menos grave:
+
+1. **Nenhuma linha.** Anime é linha com cor dentro. O arquivo já trazia o contorno e o pet não o desenhava.
+2. **Nenhuma sombra projetada.** A franja não fazia sombra na testa, nem o queixo no pescoço, nem o laço no peito. As peças pareciam coladas.
+3. **Degradê em tudo.** Pincel macio sobre malha 3D parece plástico.
+4. **Sombra cinza.** Escurecer sem mudar o tom deixa a pele suja e o preto morto.
+5. **Detalhe igual em toda parte.** Fio fino e risco de mesma largura viram ruído. Falta uma forma grande, poucas médias e algumas pequenas.
+6. **Rosto vazio.** Olho pequeno, bochecha grande, nariz borrado, boca larga e sem ponto escuro nos cantos.
+7. **Silhueta com quinas.** Manga, laço e babado mostravam os polígonos.
+
+## O que as produções fazem
+
+| Prática | De onde vem | Aqui |
+|---|---|---|
+| Pouco detalhe na textura, dois ou três tons | Neople, que estudou *Violet Evergarden* | tinta chapada; a luz do shader faz a sombra |
+| Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
+| Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
+| Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 2,6 cm atrás, e o nariz não suja a bochecha |
+| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo a 42% |
+| Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
+| Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
+| Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |
+
+## Regras
+
+### Linha
+- Tem a cor da área que fecha, bem mais escura. Preto puro só nos cílios.
+- Varia: grossa na silhueta e no peso do pano, fina dentro, e termina em ponta.
+- Por dentro ela marca costura, dobra e sobreposição. Risco que não explica uma forma sai.
+
+### Luz e sombra
+- Dois tons com borda limpa. Um terceiro só no fundo de uma dobra.
+- A sombra muda de tom: pele para coral, branco para lilás ou creme rosado, preto para vinho ou azul-noite, ouro para marrom-avermelhado.
+- O que está na frente faz sombra no que está atrás.
+- O branco puro é só do brilho do olho, do cabelo e do metal.
+
+### Rosto
+- Os olhos ficam na metade de baixo da cabeça. Entre eles cabe um olho.
+- A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
+- Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
+- Dentro da íris: borda escura, topo escuro, pupila, meia-lua clara embaixo, um brilho grande em cima e um pequeno do lado oposto.
+- O branco do olho nunca é branco: é claro, com sombra em cima.
+- O nariz é uma marca mínima. A boca é uma linha fina, mais estreita que a distância entre as pupilas, com cantos mais escuros e uma sombra curta embaixo do lábio.
+- Do olho ao queixo é curto. O queixo é pequeno e redondo, nunca um triângulo.
+- O corado é largo e fraco, com dois ou três traços finos.
+
+### Cabelo
+- Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.
+- A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
+- A camada de dentro é mais escura e saturada.
+- O brilho é uma faixa que acompanha a cabeça, quebrada em cada mecha, com pontas para cima e para baixo.
+- Dois ou três traços por mecha, da raiz ou da ponta. O meio fica limpo.
+
+### Roupa
+- 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.
+- O pano tem espessura: barra dobrada, forro de outra cor, costura.
+- A dobra nasce de um ponto de tensão (ombro, cotovelo, cintura) e abre dali.
+- Metal tem uma faixa escura entre duas claras. Joia tem borda e topo escuros, luz embaixo e um ponto branco.
+- A silhueta não mostra polígono na escala de 1,2.
+
+## Como conferir
+1. A 1,2, a 0,45 (o tamanho de uso) e só a silhueta.
+2. Sobre fundo claro e escuro, de frente, de lado e com a cabeça inclinada.
+3. Olhos fechados, boca aberta e cada expressão.
+4. A 0,45 o rosto tem de ser a primeira coisa que se vê.
+
+## Fontes
+- [Neople: técnicas de toon shading](https://labs.invenglobal.com/articles/22927/natural-toon-shading-techniques-from-a-dungeon-fighter-technical-artist-at-neople)
+- [Guilty Gear Xrd, GDC 2015](https://gdcvault.com/play/1022031/GuiltyGearXrd-s-Art-Style-The), lido em resumo: o PDF estava fora do ar
+- [StarRailNPRShader](https://github.com/stalomeow/StarRailNPRShader) e [URPSimpleGenshinShaders](https://github.com/NoiRC256/URPSimpleGenshinShaders), reconstruções de fãs. Só lemos a técnica; nenhum código veio de lá.
+
+As regras de proporção do rosto, de mecha e de dobra são prática comum de desenho, sem uma fonte única.
