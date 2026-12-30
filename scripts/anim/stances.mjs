@@ -17,7 +17,7 @@ const moved = (k, x = 0, y = 0, z = 0) => ({ ...k, at: [k.at[0] + x, k.at[1] + y
 const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x, y, z], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
 const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
 /** Before her, one hand over the other, where the picture of her waist still shows them. */
-const folded = (over = 0) => hand("hips", [0.062 + over * 0.2, 0.128 + over * 0.5, 0.15 + over], [-0.78, -0.38, 0.34], [-0.38, 0.1, -0.9], [0.6, -0.4, -0.8]);
+const folded = (over = 0) => hand("hips", [0.02 + over * 0.15, 0.129 + over * 0.7, 0.19 + over], [-0.92, -0.3, 0.1], [-0.12, 0.1, -1], [0.6, -0.4, -0.8]);
 
 const CARMIM = {
   // Her weight on one leg and a hand on that hip: she has all night.
@@ -38,7 +38,8 @@ const CARMIM = {
   idle_nape: { hips: [-5, -1.2, -9, 8], chest: [-7, 10, 6], face: [2, -10, -11], left: waist, right: hand("head", [0.11, -0.02, -0.03], [-0.5, 0.5, -0.7], [-0.7, 0, -0.7], [1, 0.2, 0.3]), fingers: ["soft", "soft"] },
 };
 
-const heart = hand("chest", [0.03, 0.0, 0.155], [-0.65, 0.75, 0.05], [-0.5, -0.2, -0.8], [0.7, -1, -0.1]);
+/** The forearm comes from well before her, so that a wide sleeve hangs clear of her belt. */
+const heart = hand("chest", [0.042, -0.006, 0.196], [-0.66, 0.7, -0.27], [-0.35, -0.05, -0.93], [0.6, -1, 0.9]);
 const NEVE = {
   // Hands folded, all of her listening.
   home: { hips: [2.5, -0.4, 4, -3], chest: [1, -2, -2.5], face: [2, 4, -5], left: folded(), right: folded(0.025), fingers: ["soft", "soft"] },
@@ -47,11 +48,11 @@ const NEVE = {
   // Something small and cold in both hands, that only she sees.
   idle_cupped: { hips: [-2.5, -0.5, -4, 0], chest: [4, 2, 3], face: [13, 0, 6], left: hand("chest", [0.035, -0.055, 0.21], [-0.45, 0.25, 0.85], [-0.3, 0.95, -0.1], [0.6, -1, -0.2]), right: hand("chest", [0.03, -0.067, 0.216], [-0.45, 0.25, 0.85], [-0.3, 0.95, -0.1], [0.6, -1, -0.2]), fingers: ["cup", "cup"] },
   // The back of her fingers at a cheek that is warmer than she is used to.
-  idle_cheek: { hips: [3, -0.6, 5, 5], chest: [2, 8, -3], face: [5, -6, -10], left: folded(), right: hand("head", [0.082, -0.075, 0.1], [-0.1, 0.98, -0.15], [-0.75, 0, -0.6], [0.15, -1, 0.2]), fingers: ["soft", "soft"] },
+  idle_cheek: { hips: [3, -0.6, 5, 5], chest: [2, 8, -3], face: [5, -6, -10], left: folded(), right: hand("head", [0.094, -0.09, 0.118], [-0.16, 0.97, -0.2], [-0.8, 0, -0.55], [0.45, -1, 0.6]), fingers: ["soft", "soft"] },
   // Hands behind her, leaning in: what is that?
   idle_curious: { hips: [-3, -0.6, -5.5, -6, 6], chest: [7, -8, 3.5], face: [0, 4, 11], left: hand("hips", [0.07, -0.01, -0.12], [-0.7, -0.75, -0.05], [0, 0.1, -1], [0.05, -0.5, -1]), right: hand("hips", [0.055, -0.03, -0.138], [-0.7, -0.75, -0.05], [0, 0.1, -1], [0.05, -0.5, -1]), fingers: ["soft", "soft"] },
-  // Hands crossed under her chin, one after the other: how lovely.
-  idle_charmed: { apart: 0.16, hips: [2.5, -0.5, 4, 6], chest: [3, 8, -3], face: [2, 4, -13], left: hand("chest", [0.022, 0.055, 0.155], [-0.5, 0.85, 0.05], [-0.6, -0.1, -0.75], [0.35, -1, -0.05]), right: hand("chest", [0.03, 0.08, 0.196], [-0.5, 0.85, 0.05], [-0.6, -0.1, -0.75], [0.35, -1, -0.05]), fingers: ["soft", "soft"] },
+  // Both hands to her heart, one on the other: how lovely.
+  idle_charmed: { apart: 0.1, hips: [2.5, -0.5, 4, 6], chest: [3, 8, -3], face: [2, 4, -13], left: hand("chest", [0.056, -0.012, 0.168], [-0.84, 0.54, -0.02], [-0.15, -0.2, -0.95], [0.7, -1, 0.4]), right: hand("chest", [0.056, 0.01, 0.196], [-0.84, 0.54, -0.02], [-0.15, -0.2, -0.95], [0.7, -1, 0.4]), fingers: ["soft", "soft"] },
   // An open hand to the side, the other at her heart: come, there is room.
   idle_invite: { hips: [-3, -0.5, -5, -3], chest: [3, -6, 3], face: [2, 3, 7], left: moved(heart, 0.005, -0.02), right: hand("chest", [0.195, -0.045, 0.185], [0.75, 0.25, 0.6], [-0.1, 0.95, 0.3], [0.4, -1, -0.3]), fingers: ["flat", "open"] },
   // Laughs behind her fingers, shoulders up.
