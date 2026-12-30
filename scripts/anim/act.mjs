@@ -21,7 +21,7 @@ const SHAPES = {
   pinch: { Index: [38, 48, 24], Middle: [58, 66, 38], Ring: [64, 70, 40], Little: [66, 70, 40], Thumb: [22, 18, 16, 26], spread: 0 },
   paw: { Index: [34, 74, 46], Middle: [36, 76, 48], Ring: [38, 78, 48], Little: [40, 78, 48], Thumb: [22, 20, 18], spread: 2 },
   // Round an arm: the fingers over it, the thumb along it. And flat under one, out of sight.
-  wrap: { Index: [22, 34, 18], Middle: [26, 38, 20], Ring: [30, 40, 22], Little: [34, 40, 22], Thumb: [26, 14, 12, 8], spread: 2 },
+  wrap: { Index: [26, 46, 28], Middle: [30, 50, 30], Ring: [34, 52, 30], Little: [38, 52, 30], Thumb: [26, 14, 12, 8], spread: 2 },
   grip: { Index: [40, 52, 30], Middle: [44, 56, 32], Ring: [48, 58, 34], Little: [50, 58, 34], Thumb: [18, 16, 14, 18], spread: 0 },
   cup: { Index: [18, 26, 14], Middle: [20, 28, 15], Ring: [22, 29, 16], Little: [24, 30, 17], Thumb: [10, 10, 8, 10], spread: 0 },
   heart: { Index: [39, 32, 38], Middle: [43, 36, 42], Ring: [49, 38, 42], Little: [55, 38, 40], Thumb: [-20, -20, -20, 90], spread: 0 },

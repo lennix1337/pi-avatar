@@ -35,7 +35,7 @@ export const side = hand("hips", [0.165, -0.036, 0.05], [-0.02, -1, 0.22], [-1, 
 /** On top of the hip, where the picture of her from the waist up still shows it. */
 export const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
 /** Before her: one hand, and the other over it. */
-export const clasp = hand("hips", [0.055, 0.115, 0.155], [-0.75, -0.42, 0.34], [-0.4, 0.1, -0.9], [0.7, -0.4, -0.8]), claspOver = moved(clasp, 0.006, 0.02, 0.032);
+export const clasp = hand("hips", [0.036, 0.122, 0.19], [-0.92, -0.3, 0.1], [-0.12, 0.1, -1], [0.7, -0.4, -0.8]), claspOver = moved(clasp, 0.004, 0.02, 0.036);
 export const behind = hand("hips", [0.06, 0.05, -0.145], [-0.8, -0.6, -0.05], [0, 0, -1], [1, 0.1, -0.5]);
 export const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
 export const belly = hand("chest", [-0.01, -0.125, 0.168], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
