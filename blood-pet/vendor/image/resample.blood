@@ -24,35 +24,35 @@ priv fn nearest_down2_row(src: [u8], mut dst: [u8], dst_w: u64) {
     }
 }
 
-priv fn nearest(source: view Image, w: u32, h: u32, bytes: u64) -> Image {
+priv fn nearest(source: view Image, rect: Rect, w: u32, h: u32, bytes: u64) -> Image {
     let pixels: Vec<u8> = Vec.filled(bytes, 0)
     let src = source.pixels.view_of()
-    let src_stride = source.w.to_u64() * 4; let dst_stride = w.to_u64() * 4
-    let dx = source.w.to_f64() / w.to_f64(); let dy = source.h.to_f64() / h.to_f64()
-    let is_same_w = w == source.w
-    let is_up2 = w.to_u64() == source.w.to_u64() * 2 && dx == 0.5
-    let is_dn2 = source.w.to_u64() == w.to_u64() * 2 && dx == 2.0
+    let rg = region_of(source, rect); let dst_stride = w.to_u64() * 4
+    let dx = rect.w.to_f64() / w.to_f64(); let dy = rect.h.to_f64() / h.to_f64()
+    let is_same_w = w == rect.w
+    let is_up2 = w.to_u64() == rect.w.to_u64() * 2 && dx == 0.5
+    let is_dn2 = rect.w.to_u64() == w.to_u64() * 2 && dx == 2.0
     let x_off: Vec<u32> = Vec.with_capacity(if is_same_w || is_up2 || is_dn2 { 0 } else { w.to_u64() })
     if !(is_same_w || is_up2 || is_dn2) {
         let sx = dx * 0.5
-        for _ in 0..w { x_off.push(sx.to_u32() * 4); sx += dx }
+        for _ in 0..w { x_off.push(std.num.min<u32>(sx.to_u32(), rect.w - 1) * 4); sx += dx }
     }
     let xo = x_off.view_of()
     let has_prev = false; let prev_sy: u64 = 0; let prev_dy: u64 = 0
     let sy_f = dy * 0.5
     for y in 0..h {
-        let sy = sy_f.to_u64()
+        let sy = std.num.min<u64>(sy_f.to_u64(), (rect.h - 1).to_u64())
         let d_at = y.to_u64() * dst_stride
         if has_prev && sy == prev_sy {
             let dst_all = pixels.slice_mut(0, bytes)
             copy_row_nonoverlap(mut dst_all, prev_dy, d_at, dst_stride)
         } else {
-            let s_row = src[sy * src_stride..(sy + 1) * src_stride]
+            let s_row = region_row(src, rg, sy.to_u32())
             let d_row = pixels.slice_mut(d_at, d_at + dst_stride)
             if is_same_w {
                 let _ = std.slice.copy_bytes(mut d_row, s_row)
             } else if is_up2 {
-                dup_pixels_2x(s_row, mut d_row, source.w.to_u64())
+                dup_pixels_2x(s_row, mut d_row, rect.w.to_u64())
             } else if is_dn2 {
                 nearest_down2_row(s_row, mut d_row, w.to_u64())
             } else {
@@ -80,13 +80,47 @@ priv fn nearest(source: view Image, w: u32, h: u32, bytes: u64) -> Image {
 
 // --- Streaming drivers with speculative opaque execution ---
 
-priv fn filter_horizontal_only(source: view Image, w: u32, filter: Filter, bytes: u64) -> Image fails { Error } {
-    let h = source.h
-    let plan = plan_axis(source.w, w, filter, w, h, true)?
+@derive(Copy)
+priv struct Region { priv stride: u64, priv x_off: u64, priv y_off: u64, priv row_bytes: u64 }
+
+@inline
+priv fn region_of(source: view Image, rect: Rect) -> Region {
+    Region { stride: source.w.to_u64() * 4, x_off: rect.x.to_u64() * 4,
+        y_off: rect.y.to_u64(), row_bytes: rect.w.to_u64() * 4 }
+}
+
+@inline
+priv fn region_row(src: [u8], rg: Region, y: u32) -> [u8] from { src } {
+    let at = (rg.y_off + y.to_u64()) * rg.stride + rg.x_off
+    src[at..at + rg.row_bytes]
+}
+
+priv fn region_opaque(src: [u8], rg: Region, y0: u32, y1: u32) -> bool {
+    if rg.row_bytes == rg.stride {
+        let s0 = (rg.y_off + y0.to_u64()) * rg.stride
+        return opaque_fast(src[s0..(rg.y_off + y1.to_u64()) * rg.stride])
+    }
+    for y in y0..y1 { if !opaque_fast(region_row(src, rg, y)) { return false } }
+    true
+}
+
+priv fn region_premul(src: [u8], rg: Region, y0: u32, rows: u32, mut dst: Vec<u8>) {
+    let rb = rg.row_bytes
+    for r in 0..rows {
+        let d = dst.slice_mut(r.to_u64() * rb, (r.to_u64() + 1) * rb)
+        premul_row(region_row(src, rg, y0 + r), mut d)
+    }
+}
+
+priv fn filter_horizontal_only(
+    source: view Image, rect: Rect, w: u32, filter: Filter, bytes: u64,
+) -> Image fails { Error } {
+    let h = rect.h
+    let plan = plan_axis(rect.w, w, filter, w, h, true)?
     let fast_h = has_fast_horiz(plan)
     let pixels: Vec<u8> = Vec.filled(bytes, 0)
     let src = source.pixels.view_of()
-    let stride = source.w.to_u64() * 4; let pitch = w.to_u64() * 4
+    let rg = region_of(source, rect); let stride = rg.row_bytes; let pitch = w.to_u64() * 4
     let band_rows: u64 = if fast_h { 1 } else { std.num.min<u64>(4, h.to_u64()) }
     let pm_buf: Vec<u8> = []
     let translucent = false; let prefix_y: u32 = 0
@@ -95,7 +129,7 @@ priv fn filter_horizontal_only(source: view Image, w: u32, filter: Filter, bytes
     let y: u32 = 0
     while y < h {
         if fast_h {
-            let s_row = src[y.to_u64() * stride..(y.to_u64() + 1) * stride]
+            let s_row = region_row(src, rg, y)
             let d_row = pixels.slice_mut(y.to_u64() * pitch, (y.to_u64() + 1) * pitch)
             if translucent {
                 let pm = pm_buf.slice_mut(0, stride)
@@ -112,31 +146,32 @@ priv fn filter_horizontal_only(source: view Image, w: u32, filter: Filter, bytes
             y += 1
         } else {
             let rows = std.num.min<u32>(band_rows.to_u32(), h - y)
-            let s_band = src[y.to_u64() * stride..(y + rows).to_u64() * stride]
-            if !translucent && !opaque_fast(s_band) {
+            if !translucent && !region_opaque(src, rg, y, y + rows) {
                 translucent = true; prefix_y = y; pm_buf = Vec.filled(band_rows * stride, 0)
             }
-            let use_src: [u8] = if translucent {
-                let pm = pm_buf.slice_mut(0, rows.to_u64() * stride)
-                premul_row(s_band, mut pm)
-                pm
+            let (use_src, us): ([u8], u64) = if translucent {
+                region_premul(src, rg, y, rows, mut pm_buf)
+                (pm_buf.view_of(), stride)
             } else {
-                s_band
+                let s0 = (rg.y_off + y.to_u64()) * rg.stride + rg.x_off
+                (src[s0..src.len()], rg.stride)
             }
             if rows == 4 {
                 let b = y.to_u64() * pitch
                 let dst_all = pixels.slice_mut(0, bytes)
                 horiz_4rows_general(
-                    use_src[0..stride], use_src[stride..stride * 2], use_src[stride * 2..stride * 3], use_src[stride * 3..stride * 4],
+                    use_src[0..stride], use_src[us..us + stride],
+                    use_src[us * 2..us * 2 + stride], use_src[us * 3..us * 3 + stride],
                     windows, weights, pw, po, plan.has_pairs,
                     mut dst_all, b, b + pitch, b + pitch * 2, b + pitch * 3,
                 )
             } else {
                 for r in 0..rows {
-                    let ru = r.to_u64()
+                    let ro = r.to_u64() * us
                     let b = (y + r).to_u64() * pitch
                     let d_row = pixels.slice_mut(b, b + pitch)
-                    horiz_row_general(use_src[ru * stride..(ru + 1) * stride], windows, weights, pw, po, plan.has_pairs, mut d_row)
+                    horiz_row_general(use_src[ro..ro + stride], windows, weights, pw, po,
+                        plan.has_pairs, mut d_row)
                 }
             }
             if translucent {
@@ -153,19 +188,22 @@ priv fn filter_horizontal_only(source: view Image, w: u32, filter: Filter, bytes
     Image { w, h, pixels: move pixels }
 }
 
-priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, bytes: u64) -> Image fails { Error } {
-    let _ = pixel_bytes(w, source.h, DEFAULT_MAX_PIXELS)?
-    let h_plan = plan_axis(source.w, w, filter, w, source.h, true)?
-    let v_plan = plan_axis(source.h, h, filter, w, h, false)?
+priv fn filter_hv_streaming(
+    source: view Image, rect: Rect, w: u32, h: u32, filter: Filter, bytes: u64,
+) -> Image fails { Error } {
+    let _ = pixel_bytes(w, rect.h, DEFAULT_MAX_PIXELS)?
+    let h_plan = plan_axis(rect.w, w, filter, w, rect.h, true)?
+    let v_plan = plan_axis(rect.h, h, filter, w, h, false)?
     let fast_h = has_fast_horiz(h_plan)
     let max_h_batch: u64 = if !fast_h && h_plan.has_pairs { 8 } else { 4 }
-    let (slots, mask) = ring_geom(v_plan.ring_span, source.h, if fast_h { 0 } else { (max_h_batch - 1).to_u32() })
-    let stride = source.w.to_u64() * 4; let pitch = w.to_u64() * 4
+    let extra = if fast_h { 0u32 } else { (max_h_batch - 1).to_u32() }
+    let (slots, mask) = ring_geom(v_plan.ring_span, rect.h, extra)
+    let rg = region_of(source, rect); let stride = rg.row_bytes; let pitch = w.to_u64() * 4
     let ring_vec: Vec<u8> = Vec.filled(slots * pitch, 0)
     let pixels: Vec<u8> = Vec.filled(bytes, 0)
     let src = source.pixels.view_of()
     let pm_vec: Vec<u8> = []
-    let pm_rows: u64 = if fast_h { 1 } else { std.num.min<u64>(max_h_batch, source.h.to_u64()) }
+    let pm_rows: u64 = if fast_h { 1 } else { std.num.min<u64>(max_h_batch, rect.h.to_u64()) }
     let translucent = false; let prefix_y: u32 = 0; let produced: u32 = 0
     let hw = h_plan.windows.view_of(); let hwt = h_plan.weights.view_of()
     let hpw = h_plan.pair_weights.view_of(); let hpo = h_plan.pair_offset.view_of()
@@ -180,14 +218,14 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
             win_end(w0)
         }
         if produced < need_start {
-            if !translucent && !opaque_fast(src[produced.to_u64() * stride..need_start.to_u64() * stride]) {
+            if !translucent && !region_opaque(src, rg, produced, need_start) {
                 translucent = true; prefix_y = y; pm_vec = Vec.filled(pm_rows * stride, 0)
             }
             produced = need_start
         }
         while produced < need_end {
             if fast_h {
-                let s_row = src[produced.to_u64() * stride..(produced.to_u64() + 1) * stride]
+                let s_row = region_row(src, rg, produced)
                 let r_off = ring_off(produced, pitch, mask)
                 let r_row = ring_vec.slice_mut(r_off, r_off + pitch)
                 if translucent {
@@ -203,14 +241,14 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
                 produced += 1
             } else {
                 let avail_ring: u32 = if mask == 0 {
-                    source.h - produced
+                    rect.h - produced
                 } else {
                     let used = produced - need_start
                     if slots.to_u32() > used { slots.to_u32() - used } else { 1 }
                 }
-                let raw_rows = std.num.min<u32>(max_h_batch.to_u32(), std.num.min<u32>(source.h - produced, avail_ring))
+                let rem_h = std.num.min<u32>(rect.h - produced, avail_ring)
+                let raw_rows = std.num.min<u32>(max_h_batch.to_u32(), rem_h)
                 let rows: u32 = if raw_rows == 8 && h_plan.has_pairs { 8 } else if raw_rows >= 4 { 4 } else { raw_rows }
-                let s_band = src[produced.to_u64() * stride..(produced + rows).to_u64() * stride]
                 if !translucent {
                     if rows == 8 {
                         let ring_all = ring_vec.slice_mut(0, slots * pitch)
@@ -220,30 +258,33 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
                             ring_off(produced + 4, pitch, mask), ring_off(produced + 5, pitch, mask),
                             ring_off(produced + 6, pitch, mask), ring_off(produced + 7, pitch, mask),
                         ]
-                        horiz_8rows_pairs(s_band, 0, stride, stride, hw, hwt, hpw, hpo, mut ring_all, d_offs)
+                        let s0 = (rg.y_off + produced.to_u64()) * rg.stride + rg.x_off
+                        horiz_8rows_pairs(src, s0, rg.stride, stride, hw, hwt, hpw, hpo,
+                            mut ring_all, d_offs)
                     } else if rows == 4 {
                         let ring_all = ring_vec.slice_mut(0, slots * pitch)
                         horiz_4rows_general(
-                            s_band[0..stride], s_band[stride..stride * 2], s_band[stride * 2..stride * 3], s_band[stride * 3..stride * 4],
+                            region_row(src, rg, produced), region_row(src, rg, produced + 1),
+                            region_row(src, rg, produced + 2), region_row(src, rg, produced + 3),
                             hw, hwt, hpw, hpo, h_plan.has_pairs,
                             mut ring_all, ring_off(produced, pitch, mask), ring_off(produced + 1, pitch, mask),
                             ring_off(produced + 2, pitch, mask), ring_off(produced + 3, pitch, mask),
                         )
                     } else {
                         for r in 0..rows {
-                            let ru = r.to_u64()
                             let ro = ring_off(produced + r, pitch, mask)
                             let r_row = ring_vec.slice_mut(ro, ro + pitch)
-                            horiz_row_general(s_band[ru * stride..(ru + 1) * stride], hw, hwt, hpw, hpo, h_plan.has_pairs, mut r_row)
+                            horiz_row_general(region_row(src, rg, produced + r), hw, hwt, hpw,
+                                hpo, h_plan.has_pairs, mut r_row)
                         }
                     }
-                    if !opaque_fast(s_band) {
+                    if !region_opaque(src, rg, produced, produced + rows) {
                         translucent = true; prefix_y = y; pm_vec = Vec.filled(pm_rows * stride, 0)
                     }
                 }
                 if translucent {
-                    let pm = pm_vec.slice_mut(0, rows.to_u64() * stride)
-                    premul_row(s_band, mut pm)
+                    region_premul(src, rg, produced, rows, mut pm_vec)
+                    let pm = pm_vec.view_of()
                     if rows == 8 {
                         let ring_all = ring_vec.slice_mut(0, slots * pitch)
                         let d_offs: [u64; 8] = [
@@ -276,7 +317,8 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
         if do_pair {
             let d0_off = y.to_u64() * pitch; let d1_off = (y + 1).to_u64() * pitch
             let dst_all = pixels.slice_mut(0, bytes)
-            vert_up2_pair_dispatch(ring_vec.view_of(), pitch, mask, v_plan, y, mut dst_all, d0_off, d1_off)
+            vert_up2_pair_dispatch(ring_vec.view_of(), pitch, pitch, mask, v_plan, y,
+                mut dst_all, d0_off, d1_off)
             if translucent {
                 let d_pair = pixels.slice_mut(d0_off, d1_off + pitch)
                 unpremultiply(mut d_pair)
@@ -290,8 +332,8 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
         }
     }
     let both_pres = h_plan.preserves_255 && v_plan.preserves_255
-    if !translucent && produced < source.h && !both_pres {
-        if !opaque_fast(src[produced.to_u64() * stride..source.h.to_u64() * stride]) {
+    if !translucent && produced < rect.h && !both_pres {
+        if !region_opaque(src, rg, produced, rect.h) {
             let dst_all = pixels.slice_mut(0, bytes)
             unpremultiply(mut dst_all)
         }
@@ -302,10 +344,12 @@ priv fn filter_hv_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
     Image { w, h, pixels: move pixels }
 }
 
-priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, bytes: u64) -> Image fails { Error } {
-    let _ = pixel_bytes(source.w, h, DEFAULT_MAX_PIXELS)?
-    let v_plan = plan_axis(source.h, h, filter, source.w, h, false)?
-    let only_v = w == source.w
+priv fn filter_vh_streaming(
+    source: view Image, rect: Rect, w: u32, h: u32, filter: Filter, bytes: u64,
+) -> Image fails { Error } {
+    let _ = pixel_bytes(rect.w, h, DEFAULT_MAX_PIXELS)?
+    let v_plan = plan_axis(rect.h, h, filter, rect.w, h, false)?
+    let only_v = w == rect.w
     let h_plan = if only_v {
         FilterPlan {
             windows: [], weights: [], pair_weights: [], pair_offset: [], has_pairs: false,
@@ -313,11 +357,11 @@ priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
             int_sym: false, live_start: [], ring_span: 0, preserves_255: true,
         }
     } else {
-        plan_axis(source.w, w, filter, w, h, true)?
+        plan_axis(rect.w, w, filter, w, h, true)?
     }
     let fast_h = !only_v && has_fast_horiz(h_plan)
-    let stride = source.w.to_u64() * 4; let pitch = w.to_u64() * 4
-    let (slots, mask) = ring_geom(v_plan.ring_span, source.h, 0)
+    let rg = region_of(source, rect); let stride = rg.row_bytes; let pitch = w.to_u64() * 4
+    let (slots, mask) = ring_geom(v_plan.ring_span, rect.h, 0)
     let pm_ring: Vec<u8> = []
     let v_scratch: Vec<u8> = Vec.filled(if only_v { 0 } else { stride }, 0)
     let pixels: Vec<u8> = Vec.filled(bytes, 0)
@@ -337,13 +381,13 @@ priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
         }
         if !translucent {
             if checked < need_end {
-                if !opaque_fast(src[checked.to_u64() * stride..need_end.to_u64() * stride]) {
+                if !region_opaque(src, rg, checked, need_end) {
                     translucent = true; prefix_y = y
                     pm_ring = Vec.filled(slots * stride, 0)
                     for sy in need_start..need_end {
                         let ro = ring_off(sy, stride, mask)
                         let pm_row = pm_ring.slice_mut(ro, ro + stride)
-                        premul_row(src[sy.to_u64() * stride..(sy.to_u64() + 1) * stride], mut pm_row)
+                        premul_row(region_row(src, rg, sy), mut pm_row)
                     }
                 }
                 checked = need_end
@@ -353,17 +397,20 @@ priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
             for sy in fill_from..need_end {
                 let ro = ring_off(sy, stride, mask)
                 let pm_row = pm_ring.slice_mut(ro, ro + stride)
-                premul_row(src[sy.to_u64() * stride..(sy.to_u64() + 1) * stride], mut pm_row)
+                premul_row(region_row(src, rg, sy), mut pm_row)
             }
             checked = need_end
         }
-        let v_src: [u8] = if translucent { pm_ring.view_of() } else { src }
+        let v_base = rg.y_off * rg.stride + rg.x_off
+        let v_src: [u8] = if translucent { pm_ring.view_of() } else { src[v_base..src.len()] }
+        let v_pitch: u64 = if translucent { stride } else { rg.stride }
         let v_mask: u64 = if translucent { mask } else { 0 }
         if only_v {
             if do_pair {
                 let d0_off = y.to_u64() * pitch; let d1_off = (y + 1).to_u64() * pitch
                 let dst_all = pixels.slice_mut(0, bytes)
-                vert_up2_pair_dispatch(v_src, stride, v_mask, v_plan, y, mut dst_all, d0_off, d1_off)
+                vert_up2_pair_dispatch(v_src, v_pitch, stride, v_mask, v_plan, y,
+                    mut dst_all, d0_off, d1_off)
                 if translucent {
                     let d_pair = pixels.slice_mut(d0_off, d1_off + pitch)
                     unpremultiply(mut d_pair)
@@ -372,12 +419,12 @@ priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
             } else {
                 let d_off = y.to_u64() * pitch
                 let d_row = pixels.slice_mut(d_off, d_off + pitch)
-                vert_row_dispatch(v_src, stride, v_mask, v_plan, y, mut d_row, translucent)
+                vert_row_dispatch(v_src, v_pitch, v_mask, v_plan, y, mut d_row, translucent)
                 y += 1
             }
         } else {
             let vr = v_scratch.slice_mut(0, stride)
-            vert_row_dispatch(v_src, stride, v_mask, v_plan, y, mut vr, false)
+            vert_row_dispatch(v_src, v_pitch, v_mask, v_plan, y, mut vr, false)
             let d_row = pixels.slice_mut(y.to_u64() * pitch, (y.to_u64() + 1) * pitch)
             if fast_h {
                 let _ = horiz_row_fast(vr, h_plan, mut d_row, false)
@@ -389,8 +436,8 @@ priv fn filter_vh_streaming(source: view Image, w: u32, h: u32, filter: Filter, 
         }
     }
     let both_pres = h_plan.preserves_255 && v_plan.preserves_255
-    if !translucent && checked < source.h && !both_pres {
-        if !opaque_fast(src[checked.to_u64() * stride..source.h.to_u64() * stride]) {
+    if !translucent && checked < rect.h && !both_pres {
+        if !region_opaque(src, rg, checked, rect.h) {
             let dst_all = pixels.slice_mut(0, bytes)
             unpremultiply(mut dst_all)
         }
@@ -408,15 +455,59 @@ pub fn resample(source: view Image, w: u32, h: u32, filter: Filter) -> Image fai
     let bytes = pixel_bytes(w, h, DEFAULT_MAX_PIXELS)?
     let _ = source_bytes(source, DEFAULT_MAX_PIXELS)?
     if w == source.w && h == source.h { return Image { w, h, pixels: source.pixels.clone() } }
-    if filter == .Nearest { return nearest(source, w, h, bytes) }
+    resample_rect(source, Rect { x: 0, y: 0, w: source.w, h: source.h }, w, h, filter, bytes)?
+}
+
+priv fn resample_rect(
+    source: view Image, rect: Rect, w: u32, h: u32, filter: Filter, bytes: u64,
+) -> Image fails { Error } {
+    if filter == .Nearest { return nearest(source, rect, w, h, bytes) }
     // Byte rounding makes pass order observable. Match Pillow 13's rule.
-    let dy = source.h.to_i64() - h.to_i64()
-    let dx = source.w.to_i64() - w.to_i64()
-    if w == source.w || (h != source.h && dy > 0 && dy > dx * 2) {
-        return filter_vh_streaming(source, w, h, filter, bytes)?
+    let dy = rect.h.to_i64() - h.to_i64()
+    let dx = rect.w.to_i64() - w.to_i64()
+    if w == rect.w || (h != rect.h && dy > 0 && dy > dx * 2) {
+        return filter_vh_streaming(source, rect, w, h, filter, bytes)?
     }
-    if h == source.h {
-        return filter_horizontal_only(source, w, filter, bytes)?
+    if h == rect.h { return filter_horizontal_only(source, rect, w, filter, bytes)? }
+    filter_hv_streaming(source, rect, w, h, filter, bytes)?
+}
+
+priv fn validate_region(source: view Image, rect: Rect) fails { Error } {
+    if rect.x > source.w || rect.w > source.w - rect.x { fail .Malformed }
+    if rect.y > source.h || rect.h > source.h - rect.y { fail .Malformed }
+}
+
+/// Copies the half-open pixel rectangle `rect` out of `source` into a tightly packed RGBA8 image,
+/// preserving RGB channels behind zero alpha. Checks zero dimensions (`Unsupported`), then
+/// `source` size and packing up to `MAX_RASTER_PIXELS` (`PixelLimit` / `Malformed`), then
+/// `rect` bounds (`Malformed`).
+pub fn crop(source: view Image, rect: Rect) -> Image fails { Error } {
+    if rect.w == 0 || rect.h == 0 { fail .Unsupported }
+    let _ = source_bytes(source, MAX_RASTER_PIXELS)?
+    validate_region(source, rect)?
+    if rect.x == 0 && rect.y == 0 && rect.w == source.w && rect.h == source.h {
+        return Image { w: source.w, h: source.h, pixels: source.pixels.clone() }
     }
-    filter_hv_streaming(source, w, h, filter, bytes)?
+    let out_bytes = pixel_bytes(rect.w, rect.h, MAX_RASTER_PIXELS)?
+    let pixels: Vec<u8> = Vec.with_capacity_u8(out_bytes)
+    let src = source.pixels.view_of()
+    let rg = region_of(source, rect)
+    for y in 0..rect.h { pixels.push_bytes(region_row(src, rg, y)) }
+    Image { w: rect.w, h: rect.h, pixels: move pixels }
+}
+
+/// Resamples `rect` from `source` to `w` by `h` using [[resample]]'s filter and rounding rules.
+/// Kernel taps stay strictly inside `rect` so surrounding pixels never bleed into the result.
+/// Both `rect` and the output are bounded by `DEFAULT_MAX_PIXELS`; `source` itself may be up to
+/// `MAX_RASTER_PIXELS`. Reads strided rows directly without allocating an intermediate crop.
+pub fn resample_region(
+    source: view Image, rect: Rect, w: u32, h: u32, filter: Filter,
+) -> Image fails { Error } {
+    if w == 0 || h == 0 || rect.w == 0 || rect.h == 0 { fail .Unsupported }
+    let _ = source_bytes(source, MAX_RASTER_PIXELS)?
+    validate_region(source, rect)?
+    let _ = pixel_bytes(rect.w, rect.h, DEFAULT_MAX_PIXELS)?
+    let out_bytes = pixel_bytes(w, h, DEFAULT_MAX_PIXELS)?
+    if rect.w == w && rect.h == h { return crop(source, rect)? }
+    resample_rect(source, rect, w, h, filter, out_bytes)?
 }

@@ -1,6 +1,6 @@
 # Rika em Blood
 
-O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.26. Faz o que o `rune-pet` faz, com os mesmos argumentos, os mesmos
+O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27. Faz o que o `rune-pet` faz, com os mesmos argumentos, os mesmos
 modelos e o mesmo `pet.json`. Lê `../models` e `../poses.json`.
 
 - `rika/*.blood`: toda a lógica, do esqueleto à conversa.
@@ -62,6 +62,6 @@ Os dois programas fizeram as mesmas cenas, com o mesmo relógio, e as imagens fo
 
 ## Limites do Blood
 
-- Pré-alfa: uma versão nova pode quebrar o código. Por isso `preparar.ps1` fixa a 0.0.26 e confere o SHA-256.
-- `vendor/image` é o pacote oficial `image` da 0.0.26, sem os testes. Baixar pacotes falha com o Git para Windows 2.56.0.windows.1
+- Pré-alfa: uma versão nova pode quebrar o código. Por isso `preparar.ps1` fixa a 0.0.27 e confere o SHA-256.
+- `vendor/image` é o pacote oficial `image` da 0.0.27, sem os testes. Baixar pacotes falha com o Git para Windows 2.56.0.windows.1
   (`unable to access 'NUL'`), corrigido na 2.56.0.windows.2.

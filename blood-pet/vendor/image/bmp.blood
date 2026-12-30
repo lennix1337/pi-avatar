@@ -222,23 +222,44 @@ priv fn bmp_swap_rb(row: [u8], mut dst: [u8], opaque: bool) {
     }
 }
 
+/// Decodes a headerless Windows DIB (`CF_DIB` or `CF_DIBV5`, starting directly at the DIB header
+/// without a 14-byte `BITMAPFILEHEADER`) into tightly packed straight RGBA8 pixels.
+/// Supports `BI_RGB`, `BI_RLE8`, `BI_RLE4`, `BI_BITFIELDS`, and bottom-up `BI_ALPHABITFIELDS` (6),
+/// including 40-byte external masks and the duplicated 12-byte RGB mask block produced by
+/// Windows-synthesized `CF_DIBV5`. Per MSDN, 32-bit `BI_RGB` ignores the high byte (always opaque
+/// 255), including on V4/V5 headers. Bitfield alpha is returned verbatim without un-premultiplying;
+/// note that some Windows clipboard producers write zeroed or uninitialized alpha bytes.
+pub fn bmp_decode_dib(dib: [u8], caps: Caps) -> Image fails { Error } {
+    let layout = bmp_parse_layout(dib, 0, .None, caps)?
+    bmp_decode_layout(dib, 0, layout, caps)?
+}
+
 priv fn bmp_decode(data: [u8], header: Header, caps: Caps) -> Image fails { Error } {
     let _ = pixel_bytes(header.w, header.h, caps.max_pixels)?
     require(data, 0, 26)?
     if data[0] != 'B' || data[1] != 'M' { fail Error.Malformed }
-    if bmp_header(data, caps)? != header { fail Error.Malformed }
-    let dib = le32(data, 14)
-    let pixel_offset = le32(data, 10).to_u64()
-    let w = header.w
-    let h = header.h
-    let bits = if dib == 12 { le16(data, 24) } else { le16(data, 28) }
-    let compression = if dib == 12 { 0 } else { le32(data, 30) }
-    let raw_h = if dib == 12 { h } else { le32(data, 22) }
-    let top_down = dib != 12 && raw_h > 0x7fffffff
-    if top_down && compression != 0 && compression != 3 { fail Error.Malformed }
-    let metadata_end = if dib == 40 && compression == 3 { 66u64 } else { 14u64 + dib.to_u64() }
+    let layout = bmp_parse_layout(data, 14, .Some(le32(data, 10).to_u64()), caps)?
+    if layout.header != header { fail Error.Malformed }
+    bmp_decode_layout(data, 14, layout, caps)?
+}
+
+priv fn bmp_decode_layout(
+    data: [u8],
+    dib_off: u64,
+    layout: BmpLayout,
+    caps: Caps,
+) -> Image fails { Error } {
+    let w = layout.header.w
+    let h = layout.header.h
+    let _ = pixel_bytes(w, h, caps.max_pixels)?
+    let dib = layout.dib
+    let bits = layout.bits
+    let compression = layout.compression
+    let top_down = layout.top_down
+    let metadata_end = layout.metadata_end
+    let pixel_offset = layout.pixel_offset
     if bits <= 8 {
-        let colors_used = if dib == 12 { 0 } else { le32(data, 46) }
+        let colors_used = if dib == 12 { 0 } else { le32(data, dib_off + 32) }
         let (palette, entries) = bmp_read_palette(data[0..pixel_offset], dib, bits, colors_used, metadata_end)?
         if compression == 1 || compression == 2 {
             if (compression == 1 && bits != 8) || (compression == 2 && bits != 4) { fail Error.Unsupported }
@@ -286,14 +307,15 @@ priv fn bmp_decode(data: [u8], header: Header, caps: Caps) -> Image fails { Erro
         }
         return Image { w, h, pixels: move pixels }
     }
-    if compression != 0 && (compression != 3 || (bits != 16 && bits != 32)) { fail Error.Unsupported }
+    let is_bitfields = compression == 3 || compression == 6
+    if compression != 0 && (!is_bitfields || (bits != 16 && bits != 32)) { fail Error.Unsupported }
     let stride = bmp_row_stride(w, bits)
     require(data, pixel_offset, stride * h.to_u64())?
-    let fields = if compression == 3 {
-        let alpha_mask = if dib >= 56 { le32(data, 66) } else { 0 }
-        let red = le32(data, 54)
-        let green = le32(data, 58)
-        let blue = le32(data, 62)
+    let fields = if is_bitfields {
+        let alpha_mask = layout.alpha_mask
+        let red = le32(data, dib_off + 40)
+        let green = le32(data, dib_off + 44)
+        let blue = le32(data, dib_off + 48)
         if red & green != 0 || (red | green) & blue != 0 || (red | green | blue) & alpha_mask != 0 {
             fail Error.Malformed
         }
@@ -318,10 +340,14 @@ priv fn bmp_decode(data: [u8], header: Header, caps: Caps) -> Image fails { Erro
             a: BmpBitfield { shift: 0, len: 0 },
         }
     }
-    if (bits == 16 || compression == 3) && (fields.r.len == 0 || fields.g.len == 0 || fields.b.len == 0) { fail Error.Malformed }
-    let bgra = bits == 32 && (compression == 0 ||
-        (le32(data, 54) == 0x00ff0000 && le32(data, 58) == 0x0000ff00 && le32(data, 62) == 0x000000ff &&
-         (fields.a.len == 0 || (fields.a.shift == 24 && fields.a.len == 8))))
+    let missing_rgb = fields.r.len == 0 || fields.g.len == 0 || fields.b.len == 0
+    if (bits == 16 || is_bitfields) && missing_rgb { fail Error.Malformed }
+    let alpha_is_byte3 = fields.a.len == 0 || (fields.a.shift == 24 && fields.a.len == 8)
+    let bgra = bits == 32 && alpha_is_byte3 && (compression == 0 || (
+        le32(data, dib_off + 40) == 0x00ff0000
+            && le32(data, dib_off + 44) == 0x0000ff00
+            && le32(data, dib_off + 48) == 0x000000ff
+    ))
     let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
     let row_bytes = w.to_u64() * 4
     // `bmp_bitfield` clamps every returned channel length to `<= 8`, so non-24-bit/non-BGRA rows always use LUTs.

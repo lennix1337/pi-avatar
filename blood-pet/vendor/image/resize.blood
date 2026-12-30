@@ -47,8 +47,10 @@ pub enum KernelPack { None, Quads16 }
 /// An axis plan is bounded independently of the raster: a very long
 /// one-pixel strip can otherwise allocate more for weights than for pixels.
 /// Account for `weights` (8B), `weights_i16` (2B), and `windows` (12B) up front.
+/// Fails with `Error.Unsupported` when `src` or `dst` is zero.
 @overflow(wrap)
 pub fn kernel(src: u32, dst: u32, w: u32, h: u32, pack: KernelPack) -> Kernel fails { Error } {
+    if src == 0 || dst == 0 { fail .Unsupported }
     let scale = src.to_f64() / dst.to_f64()
     let stretch = std.f64.max(1.0, scale)
     let support = stretch * 3.0
