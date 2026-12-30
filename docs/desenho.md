@@ -84,7 +84,7 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 
 - De lado, a testa, a ponta do nariz e o queixo ficam quase numa reta, com a boca para dentro dela. `depth` em `scripts/rosto.mjs` cuida da profundidade: mudar só a frente deixa um focinho que aparece quando ela olha para cima.
 - O braço não é um tubo: ombro cheio, estreito antes do cotovelo, antebraço que engorda logo abaixo dele e afina até o punho. A manga segue isso (`armShape` e `elbowFolds` em `scripts/medidas.mjs`).
-- Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
+- Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e no cotovelo levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
 
 ### Cabelo
 - Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.

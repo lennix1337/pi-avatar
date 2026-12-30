@@ -74,7 +74,7 @@ export const armSkin = (s, out) => { const t = smooth(0.326 - 0.05, 0.326 + 0.05
 export const armShape = (a, out) => {
   const [front, back] = [max(0, sin(a)), max(0, -sin(a))];
   const at = (where, wide) => exp(-(((out - where) / wide) ** 2));
-  return 0.0030 * front * at(0.205, 0.045) + 0.0022 * back * at(0.180, 0.045) + 0.0036 * back * at(0.334, 0.020) + 0.0042 * (0.35 + 0.65 * front) * at(0.375, 0.030);
+  return 0.0030 * front * at(0.205, 0.045) + 0.0022 * back * at(0.180, 0.045) + 0.0036 * back * at(0.334, 0.020) + 0.0030 * (0.2 + 0.8 * front) * at(0.372, 0.028);
 };
 /** Folds that cloth keeps at an elbow: ridges that leave its inner side and run out around the arm, and two rings of cloth pushed up over the wrist. */
 export const elbowFolds = (a, out, deep = 0.0026) => {

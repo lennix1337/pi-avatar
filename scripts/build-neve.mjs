@@ -91,7 +91,7 @@ const FACE = {
   },
   brow: { colour: "#6f5f86", thick: 2.0, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.4, 13.5], [-0.4, 13.35]], [[0.4, 13.35], [3.4, 13.5], [7.8, 14.2], [11.6, 16.2]]] },
+  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.4, 13.5], [-0.1, 13.3]], [[0.1, 13.3], [3.4, 13.5], [7.8, 14.2], [11.6, 16.2]]] },
   fangs: [366],
   skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
@@ -279,7 +279,7 @@ for (let c = 0; c < CHAINS; c++) {
 }
 // Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
 // turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
-const OVER_KNEE = [0, -0.178, -0.078];
+const OVER_KNEE = [0, -0.190, -0.072];
 const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
@@ -908,7 +908,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  ears: material("Ears", "face", { ...SKIN, tint: "#f8ddd2", shade: "#efc4b8", outline: 0.0009 }),
+  ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
   face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),

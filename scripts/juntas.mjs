@@ -4,8 +4,8 @@ import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
 
 const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
-/** How thick an elbow and a knee are; and from where on the joint their outer side turns, so that it comes to a point as a bent limb does. */
-const ELBOW = 0.038, KNEE = 0.050, AHEAD = 0.4, INSIDE = 0.2;
+/** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
+const TIP = [0.026, 0.016];
 
 /**
  * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.
@@ -26,18 +26,17 @@ export function joints(bones) {
     bone(`ForeSwing_${s}`, J(s, "UpperArm"), elbow, along(J(s, "Hand")));
     bone(`ForeHalf_${s}`, `ForeSwing_${s}`, elbow, turn(J(s, "LowerArm")));
     bone(`Elbow_${s}`, J(s, "UpperArm"), elbow, half(`ForeSwing_${s}`));
-    bone(`ElbowTip_${s}`, J(s, "UpperArm"), add(elbow, [x * AHEAD * ELBOW, 0, INSIDE * ELBOW]), half(`ForeSwing_${s}`));
+    bone(`ElbowTip_${s}`, J(s, "UpperArm"), add(elbow, [x * TIP[0], 0, TIP[1]]), half(`ForeSwing_${s}`));
     bone(`WristHalf_${s}`, J(s, "LowerArm"), wrist, half(J(s, "Hand")));
     bone(`Knee_${s}`, J(s, "UpperLeg"), knee, half(J(s, "LowerLeg")));
-    bone(`KneeTip_${s}`, J(s, "UpperLeg"), add(knee, [0, -AHEAD * KNEE, -INSIDE * KNEE]), half(J(s, "LowerLeg")));
   }
   return does;
 }
 
-/** Weights of the bones of `stops`, [place, bone] in order, at `x`. */
+/** Weights of the bones of `stops`, [place, bone] in order, at `x`. On both sides of a stop that says so the change is even, so that a bend there has a corner. */
 const between = (stops, x) => {
   const k = clamp(stops.findLastIndex(([at]) => x >= at), 0, stops.length - 2);
-  const t = smooth(stops[k][0], stops[k + 1][0], x);
+  const t = stops[k][2] || stops[k + 1][2] ? clamp((x - stops[k][0]) / (stops[k + 1][0] - stops[k][0])) : smooth(stops[k][0], stops[k + 1][0], x);
   return [[stops[k][1], 1 - t], [stops[k + 1][1], t]];
 };
 /** The bend itself: `out` along the limb, `back` 1 on its outer side. */
@@ -55,7 +54,7 @@ export function jointed(bones, skin, [x, y, z]) {
     if (own) {
       const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 1.15, 0.034, 0.062), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
       const share = bend(between([
-        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at, `Elbow_${s}`],
+        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at, `Elbow_${s}`, true],
         [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],
       ], far), `Elbow_${s}`, `ElbowTip_${s}`, smooth(-0.1, 0.8, (elbow[2] - z) / max(thick, 0.01)));
       swap(limb, share.map(([n, w]) => [n, w * own]));
@@ -65,10 +64,10 @@ export function jointed(bones, skin, [x, y, z]) {
       const hand = of([J(s, "Hand")]), turns = 2 * min(own, hand);
       if (turns > 0.02 && !of([`WristHalf_${s}`])) out = [...out.map(([n, w]) => [n, limb.includes(n) ? w * (1 - turns / 2 / own) : n === J(s, "Hand") ? w * (1 - turns / 2 / hand) : w]), [`WristHalf_${s}`, turns]];
     }
-    const leg = [J(s, "UpperLeg"), J(s, "LowerLeg"), `Knee_${s}`, `KneeTip_${s}`], stands = of(leg);
+    const leg = [J(s, "UpperLeg"), J(s, "LowerLeg"), `Knee_${s}`], stands = of(leg);
     if (stands && abs(y - knee[1]) < 0.09) {
       const thick = hypot(x - knee[0], z - knee[2]), wide = clamp(thick * 1.15, 0.045, 0.075);
-      const share = bend(between([[-knee[1] - wide, J(s, "UpperLeg")], [-knee[1], `Knee_${s}`], [-knee[1] + wide, J(s, "LowerLeg")]], -y), `Knee_${s}`, `KneeTip_${s}`, smooth(-0.1, 0.8, (z - knee[2]) / max(thick, 0.01)));
+      const share = between([[-knee[1] - wide, J(s, "UpperLeg")], [-knee[1], `Knee_${s}`], [-knee[1] + wide, J(s, "LowerLeg")]], -y);
       swap(leg, share.map(([n, w]) => [n, w * stands]));
     }
   }

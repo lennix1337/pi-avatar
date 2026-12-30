@@ -77,8 +77,11 @@ export function shapeFace(B, style, extra = () => {}) {
       t.pos = t.pos.map((d, i) => {
         const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
         // An open mouth of the sample is a slit: hers drops further, and her chin with it only a little.
-        const drop = d[1] < 0 ? (OPENS[shape] ?? 0) * smooth(2, 13, mm(rest[i])[1]) * (1 - smooth(22, 40, abs(mm(rest[i])[0]))) * d[1] : 0;
-        return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000, y / 1000 + drop, 0]))), p.pos[i]) : d;
+        const [far, high] = [abs(mm(rest[i])[0]), mm(rest[i])[1]];
+        const falls = d[1] < 0 ? smooth(2, 13, high) * (1 - smooth(22, 40, far)) : 0;
+        const drop = (OPENS[shape] ?? 0) * falls * (1 - 0.45 * smooth(3, 13, far)) * d[1];
+        const round = OPENS[shape] ? -0.2 * falls * smooth(0, 0.006, -d[1]) * rest[i][0] : 0;
+        return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000 + round, y / 1000 + drop, 0]))), p.pos[i]) : d;
       });
     });
   }
@@ -125,8 +128,10 @@ export function shapeFace(B, style, extra = () => {}) {
 
 /** Her skin in two: the face, which is drawn in one tone whatever way she turns, and the ears, which are round. */
 export function faceAndEars(skin) {
+  // The ears have corners of the picture for themselves.
+  const ear = (i) => { const [u, v] = skin.uv[i]; return (v < 0.076 || v > 0.44) && (u < 0.12 || u > 0.38) && abs(skin.pos[i][0]) > 0.055 && skin.pos[i][1] < 1.44; };
   const ears = [], front = [];
-  for (let i = 0; i < skin.idx.length; i += 3) { const tri = skin.idx.slice(i, i + 3); (tri.every((v) => abs(skin.pos[v][0]) > 0.064 && skin.pos[v][2] < 0.010) ? ears : front).push(...tri); }
+  for (let i = 0; i < skin.idx.length; i += 3) { const tri = skin.idx.slice(i, i + 3); (tri.every(ear) ? ears : front).push(...tri); }
   return [{ ...skin, idx: front }, { ...skin, idx: ears }];
 }
 
@@ -267,7 +272,7 @@ function drawIris({ iris }) {
 function drawSkin(_, { skin, mouthLine: m }) {
   const { blush } = skin;
   const [bx, by] = blush.at;
-  const mouth = m.strokes.map((points) => ink(points, (t) => m.thick * (0.55 + 0.45 * sin(PI * t)) * smooth(-0.05, 0.12, t) * smooth(1.05, 0.88, t) + 0.05, skin.ink)).join("");
+  const mouth = m.strokes.map((points, i) => ink(points, (t) => m.thick * 0.85 * smooth(-0.08, 0.2, i ? 1 - t : t) + 0.05, skin.ink)).join("");
   return `<defs>${radialGradient("bl", [[0, blush.colour, blush.much], [0.45, blush.colour, blush.much * 0.6], [1, blush.colour, 0]])}</defs>
     ${mirrored(`<ellipse cx="${bx}" cy="${-by}" rx="${blush.size[0]}" ry="${blush.size[1]}" fill="url(#bl)"/><ellipse cx="${blush.spark[0]}" cy="${-blush.spark[1]}" rx="1.7" ry="1.55" fill="#fff" fill-opacity=".92"/>`)}
     <circle cx="0" cy="${-(skin.nose + 5.6)}" r="6.4" fill="url(#bl)"/><ellipse cx="0" cy="${-(skin.nose + 5.8)}" rx="0.95" ry="1.35" fill="#fff" fill-opacity=".92"/>

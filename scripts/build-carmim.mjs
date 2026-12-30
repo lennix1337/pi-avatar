@@ -421,11 +421,23 @@ const freeSkin = (theta, d) => {
   const own = skirtSkin(theta, d).map(([name, w]) => [name.replace(/^Skirt_(\d)/, (_, c) => chainName(+c)), w]);
   return mixSkins([[own, 1 - lap], [[["Lap_L", left], ["Lap_R", 1 - left]], lap + 1e-6]]);
 };
+// Seated, her skirts lie over her thighs and hang at her knees: the outer bone of a pair turns with the thigh, and the pet turns
+// the inner one back by as much, for its name. What is left carries the cloth along the thigh and does not turn it.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
+  const crease = [x, 0.925, 0.075];
+  follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
+  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.175, -0.095]));
+}
 /** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
 const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
-const lapSkin = (theta, d) => {
+const hangSkin = (theta, d) => {
   const free = smooth(0.095, 0.15, d);
   return free === 1 ? freeSkin(theta, d) : mixSkins([[waistSkin(theta, d, skirtPoint(theta, d, 0, FLARE)), 1 - free], [freeSkin(theta, d), free + 1e-6]]);
+};
+const lapSkin = (theta, d) => {
+  const over = smooth(-0.15, 0.55, cos(theta)) * min(1, max(0, d - 0.045) / 0.16) * (1 - 0.2 * smooth(0.12, 0.22, d));
+  const left = smooth(-0.55, 0.55, sin(theta));
+  return over ? mixSkins([[hangSkin(theta, d), 1 - over + 1e-6], [[["J_Sec_L_SkirtFront_01", left], ["J_Sec_R_SkirtFront_01", 1 - left]], over]]) : hangSkin(theta, d);
 };
 
 // ---- the skirt of the coat: two halves cut away in front, each a long tail behind that ends in a point
@@ -604,20 +616,20 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
 }
 // Deep cuffs, turned back and wider towards the elbow, crimson inside. The upper edge rises to a point on the outer side.
 const CUFF = { from: 0.424, to: 0.520 };
-const cuffRadius = (v) => lerp(0.0455, 0.0335, smooth(-0.1, 1.05, v)) + 0.0016;
+const cuffRadius = (v) => lerp(0.0420, 0.0315, smooth(-0.1, 1.05, v)) + 0.0016;
 const cuffAt = (x0, a, v) => { const out = lerp(CUFF.from - 0.016 * (0.5 + 0.5 * cos(a)) ** 3, CUFF.to, v); return { out, ...armWay(x0, out, a, cuffRadius(v)) }; };
 const cuffs = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(36, 6, (u, v) => { const { at, out } = cuffAt(x0, u * 2 * PI + PI, v); return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.004 + 0.992 * v], skin: armSkin(s, out) }; }, armOut));
 const cuffLinings = cuffs.map((c) => inside(c, 0.0016));
 for (const [s, x0] of [["L", 1], ["R", -1]]) for (const v of [0, 1]) silver.push(piping(steps(36, (t) => { const { at, way, out } = cuffAt(x0, t * 2 * PI, v); return { at, out: way, skin: armSkin(s, out) }; }), 0.0013, 4));
 // Lace falls from inside them over her hands.
 const handSkin = (s, out) => { const t = 0.55 * smooth(0.515, 0.565, out); return mixSkins([[armSkin(s, out), 1 - t], [[[`J_Bip_${s}_Hand`, 1]], t + 1e-6]]); };
-const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0305, 0.052, 11], [0.504, 0.0268, 0.066, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
+const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0290, 0.052, 11], [0.504, 0.0268, 0.066, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
   const a = u * 2 * PI + PI;
   const { at, way } = armWay(x0, out, a, r);
   return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
 }, { long, deep: 0.0082, rows: 4, each: 6 })));
 // And no light goes past the wrist.
-const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0330, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
+const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0312, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
 
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
@@ -1049,7 +1061,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  ears: material("Ears", "face", { ...SKIN, tint: "#f6d8d2", shade: "#eab9b6", outline: 0.0009 }),
+  ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),
   face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { soft: 9, ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
