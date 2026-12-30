@@ -316,6 +316,10 @@ const EDGE = [[0.56, 1.272], [0.47, 1.236], [0.385, 1.18], [0.30, 1.12], [0.215,
 // Only what the opening shows of the shirt, with a margin: further round it would come through the coat when she bends.
 const shirtFront = subset(shirt.part, (tri) => tri.every((v) => abs(shirt.part.uv[v][0] - 0.5) * 2 * PI < min(0.72, along([...EDGE].reverse().map(([t, y]) => [y, t]), shirt.part.pos[v][1]) + 0.20)));
 
+/** Her shirt is open at the top, a little: how low it goes at an angle, in a V that ends at her collarbones. */
+const VEE = [0.46, 1.216, 1.268];
+const veeAt = (theta) => VEE[1] + (VEE[2] - VEE[1]) * min(1, abs(theta) / VEE[0]) ** 0.85;
+
 /** A thin round cord along points of { at, out, skin }; `wide` a number, or a function of the point's place in the line. */
 const piping = (line, wide, sides = 5) => {
   const middle = [];
@@ -365,18 +369,8 @@ const collarSheet = (extra, way) => sheet(56, 6, (u, v) => ({ pos: collarAt(u, v
 const collar = { outer: collarSheet(0.0010, 1), inner: collarSheet(-0.0010, -1) };
 // Up one front edge of the collar, around its top, and down the other.
 silver.push(piping([...steps(6, (t) => [0, t]).slice(0, -1), ...steps(64, (t) => [t, 1]), ...steps(6, (t) => [1, 1 - t]).slice(1)].map(([u, v]) => { const p = collarAt(u, v); return { at: p.pos, out: direction(p.theta), skin: collarSkin(v) }; }), 0.0014));
-// The shirt's own low collar.
-const bandAt = (u, v) => {
-  const theta = lerp(-1.35, 1.35, u);
-  const d = direction(theta);
-  const low = shirt.at(theta, 1.246);
-  const neck = min(ringAt(neckRing, theta), 0.056) + 0.001;
-  // In front it goes down into the shirt; at its sides it stays on her neck.
-  const foot = lerp(max(ringAt(neckRing, theta), hypot(low[0], low[2] - spineZ(1.268))) + 0.002, neck, smooth(0.62, 0.90, abs(theta)));
-  const r = lerp(foot, neck, v ** 0.6);
-  return [d[0] * r, 1.244 + (0.036 - 0.007 * smooth(-0.1, 1, cos(theta))) * v, spineZ(1.268) + d[2] * r];
-};
-const band = sheet(32, 3, (u, v) => ({ pos: bandAt(u, v), skin: collarSkin(v * 0.7) }), spineOut);
+// A ribbon around her neck, where the collar of a shirt would be.
+const band = sheet(48, 2, (u, v) => { const theta = u * 2 * PI, d = direction(theta), r = min(ringAt(neckRing, theta), 0.056) + 0.0012; return { pos: [d[0] * r, 1.2715 + 0.0085 * v - 0.003 * cos(theta), spineZ(1.268) + d[2] * r], skin: collarSkin(0.45) }; }, spineOut);
 
 // ---- the lapels: black over crimson, each folded back from the edge of the coat to a point at her shoulder
 const LAPEL = {
@@ -398,8 +392,10 @@ const lapels = [1, -1].map((side) => lapelSheet(side, 0, 0.0052, 7));
 const underLapels = [1, -1].map((side) => lapelSheet(side, 0.105, 0.0014, 6, 0.0004));
 for (const side of [1, -1]) silver.push(piping(steps(40, (v) => { const p = lapelAt(side, 1, v, 0, 0.0054); return { at: p.pos, out: direction(p.theta), skin: p.skin }; }), 0.0010, 4));
 
+pipes.push(piping(steps(32, (t) => { const theta = lerp(-VEE[0], VEE[0], t), y = veeAt(theta), p = shirt.at(theta, y); return { at: add(p, mul(direction(theta), 0.0008)), out: direction(theta), skin: shirt.skinAt(p, theta) }; }), 0.0012, 5));
+
 // ---- the jabot: three falls of lace on the front of the shirt, each longest in the middle
-const jabot = [[1.190, 0.098, 0.030, 0.0030, 6], [1.218, 0.070, 0.026, 0.0068, 5], [1.243, 0.048, 0.021, 0.0106, 4]].map(([y, long, wide, out, folds]) => calm(sheet(folds * 8, 7, (u, v) => {
+const jabot = [[1.176, 0.084, 0.030, 0.0030, 6], [1.194, 0.058, 0.025, 0.0064, 5], [1.209, 0.036, 0.019, 0.0096, 4]].map(([y, long, wide, out, folds]) => calm(sheet(folds * 8, 7, (u, v) => {
   const x = u * 2 - 1;
   const a = u * folds * 2 * PI;
   const open = 0.0088 * v ** 1.1 * (1 - 0.3 * abs(x));
@@ -600,6 +596,8 @@ const sleeves = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(48, 72, (u, v) => {
 // Over the shoulder two caps that end in a point, black over crimson.
 const caps = [];
 const underCaps = [];
+/** Dark plumes that come out from under them, in two rows, each over the edge of its neighbour. */
+const plumes = [];
 for (const [s, x0] of [["L", 1], ["R", -1]]) {
   const capAt = (u, v, more, lift) => {
     const a = (u * 2 - 1) * 2.05;
@@ -612,6 +610,15 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
   const cap = (more, lift, from, rows) => sheet(24, rows, (u, t) => { const v = lerp(from, 1, t); const p = capAt(u, v, more, lift); return { pos: p.at, uv: [u, 0.004 + 0.992 * v], skin: p.skin }; }, armOut);
   caps.push(cap(0, 0.0022, 0, 9));
   underCaps.push(cap(0.013, 0, 0.55, 3));
+  for (const [many, long, lift] of [[13, 0.046, 0.0010], [12, 0.031, 0.0034]]) for (let i = 0; i < many; i += 1) {
+    const at = lerp(0.07, 0.93, (i + 0.5) / many), a = (at * 2 - 1) * 2.05, from = 0.093 + 0.086 * (1 - abs(at * 2 - 1) ** 1.25) - 0.012;
+    const full = long * (0.86 + 0.20 * abs(sin(i * 2.4 + many))), slant = 0.10 * sin(i * 1.9 + many);
+    plumes.push(calm(sheet(5, 7, (u, v) => {
+      const x = (u - 0.5) * 2, out = from + full * v, wide = 0.0125 * sin(PI * min(1, v * 0.76 + 0.24)) ** 0.7 * (v > 0.98 ? 0.2 : 1);
+      const q = armWay(x0, out, a + (x * wide) / 0.045 + slant * v * v, sleeveRadius(out) + lift + 0.0050 * v - 0.0016 * x * x + 0.0010 * (i % 2));
+      return { pos: q.at, uv: [0.03 + 0.94 * u, 0.01 + 0.98 * v], skin: shoulderSkin(s, q.at, out) };
+    }, armOut), 0.6, (p) => unit(armOut(p))));
+  }
   silver.push(piping(steps(24, (u) => { const p = capAt(u, 1, 0, 0.0022); return { at: p.at, out: p.way, skin: p.skin }; }), 0.0012, 4));
 }
 // Deep cuffs, turned back and wider towards the elbow, crimson inside. The upper edge rises to a point on the outer side.
@@ -702,11 +709,11 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
 {
   // A stone in silver closes the collar. The vial hangs from it, on the lace.
   const skin = inBone(CHEST);
-  const stone = add(shirt.at(0, 1.246), [0, 0, 0.0235]);
+  const stone = add(shirt.at(0, 1.212), [0, 0, 0.0170]);
   small.push({ ...dome(stone, unit([0, 0.12, 1]), [0, 1, 0], 0.0092, 0.0108, 0.0070, skin, SMALL.gloss) });
   silver.push(piping(steps(24, (t) => { const a = t * 2 * PI; return { at: add(stone, [cos(a) * 0.0098, sin(a) * 0.0114, 0.0004]), out: [0, 0, 1], skin }; }), 0.0018, 5));
   for (const [a, far] of [[0.35, 0.024], [PI - 0.35, 0.024], [-0.45, 0.019], [PI + 0.45, 0.019]]) silver.push(thorn(add(stone, [cos(a) * 0.010, sin(a) * 0.011, 0]), add(stone, [cos(a) * far, sin(a) * far * 1.2, -0.003]), 0.0021, [0, 0.003, 0.002], skin));
-  const p = [0, 1.186, shirt.at(0, 1.172)[2] + 0.0205];
+  const p = [0, 1.158, shirt.at(0, 1.146)[2] + 0.0195];
   small.push(drop(p, unit([0, 1, -0.10]), [0, 0, 1], 0.0125, 0.042, skin, SMALL.vial, 20, 16));
   const neck = add(p, [0, 0.0205, -0.0020]);
   silver.push(sheet(12, 6, (u, v, _, r) => { const [h, w] = [[0.0062, 0], [0.0062, 0.0036], [0.0036, 0.0050], [0.0012, 0.0036], [-0.0020, 0.0044], [-0.0060, 0.0050], [-0.0085, 0.0062]][r]; const a = u * 2 * PI; return { pos: add(neck, [cos(a) * w, h, sin(a) * w]), uv: [0.5, 0.5], skin }; }, (q) => sub(q, neck)));
@@ -892,7 +899,8 @@ const HIDE = { base: "#2a2c39", deep: "#1b1c27", ink: "#0a0b12" };
 const BLACK = { base: "#302a37", deep: "#211c28", ink: "#0d0910" };
 const RED = { base: "#b81c34", deep: "#7f1128", ink: "#33050f" };
 const WHITE = { base: "#f6f1ee", deep: "#cfc4d0", ink: "#5f4f5b" };
-const THREAD = "#a5a0b2";
+const THREAD = "#9a6bd0";
+const PLUM = { base: "#7a3f96", deep: "#54286e", light: "#a56cc0", ink: "#210c30" };
 const TORSO_W = 2048;
 const TORSO_H = 1024;
 const X = (theta) => (theta / (2 * PI) + 0.5) * TORSO_W;
@@ -941,10 +949,10 @@ const both = (draw) => [1, -1].map(draw).join("");
     ${seam([[TORSO_W - 5, 0], [TORSO_W - 5, 500], [TORSO_W - 5, TORSO_H]], 7)}${seam([[4, 0], [4, 500], [4, TORSO_H]], 7)}`), TORSO_W, TORSO_H, [`<path d="${opening}"/><path d="M${f1(X(-0.70))} -10H${f1(X(0.70))}V${f1(Y(1.252))}H${f1(X(-0.70))}Z"/>`, "dest-out"]);
   const c = TORSO_W / 2;
   const placket = X(0.060) - c;
-  paint.shirt = await picture(TORSO_W, TORSO_H, `${all(TORSO_W, TORSO_H, WHITE.base)}
+  paint.shirt = await paintOver(await picture(TORSO_W, TORSO_H, `${all(TORSO_W, TORSO_H, WHITE.base)}
     ${both((s) => [0.115, 0.165, 0.215, 0.265].map((t, i) => `${tone([[X(s * t), 0], [X(s * t), TORSO_H]], [[X(s * (t + 0.018)), 0], [X(s * (t + 0.010)), TORSO_H]], WHITE.deep, 0.75)}${ink([[X(s * t), Y(1.15 - 0.01 * i)], [X(s * t), TORSO_H]], 4, WHITE.ink, { root: 0.2, tip: 0.8 })}`).join(""))}
     <rect x="${f1(c - placket)}" width="${f1(placket * 2)}" height="${TORSO_H}" fill="${WHITE.base}"/>${both((s) => `<path d="M${f1(c + s * placket)} 0V${TORSO_H}" stroke="${WHITE.ink}" stroke-width="3.6"/>`)}
-    ${[1.090, 1.066, 1.042].map((y) => `<circle cx="${c + 2}" cy="${f1(Y(y) + 4)}" r="10" fill="${WHITE.deep}"/><circle cx="${c}" cy="${f1(Y(y))}" r="9.5" fill="${BLACK.deep}"/><circle cx="${c - 3}" cy="${f1(Y(y) - 3)}" r="2.8" fill="#fff"/>`).join("")}`);
+    ${[1.090, 1.066, 1.042].map((y) => `<circle cx="${c + 2}" cy="${f1(Y(y) + 4)}" r="10" fill="${WHITE.deep}"/><circle cx="${c}" cy="${f1(Y(y))}" r="9.5" fill="${BLACK.deep}"/><circle cx="${c - 3}" cy="${f1(Y(y) - 3)}" r="2.8" fill="#fff"/>`).join("")}`), TORSO_W, TORSO_H, [`<path d="M${steps(24, (t) => { const theta = lerp(-VEE[0], VEE[0], t); return `${f1(X(theta))} ${f1(Y(veeAt(theta)))}`; }).join("L")}L${f1(X(VEE[0]))} -10H${f1(X(-VEE[0]))}Z"/>`, "dest-out"]);
 }
 {
   // The lapel: from the fold on the left to its free edge on the right. A line of thread runs inside the edge.
@@ -988,7 +996,8 @@ const both = (draw) => [1, -1].map(draw).join("");
   const fold = (x) => `${tone([[x - 14, 20], [x - 60, 260], [x - 110, 520]], [[x + 10, 20], [x + 50, 260], [x + 90, 520]], WHITE.deep)}${ink([[x + 10, 0], [x + 52, 260], [x + 88, 440]], 9, "#94879a", { root: 1, tip: 0.3 })}${ink([[x - 160, 0], [x - 168, 90], [x - 180, 180]], 7, "#94879a", { root: 1 })}`;
   paint.lace = await png(sharp(svg(W, H, `<clipPath id="l"><path clip-rule="evenodd" d="${shape}"/></clipPath><g clip-path="url(#l)">${all(W, H, WHITE.base)}${[256, 768].map(fold).join("")}<path d="M0 340H${W}" stroke="${RED.base}" stroke-width="13"/></g><path d="${shape}" fill="none" stroke="#94879a" stroke-width="6"/>`)));
   // Smooth white cloth: her low collar, and the dark inside of a sleeve.
-  paint.linen = await picture(512, 256, `${all(512, 256, WHITE.base)}<path d="M0 0H512V60L380 110L256 84L120 110L0 60Z" fill="${WHITE.deep}"/><path d="M0 206H512" stroke="${WHITE.ink}" stroke-width="5"/><rect y="236" width="512" height="20" fill="#33121d"/>`);
+  paint.plume = await picture(128, 256, `${all(128, 256, PLUM.base)}<path d="M0 0H128V96Q96 60 64 84Q30 60 0 110Z" fill="${PLUM.deep}"/><path d="M64 0Q60 130 66 236" stroke="${PLUM.ink}" stroke-width="4" fill="none"/><path d="M84 110Q98 170 78 230Q92 160 84 110Z" fill="${PLUM.light}"/>${[60, 100, 140, 180].map((y) => `<path d="M64 ${y}Q92 ${y + 14} 116 ${y + 44}M64 ${y}Q36 ${y + 14} 12 ${y + 44}" stroke="${PLUM.deep}" stroke-width="3" fill="none"/>`).join("")}`);
+  paint.linen = await picture(512, 64, `${all(512, 64, BLACK.base)}<path d="M0 6H512M0 58H512" stroke="${PLUM.base}" stroke-width="7"/>`);
 }
 {
   const [W, H] = [2048, 512];
@@ -1064,14 +1073,15 @@ const shared = {
   ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),
   face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { soft: 9, ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
-  shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
-  linen: material("Linen", "linen", { ...PALE, alpha: "OPAQUE" }),
+  shirt: material("Shirt", "shirt", { ...PALE, outline: 0 }),
+  linen: material("Linen", "linen", { ...CLOTH, alpha: "OPAQUE" }),
   lace: material("Lace", "lace", { airy: true, ...PALE, shade: "#d3c5d3", outline: 0 }),
   coat: material("Coat", "coat", { ...CLOTH, outline: 0 }),
   lapel: material("Lapels", "lapel", { ...CLOTH, alpha: "OPAQUE" }),
   trim: material("Trim", "trim", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
   shoulders: material("Shoulders", "shoulders", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
   collar: material("Collar", "collar", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
+  plume: material("Plumes", "plume", { ...CLOTH, alpha: "OPAQUE", shade: "#9a7fb0", outlineColour: "#1b0a26" }),
   collarLining: material("CollarLining", "collarLining", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
   panels: material("CoatSkirt", "panels", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
   lining: material("CoatLining", "lining", { ...CRIMSON_CLOTH, alpha: "OPAQUE", twoSided: false }),
@@ -1098,7 +1108,8 @@ const hidden = (v) => {
   const [x, y] = body.pos[v];
   if (y > 1.1 && abs(x) > 0.061 && !torsoOwn.has(body.pos[v].join())) return abs(x) < 0.492;
   if (y < BOOT_TOP - 0.03) return true;
-  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245;
+  const theta = Math.atan2(x, body.pos[v][2] - spineZ(y));
+  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245 && !(abs(theta) < VEE[0] + 0.12 && y > veeAt(theta) - 0.018);
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
@@ -1109,7 +1120,7 @@ const meshes = [
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [
-    ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band, ...stops], "linen"), ...wear([...jabot, ...laceCuffs, hemLace], "lace"), ...wear(coat.part, "coat"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),
+    ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band, ...stops], "linen"), ...wear([...jabot, ...laceCuffs, hemLace], "lace"), ...wear(coat.part, "coat"), ...wear(plumes, "plume"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),
     ...wear(lapels, "lapel"), ...wear(underLapels.map((p) => ({ ...p, uv: p.uv.map(([u, v]) => [0.54 + 0.06 * u, 0.64 + 0.32 * v]) })), "lining"), ...wear(panels.map((p) => p.outer), "panels"), ...wear(facing, "panels"), ...wear(linings, "lining"), ...wear(under, "under"), ...wear(sash, "sash"), ...wear(tails, "tails"), ...wear(petals, "petal"),
     ...wear(sleeves, "sleeves"), ...wear(caps, "shoulders"), ...wear([...cuffs.map((c) => ({ ...c, uv: c.uv.map(([u, v]) => [u, 1 - v]) })), ...boots.map((b) => b.cuff)], "trim"), ...wear([...underCaps, ...cuffLinings, ...boots.map((b) => b.lining)], "collarLining"),
     ...wear(boots.map((b) => b.outer), "boots"), ...wear(boots.flatMap((b) => b.straps), "boots"), ...wear(boots.flatMap((b) => b.soles), "soles"), ...wear(pipes, "pipes"), ...wear(silver.filter((p) => !isHead(p)), "silver"), ...wear(small.filter((p) => !isHead(p)), "small"),

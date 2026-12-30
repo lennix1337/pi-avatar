@@ -216,6 +216,11 @@ const along3 = (points, out, wide, { calm = 8, ...how } = {}) => {
 };
 for (const m of [1, -1]) gold.push(along3([...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0).map(([t, y]) => [m * t, y]), 0.0010, 0.0015));
 
+/** Between the collar and the bow the cloth leaves a small drop open, edged with gold: its middle, half its height, half its width. */
+const DROP = { y: 1.2425, high: 0.0120, wide: 0.165 };
+const dropAt = (a, more = 1) => { const c = cos(a); return [DROP.wide * more * sin(a) * (0.72 - 0.28 * c), DROP.y + DROP.high * more * c]; };
+gold.push(along3(steps(28).map((t) => dropAt(t * 2 * PI)), 0.0010, 0.0011, { closed: true, calm: 0 }));
+
 // ---- the corset over it: boned panels that end in a point between her breasts
 const CORSET_LOW = 0.984;
 const corsetTop = (theta) => { const t = abs(((theta + 3 * PI) % (2 * PI)) - PI); return 1.092 + 0.012 * exp(-((t / 0.13) ** 2)) - 0.019 * exp(-(((t - 0.52) / 0.30) ** 2)) + 0.012 * smooth(1.0, 1.7, t); };
@@ -745,7 +750,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
   const arm = [...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0);
   const edge = (list) => `M${list.map((p) => p.map((x) => x.toFixed(1)).join(" ")).join("L")}`;
   const placket = 0.125;
-  paint.bodice = await solid(W, H, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>
+  paint.bodice = await paintOver(await solid(W, H, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>
     ${both((to, m) => `
       ${fold(to([[1.40, 1.122], [1.05, 1.114], [0.78, 1.098]]), 15, WHITE.shade, WHITE.ink)}
       ${fold(to([[0.70, 1.180], [0.55, 1.166], [0.45, 1.142], [0.41, 1.116]]), 13, WHITE.shade, WHITE.ink, { inked: 0.28 })}
@@ -756,7 +761,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
       <path d="${edge(to(arm))}" fill="none" stroke="${NAVY.ink}" stroke-width="42"/><path d="${edge(to(arm))}" fill="none" stroke="${NAVY.lit}" stroke-width="36"/>
       <path d="${line(to([[placket, 1.268], [placket, 1.18], [placket, 1.04]]))}" fill="none" stroke="${WHITE.ink}" stroke-width="2.6"/>
       ${steps(22).slice(1).map((t) => { const [x, y] = to([[placket, lerp(1.262, 1.066, t)]])[0]; const w = 13 * m; return `<path d="M${x} ${y - 15}Q${x + w * 1.5} ${y - 13} ${x + w * 1.3} ${y}T${x} ${y + 15}Z" fill="#fff" stroke="${WHITE.ink}" stroke-width="2"/>`; }).join("")}
-      ${[0.050, 0.088].map((t) => `<path d="${line(to([[t, 1.268], [t, 1.18], [t, 1.04]]))}" fill="none" stroke="${WHITE.ink}" stroke-width="2.4"/>`).join("")}`)}`);
+      ${[0.050, 0.088].map((t) => `<path d="${line(to([[t, 1.268], [t, 1.18], [t, 1.04]]))}" fill="none" stroke="${WHITE.ink}" stroke-width="2.4"/>`).join("")}`)}`), W, H, [`<path d="M${steps(40).map((t) => px(dropAt(t * 2 * PI)).map((x) => x.toFixed(1)).join(" ")).join("L")}Z"/>`, "dest-out"]);
 }
 {
   // The corset: satin panels between bones, a lace of cord in front and one crystal of snow on each side.
@@ -925,7 +930,7 @@ const shared = {
   face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),
-  bodice: material("Bodice", "bodice", CLOTH),
+  bodice: material("Bodice", "bodice", { ...CLOTH, alpha: "MASK" }),
   corset: material("Corset", "corset", { ...DARK, twoSided: false }),
   collar: material("Collar", "collar", DARK),
   frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK" }),
@@ -958,6 +963,7 @@ const covers = ([x, y, z]) => {
   if (y > 1.258) return false;
   if (y < ARMPIT - 0.014) return true;
   const theta = abs(Math.atan2(x, z - spineZ(y)));
+  if (theta < DROP.wide * 2.2 && abs(y - DROP.y) < DROP.high * 2) return false;
   return theta < armAtHeight(ARM_FRONT, y) - 0.16 || theta > armAtHeight(ARM_BACK, y) + 0.16;
 };
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
