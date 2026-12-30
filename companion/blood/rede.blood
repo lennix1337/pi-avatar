@@ -1,0 +1,201 @@
+/// Conexões que saem daqui: HTTP simples nesta máquina e na rede dele, e TLS pelo OpenSSL do sistema, com certificado e nome conferidos.
+namespace cerebro
+
+shareable extern service Ssl {
+    fn method() -> u64 = "TLS_client_method"
+    fn ctx_new(method: u64) -> u64 = "SSL_CTX_new"
+    fn ctx_roots(ctx: u64) -> i32 = "SSL_CTX_set_default_verify_paths"
+    fn ctx_verify(ctx: u64, mode: i32, callback: u64) = "SSL_CTX_set_verify"
+    fn ctx_ctrl(ctx: u64, cmd: i32, larg: i64, parg: u64) -> i64 = "SSL_CTX_ctrl"
+    fn new(ctx: u64) -> u64 = "SSL_new"
+    fn free(ssl: u64) = "SSL_free"
+    fn host(ssl: u64, name: std.ffi.CStr) -> i32 = "SSL_set1_host"
+    fn ctrl(ssl: u64, cmd: i32, larg: i64, parg: std.ffi.CStr) -> i64 = "SSL_ctrl"
+    fn set_fd(ssl: u64, fd: i32) -> i32 = "SSL_set_fd"
+    fn connect(ssl: u64) -> i32 = "SSL_connect"
+    fn read(ssl: u64, @ptr mut into: [u8], n: i32) -> i32 = "SSL_read"
+    fn write(ssl: u64, @ptr data: [u8], n: i32) -> i32 = "SSL_write"
+    fn error(ssl: u64, done: i32) -> i32 = "SSL_get_error"
+    fn shutdown(ssl: u64) -> i32 = "SSL_shutdown"
+}
+
+// external: valores dos cabeçalhos públicos do OpenSSL.
+priv const VERIFY_PEER: i32 = 1
+priv const SET_NAME: i32 = 55
+priv const MIN_VERSION: i32 = 123
+priv const TLS_1_2: i64 = 0x303
+priv const WANT_READ: i32 = 2
+priv const WANT_WRITE: i32 = 3
+priv const ENDED: i32 = 6
+
+/// As autoridades do sistema, uma vez por processo.
+pub fn tls_roots() -> u64 needs { Ssl } {
+    let ctx = Ssl.ctx_new(Ssl.method())
+    if ctx == 0 || Ssl.ctx_roots(ctx) != 1 || Ssl.ctx_ctrl(ctx, MIN_VERSION, TLS_1_2, 0) != 1 { return 0 }
+    Ssl.ctx_verify(ctx, VERIFY_PEER, 0)
+    ctx
+}
+
+/// A conexão falhou.
+pub struct Lost { why: str }
+fn lost(why: str) -> Lost { Lost { why: why.clone() } }
+pub linear struct Wire { fd: std.os.Fd, ssl: u64 }
+
+fn left(until: f64) -> f64 needs { std.sys.Clock } { std.num.max(0.0, until - mono()) }
+
+fn dial(host: str, port: u16, until: f64) -> std.os.Fd needs { std.sys.Net, std.sys.Dns, std.sys.Clock } fails { Lost } {
+    let names: Vec<str> = if among_digits(host) { [host.clone()] } else if host == "localhost" { ["127.0.0.1"] } else { std.sys.Dns.resolve(host) catch { _ => fail lost("sem o endereço de $host") } }
+    for h in names {
+        let wait = std.num.min(left(until), 10.0)
+        if wait <= 0.0 { break }
+        let there = std.sys.SocketAddr.parse_ip(h, port) catch { _ => continue }
+        let made = try { std.sys.Net.connect(there, .Some(std.os.Timespec { sec: wait.to_i64(), nsec: ((wait - wait.floor()) * 1.0e9).to_i64() }))? }
+        if move made is .Ok(fd) { return fd }
+    }
+    fail lost("$host não atende")
+}
+/// Só algarismos e pontos: já é um endereço.
+fn among_digits(host: str) -> bool {
+    for b in bytes_of(host) { if b != '.' && (b < '0' || b > '9') { return false } }
+    true
+}
+
+pub fn Wire.open(tls: u64, host: str, port: u16, safe: bool, until: f64) -> Wire needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } fails { Lost } {
+    let fd = dial(host, port, until)?
+    let raw = fd.borrow().raw_fd()
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let ssl: u64 = if safe && tls != 0 { Ssl.new(tls) } else { 0 }
+    let w = Wire { fd, ssl }
+    if safe && (ssl == 0 || !greet(ssl, raw, host, until)) {
+        w.close()
+        fail lost("$host não provou quem é")
+    }
+    w
+}
+fn greet(ssl: u64, raw: i32, host: str, until: f64) -> bool needs { Ssl, std.sys.Poll, std.sys.Clock } {
+    let named = provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(host) catch { _ => return false }
+        Ssl.host(ssl, name) == 1 && Ssl.ctrl(ssl, SET_NAME, 0, name) == 1
+    }
+    if !named || Ssl.set_fd(ssl, raw) != 1 { return false }
+    while true {
+        let n = Ssl.connect(ssl)
+        if n == 1 { return true }
+        if !again(ssl, n, raw, until) { return false }
+    }
+    false
+}
+fn again(ssl: u64, n: i32, raw: i32, until: f64) -> bool needs { Ssl, std.sys.Poll, std.sys.Clock } {
+    match Ssl.error(ssl, n) { WANT_READ => ready(raw, false, left(until)), WANT_WRITE => ready(raw, true, left(until)), _ => false }
+}
+pub fn Wire.raw(w: Wire) -> i32 { w.fd.borrow().raw_fd() }
+/// Alguns bytes em `into`; zero quando o outro lado encerrou.
+pub fn Wire.read(w: Wire, mut into: std.bytes.Bytes, until: f64) -> u64 needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
+    if w.ssl == 0 {
+        while true {
+            if !ready(w.raw(), false, left(until)) { fail lost("sem resposta a tempo") }
+            return std.sys.Net.recv_upto(w.fd, mut into, 65_536) catch { e => if e.kind is .WouldBlock { continue } else { fail lost("a conexão caiu") } }
+        }
+    }
+    let room: [u8; 16_384] = [0; 16_384]
+    while true {
+        let n = Ssl.read(w.ssl, mut room, 16_384)
+        if n > 0 {
+            into.push_bytes(room[0..n.to_u64()])
+            return n.to_u64()
+        }
+        if Ssl.error(w.ssl, n) == ENDED { return 0 }
+        if !again(w.ssl, n, w.raw(), until) { fail lost("a conexão caiu") }
+    }
+    0
+}
+pub fn Wire.write(w: Wire, data: [u8], until: f64) needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
+    let at: u64 = 0
+    let tx = std.bytes.Bytes.new()
+    if w.ssl == 0 { tx.push_bytes(data) }
+    while at < data.len() {
+        if w.ssl == 0 {
+            if !ready(w.raw(), true, left(until)) { fail lost("a conexão não anda") }
+            at += std.sys.Net.send_from(w.fd, tx, at) catch { e => if e.kind is .WouldBlock { continue } else { fail lost("a conexão caiu") } }
+            continue
+        }
+        let top = std.num.min(at + 16_384, data.len())
+        let n = Ssl.write(w.ssl, data[at..top], (top - at).to_i32())
+        if n > 0 { at += n.to_u64() } else if !again(w.ssl, n, w.raw(), until) { fail lost("a conexão caiu") }
+    }
+}
+pub fn Wire.close(move w: Wire) needs { Ssl, std.sys.Net } {
+    let Wire { fd, ssl } = move w
+    if ssl != 0 {
+        let _ = Ssl.shutdown(ssl)
+        Ssl.free(ssl)
+    }
+    std.sys.Net.close_quiet(move fd)
+}
+
+// --- um pedido HTTP
+
+/// `http://host:porta/caminho` → se é seguro, o host, a porta e o caminho.
+fn split_url(url: str) -> (bool, str, u16, str) fails { Lost } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail lost("sem um endereço http") }
+    let safe = url.starts_with("https://")
+    let rest = url[(if safe { 8 } else { 7 })..].clone()
+    let slash = rest.find("/") ?? rest.len()
+    let (host, port) = parted(rest[0..slash].clone(), ":")
+    (safe, host, (std.num.parse_u64(port) ?? (if safe { 443 } else { 80 })).to_u16(), if slash < rest.len() { rest[slash..].clone() } else { "/" })
+}
+
+pub fn head_end(rx: [u8]) -> u64 {
+    let i: u64 = 0
+    while i + 4 <= rx.len() {
+        if rx[i] == '\r' && rx[i + 1] == '\n' && rx[i + 2] == '\r' && rx[i + 3] == '\n' { return i + 4 }
+        i += 1
+    }
+    0
+}
+
+/// O corpo da resposta. Tudo que não é 2xx é falha, como no `urlopen`. `body`: nada para GET.
+pub fn fetch(tls: u64, url: str, headers: [(str, str)], body: Option<str>, seconds: f64) -> Vec<u8> needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } fails { Lost } {
+    let until = mono() + seconds
+    let (safe, host, port, target) = split_url(url)?
+    let w = Wire.open(tls, host, port, safe, until)?
+    let got = try { exchange(w, host, port, target, headers, body, until)? }
+    w.close()
+    match move got { .Ok(b) => b, .Err(e) => fail e }
+}
+fn exchange(w: Wire, host: str, port: u16, target: str, headers: [(str, str)], body: Option<str>, until: f64) -> Vec<u8> needs { Ssl, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { Lost } {
+    let head = "${if body is .Some(_) { "POST" } else { "GET" }} $target HTTP/1.1\r\nHost: $host:$port\r\nConnection: close\r\nAccept: */*\r\n"
+    for h in headers { head.push("${h.0}: ${h.1}\r\n") }
+    if body is .Some(b) { head.push("Content-Length: ${b.len()}\r\n\r\n$b") } else { head.push("\r\n") }
+    w.write(head, until)?
+    let rx = std.bytes.Bytes.new()
+    while head_end(rx.view_of()) == 0 { if w.read(mut rx, until)? == 0 || rx.len() > 1_048_576 { fail lost("resposta sem cabeçalho") } }
+    let reply = http.parse_reply_head(rx.view_of(), false) catch { _ => fail lost("resposta sem sentido") }
+    if reply.status < 200 || reply.status > 299 { fail lost("HTTP ${reply.status}") }
+    rx.consume(reply.body_start)
+    let out: Vec<u8> = []
+    match reply.framing {
+        .Empty => ()
+        .Sized(len) => {
+            if len > 67_108_864 { fail lost("resposta grande demais") }
+            while rx.len() < len { if w.read(mut rx, until)? == 0 { fail lost("resposta cortada") } }
+            out = rx.view_of()[0..len].to_vec()
+        }
+        .Chunked => {
+            let decoder = http.ChunkedDecoder.new()
+            let plain = std.bytes.Bytes.new()
+            while !decoder.is_done() {
+                if rx.is_empty() { if w.read(mut rx, until)? == 0 { fail lost("resposta cortada") } }
+                let used = decoder.feed(rx.view_of(), mut plain) catch { _ => fail lost("resposta sem sentido") }
+                rx.consume(used)
+                if plain.len() > 67_108_864 { fail lost("resposta grande demais") }
+            }
+            out = std.bytes.Bytes.into_vec(move plain)
+        }
+        .UntilClose => {
+            while w.read(mut rx, until)? > 0 { if rx.len() > 67_108_864 { fail lost("resposta grande demais") } }
+            out = std.bytes.Bytes.into_vec(move rx)
+        }
+    }
+    out
+}

@@ -1,0 +1,114 @@
+/// A transcrição: o Parakeet TDT v3, em dois modelos: um resume o mel, o outro escreve pedaço a pedaço.
+namespace cerebro
+
+pub const MIC_SR: u64 = 16_000
+priv const MOST_PER_STEP: u64 = 10
+
+pub struct Listener { bank: Vec<f64>, fft: Fft, window: Vec<f64>, encoder: Model, joint: Model, vocab: Vec<str>, blank: u64 }
+
+fn open_listener(folder: str, threads: i32) -> Listener needs { Heavy, std.sys.Poll, std.sys.Fs } fails { Broken } {
+    let text = std.sys.Fs.read_text("$folder/vocab.txt") catch { _ => fail Broken { what: "sem o vocabulário da escuta" } }
+    let vocab: Vec<str> = []
+    let blank: u64 = 0
+    for line in text.lines() {
+        let at = line.find(" ") catch { _ => continue }
+        if line[0..at] == "<blk>" { blank = vocab.len() }
+        vocab.push(line[0..at].clone().replace("\u{2581}", " "))
+    }
+    // A janela de 400 fica no meio dos 512 da conta.
+    let window: Vec<f64> = Vec.filled(56, 0.0)
+    for v in hanning(400) { window.push(v) }
+    for i in 0..56 { window.push(0.0) }
+    Listener { bank: mel_bank(128, 512), fft: Fft.new(512), window, encoder: open_model("$folder/encoder-model.int8.onnx", threads, 0)?, joint: open_model("$folder/decoder_joint-model.int8.onnx", threads, 0)?, vocab, blank }
+}
+
+fn best(x: [f32]) -> u64 {
+    let at: u64 = 0
+    for i in 1..x.len() { if x[i] > x[at] { at = i } }
+    at
+}
+
+/// O mel de 128 faixas que o modelo espera, já normalizado, e quantos quadros valem.
+fn Listener.mels(l: Listener, audio: [f32]) -> (Vec<f32>, u64) {
+    let n = audio.len()
+    let x: Vec<f64> = Vec.filled(n + 512, 0.0)
+    for i in 0..n { x[i + 256] = (audio[i] - (if i > 0 { 0.97 * audio[i - 1].to_f64() } else { 0.0 }).to_f32()).to_f64() }
+    let total = n / 160 + 1
+    let frames = n / 160
+    let seen: Vec<f64> = Vec.filled(128 * total, 0.0)
+    let frame: Vec<f64> = Vec.filled(512, 0.0)
+    let power: Vec<f64> = []
+    for t in 0..total {
+        for i in 0..512 { frame[i] = x[t * 160 + i] * l.window[i] }
+        l.fft.power(frame, mut power)
+        for m in 0..128 {
+            let sum: f64 = 0.0
+            for b in 0..257 { sum += l.bank[m * 257 + b] * power[b] }
+            seen[m * total + t] = std.f64.ln(sum + 5.9604644775390625e-8)
+        }
+    }
+    let out: Vec<f32> = Vec.filled(128 * total, 0.0)
+    for m in 0..128 {
+        let row = seen.view_of()[m * total..m * total + frames]
+        let mean: f64 = 0.0
+        for v in row { mean += v }
+        mean /= frames.to_f64()
+        let spread: f64 = 0.0
+        for v in row { spread += (v - mean) * (v - mean) }
+        let scale = (spread / (frames.to_f64() - 1.0)).sqrt() + 1.0e-5
+        for t in 0..frames { out[m * total + t] = ((row[t] - mean) / scale).to_f32() }
+    }
+    (out, frames)
+}
+
+/// O texto do que foi dito em `audio`, a 16 kHz.
+fn Listener.hear(l: Listener, audio: [f32]) -> str needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
+    let (features, frames) = l.mels(audio)
+    let second = l.encoder.ask()
+    second.f32s("audio_signal", [1, 128, (features.len() / 128).to_i64()], features)
+    second.i64s("length", [1], [frames.to_i64()])
+    second.run_far()?
+    defer second.end()
+    let (seen, size) = second.out("outputs")?
+    let steps = second.out_i64("encoded_lengths")?[0].to_u64()
+    let width = size[1].to_u64()
+    let stride = size[2].to_u64()
+
+    let told: Vec<u64> = []
+    let one: Vec<f32> = Vec.filled(2 * 640, 0.0)
+    let two: Vec<f32> = Vec.filled(2 * 640, 0.0)
+    let now: Vec<f32> = Vec.filled(width, 0.0)
+    let t: u64 = 0
+    let here: u64 = 0
+    while t < steps {
+        for i in 0..width { now[i] = seen[i * stride + t] }
+        let last = if told.is_empty() { l.blank } else { told[told.len() - 1] }
+        let ask = l.joint.ask()
+        ask.f32s("encoder_outputs", [1, width.to_i64(), 1], now)
+        ask.i32s("targets", [1, 1], [last.to_i32()])
+        ask.i32s("target_length", [1], [1])
+        ask.f32s("input_states_1", [2, 1, 640], one)
+        ask.f32s("input_states_2", [2, 1, 640], two)
+        ask.run()?
+        defer ask.end()
+        let (scores, _) = ask.out("outputs")?
+        let token = best(scores.view_of()[0..l.vocab.len()])
+        let ahead = best(scores.view_of()[l.vocab.len()..])
+        if token != l.blank {
+            one = ask.out("output_states_1")?.0
+            two = ask.out("output_states_2")?.0
+            told.push(token)
+            here += 1
+        }
+        if ahead > 0 {
+            t += ahead
+            here = 0
+        } else if token == l.blank || here == MOST_PER_STEP {
+            t += 1
+            here = 0
+        }
+    }
+    let text = ""
+    for i in told { text.push(l.vocab[i]) }
+    text.trim().clone()
+}

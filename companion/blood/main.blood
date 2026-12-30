@@ -1,0 +1,153 @@
+/// `cerebro --remote`: o cérebro e a voz, para os corpos de outras máquinas. É aqui que o serviço nasce.
+namespace cerebro
+
+/// O que veio na linha de comando.
+struct Options { profile: str = "", data: str = "companion", config: str = "", port: i64 = 0, quiet: bool = false, prove: bool = false, fine: bool = true }
+fn options(args: [str]) -> Options {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let value = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        match args[i] {
+            "--remote" => i += 1
+            "--prova" => {
+                o.prove = true
+                i += 1
+            }
+            "--no-initiative" => {
+                o.quiet = true
+                i += 1
+            }
+            "--profile-dir" => {
+                o.profile = value
+                i += 2
+            }
+            "--config" => {
+                o.config = value
+                i += 2
+            }
+            "--data" => {
+                o.data = value
+                i += 2
+            }
+            "--port" => {
+                o.port = (std.num.parse_u64(value) ?? 0).to_i64()
+                i += 2
+            }
+            _ => {
+                o.fine = false
+                i += 1
+            }
+        }
+    }
+    o
+}
+
+/// Um modelo sem o qual ela ainda conversa por escrito.
+fn opened(path: str) -> Option<Model> needs { World } {
+    match try { open_model(path, 1, 1)? } {
+        .Ok(m) => .Some(m)
+        .Err(e) => {
+            note("companion.speech", "sem ouvir o microfone: ${e.what}")
+            .None
+        }
+    }
+}
+/// Junta tudo o que o serviço precisa e nunca mais muda.
+fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Broken } {
+    let profile = if o.profile.is_empty() { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/pi-avatar" } else { o.profile.clone() }
+    let c = Config.read(profile, if o.config.is_empty() { "$profile/companion.json" } else { o.config.clone() })?
+    if !o.profile.is_empty() { c.profile = o.profile.clone() }
+    if o.port != 0 { c.port = o.port }
+    if o.quiet { c.initiative.enabled = false }
+    let models = std.sys.Env.var_non_empty("PI_AVATAR_MODELS") ?? "$home/.cache/pi-avatar"
+    if Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) == 0 { fail Broken { what: "sem o ONNX Runtime em $models/nativo: rode companion/blood/preparar.sh" } }
+    let token = (read_json(c.remote.assistant_file) ?? .Null).text("token")
+    if token.is_empty() { fail Broken { what: "sem o segredo do serviço em ${c.remote.assistant_file}" } }
+    // Sem os modelos na máquina, ela volta a depender só do texto.
+    let net: Option<NameNet> = if c.remote.names.len() == 0 { .None } else { match try { open_net("$models/nome", "${o.data}/remote/nome.npz")? } {
+        .Ok(n) => .Some(n)
+        .Err(e) => {
+            note("companion.wake", "sem o ouvido do nome (${e.what}); rode scripts/setup-remote.sh")
+            .None
+        }
+    } }
+    let env: Vec<str> = []
+    for v in std.sys.Env.vars() { env.push("${v.0}=${v.1}") }
+    App {
+        token, tls: tls_roots(), data: o.data.clone(), models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
+        path: std.sys.Env.var("PATH") ?? "/usr/bin:/bin", env, games_at: "http://${c.remote.host}:${c.remote.games_port}", by_sound: c.remote.name_by_sound && net is .Some(_), bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
+        lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: opened("$models/silero_vad.onnx"), net, cfg: c
+    }
+}
+/// O que ela sabe ao abrir: a memória do disco e as primeiras tarefas.
+fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
+    let c = a.cfg
+    let memory = "${c.profile}/memory"
+    let r = c.remote
+    let games = Games { on: r.games_port != 0 || !r.game_server.is_empty() }
+    if r.games_port != 0 { games.pages = game_pages("${a.data}/games/paginas") }
+    if !r.game_server.is_empty() { games.mine = .Some(Mine.new(r.game_server, c.name)) }
+    let pis: Vec<Pi> = [
+        Pi { model: c.model.clone(), spare: c.spare_model.clone(), system: load_persona(c, "${a.data}/brain")?, thinking: c.thinking.clone(), timeout: c.llm_timeout_s, long: true }
+        Pi { model: if c.summarizer_model.is_empty() { c.model.clone() } else { c.summarizer_model.clone() }, spare: c.spare_model.clone(), system: SUMMARIZER.clone(), timeout: 90.0 }
+        eyes_pi(c), hands_pi(c, home), games_pi(c)
+    ]
+    let s = S {
+        loom: Loom.new(), shop: Shop.new(), bodies: Bodies {}, voice: Voice { natural: if r.natural_voice.is_empty() { .None } else { .Loading }, synth: if r.neural_voice.is_empty() { 1 } else { 3 } }, talk: Talk { state: (false, false, false) }, dice: Dice.new()
+        memory: Memory.open("$memory/default.json", c.history_window, c.summarize_after), initiative: Initiative { cfg: c.initiative.clone() }, life: Life.open("$memory/vida.json"), sense: Sense {}, playing: Playing {}, reflexes: Reflexes {}
+        reminders: Reminders.open("$memory/lembretes.json"), moves: Moves.open("$memory/movimentos.json"), avisos: Avisos.open("${c.profile}/avisos.json")
+        work: Job_ {}, crew: Crew.new(), diary: Diary {}, instant: Instant {}, hands: Hands_ {}, eyes: Eyes { on: !r.eyes_model.is_empty() }, sofa: Sofa {}, games
+        name: if a.net is .Some(n) { .Some(Name.open("${c.profile}/voz", n)) } else { .None }, lesson: Lesson {}, pis
+    }
+    let _ = s.spawn(.Listen(r.host.clone(), c.port, .Pet))
+    let _ = s.spawn(.Listen("127.0.0.1", r.ws_port, .Panel))
+    if r.games_port != 0 {
+        let _ = s.spawn(.Listen(r.host.clone(), r.games_port, .Game))
+        let _ = s.spawn(.Playing)
+    }
+    for j in [Job.Ears, Job.Turns, Job.Backup, Job.Talking, Job.Initiative, Job.Board] { let _ = s.spawn(j.clone()) }
+    if !r.natural_voice.is_empty() { let _ = s.spawn(.Throat) }
+    if !r.neural_voice.is_empty() {
+        for i in 0..3 { let _ = s.spawn(.Mouth) }
+        let _ = s.spawn(.Record)
+    }
+    // A rede mudou desde a aula: as mesmas gravações bastam.
+    if a.by_sound && s.name is .Some(n) { if n.his is .None && n.takes.len() >= FEWEST { let _ = s.spawn(.KeepName(true)) } }
+    s
+}
+fn serve(o: Options, home: str) needs { World, std.sys.Env } fails { Broken } {
+    let a = build(o, home)?
+    let first = wake_up(a, home)?
+    let state = std.sync.Shared.new(std.sync.Mutex.new(first))
+    defer std.sync.Shared.release_mutex(move state)
+    for k in [CHAT, SIGHT] { if k == CHAT || !a.cfg.remote.eyes_model.is_empty() { pi_open(a, state, k) catch { e => if e is .Broken(what) { note("companion.llm", what) } } } }
+    weave(a, state)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys } {
+        Heavy.settle()
+        // Um corpo que cai no meio de uma escrita é erro da escrita, não o fim do processo.
+        let _ = std.sys.ProcSys.signal(std.sys.SIGPIPE, 1)
+        let args = std.os.args()
+        let home = std.sys.Env.var_non_empty("HOME") ?? ""
+        let o = options(args)
+        if o.prove {
+            prove(home) catch { e => {
+                std.sys.Stdio.eprintln(e.what)
+                return 1
+            } }
+            return 0
+        }
+        if !o.fine {
+            say("uso: cerebro [--remote] [--profile-dir PASTA] [--config ARQUIVO] [--data PASTA] [--port N] [--no-initiative]\n     cerebro --prova")
+            return 2
+        }
+        serve(o, home) catch { e => {
+            note("companion", e.what)
+            return 1
+        } }
+        0
+    }
+}

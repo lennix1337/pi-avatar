@@ -1,0 +1,438 @@
+/// A boca: do som (volume, vozeamento e vogal), das palavras com hora marcada, ou das letras seguidas pelo som.
+namespace cerebro
+
+// Uma boca são cinco pesos: `aa`, `ih`, `ou`, `ee`, `oh`.
+priv const ORDER: u64 = 18
+priv const FLOOR: f64 = -55.0
+priv const SHUT: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+priv const ANALYSIS: u64 = 16_000
+priv const WINDOW: u64 = 640        // 40 ms
+/// F1 e F2 típicos de uma voz feminina, na ordem de boca.
+priv const VOWELS: [(f64, f64); 5] = [(850.0, 1250.0), (360.0, 2750.0), (430.0, 900.0), (620.0, 2250.0), (550.0, 930.0)]
+
+priv fn bark(f: f64) -> f64 { 26.81 * f / (1960.0 + f) - 0.53 }
+
+/// O que as contas da boca reaproveitam de um quadro para o outro.
+pub struct Lips { hann: Vec<f64>, fft: Fft, spec: Vec<f64> }
+pub fn Lips.new() -> Lips { Lips { hann: hanning(WINDOW), fft: Fft.new(WINDOW), spec: [] } }
+
+/// Os primeiros formantes de um quadro com voz, em Hz, do menor para o maior.
+priv fn Lips.formants(l: Lips, frame: [f32]) -> Vec<f64> {
+    let n = frame.len()
+    if n < ORDER * 2 { return [] }
+    let mean: f64 = 0.0
+    for v in frame { mean += v.to_f64() }
+    mean /= n.to_f64()
+    let x: Vec<f64> = Vec.with_capacity(n)
+    let before: f64 = 0.0
+    for i in 0..n {
+        let v = frame[i].to_f64() - mean
+        x.push((if i == 0 { v } else { v - 0.97 * before }) * l.hann[i])
+        before = v
+    }
+    let r: [f64; 19] = [0.0; 19]
+    for k in 0..ORDER + 1 {
+        let sum: f64 = 0.0
+        for i in 0..n - k { sum += x[i] * x[i + k] }
+        r[k] = sum
+    }
+    if r[0] <= 1.0e-9 { return [] }
+    r[0] = r[0] * 1.0001
+    let a: [f64; 19] = [0.0; 19]
+    a[0] = 1.0
+    let err = r[0]
+    for i in 1..ORDER + 1 {
+        let acc = r[i]
+        for j in 1..i { acc += a[j] * r[i - j] }
+        let k = -acc / err
+        let prev = a
+        for j in 1..i { a[j] = prev[j] + k * prev[i - j] }
+        a[i] = k
+        err *= 1.0 - k * k
+        if err <= 1.0e-12 { break }
+    }
+    let out: Vec<f64> = []
+    for z in roots(a) {
+        if z.1 <= 0.01 { continue }
+        let f = std.f64.atan2(z.1, z.0) * 16_000.0 / (2.0 * PI)
+        let wide = -std.f64.ln(std.num.max(std.f64.hypot(z.0, z.1), 1.0e-6)) * 16_000.0 / PI
+        if f > 200.0 && f < 7800.0 && wide < 500.0 { out.push(f) }
+    }
+    out.sort_by { p, q => if p < q { .Less } else if p > q { .Greater } else { .Equal } }
+    out
+}
+/// Quanto cada vogal combina com os dois formantes.
+priv fn vowel_odds(f1: f64, f2: f64) -> [f64; 5] {
+    let w = SHUT
+    let sum: f64 = 0.0
+    for i in 0..5 {
+        let d = std.f64.hypot(bark(f1) - bark(VOWELS[i].0), 0.8 * (bark(f2) - bark(VOWELS[i].1))) / 0.9
+        w[i] = std.f64.exp(-(d * d))
+        sum += w[i]
+    }
+    if sum == 0.0 { sum = 1.0 }
+    for i in 0..5 { w[i] = w[i] / sum }
+    w
+}
+priv fn second(f: [f64]) -> f64 {
+    for v in f[1..] { if v > f[0] + 250.0 { return v } }
+    f[1]
+}
+priv fn root_mean(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for v in x { sum += v.to_f64() * v.to_f64() }
+    (sum / x.len().to_f64() + 1.0e-12).sqrt()
+}
+/// Quantas vezes o som troca de sinal, por amostra.
+priv fn crossings(x: [f32]) -> f64 {
+    let n: u64 = 0
+    for i in 1..x.len() { if (x[i].to_bits() >> 31) != (x[i - 1].to_bits() >> 31) { n += 1 } }
+    n.to_f64() / (x.len() - 1).to_f64()
+}
+/// O som em 16 kHz com folga nas pontas, para o quadro `k` ficar centrado em `k / fps`.
+priv fn padded(audio: [f32], rate: u64) -> (Vec<f32>, u64) {
+    let x = resample(audio, rate, ANALYSIS)
+    let out: Vec<f32> = Vec.with_capacity(x.len() + WINDOW * 3 / 2)
+    for i in 0..WINDOW / 2 { out.push(0.0) }
+    for v in x { out.push(v) }
+    for i in 0..WINDOW { out.push(0.0) }
+    (out, x.len())
+}
+priv fn at_frame(k: u64, rate: u64, fps: u64) -> u64 { (k.to_f64() * (rate.to_f64() / fps.to_f64())).to_u64() }
+
+/// Só pelo som: uma boca a cada 1/fps.
+pub fn Lips.track(mut l: Lips, audio: [f32], rate: u64, fps: u64) -> Vec<[f64; 5]> {
+    let (x, count) = padded(audio, rate)
+    let state = SHUT
+    let loud: f64 = 0.02
+    let out: Vec<[f64; 5]> = []
+    let frames = std.num.max(1, (count.to_f64() / (ANALYSIS.to_f64() / fps.to_f64())).ceil().to_u64())
+    for k in 0..frames {
+        let from = at_frame(k, ANALYSIS, fps)
+        let raw = l.raw(x.view_of()[from..from + WINDOW], mut loud)
+        let shown = SHUT
+        for i in 0..5 {
+            state[i] = state[i] + 0.65 * (raw[i] - state[i])
+            shown[i] = rounded(rounded(state[i], 3), 2)
+        }
+        out.push(shown)
+    }
+    out
+}
+priv fn Lips.raw(mut l: Lips, frame: [f32], mut loud: f64) -> [f64; 5] {
+    let rms = root_mean(frame)
+    let db = 20.0 * std.f64.log10(rms + 1.0e-9)
+    if db < FLOOR { return SHUT }
+    loud += (if rms > loud { 0.25 } else { 0.002 }) * (rms - loud)
+    let open = std.num.min(1.0, std.f64.pow(rms / std.num.max(loud, 1.0e-4), 0.8)) * std.num.min(1.0, (db - FLOOR) / 12.0)
+
+    let x: Vec<f64> = Vec.with_capacity(WINDOW)
+    for i in 0..WINDOW { x.push(frame[i].to_f64() * l.hann[i]) }
+    l.fft.power(x, mut l.spec)
+    let low: f64 = 0.0
+    let all: f64 = 0.0
+    for k in 0..l.spec.len() {
+        if k * 25 < 3500 { low += l.spec[k] }
+        all += l.spec[k]
+    }
+    let voiced = clip((0.45 - crossings(frame)) / 0.25, 0.0, 1.0) * clip((low / (all + 1.0e-12) - 0.6) / 0.3, 0.0, 1.0)
+
+    let out = SHUT
+    if voiced > 0.05 {
+        let f = l.formants(frame)
+        if f.len() >= 2 {
+            let sharp = vowel_odds(f[0], second(f))
+            let sum: f64 = 0.0
+            for i in 0..5 {
+                sharp[i] = std.f64.pow(sharp[i], 1.5)
+                sum += sharp[i]
+            }
+            if sum == 0.0 { sum = 1.0 }
+            for i in 0..5 { out[i] = open * voiced * sharp[i] / sum }
+        }
+    }
+    // Chiado (s, f, x): um sorriso pequeno e estreito.
+    let hiss = open * (1.0 - voiced) * 0.25
+    out[1] = out[1] + hiss
+    out[3] = out[3] + hiss * 0.5
+    let total: f64 = 0.0
+    for v in out { total += v }
+    for i in 0..5 { out[i] = std.num.min(1.0, if total > 1.15 { out[i] * 1.15 / total } else { out[i] }) }
+    out
+}
+
+// --- pelas letras
+
+priv const QUIET_LETTER: [f64; 5] = [0.12, 0.08, 0.0, 0.12, 0.0]
+priv fn shape_of(c: u8) -> [f64; 5] {
+    match c {
+        'a' => [1.0, 0.0, 0.0, 0.0, 0.0]
+        'e' => [0.15, 0.0, 0.0, 0.85, 0.0]
+        'i' | 'y' => [0.0, 0.9, 0.0, 0.1, 0.0]
+        'o' => [0.1, 0.0, 0.1, 0.0, 0.85]
+        'u' => [0.0, 0.0, 0.95, 0.0, 0.0]
+        'w' => [0.0, 0.0, 0.9, 0.0, 0.0]
+        's' | 'z' => [0.0, 0.35, 0.0, 0.1, 0.0]
+        'f' | 'v' => [0.0, 0.2, 0.0, 0.0, 0.0]
+        'j' | 'x' => [0.0, 0.0, 0.35, 0.1, 0.0]
+        _ => QUIET_LETTER
+    }
+}
+priv fn is_lips(c: u8) -> bool { c == 'p' || c == 'b' || c == 'm' }
+/// Quanto dura uma vogal, perto de uma letra comum; zero nas consoantes.
+priv fn long_of(c: u8) -> f64 { match c { 'a' => 1.5, 'e' => 1.3, 'i' => 1.1, 'o' => 1.4, 'u' => 1.2, _ => 0.0 } }
+
+/// As letras que soam em uma palavra, sem acento.
+pub fn letters(word: str) -> Vec<u8> {
+    let plain: Vec<u8> = []
+    for c in lower(word).chars() {
+        let u: u32 = c
+        if u < 0x300 || u > 0x36f { plain.push(base_letter(u)) }
+    }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < plain.len() {
+        let c = plain[i]
+        let next: u8 = if i + 1 < plain.len() { plain[i + 1] } else { 0 }
+        let after: u8 = if i + 2 < plain.len() { plain[i + 2] } else { 0 }
+        if (c == 'q' || c == 'g') && next == 'u' && (after == 'e' || after == 'i') {
+            out.push(c)
+            i += 2
+            continue
+        }
+        let before: u8 = if i > 0 { plain[i - 1] } else { 0 }
+        let mute = c == 'h' && (i == 0 || before == 'c' || before == 'n' || before == 'l')
+        if !mute && c >= 'a' && c <= 'z' { out.push(c) }
+        i += 1
+    }
+    out
+}
+
+/// Uma palavra dita: quando começa, quanto dura e o texto.
+pub struct Said { at: f64, long: f64, text: str }
+
+/// A boca de uma voz que diz a hora das palavras. Nada, quando o texto não é latino: aí a forma vem do som.
+pub fn mouth_of_words(audio: [f32], rate: u64, words: [Said], fps: u64) -> Option<Vec<[f64; 5]>> {
+    let any = false
+    for w in words { if letters(w.text).len() > 0 { any = true } }
+    if !any { return .None }
+    let count = (audio.len().to_f64() / rate.to_f64() * fps.to_f64()).ceil().to_u64()
+    let shape: Vec<[f64; 5]> = Vec.filled(count, SHUT)
+    let closed: Vec<bool> = Vec.filled(count, false)
+    for w in words {
+        let word = letters(w.text)
+        if word.len() == 0 { continue }
+        let sum: f64 = 0.0
+        for c in word { sum += if long_of(c) > 0.0 { long_of(c) } else { 0.55 } }
+        let gone: f64 = 0.0
+        for c in word {
+            let begin = w.at + gone / sum * w.long
+            gone += if long_of(c) > 0.0 { long_of(c) } else { 0.55 }
+            let end = w.at + gone / sum * w.long
+            let first = (begin * fps.to_f64()).to_u64()
+            let last = std.num.max(first + 1, (end * fps.to_f64()).to_u64())
+            for k in first..std.num.min(last, count) { shape[k] = shape_of(c) }
+            if is_lips(c) {
+                let until = std.num.max(first + 2, std.num.min(last, first + (0.06 * fps.to_f64()).round_ties_even().to_u64()))
+                for k in first..std.num.min(until, count) { closed[k] = true }
+            }
+        }
+    }
+    let level: Vec<f64> = []
+    let heard: Vec<f64> = []
+    for k in 0..count {
+        let v = root_mean(audio[at_frame(k, rate, fps)..std.num.min(at_frame(k + 1, rate, fps) + 1, audio.len())])
+        level.push(v)
+        if v > 0.01 { heard.push(v) }
+    }
+    .Some(paint(shape, closed, level, if heard.len() > 0 { percentile(heard, 85.0) } else { 1.0 }, fps))
+}
+
+/// A forma das letras vira movimento: o volume abre, e os lábios fecham onde `closed` diz.
+priv fn paint(shape: [[f64; 5]], closed: [bool], level: [f64], loud: f64, fps: u64) -> Vec<[f64; 5]> {
+    // A boca já vai para a próxima forma um pouco antes, e não pula de uma vogal para outra.
+    let wide = hanning(std.num.max(3, (0.07 * fps.to_f64()).round_ties_even().to_u64()) + 2)
+    let kernel = wide.view_of()[1..wide.len() - 1].to_vec()
+    let sum: f64 = 0.0
+    for v in kernel { sum += v }
+    let side = kernel.len() / 2
+    let n = shape.len()
+    // Com um número par de pontos, o centro da conta fica meio quadro antes, como no `np.convolve(..., "same")`.
+    let lead = side + (kernel.len() - 1) / 2
+    let out: Vec<[f64; 5]> = []
+    for k in 0..n {
+        let open = if level[k] < 0.008 { 0.0 } else { std.f64.pow(clip(level[k] / loud, 0.0, 1.1), 0.6) }
+        let frame = SHUT
+        for i in 0..5 {
+            if closed[k] { continue }
+            let v: f64 = 0.0
+            for j in 0..kernel.len() {
+                let at = (k + lead).to_i64() - j.to_i64() - side.to_i64()
+                let near = std.num.clamp(at, 0, n.to_i64() - 1).to_u64()
+                v += shape[near][i] * kernel[j] / sum
+            }
+            frame[i] = rounded(clip(v * open, 0.0, 1.0), 2)
+        }
+        out.push(frame)
+    }
+    out
+}
+
+// --- pelas letras, seguidas pelo som enquanto a fala ainda é feita
+
+priv const LETTER_S: f64 = 0.068
+priv const QUIET: f64 = 0.008
+priv const NEVER: f64 = -1.0e300
+priv fn gap_of(c: u8) -> f64 { if c == ' ' { 0.03 } else if c == ',' { 0.2 } else { 0.0 } }
+
+/// Segue as letras do texto pelo som. `mouth` recebe cada pedaço, na ordem; `starts` guarda quando cada palavra soou.
+pub struct Follower {
+    rate: u64, fps: u64
+    letters: Vec<u8>, owner: Vec<u64>
+    stay: Vec<f64>, leave: Vec<f64>, skip: Vec<f64>, due: Vec<f64>, kinds: Vec<u8>, vowels: Vec<[f64; 5]>, score: Vec<f64>
+    spoke: f64 = 0.0, loud: f64 = 0.02, at: f64 = 0.0, last: i64 = -1
+    starts: Vec<(u64, f64)>
+}
+pub fn Follower.new(text: str, rate: u64, fps: u64) -> Follower {
+    let f = Follower { rate, fps, letters: [], owner: [], stay: [], leave: [], skip: [], due: [], kinds: [], vowels: [], score: [], starts: [] }
+    let index: u64 = 0
+    for word in words(text) {
+        let piece = letters(word)
+        if piece.len() > 0 {
+            let stops = false
+            for c in word.chars() {
+                let u: u32 = c
+                if u == 0x2026 || u == ',' || u == '.' || u == ';' || u == ':' || u == '!' || u == '?' { stops = true }
+            }
+            piece.push(if stops { ',' } else { ' ' })
+            for c in piece {
+                f.letters.push(c)
+                f.owner.push(index)
+            }
+        }
+        index += 1
+    }
+    let total: f64 = 0.0
+    for i in 0..f.letters.len() {
+        let c = f.letters[i]
+        let gap = gap_of(c)
+        let vowel = long_of(c)
+        let glide = i > 0 && vowel > 0.0 && long_of(f.letters[i - 1]) > 0.0
+        let seconds = if gap > 0.0 { gap } else { LETTER_S * (if glide { 0.45 } else if vowel > 0.0 { vowel } else { 0.75 }) }
+        let leave = clip(1.0 / (seconds * fps.to_f64()), 0.02, 0.9)
+        f.stay.push(std.f64.log1p(-leave))
+        f.leave.push(std.f64.ln(leave) * (1.0 - 0.7))
+        let spoken = if gap > 0.0 { 0.0 } else { seconds }
+        total += spoken
+        f.due.push(total - spoken / 2.0)
+        f.skip.push(if gap > 0.0 { std.f64.ln(0.6) } else if vowel > 0.0 { -9.0 } else { std.f64.ln(0.03) })
+        f.kinds.push(if vowel > 0.0 { 0 } else if among_bytes(b"szfxvj", c) { 1 } else if among_bytes(b"pbtdkgcq", c) { 2 } else if gap > 0.0 { 3 } else { 4 })
+        let shape: [f64; 5] = [0.2; 5]
+        if vowel > 0.0 {
+            shape = shape_of(c)
+            let sum: f64 = 0.0
+            for v in shape { sum += v }
+            for k in 0..5 { shape[k] = shape[k] / sum }
+        }
+        f.vowels.push(shape)
+        f.score.push(if i == 0 { 0.0 } else { NEVER })
+    }
+    f
+}
+fn among_bytes(set: [u8], c: u8) -> bool {
+    for b in set { if b == c { return true } }
+    false
+}
+pub fn Follower.start_of(f: Follower, word: u64) -> Option<f64> {
+    for w in f.starts { if w.0 == word { return .Some(w.1) } }
+    .None
+}
+
+pub fn Follower.mouth(mut f: Follower, l: Lips, audio: [f32]) -> Vec<[f64; 5]> {
+    let (x, _) = padded(audio, f.rate)
+    let count = std.num.max(1, (audio.len().to_f64() / f.rate.to_f64() * f.fps.to_f64()).ceil().to_u64())
+    let level: Vec<f64> = Vec.filled(count, 0.0)
+    let voiced: Vec<f64> = Vec.filled(count, 0.0)
+    let vowels: Vec<[f64; 5]> = Vec.filled(count, [0.2; 5])
+    for k in 0..count {
+        let from = std.num.min(at_frame(k, ANALYSIS, f.fps), x.len())
+        let frame = x.view_of()[from..std.num.min(from + WINDOW, x.len())]
+        level[k] = root_mean(frame)
+        if level[k] < QUIET { continue }
+        voiced[k] = clip((0.4 - crossings(frame)) / 0.25, 0.0, 1.0)
+        if voiced[k] > 0.3 {
+            let found = l.formants(frame)
+            if found.len() >= 2 { vowels[k] = vowel_odds(found[0], second(found)) }
+        }
+    }
+    let path = f.follow(level, voiced, vowels)
+    let shape: Vec<[f64; 5]> = []
+    let closed: Vec<bool> = Vec.filled(count, false)
+    for k in 0..count {
+        let i = path[k]
+        shape.push(if gap_of(f.letters[i]) > 0.0 { SHUT } else { shape_of(f.letters[i]) })
+        if is_lips(f.letters[i]) && i.to_i64() != f.last {
+            for m in k..std.num.min(count, k + std.num.max(2, (0.05 * f.fps.to_f64()).round_ties_even().to_u64())) { closed[m] = true }
+        }
+        f.last = i.to_i64()
+    }
+    f.at += audio.len().to_f64() / f.rate.to_f64()
+    paint(shape, closed, level, f.loud * 0.9, f.fps)
+}
+/// A letra que soa em cada quadro deste pedaço.
+priv fn Follower.follow(mut f: Follower, level: [f64], voiced: [f64], vowels: [[f64; 5]]) -> Vec<u64> {
+    f.loud = std.num.max(f.loud, percentile(level, 90.0))
+    let n = f.letters.len()
+    let count = level.len()
+    let back: Vec<u32> = Vec.filled(count * n, 0)
+    let score = f.score.clone()
+    let next: Vec<f64> = Vec.filled(n, 0.0)
+    for k in 0..count {
+        let loud = clip(level[k] / f.loud, 0.0, 1.0)
+        let v = voiced[k]
+        f.spoke += (if level[k] > QUIET { 1.0 } else { 0.0 }) / f.fps.to_f64()
+        for i in 0..n {
+            let fits = match f.kinds[i] {
+                0 => {
+                    let like: f64 = 0.0
+                    for m in 0..5 { like += f.vowels[i][m] * vowels[k][m] }
+                    0.05 + v * loud.sqrt() * (0.35 + 0.65 * like * 1.6)
+                }
+                1 => 0.06 + (1.0 - v) * std.num.min(1.0, loud * 4.0)
+                2 => 0.08 + 0.75 * (1.0 - loud) * (1.0 - loud)
+                3 => 0.02 + (1.0 - std.num.min(1.0, loud * 6.0))
+                _ => 0.12 + 0.6 * v * (1.0 - (loud - 0.5).abs())
+            }
+            let top = score[i] + f.stay[i]
+            let step: u64 = 0
+            if i >= 1 && score[i - 1] + f.leave[i - 1] > top {
+                top = score[i - 1] + f.leave[i - 1]
+                step = 1
+            }
+            if i >= 2 && score[i - 2] + f.leave[i - 2] + f.skip[i - 1] > top {
+                top = score[i - 2] + f.leave[i - 2] + f.skip[i - 1]
+                step = 2
+            }
+            back[k * n + i] = (i - step).to_u32()
+            let late = (f.due[i] - f.spoke) / 0.2
+            next[i] = std.num.max(NEVER, top + std.f64.ln(fits) - 0.03 * late * late)
+        }
+        std.mem.swap(mut score, mut next)
+    }
+    let state: u64 = 0
+    for i in 1..n { if score[i] > score[state] { state = i } }
+    let most = score[state]
+    for i in 0..n { f.score[i] = if score[i] <= NEVER / 2.0 { NEVER } else { score[i] - most } }
+    let path: Vec<u64> = Vec.filled(count, 0)
+    let k = count
+    while k > 0 {
+        k -= 1
+        path[k] = state
+        state = back[k * n + state].to_u64()
+    }
+    for k in 0..count {
+        let i = path[k]
+        if gap_of(f.letters[i]) == 0.0 && f.start_of(f.owner[i]) is .None { f.starts.push((f.owner[i], f.at + k.to_f64() / f.fps.to_f64())) }
+    }
+    path
+}

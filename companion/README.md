@@ -1,99 +1,98 @@
 # Companion
 
-Cérebro de uma companheira de desktop em pt-BR: conversa por voz (ou por texto), tem personalidade, lembra do usuário, fala sozinha de vez em quando e comanda o pet (`blood-pet`) pelo protocolo de `PROTOCOL.md` (TCP `127.0.0.1:47800`, JSON por linha; o companion é o servidor).
+The brain of a desktop companion that speaks Brazilian Portuguese: she talks by voice (or text), has a personality, remembers the user, speaks on her own now and then, and drives the bodies (`blood-pet` and the web panel) with the protocol in `PROTOCOL.md`.
+
+There are two programs here:
+
+- **`blood/`: the remote brain, in Blood.** One program, always on, on a machine without a GPU. It is the one that runs as the `rika` service. There is no Python in it.
+- **`companion/`: the older program, in Python.** It runs everything on the PC, with the local voice. The files that both share are data: the personas (`companion/brain/*.md`) and the game pages (`companion/games/paginas/`).
+
+A change to a message or to what she does goes into both while the two exist.
+
+## Remote brain
 
 ```
-voz/texto ──► Companion (app.py) ──► Pi (--mode rpc, processo persistente, sem ferramentas)
-                 │  ▲                     │ tokens em streaming
-                 │  └── memória, iniciativa, persona
-                 ▼
-            PetServer ──► blood-pet  (state, say, mouth, emotion, gesture, end)
+bodies ◄──TCP / WebSocket──► bin/cerebro --remote ──► pi (--mode rpc, persistent process, no tools)
+ (pet, panel)                  │ listening, voice, turns, memory, initiative, notices, games
+                               └─ ONNX Runtime and the voice, through their C interfaces
 ```
 
-## Rodar
+`blood/bin/cerebro --remote` puts brain and voice on an always-on machine and leaves only the body where he is: the module `web/dist/rika.js` on a page, or `blood-pet` on the PC. Voice and listening (Parakeet v3) run on the CPU.
 
-**No PC (Windows), um comando sobe tudo** — pet + cérebro + voz real:
+- `scripts/setup-remote.sh --service` downloads the models, compiles and proves the program (`blood/montar.sh`), and starts the `rika` service. Run it again after a merge that changes `companion/`. It needs Linux arm64, clang 16 or newer, Rust, OpenSSL 3 and `libmpg123`.
+- `blood/montar.sh` alone only compiles. The new program takes the place of the old one only after it passes `--prova` on that machine; the old one stays in `blood/bin/cerebro.anterior`.
+- With the microphone open, she recognises her name by its sound (`blood/nome.blood`), together with the transcription. Say "Rika, aprende a minha voz" to teach her your way of calling: it takes about a minute, "chega" pauses, "continua a aula" resumes and "esquece a minha voz" erases. The recordings stay only in `<profile>/voz/jeito.npz`, on that machine.
+- `persona_path: "coordenadora"` turns the companion into the coordinator: she reads the work board (`remote.board_url`) and, with the tag `[encaminhar]`, delivers his words, unchanged, to the service in `remote.assistant_file`. She has no tools.
+- She speaks up without being asked (`blood/avisos.blood`): a meeting ten and two minutes before, a bill or a deadline in the morning of the day and near the end, a sale, a site that is down. What has a time comes from `soon` in the board: `[{id, kind: meeting|deadline|bill, what, at, allDay?, ready?}]`. At most three notices an hour, except a meeting on the hour and a site that is down; during a call, only the caption. What was already said and the kinds he dismissed stay in `avisos.json`, in the profile folder.
+- A body gets in only if it is a device of the same owner on the Tailscale network, and never from the machine itself.
+- Measured on 4 ARM Neoverse-N1 cores: 1.4 GB of RAM with voice and listening in use, and the first sound of an answer 0.6 to 0.8 s after it starts to be made. Other work on the machine makes it slower.
+
+The files she writes (memory, score, notices, mood) have the same format in both programs, so either one can take over the same profile folder.
+
+## Games
+
+With `remote.games_port`, she plays by herself any game that speaks Neuro's open protocol, and comments on it. It comes with a Connect Four at `http://<remote.host>:<games_port>/lig-4`. How to turn it on, how to make a new game and which ones exist: `companion/games/README.md`.
+
+## Configuration
+
+`~/.config/pi-avatar/companion.json` on Linux, `%APPDATA%\pi-avatar\companion.json` on Windows. Every field is optional:
+
+| field | default | |
+|---|---|---|
+| `name` | `Jujuba` | the character's name |
+| `user_name` | empty | what she calls the user (empty: "ele") |
+| `model` | `anthropic/claude-sonnet-5-5` | Pi's model (`provider/id`); `summarizer_model` uses another one for the summaries |
+| `pi_command` | `pi` | Pi's executable; the account and OAuth are Pi's own, the companion never touches them |
+| `persona_path` | built in | your own persona file (`{name}` and `{user}` are replaced) |
+| `filler_after_s` | `1.2` | fills the silence ("hmm", "peraí") only if the first token takes longer than this |
+| `history_window`, `summarize_after`, `reset_session_after` | 30, 16, 60 | history window, new messages before a summary, turns before Pi's session restarts |
+| `initiative` | see `blood/config.blood` | `silence_s`, `backoff`, `max_interval_s`, `max_unanswered`, `quiet_start_hour`/`quiet_end_hour`, cooldowns… |
+| `remote` | see `blood/config.blood` | address, ports, board, voices and threads of the remote mode |
+
+Memory and configuration stay in the profile folder (`memory/default.json`), never in the repository. `--profile-dir` changes the folder.
+
+## How it works
+
+Names of files are those of `blood/`; the Python program is divided in the same way.
+
+- **Model** (`pi.blood`): one persistent `pi --mode rpc --no-session --no-tools --no-extensions … --system-prompt <persona>`. Only Pi (OAuth) talks to the model. The text arrives in pieces; it is cut into sentences, and the first one is already spoken while the rest is still being generated.
+- **Persona** (`companion/brain/persona.md`): an original character, sarcastic and affectionate, with examples of tone, rules of speech and tags such as `[smug]` and `[gesture:tilt]`. `conversa.blood` turns them into `emotion` and `gesture` messages and takes them out of the spoken text.
+- **Memory** (`memoria.blood`): a sliding window plus a periodic summary (facts, inside jokes, a digest) made by the model away from the conversation and placed at the start of each Pi session.
+- **Initiative** (`iniciativa.blood`): a greeting when she starts, a line after silence with exponential backoff and jitter, quiet at dawn (unless he is talking), a comment on "still awake", and reactions to the work and to touches on the pet.
+- **Turns** (`turno.blood`): the states `listening/thinking/speaking` for the bodies, barge-in (cuts the speech and the generation, and keeps the interrupted part in the history), a filler only if the first token takes more than 1.2 s, and a spoken answer if Pi fails.
+- **Tasks and state** (`laco.blood`, `estado.blood`): one state behind one lock. Whoever waits for something rings when the state changes; heavy work (`oficina.blood`) runs in its own lanes.
+- **Safety**: Pi runs without tools, extensions or MCP; the companion executes no commands from the model and sends messages to nobody. The hands on his PC are a separate Pi, only if configured.
+
+## Local program (Python)
+
+**On the PC (Windows), one command starts everything**, pet, brain and voice:
 
 ```
-scripts\start-companion.cmd                  # voz real (microfone e alto-falante padrão do Windows)
-scripts\start-companion.cmd --text           # mesmo pet, conversa digitada
-scripts\start-companion.cmd --doctor         # confere pi, porta, extra de voz e microfone/caixa de som, sem abrir áudio
+scripts\start-companion.cmd                  # real voice (Windows default microphone and speaker)
+scripts\start-companion.cmd --text           # same pet, typed conversation
+scripts\start-companion.cmd --doctor         # checks pi, port, voice extra, microphone and speaker, without opening audio
 scripts\start-companion.cmd --no-pet --model anthropic/claude-haiku-5-5
 ```
 
-Na primeira vez baixa as dependências de voz (`uv sync --extra voice`) e compila o pet; as seguintes abrem em segundos.
-O pet é aberto se ainda não estiver rodando e fechado quando o companion sai. Dispositivos de áudio, STT, TTS e
-anti-eco ficam em `"voice": {...}` do `companion.json` (`"text_mode": true` faz `--text` virar o padrão).
-Sem o extra `voice` (por exemplo na VM Linux) só o modo `--text` funciona e o `uv run pytest` simples passa do mesmo jeito.
+The first time it downloads the voice dependencies (`uv sync --extra voice`) and compiles the pet; the next ones open in seconds. The pet is opened if it is not running yet and closed when the companion leaves. Audio devices, STT, TTS and echo cancelling are in `"voice": {...}` of `companion.json` (`"text_mode": true` makes `--text` the default). Without the `voice` extra only `--text` works, and plain `uv run pytest` passes all the same.
 
-Só o companion, sem o pet:
+Only the companion, without the pet:
 
 ```
 cd companion
-uv run python -m companion --text            # conversa digitada, sem áudio (precisa do Pi logado)
-uv run python -m companion --text --fake-llm # sem rede, respostas de mentira
-uv run python -m companion --state-file C:\caminho\harness.json   # eventos do harness (ciRed, merged, workers, waitingOperator, idleMinutes)
-uv run pytest                                              # cérebro (sem o extra)
-uv run --extra voice pytest tests voice-tests              # cérebro + voz
-uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa completa sem microfone (ver abaixo)
+uv run python -m companion --text            # typed conversation, no audio (needs Pi logged in)
+uv run python -m companion --text --fake-llm # no network, made-up answers
+uv run python -m companion --state-file C:\path\harness.json   # harness events (ciRed, merged, workers, waitingOperator, idleMinutes)
+uv run pytest                                              # brain (without the extra)
+uv run --extra voice pytest tests voice-tests              # brain and voice
+uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # a whole conversation without a microphone
 ```
 
-`/sair` encerra o modo texto. A voz real é o pacote `companion.voice` (`create_voice()` em `__main__.py` a escolhe; `--text` ou `"text_mode": true` trocam por `FakeVoice`).
+`/sair` ends the text mode. The orchestrator talks to the voice through `voiceapi.VoiceIO` (`listen()`, `speak(text, emotion, on_mouth)`, `cancel()`, callback `on_speech_start`). `create_voice()` in `__main__.py` chooses the real one (`companion.voice`) or `FakeVoice`, a console version for `--text` and tests.
 
-## Cérebro remoto
+### Measures
 
-`python -m companion --remote` põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
-`web/dist/rika.js` numa página, ou o `blood-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
-
-- `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
-- Com o microfone aberto, ela reconhece o nome pelo som (`remote/wake.py`), junto com a transcrição. Diga "Rika, aprende a minha voz" para ensinar o seu jeito de chamar: leva cerca de um minuto, "chega" pausa, "continua a aula" retoma e "esquece a minha voz" apaga. As gravações ficam só em `<perfil>/voz/jeito.npz`, nesta máquina.
-- `persona_path: "coordenadora"` troca a companhia pela coordenadora: ela lê o quadro do trabalho (`remote.board_url`) e, com a etiqueta
-  `[encaminhar]`, entrega as palavras dele, sem mudar nada, ao serviço de `remote.assistant_file`. Ela não tem ferramentas.
-- Ela avisa sem ele pedir (`brain/avisos.py`): reunião dez e dois minutos antes, conta e prazo na manhã do dia e perto do fim, venda, site fora do ar.
-  O que tem hora vem de `soon` no quadro: `[{id, kind: meeting|deadline|bill, what, at, allDay?, ready?}]`. São até três avisos por hora, fora reunião na hora e
-  site fora do ar; em chamada, só a legenda. O que já foi dito e os tipos que ele dispensou ficam em `avisos.json`, na pasta do perfil.
-- Um corpo só entra se for um aparelho do mesmo dono na rede Tailscale, e nunca da própria máquina.
-- Medido em 4 núcleos ARM Neoverse-N1 já ocupados: escuta de uma fala de 5 s em 0,3 a 0,8 s; uma frase curta de voz em 0,7 a 1,7 s; 2 GB de RAM.
-
-## Jogos
-
-Com `remote.games_port`, ela joga sozinha qualquer jogo que fale o protocolo aberto da Neuro, e narra. Vem um Lig 4 em `http://<remote.host>:<games_port>/lig-4`. Como ligar, fazer um jogo novo e quais já existem: `companion/games/README.md`.
-
-## Configuração
-
-`%APPDATA%\pi-avatar\companion.json` (Linux: `~/.config/pi-avatar/`), todos os campos opcionais:
-
-| campo | padrão | |
-|---|---|---|
-| `name` | `Jujuba` | nome da personagem |
-| `user_name` | vazio | como ela chama o usuário (vazio: "ele") |
-| `model` | `anthropic/claude-sonnet-5-5` | modelo do Pi (`provider/id`); `summarizer_model` usa outro para os resumos |
-| `pi_command` | `pi` | executável do Pi; a conta/OAuth é a do próprio Pi, o companion nunca mexe nelas |
-| `persona_path` | embutida | arquivo de persona próprio (`{name}` e `{user}` são substituídos) |
-| `filler_after_s` | `1.2` | só enche o silêncio ("hmm", "peraí") se o primeiro token demorar mais que isso |
-| `history_window`, `summarize_after`, `reset_session_after` | 30, 16, 60 | janela de histórico, mensagens novas até resumir, turnos até reiniciar a sessão do Pi |
-| `initiative` | ver `config.py` | `silence_s`, `backoff`, `max_interval_s`, `max_unanswered`, `quiet_start_hour`/`quiet_end_hour`, cooldowns… |
-
-Memória e config ficam na pasta de perfil (`memory/default.json`), nunca no repositório. `--profile-dir` troca a pasta.
-
-## Como funciona
-
-- **LLM** (`brain/llm.py`): um `pi --mode rpc --no-session --no-tools --no-extensions ... --system-prompt <persona>` persistente. Só o Pi (OAuth) fala com o modelo. O texto chega em deltas; `SentenceChunker` corta em frases e a primeira frase já é falada enquanto o resto ainda é gerado.
-- **Persona** (`brain/persona.md`): personagem original, sarcástica e carinhosa, com exemplos de tom, regras de fala e etiquetas `[smug]`, `[gesture:tilt]` que `brain/tags.py` converte em mensagens `emotion`/`gesture` e remove do texto falado.
-- **Memória** (`brain/memory.py`): janela deslizante + resumo periódico (fatos, piadas internas, resumo) feito pelo LLM fora do caminho quente e injetado no começo de cada sessão do Pi.
-- **Iniciativa** (`brain/initiative.py`): cumprimento ao subir, fala após silêncio com recuo exponencial e jitter, calada de madrugada (a menos que ele esteja falando), comentário de "ainda acordado", reação a eventos do harness (CI vermelho, merge, esperando por ele) e a toques do pet.
-- **Turnos** (`app.py`): estados `listening/thinking/speaking` para o pet, barge-in (corta a fala e a geração, mantém o trecho interrompido no histórico), filler só se o 1º token passar de 1,2 s, resposta de falha falada se o Pi cair.
-- **Segurança**: o Pi roda sem ferramentas, sem extensões e sem MCP; o companion não executa comandos nem envia mensagens a ninguém.
-
-## Voz
-
-O orquestrador conversa com a voz por `voiceapi.VoiceIO` (`listen()`, `speak(text, emotion, on_mouth)`, `cancel()`, callback `on_speech_start`). `FakeVoice` implementa isso em console para `--text` e testes.
-
-## Medidas
-
-### Voz offline: fim da fala → primeiro PCM
-
-Em `companion/`, rode o mesmo script contra a revisão base e a versão atual, na mesma máquina:
+**Offline voice, from the end of his speech to the first PCM.** In `companion/`, run the same script on the base revision and on the current version, on the same machine:
 
 ```sh
 base=$(mktemp -d)
@@ -102,25 +101,21 @@ PI_AVATAR_BENCH_SOURCE="$base" uv run --with numpy --with scipy --with soundfile
 uv run --with numpy --with scipy --with soundfile python scripts/bench_voice_latency.py --before "$base/before.json"
 ```
 
-O replay usa mic simulado em tempo real e STT/LLM/TTS falsos; mede do último frame de fala até o primeiro PCM enfileirado, sem contar filler nem o atraso físico do alto-falante. O app registra `end_to_first_audio_s` para o primeiro PCM de uma frase da resposta. `!` e `?` fecham a primeira frase mesmo se o próximo token ainda não chegou; o ponto simples ainda espera contexto.
+The replay uses a simulated microphone in real time and fake STT, LLM and TTS. It measures from the last frame of speech to the first queued PCM, without the filler or the speaker's physical delay. The app records `end_to_first_audio_s` for the first PCM of a sentence of the answer. `!` and `?` close the first sentence even if the next token has not arrived; a plain full stop still waits for context.
 
-Os testes de voz registram `user_onset_to_virtual_sink_clear_ms` e `cancel_to_dac_abort_ms` no JUnit (`-o junit_family=legacy --junitxml=/tmp/voice.xml`). O modo `auto` usa o PCM recente da saída para subtrair cópias atrasadas antes do VAD e da transcrição. Não substitui a validação com microfone e alto-falante reais; salas e dispositivos podem alterar ou atrasar o eco.
+The voice tests record `user_onset_to_virtual_sink_clear_ms` and `cancel_to_dac_abort_ms` in the JUnit file (`-o junit_family=legacy --junitxml=/tmp/voice.xml`). The `auto` mode uses the recent output PCM to subtract delayed copies before the VAD and the transcription. It does not replace a check with a real microphone and speaker: rooms and devices can change or delay the echo.
 
-### Persona e Pi RPC
+**Persona and Pi.** `uv run python scripts/eval_persona.py` runs 15 turns in Brazilian Portuguese without Pi, audio or network and prints the transcript. It checks brevity, memory after a restart, repetition and identity with simulated answers; it does not judge the real model's quality.
 
-`uv run python scripts/eval_persona.py` roda 15 turnos em pt-BR sem Pi, áudio ou rede e imprime o transcrito. O replay checa brevidade, memória após reinício, repetição e identidade com respostas simuladas; não avalia a qualidade do modelo real.
+`uv run python scripts/bench.py --models anthropic/claude-haiku-5-5 ... --turns 13` measures, with the real Pi, the time from the end of the text to the first complete sentence. `scripts/sample_conversation.py` makes the transcript in `docs/`.
 
-`uv run python scripts/bench.py --models anthropic/claude-haiku-5-5 ... --turns 13` mede, com o Pi real, o tempo do fim do texto até a primeira frase pronta. `scripts/sample_conversation.py` gera o transcrito de `docs/`.
-
-### Latência (Pi real, 13 turnos, fim do texto → primeira frase pronta)
-
-| modelo | 1º token p50 | 1ª frase p50 | p90 | máx |
+| model (real Pi, 13 turns) | 1st token p50 | 1st sentence p50 | p90 | max |
 |---|---|---|---|---|
 | anthropic/claude-haiku-4-5 | 0.37 s | 0.54 s | 0.87 s | 0.93 s |
 | anthropic/claude-haiku-5-5 | 0.50 s | 0.63 s | 0.83 s | 0.96 s |
 | anthropic/claude-sonnet-5-5 | 0.96 s | 1.33 s | 2.11 s | 4.94 s |
 | anthropic/claude-sonnet-4-6 | 1.13 s | 1.73 s | 2.17 s | 2.25 s |
 
-(Numa segunda rodada anterior, sonnet-5-5 deu 0.76 s de p50; há variação de rede.) O padrão é `claude-sonnet-5-5`: no transcrito, o haiku fala em parágrafos e faz pergunta em toda fala; o sonnet responde curto e com opinião, mais humano. Quem preferir latência mínima troca para `anthropic/claude-haiku-5-5` em `companion.json` (p50 0.63 s).
+(In an earlier round, sonnet-5-5 had a p50 of 0.76 s; the network varies.) The default is `claude-sonnet-5-5`: in the transcript, haiku speaks in paragraphs and asks a question in every line; sonnet answers short and with an opinion, more human. For the lowest latency, use `anthropic/claude-haiku-5-5` in `companion.json`.
 
-Conversa de exemplo: `docs/sample-conversation.md`.
+Sample conversation: `docs/sample-conversation.md`.

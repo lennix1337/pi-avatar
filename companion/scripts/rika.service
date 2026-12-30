@@ -9,8 +9,8 @@ StartLimitIntervalSec=0
 User=@USER@
 WorkingDirectory=@HOME@/projetos/pi-avatar/companion
 ExecStartPre=-@HOME@/projetos/pi-avatar/companion/scripts/rika-cert.sh
-ExecStart=@HOME@/projetos/pi-avatar/companion/.venv/bin/python -m companion --remote
-Environment=PATH=@HOME@/.npm-global/bin:@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo PYTHONUNBUFFERED=1
+ExecStart=@HOME@/projetos/pi-avatar/companion/blood/bin/cerebro --remote
+Environment=PATH=@HOME@/.npm-global/bin:@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo
 Restart=always
 RestartSec=5
 # Reabre uma vez por semana: é quando o certificado de 90 dias se renova.

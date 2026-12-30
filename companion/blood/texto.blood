@@ -1,0 +1,137 @@
+/// Texto como o Python o vê: em caracteres, sem caixa, em palavras.
+namespace cerebro
+
+/// Os primeiros `size` caracteres.
+pub fn cut(text: str, size: u64) -> str {
+    let n: u64 = 0
+    let b = bytes_of(text)
+    for i in 0..b.len() {
+        if b[i] >= 0x80 && b[i] < 0xc0 { continue }
+        if n == size { return text[0..i].clone() }
+        n += 1
+    }
+    text.clone()
+}
+pub fn chars_in(text: str) -> u64 { std.text.char_count(text) }
+
+/// Quantos bytes tem o espaço que começa em `i`; zero quando não há espaço ali.
+pub fn blank_at(b: [u8], i: u64) -> u64 {
+    if i >= b.len() { return 0 }
+    let c = b[i]
+    if c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31) { return 1 }
+    if c == 0xc2 && i + 1 < b.len() && (b[i + 1] == 0xa0 || b[i + 1] == 0x85) { return 2 }
+    if c < 0xe1 || c > 0xe3 || i + 2 >= b.len() { return 0 }
+    let d = b[i + 1]
+    let e = b[i + 2]
+    let wide = (c == 0xe2 && d == 0x80 && ((e >= 0x80 && e <= 0x8a) || e == 0xa8 || e == 0xa9 || e == 0xaf)) || (c == 0xe2 && d == 0x81 && e == 0x9f) || (c == 0xe3 && d == 0x80 && e == 0x80) || (c == 0xe1 && d == 0x9a && e == 0x80)
+    if wide { 3 } else { 0 }
+}
+pub fn skip_blank(b: [u8], from: u64) -> u64 {
+    let i = from
+    while blank_at(b, i) > 0 { i += blank_at(b, i) }
+    i
+}
+priv fn blank_before(b: [u8], end: u64) -> u64 {
+    let i = end
+    while i > 0 {
+        if blank_at(b, i - 1) == 1 { i -= 1 } else if i > 1 && blank_at(b, i - 2) == 2 { i -= 2 } else if i > 2 && blank_at(b, i - 3) == 3 { i -= 3 } else { break }
+    }
+    i
+}
+/// `strip()`.
+pub fn trimmed(text: str) -> str {
+    let from = skip_blank(text, 0)
+    if from == text.len() { return "" }
+    text[from..blank_before(text, text.len())].clone()
+}
+/// `lstrip()`.
+pub fn left_trimmed(text: str) -> str { text[skip_blank(text, 0)..].clone() }
+/// `split()`.
+pub fn words(text: str) -> Vec<str> {
+    let b = bytes_of(text)
+    let out: Vec<str> = []
+    let i = skip_blank(b, 0)
+    while i < b.len() {
+        let start = i
+        while i < b.len() && blank_at(b, i) == 0 { i += 1 }
+        out.push(text[start..i].clone())
+        i = skip_blank(b, i)
+    }
+    out
+}
+/// `" ".join(text.split())`.
+pub fn squeeze(text: str) -> str { std.text.join(words(text), " ") }
+pub fn lower(text: str) -> str { std.text.lower(text) }
+/// `casefold()`, para as línguas que ela ouve.
+pub fn folded(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if u == 0xdf { out.push("ss") } else { std.text.push_char(mut out, std.text.fold_char(c)) }
+    }
+    out
+}
+/// Uma letra, um algarismo ou `_`, como o `\w`.
+pub fn is_word(c: std.text.Char) -> bool {
+    let u: u32 = c
+    u == 95 || std.text.is_alphanumeric(c)
+}
+/// As palavras com pelo menos `least` letras: `\w{least,}`.
+pub fn word_runs(text: str, least: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let run = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if is_word(c) {
+            std.text.push_char(mut run, c)
+            n += 1
+            continue
+        }
+        if n >= least && n > 0 { out.push(run.clone()) }
+        run = ""
+        n = 0
+    }
+    if n >= least && n > 0 { out.push(run) }
+    out
+}
+/// O que vem antes e depois do primeiro `mark`; sem ele, tudo fica antes.
+pub fn parted(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) catch { _ => return (text.clone(), "") }
+    (text[0..at].clone(), text[at + mark.len()..].clone())
+}
+pub fn among(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+pub fn capital(text: str) -> str {
+    let out = ""
+    let first = true
+    for c in text.chars() {
+        std.text.push_char(mut out, if first { std.text.upper_char(c) } else { std.text.lower_char(c) })
+        first = false
+    }
+    out
+}
+
+/// A letra sem acento, nas faixas do alfabeto latino; zero quando não é uma delas.
+fn base_letter(u: u32) -> u8 {
+    if u < 0x80 { return u.to_u8() }
+    for r in LATIN { if u >= r.0 && u <= r.1 { return r.2 } }
+    0
+}
+priv const LATIN: [(u32, u32, u8); 41] = [
+    (0xe0, 0xe5, 'a'), (0xe7, 0xe7, 'c'), (0xe8, 0xeb, 'e'), (0xec, 0xef, 'i'), (0xf1, 0xf1, 'n'), (0xf2, 0xf6, 'o'), (0xf9, 0xfc, 'u'), (0xfd, 0xfd, 'y'), (0xff, 0xff, 'y'),
+    (0x100, 0x105, 'a'), (0x106, 0x10d, 'c'), (0x10e, 0x10f, 'd'), (0x112, 0x11b, 'e'), (0x11c, 0x123, 'g'), (0x124, 0x125, 'h'), (0x128, 0x130, 'i'), (0x134, 0x135, 'j'), (0x136, 0x137, 'k'), (0x139, 0x13e, 'l'),
+    (0x143, 0x148, 'n'), (0x14c, 0x151, 'o'), (0x154, 0x159, 'r'), (0x15a, 0x161, 's'), (0x162, 0x165, 't'), (0x168, 0x173, 'u'), (0x174, 0x175, 'w'), (0x176, 0x178, 'y'), (0x179, 0x17e, 'z'),
+    (0x1a0, 0x1a1, 'o'), (0x1af, 0x1b0, 'u'), (0x1cd, 0x1ce, 'a'), (0x1cf, 0x1d0, 'i'), (0x1d1, 0x1d2, 'o'), (0x1d3, 0x1dc, 'u'), (0x218, 0x219, 's'),
+    (0x1ea0, 0x1eb7, 'a'), (0x1eb8, 0x1ec7, 'e'), (0x1ec8, 0x1ecb, 'i'), (0x1ecc, 0x1ee3, 'o'), (0x1ee4, 0x1ef1, 'u'), (0x1ef2, 0x1ef9, 'y'),
+]
+/// Os números das letras.
+pub fn codes(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}

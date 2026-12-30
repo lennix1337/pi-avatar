@@ -1,0 +1,133 @@
+/// A voz reserva: o Supertonic, nesta máquina. Só carrega se a voz natural não estiver no ar.
+namespace cerebro
+
+/// Os quatro modelos dela, as medidas do som e o jeito da voz.
+struct Reserve { length: Model, reader: Model, painter: Model, vocoder: Model, index: Vec<i64>, rate: f64, chunk: f64, deep: u64, style: Vec<f32>, style_shape: Vec<i64>, pace: Vec<f32>, pace_shape: Vec<i64> }
+fn flat(j: J, mut out: Vec<f32>) { match j { .Arr(items) => for i in items { flat(i, mut out) }, _ => out.push((j.number() ?? 0.0).to_f32()) } }
+fn style_part(j: J) -> (Vec<f32>, Vec<i64>) {
+    let out: Vec<f32> = []
+    flat(j.get("data"), mut out)
+    let shape: Vec<i64> = []
+    for d in j.list("dims") { if d is .Int(n) { shape.push(n) } }
+    (out, shape)
+}
+fn open_reserve(folder: str, voice: str, threads: i32) -> Reserve needs { Heavy, std.sys.Poll, std.sys.Fs } fails { Broken } {
+    let .Some(c) = read_json("$folder/onnx/tts.json") else { fail Broken { what: "sem a voz reserva em $folder" } }
+    let .Some(v) = read_json("$folder/voice_styles/$voice.json") else { fail Broken { what: "sem o jeito de voz $voice" } }
+    let index: Vec<i64> = []
+    for i in (read_json("$folder/onnx/unicode_indexer.json") ?? .Null).items() { index.push(if i is .Int(n) { n } else { -1 }) }
+    let (style, style_shape) = style_part(v.get("style_ttl"))
+    let (pace, pace_shape) = style_part(v.get("style_dp"))
+    let factor = c.get("ttl").num("chunk_compress_factor") ?? 6.0
+    Reserve {
+        length: open_model("$folder/onnx/duration_predictor.onnx", threads, 0)?, reader: open_model("$folder/onnx/text_encoder.onnx", threads, 0)?, painter: open_model("$folder/onnx/vector_estimator.onnx", threads, 0)?, vocoder: open_model("$folder/onnx/vocoder.onnx", threads, 0)?
+        index, rate: c.get("ae").num("sample_rate") ?? 44_100.0, chunk: (c.get("ae").num("base_chunk_size") ?? 512.0) * factor, deep: ((c.get("ttl").num("latent_dim") ?? 24.0) * factor).to_u64(), style, style_shape, pace, pace_shape
+    }
+}
+/// O texto como o modelo lê: letra e acento separados, sinais simples, um ponto no fim, e o idioma em volta.
+fn reserve_text(text: str, lang: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        let swap = match u {
+            0x2013 | 0x2011 | 0x2014 => "-", 0xaf | 0x5f | 0x5b | 0x5d | 0x7c | 0x2f | 0x23 | 0x2192 | 0x2190 | 0xa0 => " ", 0x201c | 0x201d => "\"", 0x2018 | 0x2019 | 0xb4 | 0x60 => "'"
+            0x2026 => "...", 0xaa => "a", 0xba => "o", 0x40 => " at ", _ => ""
+        }
+        if !swap.is_empty() { out.push(swap) } else if !(u >= 0x2600 && u <= 0x27bf) && u != 0xa9 && u != 0x5c && u < 0x1f000 { split_letter(c, mut out) }
+    }
+    for m in [",", ".", "!", "?", ";", ":", "'"] { out = out.replace(" $m", m) }
+    for q in ["\"", "'"] { while out.contains("$q$q") { out = out.replace("$q$q", q) } }
+    out = squeeze(out)
+    let all = codes(out)
+    let last: u32 = if all.len() > 0 { all[all.len() - 1] } else { 0 }
+    let ends = false
+    for m in ".!?;:,'\")]}…»›".chars() {
+        let u: u32 = m
+        if u == last { ends = true }
+    }
+    if !ends { out.push(".") }
+    "<$lang>$out</$lang>"
+}
+fn split_letter(c: std.text.Char, mut out: str) {
+    match std.text.decompose(c) {
+        .Some(.Pair(a, b)) => {
+            split_letter(a, mut out)
+            std.text.push_char(mut out, b)
+        }
+        .Some(.Single(a)) => split_letter(a, mut out)
+        .None => std.text.push_char(mut out, c)
+    }
+}
+fn pace_of(emotion: str) -> f64 { match emotion { "happy" => 1.06, "excited" => 1.15, "angry" | "surprised" => 1.08, "sad" => 0.9, "relaxed" | "embarrassed" => 0.95, "teasing" => 1.03, "bored" => 0.92, "confused" => 0.97, _ => 1.0 } }
+
+/// O som de um trecho, já a 24 kHz.
+fn Reserve.say(r: Reserve, text: str, emotion: str, lang: str, steps: i64, mut d: Dice) -> Vec<f32> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
+    let ids: Vec<i64> = []
+    for u in codes(reserve_text(text, lang)) { if u.to_u64() < r.index.len() { if r.index[u.to_u64()] >= 0 { ids.push(r.index[u.to_u64()]) } } }
+    let n = ids.len().to_i64()
+    let mask: Vec<f32> = Vec.filled(ids.len(), 1.0)
+    let one = r.length.ask()
+    one.i64s("text_ids", [1, n], ids)
+    one.f32s("style_dp", r.pace_shape, r.pace)
+    one.f32s("text_mask", [1, 1, n], mask)
+    one.run_far()?
+    let long = clip(one.first()?[0].to_f64() / (pace_of(emotion) * 1.05), 0.0, 60.0)
+    one.end()
+    let two_ = r.reader.ask()
+    two_.i64s("text_ids", [1, n], ids)
+    two_.f32s("style_ttl", r.style_shape, r.style)
+    two_.f32s("text_mask", [1, 1, n], mask)
+    two_.run_far()?
+    let (read, shape) = two_.out("")?
+    two_.end()
+    let read_shape: Vec<i64> = [shape[0], shape[1], shape[2]]
+    let frames = ((long * r.rate + r.chunk - 1.0) / r.chunk).to_u64()
+    let heard = (((long * r.rate).floor() + r.chunk - 1.0) / r.chunk).to_u64()
+    let seen: Vec<f32> = []
+    for i in 0..frames { seen.push(if i < heard { 1.0 } else { 0.0 }) }
+    let x: Vec<f32> = []
+    for k in 0..r.deep { for i in 0..frames { x.push(d.normal().to_f32() * seen[i]) } }
+    for step in 0..steps {
+        let t = r.painter.ask()
+        t.f32s("noisy_latent", [1, r.deep.to_i64(), frames.to_i64()], x)
+        t.f32s("text_emb", read_shape, read)
+        t.f32s("style_ttl", r.style_shape, r.style)
+        t.f32s("text_mask", [1, 1, n], mask)
+        t.f32s("latent_mask", [1, 1, frames.to_i64()], seen)
+        t.f32s("current_step", [1], [step.to_f32()])
+        t.f32s("total_step", [1], [steps.to_f32()])
+        t.run_far()?
+        x = t.first()?
+        t.end()
+    }
+    let v = r.vocoder.ask()
+    v.f32s("latent", [1, r.deep.to_i64(), frames.to_i64()], x)
+    v.run_far()?
+    let sound = v.first()?
+    v.end()
+    resample(sound, r.rate.to_u64(), OUT_RATE)
+}
+/// A bancada da voz reserva.
+fn backup_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let voice: Option<Reserve> = .None
+    let d = Dice.new()
+    let lips = a.lips.clone()
+    while true {
+        let (id, work) = next_order(a, st, me, BACKUP)?
+        if work is .Say(text, emotion, lang) {
+            let done = try {
+                if voice is .None { voice = .Some(open_reserve(a.reserve, a.cfg.remote.voice, a.cfg.remote.threads.to_i32())?) }
+                let .Some(r) = voice.clone() else { return }
+                r.say(text, emotion, lang, a.cfg.remote.steps, mut d)?
+            }
+            match done {
+                .Ok(sound) => {
+                    let p = natural_piece(sound, lips.track(sound, OUT_RATE, FPS), [])
+                    locked(a, st) { mut s => s.deliver(id, .Voice(p.clone())) }
+                }
+                .Err(e) => note("companion.speech", "a voz reserva falhou: ${e.what}")
+            }
+        }
+        locked(a, st) { mut s => s.finish(id) }
+    }
+}

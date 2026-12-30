@@ -1,4 +1,4 @@
-"""O que dura nela mais que uma fala: o humor de horas, a roupa e as lembranças do quarto (PROTOCOL.md, "Vida dela").
+"""O que dura nela mais que uma fala: o humor de horas, a roupa e as lembranças do quarto (PROTOCOL.md, "Her life").
 
 O humor é conta, não modelo: cada acontecimento empurra cinco sentimentos, e o tempo os devolve ao meio. O modelo só recebe o nome dele e o porquê."""
 

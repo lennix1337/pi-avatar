@@ -1,0 +1,125 @@
+/// Outros programas: abrir, conversar por canos e recolher.
+namespace cerebro
+
+/// A pasta em que o programa começa.
+shareable extern service Folder { fn enter(mut actions: std.sys.SpawnActions, folder: std.ffi.CStr) -> i32 = "posix_spawn_file_actions_addchdir_np" }
+/// Um programa aberto. `input` e `output`: as pontas daqui dos canos, ou -1.
+@derive(Copy)
+pub struct Child { pid: i32, input: i32, output: i32 }
+
+/// O caminho de um programa, como o shell o acharia. O próprio nome quando não acha.
+fn which(a: App, name: str) -> str needs { std.sys.Fs } {
+    if name.contains("/") { return name.clone() }
+    for folder in std.text.split(a.path, ":") {
+        let full = "$folder/$name"
+        if !folder.is_empty() && exists(full) { return full }
+    }
+    name.clone()
+}
+
+/// Abre `argv` em `folder`. O que ele escreve fora da saída normal se perde. `more`: variáveis além das daqui.
+fn spawn(a: App, argv: Vec<str>, folder: str, more: Vec<str>, talks: bool) -> Child needs { World } fails { Broken } {
+    let gone = Broken { what: "${argv[0]} não abriu" }
+    let up = std.sys.PipePair { read: -1, write: -1 }
+    let down = std.sys.PipePair { read: -1, write: -1 }
+    std.sys.ProcSys.pipe2(mut up, std.os.O_CLOEXEC) catch { _ => fail gone }
+    std.sys.ProcSys.pipe2(mut down, std.os.O_CLOEXEC) catch { _ => {
+        close_pair(up)
+        fail gone
+    } }
+    let actions = std.sys.SpawnActions { words: [0; 12] }
+    let _ = std.sys.ProcSys.actions_init(mut actions)
+    if !folder.is_empty() { provide { std.mem.Arena } { let _ = Folder.enter(mut actions, std.ffi.CStr.from_str(folder) catch { _ => fail gone }) } }
+    if talks { let _ = std.sys.ProcSys.actions_dup(mut actions, down.read, 0) } else { let _ = std.sys.ProcSys.actions_open(mut actions, 0, "/dev/null", 0, 0) }
+    let _ = std.sys.ProcSys.actions_dup(mut actions, up.write, 1)
+    let _ = std.sys.ProcSys.actions_open(mut actions, 2, "/dev/null", 1, 0)
+    let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+    let _ = std.sys.ProcSys.attrs_init(mut attrs)
+    let _ = std.sys.ProcSys.attrs_flags(mut attrs, std.sys.SPAWN_SETSIGDEF | std.sys.SPAWN_SETSIGMASK)
+    let open = std.sys.SigSet { words: [0; 16] }
+    let _ = std.sys.ProcSys.attrs_sigmask(mut attrs, mut open)
+    let usual = std.sys.SigSet { words: [0; 16] }
+    usual.words[0] = 1 << (std.sys.SIGPIPE - 1).to_u64()
+    let _ = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut usual)
+    let env = a.env.clone()
+    for m in more { env.push(m.clone()) }
+    let pid = std.sys.SpawnPid { value: 0 }
+    let done = try { std.sys.ProcSys.spawn_attrs(mut pid, which(a, argv[0]), .Some(actions), .Some(attrs), argv.clone(), env)? }
+    let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
+    let _ = std.sys.ProcSys.actions_destroy(mut actions)
+    std.sys.close_raw(down.read)
+    std.sys.close_raw(up.write)
+    if !(done is .Ok(code) && code == 0) {
+        std.sys.close_raw(up.read)
+        std.sys.close_raw(down.write)
+        fail gone
+    }
+    still(up.read)
+    if talks { still(down.write) } else { std.sys.close_raw(down.write) }
+    Child { pid: pid.value, input: if talks { down.write } else { -1 }, output: up.read }
+}
+fn close_pair(p: std.sys.PipePair) needs { std.os.Libc } {
+    std.sys.close_raw(p.read)
+    std.sys.close_raw(p.write)
+}
+/// Ler ou escrever nele não segura quem chama.
+fn still(fd: i32) needs { std.os.Libc } {
+    let flags = std.os.Libc.fcntl(fd, 3, 0) ?? 0
+    let _ = std.os.Libc.fcntl(fd, 4, flags | 0x800) ?? 0
+}
+
+/// Escreve tudo, ou desiste em `seconds`.
+fn feed(fd: i32, data: [u8], seconds: f64) -> bool needs { World } {
+    let until = mono() + seconds
+    let at: u64 = 0
+    while at < data.len() {
+        let left = until - mono()
+        if left <= 0.0 || !ready(fd, true, left) { return false }
+        let n = std.os.Libc.write(fd, data[at..std.num.min(data.len(), at + 65_536)]) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }
+        at += n.to_u64()
+    }
+    true
+}
+/// Lê o que houver em até `seconds`. Nada quando o tempo acabou; zero letras quando o outro lado fechou.
+fn sip(fd: i32, mut into: std.bytes.Bytes, seconds: f64) -> Option<u64> needs { World } {
+    let room: [u8; 65_536] = [0; 65_536]
+    let until = mono() + seconds
+    while true {
+        let left = until - mono()
+        if left <= 0.0 || !ready(fd, false, left) { return .None }
+        let n = std.sys.read_raw(fd, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return .Some(0) } }
+        into.push_bytes(room[0..n])
+        return .Some(n)
+    }
+    .None
+}
+/// Recolhe o programa que acabou; passados `seconds`, encerra à força.
+fn reap(pid: i32, seconds: f64) needs { World } {
+    let until = mono() + seconds
+    let killed = false
+    while true {
+        let status = std.sys.SpawnStatus { value: 0 }
+        let gone = std.sys.ProcSys.wait(pid, mut status, 1) catch { _ => return }
+        if gone == pid { return }
+        if !killed && mono() >= until {
+            killed = true
+            let _ = std.sys.ProcSys.kill(pid, 9)
+        }
+        std.tasks.sleep(std.time.millis(20)) ?? ()
+    }
+}
+/// O que um programa escreve, até ele acabar ou o tempo passar.
+fn output(a: App, argv: Vec<str>, seconds: f64) -> Vec<u8> needs { World } {
+    let child = spawn(a, argv, "", [], false) catch { _ => return [] }
+    let rx = std.bytes.Bytes.new()
+    let until = mono() + seconds
+    let whole = false
+    while true {
+        let n = sip(child.output, mut rx, until - mono())
+        if n is .Some(0) { whole = true }
+        if whole || n is .None { break }
+    }
+    std.sys.close_raw(child.output)
+    reap(child.pid, if whole { 1.0 } else { 0.0 })
+    if whole { std.bytes.Bytes.into_vec(move rx) } else { [] }
+}
