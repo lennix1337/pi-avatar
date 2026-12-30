@@ -111,7 +111,7 @@ pub fn obj(move pairs: Vec<(str, J)>) -> J {
     }
     .Obj(out)
 }
-pub fn s(text: str) -> J { .Str(text.clone()) }
+pub fn js(text: str) -> J { .Str(text.clone()) }
 pub fn strs(items: Vec<str>) -> J {
     let out: Vec<J> = []
     for t in items { out.push(.Str(t.clone())) }

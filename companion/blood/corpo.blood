@@ -1,0 +1,1186 @@
+/// O corpo livre: ela descreve um movimento em poucas palavras, e aqui ele vira os números de `move` (PROTOCOL.md).
+///
+/// `[corpo: mão direita no queixo, cabeça tomba esquerda, depois dedo aponta frente, 2s]`: vírgula separa o que se mexe ao mesmo tempo, `depois` encadeia, `nome = ...` guarda e `[corpo: nome]` repete. Palavra que ninguém conhece é ignorada.
+/// Graus em (arfagem, guinada, rolagem), centímetros no quadril, metros na mão, com x para fora do corpo. Guinada positiva é para a esquerda dela; rolagem positiva tomba para a direita dela.
+namespace cerebro
+
+priv const ZERO: [f64; 3] = [0.0, 0.0, 0.0]
+priv const MAX_KEYS: u64 = 12
+priv const MAX_S: f64 = 12.0
+priv const MIN_S: f64 = 1.3
+priv const IN_S: f64 = 0.3
+priv const OUT_S: f64 = 0.5
+priv const LOWEST: f64 = 14.0   // agachar desce mais do que um pulo sobe: os pés ficam no chão
+const LEFT_HAND: u64 = 0
+const RIGHT_HAND: u64 = 1
+
+@derive(Copy, Eq)
+pub enum Frame { Head, Chest, Hips }
+/// Onde a mão fica, com que forma, e o que o resto do corpo faz para apoiá-la (números da mão direita). `touches`: encosta no corpo, chega por fora e assenta. `id`: duas mãos com o mesmo número são a mesma, e ela não precisa andar.
+@derive(Copy)
+pub struct Hand { id: u64, frame: Frame, wrist: [f64; 3], points: [f64; 3], palm: [f64; 3], pole: [f64; 3], shape: Shape = .Soft, torso: [f64; 3] = [0.0; 3], look: [f64; 3] = [0.0; 3], hips: [f64; 3] = [0.0; 3], touches: bool = false }
+
+@derive(Copy, Eq)
+pub enum Shape { Soft, Open, Flat, Fist, Point, Peace, Chin, Three, Thumb, Pinch, Paw, Cup, Heart }
+/// Dobra dos dedos em graus, da base à ponta; no polegar, o quarto número é a oposição.
+fn fingers(s: Shape) -> J {
+    let (index, middle, ring, little, thumb, spread): ([i64; 3], [i64; 3], [i64; 3], [i64; 3], [i64; 4], i64) = match s {
+        .Soft => ([10, 12, 6], [16, 16, 9], [21, 20, 11], [24, 22, 12], [8, 6, 4, 3], 4)
+        .Open => ([2, 5, 3], [4, 6, 4], [6, 8, 5], [7, 9, 6], [-4, 0, 0, -1], 6)
+        .Flat => ([3, 4, 2], [3, 4, 2], [4, 5, 3], [6, 6, 4], [12, 6, 4, 4], 0)
+        .Fist => ([68, 88, 55], [72, 90, 58], [74, 90, 58], [76, 88, 56], [34, 30, 34, 12], 0)
+        .Point => ([2, 4, 2], [64, 88, 52], [70, 90, 55], [72, 88, 54], [32, 28, 30, 11], 0)
+        .Peace => ([0, 3, 2], [0, 3, 2], [72, 90, 55], [74, 88, 54], [40, 34, 36, 14], 13)
+        .Chin => ([22, 34, 20], [58, 70, 40], [64, 74, 44], [66, 74, 44], [4, 6, 4, 1], 0)
+        .Three => ([0, 3, 2], [0, 3, 2], [0, 4, 3], [70, 86, 52], [40, 34, 36, 14], 9)
+        .Thumb => ([70, 90, 55], [74, 92, 58], [76, 92, 58], [78, 90, 56], [-34, -8, -10, -20], 0)
+        .Pinch => ([38, 48, 24], [58, 66, 38], [64, 70, 40], [66, 70, 40], [22, 18, 16, 26], 0)
+        .Paw => ([34, 74, 46], [36, 76, 48], [38, 78, 48], [40, 78, 48], [22, 20, 18, 8], 2)
+        .Cup => ([18, 26, 14], [20, 28, 15], [22, 29, 16], [24, 30, 17], [10, 10, 8, 10], 0)
+        .Heart => ([30, 50, 34], [33, 52, 36], [32, 62, 42], [40, 64, 42], [-92, 4, 4, 74], 0)
+    }
+    obj([("Index", ints(index)), ("Middle", ints(middle)), ("Ring", ints(ring)), ("Little", ints(little)), ("Thumb", ints(thumb)), ("spread", .Int(spread))])
+}
+fn shape_named(name: str) -> Shape { match name { "open" => .Open, "flat" => .Flat, "fist" => .Fist, "point" => .Point, "peace" => .Peace, "chin" => .Chin, "three" => .Three, "thumb" => .Thumb, "pinch" => .Pinch, "paw" => .Paw, "cup" => .Cup, "heart" => .Heart, _ => .Soft } }
+
+/// Os lugares do corpo onde a mão vai, escritos para a mão direita.
+fn place(name: str) -> Hand {
+    match name {
+        "chin" => Hand { id: 1, frame: .Head, wrist: [0.065, -0.105, 0.135], points: [-0.5, 0.85, -0.15], palm: [-0.6, -0.2, -0.75], pole: [0.5, -1.0, 0.1], shape: .Chin, torso: [3.0, 3.0, 1.0], look: [5.0, 4.0, 6.0], hips: [0.8, -0.6, 0.0], touches: true }
+        "brow" => Hand { id: 2, frame: .Head, wrist: [0.085, 0.085, 0.137], points: [-0.95, 0.3, -0.12], palm: [-0.1, 0.05, -1.0], pole: [0.75, -0.9, 0.35], shape: .Flat, torso: [6.0, 0.0, 1.0], look: [9.0, 0.0, 4.0], hips: [0.0, -0.8, -0.5], touches: true }
+        "temple" => Hand { id: 3, frame: .Head, wrist: [0.125, -0.02, 0.085], points: [-0.35, 1.0, -0.05], palm: [-1.0, 0.0, -0.35], pole: [1.0, -0.8, 0.2], shape: .Point, torso: [2.0, 3.0, 1.0], look: [3.0, 5.0, 5.0], hips: [0.5, -0.3, 0.0], touches: true }
+        "eyes" => Hand { id: 4, frame: .Head, wrist: [0.046, -0.03, 0.137], points: [-0.22, 1.0, -0.12], palm: [-0.12, 0.05, -1.0], pole: [0.7, -1.0, 0.35], shape: .Flat, torso: [6.0, 0.0, 1.0], look: [10.0, 0.0, 3.0], hips: [0.0, -1.0, 0.0], touches: true }
+        "beside_eye" => Hand { id: 5, frame: .Head, wrist: [0.118, -0.05, 0.115], points: [-0.1, 1.0, 0.1], palm: [-0.35, 0.0, 1.0], pole: [0.9, -1.0, 0.1], shape: .Peace, torso: [-1.0, -4.0, 2.0], look: [-1.0, 2.0, 9.0], hips: [1.4, 0.2, 0.0] }
+        "nose" => Hand { id: 6, frame: .Head, wrist: [0.045, -0.085, 0.165], points: [-0.3, 0.9, -0.3], palm: [-0.6, 0.0, -0.75], pole: [0.7, -1.0, 0.2], shape: .Point, torso: [2.0, 0.0, 1.0], look: [3.0, 0.0, 4.0], hips: [0.0, -0.3, 0.0], touches: true }
+        "mouth" => Hand { id: 7, frame: .Head, wrist: [0.045, -0.06, 0.145], points: [-0.75, 0.65, -0.05], palm: [-0.25, -0.15, -1.0], pole: [0.8, -1.0, 0.1], shape: .Soft, torso: [4.0, -3.0, 0.0], look: [4.0, -4.0, 5.0], hips: [-0.6, -0.4, 0.0], touches: true }
+        "lips" => Hand { id: 8, frame: .Head, wrist: [0.028, -0.092, 0.142], points: [-0.16, 1.0, -0.08], palm: [-0.95, 0.0, 0.1], pole: [0.75, -1.0, 0.1], shape: .Point, torso: [5.0, 0.0, 0.0], look: [4.0, 0.0, 4.0], hips: [0.0, -0.4, 0.6], touches: true }
+        "cheek" => Hand { id: 9, frame: .Head, wrist: [0.082, -0.078, 0.082], points: [-0.12, 1.0, 0.05], palm: [-1.0, 0.0, -0.35], pole: [0.75, -1.0, 0.25], shape: .Flat, torso: [4.0, 2.0, 2.0], look: [5.0, 3.0, 9.0], hips: [1.0, -0.6, 0.0], touches: true }
+        "ear" => Hand { id: 10, frame: .Head, wrist: [0.112, -0.05, 0.055], points: [-0.05, 1.0, 0.05], palm: [-0.25, 0.0, 1.0], pole: [1.0, -0.8, 0.1], shape: .Cup, torso: [6.0, 9.0, 4.0], look: [0.0, 11.0, 7.0], hips: [-1.4, -0.6, 0.8], touches: true }
+        "ears" => Hand { id: 11, frame: .Head, wrist: [0.118, -0.035, 0.03], points: [-0.02, 1.0, -0.2], palm: [-1.0, 0.0, 0.05], pole: [1.0, -0.7, 0.35], shape: .Flat, torso: [8.0, 0.0, 0.0], look: [11.0, 0.0, 0.0], hips: [0.0, -1.6, -0.5], touches: true }
+        "hair" => Hand { id: 12, frame: .Head, wrist: [0.14, -0.02, 0.055], points: [-0.15, 0.9, -0.45], palm: [-1.0, 0.0, -0.1], pole: [1.0, -0.6, 0.3], shape: .Chin, torso: [1.0, -3.0, -1.0], look: [3.0, -6.0, -5.0], hips: [-0.8, 0.0, 0.0], touches: true }
+        "crown" => Hand { id: 13, frame: .Head, wrist: [0.13, 0.17, 0.07], points: [-0.85, 0.45, -0.25], palm: [-0.35, -0.9, -0.1], pole: [1.0, -0.2, 0.25], shape: .Soft, torso: [2.0, 0.0, 2.0], look: [4.0, 0.0, 6.0], hips: [0.6, -0.3, 0.0], touches: true }
+        "nape" => Hand { id: 14, frame: .Head, wrist: [0.125, 0.03, -0.09], points: [-0.85, 0.5, -0.1], palm: [-0.2, 0.1, 1.0], pole: [1.0, 0.15, 0.1], shape: .Soft, torso: [-5.0, 0.0, 0.0], look: [-2.0, 4.0, 4.0], hips: [0.4, 0.2, 0.4], touches: true }
+        "neck" => Hand { id: 15, frame: .Head, wrist: [0.1, -0.12, 0.05], points: [-0.45, 0.75, -0.5], palm: [-0.85, 0.0, -0.5], pole: [0.9, -1.0, 0.2], shape: .Soft, torso: [2.0, 0.0, 2.0], look: [4.0, 0.0, 8.0], hips: [0.4, -0.3, 0.0], touches: true }
+        "shoulder" => Hand { id: 16, frame: .Chest, wrist: [-0.085, 0.06, 0.14], points: [-0.85, 0.45, -0.35], palm: [0.1, -0.15, -1.0], pole: [0.9, -0.8, 0.2], shape: .Soft, torso: [2.0, 4.0, -1.0], look: [2.0, 6.0, -3.0], hips: [0.4, -0.3, 0.0], touches: true }
+        "chest" => Hand { id: 17, frame: .Chest, wrist: [0.045, 0.0, 0.17], points: [-0.5, 0.75, 0.15], palm: [-0.75, -0.55, -0.2], pole: [0.9, -0.7, 0.0], shape: .Flat, torso: [-3.0, -2.0, 0.0], look: [0.0, -2.0, 4.0], hips: [0.0, 0.4, 0.5], touches: true }
+        "belly" => Hand { id: 18, frame: .Chest, wrist: [-0.01, -0.13, 0.145], points: [-1.0, 0.05, 0.1], palm: [0.0, 0.1, -1.0], pole: [1.0, -0.5, -0.1], shape: .Soft, torso: [5.0, 0.0, 0.0], look: [6.0, 0.0, 2.0], hips: [0.0, -0.8, -0.5], touches: true }
+        "waist" => Hand { id: 19, frame: .Hips, wrist: [0.135, 0.075, 0.01], points: [-0.35, -0.55, 0.75], palm: [-0.9, -0.1, -0.3], pole: [1.0, 0.1, -0.35], shape: .Soft, torso: [-4.0, -3.0, -3.0], look: [-3.0, 2.0, 5.0], hips: [1.5, 0.2, 0.6], touches: true }
+        "back" => Hand { id: 20, frame: .Hips, wrist: [0.06, 0.02, -0.15], points: [-0.8, -0.6, -0.05], palm: [0.0, 0.0, -1.0], pole: [1.0, 0.1, -0.5], shape: .Soft, torso: [-3.0, 2.0, -1.0], look: [-1.0, 3.0, 4.0], hips: [0.8, 0.0, 0.6], touches: true }
+        "lap" => Hand { id: 21, frame: .Hips, wrist: [0.05, 0.05, 0.19], points: [-0.6, -0.65, 0.35], palm: [-0.3, 0.0, -1.0], pole: [1.0, -0.1, -0.35], shape: .Soft, torso: [3.0, 0.0, 0.0], look: [4.0, 0.0, 3.0], hips: [0.0, -0.5, 0.0], touches: true }
+        "knee" => Hand { id: 22, frame: .Hips, wrist: [0.12, -0.05, 0.19], points: [0.0, -0.8, 0.6], palm: [-0.1, -0.5, -0.85], pole: [1.0, 0.1, -0.5], shape: .Soft, torso: [18.0, 0.0, 0.0], look: [-8.0, 0.0, 3.0], hips: [0.0, -2.2, -2.5], touches: true }
+        "cradle" => Hand { id: 23, frame: .Chest, wrist: [0.055, -0.06, 0.24], points: [-0.45, 0.35, 0.8], palm: [-0.35, 0.9, -0.1], pole: [0.85, -0.9, -0.3], shape: .Cup, torso: [5.0, 0.0, 0.0], look: [9.0, 0.0, 3.0], hips: [0.0, -0.6, -0.3] }
+        "elbow" => Hand { id: 24, frame: .Chest, wrist: [-0.03, -0.125, 0.16], points: [-1.0, 0.12, 0.05], palm: [0.0, 0.9, -0.45], pole: [0.8, -0.7, -0.1], shape: .Soft, touches: true }
+        "wrist" => Hand { id: 25, frame: .Chest, wrist: [0.0, 0.055, 0.285], points: [-0.75, -0.35, -0.2], palm: [0.1, -0.85, -0.5], pole: [0.95, -0.6, 0.1], shape: .Point, torso: [4.0, 0.0, 0.0], look: [9.0, 0.0, 3.0], hips: [0.0, -0.4, 0.0] }
+        "watch" => Hand { id: 26, frame: .Chest, wrist: [0.03, 0.005, 0.215], points: [-1.0, 0.1, 0.05], palm: [0.05, -0.75, -0.65], pole: [0.95, -0.9, 0.0], shape: .Fist }
+        "table" => Hand { id: 27, frame: .Chest, wrist: [0.13, -0.13, 0.27], points: [-0.15, -0.15, 1.0], palm: [-0.05, -1.0, -0.1], pole: [0.85, -0.8, -0.4], shape: .Flat, torso: [5.0, 0.0, 0.0], look: [7.0, -3.0, 2.0], hips: [0.0, -0.4, 0.0] }
+        "stop" => Hand { id: 29, frame: .Chest, wrist: [0.155, 0.07, 0.33], points: [0.02, 1.0, 0.12], palm: [-0.05, 0.05, 1.0], pole: [0.7, -1.0, -0.1], shape: .Open, torso: [-2.0, 6.0, 0.0], look: [2.0, -2.0, 2.0], hips: [0.0, -0.2, -0.8] }
+        "near" => Hand { id: 30, frame: .Chest, wrist: [0.105, 0.0, 0.19], points: [-0.15, 1.0, 0.1], palm: [-0.35, 0.05, -1.0], pole: [0.75, -1.0, -0.15], shape: .Soft, torso: [3.0, 0.0, 0.0], look: [3.0, 0.0, 3.0], hips: [0.0, -0.8, 0.0] }
+        "side" => Hand { id: 31, frame: .Chest, wrist: [0.34, 0.03, 0.12], points: [0.85, 0.5, 0.3], palm: [-0.2, 0.75, 0.65], pole: [0.5, -1.0, -0.3], shape: .Open, torso: [-2.0, -4.0, 2.0], look: [-1.0, -5.0, 4.0], hips: [-0.8, 0.0, 0.3] }
+        "up" => Hand { id: 32, frame: .Head, wrist: [0.2, 0.17, 0.07], points: [0.22, 1.0, 0.05], palm: [-0.25, 0.0, 1.0], pole: [1.0, -0.4, 0.1], shape: .Open, torso: [-5.0, -2.0, -3.0], look: [-6.0, -2.0, 3.0], hips: [1.0, 1.2, 0.4] }
+        "high_side" => Hand { id: 33, frame: .Chest, wrist: [0.2, 0.2, 0.13], points: [0.1, 1.0, 0.05], palm: [0.0, 0.05, 1.0], pole: [0.7, -1.0, -0.15], shape: .Open, torso: [-1.0, -3.0, 2.0], look: [-2.0, 1.0, 8.0], hips: [0.8, 0.1, 0.0] }
+        "down" => Hand { id: 34, frame: .Hips, wrist: [0.21, -0.02, 0.06], points: [0.12, -1.0, 0.2], palm: [-1.0, 0.0, -0.1], pole: [0.8, 0.0, -0.9], shape: .Soft }
+        "good" => Hand { id: 35, frame: .Chest, wrist: [0.17, 0.05, 0.27], points: [-0.62, 0.05, 0.78], palm: [-0.78, 0.0, -0.62], pole: [0.7, -1.0, -0.2], shape: .Thumb, torso: [-2.0, 5.0, 0.0], look: [3.0, 0.0, 7.0], hips: [0.4, 0.0, 0.6] }
+        "paw" => Hand { id: 36, frame: .Head, wrist: [0.135, -0.03, 0.15], points: [-0.05, 1.0, 0.3], palm: [-0.1, -0.3, 1.0], pole: [0.9, -1.0, 0.05], shape: .Paw, torso: [4.0, -4.0, -3.0], look: [-2.0, 0.0, -9.0], hips: [1.6, -0.4, 0.0] }
+        "tiny" => Hand { id: 37, frame: .Head, wrist: [0.115, -0.075, 0.185], points: [-0.45, 0.95, 0.15], palm: [-0.7, 0.05, 0.6], pole: [0.85, -1.0, 0.0], shape: .Pinch, torso: [3.0, 3.0, 0.0], look: [3.0, 3.0, 7.0], hips: [0.4, -0.4, 0.4] }
+        "at_him" => Hand { id: 38, frame: .Chest, wrist: [0.17, 0.09, 0.36], points: [-0.12, 0.12, 1.0], palm: [-0.45, -0.85, 0.0], pole: [0.75, -1.0, -0.1], shape: .Point, torso: [3.0, 9.0, 0.0], look: [1.0, -5.0, 4.0], hips: [-0.5, -0.2, 0.9] }
+        "point_side" => Hand { id: 39, frame: .Chest, wrist: [0.38, 0.09, 0.17], points: [1.0, 0.2, 0.35], palm: [-0.15, -0.85, 0.5], pole: [0.5, -1.0, -0.3], shape: .Point, torso: [1.0, -11.0, 1.0], look: [-1.0, -14.0, 3.0], hips: [-1.2, -0.2, 0.4] }
+        "point_across" => Hand { id: 40, frame: .Chest, wrist: [0.0, 0.05, 0.31], points: [-0.9, 0.2, 0.45], palm: [0.25, -0.6, -0.75], pole: [0.8, -1.0, 0.0], shape: .Point, torso: [3.0, 13.0, 0.0], look: [0.0, 12.0, -3.0], hips: [1.2, -0.3, 0.4] }
+        "point_up" => Hand { id: 41, frame: .Head, wrist: [0.155, 0.06, 0.1], points: [0.02, 1.0, 0.12], palm: [-0.35, 0.0, 1.0], pole: [0.9, -1.0, 0.1], shape: .Point, torso: [-4.0, -3.0, 1.0], look: [-5.0, -2.0, 5.0], hips: [0.4, 0.8, 0.2] }
+        "point_down" => Hand { id: 42, frame: .Chest, wrist: [0.17, -0.14, 0.27], points: [-0.1, -0.85, 0.55], palm: [-0.2, -0.45, -0.85], pole: [0.9, -0.6, -0.4], shape: .Point, torso: [8.0, 3.0, 0.0], look: [13.0, -2.0, 2.0], hips: [0.0, -0.8, -0.4] }
+        "together" => Hand { id: 43, frame: .Chest, wrist: [0.013, 0.045, 0.2], points: [-0.02, 1.0, 0.15], palm: [-1.0, 0.0, 0.0], pole: [0.95, -0.85, -0.1], shape: .Flat, torso: [6.0, 0.0, 0.0], look: [7.0, 0.0, 3.0], hips: [0.0, -0.9, -0.6] }
+        "heart" => Hand { id: 44, frame: .Chest, wrist: [0.064, 0.04, 0.22], points: [0.1, 1.0, 0.1], palm: [-1.0, -0.05, -0.12], pole: [1.0, -0.75, 0.0], shape: .Heart, torso: [-3.0, 0.0, 2.0], look: [-1.0, 0.0, 9.0], hips: [-1.0, 0.0, 0.7] }
+        "hug" => Hand { id: 45, frame: .Chest, wrist: [-0.105, -0.012, 0.145], points: [-0.72, 0.68, -0.25], palm: [0.35, 0.1, -1.0], pole: [1.0, -0.75, 0.1], shape: .Cup, torso: [6.0, 0.0, 1.0], look: [6.0, 0.0, 5.0], hips: [0.0, -1.2, -0.5], touches: true }
+        "crossed" => Hand { id: 46, frame: .Chest, wrist: [-0.075, -0.075, 0.175], points: [-0.95, 0.3, -0.12], palm: [0.05, 0.1, -1.0], pole: [1.0, -0.75, -0.1], shape: .Soft, torso: [-3.0, -3.0, 0.0], look: [-3.0, 4.0, 4.0], hips: [1.2, 0.0, 0.5], touches: true }
+        _ => Hand { id: 28, frame: .Chest, wrist: [0.2, -0.01, 0.25], points: [0.7, 0.4, 0.55], palm: [-0.25, 0.8, 0.55], pole: [0.6, -1.0, -0.3], shape: .Open, torso: [4.0, 5.0, 1.0], look: [1.0, -3.0, 4.0], hips: [0.3, -0.4, 0.8] }
+    }
+}
+/// Com as duas mãos, estas não se espelham: uma fica por cima da outra.
+fn under(name: str) -> Option<[f64; 3]> {
+    .Some(match name { "hug" => [0.02, 0.032, -0.04], "crossed" => [0.03, -0.045, -0.035], "belly" => [-0.005, -0.03, -0.012], "chest" => [0.0, -0.035, -0.012], "lap" => [0.0, -0.012, 0.018], "back" => [0.01, -0.03, -0.015], _ => return .None })
+}
+/// Meio ciclo de cada ação, em segundos, e quantos meios ciclos ela dá quando ninguém diz.
+fn beat_of(name: str) -> (f64, i64) { match name { "wave" => (0.22, 6), "clap" => (0.16, 7), "nod" => (0.24, 4), "shake" => (0.21, 5), "hop" => (0.2, 6), "sway" => (0.46, 5), "tap" => (0.17, 6), "poke" => (0.17, 4), "circle" => (0.2, 8), "rub" => (0.22, 5), "tremble" => (0.075, 7), _ => (0.26, 4) } }
+priv const WHERE: [(str, str); 35] = [
+    ("nape", r"\b(?:nuca|atras da cabeca|tras da cabeca)\b")
+    ("beside_eye", r"\b(?:(?:ao|do|no) lado d[aoe]s? (?:olhos?|rosto|cabeca|bochecha)|perto d[oe]s? (?:olhos?|rosto)|canto do olho)\b")
+    ("up", r"\b(?:acima da cabeca|(?:pro|para o|no|ao) (?:alto|ceu|ar)|la em cima|acima|cima|sobre a cabeca|erguid[ao]s?|levantad[ao]s?|estendid[ao]s? (?:pra|para) cima)\b")
+    ("back", r"\b(?:atras das? costas?|n[ao]s? costas|costas|(?:pra|para) tras|atras)\b")
+    ("crown", r"\b(?:topo da cabeca|cocuruto|alto da cabeca|(?:n[ao]|sobre a) cabeca)\b")
+    ("hair", r"\b(?:cabelos?|franja|mechas?)\b")
+    ("chin", r"\b(?:queixos?)\b")
+    ("temple", r"\b(?:tempora)\b")
+    ("brow", r"\b(?:testa)\b")
+    ("nose", r"\b(?:nariz)\b")
+    ("lips", r"\b(?:labios?)\b")
+    ("mouth", r"\b(?:boca)\b")
+    ("cheek", r"\b(?:bochechas?|(?:n[ao]|o) rosto|face)\b")
+    ("eyes", r"\b(?:(?:n[ao]s?|os?|tampa\w*|cobre\w*|esfrega\w*) olhos?|olhos?|cara)\b")
+    ("ears", r"\b(?:orelhas|ouvidos)\b")
+    ("ear", r"\b(?:orelha|ouvido)\b")
+    ("neck", r"\b(?:pescoco)\b")
+    ("shoulder", r"\b(?:ombros?)\b")
+    ("elbow", r"\b(?:cotovelos?)\b")
+    ("crossed", r"\b(?:cruza\w*)\b")
+    ("hug", r"\b(?:abraca\w*|abraco)\b")
+    ("heart", r"\b(?:coracao com as maos|(?:formam?|fazem|fazendo|faz|em|forma de) (?:um )?(?:coracao|coracaozinho))\b")
+    ("chest", r"\b(?:peito|coracao)\b")
+    ("belly", r"\b(?:barriga|estomago|umbigo)\b")
+    ("waist", r"\b(?:cintura|quadris|quadril)\b")
+    ("lap", r"\b(?:colo)\b")
+    ("knee", r"\b(?:joelhos?|coxas?|pernas?)\b")
+    ("wrist", r"\b(?:pulso|relogio)\b")
+    ("table", r"\b(?:mesa|teclado|teclas)\b")
+    ("cradle", r"\b(?:segurando)\b")
+    ("together", r"\b(?:juntas?|juntam?|unidas?|entrelaca\w*|encostam?|se tocam|rezando|reza)\b")
+    ("side", r"\b(?:(?:ao|pro|para o|no|de) lado|lados|abert[oa]s? (?:pr?os|para os|a?os) lados|afastad[ao]s?|lado|fora|lateral)\b")
+    ("front", r"\b(?:frente|adiante|diante|(?:pra|para|n?a) camera|(?:pra|para) (?:ele|voce)|n?a tela|tela)\b")
+    ("up", r"\b(?:sobem?|levanta\w*|ergue\w*)\b")
+    ("down", r"\b(?:(?:pra|para) baixo|embaixo|baixo|chao|caid[ao]s?|caem|cai|descem?|desce|solt[ao]s?)\b")
+]
+priv const SHAPED: [(str, str); 12] = [
+    ("peace", r"\b(?:paz|vitoria|v|dois dedos|sinal de v)\b")
+    ("three", r"\b(?:tres dedos)\b")
+    ("thumb", r"\b(?:joinha|joia|legal|polega\w*)\b")
+    ("point", r"\b(?:aponta\w*|indicador\w*|dedinhos?|dedos?|dedo em riste)\b")
+    ("pinch", r"\b(?:pinca|beliscao|pitada|pinc\w+)\b")
+    ("paw", r"\b(?:garras?|patas?|patinhas?|gato|gatinh\w+)\b")
+    ("cup", r"\b(?:conchas?|cuia)\b")
+    ("fist", r"\b(?:punhos?|fechad[ao]s?|socos?|cerrad[ao]s?|soca\w*)\b")
+    ("heart", r"\b(?:em coracao|coracao)\b")
+    ("flat", r"\b(?:retas?|planas?|continencia|esticad[ao]s?|espalmad[ao]s?)\b")
+    ("open", r"\b(?:abert[ao]s?|abre\w*|abrindo|espalhad[ao]s?|leque)\b")
+    ("soft", r"\b(?:relaxad[ao]s?|leves?|delicad[ao]s?|moles?)\b")
+]
+priv const MOVES: [(str, str); 12] = [
+    ("openclose", r"\b(?:abrem? e fecham?|abrindo e fechando|fecham? e abrem?)\b")
+    ("wave", r"\b(?:acena\w*|tchau|abana\w*)\b")
+    ("clap", r"\b(?:bate\w* palmas?|palmas|aplaude\w*)\b")
+    ("nod", r"\b(?:(?:faz\w* |diz\w* |que |balanca\w* )*sim|concorda\w*|assente\w*|assentindo)\b")
+    ("shake", r"\b(?:(?:faz\w* |diz\w* |que |balanca\w* )*nao|nega\w*)\b")
+    ("hop", r"\b(?:pula\w*|quica\w*|salta\w*|pulinhos?|saltinhos?|saltita\w*)\b")
+    ("sway", r"\b(?:balanca\w*|balanc\w+|danca\w*|rebola\w*|requebra\w*|ondula\w*|oscila\w*|vai e vem|mexe\w*|gangorra\w*|embala\w*|ninan\w*|de um lado (?:pro|para o|ao) outro|lado a lado)\b")
+    ("tap", r"\b(?:bate\w*|batuca\w*|tamborila\w*|martela\w*|palmadinhas?|tapinhas?|toca\w*|soca\w*|digita\w*)\b")
+    ("poke", r"\b(?:cutuca\w*|espeta\w*|aperta\w*|chama\w*)\b")
+    ("circle", r"\b(?:desenha\w*|gira\w*|roda\w*|rodop\w+|circul\w+|rola\w*|enrola\w*|mexendo)\b")
+    ("rub", r"\b(?:esfrega\w*|coca\w*|acaricia\w*|alisa\w*|afaga\w*|massage\w*|cafune|passa\w*|penteia\w*|limpa\w*)\b")
+    ("tremble", r"\b(?:treme\w*|tremendo|trem\w+|vibra\w*|sacode\w*|sacud\w+|chacoalha\w*|agita\w*)\b")
+]
+priv const FACES: [(str, str); 12] = [
+    ("happy", r"\b(?:feliz|sorri\w*|sorris\w+|alegre|contente|happy)\b")
+    ("angry", r"\b(?:infla\w*|brav[ao]|irritad[ao]|bico|zangad[ao]|emburrad[ao]|angry)\b")
+    ("sad", r"\b(?:triste|tristinha|sad|chorosa)\b")
+    ("relaxed", r"\b(?:calm[ao]|tranquil[ao]|relaxed|sonolenta|serena)\b")
+    ("surprised", r"\b(?:surpres[ao]|assustad[ao]|espantad[ao]|chocad[ao]|arregalad[ao]s?|surprised)\b")
+    ("smug", r"\b(?:convencid[ao]|metid[ao]|safad[ao]|orgulhos[ao]|debochad[ao]|smug)\b")
+    ("teasing", r"\b(?:provocad?\w*|sapeca|travess[ao]|malandr[ao]|marota?|teasing)\b")
+    ("embarrassed", r"\b(?:sem graca|envergonhad[ao]|vergonha|timid[ao]|corad[ao]|embarrassed)\b")
+    ("bored", r"\b(?:entediad[ao]|tedio|bored)\b")
+    ("excited", r"\b(?:animad[ao]|empolgad[ao]|excited)\b")
+    ("confused", r"\b(?:confus[ao]|duvida|desconfiad[ao]|confused)\b")
+    ("serious", r"\b(?:seri[ao]|concentrad[ao]|serious)\b")
+]
+priv const SIGNS: [(str, str); 12] = [
+    ("heart", r"\b(?:coracao|coracoes|coracaozinho\w*)\b")
+    ("star", r"\b(?:estrel\w+)\b")
+    ("sparkle", r"\b(?:brilh\w+)\b")
+    ("music", r"\b(?:notas?|musica)\b")
+    ("bulb", r"\b(?:lampada|ideia)\b")
+    ("drop", r"\b(?:gota|suor)\b")
+    ("bang", r"\b(?:exclamacao)\b")
+    ("ask", r"\b(?:interrogacao|duvida)\b")
+    ("vein", r"\b(?:raiva)\b")
+    ("snooze", r"\b(?:zzz|sono|soneca)\b")
+    ("dots", r"\b(?:reticencias|pontinhos)\b")
+    ("burst", r"\b(?:confetes?|explosao)\b")
+]
+priv const HELD: [(str, str); 10] = [
+    ("cup", r"\b(?:xicara|cha|cafe|caneca|copo)\b")
+    ("gift", r"\b(?:presente)\b")
+    ("lens", r"\b(?:lupa)\b")
+    ("phone", r"\b(?:celular|telefone)\b")
+    ("card", r"\b(?:cartao)\b")
+    ("note", r"\b(?:papel|bilhete|bloquinho)\b")
+    ("ice_flower", r"\b(?:flor)\b")
+    ("ice_crystal", r"\b(?:cristal)\b")
+    ("ice_sword", r"\b(?:espada)\b")
+    ("ice_scythe", r"\b(?:foice)\b")
+]
+priv const LIGHTS: [(str, str); 2] = [
+    ("snow", r"\b(?:neve|nevando)\b")
+    ("swirl", r"\b(?:flocos?|gelo|brisa)\b")
+]
+priv const SUBJECT: [(str, str); 7] = [
+    ("hand", r"\b(?:maos?|maozinhas?|bracos?|dedos?|dedinhos?|punhos?|palmas?|indicador(?:es)?|polegar(?:es)?|patas?|patinhas?|garras?|antebracos?)\b")
+    ("eyes", r"\b(?:olhos?|olhares|olhar|olha|olhando|palpebras?|pisca|piscada|piscadinha|piscadela|piscando)\b")
+    ("shoulders", r"\b(?:ombros?|ombrinhos?)\b")
+    ("hips", r"\b(?:quadril|quadris|joelhos?|pernas?|pes|pe|ponta|cintura|bumbum)\b")
+    ("head", r"\b(?:cabeca|cabecinha|rosto|queixo|nariz|pescoco|testa|orelhas?)\b")
+    ("torso", r"\b(?:tronco|corpo|corpinho|peito|costas|barriga|postura)\b")
+    ("face", r"\b(?:cara|carinha|expressao|boca|sorriso|bico|bochechas? infla\w*|infla\w*)\b")
+]
+priv const IMPLIED: [(str, str); 3] = [
+    ("hand", r"\b(?:acena\w*|tchau|aponta\w*|aplaude\w*|joinha|paz|punho|segura\w*|abraca\w*|reza\w*|cutuca\w*|coca\w*|soca\w*|digita\w*|pinca)\b")
+    ("head", r"\b(?:sim|nao|concorda\w*|nega\w*|assente\w*|tomba\w*)\b")
+    ("torso", r"\b(?:pula\w*|danca\w*|gira\w*|rodop\w+|inclina\w*|curva\w*|balanca\w*|quica\w*|treme\w*|espreguica\w*|respira\w*|suspira\w*|encolhe\w*|debruca\w*|agacha\w*|abaixa\w*|chega\w*|rebola\w*|saltit\w+|reverencia)\b")
+]
+pub struct Anatomy {
+    where_: Vec<(str, Re)>, shaped: Vec<(str, Re)>, moves: Vec<(str, Re)>, faces: Vec<(str, Re)>, signs: Vec<(str, Re)>, held: Vec<(str, Re)>, lights: Vec<(str, Re)>, subject: Vec<(str, Re)>, implied: Vec<(str, Re)>
+    hands: Re, many: Re, sided: Re, little: Re, much: Re, slow: Re, fast: Re, seconds: Re, times: Re, peek: Re, left: Re, right: Re, up: Re, down: Re, back: Re, ahead: Re, tilt: Re, turn: Re, closed: Re, wink: Re, half: Re, palm: Re, release: Re, reach: Re, offer: Re, aimed: Re, more: Vec<Re>
+}
+fn compiled(rows: [(str, str)]) -> Vec<(str, Re)> fails { Broken } {
+    let out: Vec<(str, Re)> = []
+    for r in rows { out.push((r.0.clone(), Re.new(r.1)?)) }
+    out
+}
+pub fn Anatomy.new() -> Anatomy fails { Broken } {
+    Anatomy {
+        where_: compiled(WHERE)?, shaped: compiled(SHAPED)?, moves: compiled(MOVES)?, faces: compiled(FACES)?, signs: compiled(SIGNS)?, held: compiled(HELD)?, lights: compiled(LIGHTS)?, subject: compiled(SUBJECT)?, implied: compiled(IMPLIED)?
+        hands: Re.new(r"\b(?:maos?|maozinhas?|bracos?|dedos?|dedinhos?|punhos?|palmas?|indicador(?:es)?|polegar(?:es)?|patas?|patinhas?|garras?|antebracos?)\b")?
+        many: Re.new(r"\b(?:maos|maozinhas|bracos|dedos|punhos|palmas|indicadores|polegares|patas|patinhas|garras|duas|ambas|ambos)\b")?
+        sided: Re.new(r"\b(?:(?:mao|maozinha|braco|dedo|dedinho|punho|palma|indicador|polegar|pata|patinha|garra|antebraco|cotovelo)(?: (?:indicador|aberta|fechada|em \w+))? (direit|esquerd)[ao]|(?:com |n?a )(direit|esquerd)a\b(?! d))")?
+        little: Re.new(r"\b(?:pouco|pouquinho|leve|levinho|levemente|de leve|sutil|tiquinho|suave|suavemente|mal)\b")?
+        much: Re.new(r"\b(?:muito|bem|bastante|forte|todo|toda|tudo|grande|maximo|exagerad\w+)\b")?
+        slow: Re.new(r"\b(?:devagar|devagarinho|lent[ao]s?|lentamente|calmamente|preguicos\w+)\b")?
+        fast: Re.new(r"\b(?:rapid[ao]s?|rapidinho|ligeir[ao]|depressa|acelerad\w+|frenetic\w+)\b")?
+        seconds: Re.new(r"\b(\d+(?:[.,]\d+)?) ?(?:s|seg|segundos?)\b")?
+        times: Re.new(r"\b(?:(\d+) ?x|x ?(\d+)|(\d+|uma|duas|tres|quatro|cinco|seis) vez(?:es)?)\b")?
+        peek: Re.new(r"\b(?:espia\w*|olha\w*) (?:por )?(?:de)?baixo da mao\b")?
+        left: Re.new(r"\besquerd[ao]\b")?
+        right: Re.new(r"\bdireit[ao]\b")?
+        up: Re.new(r"\b(?:cima|alto|ceu|teto|ergue\w*|erguid[ao]s?|levanta\w*|sobe\w*|empina\w*|acima)\b")?
+        down: Re.new(r"\b(?:baixo|baixa\w*|abaixa\w*|chao|desce\w*|cai\w*|caem|caid[ao]s?|murch\w+|despenca\w*)\b")?
+        back: Re.new(r"\b(?:tras|recua\w*|afasta\w*)\b")?
+        ahead: Re.new(r"\b(?:frente|adiante|chega\w*|avanca\w*|perto|debruca\w*)\b")?
+        tilt: Re.new(r"\b(?:tomba\w*|inclina\w*|deita\w*|encosta\w*|cai|pende\w*|apoia\w*|de lado|torta?)\b")?
+        turn: Re.new(r"\b(?:vira\w*|gira\w*|olha\w*|torce\w*|rosto)\b")?
+        closed: Re.new(r"\bfech\w+\b")?
+        wink: Re.new(r"\bpisc\w+\b")?
+        half: Re.new(r"\b(?:semicerrad\w+|entreabert\w+|meio fechad\w+|sonolent\w+|caid\w+|aperta\w*)\b")?
+        palm: Re.new(r"\bpalmas? (?:virad[ao]s? )?(?:(?:pra|para|a|de|pro) )?(cima|baixo|frente|dentro|si|mim|tras|fora|ele|voce)\b")?
+        release: Re.new(r"\b(?:volta\w*|solta\w*|descansa\w*|recolhe\w*|relaxa\w*)\b")?
+        reach: Re.new(r"\b(?:estica\w*|estend\w+|alonga\w*|longe|espreguica\w*)\b")?
+        offer: Re.new(r"\b(?:para|pare|empurra\w*|stop|barra\w*)\b$|\bpare\b|\bempurra\w*")?
+        aimed: Re.new(r"\baponta\w* (?:(?:pra|para|pro|o|a|no|na) )*(cursor|mouse|janela)\b")?
+        more: more()?
+    }
+}
+
+fn more() -> Vec<Re> fails { Broken } {
+    let out: Vec<Re> = []
+    for p in MORE { out.push(Re.new(p)?) }
+    out
+}
+priv const MORE: [str; 29] = [
+    r"\b(?:com|solta\w*|segura\w*|segurando|fazendo|cria\w*|joga\w*|mostra\w*|oferece\w*|surge\w*|aparece\w*) (?:um |uma |uns |umas |o |a |os |as )?(?:luz de )?(\w+)"
+    r"\bmaos\b|\bdedos\b"
+    r"\bn?[ao]s? (?:mao|maos|punho|palma)\b(?: (direit|esquerd)a)?"
+    r"\baponta\w*"
+    r" ?(?:direit|esquerd)[ao]\b"
+    r"\boutr[ao]\b"
+    r"\b(?:dois|tres) dedos\b|\bbate\w* palmas\b|\bpalmas? (?:pra|para|virad)"
+    r"\bpalmas\b|\baplaude\w*|\babraca\w*|\breza\w*|\bcruza\w*"
+    r"\baponta\w*|\bmostra\w*|\bdedo\b"
+    r"\bbate\w* palmas\b|\bpalmas\b"
+    r"\b(?:de um lado (?:pro|para o|ao) outro|lado a lado)\b"
+    r"\bjunt[ao]s\b"
+    r"\bem coracao|forma"
+    r"\baponta\w*|\bem riste\b"
+    r"\b(?:lado|revira\w*)\b"
+    r"\b(?:estufa\w*|empina\w*|ergue\w*|estica\w*|espreguica\w*|endireita\w*|abre\w*|ereta?|cresce\w*)\b"
+    r"\b(?:encolhe\w*|murch\w*|desaba\w*|fecha\w*|curvad\w+|derret\w*)\b"
+    r"\b(?:inclina\w*|curva\w*|reverencia)\b"
+    r"\b(?:suspira\w*|respira\w*)\b"
+    r"\blado\b"
+    r"\b(?:dobra\w*|flexiona\w*)\b"
+    r"\brelaxa\w*"
+    r"\bdepois\b|\be entao\b|\bentao\b|\bem seguida\b|;|->|→|>|\|"
+    r",|\.(?!\d)|\benquanto\b|(?<!abre)(?<!fecha)(?<!vai) e (?=(?:as? |os? )?(?:maos?|bracos?|cabeca|tronco|ombros?|quadril|olhos?|corpo|dedos?|punhos?|rosto|queixo|depois|pisca|gira|acena|balanca|bate|inclina|tomba|vira|treme|pula|aponta|esfrega|cruza|levanta|abaixa|sorri|espia|olha|agacha)\b)"
+    r"[\x22“”«»][^\x22“”«»]{1,60}[\x22“”«»]"
+    r"\x22([0-9a-f]+)\x22"
+    r"(?<=\d),(?=\d)"
+    r"\b(?:de novo|outra vez|repete|igual)\b"
+    r",|\be\b"
+]
+const THING: u64 = 0
+const FINGERS: u64 = 1
+const LEAN: u64 = 2
+const POINTS: u64 = 3
+const WHICH: u64 = 4
+const OTHER: u64 = 5
+const NOT_MANY: u64 = 6
+const PAIR: u64 = 7
+const SHOWS: u64 = 8
+const PALMS: u64 = 9
+const TO_AND_FRO: u64 = 10
+const JOINED: u64 = 11
+const FORM: u64 = 12
+const FIRM: u64 = 13
+const ASIDE: u64 = 14
+const TALL: u64 = 15
+const SMALL: u64 = 16
+const BOW: u64 = 17
+const BREATH: u64 = 18
+const LADO: u64 = 19
+const BEND: u64 = 20
+const RELAX: u64 = 21
+const THEN: u64 = 22
+const COMMAS: u64 = 23
+const QUOTED: u64 = 24
+const TARGET: u64 = 25
+const DECIMAL: u64 = 26
+const AGAIN: u64 = 27
+const AND: u64 = 28
+
+/// Minúsculas, sem acento, com um espaço só.
+pub fn plain(text: str) -> str {
+    let out = ""
+    for c in squeeze(lower(text)).chars() {
+        let u: u32 = c
+        let base = base_letter(u)
+        if base != 0 { out.push(text_of([base])) } else if u < 0x300 || u > 0x36f { std.text.push_char(mut out, c) }
+    }
+    out
+}
+fn first_in(rows: Vec<(str, Re)>, text: str) -> str {
+    for r in rows { if r.1.has(text) { return r.0.clone() } }
+    ""
+}
+
+fn add(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] { [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] }
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let n = std.f64.sqrt(summed([v[0] * v[0], v[1] * v[1], v[2] * v[2]]))
+    if n == 0.0 { v } else { [v[0] / n, v[1] / n, v[2] / n] }
+}
+/// Soma sem perder os restos.
+fn summed(xs: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    let lost: f64 = 0.0
+    for x in xs {
+        let t = sum + x
+        lost += if sum.abs() >= x.abs() { (sum - t) + x } else { (x - t) + sum }
+        sum = t
+    }
+    sum + lost
+}
+/// Um apoio do corpo, escrito para a mão direita, do lado que for.
+fn mirrored(v: [f64; 3], side: u64, hips: bool) -> [f64; 3] { if side == RIGHT_HAND { v } else if hips { [-v[0], v[1], v[2]] } else { [v[0], -v[1], -v[2]] } }
+
+pub struct Beat { what: str, who: str, k: f64 }
+fn beat(what: str, who: str, k: f64) -> Beat { Beat { what: what.clone(), who: who.clone(), k } }
+/// O que acontece ao mesmo tempo. Em `hands`, uma mão pode não ser citada, voltar para baixo ou ir a um lugar.
+pub struct Step {
+    hands: [Option<Option<Hand>>; 2] = [.None, .None], torso: Option<[f64; 3]> = .None, look: Option<[f64; 3]> = .None, hips: Option<[f64; 3]> = .None, shoulders: Option<[f64; 2]> = .None
+    beats: Vec<Beat> = [], times: i64 = 0, seconds: f64 = 0.0, pace: f64 = 1.0, eyes: Option<[f64; 2]> = .None, wink: bool = false, signs: Vec<(str, str)> = [], aim: Option<(u64, J)> = .None, both: bool = false
+}
+fn Step.uses_hands(s: Step) -> bool { s.hands[0] is .Some(_) || s.hands[1] is .Some(_) }
+fn Step.hand(s: Step, side: u64) -> Option<Hand> { s.hands[side] ?? .None }
+fn Step.moves(s: Step) -> bool { s.uses_hands() || s.torso is .Some(_) || s.look is .Some(_) || s.hips is .Some(_) || s.shoulders is .Some(_) || s.beats.len() > 0 || s.eyes is .Some(_) || s.wink || s.aim is .Some(_) || s.signs.len() > 0 }
+
+/// O que a leitura leva de uma frase para a outra.
+struct Reader { steps: Vec<Step> = [], face: str = "", subject: str = "", last: u64 = 1, held: [Option<Hand>; 2] = [.None, .None], ids: u64 = 1000 }
+/// Uma mão que mudou de lugar ganha número novo.
+fn Reader.fresh(mut r: Reader, h: Hand) -> Hand {
+    if h.id != 0 { return h }
+    r.ids += 1
+    Hand { id: r.ids, ..h }
+}
+
+fn Anatomy.clean(a: Anatomy, t: str) -> str { a.more[DECIMAL].replace(" ${plain(t)} ", ".") }
+/// Sem acento. O que está entre aspas é o que se lê na tela: vai como ela escreveu, codificado para nenhuma palavra dali virar ordem.
+fn Anatomy.split_safe(a: Anatomy, text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for g in a.more[QUOTED].all(text) { if (g.get_cloned(0) ?? .None) is .Some(w) {
+        out.push(a.clean(text[from..w.lo].clone()))
+        let inside = ""
+        let n: u64 = 0
+        let long = chars_in(text[w.lo..w.hi])
+        for c in text[w.lo..w.hi].chars() {
+            if n > 0 && n + 1 < long { std.text.push_char(mut inside, c) }
+            n += 1
+        }
+        out.push("\"${std.enc.hex_str(inside)}\"")
+        from = w.hi
+    } }
+    out.push(a.clean(text[from..].clone()))
+    trimmed(out)
+}
+fn only_marks(text: str, marks: str) -> bool {
+    let m = bytes_of(marks)
+    for b in bytes_of(text) { if !has_byte(m, b) { return false } }
+    true
+}
+
+/// As palavras viram passos.
+fn Anatomy.read(a: Anatomy, description: str) -> Reader {
+    let r = Reader {}
+    for part in a.more[THEN].split(a.split_safe(description)) {
+        if only_marks(part, " ,.") { continue }
+        let step = Step {}
+        for raw in a.more[COMMAS].split(part) {
+            let clause = a.peek.replace(stripped(raw, " .!"), "mao na testa")
+            if !clause.is_empty() { a.clause(clause, mut step, mut r) }
+        }
+        if step.moves() { r.steps.push(step) } else if step.seconds > 0.0 && r.steps.len() > 0 { r.steps[r.steps.len() - 1].seconds = step.seconds }
+    }
+    r
+}
+/// Sem os sinais `marks` nas pontas.
+fn stripped(text: str, marks: str) -> str {
+    let b = bytes_of(text)
+    let m = bytes_of(marks)
+    let lo: u64 = 0
+    let hi = b.len()
+    while lo < hi && has_byte(m, b[lo]) { lo += 1 }
+    while hi > lo && has_byte(m, b[hi - 1]) { hi -= 1 }
+    text[lo..hi].clone()
+}
+fn has_byte(from: [u8], b: u8) -> bool {
+    for x in from { if x == b { return true } }
+    false
+}
+
+fn turned_beat(what: str, changes: [(str, str)]) -> str {
+    for c in changes { if c.0 == what { return c.1.clone() } }
+    what.clone()
+}
+
+fn Anatomy.clause(a: Anatomy, said: str, mut step: Step, mut r: Reader) {
+    let c = said.clone()
+    let k: f64 = if a.little.has(c) { 0.55 } else if a.much.has(c) { 1.45 } else { 1.0 }
+    if a.seconds.groups(c, 0) is .Some(g) {
+        step.seconds = std.num.min(MAX_S, std.num.parse_f64(part(c, g, 1).replace(",", ".")) ?? 0.0)
+        c = c.replace(part(c, g, 0), " ")
+    }
+    if a.times.groups(c, 0) is .Some(g) {
+        let n = "${part(c, g, 1)}${part(c, g, 2)}${part(c, g, 3)}"
+        let count: i64 = match n { "uma" => 1, "duas" => 2, "tres" => 3, "quatro" => 4, "cinco" => 5, "seis" => 6, _ => std.num.min(std.num.parse_u64(n) ?? 6, 6).to_i64() }
+        step.times = clamp(count, 1, 6)
+        c = c.replace(part(c, g, 0), " ")
+    }
+    if a.slow.has(c) { step.pace = 1.6 } else if a.fast.has(c) { step.pace = 0.7 }
+    if a.more[THING].groups(c, 0) is .Some(g) {
+        let thing = part(c, g, 1)
+        let kind = "held"
+        let name = first_in(a.held, thing)
+        if name.is_empty() {
+            kind = "sign"
+            name = first_in(a.signs, thing)
+        }
+        if name.is_empty() {
+            kind = "light"
+            name = first_in(a.lights, thing)
+        }
+        if !name.is_empty() && !(name == "heart" && a.more[FINGERS].has(c)) {
+            step.signs.push((kind.clone(), name))
+            if kind == "held" && !a.hands.has(c) { c = "mao direita na frente $c" } else if kind == "held" && first_in(a.where_, c).is_empty() { c = "$c segurando" }
+            c = c.replace(thing, " ")
+        }
+    } else if !a.hands.has(c) {
+        let name = first_in(a.lights, c)
+        if !name.is_empty() { step.signs.push(("light", name)) }
+    }
+    let who = ""
+    let first: u64 = c.len() + 1
+    for x in a.subject { if x.1.find(c, 0) is .Some(m) { if m.lo < first || (m.lo == first && x.0 < who) {
+        first = m.lo
+        who = x.0.clone()
+    } } }
+    let mood = first_in(a.faces, c)
+    if (who.is_empty() || who == "face") && !mood.is_empty() {
+        r.face = mood
+        return
+    }
+    if who == "eyes" && !mood.is_empty() && !a.closed.has(c) { r.face = mood }
+    if who.is_empty() {
+        who = first_in(a.implied, c)
+        if who.is_empty() { who = if !first_in(a.shaped, c).is_empty() && (r.subject.is_empty() || r.subject == "hand") { "hand" } else { r.subject.clone() } }
+    }
+    if who.is_empty() && !first_in(a.where_, c).is_empty() { who = "hand" }
+    r.subject = who.clone()
+    match who {
+        "hand" => a.set_hands(c, k, mut step, mut r)
+        "eyes" => a.set_eyes(c, k, mut step)
+        "head" => {
+            // "cabeça cai na mão": é a mão que segura a cabeça.
+            if a.more[LEAN].groups(c, 0) is .Some(g) {
+                let side: u64 = match part(c, g, 1) { "direit" => RIGHT_HAND, "esquerd" => LEFT_HAND, _ => r.last }
+                let whole = part(c, g, 0)
+                let hand = place(if whole.contains("maos") { "chin" } else { "cheek" })
+                step.hands[side] = .Some(.Some(hand))
+                r.held[side] = .Some(hand)
+                c = c.replace(whole, if side == RIGHT_HAND { "direita" } else { "esquerda" })
+                r.last = side
+            }
+            a.set_head(c, k, mut step, r.last)
+        }
+        "torso" => a.set_torso(c, k, mut step, mut r)
+        "hips" => a.set_hips(c, k, mut step)
+        "shoulders" => a.set_shoulders(c, k, mut step)
+        _ => ()
+    }
+}
+fn clamp(n: i64, lo: i64, hi: i64) -> i64 { std.num.max(lo, std.num.min(hi, n)) }
+
+/// 1 para a esquerda dela, -1 para a direita, 0 sem lado.
+fn Anatomy.side_of(a: Anatomy, c: str) -> i64 {
+    let left = a.left.has(c)
+    if left == a.right.has(c) { 0 } else if left { 1 } else { -1 }
+}
+
+fn Anatomy.set_hands(a: Anatomy, said: str, k: f64, mut step: Step, mut r: Reader) {
+    let c = said.clone()
+    let named: Vec<(str, str, str)> = []
+    for g in a.sided.all(c) { named.push((part(c, g, 0), part(c, g, 1), part(c, g, 2))) }
+    let ways: Vec<(str, str, str)> = []
+    for n in named { if !n.2.is_empty() { ways.push(n.clone()) } }
+    // "aponta à esquerda" diz a mão e também para onde.
+    let towards: i64 = 0
+    if ways.len() > 0 && a.more[POINTS].has(c) {
+        towards = if ways[ways.len() - 1].2 == "esquerd" { 1 } else { -1 }
+        for w in ways { c = c.replace(w.0, "") }
+        let kept: Vec<(str, str, str)> = []
+        for n in named { if !n.1.is_empty() { kept.push(n.clone()) } }
+        named = if kept.len() > 0 { kept } else { ways.clone() }
+    }
+    let sides: Vec<u64> = []
+    if named.len() > 0 {
+        for n in named {
+            let side = if n.1 == "direit" || (n.1.is_empty() && n.2 == "direit") { RIGHT_HAND } else { LEFT_HAND }
+            if !sides.contains(side) { sides.push(side) }
+        }
+        for n in named { c = c.replace(n.0, a.more[WHICH].replace(n.0, "")) }
+    } else if a.more[OTHER].has(c) { sides.push(1 - r.last) } else if a.many.has(a.more[NOT_MANY].replace(c, " ")) || a.more[PAIR].has(c) { sides = [LEFT_HAND, RIGHT_HAND] } else { sides.push(r.last) }
+    let both = sides.len() == 2
+    let palm = ""
+    if a.palm.groups(c, 0) is .Some(g) {
+        palm = part(c, g, 1)
+        c = c.replace(part(c, g, 0), "mao")
+    }
+    let goal: Option<J> = .None
+    let written = a.more[TARGET].groups(c, 0)
+    if written is .Some(g) && a.more[SHOWS].has(c) {
+        goal = .Some(obj([("text", js(trimmed(text_of(std.enc.hex_decode_vec(part(c, g, 1)) ?? []))))]))
+        c = c.replace(part(c, g, 0), " frente ")
+    } else if a.aimed.groups(c, 0) is .Some(g) { goal = .Some(obj([(if part(c, g, 1) == "janela" { "window" } else { "cursor" }, .Bool(true))])) }
+    let move_ = first_in(a.moves, c)
+    let shape = first_in(a.shaped, a.more[PALMS].replace(c, " "))
+    let where_ = if c.contains("digita") { "table" } else { first_in(a.where_, a.more[TO_AND_FRO].replace(c, " ")) }
+    if both && among(["chest", "chin", "front"], where_) && a.more[JOINED].has(c) { where_ = "together" }
+    if move_ == "wave" && among(["ear", "cheek", "temple", "hair", "brow", "neck"], where_) { where_ = "" }
+    if where_ == "eyes" && shape == "peace" { where_ = "beside_eye" }
+    if where_ == "chest" && shape == "heart" && !a.more[FORM].has(c) { shape = "" }
+    if shape == "heart" && !both { shape = if where_ != "heart" { "pinch" } else { "heart" } }
+    let lateral = a.side_of(c)
+    if lateral == 0 { lateral = towards }
+    if where_.is_empty() && lateral != 0 && move_ != "sway" && move_ != "wave" { where_ = "side" }
+    step.both = both
+    for side in sides {
+        // 1: para fora, do lado da própria mão.
+        let outward = if side == LEFT_HAND { lateral } else { -lateral }
+        let base = a.target(where_, shape, move_, c, outward, r.held[side], both)
+        if a.release.has(c) && (where_.is_empty() || where_ == "down") && move_.is_empty() {
+            step.hands[side] = .Some(.None)
+            r.held[side] = .None
+            continue
+        }
+        if !palm.is_empty() {
+            let (points, facing) = palm_turn(palm)
+            base = Hand { id: 0, points, palm: facing, shape: if !shape.is_empty() { shape_named(shape) } else if base.shape == .Soft || base.shape == .Chin { .Open } else { base.shape }, ..base }
+        }
+        if !shape.is_empty() && shape != "soft" && !(shape == "open" && base.shape == .Flat && base.touches) { base = Hand { id: 0, shape: shape_named(shape), ..base } }
+        if a.reach.has(c) && !base.touches {
+            let w = base.wrist
+            base = Hand { id: 0, wrist: [w[0] * 1.2 + 0.02, w[1] * 1.15 + (if where_ == "up" { 0.05 } else { 0.0 }), w[2] * 1.15], ..base }
+        } else if k != 1.0 && !base.touches && among(["up", "side", "front"], where_) {
+            let w = base.wrist
+            let much: f64 = if k < 1.0 { 0.82 } else { 1.12 }
+            base = Hand { id: 0, wrist: [w[0] * much, w[1] * much, w[2] * much], ..base }
+        }
+        base = r.fresh(base)
+        step.hands[side] = .Some(.Some(base))
+        r.held[side] = .Some(base)
+    }
+    if both && step.hand(LEFT_HAND) is .Some(left) && under(where_) is .Some(shift) { step.hands[LEFT_HAND] = .Some(.Some(r.fresh(Hand { id: 0, wrist: add(left.wrist, shift, 1.0), ..left }))) }
+    if goal is .Some(to) { step.aim = .Some((sides[0], to)) }
+    if !move_.is_empty() { step.beats.push(beat(move_, if both { "hands" } else if sides[0] == LEFT_HAND { "left" } else { "right" }, k)) }
+    if where_ == "wrist" && !both {
+        // O outro braço traz o pulso para a frente, como quem olha a hora.
+        let other = 1 - sides[0]
+        step.hands[other] = .Some(.Some(place("watch")))
+        r.held[other] = .Some(place("watch"))
+    }
+    r.last = if both { RIGHT_HAND } else { sides[0] }
+}
+fn palm_turn(palm: str) -> ([f64; 3], [f64; 3]) {
+    match palm {
+        "cima" => ([0.15, 0.3, 0.95], [-0.15, 1.0, -0.2])
+        "baixo" => ([-0.05, 0.1, 1.0], [-0.05, -1.0, 0.1])
+        "dentro" => ([-0.05, 0.5, 0.85], [-1.0, 0.0, 0.0])
+        "si" | "mim" | "tras" => ([-0.35, 0.95, 0.0], [-0.15, 0.0, -1.0])
+        _ => ([0.02, 1.0, 0.1], [0.0, 0.05, 1.0])
+    }
+}
+
+fn Anatomy.target(a: Anatomy, where_: str, shape: str, move_: str, c: str, outward: i64, now: Option<Hand>, both: bool) -> Hand {
+    let free = if now is .Some(h) { h.touches } else { true }
+    if shape == "point" && a.more[FIRM].has(c) && (where_.is_empty() || among(["front", "side", "up", "down", "table", "back"], where_)) {
+        if where_ == "up" { return place("point_up") }
+        if where_ == "down" { return place("point_down") }
+        return place(if outward > 0 { "point_side" } else if outward < 0 { "point_across" } else if where_ == "side" { "point_side" } else { "at_him" })
+    }
+    if where_ == "mouth" && shape == "point" { return place("lips") }
+    if where_ == "ear" && both { return place("ears") }
+    if where_ == "chin" && shape == "point" { return Hand { id: 0, wrist: [0.055, -0.116, 0.145], points: [-0.35, 0.9, -0.25], palm: [-0.75, -0.1, -0.6], ..place("chin") } }
+    // A ponta do dedo encosta onde a palma encostaria.
+    if where_ == "cheek" && shape == "point" { return Hand { id: 0, wrist: [0.115, -0.085, 0.12], points: [-0.4, 0.85, -0.3], ..place("cheek") } }
+    if where_ == "cheek" && (shape == "fist" || shape == "paw") { return Hand { id: 0, wrist: [0.088, -0.088, 0.105], points: [-0.35, 0.95, -0.1], palm: [-0.8, 0.0, -0.6], ..place("cheek") } }
+    if (where_ == "eyes" || where_ == "brow") && shape == "point" { return place("temple") }
+    if where_ == "eyes" && (shape == "fist" || shape == "paw") { return Hand { id: 0, wrist: [0.062, -0.005, 0.13], points: [-0.42, 1.0, -0.2], palm: [-0.35, 0.0, -1.0], ..place("eyes") } }
+    if where_ == "brow" && shape == "flat" && c.contains("continencia") {
+        return Hand { id: 0, wrist: [0.125, 0.062, 0.085], points: [-0.72, 0.6, 0.12], palm: [-0.2, -0.55, 0.75], pole: [1.0, -0.55, 0.05], look: [-3.0, 0.0, 0.0], torso: [-4.0, 0.0, 0.0], ..place("brow") }
+    }
+    if where_ == "waist" && shape == "fist" { return Hand { id: 0, points: [-0.5, -0.5, 0.55], ..place("waist") } }
+    if where_ == "side" && outward < 0 { return Hand { id: 0, wrist: [-0.03, 0.02, 0.28], points: [-0.5, 0.6, 0.6], torso: [2.0, 9.0, 0.0], look: [0.0, 9.0, -2.0], ..place("front") } }
+    if where_ == "front" {
+        if a.offer.has(c) { return place("stop") }
+        if shape == "point" { return Hand { id: 0, wrist: [0.15, 0.08, 0.27], points: [0.0, 1.0, 0.15], palm: [-0.15, 0.0, 1.0], ..place("stop") } }
+        if shape == "fist" || shape == "thumb" { return place("good") }
+        if shape == "peace" || shape == "three" { return Hand { id: 0, wrist: [0.15, 0.1, 0.27], ..place("stop") } }
+        return place("front")
+    }
+    if where_ == "up" && shape == "fist" { return Hand { id: 0, points: [-0.05, 1.0, 0.08], palm: [-0.75, 0.0, 0.6], ..place("up") } }
+    if where_ == "cradle" && !both { return Hand { id: 0, wrist: [0.12, 0.0, 0.23], look: [5.0, -3.0, 5.0], ..place("cradle") } }
+    if !where_.is_empty() { return place(where_) }
+    if move_ == "clap" { return Hand { id: 0, wrist: [0.014, 0.025, 0.19], points: [-0.12, 0.8, 0.5], torso: ZERO, look: [-1.0, 0.0, 6.0], ..place("together") } }
+    if move_ == "wave" && free { return place("high_side") }
+    if move_ == "sway" && shape == "point" && free { return place("point_up") }
+    if shape == "heart" && both { return place("heart") }
+    if now is .Some(h) && shape != "open" { return h }
+    place(match shape { "peace" | "three" => "beside_eye", "thumb" => "good", "fist" => "near", "paw" => "paw", "pinch" => "tiny", "point" => "point_up", "flat" => "stop", _ => "front" })
+}
+
+fn Anatomy.set_eyes(a: Anatomy, c: str, k: f64, mut step: Step) {
+    if a.wink.has(c) { step.wink = true } else if a.half.has(c) { step.eyes = .Some([0.5, 0.5]) } else if a.closed.has(c) { step.eyes = .Some([1.0, 1.0]) }
+    let side = a.side_of(c)
+    let up: f64 = if a.up.has(c) { 1.0 } else if a.down.has(c) || c.contains("dentro") { -1.0 } else { 0.0 }
+    if side == 0 && up == 0.0 && !a.more[ASIDE].has(c) { return }
+    if side == 0 && c.contains("lado") { side = 1 }
+    let rolls = c.contains("revira")
+    let old = step.look ?? ZERO
+    step.look = .Some([old[0] - 9.0 * k * up - (if rolls { 7.0 } else { 0.0 }), old[1] + 16.0 * k * side.to_f64(), old[2]])
+    if rolls && step.eyes is .None { step.eyes = .Some([0.35, 0.35]) }
+}
+
+fn Anatomy.set_head(a: Anatomy, c: str, k: f64, mut step: Step, last: u64) {
+    let start = step.look ?? ZERO
+    let pitch = start[0]
+    let yaw = start[1]
+    let roll = start[2]
+    let side = a.side_of(c)
+    let s = side.to_f64()
+    let move_ = first_in(a.moves, c)
+    if !move_.is_empty() && !(move_ == "circle" && side != 0) { step.beats.push(beat(turned_beat(move_, [("wave", "nod"), ("tap", "nod"), ("hop", "nod"), ("rub", "sway"), ("poke", "nod")]), "look", k)) }
+    let tilts = a.tilt.has(c)
+    if tilts && !(a.ahead.has(c) || a.back.has(c)) {
+        let toward: f64 = if side != 0 { s } else if last == LEFT_HAND && step.uses_hands() { 1.0 } else { -1.0 }
+        roll -= 13.0 * k * toward
+        yaw += 3.0 * k * toward
+    } else if side != 0 {
+        yaw += (if a.turn.has(c) || move_.is_empty() { 22.0 } else { 10.0 }) * k * s
+        roll += 3.0 * s
+    } else if a.turn.has(c) && c.contains("lado") { yaw -= 20.0 * k }
+    if a.up.has(c) { pitch -= 13.0 * k } else if a.down.has(c) && !(tilts && side != 0) { pitch += 14.0 * k } else if a.back.has(c) { pitch -= 15.0 * k } else if a.ahead.has(c) {
+        pitch += 5.0 * k
+        step.torso = .Some(add(step.torso ?? ZERO, [9.0 * k, 0.0, 0.0], 1.0))
+    }
+    if pitch != start[0] || yaw != start[1] || roll != start[2] { step.look = .Some([pitch, yaw, roll]) }
+}
+fn same(a: [f64; 3], b: [f64; 3]) -> bool { a[0] == b[0] && a[1] == b[1] && a[2] == b[2] }
+
+fn Anatomy.set_torso(a: Anatomy, c: str, k: f64, mut step: Step, mut r: Reader) {
+    let torso = step.torso ?? ZERO
+    let look = step.look ?? ZERO
+    let hips = step.hips ?? ZERO
+    let start = (torso, look, hips)
+    let side = a.side_of(c)
+    let s = side.to_f64()
+    let move_ = first_in(a.moves, c)
+    if !move_.is_empty() && !(move_ == "circle" && side != 0) { step.beats.push(beat(turned_beat(move_, [("wave", "sway"), ("tap", "hop"), ("rub", "sway"), ("poke", "hop"), ("openclose", "sway")]), "torso", k)) }
+    if c.contains("danca") && !step.uses_hands() {
+        // Dançar com os braços parados parece defeito.
+        for h in [LEFT_HAND, RIGHT_HAND] { step.hands[h] = .Some(.Some(r.fresh(Hand { id: 0, shape: .Fist, ..place("near") }))) }
+        step.both = true
+        step.beats.push(beat("sway", "hands", k))
+    }
+    if side != 0 && a.turn.has(c) && !a.tilt.has(c) {
+        torso = add(torso, [0.0, 17.0 * k * s, 0.0], 1.0)
+        look = add(look, [0.0, -5.0 * k * s, 0.0], 1.0)
+    } else if side != 0 && move_.is_empty() {
+        // O quadril vai para o outro lado: é ele que segura o peso.
+        torso = add(torso, [0.0, 0.0, -10.0 * k * s], 1.0)
+        look = add(look, [0.0, 0.0, 4.0 * k * s], 1.0)
+        hips = add(hips, [-1.8 * k * s, 0.0, 0.0], 1.0)
+    }
+    if a.more[TALL].has(c) || (a.up.has(c) && move_.is_empty()) {
+        torso = add(torso, [-8.0 * k, 0.0, 0.0], 1.0)
+        hips = add(hips, [0.0, 0.8, 0.8 * k], 1.0)
+        look = add(look, [-3.0 * k, 0.0, 0.0], 1.0)
+    } else if c.contains("agacha") {
+        // Os pés ficam no chão: os joelhos dobram de verdade, e ela continua olhando para ele.
+        torso = add(torso, [16.0 * k, 0.0, 0.0], 1.0)
+        hips = add(hips, [0.0, -13.0 * k, -3.0], 1.0)
+        look = add(look, [-8.0 * k, 0.0, 0.0], 1.0)
+    } else if a.more[SMALL].has(c) || (a.down.has(c) && side == 0) {
+        torso = add(torso, [12.0 * k, 0.0, 0.0], 1.0)
+        hips = add(hips, [0.0, -1.8 * k, -0.6], 1.0)
+        look = add(look, [7.0 * k, 0.0, 0.0], 1.0)
+    } else if a.back.has(c) {
+        torso = add(torso, [-9.0 * k, 0.0, 0.0], 1.0)
+        hips = add(hips, [0.0, -0.4, -1.8 * k], 1.0)
+        look = add(look, [3.0 * k, 0.0, 0.0], 1.0)
+    } else if a.ahead.has(c) || (side == 0 && a.more[BOW].has(c)) {
+        // Inclina sem deixar de olhar para ele; na reverência, o olhar desce junto.
+        let bow = c.contains("reverencia") || c.contains("curva")
+        torso = add(torso, [(if bow { 20.0 } else { 12.0 }) * k, 0.0, 0.0], 1.0)
+        hips = add(hips, [0.0, -0.6, -2.2 * k], 1.0)
+        look = add(look, [(if bow { 8.0 } else { -7.0 }) * k, 0.0, 0.0], 1.0)
+    } else if a.more[BREATH].has(c) {
+        torso = add(torso, [-5.0 * k, 0.0, 0.0], 1.0)
+        look = add(look, [-4.0, 0.0, 0.0], 1.0)
+        step.shoulders = .Some([7.0, 7.0])
+    }
+    if !(same(torso, start.0) && same(look, start.1) && same(hips, start.2)) {
+        step.torso = .Some(torso)
+        step.look = .Some(look)
+        step.hips = .Some(hips)
+    }
+}
+
+fn Anatomy.set_hips(a: Anatomy, c: str, k: f64, mut step: Step) {
+    let hips = step.hips ?? ZERO
+    let torso = step.torso ?? ZERO
+    let start = (hips, torso)
+    let side = a.side_of(c)
+    let move_ = first_in(a.moves, c)
+    if !move_.is_empty() && !(move_ == "circle" && side != 0) {
+        step.beats.push(beat(turned_beat(move_, [("wave", "sway"), ("tap", "hop"), ("shake", "sway"), ("rub", "sway"), ("poke", "hop")]), "torso", k * 1.15))
+    } else if side != 0 || a.more[LADO].has(c) {
+        let s: f64 = if side == 0 { 1.0 } else { side.to_f64() }
+        hips = add(hips, [3.0 * k * s, -0.3, 0.0], 1.0)
+        torso = add(torso, [0.0, 0.0, 5.0 * k * s], 1.0)
+    } else if c.contains("agacha") {
+        hips = add(hips, [0.0, -13.0 * k, -3.0], 1.0)
+        torso = add(torso, [12.0 * k, 0.0, 0.0], 1.0)
+    } else if a.more[BEND].has(c) || a.down.has(c) {
+        hips = add(hips, [0.0, -3.6 * k, -0.6], 1.0)
+        torso = add(torso, [5.0 * k, 0.0, 0.0], 1.0)
+    } else if a.up.has(c) || c.contains("ponta") {
+        hips = add(hips, [0.0, 2.2 * k, 0.6], 1.0)
+        torso = add(torso, [-3.0 * k, 0.0, 0.0], 1.0)
+    }
+    if !(same(hips, start.0) && same(torso, start.1)) {
+        step.hips = .Some(hips)
+        step.torso = .Some(torso)
+    }
+}
+
+fn Anatomy.set_shoulders(a: Anatomy, c: str, k: f64, mut step: Step) {
+    let move_ = first_in(a.moves, c)
+    if !move_.is_empty() {
+        step.beats.push(beat(if move_ == "tremble" { "tremble" } else { "sway" }, "shoulders", k))
+        return
+    }
+    let side = a.side_of(c)
+    let up = (if a.down.has(c) || a.more[RELAX].has(c) { -6.0 } else { 13.0 }) * k
+    step.shoulders = .Some([if side >= 0 { up } else { 2.0 }, if side <= 0 { up * 0.92 } else { 2.0 }])
+}
+
+// --- dos passos aos números
+
+/// O corpo inteiro em um instante. `asked`: o que as palavras pediram para tronco, olhar e quadril.
+@derive(Copy)
+struct Pose { torso: [f64; 3] = [0.0; 3], look: [f64; 3] = [0.0; 3], hips: [f64; 3] = [0.0; 3], shoulders: [f64; 2] = [0.0; 2], hands: [Option<Hand>; 2] = [.None, .None], asked: [Option<[f64; 3]>; 3] = [.None, .None, .None], pair: bool = false }
+
+/// O que ela pediu para uma parte, mais o corpo apoiando as mãos.
+fn leaned(asked: Option<[f64; 3]>, before: Option<[f64; 3]>, support: [f64; 3]) -> [f64; 3] { if asked is .Some(v) { add(v, support, 0.35) } else { add(support, before ?? ZERO, 0.4) } }
+fn halved(asked: Option<[f64; 3]>, before: Option<[f64; 3]>) -> Option<[f64; 3]> {
+    if asked is .Some(_) { return asked }
+    if before is .Some(v) { .Some([v[0] * 0.5, v[1] * 0.5, v[2] * 0.5]) } else { .None }
+}
+fn posed(step: Step, before: Pose) -> Pose {
+    let p = Pose { hands: before.hands, shoulders: step.shoulders ?? [before.shoulders[0] * 0.3, before.shoulders[1] * 0.3] }
+    let uses = step.uses_hands()
+    // As duas estavam juntas numa coisa só: a que não foi chamada volta.
+    if before.pair && uses && !step.both { p.hands = [.None, .None] }
+    p.pair = if uses { step.both } else { before.pair }
+    for side in 0u64..2 { if step.hands[side] is .Some(h) { p.hands[side] = h } }
+    let arms: Vec<(u64, Hand)> = []
+    for side in [RIGHT_HAND, LEFT_HAND] { if p.hands[side] is .Some(h) { arms.push((side, h)) } }
+    let support = [ZERO, ZERO, ZERO]
+    for n in 0..arms.len() {
+        let (side, h) = arms[n]
+        let much: f64 = if arms.len() == 1 { 1.0 } else if n == 0 { 0.62 } else { 0.36 }
+        support[0] = add(support[0], mirrored(h.torso, side, false), much)
+        support[1] = add(support[1], mirrored(h.look, side, false), much)
+        support[2] = add(support[2], mirrored(h.hips, side, true), much)
+    }
+    p.torso = leaned(step.torso, before.asked[0], support[0])
+    p.look = leaned(step.look, before.asked[1], support[1])
+    p.hips = leaned(step.hips, before.asked[2], support[2])
+    p.asked = [halved(step.torso, before.asked[0]), halved(step.look, before.asked[1]), halved(step.hips, before.asked[2])]
+    p
+}
+fn away(h: Hand) -> [f64; 3] { unit([-h.palm[0], -h.palm[1], -h.palm[2]]) }
+
+/// A pose no meio-ciclo `i` das ações: para um lado, para o outro, morrendo aos poucos.
+fn swung(pose: Pose, beats: Vec<Beat>, i: i64, fade: f64) -> Pose {
+    let s: f64 = if i % 2 != 0 { 1.0 } else { -1.0 }
+    let angle = i.to_f64() * PI / 2.0
+    let sin = std.f64.sin(angle)
+    let cos = std.f64.cos(angle)
+    let o = pose
+    for b in beats {
+        let k = b.k * fade
+        if among(["left", "right", "hands"], b.who) {
+            for side in 0u64..2 {
+                if (b.who == "left" && side == RIGHT_HAND) || (b.who == "right" && side == LEFT_HAND) { continue }
+                if o.hands[side] is .Some(h) { o.hands[side] = .Some(hand_beat(h, b.what, s, sin, cos, k, side, b.who == "hands")) }
+            }
+            let lead: f64 = if b.who == "left" { -1.0 } else { 1.0 }
+            match b.what {
+                "clap" => {
+                    let way: f64 = if i % 4 < 2 { 1.0 } else { -1.0 }
+                    o.look = add(o.look, [0.0, 0.0, 2.5 * way], 1.0)
+                    o.hips = add(o.hips, [0.7 * way, 0.0, 0.0], 1.0)
+                }
+                "wave" | "sway" | "circle" => {
+                    o.look = add(o.look, [0.0, 0.0, 1.8 * s * lead * k], 1.0)
+                    o.torso = add(o.torso, [0.0, 0.0, -1.2 * s * lead * k], 1.0)
+                }
+                "tap" | "poke" | "rub" => {
+                    o.look = add(o.look, [1.3 * s * k, 0.0, 0.0], 1.0)
+                    o.torso = add(o.torso, [0.8 * s * k, 0.0, 0.0], 1.0)
+                }
+                _ => ()
+            }
+        } else if b.who == "look" {
+            o.look = add(o.look, match b.what {
+                "nod" => [8.5 * s * k, 0.0, 0.0]
+                "shake" => [0.0, 13.0 * s * k, 1.5 * s * k]
+                "tremble" => [0.6 * s, 1.6 * s * k, 0.0]
+                "circle" => [7.0 * k * cos, 6.0 * k * sin, -9.0 * k * sin]
+                _ => [0.0, 2.0 * s * k, 9.0 * s * k]
+            }, 1.0)
+            if b.what == "nod" { o.torso = add(o.torso, [1.6 * s * k, 0.0, 0.0], 1.0) }
+        } else if b.who == "shoulders" {
+            let trembles = b.what == "tremble"
+            let shake = if trembles { 5.5 * k } else { 9.0 * k }
+            o.shoulders = [o.shoulders[0] + shake * s, o.shoulders[1] + shake * (if trembles { s } else { -s })]
+            o.torso = add(o.torso, if trembles { [0.8 * s, 0.0, 0.0] } else { [0.0, 0.0, 1.5 * s * k] }, 1.0)
+        } else {
+            match b.what {
+                "hop" => {
+                    o.hips = add(o.hips, [0.0, (if s > 0.0 { 1.6 } else { -2.2 }) * k, 0.0], 1.0)
+                    o.torso = add(o.torso, [-2.5 * s * k, 0.0, 0.0], 1.0)
+                    o.look = add(o.look, [-3.0 * s * k, 0.0, 0.0], 1.0)
+                }
+                "tremble" => {
+                    o.torso = add(o.torso, [0.0, 1.5 * s * k, 0.9 * s * k], 1.0)
+                    o.hips = add(o.hips, [0.4 * s * k, 0.0, 0.0], 1.0)
+                    o.look = add(o.look, [0.0, -0.8 * s, 0.0], 1.0)
+                }
+                "circle" => {
+                    o.hips = add(o.hips, [2.4 * k * sin, -0.4, 1.4 * k * cos], 1.0)
+                    o.torso = add(o.torso, [4.0 * k * cos, 3.0 * k * sin, 5.0 * k * sin], 1.0)
+                }
+                "nod" => {
+                    o.torso = add(o.torso, [4.0 * s * k, 0.0, 0.0], 1.0)
+                    o.look = add(o.look, [3.0 * s * k, 0.0, 0.0], 1.0)
+                }
+                _ => {
+                    // O quadril puxa para um lado, o tronco compensa e a cabeça fica por último.
+                    o.hips = add(o.hips, [3.8 * s * k, if i % 2 != 0 { -0.8 } else { 0.0 }, 0.0], 1.0)
+                    o.torso = add(o.torso, [0.0, 5.0 * s * k, 9.0 * s * k], 1.0)
+                    o.look = add(o.look, [0.0, -3.0 * s * k, -7.0 * s * k], 1.0)
+                    o.shoulders = [o.shoulders[0] + 3.0 * s * k, o.shoulders[1] - 3.0 * s * k]
+                }
+            }
+        }
+    }
+    o
+}
+
+fn hand_beat(h: Hand, what: str, s: f64, sin: f64, cos: f64, k: f64, side: u64, both: bool) -> Hand {
+    let sways = what == "wave" || what == "sway" || what == "shake"
+    if what == "openclose" { return if s > 0.0 { Hand { shape: if h.shape == .Fist { .Open } else { .Fist }, ..h } } else { h } }
+    if sways && !h.touches {
+        // As duas mãos vão para o mesmo lado do quarto, e a ponta dos dedos passa do pulso.
+        let x = s * k * (if !both || side == RIGHT_HAND { 1.0 } else { -1.0 })
+        return Hand { wrist: add(h.wrist, [0.04 * x, -0.006, 0.0], 1.0), points: add(unit(h.points), if h.points[1] > 0.5 { [0.5 * x, 0.0, 0.0] } else { [0.2 * x, 0.15 * x, 0.0] }, 1.0), ..h }
+    }
+    if what == "circle" { return Hand { wrist: add(h.wrist, [0.045 * k * sin, 0.045 * k * cos, 0.0], 1.0), points: add(unit(h.points), [0.25 * k * sin, 0.0, 0.0], 1.0), ..h } }
+    if what == "clap" { return Hand { wrist: if s >= 0.0 { add(h.wrist, [0.066 * std.num.min(1.3, k), 0.01, 0.0], 1.0) } else if side == RIGHT_HAND { add(h.wrist, [0.0, -0.012, -0.004], 1.0) } else { h.wrist }, ..h } }
+    if what == "rub" || sways { return Hand { wrist: add(h.wrist, unit(h.points), 0.014 * s * k), ..h } }
+    if what == "tremble" { return Hand { wrist: add(h.wrist, [0.007 * s * k, 0.004 * s, 0.0], 1.0), ..h } }
+    if what == "hop" { return Hand { wrist: add(h.wrist, [0.0, 0.03 * s * k, 0.0], 1.0), ..h } }
+    if what == "poke" || (what == "tap" && h.shape == .Point && !h.touches && h.palm[1] > -0.7) { return Hand { wrist: add(h.wrist, unit(h.points), 0.02 * s * k), ..h } }
+    // Bater: recua pelas costas da mão e volta ao lugar, sem atravessar.
+    if s < 0.0 { return h }
+    Hand { wrist: add(h.wrist, away(h), 0.034 * k), points: add(unit(h.points), away(h), 0.18 * k), ..h }
+}
+
+/// `spare`: 0 fica sempre; o maior sai primeiro quando passam de doze.
+struct Key { at: f64, pose: Pose, spare: i64, first: bool = false }
+
+/// Acima ou atrás dela: o caminho é mais comprido.
+fn far(hand: Option<Hand>) -> bool {
+    let .Some(h) = hand else { return false }
+    (h.frame == .Head && (h.wrist[1] > 0.12 || h.wrist[2] < 0.0)) || (h.frame == .Hips && h.wrist[2] < 0.0)
+}
+/// No caminho entre dois lugares, a mão abre um arco por fora: em linha reta ela atravessaria a cabeça ou o corpo.
+fn outside(from: Option<Hand>, to: Option<Hand>) -> Option<Hand> {
+    let .Some(a) = from else { return to }
+    let .Some(b) = to else { return to }
+    if same(a.wrist, b.wrist) { return to }
+    let middle = if b.frame == .Head || a.frame != .Head { b } else { a }
+    if a.frame == b.frame { middle = Hand { wrist: add(add(ZERO, a.wrist, 0.5), b.wrist, 0.5), ..b } }
+    if far(from) || far(to) {
+        // Dando a volta na cabeça ou nas costas, a palma vira de lado: o giro de trás para a frente não tem outro caminho curto. Longe do ombro e com o cotovelo para baixo: a mão que passa rente ao ombro faz o braço girar de uma vez.
+        if a.frame != .Hips && b.frame != .Hips { return .Some(Hand { frame: .Head, wrist: [0.22, 0.02, 0.15], points: [0.1, 1.0, 0.1], palm: [-1.0, 0.0, 0.3], pole: [0.6, -1.0, -0.5], touches: false, ..middle }) }
+        return .Some(Hand { frame: .Chest, wrist: [0.3, -0.1, 0.12], points: [0.6, 0.0, 0.8], palm: [-0.8, -0.3, 0.2], pole: [0.3, -1.0, -0.7], touches: false, ..middle })
+    }
+    .Some(Hand { wrist: add(middle.wrist, [0.035, 0.0, 0.035], 1.0), points: add(unit(a.points), unit(b.points), 1.0), palm: add(add(unit(a.palm), unit(b.palm), 1.0), [-0.4, 0.0, 0.0], 1.0), touches: false, ..middle })
+}
+fn midway(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0] }
+
+/// Um passo com seus tempos: a chegada, o meio ciclo, quantos, e a pausa.
+struct Timed { step: Step, travel: f64, half: f64, count: i64, hold: f64 }
+
+/// A mensagem `move`, ou nada quando nada do que ela escreveu é um movimento. A mesma descrição dá sempre os mesmos números.
+pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Option<J> {
+    let r = a.read(description)
+    let steps = r.steps.clone()
+    if steps.len() == 0 { return .None }
+    steps.truncate(4)
+    let own: Vec<f64> = []
+    let paced: u64 = 0
+    for s in steps {
+        if s.seconds > 0.0 { own.push(s.seconds) }
+        if s.pace != 1.0 { paced += 1 }
+    }
+    // Um tempo só vale para o movimento inteiro.
+    let total: f64 = if own.len() == 1 { own[0] } else { 0.0 }
+    let last_pace = steps[steps.len() - 1].pace
+    let pace: f64 = if paced == 1 && last_pace != 1.0 { last_pace } else { 0.0 }
+    let plan: Vec<Timed> = []
+    let swings: i64 = 0
+    for s in steps {
+        let speed = if pace != 0.0 { pace } else { s.pace }
+        let arms = s.hand(0) is .Some(_) || s.hand(1) is .Some(_) || s.aim is .Some(_)
+        let travel = (if far(s.hand(0)) || far(s.hand(1)) { 0.68 } else if arms { 0.54 } else { 0.4 }) * (if speed < 1.0 { 0.8 + 0.2 * speed } else { std.f64.pow(speed, 0.7) })
+        let half: f64 = 0.0
+        let count: i64 = 0
+        let circles = false
+        for b in s.beats {
+            let (h, n) = beat_of(b.what)
+            if h > half {
+                half = h
+                count = n
+            }
+            if b.what == "circle" { circles = true }
+        }
+        if s.times > 0 && s.beats.len() > 0 { count = s.times * (if circles { 4 } else { 2 }) }
+        if s.beats.len() > 0 { swings += 1 }
+        plan.push(Timed { step: s.clone(), travel, half: half * speed, count, hold: if s.beats.len() > 0 { 0.6 } else if arms { 1.35 } else { 0.9 } })
+    }
+    let room = std.num.max(2, (MAX_KEYS.to_i64() - 1 - 2 * steps.len().to_i64()) / std.num.max(1, swings))
+    for i in 0..plan.len() { plan[i].count = std.num.min(plan[i].count, room) }
+    if own.len() > 0 {
+        // O tempo que ela pediu estica ou encolhe a pausa, depois o vaivém; a chegada muda menos.
+        let needs: Vec<f64> = []
+        for p in plan { needs.push(p.travel + p.half * p.count.to_f64() + p.hold) }
+        let sum = summed(needs)
+        for i in 0..plan.len() {
+            let c = plan[i].count.to_f64()
+            let h = plan[i].half
+            let goal = if total > 0.0 { (std.num.max(MIN_S, total) - OUT_S) * needs[i] / sum } else if plan[i].step.seconds > 0.0 { plan[i].step.seconds } else { needs[i] }
+            let t = std.num.min(plan[i].travel, std.num.max(0.3, goal * 0.45))
+            let hold = std.num.max(0.1, goal - t - h * c)
+            if h > 0.0 && hold > 0.6 { h = std.num.min(h * 1.35, (goal - t - 0.3) / c) } else if h > 0.0 && t + h * c + hold > goal + 0.05 { c = std.num.max(2.0, std.num.min(c, ((goal - t - 0.1) / h).to_i64().to_f64())) }
+            plan[i].travel = t
+            plan[i].half = h
+            plan[i].count = c.to_i64()
+            plan[i].hold = std.num.max(0.1, goal - t - h * c)
+        }
+    }
+    let t: f64 = 0.0
+    let pose = Pose {}
+    let keys: Vec<Key> = []
+    let spans: Vec<(f64, f64)> = []
+    for n in 0..plan.len() {
+        let p = plan[n].clone()
+        let old = pose
+        pose = posed(p.step, old)
+        let travel = p.travel
+        let changed: Vec<u64> = []
+        for side in 0u64..2 { if pose.hands[side] is .Some(h) { if !(old.hands[side] is .Some(o) && o.id == h.id) { changed.push(side) } } }
+        let moved = false
+        let distant = false
+        for side in changed {
+            if old.hands[side] is .Some(_) { moved = true }
+            if far(old.hands[side]) || far(pose.hands[side]) { distant = true }
+        }
+        if n == 0 {
+            // Um respiro ao contrário antes de sair: o corpo junta impulso.
+            keys.push(Key { at: rounded(std.num.min(0.17, travel * 0.34), 2), pose: Pose { torso: add(ZERO, pose.torso, -0.22), look: add([if changed.len() > 0 { 2.5 } else { 0.0 }, 0.0, 0.0], pose.look, -0.18), hips: [-0.25 * pose.hips[0], -0.6, 0.0] }, spare: 2, first: true })
+        } else if moved {
+            let lets_go = (old.hands[0] is .Some(_) && pose.hands[0] is .None) || (old.hands[1] is .Some(_) && pose.hands[1] is .None)
+            if distant || lets_go { travel += 0.15 }
+            let way = Pose { torso: midway(old.torso, pose.torso), look: midway(old.look, pose.look), hips: midway(old.hips, pose.hips), shoulders: [(old.shoulders[0] + pose.shoulders[0]) / 2.0, (old.shoulders[1] + pose.shoulders[1]) / 2.0], hands: old.hands }
+            for side in changed { way.hands[side] = outside(old.hands[side], pose.hands[side]) }
+            keys.push(Key { at: t + travel * 0.5, pose: way, spare: 1 })
+        }
+        t += travel
+        let arrived = t
+        let over = Pose { torso: add(pose.torso, pose.torso, 0.16), look: add(pose.look, pose.look, 0.14), ..pose }
+        for side in changed { if pose.hands[side] is .Some(h) { over.hands[side] = .Some(Hand { wrist: if h.touches { add(h.wrist, away(h), 0.012) } else { add(h.wrist, unit(h.points), 0.014) }, ..h }) } }
+        keys.push(Key { at: t, pose: over, spare: 0 })
+        if p.count == 0 && p.hold > 0.35 { keys.push(Key { at: t + 0.2, pose, spare: 1 }) }
+        for i in 0..p.count {
+            t += p.half
+            keys.push(Key { at: t, pose: swung(pose, p.step.beats, i, 1.0 - 0.35 * i.to_f64() / p.count.to_f64()), spare: 0 })
+        }
+        t += p.hold
+        let ends = n + 1 == plan.len()
+        if !ends || p.hold > 0.6 || p.count > 0 {
+            // Ninguém fica parado: enquanto segura a pose, a cabeça e as mãos seguem mudando um nada.
+            let lead: f64 = if pose.hands[RIGHT_HAND] is .Some(_) { 1.0 } else { -1.0 }
+            let still = Pose { look: add(pose.look, [-1.5, 2.2 * lead, 1.2 * lead], 1.0), torso: add(pose.torso, [0.8, -1.0 * lead, 0.0], 1.0), ..pose }
+            for side in 0u64..2 { if still.hands[side] is .Some(h) { still.hands[side] = .Some(Hand { wrist: add(h.wrist, [0.0, -0.004, 0.0], 1.0), ..h }) } }
+            keys.push(Key { at: t, pose: still, spare: if ends { 1 } else { 0 } })
+        }
+        spans.push((arrived, t))
+    }
+    while keys.len() > MAX_KEYS {
+        let spare: i64 = 0
+        for k in keys { spare = std.num.max(spare, k.spare) }
+        let at: u64 = 0
+        for i in 0..keys.len() { if keys[i].spare == spare && (spare > 0 || i + 1 < keys.len()) { at = i } }
+        let _ = try { keys.remove(at)? }
+    }
+    // Passos com tempo próprio podem somar mais que o limite.
+    let shrink = std.num.min(1.0, (MAX_S - OUT_S) / t)
+    let used = [false, false, false, false]
+    for k in keys {
+        for v in k.pose.torso { if v.abs() > 0.2 { used[0] = true } }
+        for v in k.pose.look { if v.abs() > 0.2 { used[1] = true } }
+        for v in k.pose.hips { if v.abs() > 0.2 { used[2] = true } }
+        for v in k.pose.shoulders { if v.abs() > 0.2 { used[3] = true } }
+    }
+    let lines: Vec<J> = []
+    let armed = [false, false]
+    for k in keys {
+        let line = obj([("at", .Num(rounded(k.at * shrink, 2)))])
+        if used[0] { line.set("torso", limited(k.pose.torso, [24.0, 26.0, 20.0], 26.0)) }
+        if used[1] { line.set("look", limited(k.pose.look, [24.0, 34.0, 22.0], 34.0)) }
+        if used[2] { line.set("hips", if k.first { .Arr([.Num(rounded(clip(k.pose.hips[0], -4.5, 4.5), 1)), .Num(-0.6), .Int(0)]) } else { limited(k.pose.hips, [4.5, 5.0, 4.0], LOWEST) }) }
+        if used[3] { line.set("shoulders", limited(k.pose.shoulders, [16.0, 16.0], 16.0)) }
+        for side in 0u64..2 {
+            let hand = k.pose.hands[side]
+            if hand is .Some(_) { armed[side] = true }
+            if armed[side] { line.set(if side == LEFT_HAND { "left" } else { "right" }, hand_json(hand, k.pose.hands[LEFT_HAND], side)) }
+        }
+        lines.push(line)
+    }
+    let out = obj([("t", js("move")), ("id", js(id)), ("seconds", .Num(rounded(std.num.max(MIN_S, t * shrink + OUT_S), 2))), ("loop", .Bool(false)), ("name", js(name)), ("in", .Num(IN_S)), ("out", .Num(OUT_S))])
+    if !r.face.is_empty() { out.set("face", js(r.face)) }
+    out.set("keys", .Arr(lines))
+    for s in steps { if s.aim is .Some(x) {
+        out.set("aim", obj([("hand", js(if x.0 == LEFT_HAND { "left" } else { "right" })), ("to", x.1.clone())]))
+        break
+    } }
+    let left_used = false
+    for s in steps { if s.hand(LEFT_HAND) is .Some(_) { left_used = true } }
+    let winks: Option<u64> = .None
+    let lids: Option<u64> = .None
+    for i in 0..steps.len() {
+        if winks is .None && steps[i].wink { winks = .Some(i) }
+        if lids is .None && steps[i].eyes is .Some(_) { lids = .Some(i) }
+    }
+    if winks is .Some(i) {
+        let at = spans[i].0 * shrink
+        let one: f64 = if left_used { 1.0 } else { 0.0 }
+        out.set("eyes", .Arr([open_at(at), lids_at(at + 0.12, one, 1.0 - one), lids_at(at + 0.75, one, 1.0 - one), open_at(at + 0.9)]))
+    } else if lids is .Some(i) {
+        let v = steps[i].eyes ?? [1.0, 1.0]
+        let at = spans[i].0 * shrink
+        let ends = spans[i].1 * shrink
+        out.set("eyes", .Arr([open_at(at - 0.2), lids_at(at, v[0], v[1]), lids_at(ends, v[0], v[1]), open_at(ends + 0.25)]))
+    }
+    let props: Vec<J> = []
+    let fx: Vec<J> = []
+    for i in 0..steps.len() { lights(steps[i], spans[i].0 * shrink, spans[i].1 * shrink, mut props, mut fx) }
+    out.set("props", .Arr(props))
+    out.set("fx", .Arr(fx))
+    .Some(out)
+}
+fn open_at(at: f64) -> J { J.Arr([.Num(rounded(at, 2)), .Int(0), .Int(0)]) }
+fn lids_at(at: f64, left: f64, right: f64) -> J { J.Arr([.Num(rounded(at, 2)), .Num(left), .Num(right)]) }
+/// `lowest`: o quanto o segundo número pode descer.
+fn limited(v: [f64], top: [f64], lowest: f64) -> J {
+    let out: Vec<J> = []
+    for i in 0..v.len() { out.push(.Num(rounded(std.num.max(if i == 1 { -lowest } else { -top[i] }, std.num.min(top[i], v[i])), 1))) }
+    .Arr(out)
+}
+fn nums(v: [f64], digits: u8) -> J {
+    let out: Vec<J> = []
+    for x in v { out.push(.Num(rounded(x, digits))) }
+    .Arr(out)
+}
+fn ints(v: [i64]) -> J {
+    let out: Vec<J> = []
+    for x in v { out.push(.Int(x)) }
+    .Arr(out)
+}
+/// As duas mãos nunca são o espelho exato uma da outra.
+fn hand_json(hand: Option<Hand>, other: Option<Hand>, side: u64) -> J {
+    let .Some(h) = hand else { return .Null }
+    let wrist = h.wrist
+    if side == RIGHT_HAND && other is .Some(o) {
+        if o.frame == h.frame && (o.wrist[0] - wrist[0]).abs() < 0.02 && (o.wrist[1] - wrist[1]).abs() < 0.02 && (o.wrist[2] - wrist[2]).abs() < 0.02 && wrist[0].abs() > 0.03 { wrist = add(wrist, [-0.005, 0.009, 0.004], 1.0) }
+    }
+    obj([("frame", js(match h.frame { .Head => "head", .Chest => "chest", .Hips => "hips" })), ("wrist", nums(wrist, 3)), ("points", nums(unit(h.points), 2)), ("palm", nums(unit(h.palm), 2)), ("pole", nums(unit(h.pole), 2)), ("fingers", fingers(h.shape))])
+}
+/// Os últimos dois números de cada linha: o tamanho e o quanto aparece. Inteiros quando são inteiros.
+fn mark(at: f64, x: f64, y: f64, z: f64, move size: J, seen: i64) -> J { J.Arr([.Num(at), .Num(x), .Num(y), .Num(z), size, .Int(seen)]) }
+fn lights(step: Step, start: f64, end: f64, mut props: Vec<J>, mut fx: Vec<J>) {
+    let left = step.hand(LEFT_HAND) is .Some(_) && step.hand(RIGHT_HAND) is .None
+    for n in 0..std.num.min(step.signs.len(), 3) {
+        let (kind, name) = step.signs[n].clone()
+        let at = rounded(start + n.to_f64() * 0.18, 2)
+        if kind == "light" {
+            let snow = name == "snow"
+            let from = rounded(at * 0.5, 2)
+            if fx.len() < 2 { fx.push(obj([("kind", js(name)), ("bone", js("chest")), ("at", .Arr([.Int(0), .Num(0.1), .Num(0.1)])), ("from", .Num(from)), ("until", .Num(rounded(end + 0.4, 2))), ("count", .Int(if snow { 90 } else { 40 })), ("size", .Num(if snow { 0.6 } else { 0.4 }))])) }
+            continue
+        }
+        if props.len() >= 4 { continue }
+        if kind == "sign" {
+            let near = (n + (if left { 1 } else { 0 })) % 2 == 0
+            let x: f64 = if near { 0.17 } else { -0.17 }
+            let y: f64 = if near { 0.2 } else { 0.17 }
+            let stay = rounded(std.num.max(at + 0.7, std.num.min(end, at + 1.6)), 2)
+            let keys: Vec<J> = [
+                mark(at, rounded(x * 0.8, 3), y - 0.03, 0.06, .Num(0.2), 0), mark(rounded(at + 0.16, 2), x, y, 0.06, .Num(1.25), 1), mark(rounded(at + 0.32, 2), x, y, 0.06, .Int(1), 1)
+                mark(stay, x, y + 0.02, 0.06, .Int(1), 1), mark(rounded(stay + 0.35, 2), x, y + 0.06, 0.06, .Num(0.8), 0)
+            ]
+            props.push(obj([("shape", js(name)), ("bone", js("head")), ("turn", js("camera")), ("over", .Bool(true)), ("keys", .Arr(keys))]))
+            continue
+        }
+        let x: f64 = if left { 0.075 } else { -0.075 }
+        let y: f64 = if name.starts_with("ice_") { -0.075 } else { -0.05 }
+        let keys: Vec<J> = [mark(rounded(at * 0.7, 2), x, y, 0.012, .Num(0.4), 0), mark(rounded(at + 0.1, 2), x, y, 0.012, .Int(1), 1), mark(rounded(end, 2), x, y, 0.012, .Int(1), 1), mark(rounded(end + 0.3, 2), x, y, 0.012, .Num(0.6), 0)]
+        props.push(obj([("shape", js(name)), ("bone", js(if left { "leftHand" } else { "rightHand" })), ("turn", js("camera")), ("keys", .Arr(keys))]))
+    }
+}

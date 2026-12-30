@@ -4,15 +4,23 @@ Package {
     version: "0.1.0"
     entry: "cerebro.main"
     ffi: Ffi {
-        symbols: ["rk_*"]
+        symbols: ["rk_*", "SSL_*", "TLS_client_method"]
         linux: Link {
-            c_sources: ["nativo/ort.c", "nativo/pokka.c"]
+            c_sources: ["nativo/ort.c", "nativo/pokka.c", "nativo/tarefa.c"]
             include_dirs: ["nativo/include"]
             c_flags: ["-O2", "-Wall"]
-            libs: ["dl", "pthread", "m"]
+            libs: ["dl", "pthread", "m", "ssl", "crypto"]
         }
     }
     deps: [
+        Dep { name: "flac", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
         Dep { name: "regex", source: .Blood },
+        Dep { name: "zip", source: .Blood },
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] },
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] },
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] },
     ]
 }

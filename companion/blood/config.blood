@@ -1,0 +1,72 @@
+/// A configuração: `companion.json` no perfil, com padrões neutros. O que falta ou tem outro tipo fica no padrão.
+namespace cerebro
+
+pub struct Pace { enabled: bool = true, silence_s: f64 = 300.0, backoff: f64 = 2.0, max_interval_s: f64 = 3600.0, max_unanswered: i64 = 3, jitter: f64 = 0.3, quiet_start_hour: i64 = 0, quiet_end_hour: i64 = 7, active_window_s: f64 = 600.0, harness_cooldown_s: f64 = 600.0, poke_cooldown_s: f64 = 20.0 }
+pub struct Remote {
+    host: str = "127.0.0.1", ws_port: i64 = 47801, board_url: str = "", assistant_file: str = "", profile_dir: str = ""
+    names: Vec<str> = ["rika", "rica", "ricka", "hika", "erika"], name_by_sound: bool = false, natural_voice: str = ""
+    hands_host: str = "", hands_model: str = "anthropic/claude-haiku-5-5", hands_extensions: Vec<str> = ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"]
+    eyes_model: str = "anthropic/claude-haiku-5-5", game_server: str = "", games_port: i64 = 0, neural_voice: str = "", pitch: i64 = 0, rate: i64 = 0, voice: str = "F1", steps: i64 = 5, threads: i64 = 2
+}
+pub struct Config {
+    name: str = "Jujuba", user_name: str = "", port: i64 = 47800, pi_command: str = "pi", model: str = "anthropic/claude-sonnet-5-5", spare_model: str = "", summarizer_model: str = "", thinking: str = "off"
+    persona_path: str = "", profile: str = "", history_window: i64 = 30, summarize_after: i64 = 16, reset_session_after: i64 = 60, filler_after_s: f64 = 1.2, llm_timeout_s: f64 = 40.0
+    initiative: Pace = Pace {}, remote: Remote = Remote {}
+}
+
+fn text_or(j: J, key: str, usual: str) -> str { j.str_at(key) ?? usual.clone() }
+fn bool_or(j: J, key: str, usual: bool) -> bool { if j.at(key) is .Some(v) { if v is .Bool(b) { return b } }
+    usual
+}
+fn int_or(j: J, key: str, usual: i64) -> i64 { if j.at(key) is .Some(v) { if v is .Int(n) { return n } }
+    usual
+}
+fn num_or(j: J, key: str, usual: f64) -> f64 { if j.at(key) is .Some(v) { match v { .Int(n) => return n.to_f64(), .Num(n) => return n, _ => () } }
+    usual
+}
+fn list_or(j: J, key: str, usual: Vec<str>) -> Vec<str> { if j.at(key) is .Some(v) { if v.is_list() { return j.texts(key) } }
+    usual.clone()
+}
+fn table(j: J, key: str) -> J { if j.at(key) is .Some(v) { if v.is_object() { return v.to_owned() } }
+    J.Obj([])
+}
+
+/// Lê a configuração do perfil em `folder`; sem o arquivo, tudo fica no padrão.
+pub fn Config.read(folder: str, file: str) -> Config needs { std.sys.Fs } fails { Broken } {
+    let c = Config { profile: folder.clone() }
+    let raw = std.sys.Fs.read(file) catch { _ => return c }
+    let .Some(j) = parsed(raw) else { fail Broken { what: "$file não é um JSON válido" } }
+    if !j.is_object() { fail Broken { what: "$file deve conter um objeto JSON" } }
+    c.name = text_or(j, "name", c.name)
+    c.user_name = text_or(j, "user_name", c.user_name)
+    c.port = int_or(j, "port", c.port)
+    c.pi_command = text_or(j, "pi_command", c.pi_command)
+    c.model = text_or(j, "model", c.model)
+    c.spare_model = text_or(j, "spare_model", c.spare_model)
+    c.summarizer_model = text_or(j, "summarizer_model", c.summarizer_model)
+    c.thinking = text_or(j, "thinking", c.thinking)
+    c.persona_path = text_or(j, "persona_path", c.persona_path)
+    if !j.text("profile_dir").is_empty() { c.profile = j.text("profile_dir") }
+    c.history_window = int_or(j, "history_window", c.history_window)
+    c.summarize_after = int_or(j, "summarize_after", c.summarize_after)
+    c.reset_session_after = int_or(j, "reset_session_after", c.reset_session_after)
+    c.filler_after_s = num_or(j, "filler_after_s", c.filler_after_s)
+    c.llm_timeout_s = num_or(j, "llm_timeout_s", c.llm_timeout_s)
+    let i = table(j, "initiative")
+    let p = Pace {}
+    c.initiative = Pace {
+        enabled: bool_or(i, "enabled", p.enabled), silence_s: num_or(i, "silence_s", p.silence_s), backoff: num_or(i, "backoff", p.backoff), max_interval_s: num_or(i, "max_interval_s", p.max_interval_s)
+        max_unanswered: int_or(i, "max_unanswered", p.max_unanswered), jitter: num_or(i, "jitter", p.jitter), quiet_start_hour: int_or(i, "quiet_start_hour", p.quiet_start_hour), quiet_end_hour: int_or(i, "quiet_end_hour", p.quiet_end_hour)
+        active_window_s: num_or(i, "active_window_s", p.active_window_s), harness_cooldown_s: num_or(i, "harness_cooldown_s", p.harness_cooldown_s), poke_cooldown_s: num_or(i, "poke_cooldown_s", p.poke_cooldown_s)
+    }
+    let r = table(j, "remote")
+    let d = Remote {}
+    c.remote = Remote {
+        host: text_or(r, "host", d.host), ws_port: int_or(r, "ws_port", d.ws_port), board_url: text_or(r, "board_url", d.board_url), assistant_file: text_or(r, "assistant_file", d.assistant_file), profile_dir: text_or(r, "profile_dir", d.profile_dir)
+        names: list_or(r, "names", d.names), name_by_sound: bool_or(r, "name_by_sound", d.name_by_sound), natural_voice: text_or(r, "natural_voice", d.natural_voice)
+        hands_host: text_or(r, "hands_host", d.hands_host), hands_model: text_or(r, "hands_model", d.hands_model), hands_extensions: list_or(r, "hands_extensions", d.hands_extensions)
+        eyes_model: text_or(r, "eyes_model", d.eyes_model), game_server: text_or(r, "game_server", d.game_server), games_port: int_or(r, "games_port", d.games_port), neural_voice: text_or(r, "neural_voice", d.neural_voice)
+        pitch: int_or(r, "pitch", d.pitch), rate: int_or(r, "rate", d.rate), voice: text_or(r, "voice", d.voice), steps: int_or(r, "steps", d.steps), threads: int_or(r, "threads", d.threads)
+    }
+    c
+}

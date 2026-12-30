@@ -19,3 +19,10 @@ nice "$HOME/.cargo/bin/cargo" "+$rust" build -q --release --locked -j 2 --manife
 install -m 755 "$cache/cargo/release/librika_pokka.so" "$cache/librika_pokka.so.novo"
 mv "$cache/librika_pokka.so.novo" "$cache/librika_pokka.so"
 rm -rf nativo/include && mkdir nativo/include && cp "$cache/onnxruntime-$ort/include/"onnxruntime_{c_api,ep_c_api,error_code}.h nativo/include/
+# O ligador procura o OpenSSL pelo nome sem versão, que só o pacote de desenvolvimento instala.
+mkdir -p "$cache/ligar"
+for library in ssl crypto; do
+  found="$(ldconfig -p | awk -v name="lib$library.so.3" '$1 == name && !seen++ { print $NF }')"
+  [ -n "$found" ] || { echo "falta a biblioteca lib$library.so.3 do sistema" >&2; exit 1; }
+  ln -sfn "$found" "$cache/ligar/lib$library.so"
+done

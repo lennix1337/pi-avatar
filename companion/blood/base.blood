@@ -1,0 +1,304 @@
+/// O que todo mundo usa: a hora, o sorteio, arquivos, registro e expressões regulares.
+namespace cerebro
+
+pub bundle World = { Ort, Pokka, Heavy, Ssl, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.os.Libc, std.tasks.Tasks }
+
+// --- a hora
+
+/// Segundos de um relógio que nunca volta.
+pub fn mono() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e9 }
+/// Segundos desde 1970.
+pub fn wall() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1.0e9 }
+
+/// Um instante no fuso desta máquina. `weekday`: segunda é 0. `at`: segundos desde 1970.
+@derive(Copy)
+pub struct Local { year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, weekday: i64, yday: i64, at: f64, offset: i64 }
+fn offset_at(at: f64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: (at * 1.0e9).to_i64() }) ?? -10_800 }
+fn floor_div(a: i64, b: i64) -> i64 { if a % b < 0 { a / b - 1 } else { a / b } }
+fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = floor_div(y, 400)
+    let of_era = y - era * 400
+    let m = if month > 2 { month - 3 } else { month + 9 }
+    let of_year = (153 * m + 2) / 5 + day - 1
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+pub fn local(at: f64) -> Local needs { std.sys.Clock } {
+    let offset = offset_at(at)
+    let t = at.floor().to_i64() + offset
+    let days = floor_div(t, 86_400)
+    let left = t - days * 86_400
+    let z = days + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    let week = (days + 3) % 7
+    Local {
+        year, month, day: doy - (153 * mp + 2) / 5 + 1, hour: left / 3600, minute: left / 60 % 60, second: left % 60
+        weekday: if week < 0 { week + 7 } else { week }, yday: days - days_of(year, 1, 1) + 1, at, offset
+    }
+}
+pub fn here() -> Local needs { std.sys.Clock } { local(wall()) }
+/// O instante de uma data e hora daqui.
+pub fn moment(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> f64 needs { std.sys.Clock } {
+    let t = (days_of(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second).to_f64()
+    t - offset_at(t - offset_at(t).to_f64()).to_f64()
+}
+pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+pub fn Local.hhmm(l: Local) -> str { "${two(l.hour)}:${two(l.minute)}" }
+pub fn Local.ddmm(l: Local) -> str { "${two(l.day)}/${two(l.month)}" }
+fn is_leap(year: i64) -> bool { (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 }
+pub fn days_in(year: i64, month: i64) -> i64 { match month { 2 => if is_leap(year) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 } }
+
+/// Uma data ISO 8601 em segundos desde 1970. Sem fuso, é a hora daqui.
+pub fn iso_moment(text: str) -> Option<f64> needs { std.sys.Clock } {
+    let b = bytes_of(text)
+    if b.len() < 10 || b[4] != '-' || b[7] != '-' { return .None }
+    let year = digits(b, 0, 4)
+    let month = digits(b, 5, 2)
+    let day = digits(b, 8, 2)
+    if year < 1 || month < 1 || month > 12 || day < 1 || day > days_in(year, month) { return .None }
+    let hour: i64 = 0
+    let minute: i64 = 0
+    let second: i64 = 0
+    let part: f64 = 0.0
+    let i: u64 = 10
+    if b.len() > 10 {
+        if b.len() < 16 || b[13] != ':' { return .None }
+        hour = digits(b, 11, 2)
+        minute = digits(b, 14, 2)
+        i = 16
+        if b.len() > 16 && b[16] == ':' {
+            second = digits(b, 17, 2)
+            i = 19
+            if i < b.len() && (b[i] == '.' || b[i] == ',') {
+                i += 1
+                let unit: f64 = 0.1
+                while i < b.len() && b[i] >= '0' && b[i] <= '9' {
+                    part += unit * (b[i] - '0').to_f64()
+                    unit /= 10.0
+                    i += 1
+                }
+            }
+        }
+        if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 { return .None }
+    }
+    if i >= b.len() { return .Some(moment(year, month, day, hour, minute, second) + part) }
+    let base = (days_of(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second).to_f64() + part
+    if b[i] == 'Z' && i + 1 == b.len() { return .Some(base) }
+    if b[i] != '+' && b[i] != '-' { return .None }
+    let h = digits(b, i + 1, 2)
+    let m = if i + 3 < b.len() && b[i + 3] == ':' { digits(b, i + 4, 2) } else if i + 5 <= b.len() { digits(b, i + 3, 2) } else { 0 }
+    if h < 0 || m < 0 { return .None }
+    let shift = (h * 3600 + m * 60).to_f64()
+    .Some(if b[i] == '+' { base - shift } else { base + shift })
+}
+/// `n` algarismos a partir de `at`, ou -1.
+fn digits(b: [u8], at: u64, n: u64) -> i64 {
+    if at + n > b.len() { return -1 }
+    let v: i64 = 0
+    for i in at..at + n {
+        if b[i] < '0' || b[i] > '9' { return -1 }
+        v = v * 10 + (b[i] - '0').to_i64()
+    }
+    v
+}
+
+// --- registro e arquivos
+
+pub fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+/// Uma linha no registro, com a hora e quem fala.
+pub fn note(who: str, line: str) needs { std.sys.Stdio, std.sys.Clock } {
+    let l = here()
+    let ms = ((l.at - l.at.floor()) * 1000.0).to_i64()
+    std.sys.Stdio.eprintln("${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}:${two(l.second)},${if ms < 100 { "0" } else { "" }}${two(ms)} $who $line")
+}
+pub fn tenths(x: f64) -> str { std.text.fmt_f64_fixed_ties_even(x, 1) }
+pub fn cents(x: f64) -> str { std.text.fmt_f64_fixed_ties_even(x, 2) }
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "." }
+/// Grava por inteiro ou nada: escreve ao lado e troca. A máscara do processo deixa só o dono ler.
+pub fn write_whole(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
+    let done = try {
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        std.sys.Fs.write_atomic(path, data)?
+    }
+    done is .Ok(_)
+}
+pub fn read_json(path: str) -> Option<J> needs { std.sys.Fs } { parsed(std.sys.Fs.read(path) catch { _ => return .None }) }
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+// --- o sorteio
+
+pub struct Dice { rng: std.rand.Rng }
+pub fn Dice.new() -> Dice needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(8) ?? [7, 3, 9, 1, 4, 8, 2, 6]
+    let seed: u64 = 0
+    for v in b { seed = (seed << 8) | v.to_u64() }
+    Dice { rng: std.rand.seeded(seed) }
+}
+pub fn Dice.unit(mut d: Dice) -> f64 { d.rng.unit() }
+pub fn Dice.between(mut d: Dice, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * d.rng.unit() }
+pub fn Dice.below(mut d: Dice, n: u64) -> u64 { if n == 0 { 0 } else { d.rng.below(n) } }
+pub fn Dice.pick(mut d: Dice, from: [str]) -> str { if from.len() == 0 { "" } else { from[d.below(from.len())].clone() } }
+/// Um dos que não são `last`.
+pub fn Dice.other(mut d: Dice, from: [str], last: str) -> str {
+    let left: Vec<str> = []
+    for t in from { if t != last { left.push(t.clone()) } }
+    d.pick(left)
+}
+/// `n` letras de um número ao acaso.
+pub fn hex_name(n: u64) -> str needs { std.sys.Random } {
+    let out = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(n / 2) ?? [] { out.push_hex(b.to_u64(), 2, .Lower) }
+    text_of(out.view_of())
+}
+
+/// O `random.Random("texto")` do Python: a mesma semente dá os mesmos números nos dois. O humor de cada dia nasce daqui.
+pub struct Twister { mt: Vec<u32>, at: u64 }
+@overflow(wrap)
+pub fn Twister.of(seed: str) -> Twister {
+    let raw = bytes_of(seed).to_vec()
+    for b in std.crypto.sha512(seed) { raw.push(b) }
+    // O número é lido do maior para o menor; as chaves, de 32 em 32 bits, do menor para o maior.
+    let keys: Vec<u32> = []
+    let i = raw.len()
+    while i > 0 {
+        let word: u32 = 0
+        for k in 0u32..4 {
+            if i == 0 { break }
+            i -= 1
+            word |= raw[i].to_u32() << (k * 8)
+        }
+        keys.push(word)
+    }
+    while keys.len() > 1 && keys[keys.len() - 1] == 0 { keys.truncate(keys.len() - 1) }
+    let mt: Vec<u32> = [19_650_218]
+    for n in 1u32..624 {
+        let last = mt[n.to_u64() - 1]
+        mt.push(1_812_433_253u32 * (last ^ (last >> 30)) + n)
+    }
+    let a: u64 = 1
+    let j: u64 = 0
+    for k in 0..std.num.max(624, keys.len()) {
+        mt[a] = (mt[a] ^ ((mt[a - 1] ^ (mt[a - 1] >> 30)) * 1_664_525u32)) + keys[j] + j.to_u32()
+        a += 1
+        j += 1
+        if a >= 624 {
+            mt[0] = mt[623]
+            a = 1
+        }
+        if j >= keys.len() { j = 0 }
+    }
+    for k in 0..623 {
+        mt[a] = (mt[a] ^ ((mt[a - 1] ^ (mt[a - 1] >> 30)) * 1_566_083_941u32)) - a.to_u32()
+        a += 1
+        if a >= 624 {
+            mt[0] = mt[623]
+            a = 1
+        }
+    }
+    mt[0] = 0x8000_0000
+    Twister { mt, at: 624 }
+}
+@overflow(wrap)
+priv fn Twister.next(mut t: Twister) -> u32 {
+    if t.at >= 624 {
+        for k in 0..624 {
+            let y = (t.mt[k] & 0x8000_0000) | (t.mt[(k + 1) % 624] & 0x7fff_ffff)
+            t.mt[k] = t.mt[(k + 397) % 624] ^ (y >> 1) ^ (if y & 1 == 1 { 0x9908_b0dfu32 } else { 0u32 })
+        }
+        t.at = 0
+    }
+    let y = t.mt[t.at]
+    t.at += 1
+    y ^= y >> 11
+    y ^= (y << 7) & 0x9d2c_5680
+    y ^= (y << 15) & 0xefc6_0000
+    y ^ (y >> 18)
+}
+pub fn Twister.between(mut t: Twister, lo: f64, hi: f64) -> f64 {
+    let a = (t.next() >> 5).to_f64()
+    let b = (t.next() >> 6).to_f64()
+    lo + (hi - lo) * ((a * 67_108_864.0 + b) / 9_007_199_254_740_992.0)
+}
+
+// --- expressões regulares
+
+pub struct Re { m: regex.PcreMatcher }
+pub struct Span { lo: u64, hi: u64 }
+/// Uma expressão, com a grafia e o sentido do Python.
+pub fn Re.new(pattern: str) -> Re fails { Broken } { Re { m: regex.compile_pcre(pattern) catch { e => fail Broken { what: "expressão recusada: $pattern: ${e.why}" } } } }
+pub fn Re.has(r: Re, text: str) -> bool { regex.PcreMatcher.is_match(r.m, text) }
+/// Onde está cada grupo do primeiro achado a partir de `from`; o 0 é o achado inteiro.
+pub fn Re.groups(r: Re, text: str, from: u64) -> Option<Vec<Option<Span>>> {
+    let .Some(found) = regex.PcreMatcher.captures_at(r.m, text, from) else { return .None }
+    let out: Vec<Option<Span>> = []
+    for g in found { out.push(if g is .Some(s) { .Some(Span { lo: s.lo, hi: s.hi }) } else { .None }) }
+    .Some(out)
+}
+pub fn Re.find(r: Re, text: str, from: u64) -> Option<Span> {
+    let .Some(g) = regex.PcreMatcher.find_at(r.m, text, from) else { return .None }
+    .Some(Span { lo: g.lo, hi: g.hi })
+}
+/// Todos os achados, um depois do outro.
+pub fn Re.all(r: Re, text: str) -> Vec<Vec<Option<Span>>> {
+    let out: Vec<Vec<Option<Span>>> = []
+    let at: u64 = 0
+    while at <= text.len() {
+        let .Some(g) = r.groups(text, at) else { break }
+        let whole = g.get_cloned(0) ?? .None
+        let .Some(w) = whole else { break }
+        at = if w.hi > w.lo { w.hi } else { next_char(text, w.hi) }
+        out.push(g)
+    }
+    out
+}
+fn next_char(text: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < text.len() && !text.is_char_boundary(i) { i += 1 }
+    i
+}
+/// O texto do grupo `n`; vazio quando ele não participou.
+pub fn part(text: str, groups: Vec<Option<Span>>, n: u64) -> str { if (groups.get_cloned(n) ?? .None) is .Some(s) { text[s.lo..s.hi].clone() } else { "" } }
+/// Troca cada achado por `with`.
+pub fn Re.replace(r: Re, text: str, with: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for g in r.all(text) {
+        if (g.get_cloned(0) ?? .None) is .Some(w) {
+            out.push(text[from..w.lo])
+            out.push(with)
+            from = w.hi
+        }
+    }
+    out.push(text[from..])
+    out
+}
+/// Os pedaços entre um achado e outro.
+pub fn Re.split(r: Re, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for g in r.all(text) {
+        if (g.get_cloned(0) ?? .None) is .Some(w) {
+            if w.hi == w.lo { continue }
+            out.push(text[from..w.lo].clone())
+            from = w.hi
+        }
+    }
+    out.push(text[from..].clone())
+    out
+}
+pub fn escaped(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if u < 0x80 && !is_word(c) { out.push("\\") }
+        std.text.push_char(mut out, c)
+    }
+    out
+}

@@ -149,10 +149,10 @@ pub fn Ending.features(e: Ending, audio: [f32]) -> Vec<f32> {
     for v in out { seen.push(((std.num.max(v, most - 8.0) + 4.0) / 4.0).to_f32()) }
     seen
 }
-pub fn Ending.odds(e: Ending, audio: [f32]) -> f64 needs { Ort } fails { Broken } {
+pub fn Ending.odds(e: Ending, audio: [f32]) -> f64 needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let ask = e.model.ask()
     ask.f32s("input_features", [1, 80, 800], e.features(audio))
-    ask.run()?
+    ask.run_far()?
     defer ask.end()
     ask.first()?[0].to_f64()
 }

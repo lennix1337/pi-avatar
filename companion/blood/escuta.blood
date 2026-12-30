@@ -6,7 +6,7 @@ priv const MOST_PER_STEP: u64 = 10
 
 pub struct Listener { bank: Vec<f64>, fft: Fft, window: Vec<f64>, encoder: Model, joint: Model, vocab: Vec<str>, blank: u64 }
 
-fn open_listener(folder: str, threads: i32) -> Listener needs { Ort, std.sys.Fs } fails { Broken } {
+fn open_listener(folder: str, threads: i32) -> Listener needs { Heavy, std.sys.Poll, std.sys.Fs } fails { Broken } {
     let text = std.sys.Fs.read_text("$folder/vocab.txt") catch { _ => fail Broken { what: "sem o vocabulário da escuta" } }
     let vocab: Vec<str> = []
     let blank: u64 = 0
@@ -62,12 +62,12 @@ fn Listener.mels(l: Listener, audio: [f32]) -> (Vec<f32>, u64) {
 }
 
 /// O texto do que foi dito em `audio`, a 16 kHz.
-fn Listener.hear(l: Listener, audio: [f32]) -> str needs { Ort } fails { Broken } {
+fn Listener.hear(l: Listener, audio: [f32]) -> str needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let (features, frames) = l.mels(audio)
     let second = l.encoder.ask()
     second.f32s("audio_signal", [1, 128, (features.len() / 128).to_i64()], features)
     second.i64s("length", [1], [frames.to_i64()])
-    second.run()?
+    second.run_far()?
     defer second.end()
     let (seen, size) = second.out("outputs")?
     let steps = second.out_i64("encoded_lengths")?[0].to_u64()

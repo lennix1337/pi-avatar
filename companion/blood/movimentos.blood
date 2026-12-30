@@ -1,0 +1,179 @@
+/// O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Corpo livre").
+namespace cerebro
+
+priv const KEEP: u64 = 30              // movimentos guardados
+priv const IN_PROMPT: u64 = 14         // nomes que ela relembra em cada sessão
+priv const OWN_ODDS: f64 = 0.22        // entre as vezes em que falaria sozinha, quantas viram um movimento dela
+priv const SHOW_IDS: i64 = 1_000_000   // longe da numeração de `sound` e `launch`, que também respondem com `did`
+
+pub struct Named { name: str, how: str, used: i64 }
+/// Os movimentos que ela batizou, em palavras, ao lado da memória. `how`: o último, para "de novo". `last`: a frase que ainda aceita uma etiqueta solta; `riders`: as que esperam por ela.
+pub struct Moves { path: str, items: Vec<Named> = [], ids: i64 = 0, shown: Option<(i64, str)> = .None, failed: str = "", how: str = "", moved: bool = false, may_show: bool = false, last: u64 = 0, out: bool = false, riders: Vec<Segment> = [] }
+
+pub fn Moves.open(path: str) -> Moves needs { std.sys.Fs } {
+    let m = Moves { path: path.clone() }
+    for i in (read_json(path) ?? .Null).items() {
+        if !i.has("name") || !i.has("how") {
+            m.items = []
+            break
+        }
+        m.items.push(Named { name: i.get("name").shown(), how: i.get("how").shown(), used: i.whole("used") ?? 0 })
+    }
+    m.items = last_of(m.items, KEEP)
+    m
+}
+priv fn Moves.save(m: Moves) needs { World } {
+    let all: Vec<J> = []
+    for i in m.items { all.push(obj([("name", js(i.name)), ("how", js(i.how)), ("used", .Int(i.used))])) }
+    let _ = write_whole(m.path, J.Arr(all).lines())
+}
+/// Um nome só, uma descrição só; cheio, sai o que ela menos usa.
+priv fn Moves.keep(mut m: Moves, name: str, how: str) needs { World } {
+    let name = cut(squeeze(name), 40)
+    let how = cut(squeeze(how), 240)
+    let used: i64 = 0
+    let left: Vec<Named> = []
+    let found = false
+    for i in m.items {
+        if !found && plain(i.name) == plain(name) {
+            found = true
+            used = i.used
+        } else if plain(i.how) != plain(how) { left.push(i.clone()) }
+    }
+    if left.len() >= KEEP {
+        let least: u64 = 0
+        for i in 0..left.len() { if left[i].used < left[least].used { least = i } }
+        let _ = try { left.remove(least)? }
+    }
+    left.push(Named { name, how, used: used + 1 })
+    m.items = left
+    m.save()
+}
+/// O movimento chamado por `text`, e o que sobrou dele: "pose de detetive rápido 2x" → a pose e "rápido 2x".
+priv fn Moves.find(mut m: Moves, text: str) -> Option<(Named, str)> needs { World } {
+    let asked = plain(text)
+    let best: Option<u64> = .None
+    for i in 0..m.items.len() {
+        let key = plain(m.items[i].name)
+        if !asked.starts_with(key) { continue }
+        let rest = asked[key.len()..].clone()
+        let ends = true
+        for c in rest.chars() {
+            let u: u32 = c
+            ends = !is_word(c) || u == 0x5f
+            break
+        }
+        if ends && (best is .None || chars_in(m.items[i].name) > chars_in(m.items[best ?? 0].name)) { best = .Some(i) }
+    }
+    let .Some(at) = best else { return .None }
+    let one = m.items[at].clone()
+    one.used += 1
+    let _ = try { m.items.remove(at)? }
+    m.items.push(one.clone())
+    m.save()
+    .Some((one.clone(), stripped(asked[plain(one.name).len()..].clone(), " ,;:=")))
+}
+priv fn Moves.names(m: Moves) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in last_of(m.items, IN_PROMPT) { out.push(i.name.clone()) }
+    out
+}
+
+pub fn Moves.make(mut m: Moves, a: Anatomy, text: str) -> Option<J> needs { World } {
+    m.ids += 1
+    let id = "m${m.ids}"
+    let (name, how) = parted(text, "=")
+    name = trimmed(name)
+    how = trimmed(how)
+    let made: Option<J> = .None
+    if text.contains("=") {
+        made = a.compile(how, id, name)
+        if made is .Some(_) && !name.is_empty() { m.keep(name, how) }
+    } else if !m.how.is_empty() && a.more[AGAIN].has(plain(text)) {
+        how = m.how.clone()
+        made = a.compile("$how, ${plain(text)}", id, "")
+    } else if m.find(text) is .Some(found) {
+        how = found.0.how.clone()
+        made = a.compile(if found.1.is_empty() { how.clone() } else { "$how, ${found.1}" }, id, found.0.name)
+    } else {
+        how = text.clone()
+        made = a.compile(text, id, "")
+    }
+    if made is .Some(_) { m.how = how } else { note("companion.movimentos", "movimento sem nada que o corpo conheça (${chars_in(text)} letras)") }
+    made
+}
+pub fn Moves.begin(mut m: Moves, may_show: bool) {
+    m.moved = false
+    m.may_show = may_show
+    m.last = 0
+    m.out = false
+    m.riders.clear()
+}
+/// Uma etiqueta sem frase própria acompanha a frase anterior: já no ar, sai agora; ainda na fila, espera por ela. Diz se foi o caso, e o que mandar agora.
+pub fn Moves.ride(mut m: Moves, a: Anatomy, seg: Segment) -> (bool, Option<J>) needs { World } {
+    if !seg.text.is_empty() || !seg.laugh.is_empty() {
+        m.last = seg.id
+        m.out = false
+        return (false, .None)
+    }
+    if m.last == 0 || (seg.moves.len() == 0 && seg.show.is_empty()) { return (false, .None) }
+    if m.out { return (true, m.perform(a, seg)) }
+    m.riders.push(Segment { id: m.last, moves: seg.moves.clone(), show: seg.show.clone() })
+    (true, .None)
+}
+/// O que mandar ao corpo com esta frase. Só um por vez: outro na mesma frase substituiria este antes de ele aparecer.
+pub fn Moves.perform(mut m: Moves, a: Anatomy, seg: Segment) -> Option<J> needs { World } {
+    if seg.id == m.last { m.out = true }
+    let moves = seg.moves.clone()
+    let what = seg.show.clone()
+    for r in m.riders { if r.id == seg.id {
+        for x in r.moves { moves.push(x.clone()) }
+        if what.is_empty() { what = r.show.clone() }
+    } }
+    let made: Option<J> = if !what.is_empty() && m.may_show { .Some(m.show(what)) } else if moves.len() > 0 { m.make(a, moves[0]) } else { .None }
+    if made is .Some(_) { m.moved = true }
+    made
+}
+priv fn Moves.show(mut m: Moves, text: str) -> J {
+    let (what, how) = parted(text, "|")
+    what = unquoted(what)
+    let to = match plain(what) { "cursor" | "mouse" => obj([("cursor", .Bool(true))]), "janela" => obj([("window", .Bool(true))]), _ => obj([("text", js(cut(what, 80)))]) }
+    let way = match plain(unquoted(how)) { "encostar" | "encosta" | "tocar" => "touch", "espiar" | "espia" => "peek", "olhar" | "olha" => "look", _ => "point" }
+    m.ids += 1
+    m.shown = .Some((SHOW_IDS + m.ids, cut(what, 80)))
+    obj([("t", js("show")), ("id", .Int(SHOW_IDS + m.ids)), ("to", to), ("how", js(way))])
+}
+/// Sem espaços e aspas nas pontas.
+fn unquoted(text: str) -> str {
+    let out = text.clone()
+    while true {
+        let before = out.len()
+        for m in [" ", "\"", "“", "”", "'"] {
+            if out.starts_with(m) { out = out[m.len()..].clone() }
+            if out.ends_with(m) { out = out[0..out.len() - m.len()].clone() }
+        }
+        if out.len() == before { break }
+    }
+    out
+}
+/// A resposta do corpo a um `show`. Falso quando o `did` não era daqui.
+pub fn Moves.did(mut m: Moves, msg: J) -> bool {
+    let .Some(shown) = m.shown.clone() else { return false }
+    if !(msg.get("id") is .Int(n) && n == shown.0) { return false }
+    m.shown = .None
+    if !msg.yes("ok") { m.failed = "você tentou mostrar ${quoted(shown.1)} na tela dele e não deu: ${cut(if msg.truthy("why") { msg.get("why").shown() } else { "não achei" }, 80)}. Não diga que mostrou" }
+    true
+}
+pub fn Moves.context(mut m: Moves) -> Vec<str> {
+    let failed = std.mem.take(mut m.failed)
+    if failed.is_empty() { [] } else { [failed] }
+}
+/// Os nomes que ela pode repetir, para o começo da sessão.
+pub fn Moves.memory(m: Moves) -> str { if m.items.len() > 0 { "[seus movimentos guardados, para repetir com [corpo: nome]: ${std.text.join(m.names(), ", ")}]\n" } else { "" } }
+/// Às vezes, no lugar de puxar assunto, ela só se mexe. Ocupa a vez da fala: nunca é mais agitação.
+pub fn Moves.whim(m: Moves, mut d: Dice) -> Option<Trigger> {
+    if d.unit() >= OWN_ODDS { return .None }
+    let names = m.names()
+    if names.len() > 0 && d.unit() < 0.4 { return .Some(trigger("silence", "ninguém falou durante um tempo. Faça ${quoted(d.pick(names))} ou uma variação dele, com [corpo: ...] logo depois de no máximo quatro palavras, para você mesma")) }
+    .Some(trigger("silence", "ninguém falou durante um tempo. Invente um movimento novo do seu jeito, sobre como você está agora, e dê um nome a ele: no máximo quatro palavras, e logo depois [corpo: nome = ...]"))
+}

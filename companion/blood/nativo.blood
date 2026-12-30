@@ -30,8 +30,8 @@ pub struct Model { handle: u64 }
 pub struct Asked { model: Model, call: u64, fine: bool }
 pub struct Broken { what: str }
 
-fn open_model(path: str, intra: i32, inter: i32) -> Model needs { Ort } fails { Broken } {
-    let handle = Ort.model(std.bytes.of_str(path), intra, inter)
+fn open_model(path: str, intra: i32, inter: i32) -> Model needs { Heavy, std.sys.Poll } fails { Broken } {
+    let handle = done(Heavy.model(std.bytes.of_str(path), intra, inter))
     if handle == 0 { fail Broken { what: "sem o modelo $path" } }
     Model { handle }
 }
@@ -41,6 +41,13 @@ fn Asked.i64s(mut a: Asked, name: str, shape: [i64], data: [i64]) needs { Ort } 
 fn Asked.i32s(mut a: Asked, name: str, shape: [i64], data: [i32]) needs { Ort } { a.fine = Ort.put_i32(a.call, std.bytes.of_str(name), shape, data) != 0 && a.fine }
 fn Asked.run(mut a: Asked) needs { Ort } fails { Broken } {
     if !a.fine || Ort.run(a.model.handle, a.call) == 0 {
+        a.end()
+        fail Broken { what: "o modelo não respondeu" }
+    }
+}
+/// O mesmo, para o que leva muitos milissegundos.
+fn Asked.run_far(mut a: Asked) needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
+    if !a.fine || done(Heavy.run(a.model.handle, a.call)) == 0 {
         a.end()
         fail Broken { what: "o modelo não respondeu" }
     }

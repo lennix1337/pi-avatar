@@ -1,0 +1,146 @@
+/// O texto que chega em pedaços vira frases, e as etiquetas da persona saem dele: emoção, gesto, idioma, riso, movimento, comando.
+namespace cerebro
+
+pub const EMOTIONS: [str; 13] = ["neutral", "happy", "angry", "sad", "relaxed", "surprised", "smug", "teasing", "embarrassed", "bored", "excited", "confused", "serious"]
+pub const GESTURES: [str; 101] = [
+    "nod", "shake", "tilt", "laugh", "shrug", "lean_in", "look_away", "wave", "cheer", "clap", "point", "bow", "shy",
+    "surprised", "hands_on_hips", "arms_crossed", "peace", "heart", "dance", "dance_sway", "pout", "giggle",
+    "facepalm", "sulk", "gasp", "relief", "eureka", "hide_face", "stomp", "yawn", "sneeze", "wipe_tear", "proud",
+    "wink", "shiver", "swoon", "pray", "nervous", "determined", "fist_pump", "jump_joy", "sigh", "mind_blown",
+    "scheming", "cover_ears", "trust_me", "firm_nod", "take_charge", "ice_flakes", "ice_flower", "ice_crystal",
+    "ice_breath", "ice_guard", "ice_shatter", "ice_lance", "ice_snow", "ice_arms", "ice_scythe", "ice_spirits", "whisper", "secret",
+    "count_three", "stop", "come_here", "wait_sec", "thumbs_up", "finger_wag", "salute", "blow_kiss", "high_five",
+    "offer", "ta_da", "tiny_bit", "finger_heart", "hear_me", "curtsy", "type", "read", "write_note", "magnify",
+    "carry", "check_time", "headphones", "phone_call", "show_screen", "celebrate_sale", "tick_off", "sip",
+    "sort_cards", "twirl", "dance_bounce", "dance_point", "dance_wave", "side_stretch", "cat", "look_far",
+    "air_guitar", "orb_conjure", "orb_spin", "orb_toss", "orb_stretch",
+]
+priv const MORE_GESTURES: [str; 5] = ["orb_peek", "orb_warm", "orb_hug", "orb_poke", "orb_balance"]
+pub fn is_gesture(name: str) -> bool { among(GESTURES, name) || among(MORE_GESTURES, name) }
+pub fn is_emotion(name: str) -> bool { among(EMOTIONS, name) }
+
+/// Uma frase falada, já sem etiquetas, com o que ela pediu.
+pub struct Segment { id: u64 = 0, text: str = "", emotion: Option<str> = .None, gestures: Vec<str> = [], lang: str = "", laugh: str = "", moves: Vec<str> = [], show: str = "", commands: Vec<(str, str)> = [] }
+
+/// As expressões das frases e das etiquetas.
+pub struct Cuts { end: Re, tag_only: Re, alone: Re, abbreviation: Re, open_tag: Re, tag: Re, body: Re, command: Re, stray: Re }
+pub fn Cuts.new() -> Cuts fails { Broken } {
+    Cuts {
+        end: Re.new(r"[.!?…]+[\x22')\]]*(?=\s|\[)|[!?]+[\x22')\]]*$|\n+")?
+        tag_only: Re.new(r"\[[^\[\]]*\]")?
+        alone: Re.new(r"(?i)\[\s*(?:risad(?:a|inha)\s*\]|(?:corpo|mostrar)\b)")?
+        abbreviation: Re.new(r"(?i)(?:^|[^\w])(?:dr|dra|sr|sra|srta|prof|profa|eng|av|ex|ilmo|ilma|exmo|exma|sta|cel|gen|dep|sgt|maj|brig|alm|mons|pe|sto|fr|a\.m|p\.m)\.$")?
+        open_tag: Re.new(r"\[[^\[\]]*(?:\]|$)")?
+        tag: Re.new(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")?
+        body: Re.new(r"(?i)\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))")?
+        command: Re.new(r"(?i)\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|magia|arquivo|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]")?
+        stray: Re.new(r"\[[^\[\]\n]{1,30}\]")?
+    }
+}
+priv fn alias(name: str) -> str {
+    match name {
+        "laughs" => "laugh"
+        "smirk" => "smug"
+        "tease" => "teasing"
+        "blush" | "shy" => "embarrassed"
+        "sleepy" => "bored"
+        "thinking" => "confused"
+        "lean" => "lean_in"
+        "lookaway" => "look_away"
+        _ => name.clone()
+    }
+}
+pub fn Cuts.segment(c: Cuts, raw: str) -> Segment {
+    let out = Segment {}
+    for g in c.body.all(raw) {
+        let name = lower(part(raw, g, 1))
+        let text = trimmed(part(raw, g, 2))
+        if text.is_empty() { text = trimmed(part(raw, g, 3)) }
+        if text.is_empty() { continue }
+        if name == "corpo" { out.moves.push(text) } else if out.show.is_empty() { out.show = text }
+    }
+    let left = c.body.replace(raw, " ")
+    for g in c.command.all(left) { out.commands.push((lower(part(left, g, 1)), part(left, g, 2))) }
+    left = c.command.replace(left, " ")
+    for g in c.tag.all(left) {
+        let head = alias(lower(part(left, g, 1)))
+        let tail = lower(part(left, g, 2))
+        if !is_gesture(tail) { tail = alias(tail) }
+        if (head == "gesture" || head == "gesto") && is_gesture(tail) { out.gestures.push(tail) } else if (head == "emotion" || head == "emocao" || head == "emoção") && is_emotion(tail) {
+            if out.emotion is .None { out.emotion = .Some(tail) }
+        } else if tail.is_empty() && (head == "risadinha" || head == "risada") { out.laugh = head } else if tail.is_empty() && is_emotion(head) {
+            if out.emotion is .None { out.emotion = .Some(head) }
+        } else if tail.is_empty() && is_gesture(head) { out.gestures.push(head) } else if head == "lang" && tail.len() == 2 { out.lang = tail }
+    }
+    out.text = squeeze(c.stray.replace(c.tag.replace(left, " "), " "))
+    out
+}
+
+priv const MIN_CHARS: u64 = 10
+priv const MAX_CHARS: u64 = 160
+
+/// Junta os pedaços e solta cada frase assim que ela está pronta.
+pub struct Chunker { buf: str = "" }
+priv fn Cuts.visible(c: Cuts, text: str) -> str { trimmed(c.tag_only.replace(text, "")) }
+pub fn Chunker.feed(mut k: Chunker, c: Cuts, delta: str) -> Vec<str> {
+    k.buf.push(delta)
+    let out: Vec<str> = []
+    while k.take(c) is .Some(sentence) { out.push(sentence) }
+    out
+}
+pub fn Chunker.flush(mut k: Chunker, c: Cuts) -> Vec<str> {
+    let rest = trimmed(k.buf)
+    k.buf = ""
+    if !c.visible(rest).is_empty() || c.alone.has(rest) { [rest] } else { [] }
+}
+priv fn count(text: str, mark: u8) -> u64 {
+    let n: u64 = 0
+    for b in bytes_of(text) { if b == mark { n += 1 } }
+    n
+}
+priv fn Chunker.take(mut k: Chunker, c: Cuts) -> Option<str> {
+    let buf = k.buf.clone()
+    for g in c.end.all(buf) {
+        let end = if (g.get_cloned(0) ?? .None) is .Some(w) { w.hi } else { continue }
+        let candidate = buf[0..end].clone()
+        // Uma etiqueta aberta no meio da frase não pode ser cortada.
+        if count(candidate, '[') != count(candidate, ']') || c.abbreviation.has(candidate) { continue }
+        let seen = c.visible(candidate)
+        // "Ué?" e "Não!" são curtas mas completas; só o ponto simples espera.
+        if chars_in(seen) < MIN_CHARS && !seen.contains("!") && !seen.contains("?") { continue }
+        let rest = buf[end..].clone()
+        while rest.starts_with(" ") || rest.starts_with("\t") { rest = rest[1..].clone() }
+        k.buf = rest
+        return .Some(trimmed(candidate))
+    }
+    if chars_in(c.visible(buf)) > MAX_CHARS {
+        // A vírgula de dentro de uma etiqueta não é lugar de cortar.
+        let hidden: Vec<Span> = []
+        let extra: u64 = 0
+        for g in c.open_tag.all(buf) { if (g.get_cloned(0) ?? .None) is .Some(w) {
+            extra += chars_in(buf[w.lo..w.hi])
+            hidden.push(w)
+        } }
+        let cut_at: Option<u64> = .None
+        let nth: u64 = 0
+        let place: u64 = 0
+        for x in buf.char_indices() {
+            let at = x.0
+            if nth + 2 > MAX_CHARS + extra { break }
+            let covered = false
+            for h in hidden { if at >= h.lo && at < h.hi { covered = true } }
+            let here: view str = buf[at..]
+            if !covered && (here.starts_with(", ") || here.starts_with("; ") || (here.starts_with(" — ") && nth + 3 <= MAX_CHARS + extra)) {
+                cut_at = .Some(at)
+                place = nth
+            }
+            nth += 1
+        }
+        if cut_at is .Some(at) && place > 40 {
+            let next = at + 1
+            k.buf = left_trimmed(buf[next..].clone())
+            return .Some(trimmed(buf[0..next].clone()))
+        }
+    }
+    .None
+}

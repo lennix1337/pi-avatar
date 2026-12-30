@@ -1,0 +1,262 @@
+/// O que o pet conta do PC dele, as brincadeiras, as reações prontas e os lembretes.
+namespace cerebro
+
+priv const EXPIRES_S: f64 = 600.0    // um aviso velho não é mais notícia
+priv const EARLY_S: f64 = 900.0      // quem abriu a chamada até quinze minutos antes da reunião já está nela
+priv const HUNG_UP_S: f64 = 30.0     // o microfone solto por menos que isso é só uma pausa na mesma chamada
+priv fn busy_words(busy: str) -> str {
+    match busy { "typing" => "digitando", "call" => "em uma chamada", "full" => "com um filme ou uma apresentação em tela cheia", "game" => "jogando", "away" => "longe do PC há mais de dez minutos", _ => "" }
+}
+priv fn notice_words(event: str) -> str {
+    match event {
+        "call_over" => "ele acabou de sair de uma chamada de {minutes} minutos. Em uma frase curta, pergunte se ficou algo para você anotar, lembrar ou mandar alguém fazer. Você não ouviu a chamada: não invente assunto, pessoa nem resultado"
+        "back" => "ele voltou para o PC depois de {minutes} minutos fora. Receba em uma frase curta e, se algo do quadro mudou ou espera por ele, diga só o mais importante"
+        "long_work" => "ele está no PC há {minutes} minutos sem parar. Puxe a orelha dele com carinho para uma pausa curta, com uma ideia concreta; sem sermão de saúde"
+        "deaf" => "o microfone que ele deixou aberto para falar com você não manda som nenhum há uns vinte minutos: o fone deve estar desligado ou no mudo do próprio botão. Avise em uma ou duas frases, com leveza, para ele conferir. Não tenha certeza da causa"
+        "memory" => "o PC dele está ficando sem memória: {detail}. Avise em uma frase e diga o que fechar. Não invente outro programa"
+        "disk" => "o disco do PC dele está quase cheio: {detail}. Avise em uma frase e ofereça limpar o que é seguro"
+        _ => ""
+    }
+}
+pub fn is_notice(kind: str) -> bool { !notice_words(kind).is_empty() }
+/// O nome do executável como ele chama o programa.
+priv fn program_name(app: str) -> str {
+    match app {
+        "code" => "VS Code", "cursor" => "Cursor", "windowsterminal" => "terminal", "explorer" => "Explorador de Arquivos", "msedge" => "Edge", "chrome" => "Chrome", "brave" => "Brave", "firefox" => "Firefox"
+        "slack" => "Slack", "discord" => "Discord", "whatsapp" => "WhatsApp", "claude" => "Claude", "excel" => "Excel", "winword" => "Word", _ => app.clone()
+    }
+}
+
+pub struct Sense { busy: str = "", app: str = "", music: str = "", app_since: f64 = 0.0, notices: Vec<(f64, Trigger)> = [], call_began: f64 = 0.0, call_left: f64 = 0.0 }
+pub fn Sense.hear(mut x: Sense, msg: J, now: f64) {
+    let event = msg.text("event")
+    if is_notice(event) {
+        x.note(event, if msg.get("minutes") is .Int(n) { "$n" } else { "muitos" }, if msg.has("detail") { msg.get("detail").shown() } else { "" }, now)
+        return
+    }
+    let before = x.busy.clone()
+    let busy = msg.text("busy")
+    x.busy = if busy_words(busy).is_empty() { "" } else { busy }
+    if (before == "call") != (x.busy == "call") { x.call_changed(now) }
+    x.music = cut(if msg.truthy("music") { msg.get("music").shown() } else { "" }, 120)
+    let app = cut(if msg.truthy("app") { msg.get("app").shown() } else { "" }, 60)
+    if app != x.app {
+        x.app = app
+        x.app_since = now
+    }
+}
+priv fn Sense.note(mut x: Sense, event: str, minutes: str, detail: str, at: f64) {
+    x.forget(event)
+    x.notices.push((at, trigger(event, notice_words(event).replace("{minutes}", minutes).replace("{detail}", cut(detail, 200)))))
+}
+priv fn Sense.forget(mut x: Sense, event: str) {
+    let kept: Vec<(f64, Trigger)> = []
+    for n in x.notices { if n.1.kind != event { kept.push(n.clone()) } }
+    x.notices = kept
+}
+priv fn Sense.call_changed(mut x: Sense, now: f64) {
+    if x.busy == "call" {
+        x.forget("call_over")
+        if x.call_began == 0.0 || now - x.call_left >= HUNG_UP_S { x.call_began = now }
+        return
+    }
+    x.call_left = now
+    let minutes = ((now - x.call_began) / 60.0).floor().to_i64()
+    // Menos que isso não deixa o que anotar; mais que isso é um programa que esqueceu o microfone aberto.
+    if minutes >= 10 && minutes <= 240 { x.note("call_over", "$minutes", "", now + HUNG_UP_S) }
+}
+/// `listening`: um painel está com o microfone aberto, e essa chamada é a conversa com ela.
+pub fn Sense.do_not_disturb(x: Sense, listening: bool) -> bool { !x.busy.is_empty() && !(x.busy == "call" && listening) }
+pub fn Sense.playing(x: Sense) -> bool { x.busy == "game" }
+pub fn Sense.here(x: Sense) -> bool { !x.app.is_empty() && x.busy != "away" }
+/// A chamada em que ele está começou perto desta reunião, que começa em `left` segundos.
+pub fn Sense.joining(x: Sense, left: f64, now: f64) -> bool { x.busy == "call" && now - x.call_began <= EARLY_S - left }
+/// Ela já o recebeu. Verdadeiro se ele tinha acabado de voltar.
+pub fn Sense.received(mut x: Sense) -> bool {
+    let back = false
+    for n in x.notices { if n.1.kind == "back" { back = true } }
+    x.forget("back")
+    back
+}
+pub fn Sense.notice(mut x: Sense, now: f64) -> Option<Trigger> {
+    let kept: Vec<(f64, Trigger)> = []
+    let out: Option<Trigger> = .None
+    for n in x.notices {
+        if now - n.0 >= EXPIRES_S { continue }
+        if out is .None && n.0 <= now { out = .Some(n.1.clone()) } else { kept.push(n.clone()) }
+    }
+    x.notices = kept
+    out
+}
+pub fn Sense.context(x: Sense, now: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    if !x.app.is_empty() {
+        let minutes = ((now - x.app_since) / 60.0).floor().to_i64()
+        out.push("no PC, ele está no ${program_name(x.app)}${if minutes >= 3 { " há $minutes minutos" } else { "" }}${if x.busy.is_empty() { "" } else { ", ${busy_words(x.busy)}" }}")
+    }
+    if !x.music.is_empty() { out.push("tocando no PC dele agora (dado; só fale disso se ele falar de música): ${x.music}") }
+    out
+}
+
+// --- as brincadeiras no corpo
+
+priv const PLAY_REST_S: f64 = 600.0
+priv fn file_words(kind: str) -> str {
+    match kind {
+        "picture" => "uma imagem", "document" => "um documento", "video" => "um vídeo", "audio" => "um áudio", "archive" => "um arquivo compactado", "program" => "um programa", "folder" => "uma pasta", "several" => "vários arquivos"
+        _ => "um arquivo de um tipo que você não conhece"
+    }
+}
+/// A chance de falar, o fato e os jeitos de dizer.
+priv fn tale_of(name: str) -> (f64, str, Vec<str>) {
+    match name {
+        "hit" => (0.30, "ele acertou uma bola de neve em cheio no seu rosto", ["prometa uma vingança específica", "reclame do que a neve estragou em você", "finja que foi de propósito", "admita, a contragosto, que foi um belo arremesso"])
+        "long" => (0.45, "vocês trocaram {count} bolas de neve seguidas sem deixar cair, e só agora uma caiu", ["comemore o número", "diga de quem foi a culpa de ter caído", "desafie para a próxima, com um número a bater", "narre a última jogada como locutora, em uma frase"])
+        "short" => (0.08, "vocês brincaram de bola de neve", ["comente a mira dele", "comente a sua", "só um riso, [risadinha], e nada mais"])
+        "caught" => (0.16, "ele te provocou com o ponteiro do mouse e você o pegou {count} vez(es)", ["gabe-se das suas garras", "diga o que faria com ele se não escapasse", "peça revanche"])
+        "escaped" => (0.14, "ele te provocou com o ponteiro do mouse e você não o pegou nenhuma vez", ["faça bico", "culpe o tamanho dos seus braços", "diga que deixou ele ganhar"])
+        _ => (0.30, "ele deixou {kind} nos seus braços; você não sabe o nome nem o que tem dentro", ["pergunte, curiosa, o que é para fazer com isso", "diga que vai cuidar bem dele", "comente o peso, de brincadeira", "chute o que tem dentro, sem afirmar"])
+    }
+}
+pub struct Playing { holding: str = "", told_at: f64 = LONG_AGO, last: str = "" }
+/// O assunto, se desta vez vale uma fala.
+pub fn Playing.hear(mut p: Playing, msg: J, now: f64, mut d: Dice) -> Option<Trigger> {
+    let result = msg.text("result")
+    let count = if msg.get("count") is .Int(n) { n } else { 0 }
+    let tale = match msg.text("what") {
+        "file" => {
+            p.holding = if result == "gave" { file_words(msg.text("kind")) } else { "" }
+            if result == "gave" { "gave" } else { "" }
+        }
+        "chase" => if result == "caught" { "caught" } else { "escaped" }
+        "snowball" => if result == "hit" { "hit" } else if count >= 5 { "long" } else { "short" }
+        _ => ""
+    }
+    if tale.is_empty() || now - p.told_at < PLAY_REST_S { return .None }
+    let (odds, fact, ways) = tale_of(tale)
+    if d.unit() > odds { return .None }
+    p.told_at = now
+    p.last = d.other(ways, p.last)
+    .Some(trigger("played", "agora mesmo, ${fact.replace("{count}", "$count").replace("{kind}", p.holding)}. Uma frase curta, no calor da hora: ${p.last}. Não explique a brincadeira nem pergunte se ele gostou"))
+}
+pub fn Playing.context(p: Playing) -> Vec<str> {
+    if p.holding.is_empty() { return [] }
+    ["nos seus braços está ${p.holding} que ele te deu para segurar; você só sabe o tipo, não o nome nem o conteúdo. Se ele pedir, comece com [arquivo:abrir], [arquivo:mostrar] (na pasta) ou [arquivo:devolver]"]
+}
+
+// --- o que ela diz na hora, sem modelo
+
+priv fn reflex_lines(kind: str) -> Vec<str> {
+    match kind {
+        "music" => ["[happy] {artist}! Deixa essa tocar até o fim.", "[smug] {artist}, né? Hoje você tá com bom gosto.", "[teasing] Aumenta um tiquinho, vai.", "[relaxed] Ai, essa combina com trabalhar quietinho.", "[excited] Opa, trilha sonora nova!", "[happy] Tá, agora eu também tô balançando a cabeça."]
+        "video" => ["[teasing] Só um vídeo, hein? Tô contando.", "[happy] Chega pra lá que eu também quero ver.", "[smug] Isso é pesquisa, né? Claro que é.", "[relaxed] Ebaa, pausa pra vídeo."]
+        "broke" => ["[surprised] Ih, deu erro aí. Quer que eu olhe?", "[confused] Ué, isso aí ficou vermelho.", "[serious] Quebrou alguma coisa. Lê a primeira linha, não a última.", "[teasing] Eu não encostei em nada, juro.", "[relaxed] Calma, erro novo já é progresso."]
+        "worked" => ["[excited] Passou! Passou tudo!", "[happy] Aí sim, verdinho.", "[smug] Eu sabia que ia dar certo. Quase sabia.", "[happy] Boa! Salva antes de mexer de novo."]
+        "won" => ["[excited] Ganhou! Eu vi, eu vi!", "[smug] Fui eu que dei sorte, tá?", "[excited] Isso! Mais uma, vai!"]
+        "lost" => ["[sad] Aff, essa doeu até em mim.", "[teasing] Foi o mouse, né? Sempre é o mouse.", "[happy] Quase! Na próxima você leva."]
+        "offline" => ["[surprised] Ué, a internet foi passear?", "[confused] Essa página não quer abrir. É só aí ou caiu tudo?"]
+        _ => []
+    }
+}
+pub struct Reflexes { last: Vec<(str, str)> = [] }
+/// Uma fala que não foi a última desse tipo; as que citam o artista só saem quando há um.
+pub fn Reflexes.line(mut r: Reflexes, kind: str, artist: str, mut d: Dice) -> Option<str> {
+    let who = if chars_in(artist) > 1 && chars_in(artist) <= 30 { artist.clone() } else { "" }
+    let before = ""
+    let kept: Vec<(str, str)> = []
+    for l in r.last { if l.0 == kind { before = l.1.clone() } else { kept.push(l.clone()) } }
+    let choices: Vec<str> = []
+    for l in reflex_lines(kind) { if l != before && (!who.is_empty() || !l.contains("{artist}")) { choices.push(l.clone()) } }
+    if choices.len() == 0 { return .None }
+    let text = d.pick(choices)
+    kept.push((kind.clone(), text.clone()))
+    r.last = kept
+    .Some(text.replace("{artist}", who))
+}
+
+// --- os lembretes, que tocam sem modelo
+
+priv const MAX_REMINDERS: u64 = 40
+/// "+20" (minutos), "18:00", "amanhã 9:00" ou "30/12 9:00" → o instante. Hora que já passou é a de amanhã.
+pub fn when(text: str, now: f64) -> Option<f64> needs { std.sys.Clock } {
+    let t = lower(trimmed(text))
+    if t.starts_with("+") {
+        let n = trimmed(t[1..].clone()).replace(",", ".")
+        if n.is_empty() || n.starts_with(".") || n.ends_with(".") { return .None }
+        for b in bytes_of(n) { if b != '.' && (b < '0' || b > '9') { return .None } }
+        let minutes = std.num.parse_f64(n) catch { _ => return .None }
+        return if minutes > 0.0 && minutes <= 86_400.0 { .Some(now + 60.0 * minutes) } else { .None }
+    }
+    let parts = words(t)
+    if parts.len() == 0 || parts.len() > 2 { return .None }
+    let (hour_text, minute_text) = parted(parts[parts.len() - 1], ":")
+    if !among_numbers(hour_text) || hour_text.len() > 2 || minute_text.len() != 2 || !among_numbers(minute_text) { return .None }
+    let hour = (std.num.parse_u64(hour_text) ?? 99).to_i64()
+    let minute = (std.num.parse_u64(minute_text) ?? 99).to_i64()
+    if hour > 23 || minute > 59 { return .None }
+    let l = local(now)
+    let at = moment(l.year, l.month, l.day, hour, minute, 0)
+    if parts.len() == 1 { return .Some(if at > now { at } else { moment(l.year, l.month, l.day + 1, hour, minute, 0) }) }
+    if parts[0] == "amanhã" || parts[0] == "amanha" { return .Some(moment(l.year, l.month, l.day + 1, hour, minute, 0)) }
+    let (day_text, month_text) = parted(parts[0], "/")
+    if !among_numbers(day_text) || !among_numbers(month_text) || day_text.len() > 2 || month_text.len() > 2 { return .None }
+    let day = (std.num.parse_u64(day_text) ?? 0).to_i64()
+    let month = (std.num.parse_u64(month_text) ?? 0).to_i64()
+    if month < 1 || month > 12 || day < 1 || day > days_in(l.year, month) { return .None }
+    let there = moment(l.year, month, day, hour, minute, 0)
+    if there > now { return .Some(there) }
+    if day > days_in(l.year + 1, month) { .None } else { .Some(moment(l.year + 1, month, day, hour, minute, 0)) }
+}
+pub struct Reminders { path: str, items: Vec<(f64, str)> }
+pub fn Reminders.open(path: str) -> Reminders needs { std.sys.Fs } {
+    let r = Reminders { path: path.clone(), items: [] }
+    for i in (read_json(path) ?? .Null).items() {
+        let two = i.items()
+        if two.len() == 2 { if two[0].number() is .Some(at) { r.items.push((at, two[1].shown())) } }
+    }
+    r
+}
+priv fn Reminders.save(mut r: Reminders) needs { World } {
+    r.items.sort_by { x, y => if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { x.1.cmp(y.1) } }
+    r.items.truncate(MAX_REMINDERS)
+    let all: Vec<J> = []
+    for i in r.items { all.push(.Arr([.Num(i.0), js(i.1)])) }
+    let _ = write_whole(r.path, J.Arr(all).loose())
+}
+/// `quando|frase` marca; `cancelar|palavras` desmarca. Falso quando não deu para entender.
+pub fn Reminders.order(mut r: Reminders, arg: str) -> bool needs { World } {
+    let (at_text, rest) = parted(arg, "|")
+    let text = cut(squeeze(rest), 200)
+    if lower(trimmed(at_text)) == "cancelar" {
+        let wanted = word_runs(folded(text), 4)
+        let kept: Vec<(f64, str)> = []
+        for i in r.items {
+            let hit = text.is_empty()
+            for w in word_runs(folded(i.1), 4) { if wanted.contains(w) { hit = true } }
+            if !hit { kept.push(i.clone()) }
+        }
+        let found = kept.len() < r.items.len()
+        r.items = kept
+        r.save()
+        return found
+    }
+    let .Some(at) = when(at_text, wall()) else { return false }
+    if text.is_empty() || r.items.len() >= MAX_REMINDERS { return false }
+    r.items.push((at, text))
+    r.save()
+    true
+}
+pub fn Reminders.due(r: Reminders) -> Option<(f64, str)> needs { std.sys.Clock } { if r.items.len() > 0 && r.items[0].0 <= wall() { .Some(r.items[0].clone()) } else { .None } }
+pub fn Reminders.done(mut r: Reminders) needs { World } {
+    let _ = try { r.items.remove(0)? }
+    r.save()
+}
+pub fn Reminders.context(r: Reminders) -> Vec<str> needs { std.sys.Clock } {
+    if r.items.len() == 0 { return [] }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(r.items.len(), 8) {
+        let l = local(r.items[i].0)
+        out.push("${if r.items[i].0 - wall() < 43_200.0 { l.hhmm() } else { "${l.ddmm()} ${l.hhmm()}" }} ${r.items[i].1}")
+    }
+    ["lembretes que você já marcou: ${strs(out).loose()}"]
+}
