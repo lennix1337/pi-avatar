@@ -6,6 +6,11 @@
 namespace rika.motion
 
 const UPPER: u64 = 9
+const NECK: u64 = 12
+const HEAD: u64 = 13
+/// Her eyes are where her head will be this much later, in seconds, but never further from the middle than this: up or down, and to a side.
+const LEAD: f32 = 0.12
+const LEAD_MOST: (f32, f32) = (0.09, 0.14)
 /// What she held fades in this time when a gesture ends or is cut short.
 const FADE_SEC: f32 = 0.22
 /// Between two idle variations, in seconds.
@@ -292,6 +297,14 @@ pub struct Motion {
     pub amount: f32 = 0.0
     /// How much her face follows a clip and not him.
     pub elsewhere: f32 = 0.0
+    /// How far her eyes are ahead of her head, down and to her left, in radians.
+    pub lead: [f32; 2] = [0.0; 2]
+}
+
+/// Where a face looks from the chest: down and to her left, in radians.
+priv fn facing(f: Frame) -> [f32; 2] {
+    let way = f.turns[NECK].mul(f.turns[HEAD]).turn(rika.v3(0.0, 0.0, 1.0))
+    [-std.f32.asin(std.f32.clamp(way.y, -1.0, 1.0)), std.f32.atan2(way.x, way.z)]
 }
 
 pub fn turn_vector(q: rika.Q) -> rika.V3 {
@@ -479,7 +492,8 @@ priv fn Motion.vary(mut m: Motion, lib: Library, dt: f32, wish: Wish, home: Opti
     // At work she stops to think as often as not.
     let ponder = wish.work is .Some(.Working) | .Some(.Worried) && m.rand() < 0.5
     let clip: Option<u64> = if ponder { lib.named("think") } else { .None }
-    if clip is .None { clip = m.pick(lib, home, { c => c.kind is .Idle && c.suits(mood) }) }
+    let stance = m.stance.clone()
+    if clip is .None { clip = m.pick(lib, home, { c => c.kind is .Idle && c.suits(mood) && (c.of.is_empty() || c.of == stance) }) }
     if clip is .Some(i) { if !same(home, i) { m.body = .Some(m.play(lib, i)) } }
 }
 
@@ -570,6 +584,8 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
     let free = !(m.plan is .Led { .. } && whole)
     let now = Frame {}
     let later = Frame {}
+    let soon = Frame {}
+    let leads = false
     for layer in 0..3u64 {
         let playing: Option<Playing> = if layer == 0 { m.body } else if !free { .None } else if layer == 1 { if m.talk is .Some(k) { .Some(k.now) } else { .None } } else { m.gesture }
         let .Some(p) = playing else { continue }
@@ -587,6 +603,11 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
             next.turns[i] = later.turns[i]
             source[i] = p.run
             fade[i] = clip.fade_in
+        }
+        if clip.has[HEAD] {
+            clip.at(p.t + LEAD, mut soon)
+            if p.mirror { soon.mirror() }
+            leads = true
         }
         if from == 0 {
             goal.hips = if seated { rika.ZERO } else { now.hips }
@@ -625,6 +646,12 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
         let turn = rika.Q.scaled(m.left[i].step(dt)).mul(goal.turns[i]).unit()
         m.speed[i] = turn_vector(turn.mul(m.out.turns[i].inv())).scale(per_sec)
         m.out.turns[i] = turn
+    }
+    let (there, here) = (facing(soon), facing(m.out))
+    let most: [f32; 2] = [LEAD_MOST.0, LEAD_MOST.1]
+    for i in 0..2u64 {
+        let ahead: f32 = if leads { std.f32.clamp(there[i] - here[i], -most[i], most[i]) } else { 0.0 }
+        m.lead[i] += (ahead - m.lead[i]) * eased(dt * 25.0)
     }
     let hips = goal.hips.add(m.hips_left.step(dt))
     m.hips_speed = hips.sub(m.out.hips).scale(per_sec)

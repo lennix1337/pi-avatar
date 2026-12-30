@@ -25,7 +25,7 @@ Precisa de um PC com Windows (para o pet), de um Mac com Apple Silicon e Xcode (
    node capturar.mjs --exe pi-avatar.exe --raiz <pasta com models/ e poses.json> --personagem carmim --saida tomadas --sem-cor
    ```
 
-   Sem `--sem-cor`, azul e roxo viram carmesim: serve para um pet que ainda faz gelo azul.
+   Com `--sem-cor`, só a tomada `festa` troca de cor: o balão dela é verde no pet. Sem essa opção, o verde vira carmesim em todas.
 
 2. No Mac, dentro de `filme/`, com esta pasta em `filme/fonte` e as tomadas em `filme/tomadas`:
 
@@ -40,7 +40,7 @@ Precisa de um PC com Windows (para o pet), de um Mac com Apple Silicon e Xcode (
    BLOODSHOT_DENOISE=oidn ./target/pi_avatar --preset print --crf 13 --set amostras=32 -o target/filme-mestre.mp4
    ```
 
-   `verify` ainda termina com 88 avisos: coisas que entram e saem de repente nos cortes, espaçamento, e o contraste de uma palavra em um quadro, enquanto ela some.
+   `verify` termina sem o `CLEAN`, com 178 avisos: 81 de coisas que entram ou saem de repente nos cortes, 96 de espaçamento e margem, e 1 do contraste de uma palavra em um quadro, enquanto ela some. Os três tipos já existiam; ninguém conferiu os avisos um por um.
 
    A luz foi conferida para não piscar mais de três vezes por segundo em área grande. Confira de novo se mexer em luz ou câmera:
 

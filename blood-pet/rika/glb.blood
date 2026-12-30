@@ -10,6 +10,8 @@ pub struct Glb {
     pub starts: Vec<u64>
     /// Where the file of her body begins in `bin`, when this one is only clothes over it.
     pub body: Option<u64>
+    /// The name of that file.
+    pub over: str
     /// A VRM 0.x file: it faces -Z.
     pub turned: bool
 }
@@ -40,12 +42,13 @@ pub fn Glb.open(path: str) -> Glb needs { std.sys.Fs } fails { Broken } {
     let end = header + 8 + word(bin, header).to_u64()
     if end > bin.len() { fail Broken { why: "o arquivo está cortado" } }
     bin.truncate(end)
-    let g = Glb { doc, bin, starts: [header + 8], body: .None, turned }
+    let g = Glb { doc, bin, starts: [header + 8], body: .None, over: "", turned }
     if g.doc.get_view("buffers") is .Some(all) {
         for i in 1..std.num.max<u64>(all.len(), 1) {
             let .Some(other) = all.at_view(i) else { break }
             let name = name_of(other, "uri")
             if name.is_empty() { fail Broken { why: "falta uma parte do arquivo" } }
+            if i == 1 { g.over = rika.characters.file_name(name) }
             let dir = std.path.parent(path) ?? ""
             let part = std.sys.Fs.read(std.path.join(dir, name)) catch { std.sys.IoError { kind, .. } => fail Broken { why: "não li $name: $kind" } }
             if part.len() != num(other, "byteLength", FAR) { fail Broken { why: "$name mudou depois que esta roupa foi feita" } }

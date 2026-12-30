@@ -5,7 +5,24 @@ import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
 const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
 /** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
-const TIP = [0.026, 0.016];
+const TIP = [0, 0];
+/** So much of the arm at both sides of the joint goes with it: the end of a bent elbow is a knuckle, not the point of a blade. */
+const BLUNT = 0.005;
+
+/**
+ * The arms of the VRoid samples follow the textbook: hanging, the wrist is where the legs begin. She is drawn with shorter ones, about 0.8 of that on the
+ * sheets she is measured against; this is a little more than half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
+ */
+const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
+const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
+const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
+const armShare = (skin) => skin.reduce((t, [name, w]) => t + (ofArm(name) ? w : 0), 0);
+export const shorterArm = (skin, p) => drawnIn(armShare(skin), p);
+export const shorterBone = (name, at) => (ofArm(name) ? drawnIn(1, at) : at);
+/** Back to the arm of the sample, for what is measured on a finished file. */
+const drawnOut = (share, p) => { let [x] = p; for (let i = 0; i < 12; i++) x += p[0] - drawnIn(share, [x, 0, 0])[0]; return [x, p[1], p[2]]; };
+export const longerArm = (skin, p) => drawnOut(armShare(skin), p);
+export const longerBone = (name, at) => (ofArm(name) ? drawnOut(1, at) : at);
 
 /**
  * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.
@@ -52,9 +69,9 @@ export function jointed(bones, skin, [x, y, z]) {
     const limb = [J(s, "UpperArm"), J(s, "LowerArm"), ...["ArmSwing", "ArmHalf", "ForeSwing", "ForeHalf", "Elbow", "ElbowTip"].map((n) => `${n}_${s}`)];
     const own = of(limb);
     if (own) {
-      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 1.15, 0.034, 0.062), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
+      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 0.95, 0.026, 0.056), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
       const share = bend(between([
-        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at, `Elbow_${s}`, true],
+        [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at - BLUNT, `Elbow_${s}`, true], [at + BLUNT, `Elbow_${s}`, true],
         [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],
       ], far), `Elbow_${s}`, `ElbowTip_${s}`, smooth(-0.1, 0.8, (elbow[2] - z) / max(thick, 0.01)));
       swap(limb, share.map(([n, w]) => [n, w * own]));

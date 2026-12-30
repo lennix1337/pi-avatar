@@ -9,12 +9,12 @@ import path from 'node:path';
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i < 0 ? d : process.argv[i + 1]; };
 const aqui = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const exe = arg('exe'), raiz = arg('raiz'), saida = path.resolve(arg('saida', 'tomadas')), quem = arg('personagem', 'carmim');
-const so = arg('so')?.split(','), amostra = arg('quadros')?.split(',').map(Number), juntos = Number(arg('juntos', 3));
+const so = arg('so')?.split(','), amostra = arg('quadros')?.split(',').map(Number), juntos = Number(arg('juntos', 2));
 const { tomadas } = JSON.parse(readFileSync(arg('lista', path.join(aqui, 'tomadas.json')), 'utf8'));
 const tmp = path.join(saida, '_quadros'), casa = path.join(saida, '_appdata');
 mkdirSync(tmp, { recursive: true }); mkdirSync(casa, { recursive: true });
 
-// Verde, azul e roxo viram carmesim: o gelo do pet é o cristal de sangue dela. Branco, preto e pele ficam.
+// Verde vira carmesim: serve para o balão de festa. As outras cores ficam, e o casaco dela é azul-escuro.
 const cubo = path.join(tmp, 'carmesim.cube');
 {
   const N = 33, linhas = ['LUT_3D_SIZE ' + N];
@@ -24,7 +24,7 @@ const cubo = path.join(tmp, 'carmesim.cube');
     const c = [r, g, b].map(v => v / (N - 1)), mx = Math.max(...c), mn = Math.min(...c), d = mx - mn;
     let h = 0; if (d > 1e-5) h = mx === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
     h *= 60;
-    const dentro = Math.min(1, Math.max(0, (h - 78) / 20)) * Math.min(1, Math.max(0, (318 - h) / 14));
+    const dentro = Math.min(1, Math.max(0, (h - 78) / 20)) * Math.min(1, Math.max(0, (176 - h) / 14));
     const forca = dentro * Math.min(1, Math.max(0, (mx > 0 ? d / mx : 0) - 0.03) / 0.20);
     const alvo = cor(0.3 * c[0] + 0.45 * c[1] + 0.25 * c[2]);
     linhas.push(c.map((v, j) => (v + (alvo[j] - v) * forca).toFixed(5)).join(' '));
@@ -56,7 +56,12 @@ for (const t of tomadas) {
   };
   const t0 = Date.now(); await Promise.all(Array.from({ length: juntos }, um));
   const filtro = [`crop=${t.recorte}`, t.tamanho ? `scale=${t.tamanho}:flags=lanczos` : null, (t.cor ?? !process.argv.includes('--sem-cor')) === false ? null : `lut3d=file='${cubo.replaceAll('\\', '/').replace(':', '\\:')}':interp=tetrahedral`, 'format=rgba', t.apaga ? `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((${t.apaga[1]}-X)/${t.apaga[1] - t.apaga[0]},0,1)'` : null,
-    t.apaga_y ? `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((${t.apaga_y[1]}-Y)/${t.apaga_y[1] - t.apaga_y[0]},0,1)'` : null].filter(Boolean).join(',');
+    t.apaga_y ? `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((${t.apaga_y[1]}-Y)/${t.apaga_y[1] - t.apaga_y[0]},0,1)'` : null,
+    // Dissolve a personagem a partir de um quadro: [primeiro, quantos].
+    t.some ? `fade=t=out:start_frame=${t.some[0]}:nb_frames=${t.some[1]}:alpha=1` : null,
+    t.surge ? `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((X-${t.surge[0]})/${t.surge[1] - t.surge[0]},0,1)'` : null,
+    // O pet soma o clarão em sRGB; o filme, em luz linear. Sem isto o clarão fica forte e mostra a borda.
+    t.clarao ? `lutrgb=a='255*pow(val/255,${t.clarao})'` : null].filter(Boolean).join(',');
   if (amostra) { for (const i of quais) await roda('ffmpeg', ['-v', 'error', '-y', '-i', path.join(pasta, String(i).padStart(4, '0') + '.png'), '-vf', filtro, path.join(saida, `${t.nome}-${String(i).padStart(4, '0')}.png`)]); }
   else {
     const ent = ['-v', 'error', '-y', '-framerate', '60', '-i', path.join(pasta, '%04d.png'), '-vf', filtro];

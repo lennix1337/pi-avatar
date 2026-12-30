@@ -27,6 +27,7 @@ pub struct RigFrame {
     pub hit_bones: Vec<(u64, rika.V3)> = []
     pub scratch: RigScratch = RigScratch {}
     pub hair: rika.SpringState = rika.SpringState {}
+    pub yields: rika.body.Yield = rika.body.Yield {}
 }
 
 /// The air by her head moved: see `SpringState.blow`.
@@ -73,6 +74,47 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
             s.world[k] = s.world[up].mul(local)
             s.turns[k] = s.turns[up].mul(s.local[k]).unit()
         }
+    }
+}
+
+/// What stands out behind a bent elbow, in metres of her file: the bone there, with what she wears on it.
+const ELBOW: f32 = 0.026
+/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
+const CORNER: f32 = 0.8
+const CORNER_MOST: f32 = 0.58
+/// The bone shows as soon as she begins to bend it.
+const EARLY: f32 = 0.34
+/// How much narrower than the arm it is, bent.
+const POINTED: f32 = 0.5
+
+/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
+/// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
+priv fn VrmModel.point_elbows(m: VrmModel, mut s: RigScratch) {
+    for side in 0..2u64 {
+        let tip = m.elbows[side]
+        let arm = if side == 0 { LEFT_ARM } else { RIGHT_ARM }
+        if tip == rika.NONE || m.bones[arm].node == rika.NONE || m.bones[arm + 1].node == rika.NONE || m.bones[arm + 2].node == rika.NONE { continue }
+        let elbow = s.world[m.bones[arm + 1].node.to_u64()].at()
+        let u = elbow.sub(s.world[m.bones[arm].node.to_u64()].at()).unit()
+        let f = s.world[m.bones[arm + 2].node.to_u64()].at().sub(elbow).unit()
+        // Half of the angle between them.
+        let c = std.f32.sqrt(std.f32.clamp((1.0 + u.dot(f)) * 0.5, 0.01, 1.0))
+        let out = u.sub(f)
+        if out.len2() < 0.0004 { continue }
+        let s2 = std.f32.sqrt(1.0 - c * c)
+        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * ELBOW * m.fit.0
+        // It is a point from the side and from the front: the bone behind is a third as wide as the arm.
+        let n = u.cross(f).unit()
+        let p = POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0)
+        let by = n.scale(p * n.dot(elbow)).add(out.unit().scale(far))
+        let squeeze = rika.M4.from([
+            1.0 - p * n.x * n.x, 0.0 - p * n.x * n.y, 0.0 - p * n.x * n.z, 0.0
+            0.0 - p * n.y * n.x, 1.0 - p * n.y * n.y, 0.0 - p * n.y * n.z, 0.0
+            0.0 - p * n.z * n.x, 0.0 - p * n.z * n.y, 1.0 - p * n.z * n.z, 0.0
+            by.x, by.y, by.z, 1.0
+        ])
+        let k = tip.to_u64()
+        s.world[k] = squeeze.mul(s.world[k])
     }
 }
 
@@ -161,12 +203,17 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         s.local[dst] = dst_rest.slerp(target, c.weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
+    m.point_elbows(mut s)
 }
 
 /// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation
 /// feeds both the GPU skinning and the click-through silhouette.
 pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose, dt: f32, drift: rika.V3, mut out: RigFrame) {
-    m.evaluate_world_matrices(live.pose, if live.clip is .Some(c) { Option<view rika.Pose>.Some(c) } else { Option<view rika.Pose>.None }, live.root_yaw, live.root_bob_y, mut out.scratch)
+    if live.clip is .Some(c) {
+        let pose = c.clone()
+        m.body.settle(mut pose, mut out.yields, dt)
+        m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
+    } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
     if live.tilt != 0.0 {
         let turn = rika.Q.rz(live.tilt)
         let pivot = live.pivot.extend(0.0)
@@ -177,7 +224,8 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     if m.bones[HEAD].node != rika.NONE { out.hair.head = out.scratch.world[m.bones[HEAD].node.to_u64()].point(rika.v3(0.0, 0.1, 0.0)) }
     let hips = m.bones[0].node
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
-    m.hair.step(m.nodes, out.scratch.draped, middle, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    let solid = m.body.stand(m, out.scratch)
+    m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
     m.finish_frame(mut out)
 }
 

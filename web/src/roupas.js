@@ -1,5 +1,6 @@
 import { VRMSpringBoneJoint, VRMUtils } from '@pixiv/three-vrm';
-import { Skeleton } from 'three';
+import { Skeleton, Vector3 } from 'three';
+import { PANO, ajustarMalha, ajuste, paraOsso, semCabeca, tingir } from './medida.js';
 
 const { min, max } = Math;
 /** A roupa que vem no arquivo dela. */
@@ -30,12 +31,12 @@ const GEADA = `if (gelo > .5) {
 /**
  * O guarda-roupa: `models/roupas/index.json` diz o que há e o cérebro, o que ela veste.
  * Cada roupa é um VRM inteiro cujo rosto, cabelo e pele apontam para o arquivo dela; daqui só entram as malhas do corpo e do cabelo, no esqueleto que já está em cena,
- * então o movimento, a fala e o balanço do cabelo não param. Só a roupa em uso fica na memória.
+ * então o movimento, a fala e o balanço do cabelo não param. Só a roupa em uso fica na memória. Cortada em outro corpo, a roupa vem na medida dela (`medida.js`), e o cabelo e a pele são os dela.
  * `carregar(endereco)` devolve o VRM; `endereco(nome)`, o de um arquivo de models; `arrumar(malhas)` prepara malhas novas; `aquecer(malhas)` as põe na placa de vídeo sem travar a página.
  */
 export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   const uniformes = { gelo: { value: 0 }, geloY: { value: 0 }, geloT: { value: 0 } };
-  let vrm, corpo, veste = PADRAO, quer = PADRAO, pronta, vindo, tempo, saem, extras = { ossos: [], juntas: [] };
+  let vrm, corpo, pele, repouso = new Map(), veste = PADRAO, quer = PADRAO, pronta, vindo, tempo, saem, extras = { ossos: [], juntas: [], elos: [] };
   const pecasDe = (cena) => PECAS.map((nome) => cena.getObjectByName(nome)).filter(Boolean);
   const materiais = (o) => [o.material ?? []].flat();
 
@@ -56,33 +57,54 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   async function arquivoDe(nome) {
     if (nome === PADRAO) return `${corpo}.vrm`;
     const ficha = (await fetch(endereco('roupas/index.json')).then((r) => (r.ok ? r.json() : {})))[nome];
-    return ficha && (ficha.of ?? 'neve') === corpo ? `roupas/${ficha.file}` : undefined;
+    return ficha && ((ficha.of ?? 'neve') === corpo || vrm.forma) ? `roupas/${ficha.file}` : undefined;
   }
   /** Baixa a roupa e a deixa pronta para entrar; devolve as malhas, presas ao esqueleto dela. */
   async function trazer(nome) {
     const arquivo = await arquivoDe(nome); if (!arquivo) return undefined;
-    const nova = await carregar(endereco(arquivo)), dono = vrm, ossos = [], juntas = [], pecas = pecasDe(nova.scene);
+    const nova = await carregar(endereco(arquivo)), dono = vrm, ossos = [], juntas = [], elos = [], deOutra = nome !== PADRAO && nova.meta?.name !== dono.meta?.name && nova.forma?.count === dono.forma?.count, pecas = pecasDe(nova.scene).filter((p) => !deOutra || p.name === 'BodyMesh');
     // Osso que ela já tem é o dela; o que a roupa traz (cachecol, ponta da touca) entra debaixo do dela.
     const dela = new Map(); dono.scene.traverse((o) => { if (!dela.has(o.name)) dela.set(o.name, o); });
-    const osso = (o) => { if (dela.has(o.name)) return dela.get(o.name); const pai = osso(o.parent); if (o.parent !== pai) { ossos.push([pai, o]); } return o; };
+    const vindos = new Set(), osso = (o) => { if (dela.has(o.name) && !(deOutra && PANO.test(o.name))) return dela.get(o.name); if (vindos.has(o)) return o; vindos.add(o); const pai = osso(o.parent); if (o.parent !== pai) { ossos.push([pai, o]); } return o; };
+    if (deOutra) await medir(nova, pecas[0], dela);
     for (const p of pecas) p.traverse((m) => { if (m.isSkinnedMesh) m.bind(new Skeleton(m.skeleton.bones.map(osso), m.skeleton.boneInverses), m.bindMatrix); });
     const grupos = dono.springBoneManager.colliderGroups, delas = nova.springBoneManager.colliderGroups;
-    for (const j of nova.springBoneManager.joints) if (!dela.has(j.bone.name)) { const nossa = new VRMSpringBoneJoint(j.bone, j.child, j.settings, j.colliderGroups.map((g) => grupos[delas.indexOf(g)]).filter(Boolean)); nossa.center = dela.get(j.center?.name) ?? null; juntas.push(nossa); }
+    for (const j of nova.springBoneManager.joints) if (vindos.has(j.bone)) { const nossa = new VRMSpringBoneJoint(j.bone, j.child, j.settings, j.colliderGroups.map((g) => grupos[delas.indexOf(g)]).filter(Boolean)); nossa.center = dela.get(j.center?.name) ?? null; juntas.push(nossa); }
+    // O que copia um osso dela passa a copiar o que está em cena.
+    for (const e of nova.nodeConstraintManager?.constraints ?? []) if (vindos.has(e.destination)) { e.source = osso(e.source); elos.push(e); }
     for (const p of pecas) p.removeFromParent();
     for (const [pai, o] of ossos) o.removeFromParent();
-    VRMUtils.deepDispose(nova.scene); for (const p of pecas) { gelar(p, 1); } arrumar(pecas); await aquecer(pecas);
-    return { nome, pecas, ossos, juntas, dono };
+    VRMUtils.deepDispose(nova.scene); for (const p of pecas) { gelar(p, 1); } if (deOutra) dosDois(pele); arrumar(pecas); await aquecer(pecas);
+    return { nome, pecas, ossos, juntas, elos, dono };
+  }
+  /** A pele aparece dos dois lados da geada: é a mesma antes e depois. */
+  const dosDois = (material) => { for (const m of [material ?? []].flat()) if (m.userData.lado) m.userData.lado.value = 0; };
+  /** Leva a roupa de outro corpo à medida dela: pontos, ossos de pano e tinta. */
+  async function medir(nova, peca, dela) {
+    const mede = ajuste(nova.forma, vrm.forma), aqui = new Map(), lugar = (o) => { if (!aqui.has(o)) aqui.set(o, dela.has(o.name) && !PANO.test(o.name) && repouso.get(o.name) || mede(...o.getWorldPosition(new Vector3()).toArray(), new Vector3())); return aqui.get(o); };
+    nova.scene.updateMatrixWorld(true); const cabeca = nova.humanoid.getRawBoneNode('head'), naCabeca = (o) => { for (let p = o; p; p = p.parent) if (p === cabeca) return true; return false; }, malhas = []; peca.traverse((m) => { if (m.isSkinnedMesh) malhas.push(m); });
+    const todos = new Set(malhas.flatMap((m) => m.skeleton.bones)); for (const o of todos) for (let p = o; p?.isBone; p = p.parent) lugar(p);
+    const tinta = []; for (const m of malhas) {
+      const ehPele = materiais(m)[0]?.name === 'Body'; if (ehPele && pele) m.material = pele; else { semCabeca(m, naCabeca); tinta.push(...materiais(m)); }
+      m.skeleton.boneInverses = m.skeleton.bones.map((o) => paraOsso(lugar(o)));
+    }
+    for (const g of new Set(malhas.map((m) => m.geometry))) await ajustarMalha(g, mede, () => new Promise(requestAnimationFrame));
+    for (const [o, p] of aqui) if (PANO.test(o.name) || !dela.has(o.name)) o.position.copy(p).sub(lugar(o.parent));
+    if (vrm.magia === 'blood' && nova.magia !== 'blood') tingir(tinta);
   }
   /** Põe a roupa pronta; a de antes sai agora ou quando a geada passar. */
-  function por({ nome, pecas, ossos, juntas }, comGeada) {
-    const antigas = pecasDe(vrm.scene), sobras = extras; veste = nome; extras = { ossos, juntas };
+  function por({ nome, pecas, ossos, juntas, elos }, comGeada) {
+    const antigas = pecasDe(vrm.scene).filter((p) => pecas.some((n) => n.name === p.name)), sobras = extras; veste = nome; extras = { ossos, juntas, elos };
     for (const [pai, o] of ossos) pai.add(o);
+    for (const e of elos) vrm.nodeConstraintManager?.addConstraint(e);
     for (const j of juntas) { j.bone.updateWorldMatrix(true, true); j.setInitState(); vrm.springBoneManager.addJoint(j); }
     if (juntas.length) cabelo.juntar(vrm, juntas);
-    for (const p of antigas) { gelar(p, 2); p.traverse((o) => { o.castShadow = false; }); }
+    for (const p of antigas) { gelar(p, 2); p.traverse((o) => { o.castShadow = false; }); } if (pecas.length === 1) dosDois(pele);
     vrm.scene.add(...pecas);
     saem = () => {
-      for (const p of antigas) { p.removeFromParent(); VRMUtils.deepDispose(p); }
+      // A pele ainda está em uso.
+      for (const p of antigas) { p.removeFromParent(); const dela = []; p.traverse((o) => { if (o.material === pele) dela.push(o); }); for (const o of dela) { o.removeFromParent(); o.geometry.dispose(); } VRMUtils.deepDispose(p); }
+      for (const e of sobras.elos) vrm.nodeConstraintManager?.deleteConstraint(e);
       for (const j of sobras.juntas) vrm.springBoneManager.deleteJoint(j);
       for (const [, o] of sobras.ossos) o.removeFromParent();
       uniformes.gelo.value = 0; saem = undefined; tempo = undefined;
@@ -94,7 +116,8 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   return {
     /** Outra personagem, ou ela de novo: `nome` é o arquivo dela. Volta quando a roupa escolhida já está nela. */
     async dona(novo, nome) {
-      vrm = novo; corpo = nome; veste = PADRAO; pronta = undefined; saem = undefined; tempo = undefined; uniformes.gelo.value = 0; extras = { ossos: [], juntas: [] }; gelar(vrm.scene, 0);
+      vrm = novo; corpo = nome; veste = PADRAO; pronta = undefined; saem = undefined; tempo = undefined; uniformes.gelo.value = 0; extras = { ossos: [], juntas: [], elos: [] }; gelar(vrm.scene, 0);
+      vrm.scene.updateMatrixWorld(true); repouso = new Map(); pele = undefined; vrm.scene.traverse((o) => { if (o.isBone && !repouso.has(o.name)) repouso.set(o.name, o.getWorldPosition(new Vector3())); if (o.isSkinnedMesh && materiais(o)[0]?.name === 'Body') pele = o.material; });
       if (quer !== PADRAO) { const r = await trazer(quer).catch(() => undefined); if (r && r.dono === vrm) por(r, false); }
     },
     /** O nome do índice; um que não existe não muda nada. */

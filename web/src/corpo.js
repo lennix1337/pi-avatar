@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
 import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
+import { criarBichinho } from './bichinho.js';
 import { criarCabelo } from './cabelo.js';
 import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js';
 import { criarLuz } from './luz.js';
@@ -13,6 +14,7 @@ import { criarMovimentos } from './movimentos.js';
 import { NA_FRENTE } from './morar.js';
 import { criarPresenca, mola } from './presenca.js';
 import { criarRoupas } from './roupas.js';
+import { criarSolido } from './solido.js';
 import { CABECA } from './quarto.js';
 import { criarTurma } from './turma.js';
 
@@ -47,14 +49,15 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6), ambiente = new AmbientLight(0xbfe6ff, 0.9), clarao = new PointLight(0x74dfff, 0, 0, 1.4);
   const pintura = criarLuz(luz); pintor.shadowMap.enabled = true; cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
-  const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), dedo = new Vector3(), daJanela = new Color(), cabelo = criarCabelo(), presenca = criarPresenca(); cena.add(alvo);
+  const alvo = new Object3D(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), dedo = new Vector3(), daJanela = new Color(), cabelo = criarCabelo(), solido = criarSolido(), presenca = criarPresenca(); cena.add(alvo);
   /** Onde ela está no quarto (`morar.js`): longe da frente, solta o orbe e o corpo todo muda de lugar. */
   let casa = NA_FRENTE, fundo = false, morada, servico;
-  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO];
+  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO], presa = {};
   const aderecos = criarAderecos({ formas: () => formas, sangue: () => vrm?.magia === 'blood', osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ sangue: () => vrm?.magia === 'blood', grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
+  const bichinho = criarBichinho({ grupo: aderecos.grupo, osso: (nome) => osso(nome), sangue: () => vrm?.magia === 'blood', cabeca: () => cabeca });
   const turma = criarTurma({ grupo: aderecos.grupo, osso: (nome) => osso(nome), camera, altura: () => pintor.domElement.height, cabeca: () => cabeca, gesto: (nome) => { if (vinda.aqui && !(estado.speaking || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo))) { morada?.chamar(); movimentos.gesto(nome); } } });
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe) && !casa.longe, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
-  const carregar = async (endereco) => { const { userData: { vrm: dela }, asset } = await carregador.loadAsync(endereco); return Object.assign(dela, { magia: asset.extras?.magic }); }, aCada = () => new Promise(requestAnimationFrame);
+  const carregar = async (endereco) => { const { userData: { vrm: dela }, asset, parser } = await carregador.loadAsync(endereco), { magic: magia, form: forma } = asset.extras ?? {}; return Object.assign(dela, { magia, forma: forma === undefined ? undefined : await parser.getDependency('accessor', forma) }); }, aCada = () => new Promise(requestAnimationFrame);
   /** Uma textura por quadro e os programas fora da linha principal: a página não trava quando a roupa entra. */
   async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); if (!document.hidden) await aCada(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
   const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
@@ -66,7 +69,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     VRMUtils.combineSkeletons(vrm.scene);
     vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
     osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); tracos = acharTracos(vrm.scene); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
-    arrumar(vrm.scene); cabelo.vestir(vrm); await roupas.dona(vrm, decodeURIComponent(new URL(endereco).pathname.split('/').pop().replace(/\.vrm$/, '')));
+    arrumar(vrm.scene); solido.vestir(vrm); cabelo.vestir(vrm); await roupas.dona(vrm, decodeURIComponent(new URL(endereco).pathname.split('/').pop().replace(/\.vrm$/, '')));
     await movimentos.vestir(vrm); cena.add(vrm.scene); vrm.update(0);
     cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
   }
@@ -135,6 +138,8 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
 
     if (tela.dataset.orbe) segurar(emCena, suave, agora, quieto, segura);
     livre.bracos(inventados);
+    // Só o que segura o orbe, ou uma coisa no lugar certo, fica onde está; o resto desvia do corpo.
+    solido.acomodar(dt, ['left', 'right'].map((nome) => max(presa[nome] ?? 0, inventados.reduce((m, c) => max(m, livre.ocupa(c, nome)), 0))), guardar);
     alvo.position.set(olhos.x * 1.6, cabeca + olhos.y * 1.1, 2.2);
     if (solto) { const c = osso('head'); c.getWorldPosition(nuca); frente.set(0, 0, 2.2).applyQuaternion(c.getWorldQuaternion(giro)).add(nuca); alvo.position.lerp(frente, solto); }
     cabelo.mover(agora, quieto);
@@ -148,7 +153,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
     rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
     const geada = roupas.mover(dt, vinda.lugar === 1 && !casa.longe && !estado.speaking && !estado.thinking && !emCena.some((c) => c.papel === 'gesto'), cabeca, () => { if (quieto || !fichas.twirl) return false; movimentos.gesto('twirl'); return true; });
-    vrm.update(dt); pintura.mover(osso('hips').getWorldPosition(nuca), cara.blush, cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
+    vrm.update(dt); solido.mangas(); solido.cotovelos(); pintura.mover(osso('hips').getWorldPosition(nuca), cara.blush, cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); bichinho.mover(dt, Boolean(estado.speaking || estado.thinking) || emCena.some((c) => c.papel === 'gesto'), casa.longe > 0.2 || !vinda.aqui, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
     return vinda.lugar < 1 || roupas.trocando() || fala > 0 || emCena.some((c) => c.papel !== 'casa') || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
@@ -178,7 +183,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     orbe.set(luzDele[0], cabeca - ORBE.abaixo + luzDele[1], ORBE.frente + luzDele[2]);
     for (const [nome, s] of [['left', 1], ['right', -1]]) {
       for (const o of ossosDoAbraco(nome)) if (osso(o)) guardar(osso(o));
-      const peso = segura * (1 - gesto(nome)) * (s < 0 ? 1 - direita : 1); if (peso > 0.001) envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio * luzDele[3], peso, onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
+      const peso = segura * (1 - gesto(nome)) * (s < 0 ? 1 - direita : 1); presa[nome] = peso; if (peso > 0.001) envolver({ osso, nome, s, centro: orbe, raio: ORBE.raio * luzDele[3], peso, onda: quieto ? 0 : 0.006 * sin(agora * 1.6 + s) });
     }
     const { forca = 1, cor } = brilho?.() ?? {}; if (cor) clarao.color.setRGB(...cor);
     clarao.position.copy(orbe); clarao.intensity = 0.13 * forca * (0.4 + 0.6 * luzDele[3]); luz.intensity = 1.7; ambiente.intensity = 0.75;
@@ -228,6 +233,8 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     vestir,
     /** O nome de uma roupa de models/roupas/index.json: ela troca quando estiver livre, girando sob uma geada. */
     roupa: (nome) => { roupas.querer(nome); morada?.chamar(); },
+    /** O bichinho dela vem agora. */
+    bichinho: () => bichinho.chamar(),
     /** O que o quarto usa do corpo: o pintor, a cena, a câmera de casa e a vez de desenhar antes dela. */
     mundo: {
       pintor, cena, osso: (nome) => osso(nome),

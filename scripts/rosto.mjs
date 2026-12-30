@@ -14,7 +14,7 @@ const fullness = (x, y) => near(y, 30, 15) * near(abs(x), 40, 17);
  * How far forward a point goes, in mm, for the depth of a drawn face: one nearly flat plane with the eyes on it, no hollow between them, a small
  * nose, lips that stay behind the line from it to the chin, and a cheek that is fullest beside the nose. The sample has a muzzle that shows when she looks up.
  */
-const depth = (x, y) => 6 * near(y, 70, 15) * near(x, 0, 17) + 6 * near(y, 72, 19) * near(abs(x), 38, 15) - 3 * near(y, 36, 8) * near(x, 0, 8) + (3 * smooth(12, -1, y) - 3 * near(y, 20, 9)) * near(x, 0, 20) + 3 * fullness(x, y);
+const depth = (x, y) => 6 * near(y, 70, 15) * near(x, 0, 17) + 6 * near(y, 72, 19) * near(abs(x), 38, 15) - 3 * near(y, 36, 8) * near(x, 0, 8) + (smooth(12, -1, y) - 3 * near(y, 20, 9)) * near(x, 0, 20) + 3 * fullness(x, y);
 
 /** Where a point of the sample goes: eyes of another size and slant, a small low mouth, and the line of the cheeks and chin. */
 const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {

@@ -177,7 +177,7 @@ O quadro só lista quem trabalha agora. Quem está lá é `working`; quem some d
 
 #### Uma roupa nova
 
-Para os corpos é só dado, sem código: `models/roupas/<nome>.glb` e uma linha em `models/roupas/index.json`, `"<nome>": {"file": "<nome>.glb", "of": "neve"}` (`of`, de qual personagem ela é, vale `neve` se faltar). O arquivo é um VRM 1.0 inteiro cujo segundo `buffer` é `../neve.vrm`: rosto, cabelo e pele são lidos de lá, não copiados. Por isso as roupas são refeitas quando `neve.vrm` muda (`scripts/build-roupas.mjs`); uma que não confere com ele é recusada, e ela fica com a que está. Ossos novos vão no fim da lista. O cérebro só manda os nomes de `OUTFITS`, em `vida.py`.
+Para os corpos é só dado, sem código: `models/roupas/<nome>.glb` e uma linha em `models/roupas/index.json`, `"<nome>": {"file": "<nome>.glb", "of": "neve"}` (`of`, em qual personagem ela foi cortada, vale `neve` se faltar; ela serve nas outras que trazem as medidas do corpo, `asset.extras.form`). O arquivo é um VRM 1.0 inteiro cujo segundo `buffer` é `../neve.vrm`: rosto, cabelo e pele são lidos de lá, não copiados. Por isso as roupas são refeitas quando `neve.vrm` muda (`scripts/build-roupas.mjs`); uma que não confere com ele é recusada, e ela fica com a que está. Ossos novos vão no fim da lista. O cérebro só manda os nomes de `OUTFITS`, em `vida.py`.
 
 O corpo guarda a última roupa (`outfit` no `pet.json`; `rikaRoupa` no navegador) e já nasce com ela. `RIKA_OUTFIT` escolhe uma nas capturas do pet. `[roupa:pijama]` é a etiqueta de quando ele pede, e chama `life.wear`.
 

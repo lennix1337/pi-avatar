@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { add, clamp, mix, mul, rgb, sub, svg, unit } from "./pano.mjs";
-import { jointed, joints } from "./juntas.mjs";
+import { jointed, joints, shorterArm, shorterBone } from "./juntas.mjs";
 
 const { hypot, min, max, floor, round } = Math;
 export const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -229,7 +229,9 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
  * `shared`: the materials by name; `paint`: the pictures by name, in order; `extras`: what the pet reads about her;
  * `follows`: name -> [bone whose turn it copies, how much of it]. A mesh that stands `apart` is in the file and in no scene.
  */
-export function writeVrm(output, { name: title, version, generator, from, bones, springs, meshes, shared, paint, targetNames, extras, follows = {} }) {
+export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {} }) {
+  const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(long) };
+  const bones = new Map([...long].map(([name, bone]) => [name, { ...bone, at: shorterBone(name, bone.at) }]));
   const at = (name) => bones.get(name).at;
   const textures = Object.keys(paint);
   const materials = [];
@@ -279,7 +281,8 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
       const used = [...new Set(p.idx)];
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
-        g.pos.push(p.pos[v]); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(jointed(bones, p.skin[v], p.pos[v]));
+        const skin = jointed(long, p.skin[v], p.pos[v]);
+        g.pos.push(shorterArm(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }
       for (const v of p.idx) g.idx.push(remap.get(v));
@@ -287,7 +290,6 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
     return groups;
   }
 
-  const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(bones) };
   const names = [...bones.keys()];
   const copies = (name) => { const [[kind, how]] = Object.entries(does[name]); return { VRMC_node_constraint: { specVersion: "1.0", constraint: { [kind]: { ...how, source: names.indexOf(how.source) } } } }; };
   // A bone may rest turned: `turn` is its rotation in the world, a quaternion.
@@ -347,7 +349,14 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
     const [knee, foot] = [`J_Bip_${s}_LowerLeg`, `J_Bip_${s}_Foot`];
     colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(knee), shape: { capsule: { offset: [0, 0, 0], radius: 0.055, tail: sub(at(foot), at(knee)) } } }) - 1);
   }
-  const groupIndex = { upper: 0, legs: 1 };
+  // Her forearm and hand, for the cloth of a sleeve that hangs from them.
+  for (const side of ["L", "R"]) {
+    const [elbow, wrist, finger] = ["LowerArm", "Hand", "Middle2"].map((part) => `J_Bip_${side}_${part}`);
+    if (![elbow, wrist, finger].every((n) => names.includes(n))) continue;
+    const limb = (from, to, radius) => colliders.push({ node: names.indexOf(from), shape: { capsule: { offset: [0, 0, 0], radius, tail: sub(at(to), at(from)) } } }) - 1;
+    colliderGroups.push({ name: `arm_${side}`, colliders: [limb(elbow, wrist, 0.022), limb(wrist, finger, 0.036)] });
+  }
+  const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {
     specVersion: "1.0",
@@ -367,9 +376,12 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
     }])) },
   };
 
+  // Her skin under all she wears, for clothes that were made on another body (`fit.blood`): a few points of the sample, always the same ones.
+  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [shorterArm(jointed(long, form.skin[i], p), p)])), "VEC3", true);
+
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
   const json = Buffer.from(JSON.stringify({
-    asset: { version: "2.0", generator, ...(extras && { extras }) },
+    asset: { version: "2.0", generator, extras: { ...extras, form: measured } },
     extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit", "VRMC_node_constraint"],
     scene: 0,
     scenes: [{ nodes: [...roots, ...meshNodes] }],

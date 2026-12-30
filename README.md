@@ -1,6 +1,6 @@
 # pi-avatar
 
-[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num cristal, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num jorro de sangue, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
 
 <sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
 
@@ -14,8 +14,8 @@ Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electr
 
 | | |
 | --- | --- |
-| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. |
-| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. |
+| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. Veste as roupas da Neve na cor dela. Um morceguinho redondo a visita e dorme no ombro dela. |
+| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. Quem a visita é uma raposinha de neve. |
 | **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
 
 ![Neve sob a aurora, com o boneco de neve e diante do castelo de gelo](blood-pet/docs/neve.jpg)
@@ -28,7 +28,7 @@ A escolha fica no cartão, que abre com um clique nela. As magias saem sozinhas 
 - `companion/`: o cérebro e a voz, em Python. O contrato com o pet está em `companion/PROTOCOL.md`.
 - `models/avatar.vrm`: modelo de exemplo (licença MIT da pixiv, em `models/avatar.vrm.LICENSE.txt`).
 - `models/neve.vrm` e `models/carmim.vrm`: as personagens da casa, geradas por `scripts/build-neve.mjs` e `scripts/build-carmim.mjs` (origem e licença no `.LICENSE.txt` de cada uma). Os scripts dividem `vroid.mjs` (leitura, tinta e gravação), `medidas.mjs` (roupa medida no corpo), `pano.mjs` (costura e desenho) e `enfeites.mjs` (laço, vivo de ouro, joia e o traço das dobras). O cabelo da Neve fica em `neve/cabelo.mjs`.
-- `models/roupas/`: as roupas da Neve, geradas por `scripts/build-roupas.mjs`. São refeitas quando `neve.vrm` muda. Como criar outra: `companion/PROTOCOL.md`, "Uma roupa nova".
+- `models/roupas/`: as roupas, cortadas na Neve e geradas por `scripts/build-roupas.mjs`. São refeitas quando `neve.vrm` muda. Servem em qualquer personagem da casa: o motor ajusta a roupa ao corpo de quem veste. Como criar outra: `companion/PROTOCOL.md`, "Uma roupa nova".
 - `models/anim/`: biblioteca de movimentos em VRMA (CC0), gerada por `scripts/build-anim.mjs`. O `index.json` diz tipo, corpo, laço, tempos de entrada e saída, emoções, peso e alcance das mãos. Com `"arms": false`, o clipe só move tronco e cabeça: os braços ficam com o movimento de baixo. Um clipe pode trazer rosto, boca, pálpebras e objetos de luz (`props.json`); `moments.json` diz que gestos cabem em cada momento (venda, tarefa pronta, algo quebrou), e o painel e o pet leem o mesmo arquivo.
 - `docs/desenho.md`: como desenhar uma personagem no traço da casa: medidas do rosto, linha, sombra, cabelo e roupa.
 - `poses.json`: poses e as 13 emoções. `shapes` são os traços do rosto do VRoid (sobrancelha, olho, boca); `expr` é a mistura das cinco expressões do VRM, para um modelo sem esses traços.

@@ -1,14 +1,17 @@
 // Her figure: the body of the sample, and everything worn on it, moved together to the measures of an anime character sheet. Bones stay
 // where they are. What lies further out moves as much as the skin under it, so that cloth keeps its distance.
+import { reshapeArm } from "./braco.mjs";
 import { along, smooth } from "./pano.mjs";
 
 const { hypot, min, max, exp, abs, sign } = Math;
 
 /**
- * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `knees`, what is left of them; `waist`; `bust`: how far forward, in metres.
+ * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `knees`, what is left of them; `waist`; `bust`: how far forward, in metres;
+ * `arm`: what her arm measures now (`measured`), and `sheet` what it has to, when it is not the common one.
  * Gives a function that moves the parts of a mesh.
  */
-export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust }) {
+export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust, arm, sheet }) {
+  const limb = arm ? reshapeArm(arm, sheet) : (p) => p;
   const round = [[0.74, hips], [0.86, hips], [0.95, 1 + (hips - 1) * 0.45], [1.03, waist], [1.09, 1], [1.14, 1]];
   const leg = [[0.06, 1], [0.13, ankles], [0.36, calves], [0.50, 1 + (thighs - 1) * 0.15], [0.70, thighs], [0.80, thighs]];
   const knee = (y) => 1 - (1 - knees) * exp(-(((y - 0.495) / 0.060) ** 2));
@@ -30,10 +33,11 @@ export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust })
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
       if (sign(x) !== sign(px)) x = 0;
     }
-    const breast = bust * exp(-(((abs(px) - 0.047) / 0.046) ** 2)) * smooth(0.01, 0.06, pz) * exp(-(((py - 1.122) / (py < 1.122 ? 0.034 : 0.048)) ** 2));
-    return [x + sign(px) * breast * 0.32, y - breast * 0.12, z + breast];
+    // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
+    const breast = bust * exp(-(((abs(px) - 0.052) / 0.048) ** 2)) * smooth(-0.005, 0.05, pz) * exp(-(((py - 1.116) / (py < 1.116 ? 0.030 : 0.052)) ** 2));
+    return [x + sign(px) * breast * 0.55, y - breast * 0.16, z + breast * 0.92];
   };
-  return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map(move) }));
+  return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => limb(move(q))) }));
 }
 
 const EYES = 1.37;

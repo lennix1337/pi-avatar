@@ -146,6 +146,19 @@ pub struct VrmModel {
     /// By their place in `rika.FACES`.
     pub expressions: Vec<Vec<ExpressionBind>>
     pub constraints: Vec<NodeConstraint>
+    /// The bones at the point of each elbow, left and right.
+    pub elbows: [u32; 2] = [rika.NONE; 2]
+    /// Her own file, without what she wears.
+    pub own: str = ""
+    /// The bones by their names in the file, for clothes that were made on someone else.
+    pub names: Vec<str> = []
+    /// Points of her skin under all she wears. Everyone who comes from the same sample has them in the same order: where one of hers is and where
+    /// it is on another says how the two bodies differ there.
+    pub form: Vec<rika.V3> = []
+    /// The material of her skin.
+    pub skin: Option<u64> = .None
+    /// What she takes up, measured on her mesh.
+    pub body: rika.body.Shape = rika.body.Shape {}
 }
 
 priv fn holds(all: [u64], x: u64) -> bool {
@@ -156,7 +169,7 @@ priv fn holds(all: [u64], x: u64) -> bool {
 priv fn broken() -> rika.Broken { rika.Broken { why: "o arquivo está quebrado" } }
 
 /// Parents before their children.
-priv fn order_of(nodes: [VrmNode]) -> Vec<u32> fails { rika.Broken } {
+pub fn order_of(nodes: [VrmNode]) -> Vec<u32> fails { rika.Broken } {
     let seen: Vec<bool> = Vec.filled(nodes.len(), false)
     let out: Vec<u32> = Vec.with_capacity(nodes.len())
     let way: Vec<u32> = []
@@ -208,15 +221,52 @@ pub fn VrmModel.load(path: str) -> Result<VrmModel, str> needs { std.sys.Fs, std
 
 /// `there`: the shared pictures that are on the GPU already and need no reading.
 pub fn VrmModel.load_beside(path: str, there: [u64]) -> Result<VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } {
-    try { .Ok(read(rika.Glb.open(path)?, there)?) } catch { rika.Broken { why } => .Err(why) }
+    try { .Ok(read(rika.Glb.open(path)?, there, .Whole, false)?) } catch { rika.Broken { why } => .Err(why) }
 }
 
-priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fails { rika.Broken } {
+/// What to read of a file: all of it, her without what she wears, or only what she wears.
+@derive(Copy)
+pub enum Half { Whole, Her, Clothes }
+priv fn Half.takes(h: Half, mesh: str) -> bool {
+    match h {
+        .Whole => true
+        .Her => mesh != "Body"
+        .Clothes => mesh == "Body"
+    }
+}
+
+/// `own`: her file; `path`: the same, or what she wears. Clothes that were made on another body are made to her measure: she keeps her face, her hair and
+/// her skin.
+pub fn VrmModel.load_dressed(own: str, path: str, there: [u64]) -> Result<VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } {
+    try {
+        let g = rika.Glb.open(path)?
+        if own == path || g.over == rika.characters.file_name(own) {
+            let whole = read(g, there, .Whole, false)?
+            whole.own = own.clone()
+            return .Ok(move whole)
+        }
+        let her = read(rika.Glb.open(own)?, there, .Her, false)?
+        let made_for_blood = if rika.list(g.doc, "asset", "extras") is .Some(e) { rika.name_of(e, "magic") == "blood" } else { false }
+        let clothes = read(g, [], .Clothes, her.blood && !made_for_blood)?
+        clothes.fit_on(her)
+        her.put_on(move clothes)?
+        her.own = own.clone()
+        .Ok(move her)
+    } catch { rika.Broken { why } => .Err(why) }
+}
+
+priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel needs { std.tasks.Tasks } fails { rika.Broken } {
     let outfit = g.body.is_some()
     // 1. Parse node hierarchy and topological traversal order.
     let nodes: Vec<VrmNode> = []
+    let names: Vec<str> = []
     let count = rika.count(g.doc, "nodes")
-    for i in 0..count { if g.one("nodes", i) is .Some(v) { nodes.push(node_of(v)) } }
+    for i in 0..count {
+        if g.one("nodes", i) is .Some(v) {
+            nodes.push(node_of(v))
+            names.push(rika.name_of(v, "name"))
+        }
+    }
     for i in 0..count {
         let .Some(v) = g.one("nodes", i) else { break }
         let .Some(kids) = v.get_view("children") else { continue }
@@ -260,6 +310,7 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
 
     let wide = if outfit { LAP_FALL } else { WIDE_SKIRT_FALL }
     let skirt: Vec<Skirt> = []
+    let elbows: [u32; 2] = [rika.NONE; 2]
     for i in 0..count {
         let .Some(v) = g.one("nodes", i) else { break }
         let (right, fall): (bool, f32) = match rika.name_of(v, "name") {
@@ -267,6 +318,8 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
             "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL)
             "Skirt_0_0" | "Skirt_1_0" => (false, wide)
             "Skirt_6_0" | "Skirt_7_0" => (true, wide)
+            "ElbowTip_L" => { elbows[0] = i.to_u32(); continue }
+            "ElbowTip_R" => { elbows[1] = i.to_u32(); continue }
             _ => continue
         }
         skirt.push(Skirt { node: i.to_u32(), right, fall })
@@ -277,9 +330,29 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
     // 3. Parse materials and track ONLY referenced baseColor / emissive textures.
     let materials: Vec<VrmMaterial> = []
     let needed: Vec<u64> = []
+    let used: Vec<u64> = []
+    for i in 0..rika.count(g.doc, "meshes") {
+        let .Some(mesh) = g.one("meshes", i) else { break }
+        if !half.takes(rika.name_of(mesh, "name")) { continue }
+        let .Some(prims) = mesh.get_view("primitives") else { continue }
+        for k in 0..prims.len() { if prims.at_view(k) is .Some(p) { used.push(rika.num(p, "material", 0)) } }
+    }
+    let skin_of: Option<u64> = .None
     for i in 0..rika.count(g.doc, "materials") {
         let .Some(v) = g.one("materials", i) else { break }
         let m = material(v)
+        if dyed {
+            m.u.base_color = warm(m.u.base_color)
+            m.u.shade_color = warm(m.u.shade_color)
+            m.u.ink = warm(m.u.ink)
+        }
+        let is_skin = rika.name_of(v, "name") == "Body"
+        if is_skin { skin_of = .Some(i) }
+        // Her skin is seen under other clothes, and theirs is not.
+        if (if is_skin { half is .Clothes } else { !holds(used, i) }) {
+            materials.push(m)
+            continue
+        }
         if m.base_color_texture is .Some(t) { needed.push(t) }
         if m.emissive_texture is .Some(t) { needed.push(t) }
         materials.push(m)
@@ -327,11 +400,13 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
             on = skins.len()
             skins.push(VrmSkin { joints: [i.to_u32()], inverse: [rika.M4.one()], room: 1 })
         }
+        let worn = rika.name_of(mesh, "name") == "Body"
+        if !half.takes(rika.name_of(mesh, "name")) { continue }
         let .Some(prims) = mesh.get_view("primitives") else { continue }
         for k in 0..prims.len() {
             let .Some(p) = prims.at_view(k) else { break }
             if on >= skins.len() { fail broken() }
-            parts.push(part(g, p, i.to_u32(), on, outfit && rika.name_of(mesh, "name") == "Body", expressions, mut skins[on].room)?)
+            parts.push(part(g, p, i.to_u32(), on, worn && (outfit || half is .Clothes), expressions, mut skins[on].room)?)
         }
     }
 
@@ -339,12 +414,18 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
     let blood = false
     let arms_open: f32 = 0.0
     let stance = if title == "Neve" { "idle_clasp" } else { "" }
+    let form: Vec<rika.V3> = []
     if rika.list(g.doc, "asset", "extras") is .Some(e) {
         blood = rika.name_of(e, "magic") == "blood"
         arms_open = rika.real(e, "arms_open", 0.0)
         if rika.name_of(e, "stance").len() > 0 { stance = rika.name_of(e, "stance") }
+        let which = rika.num(e, "form", std.u64.MAX)
+        if which != std.u64.MAX {
+            let r = g.reach(which, 3, "")?
+            for i in 0..r.n { form.push(rika.v3(g.f(r, i, 0), g.f(r, i, 1), g.f(r, i, 2))) }
+        }
     }
-    VrmModel {
+    let out = VrmModel {
         parts
         materials
         fit: (1.0, 0.0)
@@ -356,7 +437,7 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
         skirt
         hair
         hip_height
-        packed: pictures(g, wanted)?
+        packed: pictures(g, wanted, dyed)?
         shared
         nodes
         topo_order
@@ -364,6 +445,34 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
         bones
         expressions
         constraints
+        elbows
+        names
+        form
+        skin: skin_of
+    }
+    if half is .Whole { out.body = rika.body.Shape.of(out) }
+    out
+}
+
+/// Clothes that were made for snow, on her of blood: what is blue or violet on them is crimson, the darker the stronger it was. White, gold and black stay.
+fn in_blood(c: [f32; 4]) -> [f32; 4] {
+    let most = std.f32.max(c[0], std.f32.max(c[1], c[2]))
+    let least = std.f32.min(c[0], std.f32.min(c[1], c[2]))
+    if most <= 0.0 || c[2] < most { return c }
+    let tint = (most - least) / most
+    // The pale blue of ice is wine here, not rose; what was almost white stays white.
+    let t = std.f32.clamp((tint - 0.07) / 0.15, 0.0, 1.0)
+    let strong = std.f32.min(tint * 0.5 + 0.62 * t * t * (3.0 - 2.0 * t), 1.0)
+    let deep = most * (1.0 - 0.52 * strong)
+    [deep, deep * (1.0 - std.f32.min(1.35 * strong, 0.94)), deep * (1.0 - std.f32.min(1.15 * strong, 0.80)), c[3]]
+}
+/// The same for the colour of a shadow or of a line, that only leans to blue: it leans to red as much.
+priv fn warm(c: [f32; 4]) -> [f32; 4] { if c[2] > c[0] { [c[2], c[1], c[0], c[3]] } else { c } }
+priv fn dye(mut p: image.Image) {
+    for i in 0..p.pixels.len() / 4 {
+        let k = i * 4
+        let c = in_blood([p.pixels[k].to_f32(), p.pixels[k + 1].to_f32(), p.pixels[k + 2].to_f32(), 255.0])
+        for x in 0..3u64 { p.pixels[k + x] = c[x].to_u8() }
     }
 }
 
@@ -406,12 +515,16 @@ priv fn sized(move source: image.Image, w: u32, h: u32, how: image.Filter) -> im
 
 /// Reads several at a time, on half of the processor: she starts while he works. Each is made ready for the GPU where it is read, so
 /// that only a few are ever whole in memory.
-priv fn pictures(g: rika.Glb, wanted: [(u64, u64, u64)]) -> Vec<(u64, rika.Packed)> needs { std.tasks.Tasks } fails { rika.Broken } {
+priv fn pictures(g: rika.Glb, wanted: [(u64, u64, u64)], dyed: bool) -> Vec<(u64, rika.Packed)> needs { std.tasks.Tasks } fails { rika.Broken } {
     let half = std.num.clamp(std.tasks.Tasks.width() / 2, 1, 8)
     let all = std.tasks.for_n_bounded(wanted.len(), half) { i =>
         let bytes: [u8] = g.bin[wanted[i].1..wanted[i].1 + wanted[i].2]
         provide { std.tasks.Tasks.Deterministic } {
-            try { Option.Some(rika.pack(picture(bytes)?)?) } catch { _ => Option<rika.Packed>.None }
+            try {
+                let whole = picture(bytes)?
+                if dyed { dye(mut whole) }
+                Option.Some(rika.pack(whole)?)
+            } catch { _ => Option<rika.Packed>.None }
         }
     }
     let out: Vec<(u64, rika.Packed)> = []

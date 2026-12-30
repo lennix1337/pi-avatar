@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const [, , entrada, saida, lista = '0-4:91,4-16:66,16-22:82', fps = '30'] = process.argv;
+const [, , entrada, saida, lista = '0-4:88,4-16:58,16-22:78', fps = '30'] = process.argv;
 const tmp = mkdtempSync(path.join(tmpdir(), 'laco-')), partes = [];
 let cabeca;
 for (const [i, t] of lista.split(',').entries()) {

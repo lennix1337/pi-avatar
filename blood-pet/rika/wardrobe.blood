@@ -13,8 +13,8 @@ const TALL: f32 = 1.75
 /// The light that stays in the air after it.
 const AFTER_SEC: f32 = 0.9
 
-/// The file of an outfit of this character, or nothing: then she wears her own.
-pub fn file(root: str, character: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+/// The file of an outfit for this character, or nothing: then she wears her own. It may have been made on another, if she has been measured.
+pub fn file(root: str, character: str, name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let dir = std.path.join(root, "models/roupas")
     let bytes = std.sys.Fs.read(std.path.join(dir, "index.json")) catch { _ => return .None }
     let all = std.json.Value.parse_bytes(bytes) catch {
@@ -27,7 +27,12 @@ pub fn file(root: str, character: str, name: str) -> Option<str> needs { std.sys
     let is = rika.name_of(o, "file")
     // Whose it is.
     let of = if o.get_view("of").is_some() { rika.name_of(o, "of") } else { "neve" }
-    if is.is_empty() || of != character || rika.characters.file_name(is) != is { return .None }
+    if is.is_empty() || rika.characters.file_name(is) != is { return .None }
+    if of != character {
+        let fits = false
+        for c in rika.characters.list(root) { if c.stem == character { fits = rika.characters.is_measured(c.own) } }
+        if !fits { return .None }
+    }
     let path = std.path.join(dir, is)
     let there = (try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false })
     if there { .Some(path) } else { .None }
@@ -41,7 +46,7 @@ pub fn name_of(path: str) -> str {
 
 /// What the task does away from the thread that draws. `round`: whoever asked and does not wait any more drops the answer.
 pub enum Job {
-    Read { round: u64, name: str, path: str, there: Vec<u64> }
+    Read { round: u64, name: str, own: str, path: str, there: Vec<u64> }
     Send { round: u64, name: str, next: rika.renderer.NextModel, there: Vec<(u64, u64)> }
 }
 pub struct Read { pub round: u64, pub name: str, pub got: Result<rika.renderer.NextModel, str> }
@@ -75,8 +80,8 @@ pub fn run(l: Link) needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
     loop {
         let job = l.jobs.recv() catch { _ => break }
         match move job {
-            .Read { round, name, path, there } => {
-                let got: Result<rika.renderer.NextModel, str> = match move rika.characters.clothes(path, there) {
+            .Read { round, name, own, path, there } => {
+                let got: Result<rika.renderer.NextModel, str> = match move rika.characters.clothes(own, path, there) {
                     .Ok(model) => Result.Ok(rika.renderer.NextModel { path, model })
                     .Err(why) => Result.Err(why)
                 }
@@ -92,8 +97,8 @@ pub struct Wardrobe {
     pub wears: str
     /// What her brain asked for last, whoever is here.
     priv asked: str
-    /// What this one has of it, and its file.
-    priv wants: (str, str)
+    /// What this one has of it, its file and her own.
+    priv wants: (str, str, str)
     /// The outfit on its way: being read, on its way to the GPU, or waiting for her.
     priv coming: Option<str>
     priv round: u64
@@ -112,7 +117,7 @@ priv fn cloud(kind: str, count: u32, size: f32, until: f32) -> rika.props.Cloud 
 
 pub fn Wardrobe.new(wears: str) -> Wardrobe {
     Wardrobe {
-        asked: wears.clone(), wants: (wears.clone(), ""), wears: wears.clone(), coming: .None, round: 0, next: .None, ready: false, there: [], change: .None
+        asked: wears.clone(), wants: (wears.clone(), "", ""), wears: wears.clone(), coming: .None, round: 0, next: .None, ready: false, there: [], change: .None
         flakes: [cloud("swirl", 90, 0.42, CLIMB_SEC + 0.35), cloud("swirl", 60, 0.30, CLIMB_SEC + 0.2), cloud("dust", 120, 0.75, CLIMB_SEC + AFTER_SEC)]
     }
 }
@@ -122,7 +127,8 @@ pub fn Wardrobe.asked(w: Wardrobe) -> str { w.asked.clone() }
 /// Her brain says what to wear. `file`: of that outfit, when it is there and is hers; `own`: her own. Another name changes nothing.
 pub fn Wardrobe.want(mut w: Wardrobe, name: str, file: Option<str>, own: Option<str>) {
     w.asked = name.clone()
-    if (if name == BASE { own } else { file }) is .Some(path) { w.wants = (name.clone(), path.clone()) }
+    let .Some(her) = own else { return }
+    if (if name == BASE { own } else { file }) is .Some(path) { w.wants = (name.clone(), path.clone(), her.clone()) }
 }
 
 /// Another character came in, dressed for good.
@@ -151,7 +157,7 @@ pub fn Wardrobe.step(mut w: Wardrobe, l: Link, lib: rika.motion.Library, dt: f32
         if !free || w.wants.0 == w.wears { return .None }
         w.coming = .Some(w.wants.0.clone())
         w.round += 1
-        let _ = l.jobs.send(Job.Read { round: w.round, name: w.wants.0.clone(), path: w.wants.1.clone(), there: w.there.clone() })
+        let _ = l.jobs.send(Job.Read { round: w.round, name: w.wants.0.clone(), own: w.wants.2.clone(), path: w.wants.1.clone(), there: w.there.clone() })
         return .None
     }
     let answer: Option<Read> = .None
