@@ -297,7 +297,8 @@ export function hair({ bone, springs, lie }) {
         [1.440, 1.395, 1.360, 1.335, 1.310, 1.284, 1.254, 1.215, 1.155, 1.090, 1.030, 0.970].map((y) => { const p = behind(0.50, y, -0.010); return y > 0.98 ? p : [0.204, y, -0.164]; }),
       ].map((points) => (t) => curve(points, t));
       back.push(...piece({
-        at: (u, v) => { const p = add(mul(border(v), 1 - u), mul(behindIt(v), u)); return [m * p[0], p[1], p[2]]; },
+        // It ends in a point: when her hair flies, its end is seen.
+        at: (u, v) => { const w = u * (1 - 0.97 * smooth(0.58, 1, v) ** 1.3) + 0.45 * smooth(0.58, 1, v) ** 1.3; const p = add(mul(border(v), 1 - w), mul(behindIt(v), w)); return [m * p[0], p[1], p[2]]; },
         body: (v) => 0.004 * smooth(0, 0.2, v) * smooth(1, 0.8, v), free: () => 1, box: within(m > 0 ? 0 : 1), inner: within(0), skin: backSkin(m * 0.9),
         rows: 30, columns: 8,
       }));

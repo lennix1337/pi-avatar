@@ -3,7 +3,7 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
-import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
@@ -534,16 +534,21 @@ const sash = calm(sheet(72, WRAPS * WRAP_ROWS.length, (u, _, __, r) => {
   return { pos: p, uv: [u, 0.002 + (0.996 * turn) / WRAPS], skin: sashSkin(theta, p) };
 }, (p) => [p[0], 0, p[2] - 0.034]), 0.5, (p) => unit([p[0], 0, p[2] - 0.034]));
 /** What hangs from the knot lies on the coat, and goes with it: a band in two broad pleats, cut to a point. */
-const tail = (theta0, theta1, length, w0, w1, lift, box, slant) => sheet(12, 18, (u, v) => {
+const tail = (name, theta0, theta1, length, w0, w1, lift, box, slant) => {
+  const middle = (v) => { const d = 0.008 + v * length; const theta = lerp(theta0, theta1, v ** 0.8); return add(skirtPoint(theta, d, 0, FLARE), mul(direction(theta), 0.024 + lift + 0.014 * v)); };
+  // From the knot down it hangs more and more by itself, over the coat.
+  const own = looseEnd({ bone, springs }, name, "Lap_L", [0.10, 0.32, 0.54, 0.77, 1].map(middle), { radius: 0.022, colliders: ["legs"] });
+  return sheet(12, 18, (u, v) => {
   const x = u * 2 - 1;
   const d = 0.008 + v * length * (1 - 0.30 * v * abs(x + 0.30 * slant));
   const theta = lerp(theta0, theta1, v ** 0.8) + 0.035 * sin(v * 5) * v;
   const base = skirtPoint(theta, d, 0, FLARE);
   const across = unit([cos(theta), 0, -sin(theta)]);
   const pleat = 1 - abs(((u * 2) % 1) * 2 - 1);
-  return { pos: add(base, add(mul(across, (x / 2) * lerp(w0, w1, smooth(0, 0.8, v))), mul(direction(theta), 0.0215 + lift + 0.014 * v + 0.005 * sin(v * 7 + x) + lerp(0.005, 0.0095, v) * pleat))), uv: [lerp(box[0], box[2], 0.01 + 0.98 * u), 0.005 + 0.99 * v], skin: lapSkin(theta, d) };
-}, () => direction((theta0 + theta1) / 2));
-const tails = [tail(KNOT + 0.06, KNOT + 0.24, 0.43, 0.026, 0.080, 0.004, [0, 0, 0.5, 1], 1), tail(KNOT - 0.03, KNOT - 0.10, 0.31, 0.024, 0.066, 0.0, [0.5, 0, 1, 1], -1)];
+  return { pos: add(base, add(mul(across, (x / 2) * lerp(w0, w1, smooth(0, 0.8, v))), mul(direction(theta), 0.0215 + lift + 0.014 * v + 0.005 * sin(v * 7 + x) + lerp(0.005, 0.0095, v) * pleat))), uv: [lerp(box[0], box[2], 0.01 + 0.98 * u), 0.005 + 0.99 * v], skin: mixSkins([[lapSkin(theta, d), 1 - 0.85 * smooth(0.06, 0.45, v) + 1e-6], [own((v - 0.10) / 0.90), 0.85 * smooth(0.06, 0.45, v)]]) };
+  }, () => direction((theta0 + theta1) / 2));
+};
+const tails = [tail("Ribbon_SashA", KNOT + 0.06, KNOT + 0.24, 0.43, 0.026, 0.080, 0.004, [0, 0, 0.5, 1], 1), tail("Ribbon_SashB", KNOT - 0.03, KNOT - 0.10, 0.31, 0.024, 0.066, 0.0, [0.5, 0, 1, 1], -1)];
 
 // ---- a rose of the same cloth on the knot, with two leaves of silver
 const petals = [];

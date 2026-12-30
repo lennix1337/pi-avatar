@@ -82,6 +82,23 @@ export function mixSkins(list) {
   const sum = top.reduce((s, [, w]) => s + w, 0);
   return top.map(([name, w]) => [name, w / sum]);
 }
+/**
+ * A free end of cloth that swings by itself: bones along `points`, from `parent`. Gives the skin at a place from 0 to 1 along it. The engine knows it
+ * by the name of its group, and holds it to the curve it was drawn with, as a lock of hair.
+ */
+export function looseEnd({ bone, springs }, name, parent, points, { stiffness = 1.1, radius = 0.012, colliders } = {}) {
+  const names = points.map((at, k) => bone(`${name}_${k}`, k ? `${name}_${k - 1}` : parent, at));
+  const last = names.length - 1;
+  springs.push({ name: "Ribbon", ...(colliders && { colliderGroups: colliders }), joints: names.map((node, k) => (k === last ? { node } : { node, hitRadius: radius, stiffness, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 })) });
+  return (v) => {
+    const x = clamp(v) * last;
+    const k = min(floor(x), last - 1);
+    const f = x - k;
+    const before = 0.5 * (1 - smooth(0, 0.5, f));
+    const after = k < last - 1 ? 0.5 * smooth(0.5, 1, f) : 0;
+    return mixSkins([[[[names[k], 1]], 1 - before - after], [[[k ? names[k - 1] : parent, 1]], before + 1e-6], ...(after ? [[[[names[k + 1], 1]], after]] : [])]);
+  };
+}
 /** The bone that comes after another one: the engine lets it lag, so that a lock which has part of both arrives later than the rest. */
 export const lateOf = (name) => `${name}_late`;
 /** The same skin, `much` of it (0 to 1) on the bones that come later. `has`: the bones there are. */

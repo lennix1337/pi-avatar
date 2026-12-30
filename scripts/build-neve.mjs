@@ -5,7 +5,7 @@
 //
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
-import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
 import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
@@ -561,6 +561,8 @@ const inBox = ([u0, v0, u1, v1], u, v) => [lerp(u0, u1, 0.02 + u * 0.96), lerp(v
 const small = [];
 const petals = [];
 /** One of her bows with its cords of gold; `bright` takes the cords. */
+/** The ends of a bow swing by themselves. */
+const ends = (name, parent) => (side, points) => looseEnd({ bone, springs }, `${name}${side > 0 ? "L" : "R"}`, parent, points);
 const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ boxes: SMALL, ...options }); small.push(...cloth); bright.push(...cords); };
 {
   const y = 1.216;
@@ -580,7 +582,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   for (const h of [1.158, 1.137, 1.117]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
 
   const hips = [[HIPS, 1]];
-  addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 1.35, spread: 0.40, piped: 0.0015, rise: 0.06 });
+  addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 1.35, spread: 0.40, piped: 0.0015, rise: 0.06, hang: ends("Ribbon_Belt", HIPS) });
   // The clasp: a gem in a plate with a crystal of snow behind it.
   const { at: buckle } = beltPoint(0, 0.995, 0.0098);
   const front = [0, 0, 1];
@@ -647,7 +649,7 @@ const plaits = [];
   plaits.push(...plait(tip, 0.5, locks.hangs));
   const normal = [0, 0.05, -1];
   const up = [0, 1, 0];
-  addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16, rest: ([x, y, z]) => [x, y, z - 0.10 * max(0, knot.at[1] - y)] }, hairGold);
+  addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16, rest: ([x, y, z]) => [x, y, z - 0.10 * max(0, knot.at[1] - y)], hang: ends("Ribbon_Bow", HEAD) }, hairGold);
   addBow({ centre: add(end.at, [0, 0.004, -0.012]), normal, up, size: 0.034, skin: locks.hangs(end.at), tails: 1.5, spread: 0.5, piped: 0.0008 }, hairGold);
 }
 // One large crystal of snow in pale gold on her left temple, opposite the flower: few thick arms, so that it reads from afar.
@@ -687,7 +689,7 @@ const plaits = [];
       skin: [[HEAD, 1]],
     };
   }, () => normal);
-  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.5, spread: 0.45, piped: 0.0009, hems: [], depth: 0.17 }, hairGold);
+  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.5, spread: 0.45, piped: 0.0009, hems: [], depth: 0.17, hang: ends("Ribbon_Flower", HEAD) }, hairGold);
   for (const a of [2.5, 0.7]) petals.push(petal(a, 0.036, 0.009, 0.004, 0.010, SMALL.leaf, 0.008));
   for (let i = 0; i < 6; i++) petals.push(petal((i / 6) * 2 * PI + 0.2, 0.027, 0.0118, 0.013, 0.008, SMALL.petal, 0.003, add(origin, mul(normal, 0.005))));
   for (let i = 0; i < 6; i++) petals.push(petal(((i + 0.5) / 6) * 2 * PI + 0.2, 0.018, 0.008, 0.014, 0.003, SMALL.inner, 0.002, add(origin, mul(normal, 0.006))));
@@ -1017,6 +1019,6 @@ const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, wa
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.8, wide: 0.93 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
-for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
+for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^Ribbon_(Bow|Flower)/.test(name)) b.at = head.point(b.at);
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, { form, name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });
