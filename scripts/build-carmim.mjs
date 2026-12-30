@@ -415,11 +415,17 @@ const follows = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Lap_${s}`, HIPS, [x, 0.925, 0.10])] = [`J_Bip_${s}_UpperLeg`, 0.66];
 const isFront = (c) => cos(((c + 0.5) / CHAINS) * 2 * PI) > 0;
 const chainName = (c) => (isFront(c) ? `SkirtFront_${c}` : `Skirt_${c}`);
-const lapSkin = (theta, d) => {
+const freeSkin = (theta, d) => {
   const lap = 0.7 * smooth(-0.45, 0.25, cos(theta)) * smooth(0.03, 0.13, d);
   const left = smooth(-0.55, 0.55, sin(theta));
   const own = skirtSkin(theta, d).map(([name, w]) => [name.replace(/^Skirt_(\d)/, (_, c) => chainName(+c)), w]);
   return mixSkins([[own, 1 - lap], [[["Lap_L", left], ["Lap_R", 1 - left]], lap + 1e-6]]);
+};
+/** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
+const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
+const lapSkin = (theta, d) => {
+  const free = smooth(0.095, 0.15, d);
+  return free === 1 ? freeSkin(theta, d) : mixSkins([[waistSkin(theta, d, skirtPoint(theta, d, 0, FLARE)), 1 - free], [freeSkin(theta, d), free + 1e-6]]);
 };
 
 // ---- the skirt of the coat: two halves cut away in front, each a long tail behind that ends in a point
@@ -494,7 +500,7 @@ const sashAt = (theta, turn) => {
   const dir = direction(theta);
   return [dir[0] * (r0 + out), height, spineZ(height) + dir[2] * (r0 + out)];
 };
-const sashSkin = (theta, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [lapSkin(theta, max(0, WAIST_Y - p[1])), 0.20]]);
+const sashSkin = (theta, p) => waistSkin(theta, max(0, WAIST_Y - p[1]), p);
 const sash = calm(sheet(72, WRAPS * WRAP_ROWS.length, (u, _, __, r) => {
   const theta = (u + 0.5) * 2 * PI;
   const turn = floor(r / WRAP_ROWS.length) + (WRAP_ROWS[r % WRAP_ROWS.length] ?? 0);
