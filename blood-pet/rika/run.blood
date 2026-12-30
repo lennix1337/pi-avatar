@@ -471,6 +471,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     }
     rika.win32.apply_tool_window_style(rika.Host.window())
     let r = rika.renderer.Renderer.new(who.path, move model, rika.props.Shapes.load("$root/models/anim"), MEASURE_WARMUP_SEC, c.frames_file is .Some(_))
+    s.pet.set_blood(r.model.blood)
     let online = (c.companion is .Some(_)) || (c.replay is .Some(_))
     let real = (c.companion is .Some(_)) && (c.replay is .None)
     let addr = c.companion ?? ""

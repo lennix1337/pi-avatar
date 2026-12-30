@@ -66,8 +66,8 @@ struct Before { model: rika.vrm.VrmModel, body: Dressed, frame: rika.vrm.RigFram
 /// Clothes that she does not have on yet.
 pub struct Folded { round: u64, name: str, path: str, model: rika.vrm.VrmModel, body: Dressed }
 
-/// Room for the triangles of what she holds: the busiest clip uses a third of it.
-const MAX_PROP_VERTICES: u64 = 24_000
+/// Room for the triangles of what she holds and calls: four soldiers around her are the most.
+const MAX_PROP_VERTICES: u64 = 60_000
 
 pub struct Renderer {
     pub path: str
@@ -292,6 +292,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
         r.model = move model
         r.path = path
         r.frame = rika.vrm.RigFrame {}
+        s.pet.set_blood(r.model.blood)
         r.wears = .None
     }
     s.blender.face_has_features = r.model.has_features()
@@ -329,13 +330,16 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     // What she holds, in two groups: what her body may hide and what is always in front.
     let out = std.mem.take(mut r.triangles)
     out.clear()
-    r.hold(pose, false, mut out)
-    for c in pose.clouds { if r.bone(c.0.bone) is .Some(bone) { rika.ice.cloud(c.0, c.1, c.2, bone, mut out) } }
+    let flock = s.pet.is_flock()
+    if !flock {
+        r.hold(pose, false, mut out)
+        for c in pose.clouds { if r.bone(c.0.bone) is .Some(bone) { rika.ice.cloud(c.0, c.1, c.2, bone, r.model.blood, mut out) } }
+    }
     s.draw_ice(lib, { name => r.bone(name) }, mut out)
     s.draw_crew({ name => r.bone(name) }, mut out)
-    s.wardrobe.draw(mut out)
+    s.wardrobe.draw(r.model.blood, mut out)
     let hidden = std.num.min(out.len(), MAX_PROP_VERTICES).to_u32()
-    r.hold(pose, true, mut out)
+    if !flock { r.hold(pose, true, mut out) }
     let over = std.num.min(out.len(), MAX_PROP_VERTICES).to_u32()
     let part: Option<(f32, f32, f32, f32)> = .None
     if s.draw_frost(lib, mut out) is .Some(world) { part = view.pixels(world) }
@@ -368,7 +372,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
         camera: flat(view_proj), strip_camera: [0.0; 16], far_camera: flat(view.view_proj_of((0.0, 0.0, wide.to_f32(), tall.to_f32())))
         stand: [grain[0], grain[1], grain[2], if r.model.blood { 1.0 } else { 0.0 }], frost: [0.0; 4], place: [rx, ry, rw, rh], strip: [0.0; 4]
         presence: view.presence * s.veil, factor: if r.supersampled() { 2.0 } else { 1.0 }
-        hidden, over, frosted, all: out.len().to_u32(), body: r.body.body, before
+        hidden, over, frosted, all: out.len().to_u32(), body: if flock { 0 } else { r.body.body }, before
     }
     if part is .Some(p) {
         shot.strip = [p.0, p.1, p.2, p.3]
@@ -402,6 +406,6 @@ priv fn Renderer.step(mut r: Renderer, pose: rika.poses.EvaluatedPose, dt: f32, 
 priv fn Renderer.hold(r: Renderer, pose: rika.poses.EvaluatedPose, over: bool, mut out: Vec<rika.props.PropVertex>) {
     for shown in pose.props {
         if shown.prop.over != over { continue }
-        if r.bone(shown.prop.bone) is .Some(bone) { r.shapes.draw(shown, bone, mut out) }
+        if r.bone(shown.prop.bone) is .Some(bone) { r.shapes.draw(shown, bone, r.model.blood, mut out) }
     }
 }

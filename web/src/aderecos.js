@@ -36,9 +36,9 @@ export function chaves(lista, t) {
 
 /**
  * Os objetos de luz que alguns movimentos trazem: cada um segue um osso, com lugar, tamanho e força por chaves de tempo.
- * `formas()` devolve o props.json, ou `{}` enquanto ele não chega.
+ * `formas()` devolve o props.json, ou `{}` enquanto ele não chega. `sangue()`: se ela é uma maga de sangue; aí `ice_x` vira `blood_x`.
  */
-export function criarAderecos({ grupo = new Group(), formas, osso, camera }) {
+export function criarAderecos({ grupo = new Group(), formas, osso, camera, sangue = () => false }) {
   const malhas = new Map(), material = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false }), lugar = new Vector3(), giro = new Quaternion(), euler = new Euler();
   let livres = [], usados = [];
   return {
@@ -47,8 +47,8 @@ export function criarAderecos({ grupo = new Group(), formas, osso, camera }) {
     mostrar(cenas) {
       livres.push(...usados); usados = [];
       for (const o of livres) o.visible = false;
-      for (const { ficha, tempo, peso } of cenas) for (const { shape, bone, keys, turn = [0, 0, 0], over, spin } of ficha.props ?? []) {
-        const [x, y, z, tamanho, forca] = chaves(keys, tempo), dono = osso(bone), tracos = formas()[shape];
+      for (const { ficha, tempo, peso } of cenas) for (const { shape: pedida, bone, keys, turn = [0, 0, 0], over, spin } of ficha.props ?? []) {
+        const [x, y, z, tamanho, forca] = chaves(keys, tempo), dono = osso(bone), dela = `blood_${pedida.replace(/^ice_/, '')}`, shape = sangue() && formas()[dela] ? dela : pedida, tracos = formas()[shape];
         if (forca * peso < 0.01 || tamanho < 0.01 || !dono || !tracos) continue;
         if (!malhas.has(shape)) malhas.set(shape, malha(tracos));
         const o = livres.pop() ?? new Mesh(undefined, material.clone()); if (!o.parent) grupo.add(o);

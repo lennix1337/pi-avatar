@@ -112,6 +112,6 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       mixer.update(dt);
     },
     /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso, ponto do clipe em segundos e a ficha dele no catálogo. */
-    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, livre, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, livre, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
+    emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, livre, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, livre, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.swings ? [ficha.swings[2], max(ficha.swings[0], ficha.swings[1])] : ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
   };
 }

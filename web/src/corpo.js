@@ -52,10 +52,10 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   /** Onde ela está no quarto (`morar.js`): longe da frente, solta o orbe e o corpo todo muda de lugar. */
   let casa = NA_FRENTE, fundo = false, morada, servico;
   let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO];
-  const aderecos = criarAderecos({ formas: () => formas, osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
+  const aderecos = criarAderecos({ formas: () => formas, sangue: () => vrm?.magia === 'blood', osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ sangue: () => vrm?.magia === 'blood', grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
   const turma = criarTurma({ grupo: aderecos.grupo, osso: (nome) => osso(nome), camera, altura: () => pintor.domElement.height, cabeca: () => cabeca, gesto: (nome) => { if (vinda.aqui && !(estado.speaking || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo))) { morada?.chamar(); movimentos.gesto(nome); } } });
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe) && !casa.longe, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
-  const carregar = async (endereco) => (await carregador.loadAsync(endereco)).userData.vrm, aCada = () => new Promise(requestAnimationFrame);
+  const carregar = async (endereco) => { const { userData: { vrm: dela }, asset } = await carregador.loadAsync(endereco); return Object.assign(dela, { magia: asset.extras?.magic }); }, aCada = () => new Promise(requestAnimationFrame);
   /** Uma textura por quadro e os programas fora da linha principal: a página não trava quando a roupa entra. */
   async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); if (!document.hidden) await aCada(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
   const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
@@ -189,14 +189,14 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     vao.visible = Boolean(tela.dataset.orbe);
     if (vao.visible) {
       const [x, y, raio] = tela.dataset.orbe.split(' ').map(Number), meia = ORBE.raio / (2 * raio), casa = cabeca - ORBE.abaixo, acima = 2 * meia * y;
-      const falta = emCena.reduce((m, { saindo, papel, alcance: [alto, largo] }) => (saindo || ['postura', 'casa', 'mao'].includes(papel) ? m : max(m, (alto + ACIMA) / acima, min(1.3, (largo + 0.02) / (meia * camera.aspect)))), 1); afasta = suave(afasta, falta, falta > afasta ? 7 : 2.6);
+      const falta = emCena.reduce((m, { saindo, papel, ficha, alcance: [alto, largo] }) => (saindo || ['postura', 'casa', 'mao'].includes(papel) ? m : max(m, (alto + ACIMA) / acima, min(ficha.swings ? 2.2 : 1.3, (largo + 0.02) / (meia * camera.aspect)))), 1); afasta = suave(afasta, falta, falta > afasta ? 7 : 2.6);
       const longe = meia / Math.tan((CAMPO * PI) / 360), fundo = (longe * afasta) / (longe * afasta - luzDele[2]) / afasta, [dx, dy, , tamanho, estica, agito] = luzDele, largo = tamanho * estica ** 0.8, alto = tamanho * estica ** -0.4;
       camera.position.set(-(x - 0.5) * 2 * meia * camera.aspect * afasta, casa - (0.5 - y) * 2 * meia * afasta, ORBE.frente + longe * afasta); camera.rotation.set(0, 0, 0);
       vao.position.copy(orbe); vao.scale.set(largo, alto, tamanho).multiplyScalar(ORBE.raio);
       contar({ x: (dx * fundo) / ORBE.raio, y: (dy * fundo) / ORBE.raio, largo: largo * fundo, alto: alto * fundo, agito, gelo });
       return;
     }
-    const falta = emCena.reduce((m, { saindo, alcance: [alto, largo] }) => (saindo ? m : max(m, (alto + 0.21) / MEIA_TELA, min(1.35, (largo + 0.03) / (MEIA_TELA * camera.aspect)))), 1);
+    const falta = emCena.reduce((m, { saindo, ficha, alcance: [alto, largo] }) => (saindo ? m : max(m, (alto + 0.21) / MEIA_TELA, min(ficha.swings ? 2.2 : 1.35, (largo + 0.03) / (MEIA_TELA * camera.aspect)))), 1);
     afasta = suave(afasta, falta, falta > afasta ? 6 : 2.2);
     camera.position.set(0, cabeca - 0.17 + 0.04 * afasta, LONGE * afasta); camera.lookAt(0, cabeca - 0.17, 0);
   }

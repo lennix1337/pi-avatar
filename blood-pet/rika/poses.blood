@@ -435,6 +435,9 @@ pub fn PoseBlender.set_faces(mut b: PoseBlender, move faces: rika.conversation.E
 /// Standing with nothing going on: she may do something of her own.
 pub fn PoseBlender.at_ease(b: PoseBlender, lib: rika.motion.Library) -> bool { !b.free.is_playing() && b.motion.at_ease(lib) }
 
+/// What her gesture swings, as `Clip.swings`; zeros when it swings nothing.
+pub fn PoseBlender.swings(b: PoseBlender) -> [f32; 3] { b.acting.swings }
+
 pub fn PoseBlender.busy(b: PoseBlender) -> bool { b.free.is_moving() || b.motion.busy() }
 
 /// In place of whatever gesture is in scene. Gives the number of the run, for `Free.plays`.

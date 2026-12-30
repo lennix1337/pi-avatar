@@ -54,7 +54,7 @@ O `board` também pode trazer, todos opcionais:
 
 Em modo remoto não há `mouth` solto: a boca vem dentro de `audio`.
 
-`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (uma partida de bola de neve). O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
+`{"t":"trick","id":7,"name":"soldiers"}`: uma façanha do pet que ele pediu: `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (uma partida de bola de neve); só da Carmim, `bats`, `moon`, `scythe`; só da Neve, `aurora`, `snowman`, `castle`. O pet responde na hora com `did`; quando não dá, `why` é `sem janela`, `já em cima`, `já no chão`, `no modo grande`, `fora da tela`, `outra personagem` ou `agora não`. Pode levar até 30 s: ela às vezes anda até a janela primeiro.
 
 `{"t":"attend","for":8.0}`: por quantos segundos ele pode falar sem chamá-la pelo nome; `0`, só chamando; `-1`, sempre. O corpo mostra isso junto do microfone. No `board`, `brief` é a tarefa em duas a quatro palavras, para o balão.
 

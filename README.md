@@ -4,21 +4,23 @@
 
 <sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
 
-**Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme na cama de cristal dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
+**Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme no caixão dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
 
 Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo no Windows.
 
-![Carmim conversa, sobe num pilar de cristal, mostra o cartão, brinca, guarda um arquivo, assiste a um filme, dorme e patina](blood-pet/docs/carmim.jpg)
+![Carmim entre quatro ghouls, sob a lua de sangue, no alto de um jorro, com a foice, virando morcegos, descendo um rio de sangue, no trono, no caixão e na poça que a segura na queda](blood-pet/docs/carmim.jpg)
 
 ## Personagens
 
 | | |
 | --- | --- |
-| **Carmim** | A maga de sangue. O gelo dela é cristal de sangue. |
-| **Neve** | A maga de gelo, com quatro roupas. |
+| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. |
+| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. |
 | **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
 
-A escolha fica no cartão, que abre com um clique nela.
+![Neve sob a aurora, com o boneco de neve e diante do castelo de gelo](blood-pet/docs/neve.jpg)
+
+A escolha fica no cartão, que abre com um clique nela. As magias saem sozinhas de vez em quando, ou quando você pede: "faz a lua", "chama os soldados", "vira morcego".
 
 ## O que tem aqui
 

@@ -98,7 +98,28 @@ pub enum Trick {
     Spirits
     /// A game with a snowball: `play.blood` begins it.
     Snowball
+    /// Only of the blood mage: into bats and somewhere else, a red moon, and her scythe.
+    Bats
+    Moon
+    Scythe
+    /// Only of the ice mage.
+    Aurora
+    Snowman
+    Castle
 }
+
+/// Whose it is, when not every character has it: true of the blood mage.
+fn Trick.of_blood(t: Trick) -> Option<bool> {
+    match t {
+        .Bats | .Moon | .Scythe => .Some(true)
+        .Aurora | .Snowman | .Castle => .Some(false)
+        _ => .None
+    }
+}
+
+/// On her way as a flock of bats; before 0 she is still herself.
+@derive(Copy)
+struct Flight { from: (f32, f32), to: (f32, f32), t: f32, lasts: f32 }
 
 pub fn Trick.read(name: str) -> Option<Trick> {
     match name {
@@ -111,6 +132,12 @@ pub fn Trick.read(name: str) -> Option<Trick> {
         "ramp" => .Some(.Ramp)
         "spirits" => .Some(.Spirits)
         "snowball" => .Some(.Snowball)
+        "bats" => .Some(.Bats)
+        "moon" => .Some(.Moon)
+        "scythe" => .Some(.Scythe)
+        "aurora" => .Some(.Aurora)
+        "snowman" => .Some(.Snowman)
+        "castle" => .Some(.Castle)
         _ => .None
     }
 }
@@ -388,6 +415,9 @@ pub struct PetStateMachine {
     priv candidate_window: Option<WindowCandidate> = .None
     /// What he asked for, and how much longer she may take.
     priv wish: Option<(Trick, f32)> = .None
+    priv flight: Option<Flight> = .None
+    /// A gesture that her magic asks for, until `live.blood` takes it.
+    priv flourish: Option<str> = .None
     priv window_candidates: Vec<WindowCandidate> = []
     priv idle_since_interaction_sec: f32 = 0.0
     priv did_idle_stretch: bool = false
@@ -432,6 +462,7 @@ pub fn PetStateMachine.can_move(s: PetStateMachine) -> bool {
 pub fn PetStateMachine.trick(mut s: PetStateMachine, what: Trick) -> Result<(), str> {
     if s.paused || s.dragging || !(s.behavior is .Auto) { return .Err("agora não") }
     let up = s.surface is .Window
+    if what.of_blood() is .Some(b) { if b != s.ice.blood { return .Err("outra personagem") } }
     if what is .Up && up { return .Err("já em cima") }
     if what is .Down && !up { return .Err("já no chão") }
     if what is .Up | .Pillar | .Steps | .Ramp && !up && s.perch(what).is_none() { return .Err("sem janela") }
@@ -480,6 +511,14 @@ priv fn PetStateMachine.pursue(mut s: PetStateMachine) {
     if what is .Spirits {
         s.wish = .None
         s.ice.add(rika.ice.Piece.new(.Spirits, s.anchor(), 0.0, 14.0).mirrored(true).follows(.Her))
+    } else if what is .Bats {
+        s.take_wing()
+    } else if what is .Moon | .Aurora || what is .Snowman | .Castle && !up {
+        s.wish = .None
+        s.conjure(what)
+    } else if what is .Scythe && !up {
+        s.wish = .None
+        s.flourish = .Some("ice_scythe")
     } else if up {
         s.begin_fall(if what is .Soldiers { .Dropped } else { .Hop })
     } else if what is .Skate {
@@ -494,6 +533,90 @@ priv fn PetStateMachine.pursue(mut s: PetStateMachine) {
         s.wish = .None
     }
 }
+
+/// She calls it, unless she sits, and it comes while her hand goes up.
+priv fn PetStateMachine.conjure(mut s: PetStateMachine, what: Trick) {
+    let called: f32 = 0.0
+    if s.surface is .Taskbar && s.mode is .Idle {
+        let stunt = rika.stunt.Stunt.new(s.facing_dice())
+        stunt.then(s.moves, "ice_call")
+        called = std.f32.max(stunt.lasts() - 0.3, 0.0)
+        s.enter_mode(.Climb, 99_999.0)
+        s.stunt = .Some(stunt)
+        s.expression = "happy"
+    }
+    match what {
+        .Moon => s.ice.add(rika.ice.Piece.new(.Moon, s.anchor(), called, 12.0).follows(.Her))
+        .Aurora => s.ice.add(rika.ice.Piece.new(.Aurora, s.anchor(), called, 13.0).follows(.Her))
+        .Castle => s.place_ice([rika.ice.Piece.new(.Castle, (0.0, 0.0), called, 9.0)])
+        .Snowman => {
+            let right = s.max_x() - s.x > s.x - s.min_x()
+            s.place_ice([rika.ice.Piece.new(.Snowman, (if right { 1.0 } else { -1.0 }, 0.0), called, 9.0).mirrored(!right)])
+        }
+        _ => {}
+    }
+}
+
+/// Into bats, and off to a window or to the far end of her floor.
+priv fn PetStateMachine.take_wing(mut s: PetStateMachine) {
+    s.wish = .None
+    let k = s.scale.to_f32()
+    let far: f32 = if s.max_x() - s.x > s.x - s.min_x() { s.x + (s.max_x() - s.x) * (0.5 + 0.4 * s.rng.next_f32()) } else { s.min_x() + (s.x - s.min_x()) * (0.1 + 0.4 * s.rng.next_f32()) }
+    let to: (f32, f32) = (far, s.taskbar_y())
+    let others: Vec<WindowCandidate> = []
+    for w in s.window_candidates { if s.sit_window is .Some(on) { if on.id != w.id { others.push(w) } } else { others.push(w) } }
+    if others.len() > 0 && (s.surface is .Taskbar || s.rng.next_f32() < 0.6) {
+        let win = others[std.num.min((s.rng.next_f32() * others.len().to_f32()).to_u64(), others.len() - 1)]
+        let (left, right) = s.window_x_bounds(win.rect)
+        to = (left + (right - left) * (0.2 + 0.6 * s.rng.next_f32()), sit_window_y(win.rect, s.scale).to_f32())
+    }
+    let stunt = rika.stunt.Stunt.new(s.facing_dice())
+    if s.surface is .Taskbar { stunt.then(s.moves, "ice_call") }
+    let called = std.f32.max(stunt.lasts(), 0.35)
+    let from = (s.x, s.y)
+    // She takes form again in the air over it, and comes down.
+    let end = (to.0, std.f32.max(to.1 - 150.0 * k, s.work_area.y.to_f32()))
+    let lasts = std.f32.clamp(std.f32.hypot(end.0 - from.0, end.1 - from.1) / (900.0 * k), 1.1, 2.4)
+    s.enter_mode(.Climb, 99_999.0)
+    if called > 0.35 { s.stunt = .Some(stunt) }
+    s.expression = "smug"
+    s.flight = .Some(Flight { from, to: end, t: -called, lasts })
+    s.ice.shatter { _ => true }
+    s.ice.add(rika.ice.Piece.new(.Flock, s.anchor(), called - 0.3, lasts + 0.5).follows(.Her))
+}
+
+/// Goes on with it. False when there is none.
+priv fn PetStateMachine.step_flight(mut s: PetStateMachine, dt: f32) -> bool {
+    let .Some(f) = s.flight else { return false }
+    f.t += dt
+    s.flight = .Some(f)
+    if f.t < 0.0 {
+        if s.stunt.is_some() { let _ = s.step_stunt(dt) }
+        return true
+    }
+    s.surface = .Taskbar
+    s.sit_window = .None
+    let u = std.f32.min(f.t / f.lasts, 1.0)
+    let k = rika.ramp(u)
+    s.x = std.f32.clamp(rika.mix(f.from.0, f.to.0, k), s.min_x(), s.max_x())
+    s.y = std.f32.max(rika.mix(f.from.1, f.to.1, k) - 70.0 * s.scale.to_f32() * rika.sin(std.f32.PI * u), s.work_area.y.to_f32())
+    if u < 1.0 { return true }
+    s.flight = .None
+    s.stunt = .None
+    s.begin_fall(.Dropped)
+    if std.mem.take(mut s.air) is .Some(air) {
+        s.air = .Some(Air { clip: "air_glide", land: "land_soft", cause: air.cause, mirror: air.mirror, t: air.t, landing: air.landing, help: .None, helped: air.helped })
+    }
+    true
+}
+
+/// She is bats now: nothing of herself is to be seen.
+pub fn PetStateMachine.is_flock(s: PetStateMachine) -> bool { if s.flight is .Some(f) { f.t >= 0.0 } else { false } }
+
+pub fn PetStateMachine.take_flourish(mut s: PetStateMachine) -> Option<str> { std.mem.take(mut s.flourish) }
+
+/// Whose magic it is, by the character she is.
+pub fn PetStateMachine.set_blood(mut s: PetStateMachine, blood: bool) { s.ice.blood = blood }
 
 /// Her soldiers come out of the floor around her, for no more than to be there.
 priv fn PetStateMachine.muster(mut s: PetStateMachine) {
@@ -928,6 +1051,7 @@ pub fn PetStateMachine.enter_mode(mut s: PetStateMachine, next: PetMode, duratio
     s.stunt = .None
     s.air = .None
     s.sport = .None
+    if !(next is .Climb) { s.flight = .None }
     if !(next is .Walk | .Climb) { s.facing = 0 }
     match next {
         .Idle => s.looks("idle", "neutral")
@@ -1116,7 +1240,9 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
     s.visit -= dt
     if s.visit < 0.0 && s.mode is .Idle | .Sit {
         s.visit = 240.0 + 240.0 * s.rng.next_f32()
-        s.ice.add(rika.ice.Piece.new(.Spirits, her, 0.0, 14.0).mirrored(true).follows(.Her))
+        let own = s.rng.next_f32()
+        if own < 0.45 && !s.calm && !s.hold { s.conjure(if s.ice.blood { .Moon } else if own < 0.25 || s.surface is .Window { .Aurora } else { .Snowman }) }
+        else { s.ice.add(rika.ice.Piece.new(.Spirits, her, 0.0, 14.0).mirrored(true).follows(.Her)) }
     }
     if s.ice.is_empty() { return }
     if !(s.mode is .Fall) { s.ice.shatter { p => p.shape is .Spirits && p.until > 50.0 } }
@@ -1780,6 +1906,7 @@ priv fn PetStateMachine.advance(mut s: PetStateMachine, dt: f32) {
         if s.wish.is_some() && s.state_elapsed > BREATH_SEC && !(s.mode is .Walk | .Carried) { s.pursue() }
     }
 
+    if s.step_flight(dt) { return }
     if s.sport.is_some() {
         s.step_sport(dt)
         return

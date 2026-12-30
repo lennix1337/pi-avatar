@@ -47,7 +47,7 @@ const SIDES: u64 = 22
 struct Press { across: rika.V3, thin: f32, wide: f32 }
 
 /// A place on it, as it is turned, with the light it gets.
-priv fn point(b: Snowball, p: Press, ring: u64, i: u64) -> (rika.V3, rika.V3) {
+fn point(b: Snowball, p: Press, ring: u64, i: u64) -> (rika.V3, rika.V3) {
     let f = rika.sin(ring.to_f32() / RINGS.to_f32() * std.f32.HALF_PI)
     let own = (i % SIDES).to_f32() / SIDES.to_f32() * std.f32.TAU
     // Pressed by hand: never quite round.
@@ -67,7 +67,8 @@ priv fn point(b: Snowball, p: Press, ring: u64, i: u64) -> (rika.V3, rika.V3) {
 /// A little out from the middle, for the soft border.
 priv fn outward(b: Snowball, v: rika.V3) -> rika.V3 { v.add(rika.v3(v.x - b.at.x, v.y - b.at.y, 0.0).unit().scale(b.pixel).scale(1.3)) }
 
-pub fn ball(b: Snowball, clock: f32, mut out: Vec<rika.props.PropVertex>) {
+pub fn ball(b: Snowball, clock: f32, blood: bool, mut out: Vec<rika.props.PropVertex>) {
+    if blood { return rika.blood.ball(b, clock, mut out) }
     if b.r < 0.002 { return }
     let w = rika.ice.Work.on(mut out)
     if b.glow > 0.01 { w.glow(rika.v3(b.at.x, b.at.y, b.at.z - 0.004), b.r * (2.1 + 0.25 * rika.sin(clock * 7.0)), rika.v3(0.16, 0.55, 1.0), 0.55 * b.glow) }
@@ -107,7 +108,8 @@ pub fn ball(b: Snowball, clock: f32, mut out: Vec<rika.props.PropVertex>) {
 }
 
 /// The air it leaves behind, from where it is now back to where it was.
-pub fn streak(way: [rika.V3], r: f32, glow: f32, mut out: Vec<rika.props.PropVertex>) {
+pub fn streak(way: [rika.V3], r: f32, glow: f32, blood: bool, mut out: Vec<rika.props.PropVertex>) {
+    if blood { return rika.blood.streak(way, r, mut out) }
     let n = way.len()
     if n < 2 { return }
     let w = rika.ice.Work.on(mut out)
@@ -149,7 +151,8 @@ priv fn corner(seed: u32, own: f32, life: f32, r: f32, i: u64) -> (rika.V3, rika
 }
 
 /// `way`: metres a second. `life` from 0 to 1.
-pub fn bit(kind: Bit, at: rika.V3, way: rika.V3, r: f32, life: f32, seed: u32, mut out: Vec<rika.props.PropVertex>) {
+pub fn bit(kind: Bit, at: rika.V3, way: rika.V3, r: f32, life: f32, seed: u32, blood: bool, mut out: Vec<rika.props.PropVertex>) {
+    if blood { return rika.blood.bit(kind, at, way, r, life, seed, mut out) }
     let w = rika.ice.Work.on(mut out)
     let own = rika.ice.hash(seed, 5)
     let light = std.f32.pow(1.0 - life, 0.7)
@@ -174,12 +177,13 @@ pub fn bit(kind: Bit, at: rika.V3, way: rika.V3, r: f32, life: f32, seed: u32, m
 const WHERE: [(f32, f32, f32); 9] = [(0.0, 0.085, 0.040), (0.038, 0.105, 0.032), (-0.042, 0.10, 0.034), (0.055, 0.065, 0.026), (-0.055, 0.06, 0.028), (0.012, 0.045, 0.026), (-0.02, 0.135, 0.034), (0.03, 0.15, 0.028), (-0.012, 0.02, 0.018)]
 
 /// `up` over the skin of her face.
-priv fn skin(head: (rika.V3, rika.Q, f32), x: f32, y: f32, up: f32) -> rika.V3 {
+fn skin(head: (rika.V3, rika.Q, f32), x: f32, y: f32, up: f32) -> rika.V3 {
     head.0.add(head.1.turn(rika.v3(x, y, 0.118 - 6.5 * x * x - 2.2 * (y - 0.07) * (y - 0.07) + up)).scale(head.2))
 }
 
 /// Snow on her face; `left` of it, from 1 to 0.
-pub fn on_face(head: (rika.V3, rika.Q, f32), left: f32, mut out: Vec<rika.props.PropVertex>) {
+pub fn on_face(head: (rika.V3, rika.Q, f32), left: f32, blood: bool, mut out: Vec<rika.props.PropVertex>) {
+    if blood { return rika.blood.on_face(head, left, mut out) }
     let w = rika.ice.Work.on(mut out)
     for n in 0..9u64 {
         let (x, y, r) = WHERE[n]
@@ -212,13 +216,14 @@ pub fn on_face(head: (rika.V3, rika.Q, f32), left: f32, mut out: Vec<rika.props.
     w.off(mut out)
 }
 
-priv fn circling(head: (rika.V3, rika.Q, f32), i: f32, t: f32) -> rika.V3 {
+fn circling(head: (rika.V3, rika.Q, f32), i: f32, t: f32) -> rika.V3 {
     let (s, c) = std.f32.sin_cos(t * 4.6 + i / 5.0 * std.f32.TAU)
     head.0.add(head.1.turn(rika.v3(0.0, 0.235, 0.0)).add(rika.v3(c * 0.19, 0.018 * rika.sin(t * 3.0 + i) - 0.035 * s, s * 0.17)).scale(head.2))
 }
 
 /// Flakes that go round her head when he made her dizzy.
-pub fn dizzy(head: (rika.V3, rika.Q, f32), t: f32, light: f32, mut out: Vec<rika.props.PropVertex>) {
+pub fn dizzy(head: (rika.V3, rika.Q, f32), t: f32, light: f32, blood: bool, mut out: Vec<rika.props.PropVertex>) {
+    if blood { return rika.blood.dizzy(head, t, light, mut out) }
     let w = rika.ice.Work.on(mut out)
     for n in 0..5u64 {
         let i = n.to_f32()

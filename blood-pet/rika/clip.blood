@@ -122,6 +122,8 @@ pub struct Clip {
     pub fx: Vec<rika.props.Cloud>
     /// How far the hands and the props go: above the head joint and sideways.
     pub reach: [f32; 2]
+    /// Only while it plays: how far it swings what she holds, to the left and the right of the picture and over the head joint.
+    pub swings: [f32; 3]
     /// Needs room on both sides and behind: the edge of a window has it, her seat of ice does not.
     pub wide: bool
     pub seconds: f32
@@ -212,6 +214,8 @@ pub fn Clip.read(g: File, entry: std.json.Value, kind: str, goes: bool) -> Clip 
     let .Some(kind) = Kind.from_name(kind) else { fail rika.Broken { why: "`kind` desconhecido" } }
     let reach: [f32; 2] = [0.0, 0.0]
     if entry.get_view("reach") is .Some(x) { if !rika.wire.row(x, mut reach) { fail rika.Broken { why: "`reach` não é do tipo certo" } } }
+    let swings: [f32; 3] = [0.0; 3]
+    if entry.get_view("swings") is .Some(x) { if !rika.wire.row(x, mut swings) { fail rika.Broken { why: "`swings` não é do tipo certo" } } }
     let emotions: Vec<rika.protocol.EmotionKind> = []
     if entry.get_view("emotions") is .Some(all) {
         if !all.is_array() { fail rika.Broken { why: "`emotions` não é do tipo certo" } }
@@ -236,6 +240,7 @@ pub fn Clip.read(g: File, entry: std.json.Value, kind: str, goes: bool) -> Clip 
         props: rika.wire.props_or(entry, "props")?
         fx: rika.wire.clouds_or(entry, "fx")?
         reach
+        swings
         wide: rika.wire.bool_or(entry, "wide", false)?
         seconds: 0.0
         goes
