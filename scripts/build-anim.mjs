@@ -354,16 +354,32 @@ function reachOf(m, props = []) {
   return [top, wide].map((v) => +v.toFixed(2));
 }
 
+/** What she swings goes much further than any other clip, and only for a moment: metres to her right, to her left and above the head joint, frame by frame. */
+function swingOf(m, props) {
+  let right = 0, left = 0, up = -9; const head = M.rest().world.head.y, RAD = PI / 180;
+  for (let i = 0; i < m.n; i += 1) {
+    const t = i / M.FPS, w = M.world(m, i);
+    for (const { shape, bone, keys, turn, spin = 0 } of props) {
+      const k = keys.findLastIndex((x) => x[0] <= t); if (k < 0 || k === keys.length - 1) continue;
+      const [a, b] = [keys[k], keys[k + 1]], [x, y, z, size, strength] = a.slice(1).map((v, c) => v + (b[c + 1] - v) * M.ease((t - a[0]) / (b[0] - a[0]))); if (strength < 0.05) continue;
+      const own = (Array.isArray(turn) ? w[bone].q.clone().multiply(M.deg(...turn)) : new M.Quaternion()).multiply(M.deg(0, 0, (spin * t) % 360));
+      for (const p of SHAPES[shape].flatMap((q) => q.at(-1))) { const v = M.V(p[0], p[1], 0).multiplyScalar(size).applyQuaternion(own).add(M.V(x, y, z).applyQuaternion(w[bone].q)).add(w[bone].p); right = Math.max(right, -v.x); left = Math.max(left, v.x); up = Math.max(up, v.y - head); }
+    }
+  }
+  return [right, left, up].map((v) => +v.toFixed(2));
+}
+
 fs.mkdirSync(out, { recursive: true });
-let total = 0; const reach = {}, turns = {};
+let total = 0; const reach = {}, turns = {}, swings = {};
 for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   const m = make(); reach[name] = reachOf(m, CLIPS[name].props); turns[name] = CLIPS[name].away ?? (CLIPS[name].kind !== "talk" && turnsAway(m));
+  if (CLIPS[name].swings) { swings[name] = swingOf(m, CLIPS[name].props); reach[name] = CLIPS[name].swings; }
   if (only.length && !only.includes(name)) continue;
   const size = M.writeVrma(path.join(out, `${name}.vrma`), m, name, bones ?? (body === "upper" ? M.UPPER : M.BONES)); total += size;
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(swings[name] && { swings: swings[name] }), ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 

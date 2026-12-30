@@ -231,6 +231,7 @@ note: papel|bilhete|bloquinho
 ice_flower: flor
 ice_crystal: cristal
 ice_sword: espada
+ice_scythe: foice
 """)
 LIGHTS = _table(r"""
 snow: neve|nevando
