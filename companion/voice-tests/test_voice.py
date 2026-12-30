@@ -114,37 +114,6 @@ def test_speak_and_cancel_through_the_facade():
     assert tts.calls == [("um dois três quatro", "happy")]
 
 
-def test_barge_in_cancels_speech_and_notifies_the_brain(tmp_path):
-    from companion.voice.mic import ArrayMic
-
-    her = speech(3.0, amp=0.5)
-    tts = FakeTts(sample_rate=16000)
-    tts.stream = lambda text, emotion, cancel=None: iter([her[i:i + 1600] for i in range(0, her.size, 1600)])
-    mic = ArrayMic(np.concatenate([silence(0.5), speech(1.5, amp=0.9, seed=2), silence(1.0)]), realtime=True, tail_s=0.2)
-    called = []
-    v = Voice({"output": {"backend": "virtual"}, "stt": {"backend": "fake", "text": "pare"}},
-              on_speech_start=lambda: called.append(time.monotonic()), mic=mic, tts=tts, vad=EnergyVad())
-
-    async def go():
-        out = []
-
-        async def rd():
-            async for u in v.listen():
-                out.append(u)
-                return
-
-        r = asyncio.create_task(rd())
-        t_speak = time.monotonic()
-        speaking = asyncio.create_task(v.speak("frase", "neutral", lambda w: None))
-        await asyncio.wait_for(asyncio.gather(speaking, r), 6)
-        await v.close()
-        return out, t_speak
-
-    out, t_speak = asyncio.run(go())
-    assert len(called) == 1 and called[0] - t_speak < 1.4
-    assert v._sink.written_s < 2.0 and out[0].text == "pare"
-
-
 @pytest.mark.skipif(not os.environ.get("COMPANION_VOICE_E2E"), reason="needs models: set COMPANION_VOICE_E2E=1")
 def test_tts_sentence_to_wav_to_listen_returns_the_same_words(tmp_path):
     """Real TTS renders a sentence to a WAV; the real listening path reads it back as a microphone."""

@@ -107,7 +107,7 @@ def scenario(user_at=None, mode="auto", coupling=0.3):
     tts = FakeTts(sample_rate=MIC_SR)
     tts.stream = lambda text, emotion, cancel=None: iter([HER[i:i + 1600] for i in range(0, HER.size, 1600)])
     sink = VirtualSink(MIC_SR)
-    mic_audio = np.concatenate([silence(0.3), coupling * HER, silence(1.5)])
+    mic_audio = np.concatenate([silence(0.3), coupling * HER, silence(0.7)])
     if user_at is not None:
         user = speech(1.2, amp=0.9, seed=2)
         i = int(user_at * MIC_SR)

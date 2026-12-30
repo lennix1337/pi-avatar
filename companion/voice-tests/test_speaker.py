@@ -55,46 +55,24 @@ def test_sentences_play_in_order_and_contiguously_on_the_timeline():
         assert b.start == pytest.approx(a.end, abs=1e-6)
 
 
-def test_speak_returns_only_after_playback_of_that_sentence():
-    tts, sink, sp = make(secs_per_word=0.25)
-
-    async def go():
-        t = time.monotonic()
-        await sp.speak("um dois três quatro", "neutral", lambda w: None)   # 1.0 s of audio
-        elapsed = time.monotonic() - t
-        await sp.close()
-        return elapsed
-
-    assert 0.95 <= asyncio.run(go()) < 1.3
-
-
-def test_mouth_frames_arrive_at_30hz_and_end_closed():
+def test_mouth_runs_at_30hz_for_as_long_as_the_sentence_plays_and_ends_closed():
     tts, sink, sp = make(secs_per_word=0.25)
     got = []
 
     async def go():
-        await sp.speak("um dois três quatro", "neutral", lambda w: got.append((time.monotonic(), w)))
+        t = time.monotonic()
+        await sp.speak("um dois três quatro", "neutral", lambda w: got.append((time.monotonic(), w)))   # 1.0 s of audio
+        elapsed = time.monotonic() - t
         await sp.close()
+        return elapsed
 
-    asyncio.run(go())
+    assert 0.95 <= asyncio.run(go()) < 1.3          # speak() returns when the sentence has been heard
     assert all(set(w) == set(VISEMES) and all(0.0 <= v <= 1.0 for v in w.values()) for _, w in got)
     body = got[:-1]
     rate = (len(body) - 1) / (body[-1][0] - body[0][0])
     assert 27 <= rate <= 33, rate
+    assert body[-1][0] - body[0][0] == pytest.approx(1.0, abs=0.15)   # the synthesis itself is instant
     assert all(v == 0.0 for v in got[-1][1].values())   # the pet gets a closed mouth at the end
-
-
-def test_mouth_follows_the_audio_not_the_synthesis_speed():
-    # Audio is produced instantly (fast TTS) but must be lip-synced over its playing time.
-    tts, sink, sp = make(secs_per_word=0.5)
-    stamps = []
-
-    async def go():
-        await sp.speak("um dois", "neutral", lambda w: stamps.append(time.monotonic()))
-        await sp.close()
-
-    asyncio.run(go())
-    assert stamps[-2] - stamps[0] == pytest.approx(1.0, abs=0.15)
 
 
 def test_cancel_silences_within_100ms_and_drops_the_queue():
