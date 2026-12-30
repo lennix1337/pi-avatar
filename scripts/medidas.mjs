@@ -67,6 +67,26 @@ export function hugging(points, waist) {
 }
 export const spineZ = (y) => along([[0.84, 0.004], [0.99, 0.034], [1.13, 0.02], [1.22, -0.004], [1.3, -0.022]], y);
 export const armSkin = (s, out) => { const t = smooth(0.326 - 0.05, 0.326 + 0.05, out); return [[`J_Bip_${s}_UpperArm`, 1 - t], [`J_Bip_${s}_LowerArm`, t]].filter(([, w]) => w); };
+/**
+ * How far cloth stands from a round sleeve, by the arm in it: the muscle before and behind the upper arm, the point of the elbow behind, and the
+ * swell of the forearm that runs out to a thin wrist. `a` goes around her arm, 0 on top and a quarter of a turn to the front.
+ */
+export const armShape = (a, out) => {
+  const [front, back] = [max(0, sin(a)), max(0, -sin(a))];
+  const at = (where, wide) => exp(-(((out - where) / wide) ** 2));
+  return 0.0030 * front * at(0.205, 0.045) + 0.0022 * back * at(0.180, 0.045) + 0.0036 * back * at(0.334, 0.020) + 0.0030 * (0.2 + 0.8 * front) * at(0.372, 0.028);
+};
+/** How far close cloth stands from the middle of an elbow: `r` elsewhere, and there two flat sides that meet in an edge behind, so that it is a point from every side when it bends, and cloth to fill the fold in front. */
+export const elbowPoint = (a, out, r) => {
+  const [back, side] = [-sin(a), abs(cos(a))];
+  return lerp(r, back > 0 ? ((back / 0.0300) ** 1.2 + (side / 0.0210) ** 1.2) ** (-1 / 1.2) : lerp(0.0215, 0.0330, -back), exp(-(((out - 0.330) / 0.021) ** 2)));
+};
+/** Folds that cloth keeps at an elbow: ridges that leave its inner side and run out around the arm, and two rings of cloth pushed up over the wrist. */
+export const elbowFolds = (a, out, deep = 0.0026) => {
+  const side = Math.atan2(sin(a - PI / 2), cos(a - PI / 2));
+  const ridge = [[0.300, 0.030, 0.85], [0.316, 0.016, 1], [0.337, -0.014, 1], [0.354, -0.030, 0.8]].reduce((s, [at, lean, much]) => s + much * exp(-(((out - at + lean * abs(side)) / 0.0052) ** 2)), 0);
+  return deep * ridge * smooth(2.3, 0.5, abs(side)) + 0.5 * deep * (exp(-(((out - 0.402 + 0.006 * sin(a)) / 0.006) ** 2)) + exp(-(((out - 0.418 - 0.006 * sin(a + 1)) / 0.005) ** 2)));
+};
 export const legSkin = (s, y) => {
   const [hip, knee, foot] = [smooth(0.78, 0.92, y), smooth(0.501 + 0.065, 0.501 - 0.065, y), smooth(0.125, 0.08, y)];
   return mixSkins([[[[HIPS, 1]], hip], [[[`J_Bip_${s}_UpperLeg`, 1]], (1 - hip) * (1 - knee)], [[[`J_Bip_${s}_LowerLeg`, 1]], knee * (1 - foot)], [[[`J_Bip_${s}_Foot`, 1]], knee * foot]].filter(([, w]) => w > 0));

@@ -52,8 +52,7 @@ float3 pixel_eye() { return -normalize(view_proj[3].xyz); }
 float3 key_way() { return -normalize(light[2].xyz); }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
-// `fore`: how far her head is bent, as the height of what looks ahead.
-struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; float fore : FORE; };
+struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; };
 
 [RootSignature(ROOT)]
 VsOut vs_main(VsIn v) {
@@ -61,7 +60,6 @@ VsOut vs_main(VsIn v) {
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
-    o.fore = m._m12 / length(float3(m._m02, m._m12, m._m22));
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.
         if (kind == KIND_FACE) world.xyz -= key_way() * 0.048;
@@ -168,9 +166,8 @@ float4 shade(VsOut i, bool front) {
         float ndl = dot(n, key_way());
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
-        // Of the shade of her fringe only a narrow band is left on her brow, however she bends her head: her eyes stay in the light, as they
-        // are drawn. `spare.x`: how much less than that, for a fringe that goes over into her skin.
-        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 1) : reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
+        // Her face is one tone whatever way she turns, as it is drawn: any edge of shade on it reads as a bone. The shade begins at her neck.
+        key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;

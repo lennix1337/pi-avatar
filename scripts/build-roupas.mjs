@@ -10,6 +10,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
+import { jointed } from "./juntas.mjs";
 import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
@@ -265,6 +266,7 @@ async function build(name) {
     nodes.push({ name: bone, translation: sub(at, bones.get(parent)), ...(follows && turnsWith(follows)) });
     bones.set(bone, at);
   }
+  const skeleton = new Map([...bones].map(([bone, at]) => [bone, { at }]));
   const nodeOf = (bone) => { const i = nodes.findIndex((n) => n.name === bone); if (i < 0) throw new Error(`no bone ${bone}`); return i; };
   const bounds = (list) => ({ min: [0, 1, 2].map((k) => list.reduce((m, r) => min(m, Math.fround(r[k])), Infinity)), max: [0, 1, 2].map((k) => list.reduce((m, r) => max(m, Math.fround(r[k])), -Infinity)) });
   const floats = (list, type, limits) => accessors.push({ bufferView: addView(Float32Array.from(list.flat()), 34962), componentType: 5126, count: list.length, type, ...(limits && bounds(list)) }) - 1;
@@ -311,7 +313,8 @@ async function build(name) {
         const g = groups.get(part.material) ?? { pos: [], nor: [], uv: [], skin: [], idx: [] };
         groups.set(part.material, g);
         const from = g.pos.length;
-        for (const k of ["pos", "nor", "uv", "skin"]) for (const x of part[k]) g[k].push(x);
+        for (const k of ["pos", "nor", "uv"]) for (const x of part[k]) g[k].push(x);
+        part.skin.forEach((skin, i) => g.skin.push(jointed(skeleton, skin, part.pos[i])));
         for (const v of part.idx) g.idx.push(v + from);
       }
       for (const [key, g] of groups) {

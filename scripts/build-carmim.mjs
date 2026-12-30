@@ -4,11 +4,11 @@
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
-import { CHAINS, HIPS, WAIST_Y, armSkin, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { CHAINS, HIPS, WAIST_Y, armShape, armSkin, elbowFolds, elbowPoint, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { crown, figure } from "./figura.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
-import { paintFace, shapeFace } from "./rosto.mjs";
+import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -279,7 +279,7 @@ const FACE = {
   mouth: { narrow: 0.70, down: 6 },
   short: 0.09,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
+  cheeks: [[1.10], [1.09], [1.05], [1.0], [0.985], [0.99], [1]],
   iris: {
     wide: 1.1, high: 1.25, up: 0.5, size: [12.8, 15.9], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
@@ -421,11 +421,23 @@ const freeSkin = (theta, d) => {
   const own = skirtSkin(theta, d).map(([name, w]) => [name.replace(/^Skirt_(\d)/, (_, c) => chainName(+c)), w]);
   return mixSkins([[own, 1 - lap], [[["Lap_L", left], ["Lap_R", 1 - left]], lap + 1e-6]]);
 };
+// Seated, her skirts lie over her thighs and hang at her knees: the outer bone of a pair turns with the thigh, and the pet turns
+// the inner one back by as much, for its name. What is left carries the cloth along the thigh and does not turn it.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
+  const crease = [x, 0.925, 0.075];
+  follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
+  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.160, -0.110]));
+}
 /** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
 const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
-const lapSkin = (theta, d) => {
+const hangSkin = (theta, d) => {
   const free = smooth(0.095, 0.15, d);
   return free === 1 ? freeSkin(theta, d) : mixSkins([[waistSkin(theta, d, skirtPoint(theta, d, 0, FLARE)), 1 - free], [freeSkin(theta, d), free + 1e-6]]);
+};
+const lapSkin = (theta, d) => {
+  const over = smooth(-0.15, 0.55, cos(theta)) * min(1, max(0, d - 0.045) / 0.16) * (1 - 0.2 * smooth(0.12, 0.22, d));
+  const left = smooth(-0.55, 0.55, sin(theta));
+  return over ? mixSkins([[hangSkin(theta, d), 1 - over + 1e-6], [[["J_Sec_L_SkirtFront_01", left], ["J_Sec_R_SkirtFront_01", 1 - left]], over]]) : hangSkin(theta, d);
 };
 
 // ---- the skirt of the coat: two halves cut away in front, each a long tail behind that ends in a point
@@ -565,27 +577,24 @@ const petals = [];
   silver.push(piping(swag(-0.42, -1.25, 0.050, 3.85, 44), links, 4), piping(swag(-0.42, -1.25, 0.082, 3.85, 56), links, 4));
 }
 
-// ---- sleeves: a high shoulder, close to the arm, with cloth to spare at the elbow
+// ---- sleeves: a high shoulder, then close to the arm, with cloth to spare at the elbow
 const SLEEVE = { from: 0.066, to: 0.466 };
-const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.037], [0.110, 0.0480], [0.150, 0.0470], [0.215, 0.0400], [0.275, 0.0372], [0.335, 0.0398], [0.400, 0.0352], [0.482, 0.0320]], armPlace(out))[1];
+const sleeveRadius = (out) => curve([[0.066, 0.014], [0.086, 0.035], [0.110, 0.0445], [0.150, 0.0405], [0.215, 0.0318], [0.275, 0.0262], [0.330, 0.0232], [0.385, 0.0272], [0.482, 0.0250]], armPlace(out))[1];
 /** Where `out` stands between the points of a list, for a curve through them. */
 const placeIn = (list) => (out) => { const i = clamp(list.findLastIndex((x) => out >= x), 0, list.length - 2); return (i + clamp((out - list[i]) / (list[i + 1] - list[i]))) / (list.length - 1); };
 const ARM_AT = [0.060, 0.100, 0.140, 0.178, 0.257, 0.336, 0.390, 0.440, 0.490, 0.530, 0.570];
 const armLine = ARM_AT.map((out) => { const { middle, radius } = armAt(out); return [...middle, radius]; });
 const armPoint = (out) => curve(armLine, placeIn(ARM_AT)(out));
-const armPlace = placeIn([0.066, 0.086, 0.110, 0.150, 0.215, 0.275, 0.335, 0.400, 0.482]);
+const armPlace = placeIn([0.066, 0.086, 0.110, 0.150, 0.215, 0.275, 0.330, 0.385, 0.482]);
 const armWay = (x0, out, a, r) => { const [y, z] = armPoint(out); return { at: [x0 * out, y + cos(a) * r, z + sin(a) * r], way: [0, cos(a), sin(a)] }; };
 const armOut = (p) => { const [y, z] = armPoint(abs(p[0])); return [0, p[1] - y, p[2] - z]; };
 const upperArms = join([torso, ...armPieces]);
-/** Cloth bends in a rounder curve than the elbow in it. */
-const sleeveSkin = (s, out) => { const t = smooth(0.326 - 0.10, 0.326 + 0.095, out); return [[`J_Bip_${s}_UpperArm`, 1 - t], [`J_Bip_${s}_LowerArm`, t]].filter(([, w]) => w); };
-const shoulderSkin = (s, p, out) => { const near = 1 - smooth(0.125, 0.2, out); return near ? mixSkins([[skinFrom(upperArms, p, 10), near], [sleeveSkin(s, out), 1 - near + 1e-6]]) : sleeveSkin(s, out); };
-const sleeves = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(36, 37, (u, v) => {
+const shoulderSkin = (s, p, out) => { const near = 1 - smooth(0.125, 0.2, out); return near ? mixSkins([[skinFrom(upperArms, p, 10), near], [armSkin(s, out), 1 - near + 1e-6]]) : armSkin(s, out); };
+const sleeves = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(48, 72, (u, v) => {
   // It leaves the coat at a steep angle, so that the seam between them is one clean line.
   const out = lerp(SLEEVE.from, SLEEVE.to, v);
   const a = u * 2 * PI + PI; // the seam runs under the arm
-  const bare = out > 0.12 ? armPoint(out)[2] + 0.0035 : 0;
-  const { at } = armWay(x0, out, a, max(bare, sleeveRadius(out)) + 0.0018 * sin((out - 0.326) * 190) * smooth(0.055, 0.0, abs(out - 0.326)) * (0.5 - 0.5 * cos(a)));
+  const { at } = armWay(x0, out, a, elbowPoint(a, out, sleeveRadius(out) + armShape(a, out)) + elbowFolds(a, out, 0.0018));
   return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.003 + 0.994 * v], skin: shoulderSkin(s, at, out) };
 }, armOut));
 // Over the shoulder two caps that end in a point, black over crimson.
@@ -607,20 +616,20 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
 }
 // Deep cuffs, turned back and wider towards the elbow, crimson inside. The upper edge rises to a point on the outer side.
 const CUFF = { from: 0.424, to: 0.520 };
-const cuffRadius = (v) => lerp(0.0525, 0.0385, smooth(-0.1, 1.05, v)) + 0.0016;
+const cuffRadius = (v) => lerp(0.0420, 0.0315, smooth(-0.1, 1.05, v)) + 0.0016;
 const cuffAt = (x0, a, v) => { const out = lerp(CUFF.from - 0.016 * (0.5 + 0.5 * cos(a)) ** 3, CUFF.to, v); return { out, ...armWay(x0, out, a, cuffRadius(v)) }; };
 const cuffs = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(36, 6, (u, v) => { const { at, out } = cuffAt(x0, u * 2 * PI + PI, v); return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.004 + 0.992 * v], skin: armSkin(s, out) }; }, armOut));
 const cuffLinings = cuffs.map((c) => inside(c, 0.0016));
 for (const [s, x0] of [["L", 1], ["R", -1]]) for (const v of [0, 1]) silver.push(piping(steps(36, (t) => { const { at, way, out } = cuffAt(x0, t * 2 * PI, v); return { at, out: way, skin: armSkin(s, out) }; }), 0.0013, 4));
 // Lace falls from inside them over her hands.
 const handSkin = (s, out) => { const t = 0.55 * smooth(0.515, 0.565, out); return mixSkins([[armSkin(s, out), 1 - t], [[[`J_Bip_${s}_Hand`, 1]], t + 1e-6]]); };
-const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0345, 0.052, 11], [0.504, 0.0300, 0.066, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
+const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0290, 0.052, 11], [0.504, 0.0268, 0.066, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
   const a = u * 2 * PI + PI;
   const { at, way } = armWay(x0, out, a, r);
   return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
 }, { long, deep: 0.0082, rows: 4, each: 6 })));
 // And no light goes past the wrist.
-const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0380, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
+const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0312, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.97]) }));
 
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
@@ -1052,6 +1061,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
+  ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),
   face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { soft: 9, ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
@@ -1095,7 +1105,7 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const isHead = (p) => p.skin[0][0][0] === HEAD;
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
+    ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [

@@ -7,11 +7,11 @@
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { axisZ, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { armShape, axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { crown, figure } from "./figura.mjs";
-import { paintFace, shapeFace } from "./rosto.mjs";
+import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -78,7 +78,7 @@ const FACE = {
   mouth: { narrow: 0.62, down: 7 },
   short: 0.06,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
+  cheeks: [[1.10], [1.09], [1.05], [1.0], [0.985], [0.99], [1]],
   iris: {
     wide: 1.1, high: 1.28, up: 0.6, size: [12.8, 16.2], pupil: 0.20,
     colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
@@ -91,7 +91,7 @@ const FACE = {
   },
   brow: { colour: "#6f5f86", thick: 2.0, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.4, 13.5], [-0.4, 13.35]], [[0.4, 13.35], [3.4, 13.5], [7.8, 14.2], [11.6, 16.2]]] },
+  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.4, 13.5], [-0.1, 13.3]], [[0.1, 13.3], [3.4, 13.5], [7.8, 14.2], [11.6, 16.2]]] },
   fangs: [366],
   skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
@@ -279,7 +279,7 @@ for (let c = 0; c < CHAINS; c++) {
 }
 // Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
 // turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
-const OVER_KNEE = [0, -0.178, -0.078];
+const OVER_KNEE = [0, -0.190, -0.072];
 const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
@@ -442,13 +442,14 @@ function sleeve(s) {
     const out = SLEEVE.top + (SLEEVE.hem - SLEEVE.top) * v;
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
-    const loose = 0.047 + 0.006 * sin(clamp((out - 0.21) / 0.1) * PI) + 0.044 * smooth(0.34, SLEEVE.hem, out) ** 1.15;
+    // A small puff under the band, close to her arm down to the elbow, and from there it opens.
+    const loose = 0.0365 + 0.0075 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
     const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
     return { out, middle, loosely, skin: mixSkins([[skin, 1], ...around.filter(([, w]) => w)]), r: lerp(fitted, max(loose, fitted), smooth(SLEEVE.cuff, 0.25, out)), open: smooth(0.25, SLEEVE.hem, out) };
   };
-  const ROWS = 26;
+  const ROWS = 52;
   const profile = Array.from({ length: ROWS + 1 }, (_, i) => row(i / ROWS));
   const tube = (from, inset, inward) => sheet(from ? 36 : 72, ROWS - from + (from ? 0 : 1), (u, v) => {
     // The first ring of the outer tube is the rolled edge, tucked against the arm.
@@ -458,7 +459,7 @@ function sleeve(s) {
     const a = u * 2 * PI;
     // Gathers where the cuff holds it, six broad folds where it opens.
     const flute = 0.0085 * open ** 1.7 * cos(a * FLUTES) + 0.0022 * smooth(SLEEVE.cuff, 0.222, out) * (1 - smooth(0.24, 0.34, out)) * cos(a * GATHERS);
-    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
+    const radius = (lip ? r - 0.0075 : r + flute + smooth(0.25, 0.28, out) * (armShape(a, out) + elbowFolds(a, out, 0.0030) * smooth(0.43, 0.37, out))) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = 0.8 * smooth(0.38, 0.47, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
@@ -484,7 +485,7 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  return { outer: tube(0, 0, false), lining: tube(4, 0.0055, true), veil };
+  return { outer: tube(0, 0, false), lining: tube(8, 0.0055, true), veil };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -907,7 +908,8 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { made: "face", clear: 0.05, ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
+  ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
+  face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),
   bodice: material("Bodice", "bodice", CLOTH),
@@ -957,7 +959,7 @@ const inTights = (tri) => tri.every((v) => { const [u, v0] = visibleBody.uv[v]; 
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"),
+    ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"),
     ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },

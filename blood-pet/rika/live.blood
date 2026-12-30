@@ -674,13 +674,13 @@ priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.w
     let before = s.manners
     s.manners = s.sense.look(now, look, her)
     let m = s.manners
-    if m.wanted && !before.wanted { s.conv.handle(.Gesture(.LeanIn)) }
+    if m.wanted && !before.wanted && !s.delight.holds() { s.conv.handle(.Gesture(.LeanIn)) }
     s.pet.set_calm(m.calm)
     if s.making_room {
         s.sense.made_room(now)
         s.making_room = s.pet.is_stepping_aside()
     }
-    if m.in_the_way && now >= s.next_move {
+    if m.in_the_way && !s.delight.holds() && now >= s.next_move {
         let (at, from, to) = s.pet.floor()
         if s.sense.room(at, from, to, scale, { x => rika.Rect { x: first.x + x.to_i32(), ..first } }) is .Some(x) {
             s.pet.step_aside(x)
@@ -815,7 +815,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     if s.pet.take_flourish() is .Some(name) { s.gesture(w.lib, name) }
     let mode = s.pet.snapshot().mode
     let hugs = rika.parcel.hugs(s)
-    let free = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.card_shown && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None)
+    let free = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.card_shown && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None) && !s.delight.holds()
     let present = if s.idle_and_hour is .Some(i) { i.0 < 60 } else { true }
     let hour = if s.idle_and_hour is .Some(i) { Option<u16>.Some(i.1) } else { Option<u16>.None }
     if s.moments.step(w.lib, dt_sec, free, present, hour) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
@@ -842,9 +842,11 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     let night = if s.idle_and_hour is .Some(i) { i.1 < 6 || i.1 >= 23 } else { false }
     let working = if s.board_mood is .Some(m) { m.mood is .Working } else { false }
     s.pet.set_feeling(rika.pet_state.Feeling { mood: s.conv.frame().emotion, working, drowsy: s.ambient_drowsiness > 0.4, night })
-    s.pet.set_hold((mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
+    let petted = s.delight.holds() && !s.drag_active && !(mode is .Sleep) && !s.play.is_on() && (s.show is .None)
+    if petted && (mode is .Wave | .Cheer | .React | .Stretch) { s.pet.stand_still() }
+    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
     let snap = s.pet.step(dt_sec)
-    let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.blender.free.is_playing()
+    let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.blender.free.is_playing() && !petted
     let beat = if s.pretend_beat is .Some(b) { Option<rika.beat.Beat>.Some(b) } else if s.headless { Option<rika.beat.Beat>.None } else { rika.beat.now(w.beat) }
     let dance = s.dancer.step(dt_sec, beat, at_ease, snap.mode is .Sit)
     s.dancing = (dance is .Some(_)) && (snap.mode is .Idle)
@@ -857,11 +859,11 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.step_crew(w.lib, dt_sec, free)
     if big || s.is_switching() {
         s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness())
-        let lively = talking || s.blender.busy() || s.is_gliding() || s.ear.moves() || s.drag_active || !(snap.mode is .Idle) || (mood is .Some(_)) || s.delight.petting_intensity > 0.01 || s.delight.sparkles.len() > 0
+        let lively = talking || s.blender.busy() || s.is_gliding() || s.ear.moves() || s.drag_active || !(snap.mode is .Idle) || (mood is .Some(_)) || s.delight.petting_intensity > 0.01 || petted || s.delight.sparkles.len() > 0
         s.pacer.set_pace(if lively { rika.pacing.TARGET_FPS } else { BIG_IDLE_FPS }, s.is_gliding())
     } else {
         // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
-        let moving = !(snap.mode is .Idle | .Sit | .Sleep) || s.blender.busy() || talking || (s.dance is .Some(_)) || s.ice_moves() || (s.skates > 0.0 && s.skates < 1.0) || s.ear.moves() || s.play.moves()
+        let moving = !(snap.mode is .Idle | .Sit | .Sleep) || s.blender.busy() || talking || (s.dance is .Some(_)) || s.ice_moves() || (s.skates > 0.0 && s.skates < 1.0) || s.ear.moves() || s.play.moves() || petted
         s.lively_sec = if moving { LIVELY_SEC } else { s.lively_sec - dt_sec }
         s.pacer.set_pace(if (snap.mode is .Fall) || s.play.is_fast() { FAST_FPS } else { rika.pacing.TARGET_FPS }, s.lively_sec > 0.0)
     }
@@ -872,17 +874,17 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
         s.pet.on_petting()
         snap = s.pet.snapshot()
         rika.companion.send_poke(w.net, .Pat)
-        if !s.conv.is_active() { if s.moments.poke(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
     }
+    if s.delight.take_thanks() && !s.conv.is_active() { if s.moments.thank(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
 
     let (target_pose, mood_expr, eyes_closed, harness_mood) = if mood is .Some(m) { (m.pose.clone(), m.expression.clone(), m.eyes_closed, Option<rika.harness.HarnessMood>.Some(m.mood)) } else { (snap.pose.clone(), snap.expression.clone(), snap.eyes_closed, Option<rika.harness.HarnessMood>.None) }
-    let target_expression = if s.delight.happy_boost_sec > 0.0 || s.delight.petting_intensity > 0.35 { "happy" } else { mood_expr }
+    let target_expression = if s.delight.happy_boost_sec > 0.0 { "happy" } else { mood_expr }
     let gaze = !snap.walking && !eyes_closed && !s.drag_active && !(snap.mode is .Fall | .Climb) && (s.blender.free.eyes() is .None)
     let film = if !eyes_closed && !(snap.mode is .Walk | .Climb | .Fall | .Carried) && s.delight.cursor_proximity < 0.25 { s.watches } else { Option<rika.sofa.Pose>.None }
     let input = rika.poses.BlenderInput {
         dt_sec, target_pose, target_expression, walking: snap.walking, cue: snap.cue, facing: snap.facing, narrow: s.pet.on_seat(), eyes_closed, carry_sway: snap.swing,
         cursor_attention: gaze && s.delight.cursor_proximity > 0.1, harness_mood, ambient_drowsiness: s.ambient_drowsiness,
-        petting_intensity: if !s.drag_active && !(snap.mode is .Fall) { s.delight.petting_intensity } else { 0.0 },
+        petted, caress: s.delight.caress,
         chest_yaw: if gaze { s.delight.chest_yaw } else { 0.0 },
         eyes: if gaze { s.delight.eyes } else { s.blender.free.eyes() ?? [0.0f32, 0.0f32] },
     }
@@ -907,8 +909,9 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
 /// the loop hands to the window.
 pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pet_state.PetSnapshot) -> bool needs { rika.win32.Sys } {
     if s.headless {
-        if s.crew_catches() is .Some(at) { let _ = s.delight.update(dt_sec, .Some(at), s.head, true) }
-        return false
+        let at = s.crew_catches()
+        if at is .None { if s.pretend is .Some(l) { at = .Some(s.in_frame(l.cursor.0.to_f64(), l.cursor.1.to_f64())) } }
+        return (at is .Some(_)) && s.delight.update(dt_sec, at, s.head, s.may_stroke(snap))
     }
     // Through her, as if she were not there.
     let cursor = if s.manners.glass || s.stream.away { Option<(i32, i32)>.None } else { rika.win32.cursor_position_px() }
@@ -949,10 +952,13 @@ pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pe
     let at: Option<(f32, f32)> = .None
     if rel is .Some(r) { if !s.is_big() || s.stream.watches() { at = .Some(s.as_small(r.0, r.1)) } }
     if s.crew_catches() is .Some(c) { at = .Some(c) }
+    s.delight.update(dt_sec, at, center, s.may_stroke(snap))
+}
+
+/// Allow cursor gaze & slow-stroke petting (including waking local idle sleep).
+priv fn State.may_stroke(s: State, snap: rika.pet_state.PetSnapshot) -> bool {
     let asleep = if s.active_mood() is .Some(m) { m.mood is .Sleep } else { false }
-    // Allow cursor gaze & slow-stroke petting (including waking local idle sleep).
-    let allow = !snap.walking && !asleep && !s.drag_active && !(snap.mode is .Fall) && !s.play.is_on()
-    s.delight.update(dt_sec, at, center, allow)
+    !snap.walking && !asleep && !s.drag_active && !(snap.mode is .Fall) && !s.play.is_on()
 }
 
 pub fn State.take_messages(mut s: State, w: Wires) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
@@ -960,6 +966,8 @@ pub fn State.take_messages(mut s: State, w: Wires) needs { std.sys.Host, rika.wi
 }
 
 pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incoming) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
+    // Under his hand only her voice still changes her face.
+    if s.delight.holds() && ((msg is .Gesture(_)) || (msg is .Emotion { .. }) && !s.conv.speaking()) { return }
     let is_state = msg is .State { .. }
     match msg {
         .Say { text, .. } => {

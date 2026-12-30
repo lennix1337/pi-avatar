@@ -21,9 +21,8 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 | Pouco detalhe na textura, dois ou três tons | Neople, que estudou *Violet Evergarden* | tinta chapada; a luz do shader faz a sombra |
 | Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
 | Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
-| Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 4,8 cm atrás, e o nariz não suja a bochecha |
 | Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo por cima |
-| Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
+| Rosto claro, com sombra desenhada e não calculada pela malha | *Re:Zero*, *Guilty Gear Xrd*, *Genshin* | o rosto é de um tom só, para onde ela virar; a sombra começa na orelha e no pescoço |
 | Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
 | Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |
 
@@ -39,7 +38,7 @@ A luz existe duas vezes: no pet, em `blood-pet/rika/win/her.hlsl`; no painel, em
 ### Luz e sombra
 - Dois tons com borda limpa. Um terceiro só no fundo de uma dobra.
 - A sombra muda de tom: pele para coral, branco para lilás ou creme rosado, preto para vinho ou azul-noite, ouro para marrom-avermelhado.
-- O que está na frente faz sombra no que está atrás.
+- O que está na frente faz sombra no que está atrás. O rosto é a exceção: nada faz sombra nele. Com a cabeça erguida, qualquer mancha ali lê como osso.
 - O branco puro é só do brilho do olho, do cabelo e do metal.
 
 ### Rosto
@@ -83,6 +82,10 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - Ombro estreito, cintura marcada, quadril e coxa cheios, canela e tornozelo finos. O busto é cheio embaixo e desce suave de cima.
 - As medidas de cada uma estão em `figure(...)`, em `scripts/figura.mjs`: ele move o corpo e a roupa juntos, sem mexer nos ossos.
 
+- De lado, a testa, a ponta do nariz e o queixo ficam quase numa reta, com a boca para dentro dela. `depth` em `scripts/rosto.mjs` cuida da profundidade: mudar só a frente deixa um focinho que aparece quando ela olha para cima.
+- O braço não é um tubo: ombro cheio, estreito antes do cotovelo, antebraço que engorda logo abaixo dele e afina até o punho. A manga segue isso (`armShape` e `elbowFolds` em `scripts/medidas.mjs`).
+- Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e no cotovelo levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
+
 ### Cabelo
 - Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.
 - A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
@@ -110,7 +113,7 @@ Antes de mostrar ao dono, passe pelo [juiz](juiz.md).
 
 0. Ponha o rosto ao lado de um de produção grande, na mesma altura do olho ao queixo. Medir sem ver engana, e ver sem medir também.
 1. A 1,2, a 0,45 (o tamanho de uso) e só a silhueta.
-2. Sobre fundo claro e escuro, de frente, de lado e com a cabeça inclinada.
+2. Sobre fundo claro e escuro, de frente, de lado e de costas, com a cabeça reta, erguida e baixa.
 3. Olhos fechados, boca aberta e cada expressão.
 4. A 0,45 o rosto tem de ser a primeira coisa que se vê.
 

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { add, clamp, mix, mul, rgb, sub, svg, unit } from "./pano.mjs";
+import { jointed, joints } from "./juntas.mjs";
 
 const { hypot, min, max, floor, round } = Math;
 export const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -189,7 +190,7 @@ export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v
  * `moods`: a picture that shows nothing by itself: where she blushes, where the shade of her brow falls, and the strokes of a blush.
  * `airy`: lace, that throws no shade: its edge would tear the shade of the hem it hangs from.
  * `soft`: over how many millimetres the edge of a shade on it is smoothed.
- * `clear`: for hair, that its see-through tips show her face and nothing else; for a face, how much lower, in metres, the shade of her fringe would have to fall to be seen.
+ * `clear`: for hair, that its see-through tips show her face and nothing else.
  * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
  */
 export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, airy, soft, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
@@ -278,7 +279,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
       const used = [...new Set(p.idx)];
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
-        g.pos.push(p.pos[v]); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(p.skin[v]);
+        g.pos.push(p.pos[v]); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(jointed(bones, p.skin[v], p.pos[v]));
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }
       for (const v of p.idx) g.idx.push(remap.get(v));
@@ -286,7 +287,9 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
     return groups;
   }
 
+  const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(bones) };
   const names = [...bones.keys()];
+  const copies = (name) => { const [[kind, how]] = Object.entries(does[name]); return { VRMC_node_constraint: { specVersion: "1.0", constraint: { [kind]: { ...how, source: names.indexOf(how.source) } } } }; };
   // A bone may rest turned: `turn` is its rotation in the world, a quaternion.
   const still = [0, 0, 0, 1];
   const turnOf = (name) => bones.get(name)?.turn ?? still;
@@ -297,7 +300,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
     const { parent, at: where } = bones.get(name);
     const over = back(turnOf(parent));
     const children = names.flatMap((other, i) => (bones.get(other).parent === name ? [i] : []));
-    return { name, translation: parent ? turned(over, sub(where, bones.get(parent).at)) : where, ...((turnOf(name) !== still || turnOf(parent) !== still) && { rotation: times(over, turnOf(name)) }), ...(children.length && { children }), ...(follows[name] && { extensions: { VRMC_node_constraint: { specVersion: "1.0", constraint: { rotation: { source: names.indexOf(follows[name][0]), weight: follows[name][1] } } } } }) };
+    return { name, translation: parent ? turned(over, sub(where, bones.get(parent).at)) : where, ...((turnOf(name) !== still || turnOf(parent) !== still) && { rotation: times(over, turnOf(name)) }), ...(children.length && { children }), ...(does[name] && { extensions: copies(name) }) };
   });
   const roots = names.flatMap((name, i) => (bones.get(name).parent ? [] : [i]));
   const skins = [];
@@ -367,7 +370,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
   const json = Buffer.from(JSON.stringify({
     asset: { version: "2.0", generator, ...(extras && { extras }) },
-    extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit", ...(Object.keys(follows).length ? ["VRMC_node_constraint"] : [])],
+    extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit", "VRMC_node_constraint"],
     scene: 0,
     scenes: [{ nodes: [...roots, ...meshNodes] }],
     nodes, meshes: outMeshes, skins, materials, images,
