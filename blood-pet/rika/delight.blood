@@ -1,4 +1,4 @@
-/// Delightful touches: subtle cursor-tracking head gaze and interactive head-pat sparkle burst.
+/// Delightful touches: her head follows his pointer, and how she takes a caress.
 namespace rika.delight
 
 @derive(Copy)
@@ -13,6 +13,41 @@ pub struct Sparkle {
     pub warm: bool
 }
 
+/// A value on its way to another, without a jump in its speed.
+@derive(Copy)
+priv struct Soft { x: f32 = 0.0, v: f32 = 0.0 }
+
+priv fn Soft.go(mut s: Soft, to: f32, pace: f32, dt: f32) {
+    let k = std.f32.exp(-pace * dt)
+    let off: f32 = s.x - to
+    let push: f32 = (s.v + pace * off) * dt
+    s.v = (s.v - pace * push) * k
+    s.x = to + (off + push) * k
+}
+
+/// How she takes a caress, each from 0 to 1.
+@derive(Copy)
+pub struct Caress {
+    /// She felt his hand and does not know yet what it wants.
+    pub notice: f32 = 0.0
+    /// Her eyes shut and her shoulders go up.
+    pub yields: f32 = 0.0
+    /// Her smile, that stays a while after his hand.
+    pub glow: f32 = 0.0
+    pub blush: f32 = 0.0
+    /// Pitch, yaw and roll of her head against his hand, in radians.
+    pub lean: [f32; 3] = [0.0; 3]
+}
+
+/// A hand that went this much farther than where it is came back on its way.
+const TURNED: f32 = 12.0
+/// Her smile outlasts his hand by this long.
+const AFTER_SEC: f32 = 1.0
+/// She melts after this long.
+const MELTS_SEC: f32 = 4.0
+/// A caress shorter than this asks for no thanks.
+const THANKS_SEC: f32 = 2.5
+
 pub struct DelightController {
     pub head_yaw: f32 = 0.0
     pub head_pitch: f32 = 0.0
@@ -25,11 +60,23 @@ pub struct DelightController {
     pub petting_intensity: f32 = 0.0
     pub happy_boost_sec: f32 = 0.0
     pub sparkles: Vec<Sparkle> = []
-    priv last_pat_x: Option<f32> = .None
+    pub caress: Caress = Caress {}
+    /// His hand came back over her hair: it is a caress and not a pointer on its way.
+    priv stroked: bool = false
+    /// Where the hand came in, and how far it went since.
+    priv from: Option<(f32, f32)> = .None
+    priv path: f32 = 0.0
+    /// How long this caress goes on, and how long ago it ended.
+    priv stroke_sec: f32 = 0.0
+    priv after_sec: f32 = 99.0
+    priv thanks: bool = false
+    /// Where his hand is over her head, from -1 to 1.
+    priv hand_x: f32 = 0.0
+    priv side: Soft = Soft {}
+    priv yields: Soft = Soft {}
+    priv glow: Soft = Soft {}
+    priv melt: Soft = Soft {}
     priv last_pet_pos: Option<(f32, f32)> = .None
-    priv last_pat_dir: i8 = 0
-    priv pat_flips: u8 = 0
-    priv pat_window_sec: f32 = 0.0
     priv pat_cooldown_sec: f32 = 0.0
     priv tap_cooldown_sec: f32 = 0.0
     priv pet_travel_dip: f32 = 0.0
@@ -42,7 +89,7 @@ pub fn DelightController.new() -> DelightController { DelightController {} }
 priv fn less(x: f32, by: f32) -> f32 { std.f32.max(x - by, 0.0) }
 
 /// Updates cursor-tracking gaze (head + neck + subtle chest), slow-stroke petting ("carinho")
-/// and head-pat oscillation detection, and floating sparkles.
+/// detection, and floating sparkles.
 /// `cursor_rel_px` is cursor position relative to the window's top-left in logical points.
 pub fn DelightController.update(mut d: DelightController, dt_sec: f32, cursor_rel_px: Option<(f32, f32)>, head_center_px: (f32, f32), allow_gaze: bool) -> bool {
     let dt = std.f32.clamp(dt_sec, 0.0, 0.2)
@@ -79,9 +126,13 @@ pub fn DelightController.update(mut d: DelightController, dt_sec: f32, cursor_re
         }
     }
 
+    // With her eyes shut she only feels where he is.
+    target_yaw *= 1.0 - d.caress.yields
+    target_pitch *= 1.0 - d.caress.yields
+
     let lerp = std.f32.min(dt * 7.5, 1.0)
     let target_head_yaw: f32 = target_yaw * 0.68
-    let target_head_pitch: f32 = target_pitch * 0.68 - d.petting_intensity * 0.07
+    let target_head_pitch: f32 = target_pitch * 0.68
     let target_neck_yaw: f32 = target_yaw * 0.32
     let target_neck_pitch: f32 = target_pitch * 0.32
     let target_chest_yaw: f32 = target_yaw * 0.16 * target_prox
@@ -93,15 +144,15 @@ pub fn DelightController.update(mut d: DelightController, dt_sec: f32, cursor_re
     // The eyes acquire the target first, and recenter as the head catches up.
     let eyes_alpha: f32 = 1.0 - std.f32.exp(-dt * 22.0)
     let eye_target: [f32; 2] = [
-        std.f32.clamp(target_pitch - d.head_pitch - d.neck_pitch, -0.10, 0.10),
+        std.f32.clamp(target_pitch - d.head_pitch - d.neck_pitch, -0.10, 0.10) - 0.10 * d.caress.notice,
         std.f32.clamp(target_yaw - d.head_yaw - d.neck_yaw, -0.14, 0.14),
     ]
     for i in 0..2u64 { d.eyes[i] = d.eyes[i] + (eye_target[i] - d.eyes[i]) * eyes_alpha }
     d.chest_yaw += (target_chest_yaw - d.chest_yaw) * std.f32.min(dt * 4.5, 1.0)
     d.cursor_proximity += (target_prox - d.cursor_proximity) * std.f32.min(dt * 5.0, 1.0)
 
-    // Detect gentle slow-stroke petting ("carinho") and head-pat oscillations over head region.
-    // Fast accidental cursor swipes (> 480 DIP/s) are ignored.
+    // Detect gentle slow-stroke petting ("carinho") over head region.
+    // Fast accidental cursor swipes are ignored.
     let pat_triggered = false
     let inside_head = false
     if allow_gaze && cursor_rel_px is .Some(at) {
@@ -116,75 +167,100 @@ pub fn DelightController.update(mut d: DelightController, dt_sec: f32, cursor_re
     }
 
     if !inside_head {
-        d.last_pat_x = .None
         d.last_pet_pos = .None
-        d.last_pat_dir = 0
-        d.pat_flips = 0
-        d.pat_window_sec = 0.0
         d.pet_idle_sec = 0.0
+        d.from = .None
         d.pet_travel_dip = less(d.pet_travel_dip, dt * 50.0)
-        d.petting_intensity = less(d.petting_intensity, dt * 2.8)
+        d.petting_intensity = less(d.petting_intensity, dt * d.forgets())
     }
 
+    if !allow_gaze {
+        // In his hand or on her way she is done with it.
+        d.stroked = false
+        d.stroke_sec = 0.0
+        d.after_sec = AFTER_SEC
+    }
+    d.take_caress(dt)
     pat_triggered
+}
+
+/// How fast she forgets his touch: a hand that strokes wide goes off her head for a moment and comes back.
+priv fn DelightController.forgets(d: DelightController) -> f32 { if d.stroked { 1.7 } else { 2.8 } }
+
+/// From the first stroke until her smile is over: nothing else of hers begins.
+pub fn DelightController.holds(d: DelightController) -> bool { d.stroked || d.after_sec < AFTER_SEC }
+
+/// A caress that was long enough just ended.
+pub fn DelightController.take_thanks(mut d: DelightController) -> bool { std.mem.take(mut d.thanks) }
+
+priv fn DelightController.take_caress(mut d: DelightController, dt: f32) {
+    if d.petting_intensity <= 0.0 { d.stroked = false }
+    if d.stroked {
+        d.stroke_sec += dt
+        d.after_sec = 0.0
+    } else if d.after_sec < AFTER_SEC {
+        d.after_sec += dt
+        if d.after_sec >= AFTER_SEC {
+            d.thanks = d.stroke_sec > THANKS_SEC
+            d.stroke_sec = 0.0
+        }
+    }
+    let on: f32 = if d.stroked { 1.0 } else { 0.0 }
+    let warm: f32 = if d.holds() { 1.0 } else { 0.0 }
+    d.yields.go(on, 9.0, dt)
+    d.glow.go(warm, 8.0, dt)
+    d.melt.go(if d.stroke_sec > MELTS_SEC { on } else { 0.0 }, 3.0, dt)
+    // Deep in it she follows farther and later.
+    d.side.go(d.hand_x * on * (1.0 + 0.6 * d.melt.x), 9.0 - 3.0 * d.melt.x, dt)
+    let blush = std.f32.max(warm, d.petting_intensity * 0.6)
+    let rate: f32 = if blush > d.caress.blush { 4.0 } else { 1.0 }
+    d.caress = Caress {
+        notice: rika.ramp(d.petting_intensity * 1.5) * std.f32.clamp(1.0 - d.glow.x, 0.0, 1.0)
+        yields: std.f32.clamp(d.yields.x, 0.0, 1.0)
+        glow: std.f32.clamp(d.glow.x, 0.0, 1.0)
+        blush: d.caress.blush + (blush - d.caress.blush) * (1.0 - std.f32.exp(-dt * rate))
+        lean: [d.yields.x * 0.12 + d.melt.x * 0.06, d.side.x * 0.09, -d.side.x * 0.3]
+    }
 }
 
 /// The pointer is on her head; true when that became a caress.
 priv fn DelightController.over_head(mut d: DelightController, dt: f32, cx: f32, cy: f32, head_center_px: (f32, f32)) -> bool {
-    d.pat_window_sec += dt
-    if d.pat_window_sec > 2.0 {
-        d.pat_window_sec = 0.0
-        d.pat_flips = 0
-        d.last_pat_dir = 0
-    }
-
     let gentle_motion = false
     let fast_swipe = false
+    // Once it is a caress he may rub as fast as he likes.
+    let haste: f32 = if d.stroked { 2.5 } else { 1.0 }
+    d.hand_x = std.f32.clamp((cx - head_center_px.0) / 30.0, -1.0, 1.0)
     if d.last_pet_pos is .Some(last) {
         let step_dist = std.f32.hypot(cx - last.0, cy - last.1)
         let speed: f32 = if dt > 0.0001 { step_dist / dt } else { 0.0 }
-        if speed > 480.0 {
+        if speed > 480.0 * haste {
             fast_swipe = true
             d.pet_travel_dip = 0.0
-            d.pat_flips = 0
-            d.last_pat_dir = 0
             d.petting_intensity = less(d.petting_intensity, dt * 4.0)
-        } else if speed >= 10.0 && speed <= 360.0 {
+        } else if speed >= 10.0 && speed <= 360.0 * haste {
             gentle_motion = true
             d.pet_idle_sec = 0.0
             d.pet_travel_dip += step_dist
+            d.path += step_dist
             d.petting_intensity = std.f32.min(d.petting_intensity + dt * 2.2, 1.0)
         }
     }
     d.last_pet_pos = .Some((cx, cy))
-
-    if !fast_swipe {
-        if d.last_pat_x is .Some(prev_x) {
-            let delta: f32 = cx - prev_x
-            if delta.abs() >= 6.0 {
-                let dir: i8 = if delta > 0.0 { 1 } else { -1 }
-                if d.last_pat_dir != 0 && dir != d.last_pat_dir && d.pat_flips < 255 { d.pat_flips += 1 }
-                d.last_pat_dir = dir
-                d.last_pat_x = .Some(cx)
-            }
-        } else {
-            d.last_pat_x = .Some(cx)
-        }
-    }
+    let from = if fast_swipe || d.pet_idle_sec > 0.35 { (cx, cy) } else { d.from ?? (cx, cy) }
+    if d.from != .Some(from) { d.path = 0.0 }
+    d.from = .Some(from)
+    if d.path - std.f32.hypot(cx - from.0, cy - from.1) > TURNED { d.stroked = true }
 
     if !gentle_motion {
         d.pet_idle_sec += dt
         if d.pet_idle_sec > 0.35 {
-            d.petting_intensity = less(d.petting_intensity, dt * 2.2)
+            d.petting_intensity = less(d.petting_intensity, dt * d.forgets())
             d.pet_travel_dip = less(d.pet_travel_dip, dt * 40.0)
         }
     }
 
-    if d.pat_cooldown_sec <= 0.0 && !fast_swipe && (d.pet_travel_dip >= 80.0 || d.pat_flips >= 3) {
-        d.pat_flips = 0
+    if d.pat_cooldown_sec <= 0.0 && d.stroked && d.pet_travel_dip >= 80.0 {
         d.pet_travel_dip = 0.0
-        d.pat_window_sec = 0.0
-        d.last_pat_dir = 0
         d.pat_cooldown_sec = 2.0
         d.trigger_pat_burst(head_center_px.0, head_center_px.1 - 24.0)
         return true
@@ -229,6 +305,5 @@ pub fn DelightController.trigger_click_sparkles(mut d: DelightController, origin
 }
 
 pub fn DelightController.trigger_pat_burst(mut d: DelightController, origin_x: f32, origin_y: f32) {
-    d.happy_boost_sec = 1.9
     for s in PAT { d.sparkle(s, origin_x, origin_y, 1.0, 1.45) }
 }

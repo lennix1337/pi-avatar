@@ -139,6 +139,12 @@ pub fn mind_pointer(mut s: rika.live.State, lib: rika.motion.Library, net: rika.
     s.play.chase.circle(dt, ((at.0 - head.0) / scale, (at.1 - head.1) / scale))
     let teased = s.play.chase.turns.len() >= TURNS || s.play.chase.rounds.abs() > ROUNDS - 0.6
     if s.play.chase.is_on() { return chase(mut s, net, dt, head) }
+    if s.delight.holds() {
+        // On her head it is a caress, not a tease.
+        s.play.chase.turns.clear()
+        s.play.chase.rounds = 0.0
+        return
+    }
     if !teased { return }
     let far: f32 = std.f32.hypot(at.0 - rika.play.her_middle(s), at.1 - (rika.play.stand(s).1 - 115.0 * scale)) / scale
     let here = far >= NEAR && far < FAR && !s.play.look.pressed && now - s.typed_at > TYPED_SEC && s.told.busy.is_empty()

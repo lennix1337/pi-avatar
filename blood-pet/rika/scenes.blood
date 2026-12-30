@@ -226,6 +226,8 @@ fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64)
         let c = lens.clip_of(at)
         let x = v.canvas.x.to_f32() + rx + (c.0 / c.3 * 0.5 + 0.5) * rw
         let y = v.canvas.y.to_f32() + ry + (0.5 - c.1 / c.3 * 0.5) * rh
+        // Where his pointer finds her head: the same place as in `AvatarHitMask.from_world_bones`.
+        if b == "head" { s.head = s.in_frame(x.to_f64(), (y - 0.045 * rika.stream.Lens.small().height * v.k).to_f64()) }
         bones.push("${if bones.len() > 0 { "," } else { "" }}\"$b\":[$x,$y,${at.y}]")
     }
     let snap = s.pet.snapshot()

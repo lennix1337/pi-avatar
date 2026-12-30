@@ -261,6 +261,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 if waited is .None { if s.card_toggled is .Some(t) { if std.perf.now_ns() - t < 500_000_000 { s.toggle_card() } } }
                 s.pet.on_double_click()
                 rika.companion.send_poke(w.net, .Double)
+                s.delight.happy_boost_sec = 1.9
                 s.delight.trigger_pat_burst(rika.pet_state.PET_WINDOW_WIDTH * 0.5, 62.0)
             }
         }

@@ -27,8 +27,6 @@ pub struct Moments {
     priv since: f32 = 0.0
     priv next: f32 = 0.0
     priv alone: f32 = 0.0
-    priv pokes: u32 = 0
-    priv since_poke: f32 = 0.0
     priv seed: u32 = 0
 }
 
@@ -64,7 +62,7 @@ priv fn read_lists(text: str) -> Option<Map<str, Vec<str>>> {
 }
 
 pub fn Moments.load(dir: str, seed: u32) -> Moments needs { std.sys.Fs, std.sys.Stdio } {
-    let m = Moments { seed, since: REST_SEC, next: 240.0, since_poke: 60.0 }
+    let m = Moments { seed, since: REST_SEC, next: 240.0 }
     let raw = std.sys.Fs.read("$dir/moments.json") catch { _ => return m }
     let text = std.text.from_utf8(raw) catch { _ => "" }
     if read_lists(text) is .Some(lists) { m.lists = lists } else { std.sys.Stdio.eprintln("moments.json: fora do formato") }
@@ -145,12 +143,11 @@ pub fn Moments.board(mut m: Moments, board: rika.protocol.Board) {
 /// The crew comes and goes in its own way: she already has something to do for it.
 pub fn Moments.leave_to_crew(mut m: Moments) { m.waiting.retain { w => w.0 != "start" && w.0 != "done" } }
 
-pub fn Moments.poke(mut m: Moments, lib: rika.motion.Library) -> Option<rika.protocol.GestureKind> {
-    m.pokes = if m.since_poke < 6.0 { m.pokes + 1 } else { 1 }
-    m.since_poke = 0.0
+/// After a caress, now and then.
+pub fn Moments.thank(mut m: Moments, lib: rika.motion.Library) -> Option<rika.protocol.GestureKind> {
     m.alone = 0.0
-    if m.pokes > 4 && m.pokes % 3 != 0 { return .None }
-    m.pick(lib, if m.pokes > 3 { "poke_again" } else { "poke" })
+    if m.since < REST_SEC || m.rand() < 0.5 { return .None }
+    m.pick(lib, "thanks")
 }
 
 /// For when she lands.
@@ -168,7 +165,6 @@ pub fn Moments.eager(m: Moments) -> bool {
 /// `free`: standing, with nobody talking and no gesture going on. `present`: he is at the PC.
 pub fn Moments.step(mut m: Moments, lib: rika.motion.Library, dt: f32, free: bool, present: bool, hour: Option<u16>) -> Option<rika.protocol.GestureKind> {
     m.since += dt
-    m.since_poke += dt
     m.next -= dt
     m.alone = if present { 0.0 } else { m.alone + dt }
     for i in 0..m.waiting.len() { m.waiting[i].1 = m.waiting[i].1 - dt }
