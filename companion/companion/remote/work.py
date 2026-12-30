@@ -73,6 +73,7 @@ class Work:
         self._briefs: dict[str, str] = {}
         self._answers: list[Trigger] = []
         self._told_at: float | None = None
+        self._shown_at: float | None = None
         self._turn = 0
         self._sent: set[str] = set()
         self._proposal: Proposal | None = None
@@ -123,6 +124,11 @@ class Work:
                     self.life.remember("trofeu", f"Venda de {time.strftime('%d/%m')}")
         if {k: before.get(k) for k in BODY_FIELDS} != {k: board.get(k) for k in BODY_FIELDS}:
             self.on_change(self.for_body())
+        if "links" in board:   # um quadro lido de verdade, com ou sem documento na tela dele
+            show = board.get("show") or {"at": 0}
+            if self._shown_at is not None and show["at"] > self._shown_at:
+                self.open_url(show["url"])   # depois do quadro: o corpo só abre o que está nas telas dele
+            self._shown_at = max(self._shown_at or 0, show["at"])
         for title in [*([board.get("title") or ""] if board.get("state") == "trabalhando" else []), *(a.get("task") or "" for a in board.get("agents", []))]:
             if self.shorten and len(title) > BRIEF_MAX and title not in self._briefs:
                 self._briefs = {**dict(list(self._briefs.items())[-20:]), title: ""}   # uma vez por tarefa, dê certo ou não
