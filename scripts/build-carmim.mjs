@@ -335,7 +335,7 @@ const EDGE = [[0.56, 1.272], [0.47, 1.236], [0.385, 1.18], [0.30, 1.12], [0.215,
 const shirtFront = subset(shirt.part, (tri) => tri.every((v) => abs(shirt.part.uv[v][0] - 0.5) * 2 * PI < min(0.72, along([...EDGE].reverse().map(([t, y]) => [y, t]), shirt.part.pos[v][1]) + 0.20)));
 
 /** Her shirt is open at the top, a little: how low it goes at an angle, in a V that ends at her collarbones. */
-const VEE = [0.46, 1.216, 1.268];
+const VEE = [0.95, 1.203, 1.266];
 const veeAt = (theta) => VEE[1] + (VEE[2] - VEE[1]) * min(1, abs(theta) / VEE[0]) ** 0.85;
 
 /** A thin round cord along points of { at, out, skin }; `wide` a number, or a function of the point's place in the line. */
@@ -1134,7 +1134,7 @@ const hidden = (v) => {
   if (y > 1.1 && abs(x) > 0.061 && !torsoOwn.has(body.pos[v].join())) return abs(x) < 0.492;
   if (y < BOOT_TOP - 0.03) return true;
   const theta = Math.atan2(x, body.pos[v][2] - spineZ(y));
-  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245 && !(abs(theta) < VEE[0] + 0.12 && y > veeAt(theta) - 0.018);
+  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245 && !(abs(theta) < VEE[0] + 0.2 && y > veeAt(theta) - 0.036);
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));

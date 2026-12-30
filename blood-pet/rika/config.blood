@@ -43,6 +43,11 @@ pub fn eyes_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("eyes") ?? t
 
 pub fn save_eyes(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("eyes", if open { "true" } else { "false" })]) }
 
+/// She may take his pointer for a moment and move his windows.
+pub fn touches() -> bool needs { std.sys.Env, std.sys.Fs } { flag("touches") ?? true }
+
+pub fn save_touches(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("touches", if on { "true" } else { "false" })]) }
+
 /// One change at a time, whichever thread asks: the file of the lock stays in the folder for temporary ones.
 priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let dir = std.sys.Env.var("TEMP") ?? "."

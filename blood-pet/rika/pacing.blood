@@ -51,15 +51,13 @@ pub fn FramePacer.new(target_fps: f64) -> FramePacer {
 
 pub fn FramePacer.set_fps(mut p: FramePacer, fps: f64) { p.target_interval = 1.0 / fps }
 
-/// Up to `fps`, or from there up when she crosses the screen (`moving`), as the refresh allows.
-pub fn FramePacer.set_pace(mut p: FramePacer, fps: f64, moving: bool) {
+/// `fps` or the next one above it that the refresh allows, never less.
+pub fn FramePacer.set_pace(mut p: FramePacer, fps: f64) {
     let .Some(r) = p.refresh else {
         p.set_fps(fps)
         return
     }
-    let refreshes = 1.0 / (fps * r.period)
-    let whole = if moving { std.f64.floor(refreshes + 0.05) } else { std.f64.ceil(refreshes - 0.05) }
-    p.target_interval = std.f64.max(whole, 1.0) * r.period
+    p.target_interval = std.f64.max(std.f64.floor(1.0 / (fps * r.period) + 0.05), 1.0) * r.period
 }
 
 pub fn FramePacer.set_refresh(mut p: FramePacer, refresh: Option<Refresh>) {

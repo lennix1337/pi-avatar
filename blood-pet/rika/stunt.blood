@@ -208,6 +208,8 @@ pub enum Cause {
     Gone
     /// He let go of her.
     Dropped
+    /// He let go of her on the way somewhere: she flies there.
+    Thrown
 }
 
 /// How she falls `drop` hip heights.
@@ -217,9 +219,13 @@ pub fn falls(drop: f32, cause: Cause) -> Vec<(str, f32)> {
         if drop < 3.6 { return [("air_drop", 3.0), ("air_glide", 2.0)] }
         return [("air_flip", 4.0), ("air_glide", 3.0), ("air_drop", 1.0)]
     }
+    if cause is .Thrown { return if drop < 1.0 { [("air_drop", 1.0)] } else if drop < 2.0 { [("air_drop", 1.0), ("air_flail", 1.0), ("air_flip", 1.0)] } else { [("air_flip", 4.0), ("air_flail", 3.0), ("air_back", 1.0)] } }
     if drop < 2.0 { return [("air_drop", 2.0), ("air_flail", 1.0)] }
     [("air_flail", 4.0), ("air_back", 1.5)]
 }
+
+/// How she holds herself while a throw turns her over.
+pub fn tumbles() -> Vec<(str, f32)> { [("air_flail", 3.0), ("air_drop", 2.0), ("air_back", 2.0)] }
 
 /// How she comes down from that.
 pub fn landings(air: str, drop: f32) -> Vec<(str, f32)> {
@@ -232,6 +238,27 @@ pub fn landings(air: str, drop: f32) -> Vec<(str, f32)> {
     }
 }
 
+/// The same with the ground passing under her, `fast` points a second: slow enough she runs it off, else she slides to a stop.
+pub fn landings_going(air: str, drop: f32, fast: f32) -> Vec<(str, f32)> {
+    if fast < GOING { return landings(air, drop) }
+    if air == "air_back" { return [("land_sit", 1.0)] }
+    if fast < 620.0 { return [("land_soft", 2.0), ("land_crouch", 1.5), ("land_stumble", 2.0)] }
+    [("land_hero", 3.0), ("land_crouch", 1.5), ("land_stumble", 2.5), ("land_sit", if air == "air_flail" { 2.0 } else { 0.5 }), ("land_soft", 1.0)]
+}
+
+/// How often the floor turns to her element under a landing that goes on, and she slides far.
+pub fn icy(land: str) -> f32 {
+    match land {
+        "land_stumble" => 0.85
+        "land_sit" => 0.7
+        "land_hero" => 0.4
+        _ => 0.25
+    }
+}
+
+/// Faster than this over the ground she cannot just stand still, in points a second.
+pub const GOING: f32 = 150.0
+
 /// Everything from the moment her feet touch: `dice` says whether she tidies herself or looks back up.
 pub fn land(moves: rika.gait.Moves, how: str, cause: Cause, mirror: bool, dice: f32) -> Stunt {
     let stunt = Stunt.new(mirror)
@@ -241,7 +268,7 @@ pub fn land(moves: rika.gait.Moves, how: str, cause: Cause, mirror: bool, dice: 
     let hard = how == "land_sit" || how == "land_stumble"
     if (hard || how == "land_crouch") && dice < 0.45 {
         stunt.then(moves, "dust_off")
-    } else if (cause is .Gone && dice < 0.8) || (hard && cause is .Dropped && dice < 0.75) {
+    } else if (cause is .Gone && dice < 0.8) || (hard && cause is .Dropped | .Thrown && dice < 0.75) {
         stunt.then(moves, "look_up")
     }
     stunt

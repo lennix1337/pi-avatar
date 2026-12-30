@@ -32,6 +32,26 @@ const SEAT_HALF_DIP: f32 = 50.0
 /// From his hand to where her weight hangs: how slowly she swings.
 const PENDULUM_DIP: f32 = 105.0
 const MAX_SWING: f32 = 0.62
+/// His hand going faster than this throws her; and the most it gives her, in points a second.
+const THROWN_DIP: f32 = 380.0
+const THROW_DIP: f32 = 2400.0
+/// What the side of the screen gives back.
+const BOUNCES: f32 = 0.42
+/// A throw this fast, in points a second, turns her one radian a second; no turn is shorter than this, in seconds; and where a rolled-up clip has opened again.
+const ROLLS_DIP: f32 = 150.0
+const TURN_SEC: f32 = 0.5
+const OPENS_SEC: f32 = 0.95
+/// How soon the floor stops her, sliding and running, in points for the square of a second.
+const SKID_DIP: f32 = 1500.0
+const ICE_DIP: f32 = 560.0
+const RUNS_OFF_DIP: f32 = 420.0
+const LEANS: f32 = 0.24
+/// A leg swings as if all of it were this far down, in parts of its length.
+const SWINGS_AT: f32 = 0.66
+/// How hard her hips hold her legs in line, for each radian they are out of it, in radians for the square of a second.
+const HIP_HOLDS: f32 = 90.0
+/// How far a leg goes to the side at the hip, in radians: 30 degrees.
+const HIP_SIDE: f32 = 0.52
 pub const DRAG_THRESHOLD_DIP: f32 = 5.0
 /// Her seat of ice among the windows, how high it is, and how long she leaves it alone after she had to make room.
 const SEAT: u64 = 0xffff_ffff_ffff_ffff
@@ -196,6 +216,8 @@ pub struct PetSnapshot {
     /// She hangs from his hand: how far her feet are to the right, in radians, and where he has her, in pixels from
     /// the bottom centre of her window.
     pub swing: f32 = 0.0
+    /// How much farther than the rest of her, or less, her legs are: they follow late.
+    pub trail: f32 = 0.0
     pub hand: (f32, f32) = origin()
     /// The slope under her skates, in radians: she leans with it about her feet.
     pub slope: f32 = 0.0
@@ -312,10 +334,25 @@ priv struct Air {
     help: Option<rika.stunt.Help>
     /// The ice that waits for her on the floor is there.
     helped: bool
+    /// How fast its clip goes: rolled up, she opens in time for the floor.
+    rate: f32 = 1.0
+}
+
+/// How she turns through the air after a throw: what his hand gave her, ended in time for her feet to find the floor.
+@derive(Copy)
+priv struct Tumble {
+    /// Where she ends, in whole turns, and where she is, in radians.
+    to: f32
+    at: f32
+    /// How far she tips to the side on the way, when she does not go all around.
+    tips: f32
+    t: f32 = 0.0
 }
 
 /// In his hand.
 priv struct Carry {
+    /// How his hand speeds her up, in points for the square of a second.
+    push: f32 = 0.0
     clip: str = ""
     t: f32 = 0.0
     /// How long this way of hanging has lasted, and how long nothing shook her.
@@ -325,6 +362,9 @@ priv struct Carry {
     shaken: f32 = 0.0
     last_x: f32 = 0.0
     last_v: f32 = 0.0
+    last_y: f32 = 0.0
+    /// Where his hand was taking her, in pixels a second, over the last moment.
+    going: (f32, f32) = origin()
 }
 
 /// Everything about a thing she is to show that does not depend on where she stands.
@@ -380,6 +420,8 @@ pub struct PetStateMachine {
     priv carry: Carry = Carry {}
     priv swing: f32 = 0.0
     priv swing_speed: f32 = 0.0
+    priv legs: f32 = 0.0
+    priv legs_speed: f32 = 0.0
     priv fall_vx: f32 = 0.0
     priv fall_vy: f32 = 0.0
     priv skip_catch_window_id: Option<u64> = .None
@@ -418,10 +460,20 @@ pub struct PetStateMachine {
     priv flight: Option<Flight> = .None
     /// A gesture that her magic asks for, until `live.blood` takes it.
     priv flourish: Option<str> = .None
+    /// What she does once she stands again.
+    priv after: Option<str> = .None
+    /// How fast she slides over the floor she came down on, in pixels a second, and how much she leans against it.
+    priv skid: f32 = 0.0
+    /// On her ice, or her blood: far, on skates unless she sits.
+    priv icy: bool = false
+    priv lean: f32 = 0.0
+    priv thrown_vy: f32 = 0.0
+    priv tumble: Option<Tumble> = .None
+    /// For the captures: how she comes down from the next throw, on her ice.
+    pub comes_down: str = ""
     priv window_candidates: Vec<WindowCandidate> = []
     priv idle_since_interaction_sec: f32 = 0.0
     priv did_idle_stretch: bool = false
-    priv click_count: u32 = 0
     /// Stay in place (talking, reacting to a mood, card open): no walks, climbs or naps.
     priv hold: bool = false
     /// For the captures: the walk of `ForceWalk`, and the ice that comes every time, or `no`.
@@ -1082,23 +1134,28 @@ pub fn PetStateMachine.begin_fall(mut s: PetStateMachine, cause: rika.stunt.Caus
     s.skip_catch_window_id = .None
     if left is .Some(w) { if cause is .Hop { s.skip_catch_window_id = .Some(w.id) } }
     let floor = s.taskbar_y()
-    if floor - s.y <= scaled_px(8.0, s.scale).to_f32() {
+    if floor - s.y <= scaled_px(8.0, s.scale).to_f32() && !(cause is .Thrown && s.thrown_vy < 0.0) {
         s.y = floor
         s.ice.shatter { p => p.shape.holds_her() }
         s.enter_mode(.Idle, 2.5)
         return
     }
-    let drop: f32 = (floor - s.y) / s.hips_px()
+    let k: f32 = s.scale.to_f32()
+    // From as high as she will get.
+    let rises: f32 = if cause is .Thrown { std.f32.min(s.thrown_vy, 0.0) * std.f32.min(s.thrown_vy, 0.0) / (2.0 * GRAVITY_DIP * k) } else { 0.0 }
+    let drop: f32 = (std.f32.min(floor - s.y + rises, floor - s.work_area.y.to_f32())) / s.hips_px()
+    let fast: f32 = if cause is .Thrown { s.fall_vx.abs() / k } else { 0.0 }
     let dice: [f32; 2] = [0.0, 0.0]
     dice[0] = s.rng.next_f32()
     dice[1] = s.rng.next_f32()
     s.ice.shatter { _ => true }
     let wished: Option<Trick> = if s.wish is .Some(w) { .Some(w.0) } else { .None }
     // Asked for, she takes the side with the most room.
-    let mirror = if wished.is_some() { s.x - s.min_x() > s.max_x() - s.x } else { s.facing_dice() }
+    let mirror = if fast > rika.stunt.GOING { s.fall_vx < 0.0 } else if wished.is_some() { s.x - s.min_x() > s.max_x() - s.x } else { s.facing_dice() }
     let room: f32 = (if mirror { s.x - s.min_x() } else { s.max_x() - s.x }) / s.hips_px()
     let hard = s.fall_vx.abs() > 150.0 * s.scale.to_f32()
-    let ice = rika.stunt.ice_falls(drop, cause, hard, room)
+    // What would wait for her on the floor does not know where she comes down.
+    let ice = if fast > rika.stunt.GOING { [] } else { rika.stunt.ice_falls(drop, cause, hard, room) }
     let help: Option<rika.stunt.Help> = .None
     if wished is .Some(what) {
         let wanted: Option<rika.stunt.Help> = if what is .Soldiers { .Some(.Caught) } else if what is .Ramp | .Skate { .Some(.Ramp) } else { .None }
@@ -1118,12 +1175,26 @@ pub fn PetStateMachine.begin_fall(mut s: PetStateMachine, cause: rika.stunt.Caus
             if help.is_some() { s.wish = .None } else if s.wish is .Some(w) { s.wish = .Some((.Skate, w.1)) }
         }
     }
-    let clip = if help is .Some(.Spirits) { "air_glide" } else if help is .Some(.Caught) { "air_back" } else { rika.stunt.choose(rika.stunt.falls(drop, cause), s.last_air, dice[0]) }
-    let land = if help is .Some(.Caught) { "land_caught" } else if help is .Some(.Snow) { "land_sit" } else if help is .Some(.Shield) { "land_crouch" } else { rika.stunt.choose(rika.stunt.landings(clip, drop), s.last_land, dice[1]) }
+    s.tumble = .None
+    let (whole, rate) = (false, 1.0f32)
+    if cause is .Thrown {
+        let lasts = until_floor(s.thrown_vy, floor - s.y, GRAVITY_DIP * k)
+        // Her feet stay behind his hand, so she rolls the way she goes.
+        let gave: f32 = (s.swing_speed * 0.5 - s.fall_vx / (ROLLS_DIP * k)) * (0.8 + 0.5 * s.rng.next_f32())
+        let most = std.f32.floor(lasts / TURN_SEC)
+        let turns = std.f32.clamp(std.f32.round((s.swing + gave * lasts) / (2.0 * std.f32.PI)), -most, most)
+        whole = turns != 0.0
+        s.tumble = .Some(Tumble { to: turns * 2.0 * std.f32.PI, at: s.swing, tips: if whole { 0.0 } else { std.f32.clamp(gave * 0.16, -0.7, 0.7) } })
+        rate = std.f32.clamp(OPENS_SEC / std.f32.max(lasts - 0.12, 0.3), 0.75, 1.7)
+    }
+    let clip = if whole { rika.stunt.choose(rika.stunt.tumbles(), s.last_air, dice[0]) } else if help is .Some(.Spirits) { "air_glide" } else if help is .Some(.Caught) { "air_back" } else { rika.stunt.choose(rika.stunt.falls(drop, cause), s.last_air, dice[0]) }
+    let land = if help is .Some(.Caught) { "land_caught" } else if help is .Some(.Snow) { "land_sit" } else if help is .Some(.Shield) { "land_crouch" } else { rika.stunt.choose(rika.stunt.landings_going(clip, drop, fast), s.last_land, dice[1]) }
+    if s.comes_down != "" { land = s.comes_down.clone() }
     s.enter_mode(.Fall, 99_999.0)
     s.last_air = clip.clone()
     s.last_land = land.clone()
-    s.air = .Some(Air { clip, land, cause, mirror, t: 0.0, landing: .None, help, helped: false })
+    let goes = if clip == "air_flip" { rate } else { 1.0f32 }
+    s.air = .Some(Air { clip, land, cause, mirror, t: 0.0, landing: .None, help, helped: false, rate: goes })
     if help is .Some(.Spirits) { s.ice.add(rika.ice.Piece.new(.Spirits, s.anchor(), 0.3, 99.0).follows(.Her)) }
     match cause {
         .Hop => {
@@ -1146,8 +1217,14 @@ pub fn PetStateMachine.begin_fall(mut s: PetStateMachine, cause: rika.stunt.Caus
             s.fall_vy = 0.0
         }
         .Dropped => { s.fall_vy = 0.0 }
+        .Thrown => { s.fall_vy = s.thrown_vy }
     }
 }
+
+pub fn PetStateMachine.is_thrown(s: PetStateMachine) -> bool { if s.air is .Some(a) { a.cause is .Thrown } else { false } }
+
+/// Seconds until she has fallen `left` from here, up first when she goes up.
+priv fn until_floor(v: f32, left: f32, gravity: f32) -> f32 { (-v + std.f32.sqrt(std.f32.max(v * v + 2.0 * gravity * std.f32.max(left, 0.0), 0.0))) / gravity }
 
 /// Neither standing nor sitting anywhere yet.
 pub fn PetStateMachine.airborne(s: PetStateMachine) -> bool { s.mode is .Fall | .Climb }
@@ -1210,10 +1287,13 @@ pub fn PetStateMachine.ice(s: PetStateMachine) -> view rika.ice.Ice from { s } {
 /// The clip of her stunt is this one now.
 priv fn PetStateMachine.is_doing(s: PetStateMachine, name: str) -> bool { if s.stunt is .Some(stunt) { stunt.is_at(s.moves, name) } else { false } }
 
+/// Over her own ice, from a landing.
+priv fn PetStateMachine.slides(s: PetStateMachine) -> bool { s.icy && s.skid.abs() > 40.0 * s.scale.to_f32() }
+
 /// Her skates are on.
 pub fn PetStateMachine.skates(s: PetStateMachine) -> bool {
     if s.walk is .Some(w) { if w.skates() { return true } }
-    s.is_doing("ice_slide") || s.is_doing("ice_brake")
+    s.is_doing("ice_slide") || s.is_doing("ice_brake") || s.slides() && !s.is_doing("land_sit")
 }
 
 priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32)) {
@@ -1223,7 +1303,7 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
     let slope: f32 = if gone > 0.01 && s.is_doing("ice_slide") { std.f32.atan((was.1 - her.1) / (her.0 - was.0)) } else { 0.0 }
     s.slope += (slope - s.slope) * (1.0 - std.f32.exp(-dt * 14.0))
     if s.slope.abs() < 0.001 { s.slope = 0.0 }
-    if s.skates() && s.surface is .Taskbar && (her.1 - s.taskbar_y() - scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32()).abs() < 2.0 {
+    if (s.skates() || s.slides()) && s.surface is .Taskbar && (her.1 - s.taskbar_y() - scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32()).abs() < 2.0 {
         s.skated += gone
         if s.skated > 0.12 * s.hips_px() {
             // It goes on where the last one ended; the first one begins out of nothing.
@@ -1306,17 +1386,28 @@ priv fn PetStateMachine.step_fall(mut s: PetStateMachine, dt: f32) {
     let gravity: f32 = (if glides { GRAVITY_DIP * 0.5 } else { GRAVITY_DIP }) * scale
     let fastest: f32 = (if glides { GLIDE_SPEED_DIP } else { MAX_FALL_SPEED_DIP }) * scale
     s.fall_vy = std.f32.min(s.fall_vy + gravity * dt, fastest)
-    s.fall_vx *= std.f32.max(1.0 - 3.5 * dt, 0.0)
-    air.t += dt
+    let thrown = air.cause is .Thrown
+    s.fall_vx *= std.f32.exp(-dt * (if thrown { 0.35 } else { 3.5 }))
+    air.t += dt * air.rate
     // Like a leaf, from side to side.
     if glides { s.x += std.f32.sin(air.t * 2.3) * 34.0 * scale * dt }
-    s.x = std.f32.clamp(s.x + s.fall_vx * dt, s.min_x(), s.max_x())
+    let to = s.x + s.fall_vx * dt
+    s.x = std.f32.clamp(to, s.min_x(), s.max_x())
+    if s.x != to { s.fall_vx = if thrown { -s.fall_vx * BOUNCES } else { 0.0 } }
     let (floor, window) = s.below()
     let left: f32 = floor - s.y
     let land = if window.is_some() { "perch_land" } else { air.land.clone() }
     let lead = s.moves.lead(land)
     let speed = std.f32.max(s.fall_vy, 1.0)
     let soon: f32 = if speed >= fastest { left / speed } else { (std.f32.sqrt(speed * speed + 2.0 * gravity * std.f32.max(left, 0.0)) - speed) / gravity }
+    if s.tumble is .Some(now) {
+        let rest = std.f32.max(until_floor(s.fall_vy, left, gravity), dt)
+        let next = Tumble { t: now.t + dt, at: now.at + (now.to - now.at) * std.f32.min(dt / rest * 1.3, 1.0), ..now }
+        s.tumble = .Some(next)
+        let was = s.swing
+        s.swing = next.at + next.tips * std.f32.sin(std.f32.PI * next.t / (next.t + rest))
+        s.swing_speed = (s.swing - was) / std.f32.max(dt, 0.001)
+    }
     if s.fall_vy > 0.0 && soon <= lead {
         air.landing = .Some(if air.landing is .Some(t) { std.f32.min(t + dt, lead) } else { lead - soon })
     }
@@ -1327,16 +1418,50 @@ priv fn PetStateMachine.step_fall(mut s: PetStateMachine, dt: f32) {
         }
     }
     s.y += s.fall_vy * dt
+    let ceiling = s.work_area.y.to_f32()
+    if thrown && s.y < ceiling {
+        s.y = ceiling
+        s.fall_vy = std.f32.max(-s.fall_vy * 0.2, 0.0)
+    }
     if s.fall_vy <= 0.0 || s.y < floor {
         s.air = .Some(air)
         return
     }
     s.y = floor
+    if std.mem.replace(mut s.tumble, .None) is .Some(done) {
+        // A whole turn is where she began.
+        s.swing -= done.to
+        s.legs -= done.to
+        s.swing_speed = 0.0
+        s.legs_speed = 0.0
+    }
+    let going = s.fall_vx
+    let k: f32 = s.scale.to_f32()
     s.fall_vx = 0.0
     s.fall_vy = 0.0
     s.skip_catch_window_id = .None
     let dice = s.rng.next_f32()
+    let moves_on = window.is_none() && going.abs() > rika.stunt.GOING * k
+    if moves_on && land == "land_soft" {
+        // She lands running, and runs until it is spent.
+        let far = std.f32.clamp(going * going / (2.0 * RUNS_OFF_DIP * k), 130.0 * k, 560.0 * k)
+        let way: i8 = if going > 0.0 { 1 } else { -1 }
+        let there = if s.plan("run", way, far) is .Some(w) { w.facing == way } else { false }
+        if there && s.begin_walk("run", way, far) {
+            if s.walk is .Some(w) {
+                let on = w
+                on.already(s.moves)
+                s.walk = .Some(on)
+            }
+            return
+        }
+    }
     s.enter_mode(.Land, 99_999.0)
+    if moves_on {
+        s.skid = going
+        s.icy = s.rng.next_f32() < rika.stunt.icy(land) || s.comes_down != ""
+    }
+    if thrown && window.is_none() { s.after = s.has_her_say(land) }
     if window is .Some(win) {
         let stunt = rika.stunt.Stunt.new(air.mirror)
         stunt.then(s.moves, land)
@@ -1349,6 +1474,33 @@ priv fn PetStateMachine.step_fall(mut s: PetStateMachine, dt: f32) {
     } else {
         s.stunt = .Some(rika.stunt.land(s.moves, land, air.cause, air.mirror, dice))
     }
+}
+
+/// What she makes of having been thrown, once she stands again; not every time.
+priv fn PetStateMachine.has_her_say(mut s: PetStateMachine, land: str) -> Option<str> {
+    if s.rng.next_f32() > 0.65 { return .None }
+    let well = land == "land_hero" || land == "land_crouch"
+    let says: [str; 4] = if s.ice.blood {
+        if well { ["ta_da", "proud", "wink", "bow"] } else { ["finger_wag", "arms_crossed", "facepalm", "pout"] }
+    } else if well { ["ta_da", "peace", "giggle", "curtsy"] } else { ["pout", "sulk", "nervous", "giggle"] }
+    .Some(says[std.num.min<u64>((s.rng.next_f32() * 4.0).to_u64(), 3)].clone())
+}
+
+/// Her feet hold the ground no better than this: she goes on until it has stopped her, leaning back against it.
+priv fn PetStateMachine.step_skid(mut s: PetStateMachine, dt: f32) {
+    let k: f32 = s.scale.to_f32()
+    if !(s.mode is .Land) { s.skid = 0.0 }
+    let lean = 0.0f32
+    if s.skid != 0.0 {
+        let to = s.x + s.skid * dt
+        s.x = std.f32.clamp(to, s.min_x(), s.max_x())
+        if s.x != to { s.skid = -s.skid * 0.3 }
+        let less = (if s.icy { ICE_DIP } else { SKID_DIP }) * k * dt
+        s.skid = if s.skid.abs() <= less { 0.0 } else if s.skid > 0.0 { s.skid - less } else { s.skid + less }
+        lean = std.f32.clamp(s.skid / (600.0 * k), -1.0, 1.0) * (if s.icy { 0.5 * LEANS } else { LEANS })
+    }
+    s.lean += (lean - s.lean) * (1.0 - std.f32.exp(-dt * 12.0))
+    if s.lean.abs() < 0.001 { s.lean = 0.0 }
 }
 
 /// Goes on with the stunt, and she with it. False at its end.
@@ -1713,43 +1865,14 @@ pub fn PetStateMachine.set_paused(mut s: PetStateMachine, paused: bool) { s.paus
 
 pub fn PetStateMachine.is_paused(s: PetStateMachine) -> bool { s.paused }
 
-pub fn PetStateMachine.on_click(mut s: PetStateMachine, zone: rika.hit_mask.ClickZone) {
-    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+/// His click on her. True when she stops for it and can answer.
+pub fn PetStateMachine.on_click(mut s: PetStateMachine) -> bool {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return false }
     s.notify_user_activity()
-    if s.airborne() { return }
-    s.click_count = s.click_count.wrapping_add(1)
-
-    if s.surface is .Window {
-        // Stay seated on the real window and play a happy seated reaction.
-        s.enter_mode(.React, 1.4)
-        s.looks("sit", "happy")
-        return
-    }
-
-    match zone {
-        .Head => {
-            s.enter_mode(.React, 1.5)
-            s.looks("react", "happy")
-        }
-        .Feet => {
-            s.enter_mode(.React, 1.2)
-            s.looks("react", "surprised")
-        }
-        .Body => {
-            match s.click_count % 4 {
-                0 => s.enter_mode(.Wave, 1.9)
-                1 => {
-                    s.enter_mode(.React, 1.5)
-                    s.looks("react", "happy")
-                }
-                2 => s.enter_mode(.Cheer, 1.8)
-                _ => {
-                    s.enter_mode(.React, 1.6)
-                    s.looks("bow", "happy")
-                }
-            }
-        }
-    }
+    if s.airborne() { return false }
+    if s.surface is .Window { s.enter_mode(.Sit, 4.5) } else { s.enter_mode(.Idle, 4.0) }
+    s.expression = "happy"
+    true
 }
 
 pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
@@ -1761,20 +1884,6 @@ pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
     } else if s.walk.is_some() {
         s.stop_walking()
         s.expression = "happy"
-    }
-}
-
-pub fn PetStateMachine.on_double_click(mut s: PetStateMachine) {
-    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
-    s.notify_user_activity()
-    if s.airborne() { return }
-    if s.surface is .Window {
-        s.enter_mode(.React, 1.6)
-        s.looks("sit", "happy")
-    } else if s.mode is .Cheer {
-        s.enter_mode(.Wave, 2.2)
-    } else {
-        s.enter_mode(.Cheer, 2.6)
     }
 }
 
@@ -1790,7 +1899,8 @@ pub fn PetStateMachine.start_drag(mut s: PetStateMachine, screen_x: f32, screen_
     s.sit_window = .None
     s.ice.shatter { _ => true }
     s.enter_mode(.Carried, 9999.0)
-    s.carry = Carry { clip: "carry_hang", last_x: s.x }
+    s.carry = Carry { clip: "carry_hang", last_x: s.x, last_y: s.y }
+    s.skid = 0.0
 }
 
 pub fn PetStateMachine.move_drag(mut s: PetStateMachine, screen_x: f32, screen_y: f32) {
@@ -1808,6 +1918,14 @@ pub fn PetStateMachine.end_drag_with_candidates(mut s: PetStateMachine, candidat
     if !s.dragging { return }
     s.dragging = false
     s.last_drag_x = .None
+    let k: f32 = s.scale.to_f32()
+    let most = THROW_DIP * k
+    s.fall_vx = std.f32.clamp(s.carry.going.0, -most, most)
+    s.thrown_vy = std.f32.clamp(s.carry.going.1, -most, MAX_FALL_SPEED_DIP * k)
+    if std.f32.hypot(s.fall_vx, s.thrown_vy) > THROWN_DIP * k {
+        s.begin_fall(.Thrown)
+        return
+    }
     let .Some(win) = select_drop_window(candidates, s.x, s.y, s.work_area, s.scale) else {
         s.begin_fall(.Dropped)
         return
@@ -1826,6 +1944,14 @@ pub fn PetStateMachine.end_drag_with_candidates(mut s: PetStateMachine, candidat
     s.stunt = .Some(stunt)
 }
 
+/// The point she turns about, in pixels from the bottom centre of her window: his hand, and once she flies, soon the middle of her.
+priv fn PetStateMachine.turns_about(s: PetStateMachine) -> (f32, f32) {
+    let held: (f32, f32) = (s.drag_offset.0 - s.avatar_w() * 0.5, scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32() - s.drag_offset.1)
+    let .Some(t) = s.tumble else { return held }
+    let own = 1.0 - std.f32.exp(-t.t * 9.0)
+    (held.0 * (1.0 - own), rika.mix(held.1, (s.hips + SOLE_DIP) * s.scale.to_f32(), own))
+}
+
 /// She hangs from his hand like a pendulum, and minds how he moves it.
 priv fn PetStateMachine.step_carry(mut s: PetStateMachine, dt: f32) {
     let scale: f32 = s.scale.to_f32()
@@ -1833,6 +1959,10 @@ priv fn PetStateMachine.step_carry(mut s: PetStateMachine, dt: f32) {
     let push = std.f32.clamp((v - s.carry.last_v) / std.f32.max(dt, 0.001), -9000.0 * scale, 9000.0 * scale)
     s.carry.last_v += (v - s.carry.last_v) * (1.0 - std.f32.exp(-dt * 30.0))
     s.carry.last_x = s.x
+    let (follow, down) = (1.0 - std.f32.exp(-dt * 26.0), (s.y - s.carry.last_y) / std.f32.max(dt, 0.001))
+    s.carry.last_y = s.y
+    s.carry.going = (rika.mix(s.carry.going.0, v, follow), rika.mix(s.carry.going.1, down, follow))
+    s.carry.push = push / scale
     s.swing_speed -= (GRAVITY_DIP * std.f32.sin(s.swing) + push / scale * std.f32.cos(s.swing)) / PENDULUM_DIP * dt
 
     let shake = std.f32.min(std.f32.max(std.f32.min(v.abs() / (900.0 * scale), 1.0), s.swing_speed.abs() / 5.0), 1.0)
@@ -1872,12 +2002,33 @@ priv fn PetStateMachine.step_carry(mut s: PetStateMachine, dt: f32) {
 
 /// The swing itself: it goes on for a moment after he lets go.
 priv fn PetStateMachine.step_swing(mut s: PetStateMachine, dt: f32) {
+    let before = s.swing_speed
+    if s.tumble is .Some(_) {
+        // In the air nothing pulls at her legs but her hips.
+        s.legs = s.swing + (s.legs - s.swing) * std.f32.exp(-dt * 5.0)
+        return
+    }
     if !s.dragging { s.swing_speed -= s.swing * 60.0 * dt }
     s.swing_speed *= std.f32.exp(-dt * (if s.dragging { 1.7 } else { 12.0 }))
     s.swing += s.swing_speed * dt
     if s.swing.abs() > MAX_SWING {
         s.swing = std.f32.clamp(s.swing, -MAX_SWING, MAX_SWING)
         s.swing_speed *= -0.2
+    }
+    // Her legs are a second pendulum, hung from her hips: gravity pulls them down, and her hips drag them along.
+    let leg = s.hips * SWINGS_AT
+    let over = std.f32.max(PET_WINDOW_HEIGHT - s.drag_offset.1 / s.scale.to_f32() - s.hips, 0.0)
+    let drags = if s.dragging { s.carry.push + over * (s.swing_speed - before) / std.f32.max(dt, 0.001) * std.f32.cos(s.swing) } else { 0.0 }
+    s.legs_speed -= (GRAVITY_DIP * std.f32.sin(s.legs) + drags * std.f32.cos(s.legs)) / leg * dt
+    // Flesh, not a chain: her hips hold them in line with her, and slow them down. Let go, she takes them back.
+    s.legs_speed -= (s.legs - s.swing) * HIP_HOLDS * dt
+    s.legs_speed *= std.f32.exp(-dt * (if s.dragging { 8.0 } else { 12.0 }))
+    s.legs += s.legs_speed * dt
+    // As far as a hip goes to the side; there her legs go with her body.
+    let apart = s.legs - s.swing
+    if apart.abs() > HIP_SIDE {
+        s.legs = s.swing + std.f32.clamp(apart, -HIP_SIDE, HIP_SIDE)
+        s.legs_speed = s.swing_speed
     }
 }
 
@@ -1900,6 +2051,7 @@ priv fn PetStateMachine.advance(mut s: PetStateMachine, dt: f32) {
     if s.behavior is .Auto { s.idle_since_interaction_sec += dt }
 
     s.state_elapsed += dt
+    s.step_skid(dt)
     s.seat_wait = std.f32.max(s.seat_wait - dt, 0.0)
     if s.wish is .Some(w) {
         s.wish = if w.1 - dt > 0.0 { .Some((w.0, w.1 - dt)) } else { .None }
@@ -1960,6 +2112,7 @@ priv fn PetStateMachine.arrive_walking(mut s: PetStateMachine) {
 
 /// The last clip of a stunt is over: she sits on the window it took her to, or stands.
 priv fn PetStateMachine.end_stunt(mut s: PetStateMachine) {
+    if std.mem.replace(mut s.after, .None) is .Some(name) { s.flourish = .Some(name) }
     if s.surface is .Taskbar || s.sit_window.is_none() {
         s.enter_mode(.Idle, 2.6)
         return
@@ -2021,8 +2174,9 @@ pub fn PetStateMachine.snapshot(s: PetStateMachine) -> PetSnapshot {
         eyes_closed: sleeping_local
         sleeping_local
         swing: s.swing
-        slope: s.slope
-        hand: (s.drag_offset.0 - s.avatar_w() * 0.5, scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32() - s.drag_offset.1)
+        trail: s.legs - s.swing
+        slope: s.slope + s.lean
+        hand: s.turns_about()
         should_render: !s.paused
     }
 }

@@ -90,6 +90,7 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
+        rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
         rika.tray.TrayItem.action("character", "Trocar personagem"),
         rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
@@ -112,6 +113,7 @@ fn emit_measurement_report(c: Cli, m: rika.renderer.RenderMetrics, print: bool) 
 /// The thread that draws: from the first frame until he closes her.
 pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     s.refresh_characters()
+    s.touches = !s.test_instance && rika.config.touches()
     if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) }
     let window = rika.Host.window()
     let pixels: Vec<u8> = Vec.filled(4096, 0u8)
@@ -124,6 +126,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
     let start = std.perf.now_ns()
     let through = false
     let over_sheet = false
+    rika.win32.draws()
     loop {
         let t = (std.perf.now_ns() - start).to_f64() / SEC
         if stay is .Some(end) { if t >= end { break } }
@@ -144,11 +147,11 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             // He started the program again: here she is.
             s.pet.set_paused(false)
             s.pacer.reset()
-            s.pet.on_double_click()
+            s.touch(w.lib, "hello")
         }
         if std.mem.replace(mut s.open_url, .None) is .Some(url) { open(s, url) }
         let state = rika.live.TrayState {
-            paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), big: s.is_big(),
+            paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
         }
         if state != s.tray_state {
@@ -227,6 +230,10 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
         }
         "mic" => rika.audio.toggle_mic(w.voice)
         "eyes" => rika.eyes.set_open(w.eyes, !rika.eyes.open(w.eyes))
+        "touches" => {
+            s.touches = !s.touches
+            rika.config.save_touches(s.touches)
+        }
         "mode" => s.set_big()
         "character" => {
             let n = s.card.characters.len()
@@ -259,7 +266,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 // A slow second click may have opened the card already: undo it.
                 let waited = std.mem.replace(mut s.card_click, .None)
                 if waited is .None { if s.card_toggled is .Some(t) { if std.perf.now_ns() - t < 500_000_000 { s.toggle_card() } } }
-                s.pet.on_double_click()
+                s.touch(w.lib, "poke_double")
                 rika.companion.send_poke(w.net, .Double)
                 s.delight.happy_boost_sec = 1.9
                 s.delight.trigger_pat_burst(rika.pet_state.PET_WINDOW_WIDTH * 0.5, 62.0)
@@ -310,7 +317,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             if was_drag && s.is_big() {
                 s.stream.drop()
                 rika.companion.send_poke(w.net, .Drop)
-                s.moments.dropped()
+                if !s.pet.is_thrown() { s.moments.dropped() }
             } else if was_drag {
                 let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
                 s.scale = scale
@@ -319,7 +326,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 s.pet.sync_window_candidates(s.cached_candidates)
                 s.pet.end_drag_with_candidates(s.cached_candidates)
                 rika.companion.send_poke(w.net, .Drop)
-                s.moments.dropped()
+                if !s.pet.is_thrown() { s.moments.dropped() }
             } else if e.data == 0 {
                 if s.crew.tap() is .Some(id) { rika.companion.send(w.net, rika.protocol.crewtap_line(id)) } else if e.clicks == 1 {
                     let .Some(p) = press else { return }
@@ -329,7 +336,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                     let (nx, ny) = (std.f32.clamp((cx - rx) / rw, 0.0, 1.0), std.f32.clamp((cy - ry) / rh, 0.0, 1.0))
                     let (fx, fy) = s.in_frame(s.view.canvas.x.to_f64() + cx.to_f64(), s.view.canvas.y.to_f64() + cy.to_f64())
                     if s.mask.hit_zone(nx, ny) is .Some(zone) {
-                        s.pet.on_click(zone)
+                        s.touch(w.lib, match zone { .Head => "poke_head", .Feet => "poke_feet", .Body => "poke" })
                         s.card_click = .Some(std.perf.now_ns())
                         let (lx, ly) = s.as_small(fx, fy)
                         s.delight.trigger_click_sparkles(lx, std.f32.max(ly - 12.0, 16.0), zone)

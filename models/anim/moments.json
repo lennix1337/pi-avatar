@@ -19,7 +19,18 @@
   "late": ["yawn", "sip", "orb_warm", "ice_spirits", "ice_breath"],
   "alone": ["yawn", "sigh", "side_stretch", "look_far", "sulk", "cat", "dance_wave", "orb_balance", "orb_poke", "ice_spirits", "ice_flakes", "ice_breath"],
   "poke": ["giggle", "wink", "surprised", "shy", "cat"],
+  "poke@carmim": ["giggle", "wink", "scheming", "blow_kiss", "hands_on_hips", "proud", "cat"],
+  "poke@neve": ["giggle", "tilt", "surprised", "curtsy", "finger_heart", "nervous", "cat"],
+  "poke_head": ["giggle", "shy", "tilt"],
+  "poke_head@carmim": ["wink", "giggle", "look_away", "tiny_bit", "arms_crossed"],
+  "poke_head@neve": ["shy", "hide_face", "giggle", "tilt", "finger_heart"],
+  "poke_feet": ["surprised", "pout", "stomp"],
+  "poke_feet@carmim": ["finger_wag", "stomp", "stop", "surprised"],
+  "poke_feet@neve": ["surprised", "gasp", "pout", "nervous"],
+  "poke_double": ["cheer", "jump_joy", "twirl", "high_five", "ta_da", "fist_pump"],
   "thanks": ["giggle", "shy", "wink", "finger_heart"],
   "poke_again": ["pout", "finger_wag", "hide_face", "stomp"],
+  "poke_again@carmim": ["finger_wag", "facepalm", "arms_crossed", "stop", "stomp"],
+  "poke_again@neve": ["pout", "hide_face", "sulk", "cover_ears", "stomp"],
   "drop": ["relief", "nervous", "pout"]
 }

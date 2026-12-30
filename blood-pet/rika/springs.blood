@@ -451,6 +451,20 @@ priv fn upright(nodes: [rika.vrm.VrmNode], node: u32) -> bool {
     true
 }
 
+/// Where the front of what she wears as a skirt is sewn on, from her hips: how high and how far ahead. None without a skirt.
+pub fn Springs.waist(s: Springs, nodes: [rika.vrm.VrmNode], hips: u32) -> Option<(f32, f32)> {
+    let from = rest_of(nodes, hips, rika.ZERO)
+    let best: Option<(f32, f32)> = .None
+    for j in s.joints {
+        if j.spin == 0.0 { continue }
+        let at = rest_of(nodes, j.node, rika.ZERO).sub(from)
+        if at.z <= at.x.abs() { continue }
+        if best is .Some(b) { if at.y <= b.0 { continue } }
+        best = .Some((at.y, level(at).length()))
+    }
+    best
+}
+
 /// Joints on nodes that do not exist are left out.
 pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     let out = Springs {}

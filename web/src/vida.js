@@ -7,15 +7,15 @@ const PASSOS = ['work', 'read', 'look', 'write', 'test', 'ship'], URGENTE = new 
 
 /**
  * O que ela faz sem o cérebro mandar: reage ao que muda no trabalho, ao toque dele, à madrugada e ao silêncio.
- * `momentos()` devolve o moments.json; `sabe(nome)` diz se este corpo tem o movimento; `ocupada()`, se ela está numa conversa ou num gesto.
+ * `momentos()` devolve o moments.json; `sabe(nome)` diz se este corpo tem o movimento; `quem()`, a personagem, que pode ter a lista dela (`poke@carmim`); `ocupada()`, se ela está numa conversa ou num gesto.
  */
-export function criarVida({ momentos, sabe, ocupada, fazer }) {
+export function criarVida({ momentos, quem, sabe, ocupada, fazer }) {
   const agora = () => performance.now(), feitos = [], sabido = {};
   let marca = { nome: 'happy', quando: -Infinity };
   let humor, ultimo = -RESPIRO, contato = agora(), longe = contato, proxima = agora() + (3 + 3 * random()) * MINUTO, toques = 0, toque = 0, espera = [];
 
   function acontecer(momento) {
-    const lista = (momentos()[momento] ?? []).filter(sabe), novos = lista.filter((n) => !feitos.includes(n)), nome = (novos.length ? novos : lista)[Math.floor(random() * (novos.length || lista.length))];
+    const todos = momentos(), lista = (todos[`${momento}@${quem()}`] ?? todos[momento] ?? []).filter(sabe), novos = lista.filter((n) => !feitos.includes(n)), nome = (novos.length ? novos : lista)[Math.floor(random() * (novos.length || lista.length))];
     if (!nome) return undefined;
     ultimo = agora(); feitos.push(nome); if (feitos.length > LEMBRA) feitos.shift();
     fazer(nome); return nome;

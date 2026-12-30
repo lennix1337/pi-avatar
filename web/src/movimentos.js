@@ -1,11 +1,30 @@
 import { createVRMAnimationClip } from '@pixiv/three-vrm-animation';
-import { AnimationClip, AnimationMixer } from 'three';
+import { AnimationClip, AnimationMixer, Interpolant } from 'three';
 
 const { random, min, max } = Math;
 const suave = (p) => p * p * p * (p * (p * 6 - 15) + 10);
 const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, esquerdo: /^left(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/, direito: /^right(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/ };
 /** Um gesto de uma mão só não traz o outro braço: ele continua onde estava. */
 const BRACO = ['esquerdo', 'direito'];
+/** Os clipes têm 30 quadros por segundo: ligados em linha reta, a velocidade dela muda em degraus. Aqui uma curva só passa por todos, como em `Clip.at` do pet. */
+const QUADROS = 30;
+class Curva extends Interpolant {
+  interpolate_(i, t0, t, t1) {
+    const { sampleValues: v, valueSize: n, resultBuffer: sai, parameterPositions: tempos } = this, fim = tempos.length - 1, k = (t - t0) / (t1 - t0), k2 = k * k, k3 = k2 * k, a = (i - 1) * n, b = i * n;
+    const antes = (i > 1 ? i - 2 : this.laco ? fim - 1 : 0) * n, depois = (i < fim ? i + 1 : this.laco ? 1 : fim) * n;
+    let [p, q, r, s] = [(2 * k2 - k - k3) / 2, (3 * k3 - 5 * k2 + 2) / 2, (4 * k2 - 3 * k3 + k) / 2, (k3 - k2) / 2];
+    if (n === 4) { const lado = (o) => (v[a] * v[o] + v[a + 1] * v[o + 1] + v[a + 2] * v[o + 2] + v[a + 3] * v[o + 3] < 0 ? -1 : 1); p *= lado(antes); r *= lado(b); s *= lado(depois); }
+    for (let c = 0; c < n; c += 1) sai[c] = v[antes + c] * p + v[a + c] * q + v[b + c] * r + v[depois + c] * s;
+    if (n === 4) { const tamanho = Math.hypot(sai[0], sai[1], sai[2], sai[3]) || 1; for (let c = 0; c < 4; c += 1) sai[c] /= tamanho; }
+    return sai;
+  }
+}
+function curvar(faixa, duracao, laco) {
+  const n = max(2, Math.round(duracao * QUADROS) + 1), tempos = new Float32Array(n), tamanho = faixa.getValueSize(), valores = new Float32Array(n * tamanho), reta = faixa.createInterpolant();
+  for (let i = 0; i < n; i += 1) { tempos[i] = (i * duracao) / (n - 1); valores.set(reta.evaluate(tempos[i]), i * tamanho); }
+  const nova = new faixa.constructor(faixa.name, tempos, valores); nova.createInterpolant = (sai) => Object.assign(new Curva(nova.times, nova.values, tamanho, sai), { laco });
+  return nova;
+}
 const VARIA = [8, 20], REPOUSO = 'idle';
 /** Entrar por cima de braços já em movimento, ou soltar o orbe, pede mais tempo do que sair do repouso. */
 const TROCA = 0.42;
@@ -28,7 +47,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     if (!prontos.has(nome)) {
       const { tracks, duration } = createVRMAnimationClip(vrma, vrm), osso = new Map(Object.keys(vrm.humanoid.normalizedHumanBones).map((o) => [vrm.humanoid.getNormalizedBoneNode(o)?.name, o]));
       const acoes = Object.entries(PARTES).flatMap(([parte, quais]) => {
-        const deles = tracks.filter((t) => quais.test(osso.get(t.name.slice(0, t.name.lastIndexOf('.'))) ?? ''));
+        const deles = tracks.filter((t) => quais.test(osso.get(t.name.slice(0, t.name.lastIndexOf('.'))) ?? '')).map((t) => curvar(t, duration, Boolean(catalogo()[nome]?.loop)));
         return deles.length && !(parte === 'pernas' && catalogo()[nome]?.body === 'upper') ? [[parte, mixer.clipAction(new AnimationClip(`${nome}.${parte}`, duration, deles))]] : [];
       });
       prontos.set(nome, { acoes, duration });

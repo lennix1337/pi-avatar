@@ -139,7 +139,8 @@ priv fn film_in(front: rika.win32.FrontWindow, playing: Option<rika.reading.Play
     if front.game { return .Some(Seen { game: true, title: front.title.clone() }) }
     if work(front.title) || rika.eyes.people(front.title, front.program) { return .None }
     if playing is .Some(p) {
-        if !p.is_music() && !work(p.title) {
+        // A song that fills the screen is a clip, and they watch it.
+        if (!p.is_music() || full && !p.from.contains("spotify")) && !work(p.title) {
             // The tab that plays may not be the one he looks at.
             let head = rika.protocol.trimmed(rika.reading.first(rika.reading.lower(p.title), 16))
             return if full || rika.reading.lower(front.title).contains(head) { .Some(Seen { game: false, title: p.title.clone() }) } else { .None }
@@ -160,7 +161,8 @@ pub fn Judge.looks(mut j: Judge, l: Link, now: f64, front: Option<rika.win32.Fro
                 j.front = w.title.clone()
                 j.last = now
                 if j.since.is_none() { j.since = .Some(now) }
-                if now - (j.since ?? now) < SETTLES { return }
+                // What fills the screen he has settled for already.
+                if !full && now - (j.since ?? now) < SETTLES { return }
                 let title = rika.reading.first(rika.reflex.scrub(seen.title), 100)
                 let game = seen.game
                 let rect = w.rect
@@ -179,8 +181,12 @@ pub fn Judge.looks(mut j: Judge, l: Link, now: f64, front: Option<rika.win32.Fro
             }
         }
     }
-    let same = if front is .Some(w) { w.title == j.front } else { false }
-    if call || now - j.last > (if same { PAUSED } else { LEFT }) { j.ends(l) }
+    let (same, still) = if front is .Some(w) {
+        // Paused, it is still what fills the screen.
+        let fills = if rika.win32.point_monitor(w.rect.x + w.rect.width / 2, w.rect.y + w.rect.height / 2) is .Some(m) { m.1 == w.rect } else { false }
+        (w.title == j.front, fills && w.title == j.front)
+    } else { (false, false) }
+    if call || !still && now - j.last > (if same { PAUSED } else { LEFT }) { j.ends(l) }
     l.now.with { mut n => n.runs = false }
 }
 
