@@ -6,7 +6,7 @@
 
 **Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme no caixão dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
 
-Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo no Windows.
+Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 6 MB que abre em meio segundo no Windows.
 
 ![Carmim entre quatro ghouls, sob a lua de sangue, no alto de um jorro, com a foice, virando morcegos, descendo um rio de sangue, no trono, no caixão e na poça que a segura na queda](blood-pet/docs/carmim.jpg)
 
