@@ -189,7 +189,7 @@ export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v
  * `moods`: a picture that shows nothing by itself: where she blushes, where the shade of her brow falls, and the strokes of a blush.
  * `airy`: lace, that throws no shade: its edge would tear the shade of the hem it hangs from.
  * `soft`: over how many millimetres the edge of a shade on it is smoothed.
- * `clear`: for hair, that its see-through tips show her face and nothing else; for a face, how much lower, in metres, the shade of her fringe would have to fall to be seen.
+ * `clear`: for hair, that its see-through tips show her face and nothing else.
  * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
  */
 export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, airy, soft, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {

@@ -8,6 +8,14 @@ const EYE = [40.5, 68.9];
 const IRIS = [38.05, 69.75];
 const mm = ([x, y]) => [x * 1000, (y - 1.3) * 1000];
 
+const near = (v, at, wide) => Math.exp(-(((v - at) / wide) ** 2));
+const fullness = (x, y) => near(y, 18, 17) * near(abs(x), 33, 15);
+/**
+ * How far forward a point goes, in mm, for the depth of a drawn face: one nearly flat plane with the eyes on it, no hollow between them, a small
+ * nose, mouth and chin that stay behind it, and a full cheek at the height of the mouth. The sample has a muzzle that shows when she looks up.
+ */
+const depth = (x, y) => 6 * near(y, 70, 15) * near(x, 0, 17) + 6 * near(y, 72, 19) * near(abs(x), 38, 15) - 3 * near(y, 36, 8) * near(x, 0, 8) - 7 * smooth(32, 14, y) * near(x, 0, 20) + 3 * fullness(x, y);
+
 /** Where a point of the sample goes: eyes of another size and slant, a small low mouth, and the line of the cheeks and chin. */
 const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   let [x, y] = mm([px, py]);
@@ -21,9 +29,12 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
     x *= 1 - m * (1 - mouth.narrow);
     y -= mouth.down * smooth(38, 26, y) * smooth(-13, 9, y) * (1 - smooth(17, 32, abs(x)));
   }
+  const front = smooth(0, 0.03, pz);
+  const deep = depth(x, y) * front;
+  x += side * 2.5 * fullness(x, y) * front;
   y += short * max(0, 44 - y) * smooth(-0.012, 0.03, pz);
   x *= lerp(1, curve(cheeks, (y + 14) / 60)[0], smooth(-0.012, 0.012, pz));
-  return [x / 1000, y / 1000 + 1.3, pz];
+  return [x / 1000, y / 1000 + 1.3, pz + deep / 1000];
 };
 
 /**
@@ -51,7 +62,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const calm = style.blend.map(([name, w]) => [names.indexOf(name), w]);
   const moved = reshape(style);
   // The iris is larger than the one of the sample: her lids cut it above and nearly touch it below.
-  const grown = ([x, y, z]) => { const s = sign(x); const [px, py] = mm([x, y]); return [(s * (IRIS[0] + style.eye.apart + (abs(px) - IRIS[0]) * style.iris.wide)) / 1000, 1.3 + (IRIS[1] + style.iris.up + (py - IRIS[1]) * style.iris.high) / 1000, z]; };
+  const grown = ([x, y, z]) => { const s = sign(x); const [px, py] = mm([x, y]); return [(s * (IRIS[0] + style.eye.apart + (abs(px) - IRIS[0]) * style.iris.wide)) / 1000, 1.3 + (IRIS[1] + style.iris.up + (py - IRIS[1]) * style.iris.high) / 1000, z + (depth(px, py) - 1.2) / 1000]; };
   for (const [name, p] of Object.entries(face)) {
     const to = p.pos.length === iris.pos.length && (name === "iris" || name === "shine") ? grown : moved;
     const rest = p.pos.map((q, i) => calm.reduce((s, [t, w]) => add(s, mul(p.targets[t].pos[i], w)), q));
@@ -73,8 +84,8 @@ export function shapeFace(B, style, extra = () => {}) {
   const { skin } = face;
   skin.nor = skin.nor.map((n, i) => {
     const [x, y, z] = skin.pos[i];
-    const w = smooth(0.015, 0.045, z) * smooth(0.99, 0.86, -n[1]) * (1 - smooth(0.074, 0.084, abs(x))) * 0.96;
-    const egg = unit([x / 0.0062, (y - 1.385) / 0.0165, (z + 0.012) / 0.0078]);
+    const w = smooth(-0.005, 0.02, z) * smooth(0.97, 0.80, -n[1]) * (1 - smooth(0.078, 0.086, abs(x)));
+    const egg = unit([x / 0.0062, (y - 1.385) / 0.0165, (z + 0.012) / 0.0045]);
     for (const t of skin.targets) t.nor[i] = mul(t.nor[i], 1 - w);
     return unit(add(mul(n, 1 - w), mul(egg, w)));
   });

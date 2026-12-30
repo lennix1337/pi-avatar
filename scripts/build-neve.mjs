@@ -78,7 +78,7 @@ const FACE = {
   mouth: { narrow: 0.62, down: 7 },
   short: 0.06,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
+  cheeks: [[1.15], [1.13], [1.07], [1.005], [0.97], [0.975], [1]],
   iris: {
     wide: 1.1, high: 1.28, up: 0.6, size: [12.8, 16.2], pupil: 0.20,
     colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
@@ -907,7 +907,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { made: "face", clear: 0.05, ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
+  face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),
   bodice: material("Bodice", "bodice", CLOTH),
