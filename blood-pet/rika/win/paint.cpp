@@ -91,19 +91,19 @@ static ComPtr<IDWriteTextLayout> lay(const std::wstring &t, float size, float we
 struct Pen final : IDWriteTextRenderer {
     ID2D1Brush *b;
     explicit Pen(ID2D1Brush *b) : b(b) {}
-    HRESULT __stdcall QueryInterface(REFIID i, void **o) override { if (i == __uuidof(IUnknown) || i == __uuidof(IDWritePixelSnapping) || i == __uuidof(IDWriteTextRenderer)) { *o = this; return S_OK; } *o = nullptr; return E_NOINTERFACE; }
-    ULONG __stdcall AddRef() override { return 1; }
-    ULONG __stdcall Release() override { return 1; }
-    HRESULT __stdcall IsPixelSnappingDisabled(void *, BOOL *o) override { *o = TRUE; return S_OK; }
-    HRESULT __stdcall GetCurrentTransform(void *, DWRITE_MATRIX *m) override { *m = {S, 0, 0, S, 0, 0}; return S_OK; }
-    HRESULT __stdcall GetPixelsPerDip(void *, FLOAT *o) override { *o = 1; return S_OK; }
-    HRESULT __stdcall DrawGlyphRun(void *, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE m, const DWRITE_GLYPH_RUN *r, const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *) override {
+    HRESULT __stdcall QueryInterface(REFIID i, void **o) noexcept override { if (i == __uuidof(IUnknown) || i == __uuidof(IDWritePixelSnapping) || i == __uuidof(IDWriteTextRenderer)) { *o = this; return S_OK; } *o = nullptr; return E_NOINTERFACE; }
+    ULONG __stdcall AddRef() noexcept override { return 1; }
+    ULONG __stdcall Release() noexcept override { return 1; }
+    HRESULT __stdcall IsPixelSnappingDisabled(void *, BOOL *o) noexcept override { *o = TRUE; return S_OK; }
+    HRESULT __stdcall GetCurrentTransform(void *, DWRITE_MATRIX *m) noexcept override { *m = {S, 0, 0, S, 0, 0}; return S_OK; }
+    HRESULT __stdcall GetPixelsPerDip(void *, FLOAT *o) noexcept override { *o = 1; return S_OK; }
+    HRESULT __stdcall DrawGlyphRun(void *, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE m, const DWRITE_GLYPH_RUN *r, const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *) noexcept override {
         // On a whole pixel, with the height of the letters over and under the line in whole pixels too.
         float z = r->fontEmSize * S, over = floorf(0.96875f * z + 0.5f), under = floorf(0.24121f * z + 0.5f), py = floorf(y * S - 0.98877f * z + over + (1.25f * z - over - under) / 2);
         rt->DrawGlyphRun(D2D1::Point2F(x, py / S), r, b, m); return S_OK; }
-    HRESULT __stdcall DrawUnderline(void *, FLOAT, FLOAT, const DWRITE_UNDERLINE *, IUnknown *) override { return S_OK; }
-    HRESULT __stdcall DrawStrikethrough(void *, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH *, IUnknown *) override { return S_OK; }
-    HRESULT __stdcall DrawInlineObject(void *c, FLOAT x, FLOAT y, IDWriteInlineObject *o, BOOL side, BOOL rtl, IUnknown *e) override { return o->Draw(c, this, x, y, side, rtl, e); }
+    HRESULT __stdcall DrawUnderline(void *, FLOAT, FLOAT, const DWRITE_UNDERLINE *, IUnknown *) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawStrikethrough(void *, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH *, IUnknown *) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawInlineObject(void *c, FLOAT x, FLOAT y, IDWriteInlineObject *o, BOOL side, BOOL rtl, IUnknown *e) noexcept override { return o->Draw(c, this, x, y, side, rtl, e); }
 };
 
 extern "C" {

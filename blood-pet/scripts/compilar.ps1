@@ -6,9 +6,12 @@ if (-not $Saida) { $Saida = "$raiz\target\pi-avatar.exe" }
 if (-not $env:VCToolsInstallDir) {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $vs) { throw 'Não achei o Visual C++.' }
-    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^(INCLUDE|LIB|LIBPATH|PATH|VCToolsInstallDir)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
+    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>nul && set" | ForEach-Object { if ($_ -match '^(INCLUDE|LIB|LIBPATH|PATH|VCINSTALLDIR|VCToolsInstallDir)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
 }
-$env:PATH = "$raiz\.blood\bin;$env:ProgramFiles\LLVM\bin;$env:PATH"
+# O Clang que vem no Visual Studio combina com a biblioteca C++ dele; um avulso pode ser velho demais para ela.
+$clang = @("${env:VCINSTALLDIR}Tools\Llvm\x64\bin", "$env:ProgramFiles\LLVM\bin") | Where-Object { Test-Path "$_\clang.exe" } | Select-Object -First 1
+if (-not $clang) { throw 'Não achei o Clang.' }
+$env:PATH = "$raiz\.blood\bin;$clang;$env:PATH"
 New-Item -ItemType Directory -Force (Split-Path $Saida) | Out-Null
 Push-Location $raiz
 try {
