@@ -66,13 +66,17 @@ Medidas de rostos de frente em *Granblue Fantasy: Relink* e *Atelier Ryza 3*, di
 - Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.
 - A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
 - A camada de dentro é mais escura e saturada.
-- O brilho é uma faixa que acompanha a cabeça, quebrada em cada mecha, com pontas para cima e para baixo.
-- Dois ou três traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- Mechas vizinhas se sobrepõem até o meio e só se separam perto da ponta: a linha sobe do vão e morre ali.
+- O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
+- Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- O último quarto da franja passa à cor da pele, e as linhas continuam por cima.
+- Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
 
 ### Roupa
 - 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.
 - O pano tem espessura: barra dobrada, forro de outra cor, costura.
 - A dobra nasce de um ponto de tensão (ombro, cotovelo, cintura) e abre dali.
+- A borda da roupa é uma linha de vértices, com vivo em geometria (`piping` em `scripts/enfeites.mjs`). Borda recortada na tinta serrilha.
 - Metal tem uma faixa escura entre duas claras. Joia tem borda e topo escuros, luz embaixo e um ponto branco.
 - A silhueta não mostra polígono na escala de 1,2.
 

@@ -4,9 +4,9 @@ Source:  VRoid Hub, AvatarSample_A and AvatarSample_B, as distributed with moeru
 License: https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
 
 From AvatarSample_B (sha256 7fca4a77fdc60ab2c78a9907430744562626180125fa386eb74fb2ea15c2e518):
-  skeleton, face, eyes, body, back hair, shoes and the cloth grain of the skirt
+  skeleton, face, eyes, body and shoes
 From AvatarSample_A (sha256 2a0ccd84880b03d7b65503d8b6287f7a97f3bb4fab70a5fd0a47b433c97827f5):
-  front hair and fair skin
+  fair skin and the swing of the front hair
 
-Modified by scripts/build-neve.mjs: new bodice, sleeves, skirts, back panel, belt, boot shafts, ribbons, plait, brooch, flower, pins and
-pointed ears; hair reshaped; every texture repainted. Neve is an original character of this project.
+Modified by scripts/build-neve.mjs: new hair, bodice, corset, collar, sleeves, skirts, back panel, belt, boot shafts, ribbons, plait, brooch, flower, pins and
+pointed ears; every texture repainted. Neve is an original character of this project.

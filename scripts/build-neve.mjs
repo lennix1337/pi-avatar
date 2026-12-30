@@ -3,10 +3,13 @@
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-neve.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 //
-// AvatarSample_B gives the skeleton, face, body, back hair and shoes; AvatarSample_A gives the
-// front hair and the fair skin. The outfit, plait, hair ornaments and ears are made here, and every texture is repainted.
-import { add, clamp, cross, dot, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
-import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, strands as drawStrands, subset, writeVrm } from "./vroid.mjs";
+// AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
+// outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
+import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
+import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
+import { measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { hair, hairPaint } from "./neve/cabelo.mjs";
+import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { figure } from "./figura.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
@@ -27,16 +30,14 @@ const CHEST = "J_Bip_C_UpperChest";
 const bones = new Map(); // name -> { parent, at }
 const bone = (name, parent, at) => { bones.set(name, { parent, at }); return name; };
 const at = (name) => bones.get(name).at;
-const backJoint = /^J_Sec_Hair\d_05/;
 for (const [i, node] of B.json.nodes.entries()) {
-  if (node.mesh !== undefined || node.name === "secondary" || /Skirt/.test(node.name)) continue;
-  if (/^J_Sec_Hair/.test(node.name) && !backJoint.test(node.name)) continue;
+  if (node.mesh !== undefined || node.name === "secondary" || /Skirt|^J_Sec_Hair/.test(node.name)) continue;
   bone(node.name, B.json.nodes[B.parent[i]]?.name, B.world(i));
 }
 const springsOf = (source) => source.json.extensions.VRMC_springBone.springs
   .map((s) => ({ ...s, joints: s.joints.map((j) => ({ ...j, node: source.json.nodes[j.node].name })) }));
-const springs = springsOf(B).filter((s) => s.joints.every((j) => bones.has(j.node)))
-  .map((s) => ({ ...s, colliderGroups: s.name === "Hair" ? ["upper"] : [] }));
+const springs = springsOf(B).filter((s) => s.name !== "Hair" && s.joints.every((j) => bones.has(j.node)))
+  .map((s) => ({ ...s, colliderGroups: [] }));
 
 
 // ---------------------------------------------------------------- generated geometry
@@ -55,102 +56,18 @@ const torso = bodyPieces[0];
 const skinFrom = (source, p, count = 6) => mixSkins(nearest(source, p, count).map(([d, v]) => [source.skin[v], 1 / (d + 0.01)]));
 
 // ---------------------------------------------------------------- hair
-const headShift = sub(at(HEAD), A.world(A.json.nodes.findIndex((n) => n.name === HEAD)));
 const random = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
-
-// How each chain of the short cut is restyled: front locks fall to the chest, the rest layers the long hair.
-const LAYERS = { "01": [0, 0], "02": [2.7, 0.006], "06": [2.7, 0.006], "03": [2.3, 0.010], "05": [2.3, 0.010], "04": [2.9, 0.012], "07": [3.1, 0.012] };
-const isFront = (chain) => chain === "02" || chain === "06";
-const frontWarp = (p, chain, factor = 1) => {
-  const flare = LAYERS[chain][1];
-  const length = 1 + (LAYERS[chain][0] - 1) * factor;
-  let [x, y, z] = add(p, headShift);
-  const below = max(0, 1.345 - y);
-  const fall = smooth(0, 0.06, below);
-  if (chain !== "01") {
-    y -= below * (length - 1);
-    const out = hypot(x, z + 0.02) || 1;
-    const push = fall * flare + (isFront(chain) ? 0.007 * sin(below * length * 13) * smooth(0, 0.05, below) : 0);
-    x += (x / out) * push;
-    z += ((z + 0.02) / out) * push + (isFront(chain) ? fall * 0.016 : 0);
+/** Moves a point out until it is `gap` away from her chest and shoulders. */
+const lie = (p, gap) => {
+  for (let k = 0; k < 6; k++) {
+    const [[d, v]] = nearest(torso, p, 1);
+    const missing = gap - dot(sub(p, torso.pos[v]), torso.nor[v]);
+    if (d > 0.09 || missing <= 0.0002) break;
+    p = add(p, mul(torso.nor[v], missing));
   }
-  return [x, y, z];
+  return p;
 };
-// Only the fringe and the front locks keep their own bones; the layers behind follow the long hair under them.
-const swings = (chain) => chain === "01" || isFront(chain);
-const chainOf = (name) => /^J_Sec_Hair\d_(\d\d)/.exec(name)?.[1];
-A.json.nodes.forEach((node, i) => {
-  const chain = chainOf(node.name);
-  if (!chain || !swings(chain)) return;
-  const parent = A.json.nodes[A.parent[i]].name;
-  bone(`A_${node.name}`, parent === HEAD ? HEAD : `A_${parent}`, frontWarp(A.world(i), chain));
-});
-for (const s of springsOf(A)) {
-  if (s.name !== "Hair" || !swings(chainOf(s.joints[0].node))) continue;
-  springs.push({ name: "Hair", colliderGroups: ["upper"], joints: s.joints.map((j) => ({ ...j, node: `A_${j.node}`, ...(j.hitRadius && { hitRadius: min(j.hitRadius, 0.02) }) })) });
-}
-
-const frontPieces = pieces(partOf(A, /Hair_00/)).map((piece) => {
-  const chains = {};
-  for (const [name, w] of piece.skin.flat()) if (chainOf(name)) chains[chainOf(name)] = (chains[chainOf(name)] ?? 0) + w;
-  const chain = Object.entries(chains).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "01";
-  return { ...piece, chain };
-});
-// The vertices of a lock, root to tip, in rows across it.
-const rowsOf = (piece) => {
-  const [top, bottom] = piece.v;
-  const rows = new Map();
-  piece.uv.forEach(([, v], i) => { const key = round(((v - top) / (bottom - top)) * 24); rows.set(key, [...(rows.get(key) ?? []), i]); });
-  return [...rows].sort((a, b) => a[0] - b[0]).map(([, row]) => row);
-};
-// Locks taper towards the tip around their own centre line.
-const taper = (piece, from) => {
-  const pos = [...piece.pos];
-  for (const row of rowsOf(piece)) {
-    const [top, bottom] = piece.v;
-    const keep = Math.sqrt(1 - 0.93 * clamp(((piece.uv[row[0]][1] - top) / (bottom - top) - from) / (1 - from)) ** 2);
-    const centre = mul(row.reduce((s, i) => add(s, piece.pos[i]), [0, 0, 0]), 1 / row.length);
-    for (const i of row) pos[i] = add(centre, mul(sub(piece.pos[i], centre), keep));
-  }
-  return pos;
-};
-// Only some front locks reach the chest; the others stop at the jaw, so that they do not form a curtain.
-let fronts = 0;
-const frontHair = frontPieces.map((piece) => ({ ...piece, factor: isFront(piece.chain) ? [1, 0.12, 0.5, 0.05][fronts++ % 4] : 1 })).map((piece) => ({
-  ...piece,
-  pos: taper(piece, piece.chain === "01" ? 0.86 : 0.6).map((p) => frontWarp(p, piece.chain, piece.factor)),
-  skin: piece.skin.map((s) => s.map(([name, w]) => [chainOf(name) ? (swings(chainOf(name)) ? `A_${name}` : HEAD) : name, w])),
-}));
-// Locks that reach the shoulders rest on them instead of passing through; whole rows move, so they keep their shape.
-for (const lock of frontHair.filter((p) => isFront(p.chain))) {
-  const rows = rowsOf(lock);
-  const pushes = rows.map((row) => {
-    const start = mul(row.reduce((s, i) => add(s, lock.pos[i]), [0, 0, 0]), 1 / row.length);
-    let p = start;
-    for (let k = 0; k < 5 && p[1] < 1.29; k++) {
-      const [[d, v]] = nearest(torso, p, 1);
-      const inside = 0.018 - dot(sub(p, torso.pos[v]), torso.nor[v]);
-      if (d > 0.07 || inside <= 0) break;
-      p = add(p, mul(torso.nor[v], inside));
-    }
-    return sub(p, start);
-  });
-  for (let pass = 0; pass < 6; pass++) for (let i = 1; i < pushes.length - 1; i++) pushes[i] = mul(add(add(pushes[i - 1], pushes[i + 1]), mul(pushes[i], 2)), 0.25);
-  rows.forEach((row, i) => { for (const v of row) lock.pos[v] = add(lock.pos[v], pushes[i]); });
-}
-
-// The long panels of the official back hair, with a little more body and curled ends.
-const backPieces = pieces(partOf(B, /Hair_00/)).filter((p) => p.pos.length > 380);
-const backWarp = (p) => {
-  const below = max(0, 1.2 - p[1]);
-  const curl = smooth(0, 0.3, below);
-  return [p[0] * (1 + 0.05 * curl) + 0.012 * curl * sin(p[1] * 19 + p[0] * 14), p[1] - below * 0.06, p[2] + 0.012 * curl * sin(p[1] * 17 + 1)];
-};
-const backHair = backPieces.map((piece) => ({ ...piece, pos: piece.pos.map(backWarp) }));
-for (const [name, b] of bones) if (backJoint.test(name)) b.at = backWarp(b.at);
-
-const longHair = { pos: backHair.flatMap((h) => h.pos), skin: backHair.flatMap((h) => h.skin) };
-for (const lock of frontHair) if (!swings(lock.chain)) lock.skin = lock.pos.map((p) => skinFrom(longHair, p, 6));
+const locks = hair({ bone, springs, lie });
 
 // ---------------------------------------------------------------- face
 const FACE_PARTS = [0.5, 0, 1, 1];
@@ -226,9 +143,69 @@ const measure = (centre, gap) => smoothRing(Array.from({ length: RING }, (_, i) 
 }), 3);
 const push = (part, amount) => ({ ...part, pos: part.pos.map((p, i) => add(p, mul(part.nor[i], amount(p)))) });
 
-// ---- bodice: the torso itself, slightly larger; the texture cuts out its shape
+// ---- the white top: rings around her chest, cut to a halter. Its edges are lines of vertices, so they stay clean at any size.
+const NECK = "J_Bip_C_Neck";
 const TORSO = [0.115, 0.5, 0.385, 0.82];
-const bodice = crop(push(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), (p) => 0.0035 + 0.0025 * (1 - smooth(1.04, 1.1, p[1]))), TORSO);
+const { top } = measuring({ trunk: torso });
+const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
+const ARMPIT = 1.130;
+const HEIGHTS = [1.268, 1.255, 1.242, 1.228, 1.214, 1.200, 1.186, 1.173, 1.162, 1.152, 1.145, 1.139, 1.134, ARMPIT, 1.119, 1.107, 1.095, 1.083, 1.071, 1.058, 1.044, 1.028, 1.006, 0.980];
+const chest = top({
+  heights: HEIGHTS, gap: () => 0.0042, columns: 64, smoothing: 3, swing: 0,
+  fall: (theta, y, r) => (y < 1.13 ? r : y > 1.24 && cos(theta) > 0.4 ? min(r, lerp(0.078, 0.054, smooth(1.24, 1.275, y))) : min(r, 0.2 - 0.096 * smooth(0.8, 0.97, abs(sin(theta))))),
+});
+// The armhole, from the collar in front to the armpit and up again behind: angle and height.
+const ARM_FRONT = steps(60).map((t) => curve([[0.80, 1.268], [0.75, 1.240], [0.71, 1.212], [0.73, 1.186], [0.85, 1.162], [1.07, 1.143], [1.32, 1.133], [PI / 2, ARMPIT]], t));
+const ARM_BACK = steps(60).map((t) => curve([[2.46, 1.268], [2.42, 1.215], [2.32, 1.18], [2.15, 1.150], [1.9, 1.134], [PI / 2, ARMPIT]], t));
+const armAtHeight = (edge, y) => { const i = clamp(edge.findLastIndex(([, h]) => y <= h), 0, edge.length - 2); const [[a, p], [b, q]] = [edge[i], edge[i + 1]]; return lerp(a, b, clamp((p - y) / (p - q || 1))); };
+const clothAt = (theta, y, out = 0) => { const p = chest.at(theta, y); const d = direction(theta); return { pos: [p[0] + d[0] * out, y, p[2] + d[2] * out], uv: [theta / (2 * PI) + 0.5, 0.002 + 0.996 * chest.v(y)], skin: chest.skinAt(p, theta) }; };
+/** Several sheets as one, with one normal where they meet. */
+const joinCloth = (parts, outward) => {
+  const all = { pos: [], uv: [], skin: [], idx: [] };
+  for (const p of parts) { const from = all.pos.length; for (const k of ["pos", "uv", "skin"]) all[k].push(...p[k]); all.idx.push(...p.idx.map((v) => v + from)); }
+  return finish(all, outward);
+};
+const bodice = (() => {
+  const high = HEIGHTS.filter((y) => y >= ARMPIT);
+  const low = HEIGHTS.filter((y) => y <= ARMPIT);
+  const half = (rows, thetaOf, columns = 18) => sheet(columns, rows.length - 1, (u, _, __, r) => clothAt(thetaOf(u, rows[r]), rows[r]), spineOut);
+  return joinCloth([
+    half(high, (u, y) => (u * 2 - 1) * armAtHeight(ARM_FRONT, y), 36), half(low, (u) => (u - 0.5) * PI, 36),
+    ...[1, -1].flatMap((m) => [half(high, (u, y) => m * lerp(armAtHeight(ARM_BACK, y), PI, u)), half(low, (u) => m * lerp(PI / 2, PI, u))]),
+  ], spineOut);
+})();
+const gold = [];
+const gems = [];
+/** A cord of gold on the cloth of her chest along [theta, y]. */
+const along3 = (points, out, wide, { calm = 8, ...how } = {}) => {
+  const cordAt = points.map(([theta, y]) => { const { pos, skin } = clothAt(theta, y, out); return { at: pos, out: unit([sin(theta), 0.15, cos(theta)]), skin }; });
+  for (let pass = 0; pass < calm; pass++) for (let i = 1; i < cordAt.length - 1; i++) cordAt[i].at = mul(add(add(cordAt[i - 1].at, cordAt[i + 1].at), mul(cordAt[i].at, 2)), 0.25);
+  return piping(cordAt, wide, { around: 5, ...how });
+};
+for (const m of [1, -1]) gold.push(along3([...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0).map(([t, y]) => [m * t, y]), 0.0010, 0.0015));
+
+// ---- the corset over it: boned panels that end in a point between her breasts
+const CORSET_LOW = 0.984;
+const corsetTop = (theta) => { const t = abs(((theta + 3 * PI) % (2 * PI)) - PI); return 1.092 + 0.012 * exp(-((t / 0.13) ** 2)) - 0.019 * exp(-(((t - 0.52) / 0.30) ** 2)) + 0.012 * smooth(1.0, 1.7, t); };
+const BONES = [0.16, 0.42, 0.74, 1.10, 1.52, 2.0, 2.55];
+const boned = (theta) => { const t = abs(((theta + 3 * PI) % (2 * PI)) - PI); return BONES.reduce((s, b) => s - 0.0011 * exp(-(((t - b) / 0.035) ** 2)), 0); };
+const corset = sheet(96, 9, (u, v, _, r) => {
+  const theta = (u - 0.5) * 2 * PI;
+  const y = r ? lerp(corsetTop(theta), CORSET_LOW, (r - 1) / 8) : corsetTop(theta) - 0.0005;
+  const made = clothAt(theta, y, r ? 0.0032 + boned(theta) : -0.001);
+  return { ...made, uv: [u, r ? 0.004 + 0.992 * ((r - 1) / 8) : 0.004] };
+}, spineOut);
+gold.push(along3(steps(72).map((u) => { const t = (u - 0.5) * 2 * PI; return [t, corsetTop(t)]; }), 0.0030, 0.0016, { closed: true, calm: 0 }));
+
+// ---- the collar stands around her neck
+const neckRing = measureOut(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
+const collarAt = (theta, v, out = 0) => {
+  const r = min(ringOn(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
+  const d = direction(theta);
+  return { at: [d[0] * r, 1.2570 + 0.0275 * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * r], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
+};
+const collar = sheet(44, 4, (u, v) => { const p = collarAt((u - 0.5) * 2 * PI, v); return { pos: p.at, skin: p.skin }; }, spineOut);
+for (const v of [0.04, 1]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
 
 // ---- skirts
 const WAIST_Y = 0.992;
@@ -258,12 +235,21 @@ for (let c = 0; c < CHAINS; c++) {
     })),
   });
 }
+const heldAt = new Map();
+/** The skin of the corset at a place on the waist: the belt has it, and all that begins under the belt. */
+function beltSkin(p, theta) {
+  const key = `${round(theta * 40)} ${round(p[1] * 200)}`;
+  if (!heldAt.has(key)) heldAt.set(key, skinFrom(torso, p, 8));
+  return heldAt.get(key);
+}
 function skirtSkin(theta, d) {
   const x = (((theta / (2 * PI)) * CHAINS - 0.5) % CHAINS + CHAINS) % CHAINS;
   const f = smooth(0, 1, x % 1);
+  // What the belt covers stays with it.
+  const held = beltSkin(skirtPoint(theta, min(d, 0.02), 0), theta);
   const along = (c) => {
     const drops = chainDrops(c);
-    if (d < drops[0]) return [[HIPS, 1 - d / drops[0]], [chainName(c, 0), d / drops[0]]];
+    if (d < drops[0]) return [[chainName(c, 0), 1]];
     const last = drops.length - 2;
     const k = min(last, drops.findLastIndex((x0) => d >= x0));
     const s = (d - drops[k]) / (drops[k + 1] - drops[k]);
@@ -271,7 +257,8 @@ function skirtSkin(theta, d) {
     const prev = k > 0 ? (1 - smooth(0, 0.5, s)) * 0.5 : 0;
     return [[chainName(c, k), 1 - next - prev], ...(next ? [[chainName(c, k + 1), next]] : []), ...(prev ? [[chainName(c, k - 1), prev]] : [])];
   };
-  return mixSkins([[along(floor(x) % CHAINS), 1 - f], [along((floor(x) + 1) % CHAINS), f]]);
+  const free = smooth(0.02, 0.115, d);
+  return mixSkins([[held, 1 - free + 1e-6], [along(floor(x) % CHAINS), (1 - f) * free], [along((floor(x) + 1) % CHAINS), f * free]]);
 }
 const fromAxis = (p) => [p[0], 0, p[2]];
 // Knife pleats of uneven width: each one rises slowly and drops sharply behind the next.
@@ -298,13 +285,15 @@ const pleatedLength = (theta, u) => {
   const [k, f] = pleatAt(u);
   return skirtLength(theta) + lerp(pleatDrop[k], pleatDrop[(k + 1) % PLEATS], smooth(0.75, 1, f));
 };
-const frillSkirt = ring(240, 10, (theta) => skirtLength(theta) + 0.052, (d) => -0.003 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.022 * d * sin(u * 2 * PI * 34) * v);
+// Under it a petticoat of lace in soft round waves.
+const WAVES = 22;
+const frillSkirt = ring(160, 7, (theta) => skirtLength(theta) + 0.046, (d) => -0.003 * smooth(BELT_COVER, 0.05, d), (u, v, d) => 0.024 * d * sin(u * 2 * PI * WAVES) * v ** 1.5);
 // The hem turns inwards and goes up again, so the cloth has an inside where the pleats open.
 const HEM = [[1, 0.0004], [0.94, 0.0004], [0.84, 0.0004]];
 const WHITE_ROWS = 10;
-const whiteSkirt = sheet(PLEATS * 10, WHITE_ROWS + HEM.length - 1, (u, x) => {
+const whiteSkirt = sheet(PLEATS * 5, WHITE_ROWS + HEM.length - 1, (u, x) => {
   const row = round(x * (WHITE_ROWS + HEM.length - 1));
-  const [v, inside] = row < WHITE_ROWS ? [row / WHITE_ROWS, 0] : HEM[row - WHITE_ROWS];
+  const [v, inside] = row < WHITE_ROWS ? [(row / WHITE_ROWS) ** 1.25, 0] : HEM[row - WHITE_ROWS];
   const theta = (u + 0.5) * 2 * PI;
   const d = v * pleatedLength(theta, u);
   const fold = (0.0055 * smooth(BELT_COVER, 0.032, d) + 0.044 * max(0, d - BELT_COVER)) * pleat(u);
@@ -315,32 +304,43 @@ const whiteSkirt = sheet(PLEATS * 10, WHITE_ROWS + HEM.length - 1, (u, x) => {
 // so no gap shows along the cut edge.
 const TAIL = 1.02;
 const TAIL_GAP = 0.024;
+const TAIL_FOLDS = 6;
+/** `u` across, `v` from the waist to the hem; the hem is cut in one long curve with round corners. */
 const tailPoint = (u, v, extra) => {
-  const side = min(u, 1 - u) * 2;
+  const x = abs(u - 0.5) * 2;
+  const corner = 1 - 0.30 * smooth(0.80, 1, x) ** 2 - 0.13 * smooth(0.35, 1, x);
   const theta = PI + (u - 0.5) * 2 * lerp(TAIL, TAIL * 0.86, v);
-  const d = 0.012 + v * (0.46 + 0.30 * smooth(0, 0.8, side));
-  return { theta, d, pos: skirtPoint(theta, d, 0.0022 + TAIL_GAP * smooth(BELT_COVER, 0.06, d) + extra + max(0, d - BELT_COVER) * (0.075 + 0.09 * smooth(0.3, 0.75, d) + 0.03 * cos((u - 0.5) * 2 * PI * 6))) };
+  const d = 0.012 + v * 0.755 * corner;
+  return { theta, d, pos: skirtPoint(theta, d, 0.0022 + TAIL_GAP * smooth(BELT_COVER, 0.06, d) + extra + max(0, d - BELT_COVER) * (0.075 + 0.09 * smooth(0.3, 0.75, d) + 0.034 * cos((u - 0.5) * 2 * PI * TAIL_FOLDS))) };
 };
-const tailSheet = (extra, outward) => sheet(60, 18, (u, v) => {
+const tailSheet = (extra, outward) => sheet(60, 16, (u, v) => {
   const { theta, d, pos } = tailPoint(u, v, extra);
-  return { pos, skin: skirtSkin(theta, d) };
+  return { pos, uv: [u, v], skin: skirtSkin(theta, d) };
 }, outward);
 const tailOuter = tailSheet(0.0002, fromAxis);
 const tailInner = tailSheet(-0.0002, (p) => mul(fromAxis(p), -1));
+gold.push(piping([...steps(16).map((v) => [0, 0.04 + 0.96 * v]), ...steps(60).slice(1).map((u) => [u, 1]), ...steps(16).slice(1).map((v) => [1, 1 - 0.96 * v])].map(([u, v]) => { const p = tailPoint(u, v, 0); return { at: p.pos, out: direction(p.theta), skin: skirtSkin(p.theta, p.d) }; }), 0.0024, { around: 4 }));
 
 // The belt is a closed band: both edges roll back into the corset, and it covers the seam of the skirts.
 const beltAt = (y) => (y < WAIST_Y ? waistRing : measure([0, y, 0.034], 0.0075));
-const BELT = [[1.016, -0.004], [1.016, 0.0025], [1.012, 0.0042], [0.998, 0.0055], [0.984, 0.0075], [0.977, 0.0095], [0.974, 0.0095], [0.974, 0.001]].map(([y, out]) => ({ y, out, ring: beltAt(y) }));
-const belt = sheet(96, BELT.length - 1, (u, v) => {
+const BELT = [[1.016, -0.003], [1.016, 0.0052], [1.012, 0.0064], [0.998, 0.0072], [0.984, 0.0094], [0.977, 0.0118], [0.974, 0.0120], [0.974, 0.001]].map(([y, out]) => ({ y, out, ring: beltAt(y) }));
+const belt = sheet(64, BELT.length - 1, (u, v) => {
   const row = BELT[round(v * (BELT.length - 1))];
   const theta = (u + 0.5) * 2 * PI;
   const r = ringAt(row.ring, theta) + row.out;
   const p = [direction(theta)[0] * r, row.y, 0.034 + direction(theta)[2] * r];
-  return { pos: p, uv: [u, [0.02, 0.05, 0.12, 0.4, 0.75, 0.9, 0.96, 0.98][round(v * (BELT.length - 1))]], skin: mixSkins([[skinFrom(torso, p), 0.6], [[[HIPS, 1]], 0.4]]) };
+  return { pos: p, uv: [u, [0.02, 0.05, 0.12, 0.4, 0.75, 0.9, 0.96, 0.98][round(v * (BELT.length - 1))]], skin: beltSkin(p, theta) };
 }, (p) => [p[0], 0, p[2] - 0.034]);
+const beltPoint = (theta, y, out) => { const ring = ringAt(beltAt(y), theta); const d = direction(theta); const p = [d[0] * (ring + out), y, 0.034 + d[2] * (ring + out)]; return { at: p, out: d, skin: beltSkin(p, theta) }; };
+for (const [k, wide] of [[1, 0.0021], [5, 0.0023]]) { const { y, out } = BELT[k]; gold.push(piping(steps(56).map((u) => beltPoint(u * 2 * PI % (2 * PI), y, out)), wide, { closed: true, around: 5 })); }
+
+// Where each small part is in its picture.
+const SMALL = { ...RIBBON, petal: [0, 0.5, 0.25, 1], inner: [0.25, 0.5, 0.5, 1], leaf: [0.5, 0.5, 0.75, 1] };
 
 // ---- detached sleeves: closed tubes around the arm that open into bells
 const cloth = pieces(partOf(B, /Shoes/));
+const FLUTES = 6;
+const GATHERS = 18;
 const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.532 };
 const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) => p.y[0] > 1.1 && p.pos.length > 400 && (s === "L" ? p.x[0] > 0 : p.x[1] < 0))]));
 function sleeve(s) {
@@ -361,28 +361,49 @@ function sleeve(s) {
     const out = SLEEVE.top + (SLEEVE.hem - SLEEVE.top) * v;
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
-    const loose = 0.047 + 0.006 * sin(clamp((out - 0.21) / 0.1) * PI) + 0.040 * smooth(0.34, SLEEVE.hem, out) ** 1.15;
+    const loose = 0.047 + 0.006 * sin(clamp((out - 0.21) / 0.1) * PI) + 0.044 * smooth(0.34, SLEEVE.hem, out) ** 1.15;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
     const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
     return { out, middle, loosely, skin: mixSkins([[skin, 1], ...around.filter(([, w]) => w)]), r: lerp(fitted, max(loose, fitted), smooth(SLEEVE.cuff, 0.25, out)), open: smooth(0.25, SLEEVE.hem, out) };
   };
-  const ROWS = 30;
+  const ROWS = 26;
   const profile = Array.from({ length: ROWS + 1 }, (_, i) => row(i / ROWS));
-  const tube = (from, inset, inward) => sheet(48, ROWS - from + (from ? 0 : 1), (u, v) => {
+  const tube = (from, inset, inward) => sheet(from ? 36 : 72, ROWS - from + (from ? 0 : 1), (u, v) => {
     // The first ring of the outer tube is the rolled edge, tucked against the arm.
     const index = from ? from + round(v * (ROWS - from)) : max(0, round(v * (ROWS + 1)) - 1);
     const lip = !from && v === 0;
     const { out, middle, skin, loosely, r, open } = profile[index];
     const a = u * 2 * PI;
-    const flute = 0.0065 * open ** 2 * cos(a * 6) + 0.0018 * smooth(SLEEVE.cuff, 0.26, out) * (1 - open) * cos(a * 9 + 1);
-    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)) * (1 - smooth(ROWS - 2, ROWS, index)); // wide at the elbow, where it bends; both layers meet at the hem
+    // Gathers where the cuff holds it, six broad folds where it opens.
+    const flute = 0.0085 * open ** 1.7 * cos(a * FLUTES) + 0.0022 * smooth(SLEEVE.cuff, 0.222, out) * (1 - smooth(0.24, 0.34, out)) * cos(a * GATHERS);
+    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = 0.8 * smooth(0.38, 0.47, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
     return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [[[`Sleeve_${s}_0`, 1]], free]]) };
   }, (p) => mul([0, p[1] - profile[ROWS / 2].middle[0], p[2] - profile[ROWS / 2].middle[1]], inward ? -1 : 1));
-  return { outer: tube(0, 0, false), lining: tube(4, 0.0055, true) };
+  // From the hem hangs a thin veil in small waves; it moves with it.
+  const last = profile[ROWS];
+  const veil = sheet(96, 3, (u, v) => {
+    const a = u * 2 * PI;
+    const out = last.out - 0.0008 + 0.031 * v;
+    const radius = last.r + 0.0085 * cos(a * FLUTES) - 0.0016 + 0.009 * v + 0.0042 * v * cos(a * 24);
+    const p = [x0 * out, last.middle[0] + cos(a) * radius, last.middle[1] + sin(a) * radius];
+    return { pos: p, skin: mixSkins([[last.skin, 0.2], [[[`Sleeve_${s}_0`, 1]], 0.8]]) };
+  }, (p) => [0, p[1] - last.middle[0], p[2] - last.middle[1]]);
+  // The band that holds the sleeve is edged with gold.
+  const ringOfGold = (index, more, wide) => piping(steps(32).map((u) => { const { out, middle, r, skin } = profile[index]; const a = u * 2 * PI; const p = [x0 * out, middle[0] + cos(a) * (r + more), middle[1] + sin(a) * (r + more)]; return { at: p, out: [0, cos(a), sin(a)], skin: mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]) }; }), wide, { closed: true, around: 5 });
+  const cuffRow = round(((SLEEVE.cuff - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS);
+  gold.push(ringOfGold(0, 0.0005, 0.0019), ringOfGold(cuffRow, 0.0008, 0.0019));
+  {
+    const { out, middle, r, skin } = profile[round(cuffRow / 2)];
+    const way = unit([0, 0.94, 0.34]);
+    const centre = [x0 * out, middle[0] + way[1] * (r + 0.001), middle[1] + way[2] * (r + 0.001)];
+    gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
+    gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
+  }
+  return { outer: tube(0, 0, false), lining: tube(4, 0.0055, true), veil };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -403,63 +424,50 @@ const shafts = bodyPieces.filter((p) => p.y[1] > 0.7 && p.y[0] < 0.2 && p.y[0] >
   return [wall(cutLeg, 0), { ...inner, nor: inner.nor.map((n) => mul(n, -1)), idx: inner.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) }];
 });
 
+for (const shaft of shafts.filter((_, i) => i % 2 === 0)) gold.push(piping(steps(60).map((t) => {
+  const x = t * 0.998 + 0.001;
+  const V = [[0, 84], [0.488, 80], [0.645, 60], [0.75, 120], [0.855, 60], [0.94, 80], [1, 84]];
+  const k = min(V.length - 2, max(0, V.findLastIndex(([a]) => x >= a)));
+  return onPart(shaft, [x, lerp(V[k][1], V[k + 1][1], (x - V[k][0]) / (V[k + 1][0] - V[k][0])) / 512]);
+}), 0.0019));
+
 // ---- bows, brooch, flower
-function dome(centre, normal, up, rx, ry, height, joint, box = [0, 0, 1, 1]) {
-  const side = unit(cross(up, normal));
-  const top = cross(normal, side);
-  return sheet(16, 4, (u, v) => {
-    const a = u * 2 * PI;
-    const s = sin((v * PI) / 2);
-    const local = [cos(a) * rx * s, sin(a) * ry * s, height * cos((v * PI) / 2)];
-    return {
-      pos: add(centre, add(add(mul(side, local[0]), mul(top, local[1])), mul(normal, local[2]))),
-      uv: [lerp(box[0], box[2], 0.5 + 0.5 * cos(a) * s), lerp(box[1], box[3], 0.5 - 0.5 * sin(a) * s)],
-      skin: [[joint, 1]],
-    };
-  }, () => normal);
-}
-// Atlas of the small parts: loop, tail, knot, gem, petals, leaf, stamens.
-const SMALL = { loop: [0, 0, 0.5, 0.5], tail: [0.5, 0, 0.75, 0.5], knot: [0.75, 0, 1, 0.25], gem: [0.75, 0.25, 1, 0.5], petal: [0, 0.5, 0.25, 1], inner: [0.25, 0.5, 0.5, 1], leaf: [0.5, 0.5, 0.75, 1], disc: [0.75, 0.5, 1, 0.75], gold: [0.75, 0.75, 1, 1] };
 const inBox = ([u0, v0, u1, v1], u, v) => [lerp(u0, u1, 0.02 + u * 0.96), lerp(v0, v1, 0.02 + v * 0.96)];
-function bow({ centre, normal, up, size, joint, tails, lift = 0.16 }) {
-  const side = unit(cross(up, normal));
-  const top = cross(normal, side);
-  const place = (x, y, z) => add(centre, add(add(mul(side, x * size), mul(top, y * size)), mul(normal, z * size)));
-  const parts = [];
-  for (const s of [-1, 1]) {
-    for (const back of [0, 1]) {
-      parts.push(sheet(6, 8, (u, v) => {
-        const open = 0.16 + 0.34 * sin(min(1, v * 1.15) * PI * 0.62) ** 1.1;
-        const y = (u - 0.5) * 2 * open * (1 - 0.18 * smooth(0.8, 1, v));
-        const puff = lift * sin(PI * v ** 0.8) * (1 - 0.5 * (2 * u - 1) ** 2);
-        return { pos: place(s * (0.06 + 0.94 * v), y + 0.10 * v - 0.06 * v * v, 0.05 + (back ? -0.35 : 1) * puff), uv: inBox(SMALL.loop, v, u), skin: [[joint, 1]] };
-      }, () => (back ? mul(normal, -1) : normal)));
-    }
-    parts.push(sheet(3, 8, (u, v) => {
-      const w = 0.10 + 0.13 * v;
-      return { pos: place(s * (0.05 + 0.34 * v + 0.05 * sin(v * 5)) + (u - 0.5) * 2 * w, -v * tails + (u - 0.5) * s * 0.18 * v, 0.03 + 0.05 * sin(v * 6)), uv: inBox(SMALL.tail, u, v), skin: [[joint, 1]] };
-    }, () => normal));
-  }
-  parts.push(dome(place(0, 0, 0.06), normal, up, size * 0.15, size * 0.17, size * 0.13, joint, SMALL.knot));
-  return parts;
-}
-const frontZ = (y) => max(...bodice.pos.filter((p) => abs(p[0]) < 0.03 && abs(p[1] - y) < 0.012).map((p) => p[2]));
 const small = [];
+const petals = [];
+/** One of her bows with its cords of gold; `bright` takes the cords. */
+const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ boxes: SMALL, ...options }); small.push(...cloth); bright.push(...cords); };
 {
-  const y = 1.213;
-  const normal = unit([0, 0.42, 1]);
-  const centre = [0, y, frontZ(y) + 0.004];
-  small.push(...bow({ centre, normal, up: [0, 1, 0], size: 0.062, joint: CHEST, tails: 0.85 }));
-  const gem = add(centre, mul(normal, 0.0105));
-  small.push(dome(gem, normal, [0, 1, 0], 0.0145, 0.0165, 0.004, CHEST, SMALL.gold));
-  small.push(dome(add(gem, mul(normal, 0.0012)), normal, [0, 1, 0], 0.0105, 0.0125, 0.0075, CHEST, SMALL.gem));
-  small.push(...bow({ centre: [0, 0.996, 0.034 - ringAt(BELT[3].ring, PI) - 0.012], normal: [0, 0, -1], up: [0, 1, 0], size: 0.115, joint: HIPS, tails: 2.1 }));
-  const buckle = [0, 0.995, 0.034 + ringAt(BELT[3].ring, 0) + 0.0065];
-  small.push(dome(buckle, [0, 0, 1], [0, 1, 0], 0.017, 0.019, 0.004, HIPS, SMALL.gold));
-  small.push(dome(add(buckle, [0, 0, 0.001]), [0, 0, 1], [0, 1, 0], 0.0115, 0.0135, 0.007, HIPS, SMALL.gem));
+  const y = 1.216;
+  const skin = [[CHEST, 1]];
+  const normal = unit([0, 0.34, 1]);
+  const up = [0, 1, 0];
+  const centre = add(clothAt(0, y).pos, mul(normal, 0.003));
+  addBow({ centre, normal, up, size: 0.068, skin, tails: 1.15, spread: 0.46, piped: 0.0011, knot: false, rest: (p) => lie(p, 0.0135) });
+  const heart = add(centre, mul(normal, 0.0125));
+  gold.push(...setting(heart, normal, up, 0.0118, 0.0138, 0.0021, skin, { beads: 12, bead: 0.0017 }));
+  gems.push(gem(heart, normal, up, 0.0110, 0.0130, 0.0078, skin, SMALL.gem));
+  small.push(gem(add(heart, mul(normal, -0.004)), normal, up, 0.0125, 0.0145, 0.003, skin, SMALL.knot));
+  const low = add(heart, mul(cross(normal, unit(cross(up, normal))), -0.0175));
+  gems.push(pendant(low, normal, up, 0.0042, 0.0165, skin, SMALL.drop));
+  gold.push(gem(low, normal, up, 0.0022, 0.0022, 0.002, skin, undefined, 8, 2));
+  // Buttons down the front.
+  for (const h of [1.158, 1.137, 1.117]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
+
+  const hips = [[HIPS, 1]];
+  addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 2.3, spread: 0.40, piped: 0.0015, rise: 0.06 });
+  // The clasp: a gem in a plate with a crystal of snow behind it.
+  const { at: buckle } = beltPoint(0, 0.995, 0.0098);
+  const front = [0, 0, 1];
+  for (let k = 0; k < 6; k++) { const a = (k * PI) / 3; const way = [sin(a), cos(a), 0]; gold.push(piping([0.010, 0.021, 0.0265].map((d, i) => ({ at: add(buckle, add(mul(way, d), [0, 0, -0.001])), out: front, skin: hips, size: [1, 0.9, 0.15][i] })), 0.0019, { around: 5 })); for (const m of [1, -1]) { const b = a + m * 1.05; gold.push(piping([[0, 0.8], [0.0075, 0.1]].map(([d, size]) => ({ at: add(buckle, add(add(mul(way, 0.0165), [sin(b) * d, cos(b) * d, 0]), [0, 0, -0.001])), out: front, skin: hips, size })), 0.0016, { around: 5 })); } }
+  gold.push(...setting(buckle, front, up, 0.0118, 0.0136, 0.0022, hips, { beads: 0 }));
+  gems.push(gem(buckle, front, up, 0.0110, 0.0128, 0.0070, hips, SMALL.gem));
+  for (let k = 1; k < 16; k++) { const theta = 0.12 + (k / 16) * (2 * PI - 0.24); if (abs(theta - PI) < 0.35) continue; const p = beltPoint(theta, 0.996, 0.0072); gold.push(gem(p.at, p.out, up, 0.0036, 0.0058, 0.0020, p.skin, undefined, 4, 2)); }
 }
 // How far the hair reaches from a point along a direction, so that ornaments sit on top of it.
-const hairPoints = [...frontHair, ...backHair].flatMap((h) => h.pos);
+const hairPoints = [...locks.front, ...locks.back].flatMap((h) => h.pos);
+const hairGold = [];
+const hairGems = [];
 const reachOf = (from, normal, width = 0.02) => max(...hairPoints.map((p) => {
   const q = sub(p, from);
   const along = dot(q, normal);
@@ -485,7 +493,7 @@ function plait(path, turns, skinOf) {
       return { ...p, side, spot: add(p.at, add(mul(side, sin(a) * p.width * 0.52), mul(p.out, sin(2 * a) * p.width * 0.26))) };
     };
     const middle = [];
-    return sheet(6, round(turns * 11), (u, v) => {
+    return sheet(5, round(turns * 8), (u, v) => {
       const c = centre(v);
       const along = unit(sub(centre(min(1, v + 0.004)).spot, centre(max(0, v - 0.004)).spot));
       const side = unit(cross(c.out, along));
@@ -498,42 +506,48 @@ function plait(path, turns, skinOf) {
   });
 }
 const plaits = [];
-const back = [];
 {
-  const crown = add(at(HEAD), [0, 0.075, -0.015]);
-  const knot = (() => { const out = unit([0, 0.05, -1]); return { out, at: add(crown, mul(out, reachOf(crown, out, 0.03) + 0.006)), width: 0.011 }; })();
-  // One thin plait hangs from the bow over the long hair.
-  const hang = [knot, ...[0.05, 0.11, 0.17, 0.23, 0.29, 0.34].map((drop, i) => {
+  const crown = add(at(HEAD), [0, 0.108, -0.015]);
+  const knot = (() => { const out = unit([0, 0.05, -1]); return { out, at: add(crown, mul(out, reachOf(crown, out, 0.03) + 0.004)), width: 0.012 }; })();
+  // One long plait hangs from the bow over the long hair.
+  const hang = [knot, ...[0.05, 0.11, 0.17, 0.23, 0.29, 0.35, 0.40].map((drop, i) => {
     const y = knot.at[1] - drop;
     const from = [0, y, -0.06];
-    const out = [0, 0.05, -1];
-    return { out: unit(out), at: [0, y, -0.06 - max(reachOf(from, [0, 0, -1], 0.022), 0.05) - 0.004], width: 0.0125 - 0.0009 * i };
+    return { out: unit([0, 0.05, -1]), at: [0, y, -0.06 - max(reachOf(from, [0, 0, -1], 0.022), 0.05) - 0.003], width: 0.0158 - 0.0009 * i };
   })];
-  plaits.push(...plait(hang, 8, (p) => skinFrom(longHair, p, 10)));
+  plaits.push(...plait(hang, 8, locks.hangs));
   const end = hang.at(-1);
-  back.push({ centre: add(knot.at, mul(knot.out, 0.010)), size: 0.075, tails: 1.9, skin: null }, { centre: add(end.at, [0, 0, -0.013]), size: 0.030, tails: 1.6, skin: skinFrom(longHair, end.at, 10) });
-  const tip = Array.from({ length: 4 }, (_, i) => ({ out: end.out, at: add(end.at, [0, -0.016 * i, -0.001 * i]), width: 0.011 - 0.0025 * i }));
-  plaits.push(...plait(tip, 0.6, (p) => skinFrom(longHair, p, 10)));
-  for (const { centre, size, tails, skin } of back) {
-    small.push(...bow({ centre, normal: [0, 0.05, -1], up: [0, 1, 0], size, joint: HEAD, tails, lift: 0.14 }).map((p) => (skin ? { ...p, skin: p.skin.map(() => skin) } : p)));
-  }
+  const tip = Array.from({ length: 5 }, (_, i) => ({ out: end.out, at: add(end.at, [0, -0.016 * i, -0.001 * i]), width: [0.010, 0.015, 0.014, 0.009, 0.002][i] }));
+  plaits.push(...plait(tip, 0.5, locks.hangs));
+  const normal = [0, 0.05, -1];
+  const up = [0, 1, 0];
+  addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16, rest: ([x, y, z]) => [x, y, z - 0.10 * max(0, knot.at[1] - y)] }, hairGold);
+  addBow({ centre: add(end.at, [0, 0.004, -0.012]), normal, up, size: 0.034, skin: locks.hangs(end.at), tails: 1.5, spread: 0.5, piped: 0.0008 }, hairGold);
 }
-// Gold snowflake pins on her left temple, opposite the flower.
-const pins = [[0.80, 0.100, 0.0125], [0.98, 0.072, 0.0088], [0.74, 0.066, 0.0064]].map(([theta, y, size]) => {
+// Crystals of snow in gold on her left temple, opposite the flower.
+for (const [theta, y, size] of [[0.80, 0.102, 0.0150], [0.99, 0.072, 0.0105], [0.72, 0.066, 0.0078]]) {
   const from = add(at(HEAD), [0, y, 0]);
   const normal = unit([sin(theta), 0.22, cos(theta)]);
-  const centre = add(from, mul(normal, reachOf(from, normal, 0.014) + 0.0015));
+  const centre = add(from, mul(normal, reachOf(from, normal, 0.014) + 0.0022));
   const side = unit(cross([0, 1, 0], normal));
   const up = cross(normal, side);
-  return sheet(2, 2, (u, v) => ({ pos: add(centre, add(mul(side, (u - 0.5) * 2 * size), mul(up, (0.5 - v) * 2 * size))), uv: [u, v], skin: [[HEAD, 1]] }), () => normal);
-});
+  const skin = [[HEAD, 1]];
+  const spoke = (a, d) => add(mul(side, sin(a) * d * size), mul(up, cos(a) * d * size));
+  for (let k = 0; k < 6; k++) {
+    const a = (k * PI) / 3 + 0.12;
+    hairGold.push(piping([[0.1, 1], [0.75, 0.85], [1, 0.12]].map(([d, w]) => ({ at: add(centre, spoke(a, d)), out: normal, skin, size: w })), size * 0.09, { around: 4 }));
+    for (const m of [1, -1]) for (const [d, long] of [[0.40, 0.22], [0.66, 0.28]]) hairGold.push(piping([[0, 0.8], [1, 0.15]].map(([t, w]) => ({ at: add(add(centre, spoke(a, d)), spoke(a + m * 1.0, long * t)), out: normal, skin, size: w })), size * 0.075, { around: 3 }));
+  }
+  hairGold.push(...setting(centre, normal, up, size * 0.24, size * 0.24, size * 0.06, skin, { sides: 14, around: 4 }));
+  hairGems.push(gem(centre, normal, up, size * 0.23, size * 0.23, size * 0.2, skin, SMALL.gem, 12, 3));
+}
 {
   const centre = add(at(HEAD), [0, 0.095, 0.01]);
   const normal = unit([-0.76, 0.30, 0.58]);
   const origin = add(centre, mul(normal, reachOf(centre, normal, 0.022)));
   const side = unit(cross([0, 1, 0], normal));
   const up = cross(normal, side);
-  const petal = (angle, length, width, lift, curl, box, from, where = origin) => sheet(6, 9, (u, v) => {
+  const petal = (angle, length, width, lift, curl, box, from, where = origin) => sheet(4, 7, (u, v) => {
     const across = (u - 0.5) * 2;
     const half = width * sin(PI * v ** 0.72 * 0.97 + 0.02) ** 0.85;
     const out = from + v * length;
@@ -546,58 +560,22 @@ const pins = [[0.80, 0.100, 0.0125], [0.98, 0.072, 0.0088], [0.74, 0.066, 0.0064
       skin: [[HEAD, 1]],
     };
   }, () => normal);
-  small.push(...bow({ centre: add(origin, mul(normal, -0.001)), normal, up: [0, 1, 0.1], size: 0.046, joint: HEAD, tails: 1.9, lift: 0.1 }));
-  for (const a of [2.5, 0.7]) small.push(petal(a, 0.036, 0.009, 0.004, 0.010, SMALL.leaf, 0.008));
-  for (let i = 0; i < 6; i++) small.push(petal((i / 6) * 2 * PI + 0.2, 0.027, 0.0118, 0.013, 0.008, SMALL.petal, 0.003, add(origin, mul(normal, 0.005))));
-  for (let i = 0; i < 6; i++) small.push(petal(((i + 0.5) / 6) * 2 * PI + 0.2, 0.018, 0.008, 0.014, 0.003, SMALL.inner, 0.002, add(origin, mul(normal, 0.006))));
-  small.push(dome(add(origin, mul(normal, 0.011)), normal, up, 0.0045, 0.0045, 0.0045, HEAD, SMALL.disc));
+  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.9, spread: 0.45, piped: 0.0009, depth: 0.17 }, hairGold);
+  for (const a of [2.5, 0.7]) petals.push(petal(a, 0.036, 0.009, 0.004, 0.010, SMALL.leaf, 0.008));
+  for (let i = 0; i < 6; i++) petals.push(petal((i / 6) * 2 * PI + 0.2, 0.027, 0.0118, 0.013, 0.008, SMALL.petal, 0.003, add(origin, mul(normal, 0.005))));
+  for (let i = 0; i < 6; i++) petals.push(petal(((i + 0.5) / 6) * 2 * PI + 0.2, 0.018, 0.008, 0.014, 0.003, SMALL.inner, 0.002, add(origin, mul(normal, 0.006))));
+  hairGold.push(...setting(add(origin, mul(normal, 0.0105)), normal, up, 0.0032, 0.0032, 0.0008, [[HEAD, 1]], { beads: 7, bead: 0.0013, sides: 14, around: 4 }));
+  hairGems.push(gem(add(origin, mul(normal, 0.0105)), normal, up, 0.0032, 0.0032, 0.0032, [[HEAD, 1]], SMALL.gem, 12, 3));
 }
 
 // ---------------------------------------------------------------- paint
-const WHITE = "#efecf5";
-const INDIGO = "#2f2768";
-const GOLD = "#e3b75c";
-const GOLD_DARK = "#8a6125";
-// Braided gold trim: dark edge, body, light upper line.
-const goldLine = (d, width) => `<path d="${d}" fill="none" stroke="${GOLD_DARK}" stroke-width="${width}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${GOLD}" stroke-width="${width * 0.66}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff0bd" stroke-width="${width * 0.2}" stroke-linecap="round" stroke-dasharray="${width * 1.6} ${width * 0.9}"/>`;
-const snowflake = (x, y, r, colour, width = r * 0.12) => `<g transform="translate(${x} ${y})" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" fill="none">${[0, 60, 120, 180, 240, 300].map((a) => `<path transform="rotate(${a})" d="M0 0V${-r}M0 ${-r * 0.5}L${r * 0.26} ${-r * 0.76}M0 ${-r * 0.5}L${-r * 0.26} ${-r * 0.76}"/>`).join("")}</g>`;
-
+// Two flat tones of each cloth and the colour of the lines drawn on it. `light` is a seam that catches the light.
+const WHITE = { lit: "#f5f3fa", shade: "#d3cce3", ink: "#776e9c" };
+const NAVY = { light: "#6660b0", lit: "#3b3785", shade: "#2a2666", ink: "#15123c" };
 const paint = {};
-const SILVER = ramp([0, "#8d88b3"], [0.13, "#a7a3cb"], [0.24, "#c8c5e1"], [0.36, "#e3e1f0"], [0.5, "#f0eef7"], [0.7, "#f8f6fb"], [0.85, "#ffffff"]);
-const LILAC = ramp([0, "#7f6cb4"], [0.3, "#a78fd8"], [0.55, "#c7b2ee"], [0.8, "#e6daf9"]);
-
-const strands = (...rest) => drawStrands(random, ...rest);
-
-// The jagged glossy band of the official front hair, for the strands that lack it.
-function gloss(w, y, height, step, opacity) {
-  let top = `M0 ${y}`;
-  let bottom = "";
-  for (let x = 0; x <= w; x += step) {
-    top += `L${x} ${(y + (random() - 0.5) * height * 0.35).toFixed(1)}`;
-    bottom = `L${x} ${(y + height * (0.55 + random() * 0.75)).toFixed(1)}L${x + step / 2} ${(y + height * 0.5).toFixed(1)}${bottom}`;
-  }
-  return `<path d="${top}${bottom}Z" fill="#ffffff" fill-opacity="${opacity}"/>`;
-}
-const HAIR_A = [0.5, 0, 1, 0.5];
-const HAIR_B = [0.5, 0.125, 1, 0.375];
-{
-  const front = recolour(await cut(A.image("Hair_00", "_MainTex"), HAIR_A, 2048, 2048), (p, x, y) => {
-    const v = (y * 2) % 1;
-    return [...mix(SILVER(luma(p) * 1.12 + 0.05 + 0.1 * smooth(0.25, 0.6, v)), rgb("#c9b6ee"), 0.5 * smooth(0.74, 1, v)), 255];
-  });
-  const parting = strands(1024, 1024, 34, "#6f69a0", 0.5, 120, 1000).replaceAll(/q([\d.-]+) /g, (_, w) => `q${(w * 3).toFixed(1)} `);
-  const row = (y) => strands(2048, 1024, 230, "#8d87b8", 0.5, 60, 1000).replaceAll('<path d="M', `<path transform="translate(0 ${y})" d="M`)
-    + strands(2048, 1024, 150, "#ffffff", 0.7, 220, 900).replaceAll('<path d="M', `<path transform="translate(0 ${y})" d="M`);
-  paint.hairFront = await paintOver(await encode(front), 2048, 2048, [`${row(0)}${row(1024)}<g transform="translate(1024 1024)">${parting}${gloss(1024, 170, 120, 26, 0.85)}</g>`]);
-  const back = recolour(await cut(B.image("Hair_00", "_MainTex"), HAIR_B, 2048, 1024), (p, x, y) => {
-    const violet = (x > 0.689 && x < 0.752) || x > 0.94;
-    const l = luma(p) * 1.5 + 0.04;
-    return [...(violet ? LILAC(l * 0.9 + 0.1 * y) : mix(SILVER(l + 0.12 * smooth(0.3, 0.7, y)), rgb("#c3aeea"), 0.55 * smooth(0.72, 1, y))), p[3]];
-  });
-  paint.hairBack = await paintOver(await encode(back), 2048, 1024, [strands(2048, 1024, 260, "#8d87b8", 0.45), "atop"], [strands(2048, 1024, 130, "#ffffff", 0.6, 150, 900) + gloss(2048, 520, 110, 22, 0.5), "atop"]);
-  paint.hairFrontNormal = await png(sharp(await encode(await cut(A.image("Hair_00", "_BumpMap"), HAIR_A, 1024, 1024))).removeAlpha());
-  paint.hairBackNormal = await png(sharp(await encode(await cut(B.image("Hair_00", "_BumpMap"), HAIR_B, 1024, 512))).removeAlpha());
-}
+const draw = (w, h, content, box) => png(sharp(svg(w, h, content, box)));
+const solid = (w, h, content, box) => png(sharp(svg(w, h, content, box)).removeAlpha());
+Object.assign(paint, await hairPaint());
 
 const fair = (p) => mix(p, [254, 226, 216], 0.6);
 const FLAT = fair([255, 238, 228]);
@@ -609,9 +587,7 @@ const SCALP = rgb("#a39ec8");
     const eye = abs(abs(x - 0.5) - 0.158) < 0.08 && y > 0.45 && y < 0.62;
     return p[3] < 128 && !eye ? [...FLAT, 255] : [...mix(mix(fair(p.slice(0, 3)), FLAT, 0.9), SCALP, dark), p[3]];
   });
-  const drawn = await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP);
-  Object.assign(paint, drawn);
-  paint.hairTips = await png(sharp(svg(64, 1024, `<defs>${linearGradient("t", [[0, "#fff"], [0.5, "#fff"], [0.82, "#222"], [1, "#000"]])}</defs><rect width="64" height="512" fill="url(#t)"/><rect y="512" width="64" height="512" fill="url(#t)"/>`)).removeAlpha());
+  Object.assign(paint, await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP));
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
 {
@@ -655,126 +631,152 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     if (y > 0.79 && p[2] > p[0]) return [...NAIL(l), 255];
     return [...fair(p.slice(0, 3)), 255];
   });
-  const garter = (x0) => `<rect x="${x0}" y="1206" width="494" height="62" fill="#251d58"/>${goldLine(`M${x0} 1212H${x0 + 494}`, 9)}${goldLine(`M${x0} 1262H${x0 + 494}`, 6)}
-    ${Array.from({ length: 9 }, (_, k) => snowflake(x0 + 30 + k * 54, 1238, 14, "#e9e4fb", 2.6)).join("")}`;
+  // Her stockings: one flat tone and a shade that turns with the leg.
+  const stocking = (m) => {
+    const X = (u) => (m > 0 ? u : 2048 - u);
+    return `<rect x="${m > 0 ? 0 : 1554}" y="1212" width="494" height="836" fill="${NAVY.lit}"/>
+      <path d="M${X(0)} 1212H${X(120)}Q${X(70)} 1600 ${X(120)} 2048H${X(0)}Z M${X(494)} 1212H${X(430)}Q${X(462)} 1600 ${X(420)} 2048H${X(494)}Z" fill="${NAVY.shade}"/>
+      ${[40, 160, 280, 400].map((x) => crystal(X(x), 1318, 17, "#6660b0", { heart: false })).join("")}`;
+  };
+  const garter = (x0) => `<rect x="${x0}" y="1190" width="494" height="78" fill="${NAVY.shade}"/><path d="M${x0} 1268${"q13 20 26 0".repeat(19)}V1240H${x0}Z" fill="${WHITE.lit}" stroke="${WHITE.ink}" stroke-width="2.4"/><rect x="${x0}" y="1196" width="494" height="56" fill="${NAVY.shade}"/>${cord(`M${x0} 1198H${x0 + 494}`, 10, GOLDEN)}${cord(`M${x0} 1254H${x0 + 494}`, 10, GOLDEN)}
+    ${Array.from({ length: 9 }, (_, k) => crystal(x0 + 30 + k * 54, 1226, k % 2 ? 11 : 20, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}`;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     <path d="M936 300q44 26 70 24M1112 300q-44 26 -70 24" stroke="#e8a592" stroke-opacity=".7" stroke-width="7" fill="none" stroke-linecap="round"/>
-    ${garter(0)}${garter(1554)}
-    ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>${goldLine(`M${x0} 1122H${x0 + 494}`, 6)}`).join("")}`]);
+    ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
+    ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>${cord(`M${x0} 1122H${x0 + 494}`, 6, GOLDEN)}`).join("")}`]);
 }
 
-// ---- bodice, in a 1500 x 1778 space over the torso
+// ---- the white top, unrolled around her: x is the angle, the front in the middle
 {
-  const top = "M606 250 C606 380 566 470 470 536 L345 596 L250 640 L20 655 V870 H1480 V655 L1250 640 L1155 596 L1030 536 C934 470 894 380 894 250 Q750 300 606 250Z";
-  const corsetTop = "M20 742 L330 742 C440 742 480 812 592 824 C680 830 722 800 750 776 C778 800 820 830 908 824 C1020 812 1060 742 1170 742 L1480 742";
-  const seams = [[590, 822, 640], [470, 780, 560], [910, 822, 860], [1030, 780, 940], [340, 744, 380], [1160, 744, 1120], [180, 744, 200], [1320, 744, 1300]];
-  paint.bodice = await png(sharp(svg(1500, 1778, `<defs>
-    <filter id="s8"><feGaussianBlur stdDeviation="9"/></filter><filter id="s20"><feGaussianBlur stdDeviation="22"/></filter>
-    <clipPath id="top"><path d="${top}"/></clipPath><clipPath id="corset"><path d="${corsetTop} V1330 H20Z"/></clipPath>
-    ${linearGradient("satin", [[0, "#191241"], [0.1, "#2a2163"], [0.21, "#4a3f98"], [0.27, "#2c2366"], [0.38, "#352b78"], [0.44, "#6a5fc0"], [0.5, "#40358a"], [0.56, "#6a5fc0"], [0.62, "#352b78"], [0.73, "#2c2366"], [0.79, "#4a3f98"], [0.9, "#2a2163"], [1, "#191241"]], 'x1="0" y1="0" x2="1" y2="0"')}
-    ${linearGradient("down", [[0, "#0f0a30", 0.0], [0.5, "#0f0a30", 0.0], [1, "#0f0a30", 0.6]])}</defs>
-    <path d="${top}" fill="${WHITE}"/>
-    <g clip-path="url(#top)">
-      <path d="M560 480 Q600 640 560 830 L340 830 L340 560Z M940 480 Q900 640 940 830 L1160 830 L1160 560Z" fill="#b8aed8" fill-opacity=".42" filter="url(#s20)"/>
-      <path d="M600 800 Q750 700 900 800 L900 860 H600Z" fill="#8f83c0" fill-opacity=".6" filter="url(#s20)"/>
-      <path d="M420 760 Q590 860 730 770 L730 850 H400Z M1080 760 Q910 860 770 770 L770 850 H1100Z" fill="#8f83c0" fill-opacity=".62" filter="url(#s8)"/>
-      <path d="M735 300 L700 560 M765 300 L800 560 M690 320 Q640 470 560 600 M810 320 Q860 470 940 600 M720 620 Q650 690 560 700 M780 620 Q850 690 940 700" stroke="#a79bcd" stroke-opacity=".5" stroke-width="13" fill="none" filter="url(#s8)" stroke-linecap="round"/>
-      <path d="M660 330 Q610 520 610 700 M840 330 Q890 520 890 700" stroke="#ffffff" stroke-width="26" stroke-opacity=".95" fill="none" filter="url(#s8)"/>
-      <path d="M690 262 L716 800 H784 L810 262Z" fill="#e4dcf4"/>
-      <path d="M690 262 L716 800 M810 262 L784 800" stroke="${INDIGO}" stroke-width="9" fill="none"/>${goldLine("M682 262 L707 800", 6)}${goldLine("M818 262 L793 800", 6)}
-      ${[470, 540, 610, 680, 745].map((y) => `<circle cx="750" cy="${y}" r="12" fill="${GOLD_DARK}"/><circle cx="750" cy="${y}" r="9.5" fill="${GOLD}"/><circle cx="747" cy="${y - 3}" r="3.4" fill="#fff3cf"/>`).join("")}
-      <path d="M606 250 C606 380 566 470 470 536 L345 596 L250 640 L20 655 M894 250 C894 380 934 470 1030 536 L1155 596 L1250 640 L1480 655" fill="none" stroke="${INDIGO}" stroke-width="58"/>
-    </g>
-    ${goldLine("M577 250 C577 366 545 446 456 507", 0.01)}
-    <g clip-path="url(#top)">${goldLine("M636 268 C634 396 590 494 486 562 L357 624 L256 670 L20 686", 8)}${goldLine("M864 268 C866 396 910 494 1014 562 L1143 624 L1244 670 L1480 686", 8)}</g>
-    <g clip-path="url(#corset)"><rect x="0" y="700" width="1500" height="640" fill="url(#satin)"/><rect x="0" y="700" width="1500" height="640" fill="url(#down)"/>
-      ${seams.map(([x, y, b]) => `<path d="M${x} ${y} Q${(x + b) / 2 + (x < 750 ? 26 : -26)} 960 ${b} 1330" stroke="#120c38" stroke-width="9" fill="none"/><path d="M${x + 9} ${y} Q${(x + b) / 2 + (x < 750 ? 35 : -17)} 960 ${b + 9} 1330" stroke="#8a80d8" stroke-opacity=".7" stroke-width="4" fill="none"/>`).join("")}
-      <path d="M700 780 L712 1330 H788 L800 780 L750 760Z" fill="#efeaf8"/><path d="M700 790 L712 1330 M800 790 L788 1330" stroke="#0f0a30" stroke-width="8"/>
-      ${Array.from({ length: 6 }, (_, k) => { const y = 838 + k * 62; return `<path d="M700 ${y} L798 ${y + 58} M800 ${y} L702 ${y + 58}" stroke="#4a3f98" stroke-width="13" stroke-linecap="round"/><path d="M700 ${y} L798 ${y + 58} M800 ${y} L702 ${y + 58}" stroke="#d8cdf6" stroke-width="7" stroke-linecap="round"/><circle cx="696" cy="${y}" r="9" fill="${GOLD}" stroke="${GOLD_DARK}" stroke-width="3"/><circle cx="804" cy="${y}" r="9" fill="${GOLD}" stroke="${GOLD_DARK}" stroke-width="3"/>`; }).join("")}
-      ${[[560, 940], [940, 940], [250, 930], [1250, 930]].map(([x, y]) => snowflake(x, y, 34, GOLD, 4.5)).join("")}
-    </g>
-    ${goldLine(corsetTop, 13)}
-    ${[["M592 186 Q750 250 908 186 L904 262 Q750 318 596 262Z", "M594 192 Q750 256 906 192", "M597 256 Q750 312 903 256"], ["M0 238 L176 250 L172 326 L0 326Z", "M0 245 L175 257", "M0 319 L172 319"], ["M1500 238 L1324 250 L1328 326 L1500 326Z", "M1500 245 L1325 257", "M1500 319 L1328 319"]]
-      .map(([shape, a, b]) => `<path d="${shape}" fill="${INDIGO}"/>${goldLine(a, 9)}${goldLine(b, 9)}`).join("")}`)));
+  const [W, H] = [2048, 1024];
+  const px = ([theta, y]) => [(theta / (2 * PI) + 0.5) * W, (0.002 + 0.996 * chest.v(y)) * H];
+  const both = (make) => [1, -1].map((m) => make((points) => points.map(([t, y]) => px([m * t, y])), m)).join("");
+  const arm = [...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0);
+  const edge = (list) => `M${list.map((p) => p.map((x) => x.toFixed(1)).join(" ")).join("L")}`;
+  const placket = 0.125;
+  paint.bodice = await solid(W, H, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>
+    ${both((to, m) => `
+      ${fold(to([[1.40, 1.122], [1.05, 1.114], [0.78, 1.098]]), 15, WHITE.shade, WHITE.ink)}
+      ${fold(to([[0.70, 1.180], [0.55, 1.166], [0.45, 1.142], [0.41, 1.116]]), 13, WHITE.shade, WHITE.ink, { inked: 0.28 })}
+      ${ink(to([[0.17, 1.070], [0.42, 1.074], [0.66, 1.081], [0.95, 1.098]]), 34, WHITE.shade, { belly: 0.5 })}
+      ${fold(to([[0.66, 1.062], [0.64, 1.086], [0.57, 1.106]]), 11, WHITE.shade, WHITE.ink, { inked: 0.3 })}
+      ${fold(to([[1.9, 1.118], [2.2, 1.09], [2.4, 1.05]]), 14, WHITE.shade, WHITE.ink)}
+      ${ink(to([[placket + 0.045, 1.262], [placket + 0.03, 1.18], [placket + 0.02, 1.12], [placket + 0.015, 1.06]]), 13, WHITE.shade, { belly: 0.5, blunt: 0.7 })}
+      <path d="${edge(to(arm))}" fill="none" stroke="${NAVY.ink}" stroke-width="42"/><path d="${edge(to(arm))}" fill="none" stroke="${NAVY.lit}" stroke-width="36"/>
+      <path d="${line(to([[placket, 1.268], [placket, 1.18], [placket, 1.04]]))}" fill="none" stroke="${WHITE.ink}" stroke-width="2.6"/>
+      ${steps(22).slice(1).map((t) => { const [x, y] = to([[placket, lerp(1.262, 1.066, t)]])[0]; const w = 13 * m; return `<path d="M${x} ${y - 15}Q${x + w * 1.5} ${y - 13} ${x + w * 1.3} ${y}T${x} ${y + 15}Z" fill="#fff" stroke="${WHITE.ink}" stroke-width="2"/>`; }).join("")}
+      ${[0.050, 0.088].map((t) => `<path d="${line(to([[t, 1.268], [t, 1.18], [t, 1.04]]))}" fill="none" stroke="${WHITE.ink}" stroke-width="2.4"/>`).join("")}`)}`);
+}
+{
+  // The corset: satin panels between bones, a lace of cord in front and one crystal of snow on each side.
+  const [W, H] = [2048, 512];
+  const X = (theta) => (theta / (2 * PI) + 0.5) * W;
+  const panels = [0, ...BONES, PI];
+  const front = X(0.155) - X(0);
+  const lace = Array.from({ length: 6 }, (_, k) => 46 + k * 80);
+  const cross2 = (y, m) => { const d = `M${X(0) - m * front * 0.86} ${y}Q${X(0) - m * front * 0.3} ${y + 12} ${X(0)} ${y + 38}T${X(0) + m * front * 0.86} ${y + 76}`; return `<path d="${d}" fill="none" stroke="${NAVY.ink}" stroke-width="15"/><path d="${d}" fill="none" stroke="#cfc5f4" stroke-width="9"/>`; };
+  paint.corset = await solid(W, H, `<rect width="${W}" height="${H}" fill="${NAVY.lit}"/>
+    ${[1, -1].map((m) => panels.slice(1, -1).map((from, k) => {
+      const [a, b] = [X(m * from), X(m * panels[k + 2])];
+      const w = b - a;
+      return `<path d="M${a} 0H${a + w * 0.26}Q${a + w * 0.14} ${H * 0.45} ${a + w * 0.30} ${H}H${a}Z" fill="${NAVY.shade}"/>`;
+    }).join("")).join("")}
+    <rect y="0" width="${W}" height="26" fill="${NAVY.shade}"/>
+    ${[1, -1].map((m) => BONES.slice(1).map((b) => `<path d="M${X(m * b)} 0V${H}" stroke="${NAVY.ink}" stroke-width="5"/><path d="M${X(m * b) - 11} 26V${H}" stroke="${NAVY.light}" stroke-width="3"/>`).join("")
+      + crystal(X(m * 0.58), 205, 60, "#e4c37a") + crystal(X(m * 0.92), 250, 32, "#8f86dc", { turn: 15 })).join("")}
+    <rect x="${X(0) - front}" width="${front * 2}" height="${H}" fill="${WHITE.lit}"/><path d="M${X(0) - front} 0H${X(0) - front * 0.62}Q${X(0) - front * 0.75} 260 ${X(0) - front * 0.62} ${H}H${X(0) - front}Z M${X(0) - front} 0H${X(0) + front}V34H${X(0) - front}Z" fill="${WHITE.shade}"/>
+    ${lace.map((y) => cross2(y, 1) + cross2(y, -1)).join("")}
+    ${[1, -1].map((m) => `<path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.ink}" stroke-width="26"/><path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.shade}" stroke-width="20"/>${lace.map((y) => `<circle cx="${X(0) + m * front}" cy="${y}" r="10" fill="${GOLDEN[0]}"/><circle cx="${X(0) + m * front}" cy="${y - 1}" r="8" fill="${GOLDEN[1]}"/><circle cx="${X(0) + m * front}" cy="${y}" r="3.6" fill="${NAVY.ink}"/>`).join("")}`).join("")}`);
+  paint.collar = await solid(1024, 128, `<rect width="1024" height="128" fill="${NAVY.lit}"/><path d="M0 0H1024V44Q900 24 780 40T512 34T240 44T0 34Z" fill="${NAVY.shade}"/>${Array.from({ length: 12 }, (_, k) => crystal((k + 0.5) * 1024 / 12, 66, k % 2 ? 13 : 25, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}`);
 }
 
-// ---- cloth taken from the official folds
-const WHITE_CLOTH = ramp([0.3, "#7f75b0"], [0.5, "#aaa1d0"], [0.64, "#d2cce7"], [0.76, "#e4e0f0"], [0.9, "#f1eef7"]);
-const INDIGO_CLOTH = ramp([0.35, "#120c38"], [0.55, "#231b59"], [0.72, "#3a3083"], [0.84, "#5c51ad"], [0.95, "#8077cf"]);
 {
-  // The pleats left of the belt strap, tiled around the waist.
-  const piece = await cut(B.image("Shoes_01", "_MainTex"), [0.501, 0.4255, 0.6105, 0.4975], 576, 640);
-  const tile = async (colour) => {
-    const wide = recolour({ ...piece, data: Buffer.from(piece.data) }, (p) => [...colour(p[3] < 128 ? 0.6 : luma(p)), 255]);
-    const seamless = { w: 512, h: 640, data: Buffer.alloc(512 * 640 * 4, 255) };
-    for (let y = 0; y < 640; y++) for (let x = 0; x < 512; x++) for (let k = 0; k < 3; k++) {
-      const here = wide.data[(y * 576 + x) * 4 + k];
-      seamless.data[(y * 512 + x) * 4 + k] = x < 64 ? lerp(wide.data[(y * 576 + x + 512) * 4 + k], here, x / 64) : here;
-    }
-    const tinted = await encode(seamless);
-    return sharp({ create: { width: 2048, height: 640, channels: 4, background: "#000" } }).composite([0, 1, 2, 3].map((k) => ({ input: tinted, left: k * 512, top: 0 }))).png().toBuffer();
-  };
-  const W = 2048;
-  const scallop = (y, count, depth, bottom) => `<path d="M0 ${bottom} V${y} ${`q${W / count / 2} ${depth} ${W / count} 0 `.repeat(count)} V${bottom}Z"/>`;
-  const shadow = `<defs>${linearGradient("w", [[0, "#2b2160", 0.7], [0.12, "#4a3f98", 0.28], [0.3, "#4a3f98", 0]])}</defs><rect width="${W}" height="640" fill="url(#w)"/>`;
-  // Each pleat gets its own shadow under the fold, soft body tone and lit edge, on top of the official cloth grain.
+  // ---- the skirt: each pleat has its fold in shade, a clean edge and a line that thins out downwards
+  const [W, H] = [4096, 896];
   const pleats = pleatEdges.slice(0, -1).map((e, k) => {
     const x = e * W;
     const w = (pleatEdges[k + 1] - e) * W;
-    const deep = 0.75 + random() * 0.25;
-    return `<rect x="${x}" width="${w * 0.42}" height="640" fill="url(#pa)" fill-opacity="${deep}"/><rect x="${x + w * 0.46}" width="${w * 0.36}" height="640" fill="url(#pb)"/><rect x="${x + w * 0.80}" width="${w * 0.21}" height="640" fill="#7f75b3" fill-opacity="${0.55 * deep}"/>
-      <path d="M${x + w * 0.80} 0V640" stroke="#5a4f98" stroke-opacity=".75" stroke-width="2.6"/><path d="M${x + w * 0.775} 20V640" stroke="#ffffff" stroke-opacity=".8" stroke-width="4"/>
-      <path d="M${x + w * 0.2} ${90 + random() * 60}q${w * 0.1} ${120 + random() * 80} ${w * (random() * 0.2)} ${240 + random() * 90}" stroke="#a49acb" stroke-opacity=".45" stroke-width="${5 + random() * 5}" fill="none" stroke-linecap="round" filter="url(#soft)"/>`;
+    const a = 0.10 + random() * 0.08;
+    const mid = 330 + random() * 160;
+    return `<path d="M${x} 0H${x + w * 0.40}Q${x + w * (a - 0.04)} ${mid * 0.55} ${x + w * a} ${mid}T${x + w * (a + 0.12)} ${H}H${x}Z M${x + w * 0.80} 0H${x + w}V${H}H${x + w * 0.80}Z" fill="${WHITE.shade}"/>
+      ${ink([[x + w * 0.80, 0], [x + w * 0.80, H * 0.5], [x + w * 0.80, H]], 7.5, WHITE.ink, { belly: 0.5, blunt: 0.8 })}${k % 4 === 1 ? ink([[x + w * 0.60, 50], [x + w * 0.56, 220], [x + w * 0.58, 420]], 7, WHITE.ink, { belly: 0.4, blunt: 0.3 }) : ""}`;
   }).join("");
-  paint.whiteSkirt = await paintOver(await png(sharp(svg(W, 640, `<rect width="${W}" height="640" fill="#f0edf6"/>`))), W, 640, [`<defs>
-    ${linearGradient("pa", [[0, "#6f64a8", 0.75], [0.25, "#8f85bf", 0.45], [1, "#b7afd8", 0]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("pb", [[0, "#ffffff", 0], [0.7, "#ffffff", 0.85], [1, "#ffffff", 0.3]], 'x1="0" y1="0" x2="1" y2="0"')}
-    ${linearGradient("w", [[0, "#2b2160", 0.55], [0.07, "#4a3f98", 0.24], [0.22, "#4a3f98", 0]])}<filter id="soft"><feGaussianBlur stdDeviation="4"/></filter></defs>${pleats}<rect width="${W}" height="640" fill="url(#w)"/>
-    <rect y="548" width="${W}" height="92" fill="${INDIGO}"/><rect y="548" width="${W}" height="92" fill="#6a5fc0" fill-opacity=".25"/>
-    ${pleatEdges.slice(0, -1).map((e, k) => { const w = (pleatEdges[k + 1] - e) * W; return `<rect x="${e * W}" y="548" width="${w * 0.4}" height="92" fill="#120c38" fill-opacity=".4"/><rect x="${e * W + w * 0.80}" y="548" width="${w * 0.2}" height="92" fill="#120c38" fill-opacity=".5"/>${snowflake(e * W + w * 0.56, 594, k % 2 ? 19 : 29, "#efe9ff")}`; }).join("")}
-    ${goldLine(`M0 548H${W}`, 9)}${goldLine(`M0 524H${W}`, 4)}${goldLine(`M0 631H${W}`, 7)}`]);
-  const frill = await paintOver(await tile((l) => INDIGO_CLOTH(l)), W, 640, [`${shadow}<rect y="566" width="${W}" height="8" fill="#b7a5ea"/>
-    ${Array.from({ length: 68 }, (_, k) => `<circle cx="${(k + 0.5) * (W / 68)}" cy="598" r="6.5" fill="#d9cdf7"/>`).join("")}`]);
-  paint.frillSkirt = await paintOver(frill, W, 640, [scallop(612, 68, 38, 645), "dest-out"]);
+  const band = 770;
+  const hem = pleatEdges.slice(0, -1).map((e, k) => {
+    const [x, w] = [e * W, (pleatEdges[k + 1] - e) * W];
+    return `<path d="M${x} ${band}H${x + w * 0.30}L${x + w * 0.34} ${H}H${x}Z" fill="${NAVY.shade}"/><rect x="${x + w * 0.80}" y="${band}" width="${w * 0.2}" height="130" fill="${NAVY.shade}"/><path d="M${x + w * 0.80} ${band}V${H}" stroke="${NAVY.ink}" stroke-width="5"/>${crystal(x + w * 0.56, 836, k % 2 ? 22 : 40, "#f1ecff", { turn: k % 2 ? 30 : 0 })}`;
+  }).join("");
+  const scallops = (y, count, depth) => `M0 ${y - 60}V${y}${`q${W / count / 2} ${depth} ${W / count} 0`.repeat(count)}V${y - 60}Z`;
+  paint.whiteSkirt = await solid(W / 2, H, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>${pleats}
+    <path d="M0 0H${W}V34H0Z" fill="${WHITE.shade}"/>
+    <g><path d="${scallops(band - 34, 96, 26)}" fill="none" stroke="${WHITE.ink}" stroke-width="3"/>${Array.from({ length: 96 }, (_, k) => `<circle cx="${(k + 0.5) * W / 96}" cy="${band - 34}" r="5" fill="${WHITE.ink}"/>`).join("")}</g>
+    <rect y="${band}" width="${W}" height="${H - band}" fill="${NAVY.lit}"/>${hem}
+    ${cord(`M0 ${band}H${W}`, 17, GOLDEN)}${cord(`M0 ${H - 9}H${W}`, 15, GOLDEN)}`, `0 0 ${W} ${H}`);
 
-  const long = await sharp(await tile((l) => WHITE_CLOTH(l * 1.02))).extract({ left: 0, top: 60, width: 1024, height: 540 }).resize(1024, 1024, { fit: "fill" }).png().toBuffer();
-  const edge = "M14 0 V842 Q30 900 150 936 Q512 1040 874 936 Q994 900 1010 842 V0";
-  const border = (d, width) => `<path d="${d}" fill="none" stroke="${INDIGO}" stroke-width="${width}"/>`;
-  const outside = `M0 0V1024H1024V0H1010V842Q994 900 874 936Q512 1040 150 936Q30 900 14 842V0Z`;
-  const trail = Array.from({ length: 13 }, (_, k) => { const t = (k + 0.5) / 13; return snowflake(60 + t * 904, 818 + 82 * sin(t * PI), k % 2 ? 17 : 30, GOLD, 3.4); }).join("");
-  paint.tail = await paintOver(await paintOver(long, 1024, 1024, [`<defs>${linearGradient("v", [[0, "#3b3180", 0.55], [0.1, "#5b4fa5", 0.15], [0.35, "#5b4fa5", 0], [0.6, "#8f7bd0", 0], [1, "#8f7bd0", 0.42]])}</defs><rect width="1024" height="1024" fill="url(#v)"/>
-    ${border(edge, 74)}${goldLine("M56 0 V824 Q72 868 176 896 Q512 990 848 896 Q952 868 968 824 V0", 8)}${trail}`]), 1024, 1024, [`<path d="${outside}"/>`, "dest-out"]);
-  const lining = await sharp(await tile((l) => INDIGO_CLOTH(l * 0.95))).extract({ left: 0, top: 60, width: 1024, height: 540 }).resize(512, 512, { fit: "fill" }).png().toBuffer();
-  paint.lining = await paintOver(lining, 512, 512, [`<path d="${outside}"/>`, "dest-out", "0 0 1024 1024"]);
+  // The petticoat: white cloth in waves, one row of eyelets and a scalloped edge.
+  const [w1, count] = [4096 / WAVES, WAVES * 2];
+  const c = 4096 / count;
+  const edge = `M0 0V584${`q${c / 2} 60 ${c} 0`.repeat(count)}V0Z`;
+  // The waves go in where the sine is low: three quarters of the way along each.
+  const waves = Array.from({ length: WAVES + 1 }, (_, k) => { const x = (k - 0.25) * w1; return `<path d="M${x} 300Q${x - w1 * 0.24} 480 ${x - w1 * 0.27} 640H${x + w1 * 0.22}Q${x + w1 * 0.16} 480 ${x} 300Z" fill="${WHITE.shade}"/>${ink([[x, 280], [x - w1 * 0.20, 460], [x - w1 * 0.27, 640]], 9, WHITE.ink, { belly: 0.7 })}`; }).join("");
+  paint.frillSkirt = await draw(2048, 640, `<clipPath id="cl"><path d="${edge}"/></clipPath><path d="${edge}" fill="#f1eefb"/><g clip-path="url(#cl)">${waves}</g>
+    <rect width="4096" height="400" fill="${NAVY.shade}" fill-opacity=".6"/>
+    <path d="M0 584${`q${c / 2} 60 ${c} 0`.repeat(count)}" fill="none" stroke="${WHITE.ink}" stroke-width="9"/><path d="M0 548H4096" stroke="${WHITE.ink}" stroke-width="4"/>
+    ${Array.from({ length: count }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="588" r="8" fill="${WHITE.ink}"/>`).join("")}`, "0 0 4096 640");
+
+  // The long panel behind: folds that open downwards, a navy border and one spray of crystals at the hem.
+  const T = 2048;
+  const at2 = (k) => (k / TAIL_FOLDS) * T; // the ridges stand at whole numbers
+  const folds = (shade, dark) => Array.from({ length: TAIL_FOLDS }, (_, k) => {
+    const x = at2(k + 0.5);
+    const w = T / TAIL_FOLDS;
+    return `<path d="M${x - w * 0.08} 0Q${x - w * 0.04} 700 ${x - w * 0.20} ${T}H${x + w * 0.12}Q${x + w * 0.02} 900 ${x + w * 0.04} 0Z" fill="${shade}"/>
+      ${ink([[x - w * 0.08, 0], [x - w * 0.07, 700], [x - w * 0.20, T]], 9, dark, { belly: 0.5, blunt: 0.6 })}${k % 2 ? ink([[x + w * 0.42, 60], [x + w * 0.45, 420], [x + w * 0.42, 800]], 8, dark, { belly: 0.4, blunt: 0.3 }) : ""}`;
+  }).join("");
+  const rim = `M0 0V${T}H${T}V0`;
+  const spray = steps(12).map((t, k) => { const x = lerp(170, T - 170, t); const mid = 1 - abs(t * 2 - 1); return crystal(x, 1700 - 26 * (k % 2) + 20 * mid, k % 2 ? 40 : 88, "#e2bf74", { turn: k % 2 ? 30 : 0 }); }).join("");
+  paint.tail = await solid(1024, 1024, `<rect width="${T}" height="${T}" fill="${WHITE.lit}"/>${folds(WHITE.shade, WHITE.ink)}<rect width="${T}" height="60" fill="${WHITE.shade}"/>
+    <path d="${rim}" fill="none" stroke="${NAVY.lit}" stroke-width="250"/>${spray}${cord(`M132 0V${T - 126}H${T - 132}V0`, 20, GOLDEN)}<path d="M168 0V${T - 158}H${T - 168}V0" fill="none" stroke="#e2bf74" stroke-width="6"/>`, `0 0 ${T} ${T}`);
+  paint.lining = await solid(512, 512, `<rect width="${T}" height="${T}" fill="${NAVY.lit}"/>${folds(NAVY.shade, NAVY.ink)}${Array.from({ length: 22 }, (_, k) => crystal(((k * 0.618) % 1) * T, 160 + (k / 22) * 1800, 14 + (k % 3) * 9, NAVY.light, { heart: false })).join("")}`, `0 0 ${T} ${T}`);
 }
 {
-  // Sleeve: 1024 around, 1024 along the arm. The flutes match the six folds of the bell.
-  const Y = (out) => ((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * 1024;
+  // ---- sleeve: 2048 around, 2048 along the arm. Shade lies in the valleys of the folds that the cloth has.
+  const [W, H] = [2048, 2048];
+  const Y = (out) => ((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * H;
   const cuffEnd = Y(SLEEVE.cuff);
-  const hem = Y(0.492);
-  const gathers = Array.from({ length: 30 }, (_, k) => { const x = (k + random() * 0.6) * (1024 / 30); const l = 60 + random() * 130; return `<path d="M${x} ${cuffEnd}q${(random() - 0.5) * 24} ${l / 2} ${(random() - 0.5) * 40} ${l}" stroke="#8f85bf" stroke-opacity="${0.3 + random() * 0.35}" stroke-width="${4 + random() * 7}" fill="none" stroke-linecap="round"/>`; }).join("");
-  const creases = Array.from({ length: 7 }, () => { const x = random() * 1024; const y = Y(0.29) + random() * (Y(0.37) - Y(0.29)); const l = 90 + random() * 170; return [0, 1024, -1024].map((d) => `<path d="M${x + d} ${y}q${l / 2} ${20 + random() * 26} ${l} ${(random() - 0.5) * 110}" stroke="#9a90c8" stroke-opacity=".3" stroke-width="${8 + random() * 12}" fill="none" stroke-linecap="round"/><path d="M${x + d} ${y + 16}q${l / 2} 24 ${l} 0" stroke="#ffffff" stroke-opacity=".8" stroke-width="8" fill="none" stroke-linecap="round"/>`).join(""); }).join("");
-  const flutes = [0, 1, 2, 3, 4, 5].map((k) => `<rect x="${(k + 0.5) * (1024 / 6) - 62}" y="${Y(0.36)}" width="124" height="1024" fill="url(#fl)"/>`).join("");
-  paint.sleeves = await png(sharp(svg(1024, 1024, `<defs><filter id="s"><feGaussianBlur stdDeviation="6"/></filter>
-    ${linearGradient("fa", [[0, "#8f85bf", 0], [0.5, "#8f85bf", 0.5], [1, "#8f85bf", 0]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("fm", [[0, "#000"], [0.6, "#fff"]])}
-    <mask id="m"><rect y="${Y(0.36)}" width="1024" height="${1024 - Y(0.36)}" fill="url(#fm)"/></mask>${linearGradient("fl", [[0, "#8f85bf", 0], [0.5, "#8f85bf", 0.55], [1, "#8f85bf", 0]], 'x1="0" y1="0" x2="1" y2="0"')}
-    ${linearGradient("tone", [[0, "#cfc7e6"], [0.22, "#eeebf5"], [0.5, "#f3f1f8"], [1, "#e6e1f1"]])}</defs>
-    <rect width="1024" height="1024" fill="url(#tone)"/><g filter="url(#s)">${gathers}${creases}</g><g mask="url(#m)">${flutes}</g>
-    <rect width="1024" height="${cuffEnd}" fill="${INDIGO}"/><rect y="${cuffEnd * 0.3}" width="1024" height="${cuffEnd * 0.3}" fill="#6a5fc0" fill-opacity=".35" filter="url(#s)"/>
-    ${goldLine("M0 9H1024", 17)}${goldLine(`M0 ${cuffEnd}H1024`, 15)}${Array.from({ length: 8 }, (_, k) => `<path d="M${k * 128 + 64} ${cuffEnd * 0.32}l17 ${cuffEnd * 0.2}l-17 ${cuffEnd * 0.2}l-17 ${-cuffEnd * 0.2}Z" fill="${GOLD}" stroke="${GOLD_DARK}" stroke-width="3"/>`).join("")}
-    <rect y="${hem}" width="1024" height="${1024 - hem}" fill="${INDIGO}"/><rect y="${hem}" width="1024" height="${1024 - hem}" fill="#6a5fc0" fill-opacity=".22"/>
-    ${[0, 1, 2, 3, 4, 5].map((k) => `<rect x="${(k + 0.5) * (1024 / 6) - 40}" y="${hem}" width="80" height="140" fill="url(#fl)" fill-opacity=".9"/>`).join("")}
-    ${goldLine(`M0 ${hem}H1024`, 11)}${goldLine(`M0 ${hem - 20}H1024`, 5)}${goldLine("M0 1013H1024", 13)}${Array.from({ length: 12 }, (_, k) => snowflake((k + 0.5) * (1024 / 12), (hem + 1008) / 2, k % 2 ? 19 : 32, "#efe9ff", k % 2 ? 3 : 4)).join("")}`)));
-  paint.sleeveLining = await png(sharp(svg(64, 256, `<defs>${linearGradient("i", [[0, "#5b519f"], [0.55, "#8d84c4"], [0.9, "#b7afdd"], [1, "#d5cfec"]])}</defs><rect width="64" height="256" fill="url(#i)"/>`)));
+  const hem = Y(0.496);
+  const luck = dice(5);
+  const gathers = Array.from({ length: GATHERS }, (_, k) => { const x = ((k + 0.5) / GATHERS) * W; const l = 150 + luck() * 260; const lean = (luck() - 0.5) * 60; const at = [[x, cuffEnd - 10], [x + lean * 0.3, cuffEnd + l * 0.5], [x + lean, cuffEnd + l]]; return k % 2 ? ink(at, 9, WHITE.ink, { belly: 0.3, blunt: 0.6 }) : fold(at, 34 + luck() * 16, WHITE.shade, WHITE.ink, { belly: 0.18, blunt: 0.8, inked: 0.2 }); }).join("");
+  const wrapped = (content) => [0, W, -W].map((d) => `<g transform="translate(${d} 0)">${content}</g>`).join("");
+  // Creases of the elbow open from its inside.
+  const elbow = wrapped([[0.80, 0.318, 420, 60, 34], [0.82, 0.334, 330, -40, 28], [0.76, 0.350, 380, 90, 26], [0.30, 0.326, -330, 50, 28], [0.27, 0.346, -260, 80, 22]].map(([u, out, dx, dy, w]) => { const [x, y] = [u * W, Y(out)]; return fold([[x, y], [x + dx * 0.4, y + dy * 0.2 - 18], [x + dx, y + dy]], w, WHITE.shade, WHITE.ink); }).join(""));
+  const flutes = wrapped(Array.from({ length: FLUTES }, (_, k) => {
+    const x = ((k + 0.5) / FLUTES) * W;
+    const top = Y(0.352 + 0.030 * ((k * 0.618) % 1));
+    return `<path d="M${x + 6} ${top}Q${x - 24} ${lerp(top, H, 0.5)} ${x - 84} ${H}H${x + 60}Q${x + 20} ${lerp(top, H, 0.55)} ${x + 6} ${top}Z" fill="${WHITE.shade}"/>${ink([[x + 6, top - 30], [x - 22, lerp(top, H, 0.5)], [x - 84, H]], 10, WHITE.ink, { belly: 0.6, blunt: 0.2 })}`;
+  }).join(""));
+  const shaded = wrapped(Array.from({ length: FLUTES }, (_, k) => { const x = ((k + 0.5) / FLUTES) * W; return `<path d="M${x - 78} ${hem}L${x - 92} ${H}H${x + 74}L${x + 62} ${hem}Z" fill="${NAVY.shade}"/><path d="M${x - 78} ${hem}L${x - 92} ${H}" stroke="${NAVY.ink}" stroke-width="7"/>`; }).join(""));
+  paint.sleeves = await solid(1024, 1024, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>${wrapped(gathers)}${elbow}${flutes}
+    <rect width="${W}" height="${cuffEnd}" fill="${NAVY.lit}"/><path d="M0 ${cuffEnd * 0.62}Q256 ${cuffEnd * 0.74} 512 ${cuffEnd * 0.62}T1024 ${cuffEnd * 0.62}T1536 ${cuffEnd * 0.62}T2048 ${cuffEnd * 0.62}V${cuffEnd}H0Z" fill="${NAVY.shade}"/>
+    ${Array.from({ length: 12 }, (_, k) => crystal((k + 0.5) * W / 12, cuffEnd * 0.5, k % 2 ? 28 : 54, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}
+    <rect y="${cuffEnd}" width="${W}" height="16" fill="${WHITE.shade}"/>
+    <rect y="${hem}" width="${W}" height="${H - hem}" fill="${NAVY.lit}"/>${shaded}
+    ${Array.from({ length: FLUTES * 3 }, (_, k) => crystal(((k + 0.5) / (FLUTES * 3)) * W, (hem + H) / 2 + 4, k % 3 === 1 ? 34 : 62, "#f1ecff", { turn: k % 3 === 1 ? 30 : 0 })).join("")}
+    ${cord(`M0 ${hem}H${W}`, 26, GOLDEN)}<path d="M0 ${hem - 34}H${W}" stroke="#d9ae58" stroke-width="7"/>${cord(`M0 ${H - 13}H${W}`, 24, GOLDEN)}`, `0 0 ${W} ${H}`);
+  paint.sleeveLining = await solid(256, 256, `<rect width="${W}" height="${H}" fill="#a79fcb"/>${wrapped(Array.from({ length: FLUTES }, (_, k) => { const x = (k / FLUTES) * W; return `<path d="M${x} 700Q${x - 40} 1500 ${x - 90} ${H}H${x + 90}Q${x + 40} 1500 ${x} 700Z" fill="#8d84b8"/>`; }).join(""))}<rect y="${hem}" width="${W}" height="${H}" fill="#8d84b8"/>`, `0 0 ${W} ${H}`);
+  // The veil under it, thin enough to take the colour of what is behind.
+  const n = 48;
+  const c = W / n;
+  const wave = `M0 0V196${`q${c / 2} 54 ${c} 0`.repeat(n)}V0Z`;
+  paint.veil = await draw(1024, 128, `<path d="${wave}" fill="#e3e4f6"/>${Array.from({ length: 24 }, (_, k) => { const x = (k + 0.5) * W / 24; return `<path d="M${x} 20Q${x - 16} 120 ${x - 22} 236H${x + 20}Q${x + 14} 120 ${x} 20Z" fill="#c3c4e2"/>`; }).join("")}<path d="M0 196${`q${c / 2} 54 ${c} 0`.repeat(n)}" fill="none" stroke="#ffffff" stroke-width="13"/><path d="M0 168H${W}" stroke="#ffffff" stroke-width="5"/>${Array.from({ length: n }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="196" r="7" fill="#8a8ab8"/>`).join("")}`, `0 0 ${W} 256`);
 }
 {
-  // Hair of the plaits: strands along the tube, dark in the creases where the strands cross.
-  paint.plait = await paintOver(await png(sharp(svg(256, 512, `<defs>${linearGradient("p", [[0, "#9d98c6"], [0.2, "#d6d3ea"], [0.42, "#fdfcff"], [0.6, "#eceaf6"], [0.8, "#c3bfe0"], [1, "#9d98c6"]])}</defs><rect width="256" height="512" fill="url(#p)"/>`))), 256, 512,
-    [strands(256, 512, 46, "#8d87b8", 0.55).replaceAll('fill="#8d87b8"', 'fill="#7f79ad"') + strands(256, 512, 26, "#ffffff", 0.8)]);
-  paint.pins = await png(sharp(svg(256, 256, `<circle cx="128" cy="128" r="122" fill="${GOLD_DARK}" fill-opacity="0"/>${snowflake(128, 128, 112, GOLD_DARK, 27)}${snowflake(128, 128, 110, GOLD, 17)}${snowflake(126, 125, 104, "#fff0bd", 5)}<circle cx="128" cy="128" r="30" fill="${GOLD_DARK}"/><circle cx="128" cy="128" r="24" fill="#8b52ea"/><circle cx="119" cy="118" r="8" fill="#fff"/>`)));
+  // Hair of the plait: flat, with shade where a strand goes under the next and one line along it.
+  paint.plait = await solid(256, 512, `<rect width="256" height="512" fill="#e7e4f1"/><path d="M0 0H60Q36 256 60 512H0Z M256 0H214Q238 256 214 512H256Z" fill="#c3bada"/>${stroke(120, 40, 380, 16, 8, "#6c6388")}`);
+  paint.gold = await solid(8, 8, `<rect width="8" height="8" fill="${GOLDEN[1]}"/>`);
 }
-paint.belt = await png(sharp(svg(1024, 128, `<defs>${linearGradient("g", [[0, "#1a1348"], [0.35, "#4a3f98"], [0.6, "#30276e"], [1, "#150f3e"]])}</defs><rect width="1024" height="128" fill="url(#g)"/>
-  ${goldLine("M0 12H1024", 13)}${goldLine("M0 114H1024", 13)}${Array.from({ length: 24 }, (_, k) => `<path d="M${k * 42.7 + 21} 42l14 21l-14 21l-14 -21Z" fill="${GOLD}" stroke="${GOLD_DARK}" stroke-width="3"/>`).join("")}`)));
+paint.belt = await solid(1024, 128, `<rect width="1024" height="128" fill="${NAVY.lit}"/><path d="M0 76H1024V128H0Z" fill="${NAVY.shade}"/>`);
 
 // ---- boots
 {
@@ -786,44 +788,32 @@ paint.belt = await png(sharp(svg(1024, 128, `<defs>${linearGradient("g", [[0, "#
   const half = [[133, 380], [182, 446], [210, 487], [239, 543], [288, 612], [352, 712], [400, 742], [445, 780], [484, 774]];
   const welt = `M${[...half, ...half.slice(0, -1).reverse().map(([x, y]) => [968 - x, y])].map((p) => p.join(" ")).join("L")}`;
   const sole = "M0 200 H1000 V867 H0Z";
-  paint.shoes = await paintOver(await encode(image), 1024, 888, [`<defs>${linearGradient("u", [[0, "#d6cfea"], [0.35, "#f1eef8"], [0.7, "#eae6f4"], [1, "#c9c1e2"]])}<filter id="s"><feGaussianBlur stdDeviation="9"/></filter>
-    <clipPath id="up"><path d="${welt} L720 250 H250Z"/></clipPath></defs>
-    <rect width="1000" height="82" fill="${INDIGO}"/><rect y="82" width="1000" height="170" fill="#241c57"/>
-    <path d="${sole}" fill="#2a2162"/>
-    <g clip-path="url(#up)"><rect width="1000" height="867" fill="url(#u)"/>
-      <path d="M330 430 Q400 600 484 660 Q568 600 640 430 M190 400 Q260 480 300 580 M778 400 Q708 480 668 580" stroke="#a79bcd" stroke-width="20" stroke-opacity=".6" fill="none" filter="url(#s)"/>
-      <path d="M340 690 Q484 540 628 690 L484 860Z" fill="${INDIGO}"/><path d="M372 700 Q484 590 596 700" stroke="#6a5fc0" stroke-width="16" stroke-opacity=".8" fill="none" filter="url(#s)"/>${goldLine("M334 694 Q484 536 634 694", 9)}
-      <path d="M200 330 Q300 420 316 600 M768 330 Q668 420 652 600" stroke="#8f83c0" stroke-width="5" fill="none"/>
-      <path d="M392 372 L420 610 M572 372 L546 610" stroke="#8f83c0" stroke-width="5" fill="none"/>
-      ${[420, 480, 540].map((y) => `<path d="M${392 + (y - 372) * 0.1} ${y} Q484 ${y + 26} ${574 - (y - 372) * 0.1} ${y}" stroke="${INDIGO}" stroke-width="20" fill="none"/><circle cx="484" cy="${y + 13}" r="10" fill="${GOLD}" stroke="${GOLD_DARK}" stroke-width="3"/>`).join("")}</g>
-    ${goldLine(welt, 10)}`, "over", "0 0 1000 867"]);
-  paint.shaft = await png(sharp(svg(512, 512, `<defs>${linearGradient("b", [[0, "#b1a7d3"], [0.2, "#e6e1f2"], [0.42, "#f7f5fb"], [0.6, "#ece8f6"], [0.74, "#fdfcff"], [0.9, "#e2dcf0"], [1, "#b1a7d3"]], 'x1="0" y1="0" x2="1" y2="0"')}
-    <clipPath id="c"><path d="M0 84 Q250 84 330 60 L384 120 L438 60 Q480 84 512 84 V512 H0Z"/></clipPath><filter id="s"><feGaussianBlur stdDeviation="7"/></filter></defs>
-    <g clip-path="url(#c)"><rect width="512" height="512" fill="url(#b)"/>
-    <path d="M60 330 Q200 372 340 318 M80 400 Q220 440 350 386 M430 330 Q470 350 512 340" stroke="#9c90c8" stroke-width="12" stroke-opacity=".6" fill="none" filter="url(#s)"/>
-    <path d="M0 84 Q250 84 330 60 L384 120 L438 60 Q480 84 512 84" fill="none" stroke="${INDIGO}" stroke-width="96"/>${goldLine("M0 134 Q250 134 322 114 L384 180 L446 114 Q480 134 512 134", 9)}${goldLine("M0 90 Q250 90 330 66 L384 126 L438 66 Q480 90 512 90", 9)}
-    ${[230, 285, 340, 395].map((y) => `<path d="M352 ${y} L416 ${y + 40} M416 ${y} L352 ${y + 40}" stroke="${INDIGO}" stroke-width="8"/><circle cx="350" cy="${y}" r="7" fill="${GOLD}"/><circle cx="418" cy="${y}" r="7" fill="${GOLD}"/>`).join("")}
-    <rect y="440" width="512" height="80" fill="${INDIGO}"/>${goldLine("M0 440H512", 9)}</g>`)));
+  const fine = welt.slice(1).split("L").map((p) => p.split(" ").map(Number));
+  paint.shoes = await paintOver(await encode(image), 1024, 888, [`<clipPath id="up"><path d="${line(fine)} L720 250 H250Z"/></clipPath>
+    <rect width="1000" height="82" fill="${NAVY.lit}"/><rect y="82" width="1000" height="170" fill="${NAVY.shade}"/>
+    <path d="${sole}" fill="${NAVY.shade}"/>
+    <g clip-path="url(#up)"><rect width="1000" height="867" fill="${WHITE.lit}"/>
+      <path d="M130 380Q220 420 250 560L290 612V300H130Z M838 380Q748 420 718 560L678 612V300H838Z" fill="${WHITE.shade}"/>
+      ${fold([[300, 560], [352, 530], [392, 470]], 22, WHITE.shade, WHITE.ink)}${fold([[668, 560], [616, 530], [576, 470]], 22, WHITE.shade, WHITE.ink)}${fold([[250, 470], [310, 450], [350, 400]], 16, WHITE.shade, WHITE.ink)}${fold([[718, 470], [658, 450], [618, 400]], 16, WHITE.shade, WHITE.ink)}
+      <path d="M336 692Q484 536 632 692L484 860Z" fill="${NAVY.lit}"/><path d="M336 692Q484 536 632 692L600 720Q484 600 372 720Z" fill="${NAVY.shade}"/><path d="M420 664Q470 622 540 640Q484 640 436 684Z" fill="${NAVY.light}"/>${cord("M334 694Q484 536 634 694", 13, GOLDEN)}
+      ${ink([[200, 330], [300, 440], [316, 600]], 7, WHITE.ink, { belly: 0.6 })}${ink([[768, 330], [668, 440], [652, 600]], 7, WHITE.ink, { belly: 0.6 })}${ink([[392, 372], [404, 480], [420, 610]], 7, WHITE.ink, { belly: 0.3 })}${ink([[572, 372], [562, 480], [546, 610]], 7, WHITE.ink, { belly: 0.3 })}
+      ${[420, 480, 540].map((y) => { const d = `M${392 + (y - 372) * 0.1} ${y} Q484 ${y + 26} ${574 - (y - 372) * 0.1} ${y}`; return `<path d="${d}" stroke="${NAVY.ink}" stroke-width="24" fill="none"/><path d="${d}" stroke="${NAVY.lit}" stroke-width="17" fill="none"/><circle cx="484" cy="${y + 13}" r="12" fill="${GOLDEN[0]}"/><circle cx="484" cy="${y + 12}" r="9.5" fill="${GOLDEN[1]}"/><circle cx="481" cy="${y + 9}" r="3" fill="${GOLDEN[2]}"/>`; }).join("")}</g>
+    ${cord(line(fine), 15, GOLDEN)}`, "over", "0 0 1000 867"]);
+  const rimTop = "M0 84 Q250 84 330 60 L384 120 L438 60 Q480 84 512 84";
+  paint.shaft = await draw(1024, 1024, `<clipPath id="c"><path d="${rimTop} V512 H0Z"/></clipPath>
+    <g clip-path="url(#c)"><rect width="512" height="512" fill="${WHITE.lit}"/><path d="M0 60H64Q34 260 72 440H0Z M512 60H492Q470 260 486 440H512Z" fill="${WHITE.shade}"/>
+    ${fold([[34, 360], [120, 384], [230, 372]], 15, WHITE.shade, WHITE.ink)}${fold([[340, 330], [270, 352], [180, 344]], 12, WHITE.shade, WHITE.ink)}${fold([[60, 414], [170, 428], [300, 410]], 13, WHITE.shade, WHITE.ink)}${fold([[504, 350], [470, 366], [436, 360]], 10, WHITE.shade, WHITE.ink)}${ink([[200, 150], [212, 260], [196, 420]], 3.4, WHITE.ink, { belly: 0.3 })}
+    <path d="M346 150Q384 170 422 150V440H346Z" fill="${WHITE.shade}"/><path d="M346 150V440M422 150V440" stroke="${WHITE.ink}" stroke-width="3"/>
+    ${[196, 244, 292, 340, 388].map((y) => [[352, 416], [416, 352]].map(([a, b]) => ink([[a, y], [384, y + 20], [b, y + 40]], 10, NAVY.ink, { belly: 0.5, blunt: 0.9 }) + ink([[a, y], [384, y + 20], [b, y + 40]], 6.4, NAVY.light, { belly: 0.5, blunt: 0.9 })).join("") + [350, 418].map((x) => `<circle cx="${x}" cy="${y}" r="7" fill="${GOLDEN[0]}"/><circle cx="${x}" cy="${y - 0.6}" r="5.4" fill="${GOLDEN[1]}"/>`).join("")).join("")}
+    <path d="${rimTop}" fill="none" stroke="${NAVY.lit}" stroke-width="100"/><path d="M0 128Q250 128 322 106L384 174L446 106Q480 128 512 128" fill="none" stroke="${NAVY.shade}" stroke-width="18"/>${cord("M0 136Q250 136 322 115L384 182L446 115Q480 136 512 136", 9, GOLDEN)}
+    ${[36, 92, 148, 204, 260].map((x, k) => crystal(x, 108, k % 2 ? 8 : 14, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}
+    <rect y="436" width="512" height="80" fill="${NAVY.lit}"/><path d="M0 470Q128 486 256 470T512 470V512H0Z" fill="${NAVY.shade}"/>${cord("M0 438H512", 10, GOLDEN)}</g>`, "0 0 512 512");
 }
 {
-  const box = (x, y, w, h, content) => `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${content}</svg>`;
-  paint.small = await png(sharp(svg(1024, 1024, `<defs>
-    ${linearGradient("loop", [[0, "#120c38"], [0.22, "#33297a"], [0.55, "#6458b8"], [0.8, "#3f3489"], [1, "#2a2164"]], 'x1="0" y1="0" x2="1" y2="0"')}
-    ${linearGradient("tail", [[0, "#1d1550"], [0.4, "#4e43a0"], [1, "#2f2670"]])}
-    ${radialGradient("gem", [[0, "#f3dcff"], [0.3, "#a56bff"], [0.7, "#5a27c4"], [1, "#2a0f72"]], 'cx=".4" cy=".32" r=".75"')}
-    ${radialGradient("gold", [[0, "#fff4c9"], [0.4, "#e8bf66"], [0.8, "#a8742c"], [1, "#6f4a18"]], 'cx=".4" cy=".32" r=".75"')}
-    ${linearGradient("petal", [[0, "#7a5fd0"], [0.28, "#c9b6fb"], [0.6, "#ffffff"], [1, "#fbf8ff"]])}${linearGradient("inner", [[0, "#5b3fb8"], [0.45, "#b69df5"], [1, "#efe6ff"]])}
-    ${linearGradient("leaf", [[0, "#2f5f63"], [1, "#a5d3c6"]])}${radialGradient("disc", [[0, "#fff8d8"], [0.6, "#f4cf6e"], [1, "#b57f2b"]])}</defs>
-    ${box(0, 0, 512, 512, `<rect width="100" height="100" fill="url(#loop)"/><path d="M0 50 Q30 40 62 26 M0 52 Q34 58 70 74 M0 48 Q24 30 44 12 M0 54 Q24 70 44 90" stroke="#0f0a30" stroke-opacity=".6" stroke-width="2.4" fill="none"/><path d="M4 46 Q34 38 72 40" stroke="#a79df0" stroke-opacity=".7" stroke-width="3" fill="none"/>`)}
-    <path d="M10 10H504V502H10" fill="none" stroke="${GOLD_DARK}" stroke-width="18"/><path d="M10 10H504V502H10" fill="none" stroke="${GOLD}" stroke-width="11"/>
-    <rect x="512" width="256" height="512" fill="url(#tail)"/><path d="M590 0 Q570 260 600 512 M690 0 Q710 260 680 512" stroke="#120c38" stroke-opacity=".5" stroke-width="9" fill="none"/><path d="M526 0V484H754V0" fill="none" stroke="${GOLD_DARK}" stroke-width="18"/><path d="M526 0V484H754V0" fill="none" stroke="${GOLD}" stroke-width="11"/>
-    ${box(768, 0, 256, 256, `<rect width="100" height="100" fill="url(#loop)"/><path d="M30 0Q44 50 30 100M66 0Q54 50 66 100" stroke="#120c38" stroke-width="4" fill="none"/>`)}
-    ${box(768, 256, 256, 256, `<rect width="100" height="100" fill="url(#gem)"/><path d="M50 12L74 34L68 72L50 88L32 72L26 34Z M26 34H74 M32 72L50 34L68 72" fill="none" stroke="#e7cfff" stroke-opacity=".55" stroke-width="2.4"/><ellipse cx="38" cy="30" rx="11" ry="7" fill="#fff" transform="rotate(-30 38 30)"/>`)}
-    ${box(0, 512, 256, 512, `<rect width="100" height="100" fill="url(#petal)"/><path d="M50 0V88M50 8Q24 40 26 84M50 8Q76 40 74 84" stroke="#9a83dd" stroke-opacity=".5" stroke-width="1.8" fill="none"/>`)}
-    ${box(256, 512, 256, 512, `<rect width="100" height="100" fill="url(#inner)"/><path d="M50 0V84" stroke="#6b50c4" stroke-opacity=".6" stroke-width="2.4"/>`)}
-    ${box(512, 512, 256, 512, `<rect width="100" height="100" fill="url(#leaf)"/><path d="M50 0V96" stroke="#dff3ec" stroke-width="2.4"/>`)}
-    ${box(768, 512, 256, 256, `<rect width="100" height="100" fill="url(#disc)"/>`)}
-    ${box(768, 768, 256, 256, `<rect width="100" height="100" fill="url(#gold)"/>${Array.from({ length: 16 }, (_, k) => `<circle cx="${50 + 43 * cos(k * PI / 8)}" cy="${50 + 43 * sin(k * PI / 8)}" r="4.6" fill="#fff0bd" stroke="#7a5220" stroke-width="1.4"/>`).join("")}`)}`)));
+  paint.small = await solid(1024, 1024, `${ribbonPaint({ ...NAVY, lining: "#a79fcb", liningShade: "#8d84b8" }, VIOLET)}
+    ${box(0, 512, 256, 512, `<rect width="100" height="100" fill="#f7f4ff"/><path d="M0 0H100V20Q76 26 66 52Q58 22 50 58Q42 22 34 52Q24 26 0 20Z" fill="#b69ff0"/><path d="M0 0H100V8Q64 12 50 32Q36 12 0 8Z" fill="#7d5fd2"/>${ink([[50, 20], [50, 60], [50, 92]], 3, "#a58de2", { belly: 0.2 })}${ink([[42, 16], [28, 50], [30, 78]], 2.4, "#a58de2")}${ink([[58, 16], [72, 50], [70, 78]], 2.4, "#a58de2")}<path d="M0 20Q14 60 8 100H0Z" fill="#d9cff5"/>`)}
+    ${box(256, 512, 256, 512, `<rect width="100" height="100" fill="#d9c9fb"/><path d="M0 0H100V26Q70 26 50 62Q30 26 0 26Z" fill="#8d6fe0"/>${ink([[50, 10], [50, 50], [50, 90]], 4, "#6a4fc0", { belly: 0.2 })}`)}
+    ${box(512, 512, 256, 512, `<rect width="100" height="100" fill="#8cc3bd"/><path d="M0 0H50V100H0Z" fill="#5f9c9c"/>${ink([[50, 0], [50, 50], [50, 98]], 5, "#2f5f63", { belly: 0.1, blunt: 1 })}${[24, 44, 64].map((y) => ink([[50, y], [70, y + 6], [88, y + 20]], 2.4, "#2f5f63")).join("")}`)}`);
 }
 
 // ---------------------------------------------------------------- materials
@@ -831,8 +821,9 @@ const textures = Object.keys(paint);
 const texture = (name) => ({ index: textures.indexOf(name) });
 const material = materials(texture);
 const SKIN = { shade: "#efcfcb", outlineColour: "#4a3238", shift: 0.15, twoSided: false };
-const CLOTH = { outline: 0.0007, outlineColour: "#1d1645", shift: 0.05, toony: 0.7, shade: "#cfc6e8" };
-const HAIR = { shade: "#cbc4e6", outline: 0.0005, outlineColour: "#4a4378", shift: -0.05, toony: 0.5 };
+const CLOTH = { made: "cloth", alpha: "OPAQUE", outline: 0.0008, outlineColour: "#4b4368", shift: 0.10, toony: 0.92, shade: "#cdc5e4" };
+const DARK = { ...CLOTH, outlineColour: "#131033", shade: "#a099cc" };
+const HAIR = { made: "hair", light: "hairLight", alpha: "OPAQUE", twoSided: false, shade: "#c9bfe0", outline: 0.0007, outlineColour: "#564d70", shift: 0.10, toony: 0.9 };
 const shared = {
   faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f3e6ee" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
@@ -841,39 +832,47 @@ const shared = {
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   face: material("Face", "face", { ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
+  tights: material("Tights", "body", { ...DARK, twoSided: false }),
   bodice: material("Bodice", "bodice", CLOTH),
-  frillSkirt: material("FrillSkirt", "frillSkirt", CLOTH),
+  corset: material("Corset", "corset", { ...DARK, twoSided: false }),
+  collar: material("Collar", "collar", DARK),
+  frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK" }),
   whiteSkirt: material("WhiteSkirt", "whiteSkirt", { ...CLOTH, twoSided: false }),
   tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false }),
-  lining: material("BackPanelLining", "lining", { ...CLOTH, twoSided: false, outline: 0 }),
-  belt: material("Belt", "belt", { ...CLOTH, alpha: "OPAQUE" }),
-  sleeves: material("Sleeves", "sleeves", { ...CLOTH, alpha: "OPAQUE", twoSided: false, outline: 0.0005 }),
-  sleeveLining: material("SleeveLining", "sleeveLining", { ...CLOTH, alpha: "OPAQUE", twoSided: false, outline: 0 }),
-  shoes: material("Shoes", "shoes", { ...CLOTH, alpha: "OPAQUE" }),
-  shaft: material("BootShaft", "shaft", { ...CLOTH, twoSided: false }),
-  small: material("RibbonAndFlower", "small", { ...CLOTH, outline: 0.0005 }),
-  hairFront: material("HairFront", "hairFront", { ...HAIR, normal: "hairFrontNormal", outlineMap: "hairTips" }),
-  hairLilac: material("HairLilac", "hairFront", { ...HAIR, tint: "#e0d2fb", normal: "hairFrontNormal", outlineMap: "hairTips" }),
-  plait: material("Plait", "plait", { ...HAIR, outline: 0.0005 }),
-  pins: material("HairPins", "pins", { ...CLOTH, outline: 0 }),
-  hairBack: material("HairBack", "hairBack", { ...HAIR, normal: "hairBackNormal" }),
+  lining: material("BackPanelLining", "lining", { ...DARK, twoSided: false, outline: 0 }),
+  belt: material("Belt", "belt", DARK),
+  sleeves: material("Sleeves", "sleeves", { ...CLOTH, twoSided: false }),
+  sleeveLining: material("SleeveLining", "sleeveLining", { ...CLOTH, twoSided: false, outline: 0 }),
+  veil: material("SleeveVeil", "veil", { ...CLOTH, alpha: "MASK", outline: 0 }),
+  shoes: material("Shoes", "shoes", CLOTH),
+  shaft: material("BootShaft", "shaft", { ...CLOTH, alpha: "MASK", twoSided: false }),
+  small: material("RibbonAndFlower", "small", { ...DARK, twoSided: false }),
+  petals: material("Petals", "small", CLOTH),
+  gold: material("Gold", "gold", METAL),
+  gems: material("Gems", "small", JEWEL),
+  hairGold: material("HairPins", "gold", METAL),
+  hairGems: material("HairPinGems", "small", JEWEL),
+  hairFront: material("HairFront", "hair", HAIR),
+  hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outlineColour: "#4c4269" }),
+  plait: material("Plait", "plait", { ...HAIR, light: undefined }),
+  hairBack: material("HairBack", "hair", HAIR),
 };
 // Skin that clothes always cover is left out, with a margin at the edges, so that it can never show through.
-const covers = await (async () => {
-  const [w, h] = [500, 593];
-  const alpha = await sharp(paint.bodice).resize(w, h, { fit: "fill" }).ensureAlpha().extractChannel(3).blur(4).raw().toBuffer();
-  return ([u, v]) => { const x = round(((u - TORSO[0]) / (TORSO[2] - TORSO[0])) * w); const y = round(((v - TORSO[1]) / (TORSO[3] - TORSO[1])) * h); return x < 9 || x > w - 10 ? alpha[clamp(y, 0, h - 1) * w + clamp(x, 14, w - 15)] > 250 : alpha[clamp(y, 0, h - 1) * w + x] > 250; };
-})();
+const covers = ([x, y, z]) => {
+  if (y > 1.258) return false;
+  if (y < ARMPIT - 0.014) return true;
+  const theta = abs(Math.atan2(x, z - spineZ(y)));
+  return theta < armAtHeight(ARM_FRONT, y) - 0.16 || theta > armAtHeight(ARM_BACK, y) + 0.16;
+};
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
 const hidden = (v) => {
   const [x, y] = body.pos[v];
   if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.33;
   if (y < SHAFT_TOP - 0.05) return true;
-  return y > 0.955 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.uv[v]));
+  return y > 0.955 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.pos[v]));
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
-// A few inner locks carry the lilac accent.
-const LILAC_LOCKS = new Set(frontHair.filter((p) => isFront(p.chain) && p.pos.length < 110).filter((_, i) => i % 3 === 1));
+const inTights = (tri) => tri.every((v) => { const [u, v0] = visibleBody.uv[v]; return (u < 0.1206 || u > 0.3794) && v0 > 0.794; });
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
 const meshes = [
   { name: "Face", parts: [
@@ -882,13 +881,15 @@ const meshes = [
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [
-    ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(bodice, "bodice"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),
+    ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),
     ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.map((s) => s.lining), "sleeveLining"), ...wear(shoes, "shoes"),
-    ...wear(shafts, "shaft"), ...wear(small, "small"),
+    ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
-  { name: "Hair", parts: [...frontHair.map((p) => ({ ...crop(p, HAIR_A), material: LILAC_LOCKS.has(p) ? "hairLilac" : "hairFront" })), ...wear(plaits, "plait"), ...wear(pins, "pins"), ...wear(backHair.map((p) => crop(p, HAIR_B)), "hairBack")] },
+  { name: "Hair", parts: [...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
+  // Her chest as it is under the clothes, for the outfits that are cut on it. Nothing draws it.
+  { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
 const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.90, waist: 0.95, bust: 0.010 });
-for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
+for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames });
