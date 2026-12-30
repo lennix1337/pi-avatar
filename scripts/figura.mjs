@@ -54,3 +54,8 @@ export function crown({ high, wide }) {
   };
   return { point, parts: (name, parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => point(q, from[name])) })) };
 }
+
+/** Where her breasts meet, on the picture of her skin (2048 wide): a soft shade that opens upwards, and a line that ends in a point. */
+export const cleavage = (shade, line) => `<filter id="between" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="7"/></filter>
+    <path d="M1024 408Q1008 470 978 520Q1008 560 1010 620H1038Q1040 560 1070 520Q1040 470 1024 408Z" fill="${shade}" fill-opacity=".62" filter="url(#between)"/>
+    <path d="M1024 432Q1027.500 500 1027 620H1021Q1020.500 500 1024 432Z" fill="${line}" fill-opacity=".85"/>`;
