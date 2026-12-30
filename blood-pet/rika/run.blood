@@ -437,7 +437,7 @@ pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Li
         if rika.wardrobe.file(root, all[i].stem, outfit) is .Some(p) { paths.push(p) }
         paths.push(all[i].path.clone())
         for path in paths {
-            match move rika.characters.read(path, poses, lib) {
+            match move rika.characters.read(all[i].own, path, poses, lib) {
                 .Ok(found) => {
                     let (model, figure) = move found
                     let who = all[i].clone()

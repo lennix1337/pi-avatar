@@ -356,6 +356,50 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     out
 }
 
+/// Its bones were moved: `was` says where each one was from the bone it hangs from.
+pub fn Springs.refit(mut s: Springs, nodes: [rika.vrm.VrmNode], was: [V3]) {
+    for j in mut s.joints {
+        for i in 0..nodes.len() {
+            if nodes[i].parent != j.node || was[i].sub(j.tail).len2() != 0.0 { continue }
+            j.tail = nodes[i].at
+            break
+        }
+    }
+}
+
+/// Only what hangs from the bones that `stay` still swings. A tube of cloth goes whole or stays whole.
+pub fn Springs.keep(mut s: Springs, stay: [bool]) {
+    let to: Vec<u32> = []
+    let left: Vec<Joint> = []
+    for j in s.joints {
+        to.push(if stay[j.node.to_u64()] { left.len().to_u32() } else { NONE })
+        if stay[j.node.to_u64()] { left.push(j) }
+    }
+    for j in mut left { for side in 0..2u64 { if j.beside[side] != NONE { j.beside[side] = to[j.beside[side].to_u64()] } } }
+    s.joints = left
+}
+
+/// What swings on `other` swings on this one too; `mine`: where each bone of it is here.
+pub fn Springs.join(mut s: Springs, other: Springs, mine: [u32]) {
+    let (joints, walls) = (s.joints.len().to_u32(), s.colliders.len().to_u32())
+    for one in other.colliders {
+        let c = one
+        c.node = mine[c.node.to_u64()]
+        // A wall on a bone she lacks: none.
+        if c.node == NONE { c.node = 0; c.radius = 0.0; c.from = v3(0.0, -99.0, 0.0); c.to = c.from }
+        s.colliders.push(c)
+    }
+    for one in other.joints {
+        let j = one
+        j.node = mine[j.node.to_u64()]
+        if j.limb != NONE { j.limb = mine[j.limb.to_u64()] }
+        for side in 0..2u64 { if j.beside[side] != NONE { j.beside[side] += joints } }
+        j.first += walls
+        j.last += walls
+        s.joints.push(j)
+    }
+}
+
 priv fn walls_of(v: std.json.Value, group: u64, nodes: u64, mut out: Vec<Collider>) {
     let .Some(groups) = v.get_view("colliderGroups") else { return }
     let .Some(g) = groups.at_view(group) else { return }

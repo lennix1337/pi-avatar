@@ -1,0 +1,175 @@
+// Her clothes and her body are two things. Clothes come from any file made on the same skeleton; on another body every point of them goes where the
+// skin under it is on her, so that they keep their distance, and they bring the bones that only cloth has.
+namespace rika.vrm
+
+/// Bones of cloth: the clothes bring their own, whatever she has by that name.
+priv fn is_cloth(name: str) -> bool { name.contains("Skirt") || name.starts_with("Sleeve_") || name.starts_with("Lap") || name.starts_with("Tail_") }
+
+priv fn named(all: [str], name: str) -> Option<u32> {
+    for i in 0..all.len() { if all[i] == name { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// Where every bone is at rest, in metres of the file.
+priv fn VrmModel.rests(m: VrmModel) -> Vec<rika.V3> {
+    let at: Vec<rika.V3> = Vec.filled(m.nodes.len(), rika.ZERO)
+    let turns: Vec<rika.Q> = Vec.filled(m.nodes.len(), rika.ONE)
+    for i in m.topo_order {
+        let (k, n) = (i.to_u64(), m.nodes[i.to_u64()])
+        if n.parent == rika.NONE {
+            at[k] = n.at
+            turns[k] = n.q
+        } else {
+            let up = n.parent.to_u64()
+            at[k] = at[up].add(turns[up].turn(n.at))
+            turns[k] = turns[up].mul(n.q).unit()
+        }
+    }
+    at
+}
+
+/// This close to a point of her skin, in metres squared, all that counts is that point.
+const NEAR2: f32 = 0.0001
+
+/// How the skin near `p` differs between two bodies: a mean of all their points, the near ones first. It has no steps, so cloth stays smooth, and far
+/// from her, where a wide skirt ends, more of her counts.
+priv fn moved_by(was: [rika.V3], by: [rika.V3], p: rika.V3) -> rika.V3 {
+    let sum = rika.ZERO
+    let all: f32 = 0.0
+    for i in 0..was.len() {
+        let w = 1.0 / (was[i].sub(p).len2() + NEAR2)
+        w = w * w * w
+        sum = sum.add(by[i].scale(w))
+        all += w
+    }
+    sum.scale(1.0 / all)
+}
+
+/// Makes these clothes to the measure of `her`: points, bones and what swings.
+pub fn VrmModel.fit_on(mut m: VrmModel, her: VrmModel) {
+    let same = m.form.len() > 0 && m.form.len() == her.form.len()
+    let by: Vec<rika.V3> = []
+    if same { for i in 0..m.form.len() { by.push(her.form[i].sub(m.form[i])) } }
+    let was = m.rests()
+    let hers = her.rests()
+    let now: Vec<rika.V3> = []
+    for i in 0..was.len() {
+        let place = if same { was[i].add(moved_by(m.form, by, was[i])) } else { was[i] }
+        if !is_cloth(m.names[i]) { if named(her.names, m.names[i]) is .Some(k) { place = hers[k.to_u64()] } }
+        now.push(place)
+    }
+    let old: Vec<rika.V3> = []
+    for i in 0..m.nodes.len() {
+        old.push(m.nodes[i].at)
+        // Bones of cloth rest unturned.
+        let up = m.nodes[i].parent
+        if up != rika.NONE { m.nodes[i].at = now[i].sub(now[up.to_u64()]) }
+    }
+    m.hair.refit(m.nodes, old)
+    for s in mut m.skins {
+        for k in 0..s.joints.len() {
+            let i = s.joints[k].to_u64()
+            s.inverse[k] = s.inverse[k].mul(rika.M4.of(rika.v3(1.0, 1.0, 1.0), rika.ONE, was[i].sub(now[i])))
+        }
+    }
+    if !same { return }
+    for p in mut m.parts {
+        for v in mut p.vertices {
+            let at = rika.v3(v.position[0], v.position[1], v.position[2])
+            at = at.add(moved_by(m.form, by, at))
+            v.position = [at.x, at.y, at.z]
+        }
+    }
+}
+
+/// Pictures of the clothes are numbered after any that a file of hers can have.
+const THEIRS: u64 = 100_000
+
+/// She puts them on. What sat on the head of another stays behind: it was made around other hair.
+pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } {
+    let head = c.bones[HEAD].node
+    let on_head: Vec<bool> = Vec.filled(c.nodes.len(), false)
+    for i in c.topo_order {
+        let up = c.nodes[i.to_u64()].parent
+        on_head[i.to_u64()] = i == head || (up != rika.NONE && on_head[up.to_u64()])
+    }
+    // Only the bones they hang from, those above them and those they copy.
+    let used: Vec<bool> = Vec.filled(c.nodes.len(), false)
+    for p in mut c.parts {
+        let joints: [u32] = c.skins[p.skin].joints
+        let skin = if c.skin is .Some(s) { p.material == s } else { false }
+        let stays: Vec<bool> = []
+        for v in p.vertices {
+            let best: u64 = 0
+            for k in 1..4u64 { if v.weights[k] > v.weights[best] { best = k } }
+            stays.push(skin || !on_head[joints[v.joints[best].to_u64()].to_u64()])
+        }
+        let kept: Vec<u32> = []
+        for t in 0..p.indices.len() / 3 {
+            let (a, b, d) = (p.indices[t * 3], p.indices[t * 3 + 1], p.indices[t * 3 + 2])
+            if stays[a.to_u64()] && stays[b.to_u64()] && stays[d.to_u64()] { kept.push(a); kept.push(b); kept.push(d) }
+        }
+        p.indices = kept
+        for i in 0..p.vertices.len() {
+            if !stays[i] { continue }
+            for k in 0..4u64 { if p.vertices[i].weights[k] > 0.0 { used[joints[p.vertices[i].joints[k].to_u64()].to_u64()] = true } }
+        }
+    }
+    for _ in 0..8 {
+        for c2 in c.constraints { if used[c2.destination.to_u64()] { used[c2.source.to_u64()] = true } }
+        for i in 0..c.nodes.len() { if used[i] && c.nodes[i].parent != rika.NONE { used[c.nodes[i].parent.to_u64()] = true } }
+    }
+    // Where each of their bones is in hers.
+    let mine: Vec<u32> = Vec.filled(c.nodes.len(), rika.NONE)
+    let brought: Vec<bool> = Vec.filled(c.nodes.len(), false)
+    for i in c.topo_order {
+        let k = i.to_u64()
+        if !is_cloth(c.names[k]) { if named(m.names, c.names[k]) is .Some(n) { mine[k] = n } }
+        if mine[k] != rika.NONE || !used[k] { continue }
+        let n = c.nodes[k]
+        if n.parent != rika.NONE { n.parent = mine[n.parent.to_u64()] }
+        mine[k] = m.nodes.len().to_u32()
+        brought[k] = true
+        m.nodes.push(n)
+        m.names.push(c.names[k].clone())
+    }
+    m.topo_order = order_of(m.nodes)?
+    for one in c.constraints {
+        let x = one
+        if !brought[x.destination.to_u64()] || mine[x.source.to_u64()] == rika.NONE { continue }
+        x.destination = mine[x.destination.to_u64()]
+        x.source = mine[x.source.to_u64()]
+        m.constraints.push(x)
+    }
+    m.skirt = []
+    for x in c.skirt { if brought[x.node.to_u64()] { m.skirt.push(Skirt { node: mine[x.node.to_u64()], right: x.right, fall: x.fall }) } }
+    // Her own skirt is in the wardrobe: only her hair still swings, and what they bring.
+    let hers: Vec<bool> = []
+    for name in m.names { hers.push(!is_cloth(name)) }
+    m.hair.keep(hers)
+    c.hair.keep(brought)
+    m.hair.join(c.hair, mine)
+    m.arms_open = c.arms_open
+
+    let (first_skin, first_material) = (m.skins.len(), m.materials.len())
+    for one in c.materials {
+        let x = one
+        if x.base_color_texture is .Some(t) { x.base_color_texture = .Some(t + THEIRS) }
+        if x.emissive_texture is .Some(t) { x.emissive_texture = .Some(t + THEIRS) }
+        m.materials.push(x)
+    }
+    for t in move c.take_textures() { m.packed.push((t.0 + THEIRS, t.1)) }
+    let skins = std.mem.take(mut c.skins)
+    for s in mut skins { for k in 0..s.joints.len() { let to = mine[s.joints[k].to_u64()]; s.joints[k] = if to == rika.NONE { 0 } else { to } } }
+    for s in move skins { m.skins.push(s) }
+    let parts = std.mem.take(mut c.parts)
+    for p in move parts {
+        if p.indices.is_empty() { continue }
+        let theirs = if c.skin is .Some(s) { p.material == s } else { false }
+        p.material = if theirs { m.skin ?? 0 } else { p.material + first_material }
+        p.skin += first_skin
+        p.node = 0
+        m.parts.push(p)
+    }
+    m.body = rika.body.Shape.of(m)
+}

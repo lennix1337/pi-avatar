@@ -1007,4 +1007,5 @@ for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = s
 const head = crown({ high: 0.8, wide: 0.93 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
-writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });
+const [form] = head.parts("Body", shaped([body]));
+writeVrm(output, { form, name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });

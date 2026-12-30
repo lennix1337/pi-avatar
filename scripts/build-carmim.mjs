@@ -1140,7 +1140,9 @@ for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.86, wide: 0.86 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
+const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, {
+  form,
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
   extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },
