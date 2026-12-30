@@ -175,6 +175,8 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
         if (cue is .None) && kind == "dance" { cue = rika.beat.on_beat(name, i.to_f32() / 30.0) }
         s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: if kind == "pose" { name.clone() } else { "idle" }, target_expression: "neutral", walking: kind == "walk", cue })
     }
+    // `RIKA_FAMILIAR`: its small creature with her, as in `flies`, `rests` or `sleeps`.
+    if env("RIKA_FAMILIAR").len() > 0 { s.familiar.show(s.pet.ice().blood, env("RIKA_FAMILIAR")) }
     let mix = s.stream.mix()
     s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
     let (x, y, rw, rh) = s.view.region()
@@ -258,6 +260,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
         said.push((when, what))
     }
     // What she plays with is held by her bones, and the crew goes to them: the film has to know where they are.
+    if env("RIKA_FAMILIAR").len() > 0 { s.familiar.calls() }
     let path = env("RIKA_TRACE")
     let trace: Vec<Trace> = []
     if path.len() > 0 || (story == "lines" && needs_bones) { if move rika.run.first_character(s.root, s.blender.all, w.lib) is .Some(found) { let (_, model, _) = move found; trace.push(Trace { model, rig: rika.vrm.RigFrame {}, lines: "", path }) } }
