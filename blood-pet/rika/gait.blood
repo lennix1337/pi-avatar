@@ -177,6 +177,12 @@ pub fn Walk.new(moves: Moves, name: str, facing: i8, far: f32, ahead: f32, behin
 
 pub fn Walk.stop(mut w: Walk) { w.stopping = true }
 
+/// She comes to it with speed: no setting off.
+pub fn Walk.already(mut w: Walk, moves: Moves) {
+    w.t = moves.all[w.gait.part(.Start, w.facing < 0)].from
+    w.part = .Go
+}
+
 pub fn Walk.name(w: Walk, moves: Moves) -> str { moves.names[w.gait.parts[0]].clone() }
 
 pub fn Walk.stretched(w: Walk, stretch: f32) -> Walk { Walk { stretch, ..w } }

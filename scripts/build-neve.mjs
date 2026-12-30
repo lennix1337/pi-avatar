@@ -218,7 +218,7 @@ const along3 = (points, out, wide, { calm = 8, ...how } = {}) => {
 for (const m of [1, -1]) gold.push(along3([...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0).map(([t, y]) => [m * t, y]), 0.0010, 0.0015));
 
 /** Between the collar and the bow the cloth leaves a small drop open, edged with gold: its middle, half its height, half its width. */
-const DROP = { y: 1.2425, high: 0.0120, wide: 0.165 };
+const DROP = { y: 1.2435, high: 0.0150, wide: 0.42 };
 const dropAt = (a, more = 1) => { const c = cos(a); return [DROP.wide * more * sin(a) * (0.72 - 0.28 * c), DROP.y + DROP.high * more * c]; };
 gold.push(along3(steps(28).map((t) => dropAt(t * 2 * PI)), 0.0010, 0.0011, { closed: true, calm: 0 }));
 

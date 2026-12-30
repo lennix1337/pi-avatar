@@ -121,12 +121,12 @@ export function falls({ take, standing, sitting, stunt, thrown, wide }) {
   const air_flail = { motion: loose("freefall", 0, 34, { speed: 1.5, wild: 1.45, turns: (L) => ({ hips: [[0, -10, 0, 7], [L / 2, -4, 0, -7]], spine: [[0, 6, 0, -4], [L / 2, 2, 0, 4]], head: [[0, 14, -8, -5], [L / 2, 8, 6, 5]] }) }), loop: true, root: [[0, 0, 0]], face: "surprised", mouth: [[0, 0.9, 0.2], [0.5, 0.65, 0.3], [1.0, 0.9, 0.2]] };
   const air_drop = { motion: loose("jump-air", 0, 26, { speed: 1.9, wild: 1.5, turns: (L) => ({ hips: [[0, 4, 0, 3], [L / 2, 6, 0, -3]], head: [[0, 14, -8, 0], [L / 2, 17, -4, 0]] }) }), loop: true, root: [[0, 0, 0]] };
 
-  /** Pushed off for fun: rolled up, once around, and open again in time to see the floor. */
+  /** Pushed off for fun: rolled up, once around with her side to him, and open again in time to see the floor. */
   const air_flip = (() => {
     const F = 1.3, tuck = take("ninjajump-idle", { loop: true }), open = take("jump-air", { loop: true, speed: 1.6 }), n = Math.round(F * FPS) + 1, m = M.still(n), w = keyed([0, 0.25], [0.16, 1], [0.5, 1], [0.78, 0], [F, 0]), about = keyed([0, -8], [0.12, 8], [0.62, 345], [0.8, 364], [F, 362]);
     for (let i = 0; i < n; i += 1) { const t = i / FPS, a = M.sample(tuck, i), b = M.sample(open, i), k = M.clamp(w(t)); for (const x of M.BONES) m.q[x][i].copy(b.q[x]).slerp(a.q[x], k); m.p[i].copy(hip); m.q.hips[i].premultiply(M.deg(about(t), 0, 0)); for (const s of SIDES) { m.q[`${s}UpperLeg`][i].premultiply(M.deg(-34 * k, 0, 0)); m.q[`${s}LowerLeg`][i].premultiply(M.deg(18 * k, 0, 0)); m.q[`${s}UpperArm`][i].slerp(M.deg(0, sign(s) * -70, sign(s) * -38), k * 0.8); } m.q.spine[i].premultiply(M.deg(16 * k, 0, 0)); m.q.head[i].premultiply(M.deg(14, 0, 0)); }
     fingers(m, { left: [[0, "open"], [0.15, "fist", 0.12], [0.7, "open", 0.2]], right: [[0, "open"], [0.15, "fist", 0.12], [0.7, "open", 0.2]] });
-    return { motion: turned(m, keyed([0, 40], [0.5, 52], [0.9, 26], [F, 24])), loop: false, root: [[0, 0, 0]], face: "excited", mouth: [[0, 0.2, 0], [0.2, 0.6, 0.1], [0.8, 0.5, 0], [F, 0.3, 0]] };
+    return { motion: turned(m, keyed([0, 40], [0.18, 66], [0.62, 74], [0.95, 26], [F, 24])), loop: false, root: [[0, 0, 0]], face: "excited", mouth: [[0, 0.2, 0], [0.2, 0.6, 0.1], [0.8, 0.5, 0], [F, 0.3, 0]] };
   })();
 
   // ---------------------------------------------------------------- down

@@ -103,6 +103,8 @@ int32_t rk_win32_last_input(uint32_t *at) {
     *at = info.dwTime;
     return 1;
 }
+/// The thread that draws her takes her turn before the compilers and the packers: it works a few hundredths of each second.
+void rk_win32_draws(void) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
 uint32_t rk_win32_tick(void) { return GetTickCount(); }
 uint32_t rk_win32_hour(void) { SYSTEMTIME t; GetLocalTime(&t); return t.wHour; }
 /// Hundreds of nanoseconds since 1601, as the registry keeps them.
