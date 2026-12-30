@@ -386,10 +386,18 @@ pub fn State.is_big(s: State) -> bool { s.stream.stage.big }
 /// Neither mode's texts fit while she is between the two.
 pub fn State.is_switching(s: State) -> bool { s.stream.switching() }
 
+/// Where on the floor she slides: on her feet, or on what she sits on, behind her.
+pub fn State.feel_floor(mut s: State, bone: str -> Option<(rika.V3, rika.Q, f32)>) {
+    if bone("hips") is .Some(h) { if bone("leftFoot") is .Some(a) { if bone("rightFoot") is .Some(b) {
+        s.pet.deep = ((a.0.z + b.0.z) * 0.5 + 0.04, h.0.z - 0.20)
+    } } }
+}
+
 /// Her ice and her skates, with the places of the desktop turned into hers. `bone`: where one of hers is.
 pub fn State.draw_ice(mut s: State, lib: rika.motion.Library, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
     rika.play.draw_with_her(mut s, bone, mut out)
     if s.view.mix > 0.0 { return }
+    s.feel_floor(bone)
     if s.skates > 0.0 {
         if bone("leftFoot") is .Some(left) { if bone("rightFoot") is .Some(right) { rika.ice.skates([left, right], s.skates, s.pet.ice().blood, mut out) } }
     }

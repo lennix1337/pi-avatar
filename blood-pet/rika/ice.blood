@@ -95,6 +95,10 @@ pub struct Piece {
     pub span: (f32, f32)
     pub ends: [bool; 2]
     pub seed: u32
+    /// Metres towards him: where on the floor it lies.
+    pub deep: f32 = 0.0
+    /// And where its older end does.
+    pub deep_was: f32 = 0.0
 }
 
 pub fn Piece.new(shape: Shape, at: (f32, f32), after: f32, lasts: f32) -> Piece {
@@ -102,6 +106,7 @@ pub fn Piece.new(shape: Shape, at: (f32, f32), after: f32, lasts: f32) -> Piece 
     Piece { shape, at, tall: 0.0, t: -after, until: lasts, mirror: false, follow: .Nothing, span: (at.0 - 90.0, at.0 + 90.0), ends: [false; 2], seed }
 }
 pub fn Piece.mirrored(p: Piece, mirror: bool) -> Piece { Piece { mirror, ..p } }
+pub fn Piece.deeper(p: Piece, deep: f32, deep_was: f32) -> Piece { Piece { deep, deep_was, ..p } }
 pub fn Piece.follows(p: Piece, follow: Follow) -> Piece { Piece { follow, ..p } }
 
 pub struct Ice {
@@ -728,7 +733,7 @@ fn Work.piece(mut w: Work, p: Piece, next: Option<Piece>, place: Place, lib: rik
         .Bed { cover } => { w.bed(p, at, tall, cover) }
         .Spirits => { w.spirits(p, at) }
         .Flurry => { w.flurry(p, at) }
-        .Trail { back, older, spray } => { w.trail(p, at, back / place.k, older, spray, p.at.0 / place.k) }
+        .Trail { back, older, spray } => { w.trail(p, go(at, 0.0, 0.0, p.deep), back / place.k, older, spray, p.at.0 / place.k) }
     }
 }
 
@@ -1558,7 +1563,7 @@ fn thaw(p: Piece, t: f32) -> f32 { smooth(t / 0.12) * (1.0 - smooth((t - p.until
 fn Work.trail(mut w: Work, p: Piece, at: rika.V3, back: f32, older: f32, spray: f32, x: f32) {
     w.broken = 0.0
     let ahead: f32 = if p.mirror { -1.0 } else { 1.0 }
-    let far = go(at, -(back * ahead), 0.0, 0.0)
+    let far = go(at, -(back * ahead), 0.0, p.deep_was - p.deep)
     let new = thaw(p, p.t)
     let old = thaw(p, p.t + older)
     let x2 = x - back * ahead

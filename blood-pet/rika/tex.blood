@@ -289,9 +289,20 @@ priv fn half(cur: [u8], w: u64, h: u64, linear: [f32], back: [u8], mut next: [u8
             let c = (y1 * w + x0) * 4
             let d = (y1 * w + x1) * 4
             let to = (y * nw + x) * 4
+            // What is cut out has a colour nobody sees: it must not come back in the edge of what is left.
+            let (wa, wb, wc, wd) = (cur[a + 3].to_u32(), cur[b + 3].to_u32(), cur[c + 3].to_u32(), cur[d + 3].to_u32())
+            let all = wa + wb + wc + wd
+            if all > 0 && (wa != wb || wa != wc || wa != wd) {
+                let k = 4.0 / all.to_f32()
+                for i in 0..3u64 {
+                    let sum = (linear[cur[a + i].to_u64()] * wa.to_f32() + linear[cur[b + i].to_u64()] * wb.to_f32() + linear[cur[c + i].to_u64()] * wc.to_f32() + linear[cur[d + i].to_u64()] * wd.to_f32()) * k
+                    next[to + i] = back[std.f32.round(std.f32.min(sum, 4.0) * 1024.0).to_u64()]
+                }
+            } else {
             for i in 0..3u64 {
                 let sum = linear[cur[a + i].to_u64()] + linear[cur[b + i].to_u64()] + linear[cur[c + i].to_u64()] + linear[cur[d + i].to_u64()]
                 next[to + i] = back[std.f32.round(sum * 1024.0).to_u64()]
+            }
             }
             next[to + 3] = ((cur[a + 3].to_u32() + cur[b + 3].to_u32() + cur[c + 3].to_u32() + cur[d + 3].to_u32() + 2) / 4).to_u8()
         }
