@@ -6,10 +6,10 @@
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, clamp, cross, curve, dice, dot, finish, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
-import { cord, crystal, fold, gem, ink, line, onPart, pendant, piping, setting, softBow, steps, stroke } from "./enfeites.mjs";
+import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
 import { measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
-import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
+import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { figure } from "./figura.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
@@ -68,7 +68,6 @@ const lie = (p, gap) => {
   return p;
 };
 const locks = hair({ bone, springs, lie });
-const longHair = { pos: locks.back.flatMap((h) => h.pos), skin: locks.back.flatMap((h) => h.skin) };
 
 // ---------------------------------------------------------------- face
 const FACE_PARTS = [0.5, 0, 1, 1];
@@ -336,7 +335,7 @@ const beltPoint = (theta, y, out) => { const ring = ringAt(beltAt(y), theta); co
 for (const [k, wide] of [[1, 0.0021], [5, 0.0023]]) { const { y, out } = BELT[k]; gold.push(piping(steps(56).map((u) => beltPoint(u * 2 * PI % (2 * PI), y, out)), wide, { closed: true, around: 5 })); }
 
 // Where each small part is in its picture.
-const SMALL = { loop: [0, 0, 0.5, 0.25], lining: [0, 0.25, 0.5, 0.5], tail: [0.5, 0, 0.75, 0.5], knot: [0.75, 0, 1, 0.25], gem: [0.75, 0.25, 1, 0.5], petal: [0, 0.5, 0.25, 1], inner: [0.25, 0.5, 0.5, 1], leaf: [0.5, 0.5, 0.75, 1], disc: [0.75, 0.5, 1, 0.75], drop: [0.75, 0.75, 1, 1] };
+const SMALL = { ...RIBBON, petal: [0, 0.5, 0.25, 1], inner: [0.25, 0.5, 0.5, 1], leaf: [0.5, 0.5, 0.75, 1] };
 
 // ---- detached sleeves: closed tubes around the arm that open into bells
 const cloth = pieces(partOf(B, /Shoes/));
@@ -378,20 +377,20 @@ function sleeve(s) {
     const a = u * 2 * PI;
     // Gathers where the cuff holds it, six broad folds where it opens.
     const flute = 0.0085 * open ** 1.7 * cos(a * FLUTES) + 0.0022 * smooth(SLEEVE.cuff, 0.222, out) * (1 - smooth(0.24, 0.34, out)) * cos(a * GATHERS);
-    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)) * (1 - smooth(ROWS - 2, ROWS, index)); // wide at the elbow, where it bends; both layers meet at the hem
+    const radius = (lip ? r - 0.0075 : r + flute) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
     const free = 0.8 * smooth(0.38, 0.47, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
     return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [[[`Sleeve_${s}_0`, 1]], free]]) };
   }, (p) => mul([0, p[1] - profile[ROWS / 2].middle[0], p[2] - profile[ROWS / 2].middle[1]], inward ? -1 : 1));
-  // Below the hem hangs a thin veil in small waves.
+  // From the hem hangs a thin veil in small waves; it moves with it.
   const last = profile[ROWS];
   const veil = sheet(96, 3, (u, v) => {
     const a = u * 2 * PI;
-    const out = last.out - 0.006 + 0.036 * v;
-    const radius = last.r + 0.0085 * cos(a * FLUTES) - 0.0022 + 0.010 * v + 0.0042 * v * cos(a * 24);
+    const out = last.out - 0.0008 + 0.031 * v;
+    const radius = last.r + 0.0085 * cos(a * FLUTES) - 0.0016 + 0.009 * v + 0.0042 * v * cos(a * 24);
     const p = [x0 * out, last.middle[0] + cos(a) * radius, last.middle[1] + sin(a) * radius];
-    return { pos: p, skin: [[`Sleeve_${s}_0`, 0.8], [`J_Bip_${s}_LowerArm`, 0.2]] };
+    return { pos: p, skin: mixSkins([[last.skin, 0.2], [[[`Sleeve_${s}_0`, 1]], 0.8]]) };
   }, (p) => [0, p[1] - last.middle[0], p[2] - last.middle[1]]);
   // The band that holds the sleeve is edged with gold.
   const ringOfGold = (index, more, wide) => piping(steps(32).map((u) => { const { out, middle, r, skin } = profile[index]; const a = u * 2 * PI; const p = [x0 * out, middle[0] + cos(a) * (r + more), middle[1] + sin(a) * (r + more)]; return { at: p, out: [0, cos(a), sin(a)], skin: mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]) }; }), wide, { closed: true, around: 5 });
@@ -516,14 +515,14 @@ const plaits = [];
     const from = [0, y, -0.06];
     return { out: unit([0, 0.05, -1]), at: [0, y, -0.06 - max(reachOf(from, [0, 0, -1], 0.022), 0.05) - 0.003], width: 0.0158 - 0.0009 * i };
   })];
-  plaits.push(...plait(hang, 8, (p) => skinFrom(longHair, p, 10)));
+  plaits.push(...plait(hang, 8, locks.hangs));
   const end = hang.at(-1);
   const tip = Array.from({ length: 5 }, (_, i) => ({ out: end.out, at: add(end.at, [0, -0.016 * i, -0.001 * i]), width: [0.010, 0.015, 0.014, 0.009, 0.002][i] }));
-  plaits.push(...plait(tip, 0.5, (p) => skinFrom(longHair, p, 10)));
+  plaits.push(...plait(tip, 0.5, locks.hangs));
   const normal = [0, 0.05, -1];
   const up = [0, 1, 0];
-  addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16 }, hairGold);
-  addBow({ centre: add(end.at, [0, 0.004, -0.012]), normal, up, size: 0.034, skin: skinFrom(longHair, end.at, 10), tails: 1.5, spread: 0.5, piped: 0.0008 }, hairGold);
+  addBow({ centre: add(knot.at, mul(knot.out, 0.010)), normal, up, size: 0.088, skin: [[HEAD, 1]], tails: 2.1, spread: 0.55, piped: 0.0013, rise: 0.16, rest: ([x, y, z]) => [x, y, z - 0.10 * max(0, knot.at[1] - y)] }, hairGold);
+  addBow({ centre: add(end.at, [0, 0.004, -0.012]), normal, up, size: 0.034, skin: locks.hangs(end.at), tails: 1.5, spread: 0.5, piped: 0.0008 }, hairGold);
 }
 // Crystals of snow in gold on her left temple, opposite the flower.
 for (const [theta, y, size] of [[0.80, 0.102, 0.0150], [0.99, 0.072, 0.0105], [0.72, 0.066, 0.0078]]) {
@@ -573,7 +572,6 @@ for (const [theta, y, size] of [[0.80, 0.102, 0.0150], [0.99, 0.072, 0.0105], [0
 // Two flat tones of each cloth and the colour of the lines drawn on it. `light` is a seam that catches the light.
 const WHITE = { lit: "#f5f3fa", shade: "#d3cce3", ink: "#776e9c" };
 const NAVY = { light: "#6660b0", lit: "#3b3785", shade: "#2a2666", ink: "#15123c" };
-const GOLDEN = ["#6b4319", "#e9bd59", "#f8dc92"];
 const paint = {};
 const draw = (w, h, content, box) => png(sharp(svg(w, h, content, box)));
 const solid = (w, h, content, box) => png(sharp(svg(w, h, content, box)).removeAlpha());
@@ -812,24 +810,10 @@ paint.belt = await solid(1024, 128, `<rect width="1024" height="128" fill="${NAV
     <rect y="436" width="512" height="80" fill="${NAVY.lit}"/><path d="M0 470Q128 486 256 470T512 470V512H0Z" fill="${NAVY.shade}"/>${cord("M0 438H512", 10, GOLDEN)}</g>`, "0 0 512 512");
 }
 {
-  const box = (x, y, w, h, content) => `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${content}</svg>`;
-  // A loop runs from the knot (left) around its end (middle) and back behind: its gathers open from the knot.
-  const gathers = (m) => {
-    const X = (x) => (m > 0 ? x : 100 - x);
-    const run = (y0, y1, x1, w, colour, how) => ink([[X(0), y0], [X(x1 * 0.5), lerp(y0, y1, 0.45)], [X(x1), y1]], w, colour, how);
-    return [[40, 14, 33, 13], [62, 88, 30, 14]].map((a) => run(...a, NAVY.shade, { belly: 0.3, blunt: 0.5 })).join("")
-      + [[38, 9, 30, 2.6], [45, 30, 38, 2.4], [55, 64, 34, 2.4], [63, 92, 27, 2.6]].map((a) => run(...a, NAVY.ink, { belly: 0.4, blunt: 0.8 })).join("");
-  };
-  paint.small = await solid(1024, 1024, `<rect width="1024" height="1024" fill="${NAVY.lit}"/>
-    ${box(0, 0, 512, 256, `<rect width="100" height="100" fill="${NAVY.lit}"/><path d="M50 0Q44 30 47 55T44 100H100V0Z" fill="${NAVY.shade}"/>${gathers(1)}${gathers(-1)}`)}
-    ${box(0, 256, 512, 256, `<rect width="100" height="100" fill="#a79fcb"/><path d="M0 30Q30 40 100 20V0H0Z" fill="#8d84b8"/><path d="M0 50Q30 46 50 30M0 56Q30 62 50 80M100 50Q70 46 50 30" stroke="#554c80" stroke-width="1.6" fill="none"/>`)}
-    ${box(512, 0, 256, 512, `<rect width="100" height="100" fill="${NAVY.lit}"/><path d="M0 0H44Q26 30 34 55T26 100H0Z" fill="${NAVY.shade}"/>${ink([[46, 0], [30, 30], [36, 58], [28, 92]], 4, NAVY.ink, { belly: 0.2, blunt: 0.8 })}${ink([[62, 0], [70, 22], [64, 46]], 3.4, NAVY.ink, { belly: 0.2, blunt: 0.8 })}`)}
-    ${box(768, 0, 256, 256, `<rect width="100" height="100" fill="${NAVY.lit}"/><path d="M0 0H34Q22 50 34 100H0Z" fill="${NAVY.shade}"/>${[30, 48, 68].map((x, k) => ink([[x + 4, 0], [x - 3, 50], [x + 4, 100 - k * 14]], 4, NAVY.ink, { belly: 0.5, blunt: 0.7 })).join("")}`)}
-    ${box(768, 256, 256, 256, `<rect width="100" height="100" fill="#1f0b5e"/><ellipse cx="50" cy="51" rx="43" ry="43" fill="#4a1fb4"/><path d="M50 12L76 30L82 60L62 86H38L18 60L24 30Z" fill="#6a35dc"/><path d="M18 60L38 86H62L82 60L62 66H38Z" fill="#b884ff"/><path d="M38 86H62L56 70H44Z" fill="#e9d0ff"/><path d="M24 30L50 12L76 30L62 42H38Z" fill="#34138c"/><path d="M38 42H62L68 58L50 72L32 58Z" fill="#8450ee"/><path d="M24 30L38 42L32 58L18 60M76 30L62 42L68 58L82 60M32 58L38 86M68 58L62 86" stroke="#d9baff" stroke-width="1.5" fill="none"/><path d="M27 24Q36 14 48 15L40 30L30 34Z" fill="#ffffff"/><circle cx="68" cy="70" r="3.4" fill="#fff"/>`)}
+  paint.small = await solid(1024, 1024, `${ribbonPaint({ ...NAVY, lining: "#a79fcb", liningShade: "#8d84b8" }, VIOLET)}
     ${box(0, 512, 256, 512, `<rect width="100" height="100" fill="#f7f4ff"/><path d="M0 0H100V20Q76 26 66 52Q58 22 50 58Q42 22 34 52Q24 26 0 20Z" fill="#b69ff0"/><path d="M0 0H100V8Q64 12 50 32Q36 12 0 8Z" fill="#7d5fd2"/>${ink([[50, 20], [50, 60], [50, 92]], 3, "#a58de2", { belly: 0.2 })}${ink([[42, 16], [28, 50], [30, 78]], 2.4, "#a58de2")}${ink([[58, 16], [72, 50], [70, 78]], 2.4, "#a58de2")}<path d="M0 20Q14 60 8 100H0Z" fill="#d9cff5"/>`)}
     ${box(256, 512, 256, 512, `<rect width="100" height="100" fill="#d9c9fb"/><path d="M0 0H100V26Q70 26 50 62Q30 26 0 26Z" fill="#8d6fe0"/>${ink([[50, 10], [50, 50], [50, 90]], 4, "#6a4fc0", { belly: 0.2 })}`)}
-    ${box(512, 512, 256, 512, `<rect width="100" height="100" fill="#8cc3bd"/><path d="M0 0H50V100H0Z" fill="#5f9c9c"/>${ink([[50, 0], [50, 50], [50, 98]], 5, "#2f5f63", { belly: 0.1, blunt: 1 })}${[24, 44, 64].map((y) => ink([[50, y], [70, y + 6], [88, y + 20]], 2.4, "#2f5f63")).join("")}`)}
-    ${box(768, 768, 256, 256, `<rect width="100" height="100" fill="#4a1fb4"/><path d="M0 0H42L30 40L44 100H0Z" fill="#2a1078"/><path d="M42 0H62L70 40L52 100L36 40Z" fill="#8450ee"/><path d="M36 44H70L52 100Z" fill="#c79bff"/><path d="M42 8L56 6L60 30L44 34Z" fill="#fff"/>`)}`);
+    ${box(512, 512, 256, 512, `<rect width="100" height="100" fill="#8cc3bd"/><path d="M0 0H50V100H0Z" fill="#5f9c9c"/>${ink([[50, 0], [50, 50], [50, 98]], 5, "#2f5f63", { belly: 0.1, blunt: 1 })}${[24, 44, 64].map((y) => ink([[50, y], [70, y + 6], [88, y + 20]], 2.4, "#2f5f63")).join("")}`)}`);
 }
 
 // ---------------------------------------------------------------- materials
@@ -839,8 +823,6 @@ const material = materials(texture);
 const SKIN = { shade: "#efcfcb", outlineColour: "#4a3238", shift: 0.15, twoSided: false };
 const CLOTH = { made: "cloth", alpha: "OPAQUE", outline: 0.0008, outlineColour: "#4b4368", shift: 0.10, toony: 0.92, shade: "#cdc5e4" };
 const DARK = { ...CLOTH, outlineColour: "#131033", shade: "#a099cc" };
-const METAL = { made: "metal", alpha: "OPAQUE", twoSided: false, outline: 0.0006, outlineColour: "#4a2d12", shift: 0, toony: 0.8, shade: "#b87a3e" };
-const JEWEL = { made: "eye", alpha: "OPAQUE", twoSided: false, outline: 0.0004, outlineColour: "#1f0b5e", shade: "#ffffff" };
 const HAIR = { made: "hair", light: "hairLight", alpha: "OPAQUE", twoSided: false, shade: "#c9bfe0", outline: 0.0007, outlineColour: "#564d70", shift: 0.10, toony: 0.9 };
 const shared = {
   faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f3e6ee" }),

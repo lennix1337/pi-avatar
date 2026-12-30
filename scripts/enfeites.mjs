@@ -1,5 +1,5 @@
 // Trims and cloth drawn by hand: piping, soft bows, set gems, and the strokes that make a fold.
-import { add, clamp, cross, curve, finish, lerp, mixSkins, mul, sheet, smooth, sub, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, lerp, mixSkins, mul, sheet, smooth, sub, unit } from "./pano.mjs";
 
 const { PI, sin, cos, hypot, min, max, floor, abs, sqrt } = Math;
 
@@ -78,6 +78,30 @@ export function onPart(part, [u, v]) {
   return { at: mixOf(part.pos), out: unit(mixOf(part.nor)), skin: mixSkins(t.map((k, i) => [part.skin[k], w[i] + 1e-6])) };
 }
 const frameOf = (centre, normal, up) => { const side = unit(cross(up, normal)); const top = cross(normal, side); return (x, y, z) => add(centre, add(add(mul(side, x), mul(top, y)), mul(normal, z))); };
+/** A roll of fur along a line of { at, out, skin }, drawn as anime draws it: round tufts with a clean edge, side by side. `up` is across the line. */
+export const furRoll = (points, { thick, high, up = [0, 1, 0], tufts = 24 }) => {
+  const last = points.length - 1;
+  const middle = [];
+  return sheet(tufts * 4, 10, (u, v) => {
+    const x = u * last;
+    const i = min(floor(x), last - 1);
+    const [a, b] = [points[i], points[i + 1]];
+    const mid = a.at.map((q, k) => lerp(q, b.at[k], x - i));
+    const out = unit(a.out.map((q, k) => lerp(q, b.out[k], x - i)));
+    const turn = v * 2 * PI;
+    const lump = 0.86 + 0.30 * abs(sin(u * tufts * PI + 0.9 * sin(turn))) ** 0.7;
+    middle.push(mid);
+    return { pos: add(mid, add(mul(out, cos(turn) * thick * lump), mul(up, sin(turn) * high * lump))), uv: [(u * tufts * 0.25) % 1.0001, v], skin: x - i < 0.5 ? a.skin : b.skin };
+  }, (p, i) => sub(p, middle[i]));
+};
+/** A ball of the same fur. */
+export const furBall = (centre, r, skin) => sheet(28, 16, (u, v) => {
+  const [a, b] = [u * 2 * PI, v * PI];
+  const lump = 0.90 + 0.22 * (abs(sin(a * 3.5 + 1.2 * cos(b * 3))) * abs(sin(b * 4))) ** 0.7;
+  return { pos: add(centre, [cos(a) * sin(b) * r * lump, cos(b) * r * lump, sin(a) * sin(b) * r * lump]), uv: [u, v], skin };
+}, (p) => sub(p, centre));
+/** The picture of fur: one tone, and the short curved strokes of a few tufts. */
+export const furPaint = ({ lit, shade, ink: dark }) => `<rect width="256" height="128" fill="${lit}"/><path d="M0 92Q32 78 64 92T128 92T192 92T256 92V128H0Z" fill="${shade}"/>${[[30, 28, 14], [94, 46, -12], [150, 22, 12], [214, 50, -14], [62, 74, 10], [182, 78, -10]].map(([x, y, d]) => ink([[x, y], [x + d * 0.7, y + 5], [x + d, y + 17]], 3.4, dark)).join("")}`;
 /** A cabochon: `rx` and `ry` half its size, `high` its back. The picture lies on it as seen from the front. */
 export function gem(centre, normal, up, rx, ry, high, skin, box = [0, 0, 1, 1], columns = 20, rows = 5) {
   const place = frameOf(centre, normal, up);
@@ -148,6 +172,38 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
   }, () => normal));
   return { cloth, cords };
 }
-/** Closes a sheet of cloth: its other side, a little behind, with its own place in the picture. */
-export const lined = (part, gap, uvOf = (uv) => uv) => finish({ ...part, pos: part.pos.map((p, i) => sub(p, mul(part.nor[i], gap))), uv: part.uv.map(uvOf), idx: [...part.idx] }, (_, i) => mul(part.nor[i], -1));
 export const steps = (n) => Array.from({ length: n + 1 }, (_, i) => i / n);
+
+// ---------------------------------------------------------------- what trims are made of
+/** The options of a material for gold, for silver and for gems. */
+export const METAL = { made: "metal", alpha: "OPAQUE", twoSided: false, outline: 0.0006, outlineColour: "#4a2d12", shift: 0, toony: 0.8, shade: "#b87a3e" };
+export const PALE_METAL = { ...METAL, outlineColour: "#2c3558", shade: "#8b96c0" };
+export const JEWEL = { made: "eye", alpha: "OPAQUE", twoSided: false, outline: 0.0004, outlineColour: "#1f0b5e", shade: "#ffffff" };
+/** Line, body and lit half of a drawn cord. */
+export const GOLDEN = ["#6b4319", "#e9bd59", "#f8dc92"];
+export const SILVERY = ["#3a4670", "#c3cde6", "#f4f7ff"];
+
+// ---------------------------------------------------------------- the picture of a ribbon and its gem
+/** A part of a picture drawn in a square of 100. */
+export const box = (x, y, w, h, content) => `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${content}</svg>`;
+/** Where the ribbon and the gems are in the picture that `ribbonPaint` draws, 1024 wide. The lower half is free, but for the last quarter. */
+export const RIBBON = { loop: [0, 0, 0.5, 0.25], lining: [0, 0.25, 0.5, 0.5], tail: [0.5, 0, 0.75, 0.5], knot: [0.75, 0, 1, 0.25], gem: [0.75, 0.25, 1, 0.5], drop: [0.75, 0.75, 1, 1] };
+/** The tones of a gem, from its rim to the light that gathers at its foot. */
+export const VIOLET = { rim: "#1f0b5e", deep: "#34138c", body: "#4a1fb4", face: "#6a35dc", table: "#8450ee", light: "#b884ff", pale: "#e9d0ff" };
+export const AQUA = { rim: "#0e3f6e", deep: "#1a5f98", body: "#2b84bd", face: "#46a8d8", table: "#6cc4e8", light: "#a4e6f8", pale: "#e4fbff" };
+export function ribbonPaint({ lit, shade, ink: dark, lining, liningShade }, stone) {
+  // A loop runs from the knot (left) around its end (middle) and back behind: its gathers open from the knot.
+  const gathers = (m) => {
+    const X = (x) => (m > 0 ? x : 100 - x);
+    const run = (y0, y1, x1, w, colour, how) => ink([[X(0), y0], [X(x1 * 0.5), lerp(y0, y1, 0.45)], [X(x1), y1]], w, colour, how);
+    return [[40, 14, 33, 13], [62, 88, 30, 14]].map((a) => run(...a, shade, { belly: 0.3, blunt: 0.5 })).join("")
+      + [[38, 9, 30, 2.6], [45, 30, 38, 2.4], [55, 64, 34, 2.4], [63, 92, 27, 2.6]].map((a) => run(...a, dark, { belly: 0.4, blunt: 0.8 })).join("");
+  };
+  return `<rect width="1024" height="1024" fill="${lit}"/>
+    ${box(0, 0, 512, 256, `<rect width="100" height="100" fill="${lit}"/><path d="M50 0Q44 30 47 55T44 100H100V0Z" fill="${shade}"/>${gathers(1)}${gathers(-1)}`)}
+    ${box(0, 256, 512, 256, `<rect width="100" height="100" fill="${lining}"/><path d="M0 30Q30 40 100 20V0H0Z" fill="${liningShade}"/><path d="M0 50Q30 46 50 30M0 56Q30 62 50 80M100 50Q70 46 50 30" stroke="${dark}" stroke-width="1.6" fill="none"/>`)}
+    ${box(512, 0, 256, 512, `<rect width="100" height="100" fill="${lit}"/><path d="M0 0H44Q26 30 34 55T26 100H0Z" fill="${shade}"/>${ink([[46, 0], [30, 30], [36, 58], [28, 92]], 4, dark, { belly: 0.2, blunt: 0.8 })}${ink([[62, 0], [70, 22], [64, 46]], 3.4, dark, { belly: 0.2, blunt: 0.8 })}`)}
+    ${box(768, 0, 256, 256, `<rect width="100" height="100" fill="${lit}"/><path d="M0 0H34Q22 50 34 100H0Z" fill="${shade}"/>${[30, 48, 68].map((x, k) => ink([[x + 4, 0], [x - 3, 50], [x + 4, 100 - k * 14]], 4, dark, { belly: 0.5, blunt: 0.7 })).join("")}`)}
+    ${box(768, 256, 256, 256, `<rect width="100" height="100" fill="${stone.rim}"/><ellipse cx="50" cy="51" rx="43" ry="43" fill="${stone.body}"/><path d="M50 12L76 30L82 60L62 86H38L18 60L24 30Z" fill="${stone.face}"/><path d="M18 60L38 86H62L82 60L62 66H38Z" fill="${stone.light}"/><path d="M38 86H62L56 70H44Z" fill="${stone.pale}"/><path d="M24 30L50 12L76 30L62 42H38Z" fill="${stone.deep}"/><path d="M38 42H62L68 58L50 72L32 58Z" fill="${stone.table}"/><path d="M24 30L38 42L32 58L18 60M76 30L62 42L68 58L82 60M32 58L38 86M68 58L62 86" stroke="${stone.light}" stroke-width="1.5" fill="none"/><path d="M27 24Q36 14 48 15L40 30L30 34Z" fill="#ffffff"/><circle cx="68" cy="70" r="3.4" fill="#fff"/>`)}
+    ${box(768, 768, 256, 256, `<rect width="100" height="100" fill="${stone.body}"/><path d="M0 0H42L30 40L44 100H0Z" fill="${stone.deep}"/><path d="M42 0H62L70 40L52 100L36 40Z" fill="${stone.table}"/><path d="M36 44H70L52 100Z" fill="${stone.light}"/><path d="M42 8L56 6L60 30L44 34Z" fill="#fff"/>`)}`;
+}

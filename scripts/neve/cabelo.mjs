@@ -11,7 +11,7 @@ const about = (x, by) => x + (random() * 2 - 1) * by;
 
 export const HEAD = "J_Bip_C_Head";
 export const SKULL = [0, 1.412, -0.022];
-const SIDE = 0.106, UP = 0.122, FRONT = 0.123, BACK = 0.128;
+const SIDE = 0.106, UP = 0.127, FRONT = 0.123, BACK = 0.128;
 /** A point of her hair on the head: `theta` around from the front to her left, `rise` from the ears to the crown, both in radians. */
 export const onHead = (theta, rise, lift = 0) => {
   const [x, y, z] = [sin(theta) * cos(rise), sin(rise), cos(theta) * cos(rise)];
@@ -35,8 +35,9 @@ const BAND_AT = 0.2;
 /**
  * `line`: points from root to tip. `wide`: half its width at the widest. `root`: how much of that it has at the root; `full`: where it is
  * widest; `taper`: 1 ends in a straight point, less in a fuller one. `thick`: the height of its back. `lie(p)`: moves a point off her body.
+ * `loose(at)`: for a lock with bones of its own, gives its skin from the line it lies on.
  */
-function lock({ line, wide, root = 0.45, full = 0.42, taper = 0.85, thick = wide * 0.34, rows = 24, columns = 5, box, inner = within(0), skin, lie = (p) => p, twist = 0, band = true, wrap = 0.11, tip = 1 }) {
+function lock({ line, wide, root = 0.45, full = 0.42, taper = 0.85, thick = wide * 0.34, rows = 24, columns = 5, box, inner = within(0), skin, lie = (p) => p, twist = 0, band = true, wrap = 0.11, tip = 1, loose }) {
   // Even steps along the line.
   let fine = Array.from({ length: 161 }, (_, i) => curve(line, i / 160));
   for (let pass = 0; pass < 40; pass++) fine = fine.map((p, i) => (i && i < 160 ? mul(add(add(fine[i - 1], fine[i + 1]), mul(p, 2)), 0.25) : p));
@@ -93,12 +94,13 @@ function lock({ line, wide, root = 0.45, full = 0.42, taper = 0.85, thick = wide
   finish(part, (_, i) => heads[i]);
   // Light rolls over the whole head and only then over each lock.
   part.nor = part.nor.map((m, i) => unit(add(mul(m, 0.42), mul(heads[i], 0.58))));
-  part.skin = part.pos.map((p, i) => skin(p, floor(i / n) / rows));
+  const wears = loose ? loose(at) : skin;
+  part.skin = part.pos.map((p, i) => wears(p, step(floor(i / n))));
   return part;
 }
 
 // ---------------------------------------------------------------- the whole head
-/** `bone(name, parent, at)` and `springs` take her chains; `lie(p, gap)` moves a point off her body. */
+/** `bone(name, parent, at)` and `springs` take her chains; `lie(p, gap)` moves a point off her body. `hangs(p)` is the skin of what hangs down the middle of her back. */
 export function hair({ bone, springs, lie }) {
   const front = [], back = [], inner = [];
   /** Weights along a chain, by height. */
@@ -117,6 +119,23 @@ export function hair({ bone, springs, lie }) {
     return (y) => strand(names, places.map((p) => p[1]), y);
   };
 
+  /**
+   * Bones for one loose lock, from where it leaves the others (`from`, 0..1) to its tip, softer towards the tip. `on`: the hair it grows from,
+   * { skin(p), joint(p) }; without it, her head.
+   */
+  let count = 0;
+  const looseFrom = (from, joints = 5, { stiffness = 0.75, gravity = 0.10, radius = 0.018, on } = {}) => (at) => {
+    const id = count++;
+    const places = Array.from({ length: joints }, (_, k) => lerp(from, 0.98, k / (joints - 1)));
+    const names = places.map((v, k) => bone(`Hair_Loose${id}_${k}`, k ? `Hair_Loose${id}_${k - 1}` : on?.joint(at(v)) ?? HEAD, at(v)));
+    springs.push({ name: "Hair", colliderGroups: ["upper"], joints: names.map((node, k) => (k === joints - 1 ? { node } : { node, hitRadius: radius, stiffness: stiffness * (1 - 0.6 * (k / (joints - 1))), gravityPower: gravity, gravityDir: [0, -1, 0], dragForce: 0.36 })) });
+    // Weights go by the place along the lock; `strand` counts downwards.
+    return (p, v) => {
+      const own = strand(names, places.map((x) => -x), -v);
+      return on ? mixSkins(own.map(([name, much]) => [name === HEAD ? on.skin(p) : [[name, 1]], much])) : own;
+    };
+  };
+
   // ---- behind: x and z of her long hair at each height; `s` runs from -1, behind her right ear, to 1
   const REACH = [[0.64, 0.255], [0.74, 0.300], [0.84, 0.318], [0.94, 0.296], [1.04, 0.244], [1.14, 0.182], [1.24, 0.132], [1.32, 0.106], [1.40, 0.099]];
   const DEPTH = [[0.64, -0.290], [0.74, -0.325], [0.84, -0.336], [0.94, -0.312], [1.04, -0.264], [1.14, -0.210], [1.24, -0.174], [1.32, -0.156], [1.40, -0.150]];
@@ -130,6 +149,9 @@ export function hair({ bone, springs, lie }) {
   const middleChain = chain([...[1, 2, 3, 4, 5, 6].map((k) => `J_Sec_Hair${k}_05`), "J_Sec_Hair6_05_end"], HEIGHTS.map((y) => behind(0, y)), { ...JOINT, hitRadius: 0.07 });
   const [leftChain, rightChain] = [["L", 0.74], ["R", -0.74]].map(([name, s]) => chain(HEIGHTS.map((_, k) => `Hair_Back${name}_${k}`), HEIGHTS.map((y) => behind(s, y)), JOINT));
   const backSkin = (s) => (p) => { const f = smooth(0.12, 0.74, abs(s)); return mixSkins([[middleChain(p[1]), 1 - f + 1e-6], [(s > 0 ? leftChain : rightChain)(p[1]), f + 1e-6]]); };
+
+  /** The long hair at `s`, for a loose lock to grow from. */
+  const grows = (s) => ({ skin: backSkin(s), joint: ([, y]) => { const k = max(0, HEIGHTS.findLastIndex((h) => y <= h)); return abs(s) < 0.43 ? `J_Sec_Hair${min(k + 1, 6)}_05` : `Hair_Back${s > 0 ? "L" : "R"}_${min(k, 5)}`; } });
 
   /** From the crown over the head, then down her back. `wave`: how far it swings to the sides; `phase`: where. */
   const longLine = (s, end, { lift = 0, wave = 0.012, phase = 0, from = 1.5, flick = 0 }) => {
@@ -171,14 +193,14 @@ export function hair({ bone, springs, lie }) {
       const s = lerp(-1.0, 1.0, i / (INNER - 1));
       inner.push(lock({ line: longLine(s, 0.745 + 0.07 * abs(s) + [0, 0.05, 0.02][i % 3], { lift: -0.014, from: 0.88, wave: 0.020, phase: s * 1.6 + 1.1 }), wide: 0.064, full: 0.64, root: 0.7, taper: 0.8, rows: 20, columns: 3, box: within(i), inner: within(i + 1), skin: backSkin(s), thick: 0.007, band: false }));
     }
-    // Three locks lie on the others.
-    [[-0.62, 0.98, 0.028], [0.30, 1.06, 0.026], [0.80, 0.93, 0.030]].forEach(([s, end, wide], i) => {
-      back.push(lock({ line: longLine(s, end, { lift: 0.010, wave: 0.020, phase: s * 1.6 + 0.5 * i, flick: 0.014 }), wide, full: 0.6, root: 0.5, taper: 0.95, rows: 24, columns: 4, box: outside(i * 3 + 1), inner: within(i), skin: backSkin(s), thick: 0.0085 }));
+    // Locks of the upper layer lie on the others, each with its own swing or with that of the hair under it.
+    [[-0.90, 0.92, 0.027, 0.019], [-0.62, 1.05, 0.024, 0.025], [-0.34, 0.90, 0.029, 0.020], [0.30, 1.03, 0.026, 0.024], [0.52, 0.86, 0.029, 0.018], [0.72, 1.07, 0.023, 0.026], [0.94, 0.90, 0.027, 0.019]].forEach(([s, end, wide, lift], i) => {
+      back.push(lock({ line: longLine(s, end, { lift, wave: 0.024, phase: s * 1.6 + 0.35 * i, flick: 0.022 }), wide, full: 0.6, root: 0.5, taper: 0.95, rows: 24, columns: 4, box: outside(i * 3 + 1), inner: within(i), skin: backSkin(s), thick: 0.0085, loose: looseFrom(0.52, 4, { stiffness: 0.7, radius: 0.03, on: grows(s) }) }));
     });
     // Behind each ear a lock turns out at her shoulder.
-    for (const m of [1, -1]) back.push(lock({ line: longLine(m * 1.07, m > 0 ? 1.06 : 1.10, { lift: 0.006, wave: 0.014, phase: m * 2.2, flick: 0.018 }), wide: 0.024, full: 0.55, taper: 0.95, rows: 22, columns: 4, box: outside(m > 0 ? 1 : 3), inner: within(1), skin: backSkin(m * 1.07) }));
+    for (const m of [1, -1]) back.push(lock({ line: longLine(m * 1.07, m > 0 ? 1.06 : 1.10, { lift: 0.006, wave: 0.014, phase: m * 2.2, flick: 0.018 }), wide: 0.024, full: 0.55, taper: 0.95, rows: 22, columns: 4, box: outside(m > 0 ? 1 : 3), inner: within(1), skin: backSkin(m * 1.07), loose: looseFrom(0.50, 4, { radius: 0.03, on: grows(m * 1.07) }) }));
     for (const [s, end, phase] of [[-0.98, 0.80, 1.2], [-0.50, 0.70, 2.6], [0.42, 0.73, 0.4], [1.02, 0.76, 2.0]]) {
-      back.push(lock({ line: longLine(s, end, { lift: 0.012, from: 0.22, wave: 0.030, phase, flick: 0.024 }), wide: 0.0048, full: 0.6, root: 0.2, taper: 1, rows: 22, columns: 2, box: FINE, inner: FINE, skin: backSkin(s), thick: 0.003, band: false }));
+      back.push(lock({ line: longLine(s, end, { lift: 0.012, from: 0.22, wave: 0.030, phase, flick: 0.024 }), wide: 0.0048, full: 0.6, root: 0.2, taper: 1, rows: 22, columns: 2, box: FINE, inner: FINE, skin: backSkin(s), thick: 0.003, band: false, loose: looseFrom(0.30, 5, { stiffness: 0.5, gravity: 0.08, radius: 0.03, on: grows(s) }) }));
     }
   }
 
@@ -196,9 +218,11 @@ export function hair({ bone, springs, lie }) {
     front.push(lock({ line: [...temple(1.22, 0.005), ...fall(main)], wide: 0.0265, full: 0.58, root: 0.6, taper: 0.9, rows: 30, box: outside(m > 0 ? 0 : 2), inner: within(0), skin: own, lie: rest(0.020), thick: 0.008 }));
     front.push(lock({ line: [...temple(1.02, 0.005), ...fall([[0.092, 1.370, 0.054], [0.086, 1.325, 0.062], [0.086, 1.280, 0.062], [0.094, 1.235, 0.066], [0.096, 1.185, 0.086], [0.086, m > 0 ? 1.150 : 1.120, 0.098]])], wide: 0.0185, full: 0.5, root: 0.6, taper: 1, rows: 26, box: outside(m > 0 ? 3 : 4), inner: within(1), skin: own, lie: rest(0.024), thick: 0.0065 }));
     front.push(lock({ line: [...temple(1.40, 0.003), ...fall([[0.104, 1.385, 0.022], [0.103, 1.325, 0.018], [0.110, 1.275, 0.022], [0.124, 1.225, 0.030], [0.134, m > 0 ? 1.150 : 1.170, 0.040]])], wide: 0.0200, full: 0.5, root: 0.6, taper: 0.95, rows: 24, box: outside(m > 0 ? 4 : 1), inner: within(0), skin: own, lie: rest(0.016), thick: 0.007 }));
+    // A tuft over the temple, on top of the others.
+    front.push(lock({ line: [onHead(m * 0.70, 1.05, 0.004), onHead(m * 0.84, 0.70, 0.010), onHead(m * 0.92, 0.36, 0.014), ...fall([[0.099, 1.410, 0.050], [0.102, 1.375, 0.050], [0.094, m > 0 ? 1.335 : 1.345, 0.058]])], wide: 0.0125, full: 0.5, root: 0.4, taper: 1, rows: 20, columns: 4, box: outside(m > 0 ? 1 : 3), inner: within(1), skin: own, thick: 0.0052, band: false, tip: 0.76 }));
     // Two thin ones that leave the group.
-    front.push(lock({ line: [...temple(0.94, 0.009).slice(2), ...fall([[0.084, 1.360, 0.066], [0.076, 1.315, 0.074], [0.080, 1.270, 0.074], [0.074, m > 0 ? 1.225 : 1.24, 0.082]])], wide: 0.0055, full: 0.5, root: 0.3, taper: 1, rows: 24, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.020), thick: 0.003, band: false }));
-    front.push(lock({ line: fall([[0.103, 1.36, 0.032], [0.106, 1.30, 0.044], [0.122, 1.225, 0.062], [0.138, 1.150, 0.086], [0.126, 1.080, 0.112], [0.138, m > 0 ? 1.045 : 1.02, 0.120]]), wide: 0.0048, full: 0.5, root: 0.2, taper: 1, rows: 24, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.022), thick: 0.003, band: false }));
+    front.push(lock({ line: [...temple(0.94, 0.009).slice(2), ...fall([[0.084, 1.360, 0.066], [0.076, 1.315, 0.074], [0.080, 1.270, 0.074], [0.074, m > 0 ? 1.225 : 1.24, 0.082]])], wide: 0.0055, full: 0.5, root: 0.3, taper: 1, rows: 24, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.020), thick: 0.003, band: false, loose: looseFrom(0.42, 4, { stiffness: 0.6, radius: 0.010 }) }));
+    front.push(lock({ line: fall([[0.103, 1.36, 0.032], [0.106, 1.30, 0.044], [0.122, 1.225, 0.062], [0.138, 1.150, 0.086], [0.126, 1.080, 0.112], [0.138, m > 0 ? 1.045 : 1.02, 0.120]]), wide: 0.0048, full: 0.5, root: 0.2, taper: 1, rows: 24, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.022), thick: 0.003, band: false, loose: looseFrom(0.04, 5, { stiffness: 0.55, radius: 0.012 }) }));
   }
 
   // ---- the fringe: a long lock between her eyes, others that part to the sides
@@ -221,21 +245,25 @@ export function hair({ bone, springs, lie }) {
       const root = [1.5, 1.22, 0.92, 0.62, 0.36].map((rise) => onHead((theta * 0.92 + 0.05) * smooth(1.9, 0.7, rise) * 1.12, rise, lift * smooth(1.5, 0.9, rise)));
       front.push(lock({ line: [...root, ...fall.map(([x, y]) => face(x, y, lift))], wide, full: 0.50, root: 0.55, taper: 0.88, rows: 40, columns: 4, box: fall.length > 3 ? outside(i) : overFace(i), inner: within(i), skin: (p) => skin(p[1]), thick: 0.0052 }));
     });
-    for (const [x0, fall, wide] of [[0.034, [[0.036, 1.416], [0.041, 1.396], [0.037, 1.376]], 0.0034], [-0.054, [[-0.058, 1.412], [-0.055, 1.388], [-0.046, 1.366]], 0.0034]]) {
+    for (const [x0, fall, wide] of [[0.064, [[0.070, 1.412], [0.074, 1.388], [0.069, 1.358]], 0.0034], [-0.066, [[-0.073, 1.412], [-0.077, 1.386], [-0.071, 1.352]], 0.0034]]) {
       const theta = Math.asin(x0 / SIDE);
       front.push(lock({ line: [...[0.92, 0.62, 0.36].map((rise) => onHead(theta, rise, 0.011)), ...fall.map(([x, y]) => face(x, y, 0.011))], wide, full: 0.5, root: 0.3, taper: 1, rows: 16, columns: 2, box: FINE, inner: FINE, skin: (p) => skin(p[1]), thick: 0.0022, band: false }));
     }
+    // Short tufts overlap at the crown and lift off it a little at their ends.
+    for (const [theta, turn, low, wide] of [[-0.50, -0.22, 0.50, 0.0125], [0.16, 0.20, 0.60, 0.0105], [0.70, 0.26, 0.40, 0.0130], [1.40, 0.22, 0.36, 0.0135], [-1.20, -0.26, 0.42, 0.0130], [-1.90, -0.20, 0.34, 0.0140], [2.25, 0.18, 0.50, 0.0135], [-2.55, -0.16, 0.56, 0.0130]]) {
+      front.push(lock({ line: [0, 0.3, 0.6, 0.85, 1].map((t) => onHead(theta + turn * t ** 1.6, lerp(1.40, low, t), 0.002 + 0.0085 * smooth(0, 0.6, t) + 0.0035 * t ** 4)), wide, full: 0.55, root: 0.45, taper: 0.95, rows: 16, columns: 4, box: outside(Math.round(abs(theta) * 7)), inner: outside(0), skin: () => [[HEAD, 1]], thick: 0.0040, band: false, tip: 0.72 }));
+    }
     // One lock at the crown does not obey.
-    front.push(lock({ line: [onHead(-0.4, 1.38, -0.004), [-0.014, 1.543, 0.006], [-0.006, 1.553, 0.024], [0.010, 1.553, 0.042], [0.022, 1.545, 0.054]], wide: 0.0036, full: 0.45, root: 0.5, taper: 1, rows: 18, columns: 3, box: FINE, inner: FINE, skin: () => [[HEAD, 1]], thick: 0.003, band: false }));
+    front.push(lock({ line: [onHead(-0.4, 1.38, -0.004), [-0.014, 1.550, 0.006], [-0.006, 1.560, 0.024], [0.010, 1.560, 0.042], [0.022, 1.551, 0.054]], wide: 0.0036, full: 0.45, root: 0.5, taper: 1, rows: 18, columns: 3, box: FINE, inner: FINE, skin: () => [[HEAD, 1]], thick: 0.003, band: false, loose: looseFrom(0.12, 3, { stiffness: 1.1, gravity: 0 }) }));
   }
-  return { front, back: back.filter((p) => !p.lilac), inner: [...inner, ...back.filter((p) => p.lilac)] };
+  return { hangs: backSkin(0), front, back: back.filter((p) => !p.lilac), inner: [...inner, ...back.filter((p) => p.lilac)] };
 }
 
 // ---------------------------------------------------------------- paint
 /** Flat paint: `hair` is the colour and the few lines, `hairLight` the small ovals of light in a row around her head, on black. */
 export async function hairPaint() {
   const [W, H, C] = [256 * COLUMNS, 2048, 256];
-  const [LIT, INK] = ["#e7e4f1", "#6c6388"];
+  const [LIT, SHADE, INK] = ["#e7e4f1", "#c5b9de", "#6c6388"];
   const [INNER, INNER_INK] = ["#d3cce1", "#6c6190"];
   const column = (k, content) => `<svg x="${k * C}" y="0" width="${C}" height="${H}" viewBox="0 0 ${C} ${H}">${content}</svg>`;
   const line = (wide, ...points) => ink(points, wide, INK, { belly: 0.45, blunt: 0.25 });
@@ -252,13 +280,17 @@ export async function hairPaint() {
     line(8, [122, 2030], [150, 1800], [138, 1500]), line(8, [134, 2030], [104, 1840], [110, 1620]) + line(7, [120, 520], [132, 760], [128, 980]),
     line(8, [120, 2030], [152, 1820], [146, 1580]), line(8, [138, 2030], [112, 1780], [120, 1540]) + line(7, [150, 420], [142, 700], [146, 940]),
   ];
-  const picture = svg(W, H, `<defs>${linearGradient("f", [[0, LIT], [0.72, LIT], [0.97, "#fde9df"], [1, "#fde9df"]])}</defs><rect width="${W}" height="${H}" fill="${LIT}"/><rect x="${C * 8}" width="${C * 4}" height="${H}" fill="url(#f)"/>
+  // Where a lock goes under its neighbour it is in shade, along one edge and wider towards the tip.
+  const under = [0, 1, 2, 3, 4].map((k) => { const [x, y, m] = [k % 2 ? C : 0, 980 + 90 * ((k * 2) % 5), k % 2 ? -1 : 1]; return `<path d="M${x} ${y}Q${x + m * 26} ${(y + H) / 2} ${x + m * (84 + 8 * k)} ${H}H${x}Z" fill="${SHADE}"/><path d="M${x} 0H${x + m * 44}Q${x + m * 34} 420 ${x} 700Z" fill="${SHADE}"/>`; });
+  const picture = svg(W, H, `<defs>${linearGradient("f", [[0, LIT], [0.72, LIT], [0.97, "#fde9df"], [1, "#fde9df"]])}${linearGradient("e", [[0, "#c3aef0", 0], [0.55, "#c6b4f2", 0.75], [1, "#aad3f7"]])}</defs><rect width="${W}" height="${H}" fill="${LIT}"/><rect x="${C * 8}" width="${C * 4}" height="${H}" fill="url(#f)"/>
     ${fringe.map((list, k) => column(8 + k, list)).join("")}<rect x="${C * 5}" width="${C * 2}" height="${H}" fill="${INNER}"/>
-    ${locks.map((list, k) => column(k, list)).join("")}
+    ${locks.map((list, k) => column(k, `${under[k]}<rect y="1560" width="${C}" height="488" fill="url(#e)"/>${list}`)).join("")}<rect x="${C * 7}" y="1560" width="${C}" height="488" fill="url(#e)"/>
     ${[0, 1].map((k) => column(5 + k, ink([[120 + k * 20, 2010], [140 - k * 50, 1600], [130, 1100]], 9, INNER_INK, { belly: 0.45, blunt: 0.25 }))).join("")}`);
   const y = BAND_AT * H;
   const oval = (x, up, wide, high) => `<ellipse cx="${x}" cy="${y + up}" rx="${wide}" ry="${high}"/>`;
-  const ovals = [oval(104, 0, 15, 58) + oval(150, 34, 9, 30), oval(140, 10, 13, 48), oval(96, 20, 9, 32) + oval(132, -6, 16, 62), oval(120, 4, 12, 44), oval(150, 0, 14, 54) + oval(112, 30, 8, 26)];
-  const light = svg(W / 2, H / 2, `<rect width="${W}" height="${H}" fill="#000"/><filter id="s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><g fill="#b4b0b8" filter="url(#s)">${ovals.map((o, k) => column(k, o)).join("")}${[0, 1, 2, 3].map((k) => column(8 + k, ovals[k + 1])).join("")}</g>`, `0 0 ${W} ${H}`);
+  // They stand in twos and threes, each of its own size, with hair between the groups.
+  const ovals = [oval(92, 6, 10, 40) + oval(124, -8, 7, 25) + oval(150, 20, 4.5, 14), "", oval(118, 0, 9, 34) + oval(148, 14, 5, 17), "", oval(134, 4, 6, 22)];
+  const overBrow = [oval(112, -4, 11, 42) + oval(146, 12, 6, 20), "", oval(96, 6, 8, 30) + oval(126, -8, 11, 40) + oval(154, 16, 5, 15), oval(128, 4, 5.5, 19)];
+  const light = svg(W / 2, H / 2, `<rect width="${W}" height="${H}" fill="#000"/><filter id="s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><g fill="#b4b0b8" filter="url(#s)">${ovals.map((o, k) => column(k, o)).join("")}${overBrow.map((o, k) => column(8 + k, o)).join("")}</g>`, `0 0 ${W} ${H}`);
   return { hair: await png(sharp(picture).removeAlpha()), hairLight: await png(sharp(light).removeAlpha()) };
 }
