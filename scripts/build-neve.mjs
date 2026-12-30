@@ -91,7 +91,7 @@ const FACE = {
   },
   brow: { colour: "#6f5f86", thick: 2.0, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.2, 13.6]], [[3.2, 13.6], [7.8, 14.2], [11.6, 16.2]]] },
+  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.4, 13.5], [-0.4, 13.35]], [[0.4, 13.35], [3.4, 13.5], [7.8, 14.2], [11.6, 16.2]]] },
   fangs: [366],
   skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };

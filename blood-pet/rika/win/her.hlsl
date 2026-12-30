@@ -168,7 +168,7 @@ float4 shade(VsOut i, bool front) {
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         // Of the shade of her fringe only a narrow band is left on her brow, however she bends her head: her eyes stay in the light, as they
         // are drawn. `spare.x`: how much less than that, for a fringe that goes over into her skin.
-        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 3) : reached(i.at, n, 0.004, max(1, spare.z)));
+        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 1) : reached(i.at, n, 0.004, max(1, spare.z)));
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;

@@ -13,9 +13,9 @@ const MM = 116; // millimetres in one radian of her head
  * and the last are its edges. `hem(theta)`: the rise where it ends; `ends`: for each piece, [how much further it goes, where its tip is from -1 to 1], and `round`: how much
  * shorter it is at its sides; `sweep(theta)`: how far
  * it is combed to a side on its way down; combed hair opens in the middle of a slit and closes at its end;
- * `root`: how much further round her head its first piece begins, where the parting is. `fades`: it goes over into her skin, and its hem has no line. `skin(point)`: its weights.
+ * `root`: how much further round her head its first piece begins, where the parting is. `skin(point)`: its weights.
  */
-export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, root = 0, fades = false, skin }) {
+export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, root = 0, skin }) {
   const [COLUMNS, ROWS] = [6, 26];
   const wide = max(...slits.map(([t]) => abs(t)));
   return slits.slice(1).map((right, i) => {
@@ -26,15 +26,15 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
         const [u, v] = [c / COLUMNS, 1 - (1 - r / ROWS) ** 1.25];
         const x = 2 * u - 1;
         const mid = lerp(left[0], right[0], u);
-        // Every piece is longest near its tip, and round on both sides of it. The inside carries the line: where the piece fades, it ends sooner.
+        // Every piece is longest near its tip, and round on both sides of it.
         const [longer, tip] = ends[i];
-        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** 1.5 + (deep && fades ? 0.04 : 0);
+        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** (sweep ? 1.05 : 1.5);
         const rise = lerp(TOP, end, v);
         const near = ([, long]) => clamp(1 - ((rise - end) * 0.118) / (long || 1));
         const open = (slit) => ((slit[2] / 2) * (sweep ? sin(PI * near(slit) ** 0.8) : smooth(0, 1, near(slit)) ** 0.8)) / 0.115;
         const theta = mid + lerp(open(left), -open(right), u) + (sweep ? sweep(mid) * clamp((0.86 - rise) / 0.96) ** 1.8 : 0) - (i ? 0 : root * (1 - u) * smooth(0.62, 1.05, rise));
         const body = smooth(1.2, 0.1, rise);
-        part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift * smooth(-0.25, 0.35, rise) + 0.002 + body * ((i % 2 ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0024 : 0)));
+        part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift * smooth(-0.25, 0.35, rise) + 0.002 + body * ((i % 2 ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0004 + 0.002 * smooth(1, 0.6, v) : 0)));
         part.uv.push([(theta / wide + 1) / 2, (TOP - rise) / (TOP - low)]);
         part.skin.push(null);
       }
@@ -52,10 +52,9 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
     back.nor = back.nor.map((n, k) => {
       const [r, c] = [Math.floor(k / row), k % row];
       const side = c === 0 ? sub(back.pos[k], back.pos[k + 1]) : c === COLUMNS ? sub(back.pos[k], back.pos[k - 1]) : [0, 0, 0];
-      const down = r === ROWS && !fades ? sub(back.pos[k], back.pos[k - row]) : [0, 0, 0];
-      // A curtain that fades has no line where it ends: the ones at its sides thin out on their way there.
-      const rim = mul(add(unit(side), unit(down)), fades ? smooth(1, 0.72, r / ROWS) : 1);
-      return c === 0 || c === COLUMNS || (r === ROWS && !fades) ? unit(add(mul(n, 0.3), rim)) : n;
+      const down = r === ROWS ? sub(back.pos[k], back.pos[k - row]) : [0, 0, 0];
+      const rim = add(unit(side), unit(down));
+      return c === 0 || c === COLUMNS || r === ROWS ? unit(add(mul(n, 0.3), rim)) : n;
     });
     return [front, back];
   }).flat();
