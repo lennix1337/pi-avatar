@@ -1,0 +1,18 @@
+/// `rika`: her body in Blood. All logic is Blood; `win/host.c` is only the window and Direct3D 12.
+Package {
+    name: "rika"
+    version: "0.1.0"
+    entry: "rika.main"
+    deps: [
+        Dep { name: "image" },
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["rk_*"]
+        windows: Link {
+            c_sources: ["win/host.c"]
+            include_dirs: ["win"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-O2", "-Wno-unused-parameter"]
+            libs: ["d3d12", "dxgi", "dcomp", "dxguid", "user32", "gdi32", "winmm", "ole32", "dwmapi"]
+        }
+    } }
+}

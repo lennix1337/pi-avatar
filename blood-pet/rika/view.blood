@@ -1,0 +1,34 @@
+namespace rika
+
+pub const WIDE: f32 = 220.0
+pub const TALL: f32 = 280.0
+pub const SOLES: f32 = 1.0 - 5.8 / 280.0
+pub const EYE_Y: f32 = 1.02
+pub const EYE_Z: f32 = 3.85
+/// The small window in metres of the model.
+pub const METRES: f32 = 2.2079
+
+/// The camera of the small mode, for the part `left..right`, `bottom..top` of the plane she stands in.
+pub fn camera(left: f32, right: f32, bottom: f32, top: f32) -> M4 {
+    let near: f32 = 0.1
+    let far: f32 = 30.0
+    let k = near / EYE_Z
+    let l = left * k
+    let r = right * k
+    let b = (bottom - EYE_Y) * k
+    let t = (top - EYE_Y) * k
+    let depth = far / (near - far)
+    let lens = M4.from([
+        2.0 * near / (r - l), 0.0, 0.0, 0.0,
+        0.0, 2.0 * near / (t - b), 0.0, 0.0,
+        (r + l) / (r - l), (t + b) / (t - b), depth, -1.0,
+        0.0, 0.0, near * depth, 0.0,
+    ])
+    lens.mul(M4.of(v3(1.0, 1.0, 1.0), ONE, v3(0.0, -EYE_Y, -EYE_Z)))
+}
+
+pub fn small_window() -> M4 {
+    let half = METRES * 0.5
+    let side = half * WIDE / TALL
+    camera(-side, side, EYE_Y - half, EYE_Y + half)
+}

@@ -1,0 +1,187 @@
+namespace rika
+
+/// `VRMC_springBone`: the same steps and numbers as `rune-pet/src/springs.rs`.
+const STEP: f32 = 1.0 / 60.0
+
+@derive(Copy)
+pub struct Joint {
+    node: u32
+    tail: V3
+    stiffness: f32
+    drag: f32
+    rush: f32
+    bend: f32
+    gravity: V3
+    radius: f32
+    first: u32
+    last: u32
+    phase: f32
+    loose: f32
+    left: f32
+    air: f32
+    gust: f32
+}
+
+@derive(Copy)
+pub struct Collider { node: u32, from: V3, to: V3, radius: f32 }
+
+@derive(Copy)
+pub struct Wall { from: V3, line: V3, inverse: f32 }
+
+pub struct Springs { pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [] }
+
+pub struct Swing {
+    pub before: Vec<V3> = []
+    pub now: Vec<V3> = []
+    pub pending: f32 = 0.0
+    pub clock: f32 = 0.0
+    pub walls: Vec<Wall> = []
+}
+
+@inline(always)
+priv fn sin(x: f32) -> f32 {
+    let (s, _) = std.f32.sin_cos(x)
+    s
+}
+@inline(always)
+priv fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+priv fn gust(t: f32) -> f32 {
+    std.f32.pow(std.f32.max(sin(t * 0.41) * sin(t * 0.173 + 2.0) * 0.9 + 0.3 * sin(t * 0.97) - 0.2, 0.0), 1.3)
+}
+
+pub fn Springs.step(s: Springs, nodes: [Node], draped: [(u32, Q)], mut st: Swing, mut world: [M4], mut turns: [Q], dt: f32, drift: V3) {
+    let fresh = st.now.len() != s.joints.len()
+    if fresh {
+        st.now = Vec.filled(s.joints.len(), V3 {})
+        st.before = Vec.filled(s.joints.len(), V3 {})
+    }
+    for i in 0..s.joints.len() {
+        let d = drift.scale(s.joints[i].left)
+        st.before[i] = st.before[i].sub(d)
+        st.now[i] = st.now[i].sub(d)
+    }
+    st.pending = std.f32.min(st.pending + dt, 0.1)
+    let steps: u64 = if fresh { 90 } else { (st.pending / STEP + 0.01).to_u64() }
+    if !fresh { st.pending -= steps.to_f32() * STEP }
+    st.walls.clear()
+    for c in s.colliders {
+        let m = world[c.node.to_u64()]
+        let from = m.point(c.from)
+        let line = m.point(c.to).sub(from)
+        st.walls.push(Wall { from, line, inverse: 1.0 / std.f32.max(line.len2(), 0.000000001) })
+    }
+    for pass in 0..std.num.max<u64>(steps, 1) {
+        if steps > 0 { st.clock += STEP }
+        let t = st.clock
+        let blow = gust(t)
+        for k in 0..s.joints.len() {
+            let j = s.joints[k]
+            let r = nodes[j.node.to_u64()]
+            if r.parent == NONE { continue }
+            let above = world[r.parent.to_u64()]
+            let head = above.point(r.at)
+            let straight = turns[r.parent.to_u64()].mul(r.q)
+            for d in draped { if d.0 == j.node { straight = straight.mul(d.1) } }
+            let scale = above.stretch()
+            let length = j.tail.times(r.scale).length() * scale
+            let axis = straight.turn(j.tail.unit())
+            if fresh && pass == 0 {
+                st.now[k] = head.add(axis.scale(length))
+                st.before[k] = st.now[k]
+            }
+            let tip = st.now[k]
+            if steps > 0 {
+                let wave = t * 1.55 - j.phase - head.x * 4.0
+                let breeze = j.air + j.gust * blow
+                let wind = v3(0.45 + 0.8 * sin(wave) + 0.35 * sin(wave * 2.3 + 1.0), 0.35 * sin(wave * 1.4 + 2.0), 0.8 * sin(wave * 0.73 + 2.0)).scale(breeze * j.loose)
+                let going = st.now[k].sub(st.before[k])
+                tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(axis.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
+                tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                for i in j.first.to_u64()..j.last.to_u64() {
+                    let w = st.walls[i]
+                    let along = std.f32.clamp(tip.sub(w.from).dot(w.line) * w.inverse, 0.0, 1.0)
+                    let away = tip.sub(w.from.add(w.line.scale(along)))
+                    let reach = (s.colliders[i].radius + j.radius) * scale
+                    if away.len2() < reach * reach {
+                        tip = tip.add(away.unit_or(axis).scale(reach - away.length()))
+                        tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                    }
+                }
+                let way = tip.sub(head).unit_or(axis)
+                let angle = std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0))
+                if angle > j.bend {
+                    let turn = Q.about(axis.cross(way).unit_or(axis.perpendicular()), j.bend)
+                    tip = head.add(turn.turn(axis).scale(length))
+                }
+                st.before[k] = st.now[k]
+                st.now[k] = tip
+            }
+            let rotation = Q.arc(axis, tip.sub(head).unit_or(axis)).mul(straight)
+            turns[j.node.to_u64()] = rotation
+            world[j.node.to_u64()] = M4.of(r.scale.scale(scale), rotation, head)
+        }
+    }
+}
+
+pub fn Springs.read(v: std.json.Value, nodes: [Node]) -> Springs {
+    let out = Springs {}
+    let .Some(springs) = v.get_view("springs") else { return out }
+    for i in 0..springs.len() {
+        let .Some(s) = springs.at_view(i) else { break }
+        let first = out.colliders.len()
+        if s.get_view("colliderGroups") is .Some(groups) {
+            for g in 0..groups.len() {
+                let .Some(gi) = groups.at_view(g) else { break }
+                walls_of(v, gi.as_u64() ?? 0, mut out.colliders)
+            }
+        }
+        let name = std.text.ascii_lower_str(name_of(s, "name"))
+        let hair = name.contains("hair")
+        let skirt = name.contains("skirt")
+        let least: f32 = if hair || skirt { 0.28 } else { 0.0 }
+        let .Some(js) = s.get_view("joints") else { continue }
+        let last: f32 = if js.len() < 2 { 0.0 } else { (js.len() - 2).to_f32() }
+        let long = std.f32.clamp((last - 1.0) / 3.0, 0.0, 1.0)
+        for link in 0..std.num.max<u64>(js.len(), 1) - 1 {
+            let .Some(j) = js.at_view(link) else { break }
+            let .Some(next) = js.at_view(link + 1) else { break }
+            let tip: f32 = if last > 0.0 { link.to_f32() / last } else { 0.0 }
+            let power = real(j, "gravityPower", 0.0)
+            let bent = hair && long > 0.0
+            out.joints.push(Joint {
+                node: num(j, "node", 0).to_u32()
+                tail: nodes[num(next, "node", 0)].at
+                stiffness: real(j, "stiffness", 1.0) * (if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 })
+                drag: if hair { mix(0.36, 0.17, long) } else { std.f32.clamp(real(j, "dragForce", 0.5), 0.12, 1.0) }
+                rush: if hair { 3.0 } else { 0.0 }
+                bend: if bent { if link == 0 { 1.92 } else { 0.61 } } else { std.f32.PI }
+                gravity: if bent { v3(0.0, -std.f32.max(power, least) * 1.5, 0.0) } else if power < least { v3(0.0, -least, 0.0) } else { vec3(j, "gravityDir", v3(0.0, -1.0, 0.0)).scale(power) }
+                radius: real(j, "hitRadius", 0.0)
+                first: first.to_u32()
+                last: out.colliders.len().to_u32()
+                phase: tip * 1.9 + (if hair { 0.0 } else { i.to_f32() * 0.7 })
+                loose: if hair { 0.35 + 0.65 * tip } else { 0.7 }
+                left: if hair { 0.8 } else if skirt { 0.3 } else { 0.6 }
+                air: if hair { 0.07 } else { 0.05 }
+                gust: if hair { 0.15 } else { 0.03 }
+            })
+        }
+    }
+    out
+}
+
+priv fn walls_of(v: std.json.Value, group: u64, mut out: Vec<Collider>) {
+    let .Some(groups) = v.get_view("colliderGroups") else { return }
+    let .Some(g) = groups.at_view(group) else { return }
+    let .Some(which) = g.get_view("colliders") else { return }
+    let .Some(all) = v.get_view("colliders") else { return }
+    for k in 0..which.len() {
+        let .Some(i) = which.at_view(k) else { break }
+        let .Some(c) = all.at_view(i.as_u64() ?? 0) else { continue }
+        let .Some(shape) = c.get_view("shape") else { continue }
+        let s = if shape.get_view("sphere") is .Some(x) { x } else if shape.get_view("capsule") is .Some(x) { x } else { continue }
+        let from = vec3(s, "offset", V3 {})
+        out.push(Collider { node: num(c, "node", 0).to_u32(), from, to: vec3(s, "tail", from), radius: real(s, "radius", 0.0) })
+    }
+}

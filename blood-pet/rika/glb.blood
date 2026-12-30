@@ -1,0 +1,97 @@
+namespace rika
+
+pub struct Broken { pub why: str }
+
+/// A binary glTF: its document and its bytes.
+pub struct Glb {
+    pub doc: std.json.Value
+    pub bin: Vec<u8>
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn word(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24
+}
+@inline(always)
+priv fn float(b: [u8], at: u64) -> f32 { std.f32.from_bits(word(b, at)) }
+@inline(always)
+priv fn short(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 }
+
+pub fn Glb.open(path: str) -> Glb needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let bytes = std.sys.Fs.read(path)?
+    if bytes.len() < 28 || word(bytes, 0) != 0x46546c67 { fail Broken { why: "o arquivo não é um VRM" } }
+    let long = word(bytes, 12).to_u64()
+    if 28 + long > bytes.len() { fail Broken { why: "o arquivo está cortado" } }
+    let doc = std.json.Value.parse_bytes(bytes[20..20 + long]) catch { _ => fail Broken { why: "formato que ainda não leio" } }
+    let size = word(bytes, 20 + long).to_u64()
+    if 28 + long + size > bytes.len() { fail Broken { why: "o arquivo está cortado" } }
+    Glb { doc, bin: bytes[28 + long..28 + long + size].to_vec() }
+}
+
+pub fn num(v: std.json.Value, key: str, other: u64) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? other } else { other }
+}
+pub fn real(v: std.json.Value, key: str, other: f32) -> f32 {
+    if v.get_view(key) is .Some(x) { (x.as_f64() ?? other.to_f64()).to_f32() } else { other }
+}
+pub fn count(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.len() } else { 0 }
+}
+fn item(v: std.json.Value, i: u64) -> f32 {
+    if v.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+}
+pub fn vec3(v: std.json.Value, key: str, other: V3) -> V3 {
+    if v.get_view(key) is .Some(x) { v3(item(x, 0), item(x, 1), item(x, 2)) } else { other }
+}
+pub fn turn4(v: std.json.Value, key: str) -> Q {
+    if v.get_view(key) is .Some(x) { Q { x: item(x, 0), y: item(x, 1), z: item(x, 2), w: item(x, 3) }.unit() } else { ONE }
+}
+pub fn name_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+/// Where an accessor's numbers are.
+@derive(Copy)
+pub struct Reach { pub at: u64, pub step: u64, pub n: u64, pub kind: u64 }
+
+pub fn Glb.view(g: Glb, i: u64) -> (u64, u64, u64) {
+    if g.doc.get_view("bufferViews") is .Some(all) {
+        if all.at_view(i) is .Some(v) { return (num(v, "byteOffset", 0), num(v, "byteLength", 0), num(v, "byteStride", 0)) }
+    }
+    (0, 0, 0)
+}
+
+/// `width`: how many numbers each entry has.
+pub fn Glb.reach(g: Glb, i: u64, width: u64) -> Reach {
+    if g.doc.get_view("accessors") is .Some(all) {
+        if all.at_view(i) is .Some(a) {
+            let (at, _, stride) = g.view(num(a, "bufferView", std.u64.MAX))
+            let kind = num(a, "componentType", 5126)
+            let size: u64 = if kind == 5126 || kind == 5125 { 4 } else if kind == 5121 { 1 } else { 2 }
+            return Reach { at: at + num(a, "byteOffset", 0), step: if stride == 0 { size * width } else { stride }, n: num(a, "count", 0), kind }
+        }
+    }
+    Reach { at: 0, step: 0, n: 0, kind: 0 }
+}
+
+pub fn Glb.f(g: Glb, r: Reach, i: u64, c: u64) -> f32 {
+    if r.kind == 5126 { float(g.bin, r.at + i * r.step + c * 4) } else {
+        let raw = short(g.bin, r.at + i * r.step + c * 2).to_u16().to_i16()
+        std.f32.max(raw.to_f32() / 32767.0, -1.0)
+    }
+}
+pub fn Glb.u(g: Glb, r: Reach, i: u64, c: u64) -> u32 {
+    let at = r.at + i * r.step
+    if r.kind == 5125 { word(g.bin, at + c * 4) } else if r.kind == 5123 { short(g.bin, at + c * 2) } else { g.bin[at + c].to_u32() }
+}
+
+/// Where the picture of a texture is.
+pub fn Glb.picture(g: Glb, texture: u64) -> (u64, u64) {
+    let .Some(all) = g.doc.get_view("textures") else { return (0, 0) }
+    let .Some(t) = all.at_view(texture) else { return (0, 0) }
+    let .Some(images) = g.doc.get_view("images") else { return (0, 0) }
+    let .Some(i) = images.at_view(num(t, "source", 0)) else { return (0, 0) }
+    let (at, size, _) = g.view(num(i, "bufferView", 0))
+    (at, size)
+}

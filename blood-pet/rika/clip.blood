@@ -1,0 +1,123 @@
+namespace rika
+
+/// A recorded motion, thirty poses a second.
+pub struct Clip {
+    pub seconds: f32
+    pub looped: bool
+    pub has: [bool; 54]
+    pub n: u64
+    /// `n` rows of 54 turns.
+    pub turns: Vec<Q>
+    pub hips: Vec<V3>
+}
+
+pub fn Clip.at(c: Clip, t: f32, mut out: Pose) {
+    let last = c.n - 1
+    let s: f32 = if c.looped { std.f32.rem_euclid(t, c.seconds) } else { std.f32.clamp(t, 0.0, c.seconds) }
+    let f = std.f32.min(s * 30.0, last.to_f32())
+    let i = f.to_u64()
+    let k: f32 = f - i.to_f32()
+    let j = std.num.min<u64>(i + 1, last)
+    let a: [Q] = c.turns[i * N..i * N + N]
+    let b: [Q] = c.turns[j * N..j * N + N]
+    for x in 0..N { out.turns[x] = a[x].lerp(b[x], k) }
+    out.hips = c.hips[i].add(c.hips[j].sub(c.hips[i]).scale(k))
+    out.has = c.has
+}
+
+pub fn Clip.read(g: Glb, looped: bool, goes: bool) -> Clip fails { Broken } {
+    let .Some(raw) = g.doc.get_view("nodes") else { fail Broken { why: "sem ossos" } }
+    let n = raw.len()
+    let parent: Vec<u32> = Vec.filled(n, NONE)
+    let turn: Vec<Q> = []
+    let place: Vec<V3> = []
+    let size: Vec<V3> = []
+    for i in 0..n {
+        let .Some(v) = raw.at_view(i) else { break }
+        turn.push(turn4(v, "rotation"))
+        place.push(vec3(v, "translation", V3 {}))
+        size.push(vec3(v, "scale", v3(1.0, 1.0, 1.0)))
+        if v.get_view("children") is .Some(kids) {
+            for k in 0..kids.len() { if kids.at_view(k) is .Some(c) { parent[c.as_u64() ?? 0] = i.to_u32() } }
+        }
+    }
+    let bone_at: Vec<u64> = Vec.filled(n, N)
+    if g.doc.get_view("extensions") is .Some(e) {
+        if e.get_view("VRMC_vrm_animation") is .Some(a) {
+            if list(a, "humanoid", "humanBones") is .Some(human) {
+                for b in 0..N { if human.get_view(BONES[b]) is .Some(it) { bone_at[num(it, "node", 0)] = b } }
+            }
+        }
+    }
+    let .Some(all) = g.doc.get_view("animations") else { fail Broken { why: "sem movimento" } }
+    let .Some(anim) = all.at_view(0) else { fail Broken { why: "sem movimento" } }
+    let .Some(channels) = anim.get_view("channels") else { fail Broken { why: "sem movimento" } }
+    let .Some(samplers) = anim.get_view("samplers") else { fail Broken { why: "sem movimento" } }
+    let seconds: f32 = 0.0
+    for c in 0..channels.len() {
+        let .Some(ch) = channels.at_view(c) else { break }
+        let .Some(s) = samplers.at_view(num(ch, "sampler", 0)) else { continue }
+        let r = g.reach(num(s, "input", 0), 1)
+        if r.n > 0 { seconds = std.f32.max(seconds, g.f(r, r.n - 1, 0)) }
+    }
+    if seconds <= 0.0 { fail Broken { why: "sem movimento" } }
+    let count = std.f32.round(seconds * 30.0).to_u64() + 1
+    let out = Clip { seconds: (count - 1).to_f32() / 30.0, looped, has: [false; 54], n: count, turns: Vec.filled(count * N, ONE), hips: Vec.filled(count, V3 {}) }
+    for c in 0..channels.len() {
+        let .Some(ch) = channels.at_view(c) else { break }
+        let .Some(target) = ch.get_view("target") else { continue }
+        let node = num(target, "node", 0)
+        let b = bone_at[node]
+        if b == N { continue }
+        let turning = name_of(target, "path") == "rotation"
+        if !turning && !(b == 0 && name_of(target, "path") == "translation") { continue }
+        let .Some(s) = samplers.at_view(num(ch, "sampler", 0)) else { continue }
+        let step = name_of(s, "interpolation") == "STEP"
+        let times = g.reach(num(s, "input", 0), 1)
+        let values = g.reach(num(s, "output", 0), if turning { 4 } else { 3 })
+        let over = ONE
+        let world = M4.one()
+        let up = parent[node]
+        while up != NONE {
+            let k = up.to_u64()
+            over = turn[k].mul(over)
+            world = M4.of(size[k], turn[k], place[k]).mul(world)
+            up = parent[k]
+        }
+        let back = over.mul(turn[node]).inv()
+        let origin = world.point(place[node])
+        let height = std.f32.max(origin.y, 0.0001)
+        out.has[b] = true
+        let i: u64 = 0
+        for f in 0..count {
+            let t: f32 = f.to_f32() / 30.0
+            while i + 2 < times.n && g.f(times, i + 1, 0) <= t { i += 1 }
+            let j = std.num.min<u64>(i + 1, times.n - 1)
+            let ti = g.f(times, i, 0)
+            let k: f32 = if i == j { 0.0 } else { std.f32.clamp((t - ti) / std.f32.max(g.f(times, j, 0) - ti, 0.000001), 0.0, 1.0) }
+            if step { k = std.f32.floor(k) }
+            if turning {
+                let qa = Q { x: g.f(values, i, 0), y: g.f(values, i, 1), z: g.f(values, i, 2), w: g.f(values, i, 3) }.unit()
+                let qb = Q { x: g.f(values, j, 0), y: g.f(values, j, 1), z: g.f(values, j, 2), w: g.f(values, j, 3) }.unit()
+                out.turns[f * N + b] = over.mul(qa.slerp(qb, k)).mul(back).unit()
+            } else {
+                let pa = v3(g.f(values, i, 0), g.f(values, i, 1), g.f(values, i, 2))
+                let pb = v3(g.f(values, j, 0), g.f(values, j, 1), g.f(values, j, 2))
+                out.hips[f] = world.point(pa.add(pb.sub(pa).scale(k))).sub(origin).scale(1.0 / height)
+            }
+        }
+    }
+    if !goes {
+        let middle = V3 {}
+        for h in out.hips { middle = middle.add(h) }
+        middle = middle.scale(1.0 / count.to_f32())
+        for f in 0..count { out.hips[f] = out.hips[f].sub(v3(middle.x, 0.0, middle.z)) }
+    }
+    for f in 1..count {
+        for b in 0..N {
+            let q = out.turns[f * N + b]
+            if q.dot(out.turns[(f - 1) * N + b]) < 0.0 { out.turns[f * N + b] = Q { x: -q.x, y: -q.y, z: -q.z, w: -q.w } }
+        }
+    }
+    out
+}

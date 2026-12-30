@@ -1,0 +1,121 @@
+namespace rika
+
+/// Turns in the normalised rig, one per bone of `BONES`, and the hips in hip heights.
+pub struct Pose {
+    pub turns: [Q; 54] = [Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }; 54]
+    pub has: [bool; 54] = [false; 54]
+    pub hips: V3 = V3 {}
+}
+
+/// Everything of one frame, used again for the next.
+pub struct Body {
+    pub world: Vec<M4> = []
+    pub local: Vec<Q> = []
+    pub turns: Vec<Q> = []
+    pub draped: Vec<(u32, Q)> = []
+    pub skins: Vec<Vec<f32>> = []
+    pub swing: Swing = Swing {}
+}
+
+priv fn open_arm(q: Q, side: f32, open: f32) -> Q {
+    let hangs = std.f32.clamp((-q.turn(v3(side, 0.0, 0.0)).y - 0.72) / 0.2, 0.0, 1.0)
+    Q.about(v3(0.0, 0.0, 1.0), side * open * hangs).mul(q)
+}
+
+pub fn Model.pose(m: Model, p: Pose, yaw: f32, bob: f32, mut b: Body) {
+    let n = m.nodes.len()
+    if b.world.len() != n {
+        b.world = Vec.filled(n, M4.one())
+        b.local = Vec.filled(n, ONE)
+        b.turns = Vec.filled(n, ONE)
+    }
+    for i in 0..n { b.local[i] = m.nodes[i].q }
+    b.draped.clear()
+    let lifts: [f32; 2] = [0.0, 0.0]
+    let whole = m.bones[11].node != NONE
+    for i in 0..N {
+        let r = m.bones[i]
+        if !p.has[i] || r.node == NONE { continue }
+        let q = p.turns[i]
+        if i == 10 && !whole { q = q.mul(p.turns[11]) }
+        if i == 15 { q = open_arm(q, 1.0, m.arms_open) }
+        if i == 19 { q = open_arm(q, -1.0, m.arms_open) }
+        b.local[r.node.to_u64()] = r.under.mul(q).mul(r.over).mul(r.rest).unit()
+        if i == 1 || i == 5 {
+            let down = q.turn(v3(0.0, -1.0, 0.0))
+            lifts[if i == 1 { 0u64 } else { 1u64 }] = std.f32.max(std.f32.atan2(down.z, -down.y), 0.0)
+        }
+    }
+    let hips = m.bones[0].node
+    let shift = m.bones[0].under.turn(p.hips.scale(m.hips))
+    for s in m.skirt {
+        let turn = Q.about(v3(1.0, 0.0, 0.0), lifts[if s.right { 1u64 } else { 0u64 }] * s.fall)
+        b.local[s.node.to_u64()] = b.local[s.node.to_u64()].mul(turn)
+        if s.fall < 1.0 { b.draped.push((s.node, turn)) }
+    }
+    let about = Q.about(v3(0.0, 1.0, 0.0), yaw)
+    let root = M4.of(v3(m.size, m.size, m.size), about, v3(0.0, bob + m.lift, 0.0))
+    for i in m.order {
+        let k = i.to_u64()
+        let node = m.nodes[k]
+        let local = M4.of(node.scale, b.local[k], if i == hips { node.at.add(shift) } else { node.at })
+        if node.parent == NONE {
+            b.world[k] = root.mul(local)
+            b.turns[k] = about.mul(b.local[k]).unit()
+        } else {
+            let up = node.parent.to_u64()
+            b.world[k] = b.world[up].mul(local)
+            b.turns[k] = b.turns[up].mul(b.local[k]).unit()
+        }
+    }
+}
+
+pub fn Model.skin(m: Model, mut b: Body) {
+    if b.skins.len() != m.skins.len() {
+        b.skins = []
+        for s in m.skins { b.skins.push(Vec.filled(std.num.max<u64>(s.joints.len(), 1) * 16, 0.0)) }
+    }
+    for s in 0..m.skins.len() {
+        let joints: [u32] = m.skins[s].joints
+        let inverse: [M4] = m.skins[s].inverse
+        for k in 0..joints.len() { b.world[joints[k].to_u64()].mul(inverse[k]).write(mut b.skins[s], k * 16) }
+    }
+}
+
+/// One frame: the pose, then hair and cloth, then what the GPU needs.
+pub fn Model.live(m: Model, p: Pose, yaw: f32, bob: f32, dt: f32, drift: V3, mut b: Body) {
+    m.pose(p, yaw, bob, mut b)
+    m.springs.step(m.nodes, b.draped, mut b.swing, mut b.world, mut b.turns, dt, drift)
+    m.skin(mut b)
+}
+
+/// As tall as the window was laid out for, soles on the line of the taskbar.
+pub fn Model.fit(mut m: Model, look: M4, eye: f32) {
+    let b = Body {}
+    let y_axis = std.simd.f32x4.to_array(look.y)
+    for _ in 0..2u64 {
+        m.pose(Pose {}, 0.0, 0.0, mut b)
+        m.skin(mut b)
+        let top: f32 = std.f32.MAX
+        let bottom: f32 = -std.f32.MAX
+        for part in m.parts {
+            let skin: [f32] = b.skins[part.skin]
+            for v in part.vertices {
+                let at = V3 {}
+                for c in 0..4u64 {
+                    if v.weights[c] == 0.0 { continue }
+                    let o = v.joints[c].to_u64() * 16
+                    at = at.add(M4.from(skin[o..o + 16]).point(v3(v.p[0], v.p[1], v.p[2])).scale(v.weights[c]))
+                }
+                let clip = std.simd.f32x4.to_array(look.x * std.simd.f32x4.splat(at.x) + look.y * std.simd.f32x4.splat(at.y) + look.z * std.simd.f32x4.splat(at.z) + look.w)
+                let y: f32 = 0.5 - clip[1] / clip[3] * 0.5
+                top = std.f32.min(top, y)
+                bottom = std.f32.max(bottom, y)
+            }
+        }
+        if bottom <= top { return }
+        let metres: f32 = 2.0 / y_axis[1] * eye
+        m.size *= 0.76 / (bottom - top)
+        m.lift += (bottom - SOLES) * metres
+    }
+}

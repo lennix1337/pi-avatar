@@ -1,0 +1,332 @@
+namespace rika
+
+pub const BONES: [str; 54] = [
+    "hips", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
+    "spine", "chest", "upperChest", "neck", "head",
+    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
+    "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand",
+    "leftThumbMetacarpal", "leftThumbProximal", "leftThumbDistal",
+    "leftIndexProximal", "leftIndexIntermediate", "leftIndexDistal",
+    "leftMiddleProximal", "leftMiddleIntermediate", "leftMiddleDistal",
+    "leftRingProximal", "leftRingIntermediate", "leftRingDistal",
+    "leftLittleProximal", "leftLittleIntermediate", "leftLittleDistal",
+    "rightThumbMetacarpal", "rightThumbProximal", "rightThumbDistal",
+    "rightIndexProximal", "rightIndexIntermediate", "rightIndexDistal",
+    "rightMiddleProximal", "rightMiddleIntermediate", "rightMiddleDistal",
+    "rightRingProximal", "rightRingIntermediate", "rightRingDistal",
+    "rightLittleProximal", "rightLittleIntermediate", "rightLittleDistal",
+    "leftEye", "rightEye",
+]
+pub const N: u64 = 54
+pub const NONE: u32 = 0xffff_ffff
+pub const JOINTS: u64 = 512
+
+pub fn bone(name: str) -> u64 {
+    for i in 0..N { if BONES[i] == name { return i } }
+    N
+}
+
+@derive(Copy)
+pub struct Node { pub parent: u32, pub at: V3, pub q: Q, pub scale: V3 }
+
+/// A bone of the normalised rig: where it is in the file and what its rest turns by.
+@derive(Copy)
+pub struct Rigged { pub node: u32, pub over: Q, pub under: Q, pub rest: Q }
+
+pub struct Skin { pub joints: Vec<u32>, pub inverse: Vec<M4> }
+
+@derive(Copy)
+pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32 }
+
+@repr(C)
+@derive(Copy)
+pub struct Vertex {
+    pub p: [f32; 3]
+    pub n: [f32; 3]
+    pub uv: [f32; 2]
+    pub joints: [u32; 4]
+    pub weights: [f32; 4]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Material {
+    pub base: [f32; 4]
+    pub shade: [f32; 4]
+    pub glow: [f32; 4]
+    pub toony: f32
+    pub shift: f32
+    pub glows: u32
+    pub cutoff: f32
+}
+
+@derive(Copy)
+pub struct Look { pub u: Material, pub base: u32, pub glow: u32, pub blend: bool }
+
+pub struct Delta { pub target: u64, pub at: Vec<u32>, pub by: Vec<V3> }
+
+pub struct Part {
+    pub node: u32
+    pub skin: u64
+    pub look: u64
+    pub vertices: Vec<Vertex>
+    pub indices: Vec<u32>
+    pub morphs: Vec<Delta>
+}
+
+@derive(Copy)
+pub struct Bind { pub node: u32, pub morph: u64, pub weight: f32 }
+pub struct Expression { pub name: str, pub binds: Vec<Bind> }
+
+pub struct Model {
+    pub nodes: Vec<Node>
+    pub order: Vec<u32>
+    pub bones: [Rigged; 54]
+    pub skins: Vec<Skin>
+    pub skirt: Vec<Skirt>
+    pub looks: Vec<Look>
+    pub parts: Vec<Part>
+    pub faces: Vec<Expression>
+    pub springs: Springs
+    pub hips: f32
+    pub arms_open: f32
+    pub size: f32
+    pub lift: f32
+}
+
+priv fn visit(i: u32, nodes: [Node], mut seen: Vec<bool>, mut out: Vec<u32>) {
+    if seen[i.to_u64()] { return }
+    let p = nodes[i.to_u64()].parent
+    if p != NONE { visit(p, nodes, mut seen, mut out) }
+    seen[i.to_u64()] = true
+    out.push(i)
+}
+
+fn list(v: std.json.Value, a: str, b: str) -> Option<view std.json.Value> from { v } {
+    if v.get_view(a) is .Some(x) { return x.get_view(b) }
+    .None
+}
+
+pub fn Model.read(g: Glb) -> Model fails { Broken } {
+    let .Some(raw) = g.doc.get_view("nodes") else { fail Broken { why: "sem ossos" } }
+    let .Some(ext) = g.doc.get_view("extensions") else { fail Broken { why: "o arquivo não é um VRM" } }
+    let .Some(vrm) = ext.get_view("VRMC_vrm") else { fail Broken { why: "o arquivo não é um VRM" } }
+    let n = raw.len()
+    let nodes: Vec<Node> = Vec.with_capacity(n)
+    for i in 0..n {
+        let .Some(v) = raw.at_view(i) else { break }
+        nodes.push(Node { parent: NONE, at: vec3(v, "translation", V3 {}), q: turn4(v, "rotation"), scale: vec3(v, "scale", v3(1.0, 1.0, 1.0)) })
+    }
+    for i in 0..n {
+        let .Some(v) = raw.at_view(i) else { break }
+        if v.get_view("children") is .Some(kids) {
+            for k in 0..kids.len() {
+                if kids.at_view(k) is .Some(c) { nodes[c.as_u64() ?? 0].parent = i.to_u32() }
+            }
+        }
+    }
+    let seen: Vec<bool> = Vec.filled(n, false)
+    let order: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { visit(i.to_u32(), nodes, mut seen, mut order) }
+    let rest: Vec<Q> = Vec.filled(n, ONE)
+    for i in order {
+        let node = nodes[i.to_u64()]
+        rest[i.to_u64()] = if node.parent == NONE { node.q } else { rest[node.parent.to_u64()].mul(node.q).unit() }
+    }
+
+    let bones: [Rigged; 54] = [Rigged { node: NONE, over: ONE, under: ONE, rest: ONE }; 54]
+    if list(vrm, "humanoid", "humanBones") is .Some(human) {
+        for b in 0..N {
+            let .Some(it) = human.get_view(BONES[b]) else { continue }
+            let i = num(it, "node", 0)
+            let p = nodes[i].parent
+            let above = if p == NONE { ONE } else { rest[p.to_u64()] }
+            bones[b] = Rigged { node: i.to_u32(), over: above, under: above.inv(), rest: nodes[i].q }
+        }
+    }
+    let hips: f32 = 0.0
+    let at = V3 {}
+    let up = bones[0].node
+    while up != NONE {
+        let node = nodes[up.to_u64()]
+        at = node.at.add(node.q.turn(node.scale.times(at)))
+        hips = at.y
+        up = node.parent
+    }
+
+    let skirt: Vec<Skirt> = []
+    for i in 0..n {
+        let .Some(v) = raw.at_view(i) else { break }
+        let name = name_of(v, "name")
+        let (right, fall): (bool, f32) = match name {
+            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => (false, 1.0)
+            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, 1.0)
+            "Skirt_0_0" | "Skirt_1_0" => (false, 0.5)
+            "Skirt_6_0" | "Skirt_7_0" => (true, 0.5)
+            _ => continue
+        }
+        skirt.push(Skirt { node: i.to_u32(), right, fall })
+    }
+
+    let faces: Vec<Expression> = []
+    if list(vrm, "expressions", "preset") is .Some(.Object { keys, values }) {
+        for e in 0..keys.len() {
+            let binds: Vec<Bind> = []
+            if values[e].get_view("morphTargetBinds") is .Some(all) {
+                for k in 0..all.len() {
+                    let .Some(b) = all.at_view(k) else { break }
+                    binds.push(Bind { node: num(b, "node", 0).to_u32(), morph: num(b, "index", 0), weight: real(b, "weight", 0.0) })
+                }
+            }
+            if binds.len() > 0 { faces.push(Expression { name: keys[e].clone(), binds }) }
+        }
+    }
+
+    let looks: Vec<Look> = []
+    if g.doc.get_view("materials") is .Some(all) {
+        for i in 0..all.len() {
+            if all.at_view(i) is .Some(m) { looks.push(look(m)) }
+        }
+    }
+
+    let skins: Vec<Skin> = []
+    if g.doc.get_view("skins") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(s) = all.at_view(i) else { break }
+            let joints: Vec<u32> = []
+            let inverse: Vec<M4> = []
+            let r = g.reach(num(s, "inverseBindMatrices", 0), 16)
+            if s.get_view("joints") is .Some(js) {
+                for k in 0..js.len() {
+                    if js.at_view(k) is .Some(j) { joints.push((j.as_u64() ?? 0).to_u32()) }
+                    let c: [f32; 16] = [0.0; 16]
+                    for x in 0..16u64 { c[x] = g.f(r, k, x) }
+                    inverse.push(M4.from(c))
+                }
+            }
+            skins.push(Skin { joints, inverse })
+        }
+    }
+
+    let parts: Vec<Part> = []
+    for i in 0..n {
+        let .Some(v) = raw.at_view(i) else { break }
+        let mesh = num(v, "mesh", std.u64.MAX)
+        if mesh == std.u64.MAX { continue }
+        let .Some(meshes) = g.doc.get_view("meshes") else { break }
+        let .Some(m) = meshes.at_view(mesh) else { continue }
+        let .Some(prims) = m.get_view("primitives") else { continue }
+        for k in 0..prims.len() {
+            let .Some(p) = prims.at_view(k) else { break }
+            parts.push(part(g, p, i.to_u32(), num(v, "skin", 0), faces))
+        }
+    }
+    let title = if vrm.get_view("meta") is .Some(m) { name_of(m, "name") } else { "" }
+    let springs = if ext.get_view("VRMC_springBone") is .Some(s) { Springs.read(s, nodes) } else { Springs {} }
+    Model { nodes, order, bones, skins, skirt, looks, parts, faces, springs, hips, arms_open: if title == "Neve" { 0.2 } else { 0.0 }, size: 1.0, lift: 0.0 }
+}
+
+priv fn look(m: std.json.Value) -> Look {
+    let u = Material { base: [1.0, 1.0, 1.0, 1.0], shade: [0.85, 0.85, 0.9, 1.0], glow: [0.0, 0.0, 0.0, 1.0], toony: 0.9, shift: -0.05, glows: 0, cutoff: 0.0 }
+    let base = NONE
+    if m.get_view("pbrMetallicRoughness") is .Some(p) {
+        if p.get_view("baseColorFactor") is .Some(c) { u.base = [item(c, 0), item(c, 1), item(c, 2), item(c, 3)] }
+        if p.get_view("baseColorTexture") is .Some(t) { base = num(t, "index", 0).to_u32() }
+    }
+    let glow = NONE
+    if m.get_view("emissiveTexture") is .Some(t) {
+        glow = num(t, "index", 0).to_u32()
+        u.glows = 1
+    }
+    let g = vec3(m, "emissiveFactor", V3 {})
+    u.glow = [g.x, g.y, g.z, 1.0]
+    if list(m, "extensions", "VRMC_materials_mtoon") is .Some(t) {
+        let s = vec3(t, "shadeColorFactor", v3(0.85, 0.85, 0.9))
+        u.shade = [s.x, s.y, s.z, 1.0]
+        u.toony = real(t, "shadingToonyFactor", 0.9)
+        u.shift = real(t, "shadingShiftFactor", -0.05)
+    }
+    let mode = name_of(m, "alphaMode")
+    if mode == "MASK" { u.cutoff = real(m, "alphaCutoff", 0.5) }
+    Look { u, base, glow, blend: mode == "BLEND" }
+}
+
+priv fn part(g: Glb, p: std.json.Value, node: u32, skin: u64, faces: [Expression]) -> Part {
+    let vertices: Vec<Vertex> = []
+    let indices: Vec<u32> = []
+    let morphs: Vec<Delta> = []
+    if p.get_view("attributes") is .Some(a) {
+        let pos = g.reach(num(a, "POSITION", 0), 3)
+        let nor = g.reach(num(a, "NORMAL", 0), 3)
+        let uv = g.reach(num(a, "TEXCOORD_0", 0), 2)
+        let jo = g.reach(num(a, "JOINTS_0", 0), 4)
+        let we = g.reach(num(a, "WEIGHTS_0", 0), 4)
+        vertices.reserve(pos.n)
+        for i in 0..pos.n {
+            let w: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            let sum: f32 = 0.0
+            for c in 0..4u64 {
+                w[c] = if we.kind == 5126 { g.f(we, i, c) } else { g.u(we, i, c).to_f32() }
+                sum += w[c]
+            }
+            if sum > 0.000001 { for c in 0..4u64 { w[c] = w[c] / sum } } else { w = [1.0, 0.0, 0.0, 0.0] }
+            vertices.push(Vertex {
+                p: [g.f(pos, i, 0), g.f(pos, i, 1), g.f(pos, i, 2)]
+                n: [g.f(nor, i, 0), g.f(nor, i, 1), g.f(nor, i, 2)]
+                uv: [g.f(uv, i, 0), g.f(uv, i, 1)]
+                joints: [g.u(jo, i, 0), g.u(jo, i, 1), g.u(jo, i, 2), g.u(jo, i, 3)]
+                weights: w
+            })
+        }
+    }
+    let ix = g.reach(num(p, "indices", 0), 1)
+    indices.reserve(ix.n)
+    for i in 0..ix.n { indices.push(g.u(ix, i, 0)) }
+    if p.get_view("targets") is .Some(all) {
+        for t in 0..all.len() {
+            let wanted = false
+            for f in faces { for b in f.binds { if b.node == node && b.morph == t { wanted = true } } }
+            if !wanted { continue }
+            let .Some(target) = all.at_view(t) else { break }
+            let d = delta(g, t, num(target, "POSITION", std.u64.MAX))
+            if d.at.len() > 0 { morphs.push(d) }
+        }
+    }
+    Part { node, skin, look: num(p, "material", 0), vertices, indices, morphs }
+}
+
+priv fn delta(g: Glb, target: u64, accessor: u64) -> Delta {
+    let at: Vec<u32> = []
+    let by: Vec<V3> = []
+    let .Some(all) = g.doc.get_view("accessors") else { return Delta { target, at, by } }
+    let .Some(a) = all.at_view(accessor) else { return Delta { target, at, by } }
+    if a.get_view("sparse") is .Some(s) {
+        let n = num(s, "count", 0)
+        if s.get_view("indices") is .Some(i) {
+            if s.get_view("values") is .Some(v) {
+                let (ia, _, _) = g.view(num(i, "bufferView", 0))
+                let (va, _, _) = g.view(num(v, "bufferView", 0))
+                let kind = num(i, "componentType", 5123)
+                let ir = Reach { at: ia + num(i, "byteOffset", 0), step: if kind == 5125 { 4 } else if kind == 5123 { 2 } else { 1 }, n, kind }
+                let vr = Reach { at: va + num(v, "byteOffset", 0), step: 12, n, kind: 5126 }
+                for k in 0..n {
+                    let d = v3(g.f(vr, k, 0), g.f(vr, k, 1), g.f(vr, k, 2))
+                    if d.x != 0.0 || d.y != 0.0 || d.z != 0.0 {
+                        at.push(g.u(ir, k, 0))
+                        by.push(d)
+                    }
+                }
+            }
+        }
+    } else {
+        let r = g.reach(accessor, 3)
+        for k in 0..r.n {
+            let d = v3(g.f(r, k, 0), g.f(r, k, 1), g.f(r, k, 2))
+            if d.len2() > 0.000000000001 {
+                at.push(k.to_u32())
+                by.push(d)
+            }
+        }
+    }
+    Delta { target, at, by }
+}

@@ -1,0 +1,15 @@
+namespace rika
+
+/// `win/host.c`: the window and the GPU.
+extern service Host {
+    fn open(x: i32, y: i32, w: i32, h: i32, rw: i32, rh: i32, shown: u32) -> i32 = "rk_open"
+    fn picture(slot: u32, w: u32, h: u32, levels: u32, blocks: [u8]) -> i32 = "rk_picture"
+    fn part(v: [f32], i: [u32], @ptr look: [f32], skin: u32, base: u32, glow: u32, blend: u32, moves: u32) -> i32 = "rk_part"
+    fn begin() -> i32 = "rk_begin"
+    fn skin(i: u32, m: [f32]) -> i32 = "rk_skin"
+    fn face(part: u32, v: [f32]) -> i32 = "rk_face"
+    fn show(@ptr camera: [f32], x: f32, y: f32, w: f32, h: f32, presence: f32) -> i32 = "rk_show"
+    fn rest(gap: u64) -> i32 = "rk_rest"
+    fn screen(which: i32) -> i32 = "rk_screen"
+    fn save(path: std.ffi.CStr) -> i32 = "rk_save"
+}
