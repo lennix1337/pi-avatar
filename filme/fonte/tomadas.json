@@ -1,15 +1,16 @@
 { "tomadas": [
-  { "nome": "gota",   "cena": "pose sit_hug",      "escala": 4, "inicio": 2.0,  "quadros": 180, "recorte": "560:500:1010:589", "apaga_y": [436, 486], "cartas": true },
+  { "nome": "gota",   "cena": "pose sit_side",     "escala": 4, "inicio": 1.0,  "quadros": 180, "recorte": "560:800:950:570", "some": [142, 16], "cartas": true },
   { "nome": "nasce",  "cena": "gesture ta_da",     "escala": 4, "inicio": 0.15, "quadros": 120, "velocidade": 0.9, "recorte": "640:1000:970:320", "cartas": true },
-  { "nome": "anda",   "cena": "film go-right",     "escala": 1, "densidade": 2, "inicio": 1.2, "quadros": 120, "velocidade": 1.3, "recorte": "760:600:1900:2180", "env": { "RIKA_WALK": "happy" } },
-  { "nome": "pilar",  "cena": "film lines",        "escala": 2, "densidade": 2, "inicio": 0.9, "quadros": 120, "velocidade": 1.45, "recorte": "1300:2520:1240:370", "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"pillar\"}"], "env": { "RIKA_WINDOW": "900 600 900 500" } },
-  { "nome": "patina", "cena": "film lines",        "escala": 3, "inicio": 1.2,  "quadros": 60, "velocidade": 1.5, "recorte": "2300:800:700:600", "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"skate\"}"] },
+  { "nome": "anda",   "cena": "film go-right",     "escala": 1, "densidade": 3, "inicio": 1.2, "quadros": 120, "velocidade": 1.3, "recorte": "1140:900:2850:3270", "env": { "RIKA_WALK": "happy" } },
+  { "nome": "jorro",  "cena": "film lines",        "escala": 2, "densidade": 2, "inicio": 0.9, "quadros": 120, "velocidade": 1.45, "recorte": "1640:2520:1060:370", "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"pillar\"}"], "env": { "RIKA_WINDOW": "900 600 900 500", "RIKA_ICE": "pillar" } },
+  { "nome": "patina", "cena": "film lines",        "escala": 3, "densidade": 2, "inicio": 1.2,  "quadros": 60, "velocidade": 1.5, "recorte": "4600:1600:1400:1200", "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"skate\"}"] },
   { "nome": "bola",   "cena": "film lines",        "escala": 2, "densidade": 2, "inicio": 2.75, "quadros": 60, "velocidade": 1.3, "recorte": "1300:2340:1400:540",
-    "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"snowball\"}", "1.0 hand 1400 900", "1.8 hand 880 1130", "2.0 hand 880 1130 down", "2.3 hand 1100 760", "2.4 hand 1090 640 up", "3.0 hand 1500 700"] },
-  { "nome": "danca",  "cena": "dance dance_point", "escala": 4, "inicio": 2.0,  "quadros": 60, "recorte": "760:1060:880:300" },
-  { "nome": "onda",   "cena": "dance dance_wave",  "escala": 4, "inicio": 2.25, "quadros": 90, "recorte": "1000:1120:760:240" },
-  { "nome": "quebra", "cena": "gesture ice_shatter", "escala": 3, "inicio": 0.32, "quadros": 60, "velocidade": 1.72, "recorte": "1500:1200:500:249" },
-  { "nome": "festa", "cor": true,  "cena": "film celebrate",    "escala": 3, "inicio": 1.0,  "quadros": 60, "velocidade": 1.1, "recorte": "1100:1300:400:149" },
-  { "nome": "cama", "cor": true,  "cena": "film lines",        "escala": 2, "densidade": 2, "inicio": 14.9, "quadros": 90, "recorte": "1500:1240:0:1650", "apaga": [860, 984], "linhas": ["0.1 quiet x"] },
-  { "nome": "senta",  "cena": "pose sit_swing",    "escala": 3, "inicio": 1.0,  "quadros": 360, "velocidade": 1.35, "recorte": "420:640:1060:780" }
+    "linhas": ["0.1 {\"t\":\"trick\",\"id\":7,\"name\":\"snowball\"}", "1.0 hand 1400 900", "1.8 hand 880 1130", "2.0 hand 880 1130 down", "2.3 hand 1100 760", "2.4 hand 1090 640 up", "3.0 hand 1500 700"], "env": { "RIKA_PLAY": "catch" } },
+  { "nome": "onda",   "cena": "dance dance_wave",  "escala": 4, "densidade": 2, "inicio": 2.25, "quadros": 60, "recorte": "2000:2240:1520:480" },
+  { "nome": "lua",    "cena": "film lines",        "escala": 3, "densidade": 2, "inicio": 1.24, "quadros": 90, "velocidade": 1.3, "recorte": "2480:2600:880:280", "clarao": 2.0, "linhas": ["0.5 {\"t\":\"trick\",\"id\":7,\"name\":\"moon\"}"] },
+  { "nome": "foice",  "cena": "film lines",        "escala": 3, "densidade": 2, "inicio": 2.30, "quadros": 60, "velocidade": 1.45, "recorte": "1800:1800:1080:880", "linhas": ["0.5 {\"t\":\"trick\",\"id\":7,\"name\":\"scythe\"}"] },
+  { "nome": "ghouls", "cena": "film lines",        "escala": 3, "inicio": 1.36, "quadros": 120, "velocidade": 1.2, "recorte": "1010:900:1190:480", "surge": [0, 44], "clarao": 1.8, "linhas": ["0.5 {\"t\":\"trick\",\"id\":7,\"name\":\"soldiers\"}"] },
+  { "nome": "festa", "cor": true,  "cena": "film celebrate",    "escala": 3, "densidade": 2, "inicio": 1.0,  "quadros": 60, "velocidade": 1.1, "recorte": "2200:2600:800:298" },
+  { "nome": "cama",   "cena": "film lines",        "escala": 2, "densidade": 2, "inicio": 15.2, "quadros": 90, "recorte": "1500:1240:0:1650", "clarao": 1.8, "linhas": ["0.1 quiet x"] },
+  { "nome": "senta",  "cena": "pose sit_cross",    "escala": 3, "inicio": 1.0,  "quadros": 360, "velocidade": 1.35, "recorte": "420:640:1090:770" }
 ] }

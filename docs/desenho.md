@@ -57,7 +57,7 @@ Medidas da ficha de rosto de frente, divididas pela largura do rosto na altura d
 
 Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do rosto do VRoid já é quase o da ficha: mude pouco, e compare a cada mudança.
 
-- A bochecha é cheia até a altura da boca. Dali a linha vai quase reta até um queixo pequeno.
+- O contorno é um arco só, da bochecha ao queixo, sem quina e sem trecho reto. Quina na bochecha com reta até o queixo lê como caveira.
 - Olho redondo muito aberto e brilho branco grande também viram boneco.
 - Do olho ao topo do cabelo vai 1,95 vez a distância entre as pupilas. Acima disso a testa vira parede. `crown(...)`, em `scripts/figura.mjs`, faz esse ajuste.
 - A boca aberta tem contorno fechado, dentes em cima, fundo escuro e língua embaixo (`mouthOf`, em `scripts/rosto.mjs`). Na alegria ela ocupa um quarto do rosto.
@@ -83,6 +83,13 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - As medidas de cada uma estão em `figure(...)`, em `scripts/figura.mjs`: ele move o corpo e a roupa juntos, sem mexer nos ossos.
 
 - De lado, a testa, a ponta do nariz e o queixo ficam quase numa reta, com a boca para dentro dela. `depth` em `scripts/rosto.mjs` cuida da profundidade: mudar só a frente deixa um focinho que aparece quando ela olha para cima.
+- A mandíbula se confere em cinco vistas: frente, três quartos, perfil, cabeça baixa e erguida. De lado, a borda de baixo sobe em linha quase reta do queixo até embaixo da orelha. Bochecha larga demais nessa altura vira caixa em três quartos; estreita demais vira um V quando ela abaixa a cabeça (`cheeks` e `short` em cada `build-*.mjs`).
+- Franja: um arco. No meio acaba sobre a sobrancelha; nas têmporas desce e vira a mecha do lado do rosto, sem corte. Cinco ou seis riscos em grupos desiguais, nunca um pente. A ponta some na pele acompanhando o arco (`hem` e `fade` em `scripts/franja.mjs`).
+- Braço: solto, o cotovelo cai na cintura e o pulso perto da virilha. O do VRoid já cumpre a regra (751 mm contra 754 da virilha), mas na ficha da Elsa ele aparenta uns 80% disso. `ARM` em `scripts/juntas.mjs` fica no meio, em 0,9, e encurta ossos, malha e roupa juntos; a mão guarda o tamanho. Meça antes de mudar: braço que parece comprido costuma ser cotovelo travado ou aberto.
+- Em repouso e em quase todo gesto o cotovelo pende ao lado do corpo. Cotovelo aberto na altura do peito parece quebrado (`hand` em `scripts/anim/act.mjs`).
+- O corpo é sólido ao vivo (`blood-pet/rika/body.blood`): mede a si mesmo pela malha, tira antebraço e mão de dentro do tronco e da cabeça, não deixa o cotovelo travar e limita o punho. `pi-avatar --check-body models/<ela>.vrm` roda todos os gestos em menos de um segundo e diz o que falha, gravado e ao vivo.
+- Manga larga é pano, não sino: fios em volta da boca, amarrados entre si (`Sleeve_*`), que caem e batem no braço (`springs.blood`). Um sino preso a um osso funde uma manga na outra. O forro fecha em volta do braço perto da boca: com o braço dobrado, o que está atrás (a própria manga, uma mecha) não aparece dentro dela.
+- O contorno se compara inteiro, sobreposto à ficha, nunca por uma largura só. Meia largura por altura abaixo dos olhos, tudo em distâncias entre as pupilas: 0,50 → 0,78; 0,62 → 0,73; 0,72 → 0,65; 0,86 → 0,49; 0,94 → 0,38; 1,02 → 0,25; 1,10 → 0,08; o queixo acaba em 1,14. Cinco por cento mais estreito em toda a volta já parece osso. `cheeks` em cada `build-*.mjs` faz a curva: perto de 1 ou acima, porque o modelo de base já é redondo.
 - O braço não é um tubo: ombro cheio, estreito antes do cotovelo, antebraço que engorda logo abaixo dele e afina até o punho. A manga segue isso (`armShape` e `elbowFolds` em `scripts/medidas.mjs`).
 - Entre uma junta e outra há ossos que nenhum gesto move (`scripts/juntas.mjs`): dividem a torção ao longo do braço, dobram pela metade no cotovelo e no joelho e no cotovelo levam a ponta para fora. Toda malha passa por `jointed`, e o cotovelo só dobra para a frente.
 

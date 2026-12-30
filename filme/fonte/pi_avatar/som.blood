@@ -103,7 +103,7 @@ priv fn baixo(mut tr: audio.sfx.Track, b: f64, dur: f64, midi: f64, g: f64) {
     }
 }
 
-/// Sino de vidro: a voz do cristal. Duas repetições, uma de cada lado.
+/// Sino de vidro: a voz da magia. Duas repetições, uma de cada lado.
 priv fn vidro(mut tr: audio.sfx.Track, b: f64, midi: f64, g: f64, pan: f64, longo: f64) {
     let f = hz(midi)
     for (d, v, lado) in [(0.0f64, 1.0f64, 1.0f64), (0.375f64, 0.34f64, -1.0f64), (0.75f64, 0.14f64, 1.0f64)] {
@@ -212,7 +212,7 @@ pub fn trilha() -> audio.Buffer {
     // Passos dela.
     for i in 0..5 { toca(mut tr, bat(8.25 + i.to_f64() * 0.72), 0.06, 0.20, 0.15) { t => std.f64.sin(TAU * 1250.0 * t) * cai(t, 0.007) + 0.5 * std.f64.sin(TAU * 410.0 * t) * cai(t, 0.012) } }
 
-    // SOBE: o cristal cresce em escala.
+    // SOBE: o jorro sobe em escala.
     let degrau: [f64; 16] = [62.0, 65.0, 69.0, 74.0, 65.0, 69.0, 74.0, 77.0, 69.0, 74.0, 77.0, 81.0, 74.0, 77.0, 81.0, 86.0]
     for i in 0..16 { vidro(mut tr, 12.0 + i.to_f64() * 0.25, degrau[i], 0.85, if i % 2 == 0 { -0.5 } else { 0.5 }, 0.16) }
     sopro(mut tr, bat(12.1), 1.4, 0.55, (-0.2, 0.3), { t => (900.0 + 1700.0 * t, 5000.0 + 4000.0 * t) }, { t => std.f64.min(1.0, t * 5.0) * cai(t, 0.6) }, 1212)
@@ -237,15 +237,14 @@ pub fn trilha() -> audio.Buffer {
     }
     for i in 0..20 { vidro(mut tr, 20.0 + i.to_f64() * 0.25, degrau[(i * 5) % 16] + 12.0, 0.30, if i % 2 == 0 { 0.7 } else { -0.7 }, 0.09) }
 
-    // CÓDIGO: o CI cai, a música para; as lanças saem e cravam.
+    // CÓDIGO: o CI cai, a música para; a foice corta.
     for (b, n) in [(25.0f64, 70.0f64), (25.25, 64.0)] { voz(mut tr, b, 0.09, n, 1.5, 0.0) }
     toca(mut tr, bat(25.0), 0.55, 0.42, 0.0) { t => std.f64.tanh(2.0 * std.f64.sin(TAU * 36.7 * t)) * std.f64.min(1.0, t * 8.0) * (1.0 - 1.6 * t) }
-    for i in 0..7 {
-        let b = 26.04 + 0.045 * i.to_f64()
-        sopro(mut tr, bat(b), 0.13, 0.9, (-0.3, 0.45), { t => (1400.0 + 9000.0 * t, 5200.0 + 30000.0 * t) }, { t => std.f64.min(1.0, t * 12.0) }, 5200 + i)
-        toca(mut tr, bat(b + 0.24), 0.14, 0.26, 0.35) { t => (std.f64.sin(TAU * 150.0 * t) + 0.6 * std.f64.sin(TAU * hz(86.0 + 3.0 * (i % 3).to_f64()) * t)) * cai(t, 0.024) }
-    }
-    quebra(mut tr, 26.36, 0.75)
+    // A lâmina no ar, e o corte.
+    sopro(mut tr, bat(26.02), 0.24, 1.5, (0.5, -0.4), { t => (500.0 + 5200.0 * t, 2600.0 + 34000.0 * t) }, { t => std.f64.min(1.0, t * 6.0) }, 5200)
+    toca(mut tr, bat(26.36), 0.7, 0.20, -0.3) { t => (std.f64.sin(TAU * 2637.0 * t) + 0.6 * std.f64.sin(TAU * 4186.0 * t) + 0.4 * std.f64.sin(TAU * 7040.0 * t)) * cai(t, 0.11) }
+    toca(mut tr, bat(26.36), 0.3, 0.55, -0.2) { t => std.f64.sin(TAU * (120.0 * t + 160.0 * 0.02 * (1.0 - cai(t, 0.02)))) * cai(t, 0.055) }
+    quebra(mut tr, 26.36, 0.55)
     carimbo(mut tr, 27.0, 0.7)
     for (b, n) in [(27.0f64, 86.0f64), (27.22, 89.0), (27.44, 93.0)] { vidro(mut tr, b, n, 0.9, 0.4, 0.14) }
 

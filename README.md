@@ -1,6 +1,6 @@
 # pi-avatar
 
-[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num cristal, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num jorro de sangue, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
 
 <sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
 
@@ -14,8 +14,8 @@ Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electr
 
 | | |
 | --- | --- |
-| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. |
-| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. |
+| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. Um morceguinho redondo a visita e dorme no ombro dela. |
+| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. Quem a visita é uma raposinha de neve. |
 | **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
 
 ![Neve sob a aurora, com o boneco de neve e diante do castelo de gelo](blood-pet/docs/neve.jpg)

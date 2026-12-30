@@ -27,6 +27,7 @@ pub struct RigFrame {
     pub hit_bones: Vec<(u64, rika.V3)> = []
     pub scratch: RigScratch = RigScratch {}
     pub hair: rika.SpringState = rika.SpringState {}
+    pub yields: rika.body.Yield = rika.body.Yield {}
 }
 
 /// The air by her head moved: see `SpringState.blow`.
@@ -166,7 +167,11 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
 /// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation
 /// feeds both the GPU skinning and the click-through silhouette.
 pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose, dt: f32, drift: rika.V3, mut out: RigFrame) {
-    m.evaluate_world_matrices(live.pose, if live.clip is .Some(c) { Option<view rika.Pose>.Some(c) } else { Option<view rika.Pose>.None }, live.root_yaw, live.root_bob_y, mut out.scratch)
+    if live.clip is .Some(c) {
+        let pose = c.clone()
+        m.body.settle(mut pose, mut out.yields, dt)
+        m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
+    } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
     if live.tilt != 0.0 {
         let turn = rika.Q.rz(live.tilt)
         let pivot = live.pivot.extend(0.0)
@@ -177,7 +182,8 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     if m.bones[HEAD].node != rika.NONE { out.hair.head = out.scratch.world[m.bones[HEAD].node.to_u64()].point(rika.v3(0.0, 0.1, 0.0)) }
     let hips = m.bones[0].node
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
-    m.hair.step(m.nodes, out.scratch.draped, middle, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    let solid = m.body.stand(m, out.scratch)
+    m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
     m.finish_frame(mut out)
 }
 

@@ -15,6 +15,10 @@ const ROOT_BEND: f32 = 1.92
 const BEND: f32 = 0.61
 /// And a skirt at each of its joints: more would crumple its hem.
 const CLOTH_BEND: f32 = 0.55
+/// A sleeve at its two joints: it hangs from an arm held out, and never turns inside out over one that is up.
+const SLEEVE_BEND: [f32; 2] = [0.62, 0.55]
+/// From the middle of a forearm that stands up to the cloth around it, in metres; on one that is level it lies close.
+const ARM_ROOM: f32 = 0.018
 const LONG_WEIGHT: f32 = 1.5
 /// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
 const HAIR_AIR: (f32, f32) = (0.07, 0.15)
@@ -36,6 +40,14 @@ pub struct Joint {
     tail: V3
     stiffness: f32
     drag: f32
+    /// The same place on the threads at both sides of it, and how far they are when the cloth is flat: cloth folds, it does not stretch.
+    beside: [u32; 2]
+    gaps: [f32; 2]
+    /// Its own side of the arm that the tube is around, in the space of that arm, and the arm.
+    side: V3
+    limb: u32
+    /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
+    lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
     rush: f32
     /// The most it bends from the joint before it: hair curves, it does not fold.
@@ -126,7 +138,7 @@ pub fn Springs.follow(s: Springs, mut state: SpringState, was: Springs, before: 
 /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved, and with a
 /// `floor` nothing hangs lower than that height.
 /// `turned`: bones whose resting pose is turned this frame, and by how much. `hips`: where they are and how they are turned.
-pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], hips: (V3, Q), mut st: SpringState, mut world: [M4], mut turns: [Q], dt: f32, drift: V3, floor: Option<f32>) {
+pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], hips: (V3, Q), solid: rika.body.Solid, mut st: SpringState, mut world: [M4], mut turns: [Q], dt: f32, drift: V3, floor: Option<f32>) {
     let fresh = st.now.len() != s.joints.len()
     if fresh {
         st.now = Vec.filled(s.joints.len(), V3 {})
@@ -193,6 +205,26 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let going = st.now[k].sub(st.before[k])
                 tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(axis.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                if j.beside[0] != NONE {
+                    for side in 0..2u64 {
+                        let to = st.now[j.beside[side].to_u64()].sub(tip)
+                        let most = j.gaps[side] * scale
+                        if to.len2() > most * most { tip = tip.add(to.scale(0.5 * (1.0 - most / to.length()))) }
+                    }
+                    if solid.is_there { tip = solid.clears(tip, j.radius) }
+                    if j.limb != NONE {
+                        // Every thread stays on its own side of her arm: so the ring goes around it wherever it falls, and she never slips out between two.
+                        let out = turns[j.limb.to_u64()].turn(j.side)
+                        let steep = std.f32.clamp((turns[j.limb.to_u64()].turn(v3(1.0, 0.0, 0.0)).y.abs() - 0.45) / 0.35, 0.0, 1.0)
+                        let short = ARM_ROOM * steep * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
+                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                    }
+                    tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                }
+                if j.lies && solid.is_there {
+                    tip = solid.lies(tip, j.radius)
+                    tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                }
                 for i in j.first.to_u64()..j.last.to_u64() {
                     let w = st.walls[i]
                     let along = std.f32.clamp(tip.sub(w.from).dot(w.line) * w.inverse, 0.0, 1.0)
@@ -229,10 +261,24 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
 
 // ------------------------------------------------------------------------------ the extension
 
+/// Where `p`, of a node at rest, is in her file.
+priv fn rest_of(nodes: [rika.vrm.VrmNode], node: u32, p: V3) -> V3 {
+    let at = p
+    let i = node
+    while i != NONE {
+        let n = nodes[i.to_u64()]
+        at = n.at.add(n.q.turn(at.times(n.scale)))
+        i = n.parent
+    }
+    at
+}
+
 /// Joints on nodes that do not exist are left out.
 pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     let out = Springs {}
     let .Some(springs) = v.get_view("springs") else { return out }
+    // Tubes of cloth: where their threads begin and end, and their names. Threads come one after the other, all of one length.
+    let tubes: Vec<(u64, u64, str)> = []
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
         let first = out.colliders.len()
@@ -245,6 +291,8 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         let name = std.text.ascii_lower_str(name_of(s, "name"))
         let hair = name.contains("hair")
         let skirt = name.contains("skirt")
+        let cloth = name.starts_with("sleeve_")
+        if cloth && (tubes.is_empty() || tubes[tubes.len() - 1].2 != name) { tubes.push((out.joints.len(), 0, name.clone())) }
         let least: f32 = if hair || skirt { FALL } else { 0.0 }
         let .Some(js) = s.get_view("joints") else { continue }
         let last: f32 = if js.len() < 2 { 0.0 } else { (js.len() - 2).to_f32() }
@@ -260,13 +308,18 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             let power = real(j, "gravityPower", 0.0)
             let bent = hair && long > 0.0
             out.joints.push(Joint {
+                beside: [NONE; 2]
+                lies: hair && long > 0.0 && link > 0
+                gaps: [0.0; 2]
+                side: rika.ZERO
+                limb: NONE
                 node: node.to_u32()
                 tail: nodes[after].at
                 stiffness: real(j, "stiffness", 1.0) * (if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 })
                 // Without any drag it would ring for ever.
                 drag: if hair { mix(0.36, 0.17, long) } else { std.f32.clamp(real(j, "dragForce", 0.5), 0.12, 1.0) }
                 rush: if hair { 3.0 } else { 0.0 }
-                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else if skirt { CLOTH_BEND } else { std.f32.PI }
+                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else if skirt { CLOTH_BEND } else if cloth { SLEEVE_BEND[std.num.min<u64>(link, 1)] } else { std.f32.PI }
                 gravity: if bent { v3(0.0, -std.f32.max(power, least) * LONG_WEIGHT, 0.0) } else if power < least { v3(0.0, -least, 0.0) } else { vec3(j, "gravityDir", v3(0.0, -1.0, 0.0)).scale(power) }
                 radius: real(j, "hitRadius", 0.0)
                 first: first.to_u32()
@@ -277,6 +330,27 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
             })
+        }
+        if cloth { let last = tubes.len() - 1; tubes[last].1 = out.joints.len() }
+    }
+    for t in tubes {
+        // Two links a thread.
+        let threads = (t.1 - t.0) / 2
+        if threads < 3 { continue }
+        for i in t.0..t.1 {
+            let (thread, link) = ((i - t.0) / 2, (i - t.0) % 2)
+            let tip = rest_of(nodes, out.joints[i].node, out.joints[i].tail)
+            let limb = nodes[out.joints[i - link].node.to_u64()].parent
+            if limb != NONE {
+                let from = tip.sub(rest_of(nodes, limb, rika.ZERO))
+                out.joints[i].side = v3(0.0, from.y, from.z).unit()
+                out.joints[i].limb = limb
+            }
+            for side in 0..2u64 {
+                let k = t.0 + (thread + (if side == 0 { 1u64 } else { threads - 1 })) % threads * 2 + link
+                out.joints[i].beside[side] = k.to_u32()
+                out.joints[i].gaps[side] = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(tip)
+            }
         }
     }
     out

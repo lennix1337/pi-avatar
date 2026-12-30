@@ -30,8 +30,9 @@ export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust })
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
       if (sign(x) !== sign(px)) x = 0;
     }
-    const breast = bust * exp(-(((abs(px) - 0.047) / 0.046) ** 2)) * smooth(0.01, 0.06, pz) * exp(-(((py - 1.122) / (py < 1.122 ? 0.034 : 0.048)) ** 2));
-    return [x + sign(px) * breast * 0.32, y - breast * 0.12, z + breast];
+    // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
+    const breast = bust * exp(-(((abs(px) - 0.052) / 0.048) ** 2)) * smooth(-0.005, 0.05, pz) * exp(-(((py - 1.116) / (py < 1.116 ? 0.030 : 0.052)) ** 2));
+    return [x + sign(px) * breast * 0.55, y - breast * 0.16, z + breast * 0.92];
   };
   return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map(move) }));
 }

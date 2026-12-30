@@ -16,7 +16,7 @@ const MM = 116; // millimetres in one radian of her head
  * `root`: how much further round her head its first piece begins, where the parting is. `clear`: its tips are see-through. `skin(point)`: its weights.
  */
 export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, root = 0, clear = false, skin }) {
-  const [COLUMNS, ROWS] = [6, 26];
+  const [COLUMNS, ROWS] = [10, 26];
   const wide = max(...slits.map(([t]) => abs(t)));
   return slits.slice(1).map((right, i) => {
     const left = slits[i];
@@ -63,7 +63,7 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
 }
 
 /**
- * Its two pictures. `fade`: over how many millimetres it goes over into her skin, by letting it through; `lines`: [theta, from which rise, up to which, how thick];
+ * Its two pictures. `end(theta)`: the rise where it ends; `fade(theta)`: over how many millimetres above that it goes over into her skin, by letting it through; `lines`: [theta, from which rise, up to which, how thick];
  * `ovals`: [theta, rise, half width, half height] of the light, in millimetres; `shades`: [theta from, theta to, rise from], a deeper tone.
  */
 export async function fringePaint({ wide, low, end, colours: { base, deep, line, light }, fade, lines, ovals, shades = [] }) {
@@ -71,11 +71,15 @@ export async function fringePaint({ wide, low, end, colours: { base, deep, line,
   const [x, y] = [(theta) => (theta + wide) * MM, (rise) => (TOP - rise) * MM];
   const draw = (content) => svg(1024, 1024, `<svg width="1024" height="1024" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${content}</svg>`);
   const stroke = (colour) => ([theta, from, to, thick]) => { const n = 14; return ink(Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return [x(theta * (1 - 0.10 * t * t)), -y(lerp(from, to, t))]; }), (t) => thick * smooth(-0.05, 0.22, t) * (1 - smooth(0.45, 1, t)) + 0.04, colour); };
-  const [from, to] = fade ? [(y(end) - fade) / H, y(end) / H] : [1, 1];
   const map = draw(`<rect width="${W}" height="${H}" fill="${base}"/>
-    ${shades.map(([a, b, rise]) => `<path d="M${x(a)} ${y(rise)}Q${x(lerp(a, b, 0.35))} ${y(lerp(rise, end, 0.6))} ${x(b)} ${H}H${x(a)}Z" fill="${deep}"/>`).join("")}${lines.map(stroke(line)).join("")}`);
+    ${shades.map(([a, b, rise]) => `<path d="M${x(a)} ${y(rise)}Q${x(lerp(a, b, 0.35))} ${y(lerp(rise, end(0), 0.6))} ${x(b)} ${H}H${x(a)}Z" fill="${deep}"/>`).join("")}${lines.map(stroke(line)).join("")}`);
   // How much of it there is goes in a picture of its own: drawn see-through, its colour would be lost where it is nearly gone.
-  const there = fade && draw(`<defs>${linearGradient("f", [[0, "#fff"], [clamp(from), "#fff"], [clamp(to), "#000"], [1, "#000"]])}</defs><rect width="${W}" height="${H}" fill="url(#f)"/>${lines.map(stroke("#fff")).join("")}`);
+  const STRIPS = 128;
+  const strips = fade ? Array.from({ length: STRIPS }, (_, i) => {
+    const theta = lerp(-wide, wide, (i + 0.5) / STRIPS), to = y(end(theta)) / H, from = to - fade(theta) / H;
+    return [linearGradient(`f${i}`, [[0, "#fff"], [clamp(from), "#fff"], [clamp(to), "#000"], [1, "#000"]]), `<rect x="${(i * W) / STRIPS - 0.05}" width="${W / STRIPS + 0.1}" height="${H}" fill="url(#f${i})"/>`];
+  }) : [];
+  const there = fade && draw(`<defs>${strips.map(([g]) => g).join("")}</defs>${strips.map(([, r]) => r).join("")}${lines.map(stroke("#fff")).join("")}`);
   const shine = draw(`<filter id="s"><feGaussianBlur stdDeviation="0.25"/></filter><rect width="${W}" height="${H}" fill="#000"/><g fill="${light}" filter="url(#s)">${ovals.map(([t, r, w, h]) => `<ellipse cx="${x(t)}" cy="${y(r)}" rx="${w}" ry="${h}"/>`).join("")}</g>`);
   return { fringe: await png(fade ? sharp(await sharp(map).removeAlpha().png().toBuffer()).joinChannel(await sharp(there).removeAlpha().extractChannel(0).png().toBuffer()) : sharp(map).removeAlpha()), fringeLight: await png(sharp(shine).removeAlpha()) };
 }

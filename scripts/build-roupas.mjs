@@ -10,7 +10,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
-import { jointed } from "./juntas.mjs";
+import { jointed, longerArm, longerBone, shorterArm, shorterBone } from "./juntas.mjs";
 import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
@@ -35,16 +35,15 @@ function rows(index) {
 const parentOf = [];
 base.nodes.forEach((node, i) => node.children?.forEach((c) => { parentOf[c] = i; }));
 const world = (i) => (i === undefined ? [0, 0, 0] : add(world(parentOf[i]), base.nodes[i].translation ?? [0, 0, 0]));
-const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, world(i)]] : [])));
+const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, longerBone(n.name, world(i))]] : [])));
 /** Every piece of her by the name of its material, in the order of the file; and her chest under the clothes, which no node shows. */
 const pieces = {};
 for (const [m, mesh] of base.meshes.entries()) {
   const joints = mesh.extras?.joints ?? base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
   for (const primitive of mesh.primitives) {
     const [pos, nor, uv, js, ws] = ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"].map((name) => rows(primitive.attributes[name]));
-    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = {
-      pos, nor, uv, idx: rows(primitive.indices).flat(), skin: js.map((j, v) => j.map((x, k) => [joints[x], ws[v][k]]).filter(([, w]) => w > 0)), primitive, mesh: mesh.name,
-    };
+    const skin = js.map((j, v) => j.map((x, k) => [joints[x], ws[v][k]]).filter(([, w]) => w > 0));
+    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = { pos: pos.map((p, v) => longerArm(skin[v], p)), nor, uv, idx: rows(primitive.indices).flat(), skin, primitive, mesh: mesh.name };
   }
 }
 const join = (...parts) => ({ pos: parts.flatMap((p) => p.pos), nor: parts.flatMap((p) => p.nor), skin: parts.flatMap((p) => p.skin) });
@@ -263,7 +262,7 @@ async function build(name) {
   for (const [bone, follows] of Object.entries(outfit.follows ?? {})) Object.assign(nodes.find((n) => n.name === bone), turnsWith(follows));
   for (const { name: bone, parent, at, follows } of outfit.bones ?? []) {
     (nodes.find((n) => n.name === parent).children ??= []).push(nodes.length);
-    nodes.push({ name: bone, translation: sub(at, bones.get(parent)), ...(follows && turnsWith(follows)) });
+    nodes.push({ name: bone, translation: sub(shorterBone(bone, at), shorterBone(parent, bones.get(parent))), ...(follows && turnsWith(follows)) });
     bones.set(bone, at);
   }
   const skeleton = new Map([...bones].map(([bone, at]) => [bone, { at }]));
@@ -313,8 +312,8 @@ async function build(name) {
         const g = groups.get(part.material) ?? { pos: [], nor: [], uv: [], skin: [], idx: [] };
         groups.set(part.material, g);
         const from = g.pos.length;
-        for (const k of ["pos", "nor", "uv"]) for (const x of part[k]) g[k].push(x);
-        part.skin.forEach((skin, i) => g.skin.push(jointed(skeleton, skin, part.pos[i])));
+        for (const k of ["nor", "uv"]) for (const x of part[k]) g[k].push(x);
+        part.skin.forEach((skin, i) => { const own = jointed(skeleton, skin, part.pos[i]); g.skin.push(own); g.pos.push(shorterArm(own, part.pos[i])); });
         for (const v of part.idx) g.idx.push(v + from);
       }
       for (const [key, g] of groups) {
@@ -332,7 +331,7 @@ async function build(name) {
       }
     }
     meshes.push({ ...structuredClone(mesh), primitives });
-    skins.push({ joints: joints.map(nodeOf), skeleton: nodeOf("Root"), inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((j) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(bones.get(j), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1 });
+    skins.push({ joints: joints.map(nodeOf), skeleton: nodeOf("Root"), inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((j) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(shorterBone(j, bones.get(j)), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1 });
   }
   // Only what still hangs swings: a skirt that nobody wears would be work for nothing.
   const worn = new Set(outfit.parts.flatMap((p) => p.skin.flat().map(([joint]) => joint)));

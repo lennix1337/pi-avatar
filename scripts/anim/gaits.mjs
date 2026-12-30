@@ -195,7 +195,7 @@ function turn(g, still) {
   plan.right.push({ ...make(times[0], pace + max(0.05, hold * T), pivot, "right"), yaw: CAMERA - 4, x: 0.012, strike: g.strike * 0.4, push: g.push * 0.7 });
   // From there on, the steady gait seen in a mirror: the feet swap and the far lane stays the far lane.
   const ahead = cycle(g, -1, 1);
-  for (const side of SIDES) plan[side].push(...ahead[side === "left" ? "right" : "left"].filter((c) => c.a > -0.55 * T).map((c) => ({ ...c, a: end + c.a, b: end + c.b, s: finish - c.s, yaw: -180 - c.yaw })));
+  for (const side of SIDES) plan[side].push(...ahead[side === "left" ? "right" : "left"].filter((c) => c.a > -0.55 * T).map((c, i) => ({ ...c, own: i > 0 || Boolean(g.contacts), a: end + c.a, b: end + c.b, s: finish - c.s, yaw: -180 - c.yaw })));
   const first = plan.left.find((c) => c.a > 0.1); first.a = min(first.a, times[1]);
   leaveInTime(plan, 0.27);
   const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], [times[0], pivot - 0.08], [times[0] + 0.35 * pace, pivot - 0.045], [times[1], mix(first.s + lands * 0.4, first.s, 0.5)], [end - 0.08 * T, finish + 0.08 * g.stride], [end, finish], [end + T, finish - g.stride]]);

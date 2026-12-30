@@ -146,6 +146,8 @@ pub struct VrmModel {
     /// By their place in `rika.FACES`.
     pub expressions: Vec<Vec<ExpressionBind>>
     pub constraints: Vec<NodeConstraint>
+    /// What she takes up, measured on her mesh.
+    pub body: rika.body.Shape = rika.body.Shape {}
 }
 
 priv fn holds(all: [u64], x: u64) -> bool {
@@ -344,7 +346,7 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
         arms_open = rika.real(e, "arms_open", 0.0)
         if rika.name_of(e, "stance").len() > 0 { stance = rika.name_of(e, "stance") }
     }
-    VrmModel {
+    let out = VrmModel {
         parts
         materials
         fit: (1.0, 0.0)
@@ -365,6 +367,8 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
         expressions
         constraints
     }
+    out.body = rika.body.Shape.of(out)
+    out
 }
 
 /// A picture as large as it is kept, its sides whole blocks.
