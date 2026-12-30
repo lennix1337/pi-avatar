@@ -300,6 +300,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
         r.wears = .None
     }
     s.blender.face_has_features = r.model.has_features()
+    s.blender.stand_as(r.model.stance)
     if !r.ensure_gpu() || rika.Host.begin() == 0 { return false }
 
     // The view is in desktop pixels; a headless capture may be drawn at another scale.

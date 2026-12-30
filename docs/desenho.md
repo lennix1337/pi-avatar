@@ -22,7 +22,7 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 | Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
 | Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
 | Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 4,8 cm atrás, e o nariz não suja a bochecha |
-| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo a 42% |
+| Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo a 80% |
 | Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
 | Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
 | Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |
@@ -60,6 +60,9 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 
 - A bochecha é cheia até a altura da boca. Dali a linha vai quase reta até um queixo pequeno.
 - Olho redondo muito aberto e brilho branco grande também viram boneco.
+- Do olho ao topo do cabelo vai 1,95 vez a distância entre as pupilas. Acima disso a testa vira parede. `crown(...)`, em `scripts/figura.mjs`, faz esse ajuste.
+- A boca aberta tem contorno fechado, dentes em cima, fundo escuro e língua embaixo (`mouthOf`, em `scripts/rosto.mjs`). Na alegria ela ocupa um quarto do rosto.
+- No tamanho de uso, só sobrevivem a cor da íris, a linha do cílio e a da boca. O shader reforça as três.
 - Os olhos ficam na metade de baixo da cabeça.
 - A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
 - Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
@@ -70,6 +73,8 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - O corado é largo e fraco, com dois ou três traços finos.
 
 ### Expressão
+- Na tristeza o canto de fora do olho cai e a sobrancelha sobe junto ao nariz. Na raiva é o contrário. O molde do VRoid quase não faz isso: as formas estão em `acting`, em `scripts/rosto.mjs`.
+- A cabeça baixa pouco: de cima só se vê cabelo.
 - A sobrancelha e a pálpebra dizem quase tudo. A boca muda pouco, menos na alegria e no susto.
 - O rosto tem cor: cora com a vergonha, a alegria e o carinho; a sombra desce da testa na raiva e na seriedade. São `blush` e `gloom` de cada emoção em `poses.json`, pintados na figura `moods` do rosto.
 - A cor chega mais devagar que o olhar.
@@ -85,6 +90,7 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - Mechas vizinhas se sobrepõem até o meio e só se separam perto da ponta: a linha sobe do vão e morre ali.
 - O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
 - Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- **Franja:** uma cortina, e não tufos soltos: tufo que acaba em ponta parece cabelo molhado, e barra reta parece viseira. São 5 ou 6 pedaços largos, com fendas finas e pontas em alturas próximas. Cabelo claro some na pele antes da barra. Cabelo escuro é varrido para um lado, com pontas em gancho e fendas em lente. Fica em `scripts/franja.mjs`.
 - O último quarto da franja passa à cor da pele, e as linhas continuam por cima.
 - Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
 
@@ -97,6 +103,8 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - A silhueta não mostra polígono na escala de 1,2.
 
 ## Como conferir
+Antes de mostrar ao dono, passe pelo [juiz](juiz.md).
+
 0. Ponha o rosto ao lado de um de produção grande, na mesma altura do olho ao queixo. Medir sem ver engana, e ver sem medir também.
 1. A 1,2, a 0,45 (o tamanho de uso) e só a silhueta.
 2. Sobre fundo claro e escuro, de frente, de lado e com a cabeça inclinada.

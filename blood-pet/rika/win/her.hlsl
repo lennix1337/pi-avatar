@@ -139,6 +139,9 @@ float4 shade(VsOut i, bool front) {
     float3 n = normalize(i.normal);
     if (!front) n = -n;
     float4 s = base_tex.SampleBias(wrap8, i.uv, kind == KIND_FACE || kind == KIND_EYE || kind == KIND_LASH ? -0.8 : 0);
+    // Small as she lives on the desktop, the drawing of her face runs together to grey: its lines and colours are brought back.
+    float small = smoothstep(1.0 / 520, 1.0 / 260, pixel.x);
+    if (kind == KIND_FACE && small > 0) s.rgb = saturate(s.rgb + small * 1.6 * min(0, base_tex.SampleBias(wrap8, i.uv, -1.6).rgb - base_tex.SampleBias(wrap8, i.uv, 2.2).rgb));
     float3 glow = emissive_tex.Sample(wrap8, i.uv).rgb;
     float alpha = s.a * base_color.a;
     if (alpha < alpha_cutoff) discard;
@@ -176,8 +179,7 @@ float4 shade(VsOut i, bool front) {
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
         c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06)) * edge * (kind == KIND_FACE ? 0.25 : 0.6) * (0.35 + 0.65 * key);
     }
-    // Small as she lives on the desktop, the rings of her eye run together to grey: its colour comes back.
-    if (kind == KIND_EYE) { float small = smoothstep(1.0 / 520, 1.0 / 260, pixel.x); c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
+    if (kind == KIND_EYE) { c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
     if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;
     if (frost.y > 0.0) {
         float4 ice = climb(i.at);

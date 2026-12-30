@@ -130,6 +130,8 @@ pub struct VrmModel {
     pub hair: rika.Springs
     /// How far to open her hanging arms, in radians, so that the hands stay out of a wide skirt.
     pub arms_open: f32
+    /// The clip of her way of standing.
+    pub stance: str
     /// Of the hips at rest, before the fit.
     pub hip_height: f32
     /// The pictures of the file by glTF texture index, ready for the GPU, until it takes them.
@@ -336,9 +338,11 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
     let title = if vrm.get_view("meta") is .Some(m) { rika.name_of(m, "name") } else { "" }
     let blood = false
     let arms_open: f32 = 0.0
+    let stance = if title == "Neve" { "idle_clasp" } else { "" }
     if rika.list(g.doc, "asset", "extras") is .Some(e) {
         blood = rika.name_of(e, "magic") == "blood"
         arms_open = rika.real(e, "arms_open", 0.0)
+        if rika.name_of(e, "stance").len() > 0 { stance = rika.name_of(e, "stance") }
     }
     VrmModel {
         parts
@@ -346,6 +350,7 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
         fit: (1.0, 0.0)
         turned: g.turned
         arms_open: if title == "Neve" { 0.2 } else { arms_open }
+        stance
         title
         blood
         skirt

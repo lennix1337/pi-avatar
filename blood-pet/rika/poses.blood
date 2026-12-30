@@ -456,6 +456,9 @@ pub fn PoseBlender.play_on(mut b: PoseBlender, move way: rika.free.Move) -> u64 
 
 /// Conversation layer for the next evaluation: additive bone offsets, expression weights,
 /// an eyelid floor and lip-sync weights. The default frame changes nothing.
+/// How she stands when nothing else moves her: a clip of `models/anim`.
+pub fn PoseBlender.stand_as(mut b: PoseBlender, stance: str) { b.motion.stance = stance.clone() }
+
 pub fn PoseBlender.set_conversation(mut b: PoseBlender, move frame: rika.conversation.ConvFrame) { b.conv = frame }
 
 pub fn PoseBlender.set_pose_target(mut b: PoseBlender, name: str, duration_ms: f32) {

@@ -9,7 +9,7 @@ const VEM = new Vector3(0.95, 2.1, 2.3).normalize(), LADO = 1, FUNDO = 1.7, PONT
 /** No mapa de sombra o rosto fica este tanto atrás, em metros: faz sombra no pescoço, e o nariz não suja a bochecha. */
 const RECUA = 0.048;
 
-const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`).join('\n')}\nuniform float ponto; varying vec3 vMundo;\n`;
+const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`).join('\n')}\nuniform float ponto; varying vec3 vMundo; varying float vAdiante;\n`;
 /** A linha é o avesso dela, um pouco maior e nunca mais fina que meio ponto da tela; a do rosto só aparece por fora. Cílio e sobrancelha vêm à frente da franja, e de nada mais grosso. */
 const LINHA = `vec3 rumo = normalize(mvPosition.xyz); float vem = 0.;
   #ifdef OUTLINE
@@ -44,7 +44,11 @@ const TINTA = `
   #elif FEITO != EYE && FEITO != LASH
     vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz), olho = normalize(cameraPosition - vMundo);
     float frente = saturate(dot(n, olho)), ndl = dot(n, luzVem), pena = max(.012, .16 * (1. - shadingToonyFactor)), luz = smoothstep(-pena, pena, ndl + shadingShiftFactor);
-    if (luz > 0.) luz = min(luz, chega(vMundo + n * (FEITO == FACE ? .0015 : .004) + luzVem * .002));
+    if (luz > 0.) {
+      // No rosto sobra só uma faixa da sombra da franja, por mais que ela abaixe a cabeça: os olhos ficam na luz.
+      vec3 onde = vMundo; if (FEITO == FACE) onde.y -= .028 * tan(clamp(.74 - asin(clamp(vAdiante, -1., 1.)), .3, 1.32)) - .006 + LIVRE;
+      luz = min(luz, chega(onde + n * (FEITO == FACE ? .0015 : .004) + luzVem * .002));
+    }
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
       clara = mix(clara, clara * vec3(1., .52, .5), figura.r * humor.x); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * .75);
@@ -72,7 +76,7 @@ const TINTA = `
   #endif
   col = saturate(col) * luzCor;
   #ifdef ATRAVES
-    diffuseColor.a *= .42;
+    diffuseColor.a *= .8;
   #endif
 
   `;
@@ -90,8 +94,8 @@ export function criarLuz(luz) {
   /** Duas malhas podem ter o mesmo material: ele aprende uma vez só. */
   function pintar(m, feito, mais) {
     if ('FEITO' in m.defines) return;
-    Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito) }, mais);
-    m.vertexShader = DECLARA + m.vertexShader.replace(/#ifdef OUTLINE\s[\s\S]*?magic\s+#endif/, LINHA).replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vMundo = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito), LIVRE: (m.userData.clear ?? 0).toFixed(3) }, mais);
+    m.vertexShader = DECLARA + m.vertexShader.replace(/#ifdef OUTLINE\s[\s\S]*?magic\s+#endif/, LINHA).replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vMundo = (modelMatrix * vec4(transformed, 1.)).xyz;\n vec4 adiante = vec4(0., 0., 1., 0.);\n #ifdef USE_SKINNING\n adiante = skinMatrix * adiante;\n #endif\n vAdiante = normalize((modelMatrix * adiante).xyz).y;');
     m.fragmentShader = DECLARA + m.fragmentShader.replace('// == main procedure', `${SOMBRA}// == main procedure`).replace(/\/\/ #include <emissivemap_fragment>[\s\S]*(?=#ifdef OPAQUE)/, TINTA);
     m.shadowSide = 2; m.needsUpdate = true;
   }

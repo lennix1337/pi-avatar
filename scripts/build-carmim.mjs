@@ -272,7 +272,6 @@ const hairPoints = [...hair.back, ...hair.front].flatMap((h) => h.pos);
 const reachOf = (from, normal, width) => hairPoints.reduce((far, p) => { const q = sub(p, from); const out = dot(q, normal); return out > far && hypot(...sub(q, mul(normal, out))) < width ? out : far; }, 0);
 
 // ---------------------------------------------------------------- face
-const FACE_PARTS = [0.5, 0, 1, 1];
 const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
@@ -833,14 +832,6 @@ const FLAT = fair([253, 234, 226]);
   paint.hairTips = await png(sharp(svg(64, 256, `<defs>${linearGradient("t", [[0, "#fff"], [0.9, "#fff"], [1, "#222"]])}</defs><rect width="64" height="256" fill="url(#t)"/>`)).removeAlpha());
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
-{
-  const parts = await cut(A.image("FaceMouth", "_MainTex"), FACE_PARTS, 1024, 2048);
-  const mouth = await cut(B.image("FaceMouth", "_MainTex"), FACE_PARTS, 1024, 2048);
-  mouth.data.copy(parts.data, 1536 * 1024 * 4, 1536 * 1024 * 4);
-  recolour(parts, (p, x, y) => (y < 0.25 || (y > 0.5 && y < 0.75) ? [38, 20, 24, 0] : y < 0.5 ? [...mix(p.slice(0, 3), rgb("#f6f1f2"), 0.4), p[3]] : p));
-  paint.faceParts = await paintOver(await encode(parts), 1024, 2048, [`<defs>${linearGradient("t", [[0, "#5a1826", 1], [0.45, "#a83c4e", 0.95], [1, "#dc6f7a", 0.9]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("k", [[0, "#3c0c18", 1], [0.6, "#6a1b2b", 1], [1, "#84293a", 0.95]])}</defs>
-    <rect x="256" y="1628" width="160" height="164" fill="url(#t)"/>${line("M262 1710H384", "#8a2c3a", 4, 0.35)}${line("M340 1672Q392 1676 400 1700", "#ffd3d3", 7, 0.8)}<rect y="1792" width="512" height="256" fill="url(#k)"/>`, "atop"]);
-}
 // ---- skin of the body, and her stockings
 const BODY_CROP = [0, 0.5, 0.5, 1];
 {
@@ -1037,7 +1028,6 @@ const PALE = { ...CLOTH, shade: "#c3b3c4", outlineColour: "#3a2a33", outline: 0.
 const HAIR_LOOK = { made: "hair", shade: "#8b7a84", outline: 0.0009, outlineColour: "#120a0e", shift: 0.04, toony: 0.9, twoSided: false };
 const shared = {
   mouth: material("Mouth", "mouth", { made: "eye", alpha: "OPAQUE" }),
-  faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f0dfe2" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
@@ -1085,7 +1075,7 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const isHead = (p) => p.skin[0][0][0] === HEAD;
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
+    ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [
@@ -1106,6 +1096,6 @@ for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
 writeVrm(output, {
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
-  // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt.
-  extras: { magic: "blood", arms_open: 0.1 },
+  // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
+  extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },
 });

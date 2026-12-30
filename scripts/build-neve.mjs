@@ -70,7 +70,6 @@ const lie = (p, gap) => {
 const locks = hair({ bone, springs, lie });
 
 // ---------------------------------------------------------------- face
-const FACE_PARTS = [0.5, 0, 1, 1];
 const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
 const FACE = {
@@ -97,7 +96,6 @@ const FACE = {
   skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
-if (process.env.OLHA) console.log("resto", face.parts.idx.length / 3, "boca", face.mouth.pos.length);
 {
   // Pointed ears: the ear islands sit in the corners of the face texture.
   const ear = (i) => { const [u, v] = face.skin.uv[i]; return (v < 0.076 || v > 0.44) && (u < 0.12 || u > 0.38) && abs(face.skin.pos[i][0]) > 0.055 && face.skin.pos[i][1] < 1.41; };
@@ -592,23 +590,6 @@ const SCALP = rgb("#a39ec8");
   Object.assign(paint, await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP));
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
-{
-  const LASH = ramp([0, "#150c2c"], [0.25, "#2a1a4e"], [0.5, "#4b3177"], [0.8, "#9a74b4"]);
-  const BROW = ramp([0.3, "#6d6592"], [0.6, "#8f88b4"], [0.9, "#a9a3c8"]);
-  const parts = await cut(A.image("FaceMouth", "_MainTex"), FACE_PARTS, 1024, 2048);
-  const lashes = await cut(B.image("FaceMouth", "_MainTex"), FACE_PARTS, 1024, 2048);
-  lashes.data.copy(parts.data, 1024 * 1024 * 4, 1024 * 1024 * 4); // lashes and the inside of the mouth
-  recolour(parts, (p, x, y) => {
-    if (y < 0.25) return [...BROW(luma(p)), p[3]];
-    if (y > 0.5 && y < 0.75) return [...LASH(luma(p) * 0.8), p[3]];
-    if (y < 0.5) return [...mix(p.slice(0, 3), rgb("#f4f1ff"), 0.35), p[3]];
-    return p;
-  });
-  // Inside of the mouth: dark at the throat, a tongue that lightens to its tip with a centre line.
-  paint.faceParts = await paintOver(await encode(parts), 1024, 2048, [`<defs>${linearGradient("t", [[0, "#5a1826", 1], [0.45, "#a83c4e", 0.95], [1, "#dc6f7a", 0.9]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("k", [[0, "#3c0c18", 1], [0.6, "#6a1b2b", 1], [1, "#84293a", 0.95]])}</defs>
-    <rect x="256" y="1628" width="160" height="164" fill="url(#t)"/><path d="M262 1710H384" stroke="#8a2c3a" stroke-opacity=".35" stroke-width="4" stroke-linecap="round"/><path d="M340 1672Q392 1676 400 1700" stroke="#ffd3d3" stroke-opacity=".8" stroke-width="7" fill="none" stroke-linecap="round"/>
-    <rect y="1792" width="512" height="256" fill="url(#k)"/>`, "atop"]);
-}
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
 const BODY_CROP = [0, 0.5, 0.5, 1];
 {
@@ -828,7 +809,6 @@ const DARK = { ...CLOTH, outlineColour: "#131033", shade: "#a099cc" };
 const HAIR = { made: "hair", light: "hairLight", alpha: "OPAQUE", twoSided: false, shade: "#c9bfe0", outline: 0.0007, outlineColour: "#564d70", shift: 0.10, toony: 0.9 };
 const shared = {
   mouth: material("Mouth", "mouth", { made: "eye", alpha: "OPAQUE" }),
-  faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f3e6ee" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
@@ -880,7 +860,7 @@ const inTights = (tri) => tri.every((v) => { const [u, v0] = visibleBody.uv[v]; 
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"),
+    ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"),
     ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
