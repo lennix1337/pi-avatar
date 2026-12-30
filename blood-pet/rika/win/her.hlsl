@@ -152,7 +152,9 @@ float4 shade(VsOut i, bool front) {
             s.rgb *= lerp(1, saturate(1 - 1.5 * saturate((skin - dark) / skin - 0.06)), small);
         }
     }
-    float3 glow = emissive_tex.Sample(wrap8, i.uv).rgb;
+    // The drops of light on her hair stay under the lamp: they slide up her head when she looks down, and down when she looks up.
+    float2 lamp = kind == KIND_HAIR ? float2(0, clamp((normalize(i.normal).y - 0.55) * 0.055, -0.022, 0.022)) : 0;
+    float3 glow = emissive_tex.Sample(wrap8, i.uv + lamp).rgb;
     float3 eye = pixel_eye();
     float facing = saturate(dot(n, eye));
     // The tips of a clear fringe let her skin through where her face is behind them; seen from the side they are hair to the end.
