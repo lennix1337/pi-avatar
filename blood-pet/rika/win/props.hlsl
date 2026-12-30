@@ -14,7 +14,7 @@ cbuffer Frame : register(b0) {
 };
 
 struct VsIn { float3 position : P; float4 color : C; float matter : M; };
-// `matter`: 0 light, 1 ice, 2 snow, 3 blood, 4 black lacquer, 5 her moon, -1 light that keeps its colour. The colour of 3 and 4 is where the surface looks.
+// `matter`: 0 light, 1 ice, 2 snow, 3 blood, 4 black lacquer, 5 her moon, 6 bone, 7 flesh, -1 light that keeps its colour. The colour of 3, 4, 6 and 7 is where the surface looks.
 struct VsOut { float4 pos : SV_Position; float4 color : C; float3 world : W; nointerpolation float matter : M; };
 
 [RootSignature(ROOT)]
@@ -119,6 +119,27 @@ float4 moon(float4 color) {
     return float4(saturate(c), color.a * smoothstep(1.0, 0.985, d));
 }
 
+// What her soldiers are made of: `old` bone, stained where it is deep, or dark flesh in strands, wet with blood.
+float4 body(float4 color, float3 q, float3 v, bool old) {
+    float3 n = normalize(color.rgb * 2.0 - 1.0);
+    float3 g = old ? q * 26.0 : q * float3(46.0, 13.0, 46.0);
+    float grain = noise(g) * 0.6 + noise(g * 2.3 + 5.0) * 0.4;
+    n = normalize(n + (float3(noise(g + 3.0), noise(g + 17.0), noise(g + 29.0)) - 0.5) * (old ? 0.35 : 0.75));
+    float day = smoothstep(-0.6, 1.0, dot(n, SUN)), rim = pow(1.0 - saturate(dot(n, v)), 2.2);
+    float shine = pow(max(dot(reflect(-v, n), SUN), 0.0), old ? 26.0 : 44.0);
+    if (old) {
+        float stain = smoothstep(0.50, 0.72, noise(q * 11.0 + 9.0) * 0.7 + noise(q * 31.0) * 0.3 + 0.30 * rim);
+        float3 c = lerp(float3(0.10, 0.045, 0.030), float3(0.80, 0.69, 0.53), day * (0.80 + 0.20 * grain)) * (1.0 - 0.55 * rim);
+        color.rgb = lerp(c, float3(0.17, 0.004, 0.010) * (0.5 + day), stain * 0.75) + shine * 0.22;
+    } else {
+    float3 c = lerp(float3(0.010, 0.001, 0.003), float3(0.115, 0.012, 0.018), day * day) * (0.55 + 0.9 * grain);
+    float runs = smoothstep(0.60, 0.70, noise(q * float3(24.0, 4.0, 24.0) + float3(0.0, stand.z * 0.35, 0.0)));
+    c = lerp(c, float3(0.30, 0.002, 0.012) * (0.35 + day), runs * 0.75) + float3(0.42, 0.012, 0.030) * rim * (0.30 + 0.70 * day);
+    color.rgb = c + shine * float3(0.80, 0.55, 0.55) * (0.35 + 0.65 * runs);
+    }
+    return float4(min(color.rgb, 1.0), color.a);
+}
+
 // The magic of a blood mage: what is cold turns to blood, as deep or as bright as it was. White stays white, and no other
 // colour is touched.
 float3 warmed(float3 c) {
@@ -139,7 +160,8 @@ float4 fs_prop(VsOut i) : SV_Target {
         float3 facet = normalize(cross(across, along) + float3(0.0, 0.0, 1e-9));
         if (dot(facet, v) < 0.0) facet = -facet;
         float3 q = i.world + float3(stand.xy, 0.0);
-        if (i.matter > 4.5) return float4(moon(color).rgb, 1.0) * moon(color).a;
+        if (i.matter > 5.5) color = body(color, q, v, i.matter < 6.5);
+        else if (i.matter > 4.5) return float4(moon(color).rgb, 1.0) * moon(color).a;
         else if (i.matter > 2.5) color = wet(color, q, v, i.matter > 3.5);
         else if (i.matter > 1.5) color = snow(color, q, facet);
         else color = ice(color, q, facet, v);

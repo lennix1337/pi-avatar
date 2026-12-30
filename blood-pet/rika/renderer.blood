@@ -66,8 +66,8 @@ struct Before { model: rika.vrm.VrmModel, body: Dressed, frame: rika.vrm.RigFram
 /// Clothes that she does not have on yet.
 pub struct Folded { round: u64, name: str, path: str, model: rika.vrm.VrmModel, body: Dressed }
 
-/// Room for the triangles of what she holds: the busiest clip uses a third of it.
-const MAX_PROP_VERTICES: u64 = 24_000
+/// Room for the triangles of what she holds and calls: four soldiers around her are the most.
+const MAX_PROP_VERTICES: u64 = 60_000
 
 pub struct Renderer {
     pub path: str

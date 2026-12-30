@@ -35,6 +35,8 @@ pub struct Acting {
     pub props: Vec<rika.props.Shown> = []
     /// Each with its moment and its strength.
     pub clouds: Vec<(rika.props.Cloud, f32, f32)> = []
+    /// As `Clip.swings`, of all that plays.
+    pub swings: [f32; 3] = [0.0; 3]
 }
 
 /// What a clip or a movement brings with it at `t`.
@@ -635,6 +637,7 @@ pub fn Motion.acting(m: Motion, lib: Library, mut out: Acting) {
     out.features = [0.0; 4]
     out.props.clear()
     out.clouds.clear()
+    out.swings = [0.0; 3]
     for layer in 0..3u64 {
         let playing: Option<Playing> = if layer == 0 { m.body } else if layer == 1 { m.gesture } else if m.leaving is .Some(l) { .Some(l.now) } else { .None }
         let .Some(p) = playing else { continue }
@@ -648,6 +651,7 @@ pub fn Motion.acting(m: Motion, lib: Library, mut out: Acting) {
         out.features[1] = std.f32.max(out.features[1], mouth[2] * weight)
         out.features[2] = std.f32.max(out.features[2], eyes[1] * weight)
         out.features[3] = std.f32.max(out.features[3], eyes[2] * weight)
+        for i in 0..3u64 { out.swings[i] = std.f32.max(out.swings[i], clip.swings[i]) }
         out.brings(clip.props, clip.fx, t, weight)
     }
 }

@@ -515,11 +515,20 @@ priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys 
     s.place()
 }
 
+/// Over her soles, in metres.
+const HEAD_JOINT: f32 = 1.42
+
 /// The canvas goes with the frame that draws her there: `last_canvas` tells the loop what it has shown.
 pub fn State.place(mut s: State) {
     let ice = if s.has_ice() { s.pet.ice().beyond(s.ice_place(), s.view.half, s.view.top) } else { [0.0f32; 4] }
     let crew = s.crew.beyond()
-    s.stream.reach_beyond([std.f32.max(ice[0], crew[0]), std.f32.max(ice[1], crew[1]), std.f32.max(ice[2], crew[2]), std.f32.max(ice[3], crew[3])])
+    let swing = s.blender.swings()
+    // It passes nearer to him than she stands, and there it is larger.
+    for i in 0..3u64 { swing[i] *= 1.28 }
+    s.stream.reach_beyond([
+        std.f32.max(std.f32.max(ice[0], crew[0]), swing[0] - s.view.half), std.f32.max(std.f32.max(ice[1], crew[1]), swing[1] - s.view.half),
+        std.f32.max(std.f32.max(ice[2], crew[2]), if swing[2] > 0.0 { HEAD_JOINT + swing[2] - s.view.top } else { 0.0 }), std.f32.max(ice[3], crew[3]),
+    ])
     s.view = s.stream.view(s.screen, s.pet.anchor())
     s.scale = s.screen.scale
 }

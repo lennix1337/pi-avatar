@@ -549,7 +549,8 @@ fn Work.random(mut w: Work) -> f32 {
 fn Work.tri(mut w: Work, a: rika.V3, b: rika.V3, c: rika.V3, clear: f32) {
     let normal = b.sub(a).cross(c.sub(a)).unit()
     if w.lacquer {
-        if normal.z < -0.05 { return }
+        // A mirrored piece is wound the other way.
+        if normal.z < 0.0 { normal = normal.neg() }
         w.matter = 4.0
         w.put(a, b, c, rika.v3(0.5 + 0.5 * normal.x, 0.5 + 0.5 * normal.y, 0.5 + 0.5 * normal.z), 0.98)
         w.matter = 0.0
