@@ -1,0 +1,151 @@
+/// Pose-aware 2D silhouette hit-testing for per-avatar click-through (transparent margins pass
+/// clicks through to underlying desktop windows, while the avatar body captures hover/click/drag).
+namespace rika.hit_mask
+
+@derive(Copy, Eq)
+pub enum ClickZone {
+    Head
+    Body
+    Feet
+}
+
+@derive(Copy)
+pub struct Capsule2D { pub a: rika.V2, pub b: rika.V2, pub radius: f32, pub zone: ClickZone }
+
+pub struct AvatarHitMask {
+    pub capsules: Vec<Capsule2D> = []
+    pub bubble_rect: Option<[f32; 4]> = .None
+    pub aspect: f32 = 0.0
+    pub head_center_norm: Option<rika.V2> = .None
+    /// Leftmost, rightmost and highest her hands reach, in metres.
+    pub reach: [f32; 3] = [0.0; 3]
+}
+
+// Places in `rika.BONES`.
+const HIPS: u64 = 0
+const CHEST: u64 = 10
+const NECK: u64 = 12
+const HEAD: u64 = 13
+
+/// Two bones, how thick she is between them and what a click there touches.
+@derive(Copy)
+priv struct Limb { a: u64, b: u64, radius: f32, zone: ClickZone }
+const LIMBS: [Limb; 10] = [
+    // Torso / shirt / shorts
+    Limb { a: NECK, b: HIPS, radius: 0.095, zone: ClickZone.Body },
+    Limb { a: CHEST, b: HIPS, radius: 0.105, zone: ClickZone.Body },
+    // Arms & hands
+    Limb { a: 15, b: 16, radius: 0.052, zone: ClickZone.Body },
+    Limb { a: 16, b: 17, radius: 0.048, zone: ClickZone.Body },
+    Limb { a: 19, b: 20, radius: 0.052, zone: ClickZone.Body },
+    Limb { a: 20, b: 21, radius: 0.048, zone: ClickZone.Body },
+    // Legs & shoes
+    Limb { a: 1, b: 2, radius: 0.055, zone: ClickZone.Body },
+    Limb { a: 2, b: 3, radius: 0.052, zone: ClickZone.Feet },
+    Limb { a: 5, b: 6, radius: 0.055, zone: ClickZone.Body },
+    Limb { a: 6, b: 7, radius: 0.052, zone: ClickZone.Feet },
+]
+
+priv fn project(view_proj: rika.M4, p: rika.V3) -> Option<rika.V2> {
+    let clip = std.simd.f32x4.to_array(view_proj.x * std.simd.f32x4.splat(p.x) + view_proj.y * std.simd.f32x4.splat(p.y) + view_proj.z * std.simd.f32x4.splat(p.z) + view_proj.w)
+    if clip[3].abs() < 0.00001 { return .None }
+    .Some(rika.v2(clip[0] / clip[3] * 0.5 + 0.5, 0.5 - clip[1] / clip[3] * 0.5))
+}
+
+priv fn dist_sq_point_segment(p: rika.V2, a: rika.V2, b: rika.V2) -> f32 {
+    let ab = b.sub(a)
+    let len_sq = ab.len2()
+    if len_sq <= 0.00000001 { return p.sub(a).len2() }
+    let t = std.f32.clamp(p.sub(a).dot(ab) / len_sq, 0.0, 1.0)
+    p.sub(a.add(ab.scale(t))).len2()
+}
+
+/// `bone_positions`: places in `rika.BONES` and where they are in the world, as `RigFrame.hit_bones` has them.
+pub fn AvatarHitMask.from_world_bones(bone_positions: [(u64, rika.V3)], view_proj: rika.M4, aspect: f32, zoom: f32, bubble_rect: Option<[f32; 4]>) -> AvatarHitMask {
+    let seen: [Option<rika.V2>; 54] = [Option<rika.V2>.None; 54]
+    let world: [Option<rika.V3>; 54] = [Option<rika.V3>.None; 54]
+    let head_center_norm: Option<rika.V2> = .None
+    for bone in bone_positions {
+        let (i, pos) = bone
+        world[i] = .Some(pos)
+        if project(view_proj, pos) is .Some(p2) {
+            // Offset slightly upward to center on face/cranium
+            if i == HEAD { head_center_norm = .Some(rika.v2(p2.x, std.f32.clamp(p2.y - 0.045 * zoom, 0.0, 1.0))) }
+            seen[i] = .Some(p2)
+        }
+    }
+
+    let reach: [f32; 3] = [0.0, 0.0, 0.0]
+    for elbow_at in [16u64, 20u64] {
+        if world[elbow_at] is .Some(elbow) {
+            if world[elbow_at + 1] is .Some(hand) {
+                // Fingers are not tracked: they go on from the wrist.
+                let tip = hand.add(hand.sub(elbow).scale(0.9))
+                reach = [std.f32.min(reach[0], tip.x - 0.06), std.f32.max(reach[1], tip.x + 0.06), std.f32.max(reach[2], tip.y + 0.06)]
+            }
+        }
+    }
+
+    let capsules: Vec<Capsule2D> = Vec.with_capacity(11)
+    // Head + hair halo capsule
+    if head_center_norm is .Some(hc) {
+        capsules.push(Capsule2D { a: hc.add(rika.v2(0.0, -0.02 * zoom)), b: hc.add(rika.v2(0.0, 0.045 * zoom)), radius: 0.085 * zoom, zone: .Head })
+    }
+    for l in LIMBS {
+        if seen[l.a] is .Some(a) {
+            if seen[l.b] is .Some(b) { capsules.push(Capsule2D { a, b, radius: l.radius * zoom, zone: l.zone }) }
+        }
+    }
+    AvatarHitMask { capsules, bubble_rect, aspect: std.f32.max(aspect, 0.2), head_center_norm, reach }
+}
+
+pub fn AvatarHitMask.hit_zone(m: AvatarHitMask, nx: f32, ny: f32) -> Option<ClickZone> {
+    if !(nx >= 0.0 && nx <= 1.0 && ny >= 0.0 && ny <= 1.0) { return .None }
+    let wide = std.f32.max(m.aspect, 0.2)
+    let p = rika.v2(nx * wide, ny)
+    let best: Option<ClickZone> = .None
+    for c in m.capsules {
+        if dist_sq_point_segment(p, rika.v2(c.a.x * wide, c.a.y), rika.v2(c.b.x * wide, c.b.y)) <= c.radius * c.radius {
+            best = .Some(match c.zone {
+                .Head => ClickZone.Head
+                .Body => if best is .Some(.Head) { ClickZone.Head } else { ClickZone.Body }
+                .Feet => best ?? ClickZone.Feet
+            })
+        }
+    }
+    if best.is_some() { return best }
+    if m.bubble_rect is .Some(r) {
+        if nx >= r[0] && nx <= r[2] && ny >= r[1] && ny <= r[3] { return .Some(.Head) }
+    }
+    .None
+}
+
+pub fn AvatarHitMask.hit_test(m: AvatarHitMask, nx: f32, ny: f32) -> bool { m.hit_zone(nx, ny).is_some() }
+pub fn AvatarHitMask.head_center(m: AvatarHitMask) -> Option<rika.V2> { m.head_center_norm }
+
+@derive(Copy)
+pub struct ClickThroughController { priv click_through: Option<bool> = .None }
+
+pub fn ClickThroughController.new() -> ClickThroughController { ClickThroughController {} }
+
+/// `set` changes the window and says whether it did: a change that failed is tried again.
+pub fn ClickThroughController.apply(mut c: ClickThroughController, cursor_norm: Option<(f32, f32)>, dragging: bool, mask: AvatarHitMask, set: bool -> bool) -> bool {
+    let previous = c.click_through
+    if c.update(cursor_norm, dragging, mask) is .Some(desired) {
+        if !set(desired) {
+            c.click_through = previous
+            return false
+        }
+    }
+    true
+}
+
+/// Returns `Some(new_click_through)` only when the Win32 `WS_EX_TRANSPARENT` state must change.
+pub fn ClickThroughController.update(mut c: ClickThroughController, cursor_norm: Option<(f32, f32)>, dragging: bool, mask: AvatarHitMask) -> Option<bool> {
+    let desired = if dragging { false } else if cursor_norm is .Some(at) { !mask.hit_test(at.0, at.1) } else { true }
+    if c.click_through is .Some(now) {
+        if now == desired { return .None }
+    }
+    c.click_through = .Some(desired)
+    .Some(desired)
+}

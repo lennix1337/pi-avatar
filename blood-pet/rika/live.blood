@@ -1,0 +1,1080 @@
+namespace rika.live
+
+/// How long her skates take to form and to melt.
+const SKATES_SEC: f32 = 0.25
+/// How long she holds the pose of a new board mood before she goes back to living.
+const BOARD_POSE_SEC: f32 = 15.0
+/// Falling she crosses many pixels in each frame.
+const FAST_FPS: f64 = 120.0
+const LIVELY_SEC: f32 = 1.5
+/// What is left of her while he reaches for something behind.
+const GLASS: f32 = 0.3
+/// A click waits this long for its second half before it opens the card.
+const DOUBLE_CLICK_NS: u64 = 250_000_000
+const NOTE_SEC: f32 = 8.0
+/// Standing still in the big mode; she goes back to 60 when she talks or moves.
+const BIG_IDLE_FPS: f64 = 30.0
+/// The cursor moves her hair from this far of her head, in metres.
+const PUFF_NEAR: f32 = 0.7
+/// Her head in the small window, where the gaze and the sparkles were tuned, in points.
+pub const SMALL_HEAD: (f32, f32) = (110.0, 82.0)
+
+@derive(Copy, Eq)
+pub struct TrayState {
+    pub paused: bool = false
+    pub mic: bool = false
+    pub muted: bool = false
+    pub panel: bool = false
+    pub big: bool = false
+    pub eyes: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct CardPlace { pub x: i32, pub y: i32, pub height: f32, pub scale: f32 }
+
+/// What her brain knows of him: busy with what, in which program, with which music, and what they watch.
+@derive(Eq)
+pub struct Told {
+    pub busy: str = ""
+    pub app: str = ""
+    pub music: str = ""
+    pub watching: Option<rika.sofa.Watching> = .None
+}
+
+/// The whole pet, on the thread that draws. What threads share is not here: a function that talks to the brain takes
+/// `net: rika.companion.Link`, one that needs the clips takes `lib: rika.motion.Library`.
+pub struct State {
+    /// A capture: no window, no desktop, no clock of its own.
+    pub headless: bool
+    /// `--test-instance`
+    pub test_instance: bool
+    /// `--act`
+    pub act: Option<str>
+    pub blender: rika.poses.PoseBlender
+    pub pet: rika.pet_state.PetStateMachine
+    pub pacer: rika.pacing.FramePacer
+    pub harness: rika.harness.HarnessWatcher
+    pub preview_mood: Option<rika.harness.MoodPresentation>
+    pub delight: rika.delight.DelightController
+    pub click_through: rika.hit_mask.ClickThroughController
+    pub mask: rika.hit_mask.AvatarHitMask
+    /// Clicks go through her window now: the loop tells the window.
+    pub through: bool
+
+    pub scale: f64
+    pub my_pid: u32
+    pub last_canvas: Option<rika.Rect>
+    /// How much of her skates is there, from 0 to 1.
+    pub skates: f32
+    pub ear: rika.ear.Ear
+    /// A microphone made up for the captures: how it is, how loud, and whether it gives nothing.
+    pub pretend_mic: Option<(rika.audio.Mic, f32, bool)>
+    pub last_harness_poll_t: f64
+    pub last_env_poll_t: f64
+    pub sense_desktop: bool
+    pub next_sense_t: f64
+    pub ambient_drowsiness: f32
+    pub cached_candidates: Vec<rika.pet_state.WindowCandidate>
+
+    pub forced_preview: bool
+    pub preview_motion: bool
+    pub press_origin_px: Option<(f32, f32)>
+    pub press_window_pt: Option<(f32, f32)>
+    pub drag_active: bool
+    pub tray_state: TrayState
+    pub board_mood: Option<rika.harness.MoodPresentation>
+    pub board_pose_sec: f32
+    pub stream: rika.stream.Stream
+    pub view: rika.stream.View
+    pub screen: rika.stream.Screen
+    pub root: str
+    /// The character on its way in, while this one leaves.
+    pub next: Option<rika.characters.Loaded>
+    pub chosen_here: bool
+    /// Nanoseconds, as every moment here.
+    pub notice_until: Option<u64>
+    /// For the renderer to take.
+    pub next_model: Option<rika.renderer.NextModel>
+    pub wardrobe: rika.wardrobe.Wardrobe
+    /// Her head in the window, in points.
+    pub head: (f32, f32)
+    /// Where the cursor was, from her head, in metres.
+    pub passing: Option<rika.V2>
+    pub puff: Option<(rika.V3, rika.V3)>
+    pub next_act: f64
+    pub sense: rika.sense.Sense
+    /// For the captures: what he would be doing.
+    pub pretend: Option<rika.sense.Look>
+    pub manners: rika.sense.Manners
+    /// How solid she is.
+    pub veil: f32
+    /// The panel has her now.
+    pub elsewhere: bool
+    /// Seconds until she is out of sight, on her way there.
+    pub going: Option<f32>
+    /// Since the bubble began to say what it says now.
+    pub bubble_sec: f32
+    pub next_move: f64
+    pub making_room: bool
+    pub typed_at: f64
+    pub told: Told
+    /// How she sits and looks when they watch something.
+    pub couch: rika.sofa.Couch
+    pub watches: Option<rika.sofa.Pose>
+    pub next_pc: f64
+    pub drawn_away: bool
+    /// Until her frames may come slower.
+    pub lively_sec: f32
+    /// What the last step cost.
+    pub step_ms: f32
+    /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    pub film: Vec<(rika.poses.EvaluatedPose, rika.V3)>
+    /// A link the companion asked to open, already checked.
+    pub open_url: Option<str>
+    /// Seconds left of the note that more things wait for him (big mode).
+    pub note_sec: f32
+    pub card: rika.card.CardData
+    pub card_dirty: bool
+    pub card_open: bool
+    pub card_shown: bool
+    pub card_at: Option<CardPlace>
+    /// What came of his decisions, for the card.
+    pub acted: Vec<(str, bool, str)>
+    pub card_click: Option<u64>
+    pub card_toggled: Option<u64>
+    /// Talking/listening/thinking layer fed by the companion process.
+    pub conv: rika.conversation.Conversation
+    /// What she does of her own accord.
+    pub moments: rika.moments.Moments
+    pub crew: rika.crew.Crew
+    pub dancer: rika.beat.Dancer
+    pub dancing: bool
+    pub dance: Option<rika.gait.Cue>
+    /// A steady beat to show her dancing without music.
+    pub pretend_beat: Option<rika.beat.Beat>
+    /// Seconds without input on this PC, and the hour.
+    pub idle_and_hour: Option<(u32, u16)>
+    /// What she goes to show him.
+    pub show: Option<rika.show.Show>
+    /// What the movement in scene points at.
+    pub aim: Option<rika.target.Hunt>
+    pub play: rika.play.Play
+}
+
+/// Nothing touched for this long is an empty chair; a film or a song is watched for longer without a hand on anything.
+const AWAY_SEC: u32 = 600
+const WATCHING_SEC: u32 = 2700
+/// Twenty minutes of one look every five seconds: a headset with a noise gate is silent for less than that.
+const DEAF_LOOKS: u32 = 240
+const SEC: u64 = 1_000_000_000
+
+/// His PC, looked at every few seconds from another task.
+pub struct Pc {
+    call: bool = false
+    app: str = ""
+    /// The song that plays, when she may see his screen.
+    music: str = ""
+    game: bool = false
+    /// Nobody is at the PC: nothing was touched for a while and nothing plays for him to watch.
+    away: bool = false
+    /// Not a hand on anything for so long that even a film or a game plays to an empty chair.
+    gone: bool = false
+    full_for: u32 = 0
+    told_memory: Option<u64> = .None
+    told_disk: Option<u64> = .None
+    /// Looks in a row, with him here, in which the open microphone gave nothing.
+    deaf_for: u32 = 0
+    told_deaf: Option<u64> = .None
+    lines: Vec<str> = []
+}
+
+/// What the tasks and the thread that draws share.
+pub struct Wires {
+    pub lib: rika.motion.Library
+    pub net: rika.companion.Link
+    pub voice: rika.audio.Link
+    pub keys: rika.keys.Link
+    pub eyes: rika.eyes.Link
+    pub sofa: rika.sofa.Link
+    pub beat: rika.beat.Link
+    pub who: rika.characters.Link
+    pub clothes: rika.wardrobe.Link
+    pub hunt: rika.target.Link
+    pub errands: rika.parcel.Link
+    pub pc: Shared<Mutex<Pc>>
+    /// Asks for a look at his PC; `false` ends the task.
+    pub pc_ask: std.sync.Channel<bool>
+    /// What he asked of this PC, for `run_chores`.
+    pub chores: std.sync.Channel<Chore>
+}
+
+/// Windows may take seconds over these.
+pub enum Chore {
+    Sound(u64, rika.sound.Order)
+    Launch(u64, rika.launch.Launch)
+}
+
+pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link) needs { rika.sound.Sys, rika.launch.Sys, std.tasks.Tasks } {
+    while (try chores.recv()).ok() is .Some(one) {
+        match one {
+            .Sound(id, order) => rika.sound.run_obey(net, id, order)
+            .Launch(id, what) => rika.launch.run_obey(net, id, what)
+        }
+    }
+}
+
+priv fn due(at: Option<u64>, hours: u64) -> bool {
+    if at is .Some(t) { (std.perf.now_ns() - t) / SEC > hours * 3600 } else { true }
+}
+
+/// Asking Windows may take a while: never on the thread that draws her.
+pub fn run_pc(pc: Shared<Mutex<Pc>>, ask: std.sync.Channel<bool>, voice: rika.audio.Link, eyes: rika.eyes.Link, sofa: rika.sofa.Link)
+    needs { rika.win32.Sys, rika.reading.Sys, rika.audio.Sys, std.tasks.Tasks } {
+    while (try ask.recv()).ok() is .Some(_) {
+        let call = rika.win32.in_call()
+        let (app, game) = rika.win32.front_program()
+        let music = rika.eyes.music(eyes) ?? ""
+        let still = if rika.win32.local_idle_and_hour() is .Some(i) { i.0 } else { 0u32 }
+        let gone = still > WATCHING_SEC
+        let away = still > AWAY_SEC && (gone || (rika.reading.playing() is .None))
+        rika.sofa.set_call(sofa, call)
+        rika.eyes.set_alone(eyes, away && !call && (gone || !game))
+        let deaf = rika.audio.deaf(voice)
+        let (memory, disk) = rika.win32.health()
+        let (memory_due, disk_due, deaf_due) = pc.with_mutex { mut p =>
+            p.call = call
+            p.app = app.clone()
+            p.music = music.clone()
+            p.game = game
+            p.gone = gone
+            p.away = away
+            p.deaf_for = if away { 0 } else if deaf { p.deaf_for + 1 } else { 0 }
+            p.full_for = if memory >= 92 { p.full_for + 1 } else { 0 }
+            // For half a minute, not for a moment.
+            (p.full_for >= 6 && due(p.told_memory, 2), disk < 6 && due(p.told_disk, 12), p.deaf_for >= DEAF_LOOKS && due(p.told_deaf, 24))
+        }
+        let who = if memory_due { if rika.win32.hungriest() is .Some(h) { "; quem mais usa é ${h.0}, com ${std.text.fmt_f64_fixed(h.1.to_f64(), 1)} GB" } else { "" } } else { "" }
+        pc.with_mutex { mut p =>
+            let now = std.perf.now_ns()
+            if deaf_due {
+                p.told_deaf = .Some(now)
+                p.lines.push(rika.protocol.notice_line("deaf", 0, ""))
+            }
+            if memory_due {
+                p.told_memory = .Some(now)
+                p.lines.push(rika.protocol.notice_line("memory", 0, "$memory% da memória em uso$who"))
+            }
+            if disk_due {
+                p.told_disk = .Some(now)
+                p.lines.push(rika.protocol.notice_line("disk", 0, "$disk GB livres no disco C"))
+            }
+        }
+    }
+}
+
+pub fn hips_in_points(figure: rika.stream.Figure) -> f32 { figure.hips * rika.pet_state.PET_WINDOW_HEIGHT / rika.stream.Lens.small().height }
+
+priv fn waiting(board: rika.protocol.Board) -> u32 { std.num.max(board.pending, board.todo.len().to_u32()) }
+
+pub fn idle_drowsiness(idle_secs: u32, hour: u16) -> f32 {
+    let onset: u32 = if hour >= 7 && hour < 22 { 90 } else { 45 }
+    if idle_secs <= onset { 0.0 } else { rika.ramp((idle_secs - onset).to_f32() / 60.0) }
+}
+
+/// What a start is made of.
+pub struct Start {
+    pub headless: bool = false
+    pub test_instance: bool = false
+    pub act: Option<str> = .None
+    pub forced: rika.pet_state.ForcedBehavior = .Auto
+    pub sit_first: bool = false
+    pub state_file: Option<str> = .None
+    pub root: str = ""
+    pub character: str = ""
+    /// The outfit she starts in, by its name.
+    pub wears: str = ""
+    pub work: rika.Rect = rika.Rect {}
+    pub scale: f64 = 1.0
+}
+
+pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires) -> State
+    needs { std.sys.Host, rika.win32.Sys } {
+    let pet = rika.pet_state.PetStateMachine.new(start.work, start.scale, 0x2026_1123, w.lib.ways.clone())
+    pet.read_env()
+    pet.set_hips(hips_in_points(figure))
+    pet.set_forced_behavior(start.forced)
+    pet.set_prefer_sit_first(start.sit_first)
+    let snap = pet.snapshot()
+    let conv = rika.conversation.Conversation.new(library.poses, library.emotions)
+    conv.set_clips(w.lib.gestures())
+    let blender = rika.poses.PoseBlender.new(w.lib, library.poses, snap.pose, snap.expression, snap.facing, start.headless)
+    blender.set_faces(conv.emotions().to_owned())
+    blender.free.set_rig(figure.rig)
+    let seed: u32 = if start.headless { 7 } else { (std.perf.now_ns() % 1_000_000_000).to_u32() }
+    let harness = rika.harness.HarnessWatcher.new(start.state_file)
+    let _ = harness.poll()
+    State {
+        headless: start.headless, test_instance: start.test_instance, act: start.act.clone(),
+        blender, pet, pacer: rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS), harness, preview_mood: .None,
+        delight: rika.delight.DelightController.new(), click_through: rika.hit_mask.ClickThroughController.new(), mask: rika.hit_mask.AvatarHitMask {}, through: false,
+        scale: start.scale, my_pid: rika.win32.my_pid(), last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
+        last_harness_poll_t: -10.0, last_env_poll_t: -10.0, sense_desktop: start.forced is .Auto, next_sense_t: 0.0, ambient_drowsiness: 0.0, cached_candidates: [],
+        forced_preview: false, preview_motion: false, press_origin_px: .None, press_window_pt: .None, drag_active: false, tray_state: TrayState {},
+        board_mood: .None, board_pose_sec: 0.0,
+        stream: rika.stream.Stream.new(if start.headless { rika.config.Stage.default() } else { rika.config.Stage.load() }, figure),
+        view: rika.stream.View.small(figure), screen: rika.stream.Screen { bounds: start.work, work: start.work, scale: start.scale },
+        root: start.root.clone(), next: .None, chosen_here: false, notice_until: .None, next_model: .None, wardrobe: rika.wardrobe.Wardrobe.new(start.wears),
+        head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
+        veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
+        couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, lively_sec: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
+        card: rika.card.CardData { character: start.character.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
+        pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
+    }
+}
+
+pub fn State.active_mood(s: State) -> Option<rika.harness.MoodPresentation> {
+    if s.preview_mood is .Some(m) { return .Some(m.clone()) }
+    if s.board_mood is .Some(m) { return .Some(m.clone()) }
+    if s.harness.current() is .Some(m) { return .Some(m.to_owned()) }
+    .None
+}
+
+/// What is going on, in words, with what is being done for it now.
+pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
+    // The conversation owns the bubble (subtitles), and the open card says it all.
+    if s.conv.is_active() || s.card_shown || s.is_big() { return .None }
+    if s.active_mood() is .Some(m) { return .Some((m.bubble_text.clone(), m.detail.clone(), m.accent_rgb)) }
+    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [139u8, 92u8, 246u8])) }
+    .None
+}
+
+/// Subtitle of the current utterance, if the companion is talking.
+pub fn State.subtitle(s: State) -> Option<rika.conversation.SubtitleView> {
+    if s.card_shown && !s.is_big() { .None } else { s.conv.subtitle_view() }
+}
+
+/// What she is doing on his PC, while she does it.
+pub fn State.hands(s: State) -> Option<rika.protocol.Hands> {
+    if s.card.board is .Some(b) { b.hands.clone() } else { .None }
+}
+
+pub fn State.is_big(s: State) -> bool { s.stream.stage.big }
+
+/// Neither mode's texts fit while she is between the two.
+pub fn State.is_switching(s: State) -> bool { s.stream.switching() }
+
+/// Her ice and her skates, with the places of the desktop turned into hers. `bone`: where one of hers is.
+pub fn State.draw_ice(mut s: State, lib: rika.motion.Library, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
+    rika.play.draw_with_her(mut s, bone, mut out)
+    if s.view.mix > 0.0 { return }
+    if s.skates > 0.0 {
+        if bone("leftFoot") is .Some(left) { if bone("rightFoot") is .Some(right) { rika.ice.skates([left, right], s.skates, mut out) } }
+    }
+    if s.has_ice() { s.pet.ice().draw(false, s.ice_place(), lib, mut out) }
+}
+
+/// The spirits of the crew. `bone`: where one of hers is, for the ones that go to her hands or sleep on her.
+pub fn State.draw_crew(mut s: State, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
+    if s.crew.is_empty() { return }
+    s.crew.feel(bone)
+    s.crew.draw(s.view, mut out)
+}
+
+/// How high the edge is that she sits or lies on, in metres of her world.
+priv fn State.edge(s: State) -> Option<f32> {
+    if s.pet.edge_height() is .Some(px) { .Some(px / s.view.k + s.view.lens.floor) } else { .None }
+}
+
+priv fn State.step_crew(mut s: State, lib: rika.motion.Library, dt: f32, free: bool) {
+    let around = rika.crew.Around { view: s.view, edge: s.edge(), close: s.manners.calm || s.manners.in_the_way, free, idle: !s.blender.busy() }
+    if s.crew.step(dt, around) is .Some(name) { s.gesture(lib, name) }
+}
+
+priv fn State.gesture(mut s: State, lib: rika.motion.Library, name: str) {
+    if rika.protocol.GestureKind.from_name(name, lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
+}
+
+/// The one of the crew that she looks at, in points of the frame: never so near her head that it would seem a caress.
+priv fn State.crew_catches(s: State) -> Option<(f32, f32)> {
+    let far: f32 = 74.0
+    if s.play.is_on() { return .None }
+    let .Some(at) = s.crew.catches_her_eye(s.view) else { return .None }
+    let k = s.view.k / s.scale.to_f32()
+    let (width, height) = s.window_size()
+    let (x, y) = s.as_small(width * 0.5 + at.x * k, height - (at.y - s.view.lens.floor) * k)
+    let head = if s.is_big() { SMALL_HEAD } else { s.head }
+    let off = rika.v2(x - head.0, y - head.1)
+    let out = off.unit_or(rika.v2(1.0, 0.0)).scale(std.f32.max(off.length(), far))
+    .Some((head.0 + out.x, head.1 + out.y))
+}
+
+/// The frost on the edge she sits on, and the part of her world it takes.
+pub fn State.draw_frost(s: State, lib: rika.motion.Library, mut out: Vec<rika.props.PropVertex>) -> Option<[f32; 4]> {
+    if s.view.mix != 0.0 { return .None }
+    let .Some(strip) = s.pet.ice().strip(s.ice_place()) else { return .None }
+    s.pet.ice().draw(true, s.ice_place(), lib, mut out)
+    .Some(strip)
+}
+
+priv fn State.ice_place(s: State) -> rika.ice.Place { rika.ice.Place { stand: s.pet.anchor(), floor: rika.stream.Lens.small().floor, k: s.view.k } }
+
+/// Where she stands on the desktop in metres, right and up, and the time of the ice.
+pub fn State.ice_grain(s: State) -> [f32; 3] {
+    let (x, y) = s.pet.anchor()
+    [x / s.view.k, -y / s.view.k, s.pet.ice().clock]
+}
+
+pub fn State.ice_moves(s: State) -> bool { s.pet.ice().moves() || s.crew.roams() }
+pub fn State.has_ice(s: State) -> bool { !s.pet.ice().is_empty() }
+pub fn State.is_gliding(s: State) -> bool { s.stream.moving() }
+
+/// `at,ms since the last one,mode,clip,step ms,drawing ms,manners/busy/program/x`
+pub fn State.frame_line(s: State, at: f64, dt: f32, cost: f32) -> str {
+    let snap = s.pet.snapshot()
+    let m = s.manners
+    let flags = "${if m.glass { "g" } else { "" }}${if m.in_the_way { "w" } else { "" }}${if m.calm { "c" } else { "" }}${if m.hide { "h" } else { "" }}${if m.wanted { "q" } else { "" }}"
+    let clip = if snap.cue is .Some(c) { s.clip_of(c) } else if s.dance is .Some(c) { s.clip_of(c) } else { "" }
+    "${std.text.fmt_f64_fixed(at, 4)},${std.text.fmt_f64_fixed((dt * 1000.0).to_f64(), 2)},${mode_name(snap.mode)},$clip,${std.text.fmt_f64_fixed(s.step_ms.to_f64(), 2)},${std.text.fmt_f64_fixed(cost.to_f64(), 2)},$flags/${s.told.busy}/${s.told.app}/${snap.x}\n"
+}
+
+priv fn State.clip_of(s: State, c: rika.gait.Cue) -> str { c.clip.clone() }
+
+pub fn mode_name(m: rika.pet_state.PetMode) -> str {
+    match m {
+        .Idle => "Idle", .Walk => "Walk", .Sit => "Sit", .Wave => "Wave", .Climb => "Climb", .Cheer => "Cheer", .React => "React",
+        .Carried => "Carried", .Fall => "Fall", .Land => "Land", .Stretch => "Stretch", .Sleep => "Sleep",
+    }
+}
+
+pub fn State.take_drift(mut s: State) -> rika.V3 {
+    let d = s.stream.drift.at_most(0.12)
+    s.stream.drift = rika.ZERO
+    d
+}
+
+/// Desktop pixels to points of the frame.
+pub fn State.in_frame(s: State, x: f64, y: f64) -> (f32, f32) {
+    let f = s.view.frame
+    (((x - f.x.to_f64()) / s.scale).to_f32(), ((y - f.y.to_f64()) / s.scale).to_f32())
+}
+
+/// The mode's frame, in points.
+pub fn State.window_size(s: State) -> (f32, f32) {
+    let f = s.view.frame
+    ((f.width.to_f64() / s.scale).to_f32(), (f.height.to_f64() / s.scale).to_f32())
+}
+
+/// How much larger she is than in the small window.
+pub fn State.magnification(s: State) -> f32 { s.view.k / s.scale.to_f32() / (rika.pet_state.PET_WINDOW_HEIGHT / rika.stream.Lens.small().height) }
+
+/// A point of the frame as the small one would have it, relative to her head.
+pub fn State.as_small(s: State, x: f32, y: f32) -> (f32, f32) {
+    if !s.is_big() { return (x, y) }
+    let k = s.magnification()
+    ((x - s.head.0) / k + SMALL_HEAD.0, (y - s.head.1) / k + SMALL_HEAD.1)
+}
+
+pub fn State.set_big(mut s: State) needs { std.sys.Host } {
+    s.stream.toggle()
+    s.card_at = .None
+    if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) } else {
+        s.pet.stand()
+        s.conv.set_subtitle_room(rika.conversation.SUBTITLE_WIDTH_PT, rika.conversation.SUBTITLE_MAX_LINES)
+    }
+}
+
+/// One step of what moves her on the screen, then the window goes where she is.
+priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys } {
+    let (x, y) = s.pet.anchor()
+    let at = (x.to_i32(), y.to_i32())
+    if s.is_big() { if s.stream.stage.at is .Some(there) { at = there } }
+    if !s.headless {
+        if rika.win32.point_monitor(at.0, at.1 - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work: m.2, scale: m.3 } }
+        let wheel = rika.win32.take_ctrl_wheel()
+        if wheel != 0.0 && s.is_big() { s.stream.resize(wheel) }
+    }
+    s.stream.reach = s.mask.reach
+    let switching = s.is_switching()
+    let change = dt / SKATES_SEC
+    s.skates = std.f32.clamp(s.skates + if s.pet.skates() { change } else { -change }, 0.0, 1.0)
+    s.stream.glide(dt, s.screen)
+    // Off her perch only now: it is where she grew from.
+    if switching && !s.is_switching() && s.is_big() { s.pet.stand() }
+    if s.stream.gone() {
+        if std.mem.replace(mut s.next, .None) is .Some(next) {
+            s.stream.figure = next.figure
+            s.pet.set_hips(hips_in_points(next.figure))
+            s.blender.free.set_rig(next.figure.rig)
+            s.stream.leaving = false
+            s.wardrobe.dressed(rika.wardrobe.name_of(next.next.path))
+            s.next_model = .Some(next.next)
+        }
+    }
+    s.place()
+}
+
+/// The canvas goes with the frame that draws her there: `last_canvas` tells the loop what it has shown.
+pub fn State.place(mut s: State) {
+    let ice = if s.has_ice() { s.pet.ice().beyond(s.ice_place(), s.view.half, s.view.top) } else { [0.0f32; 4] }
+    let crew = s.crew.beyond()
+    s.stream.reach_beyond([std.f32.max(ice[0], crew[0]), std.f32.max(ice[1], crew[1]), std.f32.max(ice[2], crew[2]), std.f32.max(ice[3], crew[3])])
+    s.view = s.stream.view(s.screen, s.pet.anchor())
+    s.scale = s.screen.scale
+}
+
+// ---------------------------------------------------------------------------- characters
+
+pub fn State.refresh_characters(mut s: State) needs { std.sys.Host } { s.card.characters = rika.characters.list(s.root) }
+
+/// `ours`: he chose it here, so the companion hears about it once it is on. `again`: the file changed.
+pub fn State.choose(mut s: State, w: Wires, stem: str, ours: bool, again: bool) needs { std.sys.Host } {
+    s.refresh_characters()
+    for c in s.card.characters {
+        if c.stem != stem { continue }
+        let who = c.clone()
+        if rika.wardrobe.file(s.root, stem, s.wardrobe.asked()) is .Some(path) { who.path = path }
+        if again || s.card.character != stem {
+            s.chosen_here = ours
+            rika.characters.load(w.who, who, s.blender.all)
+        }
+        return
+    }
+}
+
+/// The next step of a change of clothes, if there is one.
+priv fn State.dress(mut s: State, w: Wires, dt: f32, free: bool) needs { std.sys.Host } {
+    let seated = s.pet.snapshot().mode is .Sit
+    if s.wardrobe.step(w.clothes, w.lib, dt, free, seated) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
+}
+
+pub fn State.add_character(mut s: State, w: Wires, file: str) needs { std.sys.Host } {
+    match rika.characters.import(file) {
+        .Ok(stem) => s.choose(w, stem, true, true)
+        .Err(why) => s.notice(why)
+    }
+}
+
+pub fn State.notice(mut s: State, words: str) {
+    s.card.notice = .Some(words.clone())
+    s.notice_until = .Some(std.perf.now_ns() + 12 * SEC)
+}
+
+pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys } {
+    if rika.characters.take(w.who) is .Some(answer) {
+        match answer {
+            .Ok(loaded) => {
+                s.card.character = loaded.stem.clone()
+                rika.config.save_character(loaded.stem)
+                if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(loaded.stem)) }
+                s.next = .Some(loaded)
+                s.stream.leaving = true
+            }
+            .Err(why) => s.notice(why)
+        }
+    }
+    if s.notice_until is .Some(t) {
+        if std.perf.now_ns() >= t {
+            s.card.notice = .None
+            s.notice_until = .None
+        }
+    }
+    if rika.tray.picked() is .Some(answer) {
+        match answer {
+            .Ok(.Some(file)) => s.add_character(w, file)
+            .Ok(.None) => {}
+            .Err(e) => s.notice("Não consegui abrir a janela de arquivos: $e.")
+        }
+    }
+}
+
+/// The bubble as a part of the area she is drawn in, for the click-through mask.
+pub fn State.bubble_rect(s: State) -> Option<[f32; 4]> {
+    if s.is_big() { return .None }
+    let bottom = if s.subtitle() is .Some(v) { rika.bubble.subtitle_bubble_height(v.lines.len()) / rika.pet_state.PET_WINDOW_HEIGHT } else if s.bubble_text() is .Some(_) { 0.15f32 } else { return .None }
+    let (frame, canvas) = (s.view.frame, s.view.canvas)
+    let (x, y, w, h) = s.view.region()
+    let (left, top) = ((frame.x - canvas.x).to_f32() - x, (frame.y - canvas.y).to_f32() - y)
+    let (fw, fh) = (frame.width.to_f32(), frame.height.to_f32())
+    .Some([(left + 0.08 * fw) / w, (top + 0.01 * fh) / h, (left + 0.92 * fw) / w, (top + bottom * fh) / h])
+}
+
+pub fn State.apply_scene_preview(mut s: State, pose_name: str, expr_name: str, mood: Option<rika.harness.MoodPresentation>) {
+    s.forced_preview = true
+    let eyes_closed = if mood is .Some(m) { m.eyes_closed } else { false }
+    s.preview_mood = mood.clone()
+    s.pet.set_forced_behavior(if pose_name == "cheer" { .ForceArmsUp } else { .ForceIdle })
+    s.blender.apply_preview(pose_name, expr_name, eyes_closed)
+}
+
+priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: f64) needs { rika.win32.Sys } {
+    if s.headless || s.is_big() { return }
+    if s.act is .Some(what) {
+        let act = what.clone()
+        s.pet.set_environment(s.screen.work, s.screen.scale)
+        if (s.pet.snapshot().mode is .Idle) && now_sec > s.next_act {
+            s.next_act = now_sec + 1.0
+            s.do_act(act)
+        }
+        return
+    }
+    // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
+    if !s.drag_active && now_sec - s.last_env_poll_t >= 0.25 {
+        s.last_env_poll_t = now_sec
+        let (wa, scale) = (s.floor_of(w, s.screen), s.screen.scale)
+        s.pet.set_environment(wa, scale)
+        let tracked = s.pet.tracked_window_id()
+        if tracked is .Some(id) {
+            if s.pet.has_frost() {
+                if rika.win32.edge_in_sight(id, s.my_pid, s.pet.sit_anchor_center_x()) is .Some(e) {
+                    // Nor beyond where she can be drawn.
+                    let c = s.view.canvas
+                    s.pet.see_edge(id, std.num.max(e.0, c.x), std.num.min(e.1, c.right()))
+                }
+            }
+        } else {
+            s.cached_candidates = rika.win32.find_sit_candidates(s.my_pid, wa, scale)
+            s.pet.sync_window_candidates(s.cached_candidates)
+        }
+    }
+    // Verify the active sit/climb target window on EVERY frame (exists, visible, not minimized,
+    // not cloaked, not occluded, current rect) so closed/minimized windows never hold the pet.
+    let tracked = if s.pet.tracked_window_id() is .Some(id) { rika.win32.query_window_candidate(id, s.my_pid, .Some(s.pet.sit_anchor_center_x())) } else { Option<rika.pet_state.WindowCandidate>.None }
+    s.pet.sync_window_targets(tracked, if s.cached_candidates.len() > 0 { .Some(s.cached_candidates[0]) } else { .None })
+}
+
+/// Looks at what he does and keeps out of the way of it.
+priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.win32.Sys, std.tasks.Tasks } {
+    let look = if s.pretend is .Some(l) { l } else {
+        if s.headless || (s.act is .Some(_)) { return }
+        rika.win32.look_at_desktop()
+    }
+    s.play.sees(look)
+    let snap = s.pet.snapshot()
+    let scale = s.scale.to_f32()
+    let first = s.pet.body_at(0.0)
+    let here = s.pet.floor().0
+    let her = rika.sense.Her {
+        body: rika.Rect { x: first.x + here.to_i32(), ..first },
+        head: (s.view.frame.x.to_f32() + s.head.0 * scale, s.view.frame.y.to_f32() + s.head.1 * scale),
+        scale,
+        free: s.pet.can_move() && !s.is_big() && !s.card_shown && !s.drag_active && (s.press_origin_px is .None) && !s.stream.away && !s.play.is_on(),
+        toy: s.play.takes(look.cursor.0, look.cursor.1, scale),
+    }
+    let before = s.manners
+    s.manners = s.sense.look(now, look, her)
+    let m = s.manners
+    if m.wanted && !before.wanted { s.conv.handle(.Gesture(.LeanIn)) }
+    s.pet.set_calm(m.calm)
+    if s.making_room {
+        s.sense.made_room(now)
+        s.making_room = s.pet.is_stepping_aside()
+    }
+    if m.in_the_way && now >= s.next_move {
+        let (at, from, to) = s.pet.floor()
+        if s.sense.room(at, from, to, scale, { x => rika.Rect { x: first.x + x.to_i32(), ..first } }) is .Some(x) {
+            s.pet.step_aside(x)
+            s.making_room = true
+        }
+        s.next_move = now + 2.5
+    }
+    let solid = if m.glass { GLASS } else { 1.0f32 }
+    s.veil += (solid - s.veil) * (1.0 - std.f32.exp(-dt * if m.glass { 26.0f32 } else { 7.0f32 }))
+    if s.elsewhere && !s.stream.away && (s.going is .None) {
+        let left = if s.is_big() { Option<f32>.None } else { s.pet.depart() }
+        s.going = .Some(left ?? 0.0)
+    } else if !s.elsewhere && (s.going is .Some(_)) {
+        s.going = .None
+        if !s.stream.away { s.pet.stay() }
+    }
+    let out = false
+    if s.going is .Some(left) {
+        s.going = .Some(left - dt)
+        out = left - dt <= 0.0
+    }
+    let away = m.hide && !s.beside_film(w) || out
+    if away != s.stream.away {
+        s.stream.away = away
+        if !away && !(snap.mode is .Carried) && !s.is_big() { s.pet.arrive() }
+    }
+    s.tell_brain(w, now)
+}
+
+priv fn State.tell_brain(mut s: State, w: Wires, now: f64) {
+    if s.sense.is_typing(now) { s.typed_at = now }
+    for n in s.sense.notices() {
+        rika.companion.send(w.net, match n {
+            .Back { minutes } => rika.protocol.notice_line("back", minutes, ""),
+            .LongWork { minutes } => rika.protocol.notice_line("long_work", minutes, ""),
+        })
+    }
+    if now < s.next_pc || s.headless { return }
+    s.next_pc = now + 5.0
+    let _ = w.pc_ask.try_send(true)
+    let (hide, typed) = (s.manners.hide, now - s.typed_at < 12.0)
+    let (lines, busy, app, music) = w.pc.with_mutex { mut pc =>
+        let busy = if pc.call { "call" } else if pc.game && !pc.gone { "game" } else if hide && !pc.gone { "full" } else if pc.away { "away" } else if typed { "typing" } else { "" }
+        (std.mem.take(mut pc.lines), busy, pc.app.clone(), pc.music.clone())
+    }
+    for line in lines { rika.companion.send(w.net, line) }
+    let told = Told { busy, app, music, watching: rika.sofa.watching(w.sofa) }
+    if told != s.told {
+        rika.companion.stand(w.net, rika.protocol.sense_line(told.busy, told.app, told.music, told.watching))
+        s.told = told
+    }
+}
+
+/// He watches a film that fills this screen, and she is with him.
+priv fn State.beside_film(s: State, w: Wires) -> bool {
+    if rika.sofa.scene(w.sofa) is .Some(f) { f.full && f.sits() && f.rect == s.screen.bounds } else { false }
+}
+
+/// Her seat by the film, and where she looks from it.
+priv fn State.watch_with_him(mut s: State, w: Wires, dt: f32) needs { rika.win32.Sys } {
+    let scene = rika.sofa.scene(w.sofa)
+    if s.stream.away || (s.going is .Some(_)) || s.pet.is_paused() { scene = .None }
+    if (scene is .None) && (s.watches is .None) && !s.pet.on_seat() { return }
+    let (big, scale) = (s.is_big() || s.is_switching(), s.scale.to_f32())
+    let screen = rika.stream.Screen { work: s.floor_of(w, s.screen), ..s.screen }
+    // On the edge of a window she already has a good place.
+    let perched = (s.pet.tracked_window_id() is .Some(_)) && !s.pet.on_seat()
+    let at_it = if !big && !perched && !s.drag_active { scene } else { Option<rika.sofa.Scene>.None }
+    let seat = s.couch.seat(at_it, screen, s.pet.anchor().0, if s.headless { .None } else { rika.win32.cursor_position_px() })
+    s.pet.set_seat(seat)
+    let head = (s.view.frame.x.to_f32() + s.head.0 * scale, s.view.frame.y.to_f32() + s.head.1 * scale)
+    s.watches = s.couch.step(dt, scene, head, scale, s.conv.speaking() || s.conv.listening(), s.pet.on_seat())
+    rika.sofa.stands(w.sofa, if scene is .Some(_) { s.pet.body_at(s.pet.floor().0) } else { rika.Rect {} })
+}
+
+/// The lowest she can stand: under a film that fills the screen there is no taskbar.
+pub fn State.floor_of(s: State, w: Wires, screen: rika.stream.Screen) -> rika.Rect { if s.beside_film(w) { screen.bounds } else { screen.work } }
+
+priv fn State.do_act(mut s: State, what: str) {
+    let part: Vec<str> = [p.clone() for p in what.split(" ")]
+    let middle = (s.screen.work.x + s.screen.work.width / 2).to_f32()
+    match part[0] {
+        "climb" => s.pet.show_climb(nth(part, 1, "side"), middle, number(part, 2, 600), number(part, 3, -200))
+        "dance" => {
+            if s.pretend_beat is .None {
+                let per_minute = std.num.parse_f64(nth(part, 1, "120")) ?? 120.0
+                s.pretend_beat = .Some(rika.beat.Beat { at: std.perf.now_ns(), period: 60.0 / per_minute.to_f32() })
+            }
+        }
+        "fall" => {
+            let why: rika.stunt.Cause = match nth(part, 1, "") { "hop" => .Hop, "gone" => .Gone, _ => .Dropped }
+            s.pet.show_fall(why, nth(part, 2, "air_flail"), nth(part, 3, "land_sit"), middle, number(part, 4, 600))
+        }
+        _ => {}
+    }
+}
+
+pub fn nth(part: Vec<str>, i: u64, or: str) -> str { if i < part.len() { part[i].clone() } else { or.clone() } }
+pub fn number(part: Vec<str>, i: u64, or: i32) -> i32 { if i < part.len() { (std.num.parse_i64(part[i]) ?? or.to_i64()).to_i32() } else { or } }
+
+/// Everything of her, one frame on. Whether there is something new to draw.
+pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -> bool needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+    if s.forced_preview { return false }
+    // While she is not here nothing of her moves: she would drag her window about, with what is drawn on it.
+    if !s.stream.away && (s.going is .None) { s.refresh_live_desktop_environment(w, now_sec) }
+    s.mind_him(w, now_sec, dt_sec)
+    s.watch_with_him(w, dt_sec)
+    rika.show.step_show(mut s, w.lib, w.net, w.hunt, dt_sec)
+    rika.show.step_aim(mut s, w.hunt, dt_sec)
+    rika.play.step_play(mut s, w.lib, w.net, dt_sec, now_sec)
+    if s.sense_desktop && !s.headless && now_sec >= s.next_sense_t {
+        s.next_sense_t = now_sec + 1.0
+        s.idle_and_hour = rika.win32.local_idle_and_hour()
+        s.ambient_drowsiness = 0.0
+        if s.watches is .None { if s.idle_and_hour is .Some(i) { s.ambient_drowsiness = idle_drowsiness(i.0, i.1) } }
+    }
+    // Poll local JSON harness state file every 500 ms (skips disk read when unchanged).
+    if now_sec - s.last_harness_poll_t >= 0.5 {
+        s.last_harness_poll_t = now_sec
+        if !s.headless { s.pacer.set_refresh(if rika.win32.refresh() is .Some(r) { .Some(rika.pacing.Refresh { period: r.0, at: now_sec - r.1 }) } else { .None }) }
+        let _ = s.harness.poll()
+    }
+    if s.stream.absent() {
+        s.conv.leave()
+        s.glide(dt_sec)
+        // His clicks go through where she was.
+        let _ = s.update_cursor_interactions(dt_sec, s.pet.snapshot())
+        return false
+    }
+    let mouth = if s.headless { Option<rika.protocol.Visemes>.None } else { rika.audio.mouth(w.voice) }
+    if mouth is .Some(m) { s.conv.handle(.Mouth(m)) }
+    let mode = s.pet.snapshot().mode
+    let hugs = rika.parcel.hugs(s)
+    let free = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.card_shown && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None)
+    let present = if s.idle_and_hour is .Some(i) { i.0 < 60 } else { true }
+    let hour = if s.idle_and_hour is .Some(i) { Option<u16>.Some(i.1) } else { Option<u16>.None }
+    if s.moments.step(w.lib, dt_sec, free, present, hour) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
+    s.dress(w, dt_sec, free)
+    let (mic, level, silent) = if s.pretend_mic is .Some(p) { p } else if s.headless { (rika.audio.Mic.Off, 0.0f32, false) } else { (rika.audio.mic(w.voice), rika.audio.level(w.voice), rika.audio.silent(w.voice)) }
+    s.ear.step(dt_sec, rika.ear.Now { mic, level, silent, listening: s.conv.listening(), thinking: s.conv.thinking(), speaking: s.conv.speaking() || (mouth is .Some(_)) })
+    s.conv.hears = s.ear.hears()
+    s.conv.step(dt_sec)
+    let talking = s.conv.is_active()
+    s.blender.set_conversation(s.conv.frame())
+
+    // A live conversation has priority over harness moods.
+    let mood: Option<rika.harness.MoodPresentation> = .None
+    if !talking {
+        s.board_pose_sec -= dt_sec
+        if (s.board_mood is .None) || s.board_pose_sec > 0.0 { mood = s.active_mood() }
+    }
+    if mood is .Some(m) {
+        if m.mood is .Sleep { s.pet.tire() }
+        // In his hand or in the air she is not at work.
+        if (m.mood is .Sleep) || s.pet.in_bed() || (s.pet.snapshot().mode is .Carried | .Fall | .Land | .Climb) { mood = .None }
+    }
+    let big = s.is_big()
+    let night = if s.idle_and_hour is .Some(i) { i.1 < 6 || i.1 >= 23 } else { false }
+    let working = if s.board_mood is .Some(m) { m.mood is .Working } else { false }
+    s.pet.set_feeling(rika.pet_state.Feeling { mood: s.conv.frame().emotion, working, drowsy: s.ambient_drowsiness > 0.4, night })
+    s.pet.set_hold((mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
+    let snap = s.pet.step(dt_sec)
+    let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.blender.free.is_playing()
+    let beat = if s.pretend_beat is .Some(b) { Option<rika.beat.Beat>.Some(b) } else if s.headless { Option<rika.beat.Beat>.None } else { rika.beat.now(w.beat) }
+    let dance = s.dancer.step(dt_sec, beat, at_ease, snap.mode is .Sit)
+    s.dancing = (dance is .Some(_)) && (snap.mode is .Idle)
+    s.dance = dance.clone()
+    if snap.cue is .None { snap.cue = dance }
+
+    s.note_sec = std.f32.max(s.note_sec - dt_sec, 0.0)
+    s.bubble_sec = std.f32.rem_euclid(s.bubble_sec + dt_sec, 11000.0)
+    s.glide(dt_sec)
+    s.step_crew(w.lib, dt_sec, free)
+    if big || s.is_switching() {
+        s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness())
+        let lively = talking || s.blender.busy() || s.is_gliding() || s.ear.moves() || s.drag_active || !(snap.mode is .Idle) || (mood is .Some(_)) || s.delight.petting_intensity > 0.01 || s.delight.sparkles.len() > 0
+        s.pacer.set_pace(if lively { rika.pacing.TARGET_FPS } else { BIG_IDLE_FPS }, s.is_gliding())
+    } else {
+        // The same pace until all of her is still, her hair too: a slower one while she moves is seen as a stutter.
+        let moving = !(snap.mode is .Idle | .Sit | .Sleep) || s.blender.busy() || talking || (s.dance is .Some(_)) || s.ice_moves() || (s.skates > 0.0 && s.skates < 1.0) || s.ear.moves() || s.play.moves()
+        s.lively_sec = if moving { LIVELY_SEC } else { s.lively_sec - dt_sec }
+        s.pacer.set_pace(if (snap.mode is .Fall) || s.play.is_fast() { FAST_FPS } else { rika.pacing.TARGET_FPS }, s.lively_sec > 0.0)
+    }
+    let mix = s.stream.mix()
+    s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
+    if s.card_shown { s.place_card() }
+    if s.update_cursor_interactions(dt_sec, snap) {
+        s.pet.on_petting()
+        snap = s.pet.snapshot()
+        rika.companion.send_poke(w.net, .Pat)
+        if !s.conv.is_active() { if s.moments.poke(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
+    }
+
+    let (target_pose, mood_expr, eyes_closed, harness_mood) = if mood is .Some(m) { (m.pose.clone(), m.expression.clone(), m.eyes_closed, Option<rika.harness.HarnessMood>.Some(m.mood)) } else { (snap.pose.clone(), snap.expression.clone(), snap.eyes_closed, Option<rika.harness.HarnessMood>.None) }
+    let target_expression = if s.delight.happy_boost_sec > 0.0 || s.delight.petting_intensity > 0.35 { "happy" } else { mood_expr }
+    let gaze = !snap.walking && !eyes_closed && !s.drag_active && !(snap.mode is .Fall | .Climb) && (s.blender.free.eyes() is .None)
+    let film = if !eyes_closed && !(snap.mode is .Walk | .Climb | .Fall | .Carried) && s.delight.cursor_proximity < 0.25 { s.watches } else { Option<rika.sofa.Pose>.None }
+    let input = rika.poses.BlenderInput {
+        dt_sec, target_pose, target_expression, walking: snap.walking, cue: snap.cue, facing: snap.facing, narrow: s.pet.on_seat(), eyes_closed, carry_sway: snap.swing,
+        cursor_attention: gaze && s.delight.cursor_proximity > 0.1, harness_mood, ambient_drowsiness: s.ambient_drowsiness,
+        petting_intensity: if !s.drag_active && !(snap.mode is .Fall) { s.delight.petting_intensity } else { 0.0 },
+        chest_yaw: if gaze { s.delight.chest_yaw } else { 0.0 },
+        eyes: if gaze { s.delight.eyes } else { s.blender.free.eyes() ?? [0.0f32, 0.0f32] },
+    }
+    if film is .Some(f) {
+        input.turn = f.turn
+        input.head_pitch = f.head[0]
+        input.head_yaw = f.head[1]
+        input.neck_pitch = f.neck[0]
+        input.neck_yaw = f.neck[1]
+        input.eyes = f.eyes
+    } else if gaze {
+        input.head_pitch = s.delight.head_pitch
+        input.head_yaw = s.delight.head_yaw
+        input.neck_pitch = s.delight.neck_pitch
+        input.neck_yaw = s.delight.neck_yaw
+    }
+    s.blender.step(w.lib, input)
+    snap.should_render
+}
+
+/// Where his pointer is for her. Whether he stroked her head. Whether clicks reach her goes to `s.click_through`, which
+/// the loop hands to the window.
+pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pet_state.PetSnapshot) -> bool needs { rika.win32.Sys } {
+    if s.headless {
+        if s.crew_catches() is .Some(at) { let _ = s.delight.update(dt_sec, .Some(at), s.head, true) }
+        return false
+    }
+    // Through her, as if she were not there.
+    let cursor = if s.manners.glass || s.stream.away { Option<(i32, i32)>.None } else { rika.win32.cursor_position_px() }
+    let (rx, ry, rw, rh) = s.view.region()
+    let canvas = s.view.canvas
+    let norm: Option<(f32, f32)> = .None
+    let rel: Option<(f32, f32)> = .None
+    let plane: Option<rika.V2> = .None
+    if cursor is .Some(c) {
+        let nx = ((c.0 - canvas.x).to_f32() - rx) / rw
+        let ny = ((c.1 - canvas.y).to_f32() - ry) / rh
+        rel = .Some(s.in_frame(c.0.to_f64(), c.1.to_f64()))
+        if nx >= 0.0 && nx <= 1.0 && ny >= 0.0 && ny <= 1.0 { norm = .Some((nx, ny)) }
+        let (left, top) = (canvas.x.to_f64() + s.view.stand.0.to_f64(), canvas.y.to_f64() + s.view.stand.1.to_f64())
+        plane = .Some(rika.v2((c.0.to_f64() - left).to_f32() / s.view.k, (top - c.1.to_f64()).to_f32() / s.view.k + s.view.lens.floor))
+    }
+    s.crew.point(plane, s.view)
+    // A failed platform update leaves the applied state unchanged and is retried next frame.
+    let over_toy = if cursor is .Some(c) { s.play.takes(c.0, c.1, s.scale.to_f32()) } else { false }
+    let keep = s.drag_active || (s.press_origin_px is .Some(_)) || s.crew.is_pointed() || over_toy
+    if s.click_through.update(norm, keep, s.mask) is .Some(desired) { s.through = desired }
+
+    let head = s.mask.head_center() ?? rika.v2(0.5, 0.30)
+    s.head = s.in_frame(canvas.x.to_f64() + (rx + head.x * rw).to_f64(), canvas.y.to_f64() + (ry + head.y * rh).to_f64())
+    let passing: Option<rika.V2> = .None
+    if rel is .Some(r) { passing = .Some(rika.v2(r.0 - s.head.0, s.head.1 - r.1).scale(s.scale.to_f32() / s.view.k)) }
+    if passing is .Some(now) {
+        if s.passing is .Some(before) {
+            let went = now.sub(before)
+            if now.length() < PUFF_NEAR && dt_sec > 0.0 && went.len2() > 0.000001 {
+                let speed = went.scale(1.0 / dt_sec * 0.13).at_most(0.55)
+                s.puff = .Some((now.extend(0.0), speed.extend(-0.3 * speed.length())))
+            }
+        }
+    }
+    s.passing = passing
+    let center = if s.is_big() { SMALL_HEAD } else { s.head }
+    let at: Option<(f32, f32)> = .None
+    if rel is .Some(r) { if !s.is_big() || s.stream.watches() { at = .Some(s.as_small(r.0, r.1)) } }
+    if s.crew_catches() is .Some(c) { at = .Some(c) }
+    let asleep = if s.active_mood() is .Some(m) { m.mood is .Sleep } else { false }
+    // Allow cursor gaze & slow-stroke petting (including waking local idle sleep).
+    let allow = !snap.walking && !asleep && !s.drag_active && !(snap.mode is .Fall) && !s.play.is_on()
+    s.delight.update(dt_sec, at, center, allow)
+}
+
+pub fn State.take_messages(mut s: State, w: Wires) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
+    for msg in move rika.companion.drain(w.net) { s.take_message(w, move msg) }
+}
+
+pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incoming) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
+    let is_state = msg is .State { .. }
+    match msg {
+        .Say { text, .. } => {
+            s.card.said = text.clone()
+            s.card.heard = .None
+        }
+        .Heard(text) => {
+            s.card.heard = .Some(text.clone())
+            // Called by her name, she comes.
+            if std.text.lower(text).contains("rika") { s.come_to_cursor() }
+        }
+        .Board(board) => {
+            let (before, said) = if s.card.board is .Some(b) { (waiting(b), b.said.clone()) } else { (0u32, "") }
+            if waiting(board) > before { s.note_sec = NOTE_SEC }
+            if board.said.len() > 0 && said != board.said { s.card.said = board.said.clone() }
+            s.set_board_mood(rika.harness.board_mood(board))
+            s.moments.board(board)
+            s.card.board = .Some(board.clone())
+        }
+        .Crew(all) => { if s.crew.tell(all.clone()) { s.moments.leave_to_crew() } }
+        .Acted { id, ok, text } => s.acted.push((id.clone(), ok, text.clone()))
+        .Look(stem) => s.choose(w, stem, false, false)
+        .Outfit(name) => {
+            let own: Option<str> = .None
+            for c in rika.characters.list(s.root) { if c.stem == s.card.character { own = .Some(c.path.clone()) } }
+            s.wardrobe.want(name, rika.wardrobe.file(s.root, s.card.character, name), own)
+        }
+        .Open(url) => {
+            // Only what the board itself offers, and only the web.
+            let known = false
+            if s.card.board is .Some(b) {
+                known = b.panel == url
+                for l in b.links { known = known || l.url == url }
+            }
+            if known && (url.starts_with("https://") || url.starts_with("http://")) { s.open_url = .Some(url.clone()) }
+        }
+        .Move(way) => { if !s.stream.away && !s.pet.is_paused() && !s.play.is_on() { rika.show.play(mut s, w.net, w.hunt, way.clone()) } }
+        .Show { id, to, how } => {
+            rika.play.end_play(mut s)
+            rika.show.show(mut s, w.net, w.hunt, id, to.clone(), how)
+            if s.elsewhere || s.stream.away || s.pet.is_paused() { rika.show.end_show(mut s, w.net, "não estou na tela") }
+        }
+        .Stop => {
+            rika.show.end_show(mut s, w.net, "parada")
+            s.blender.free.end()
+        }
+        .Glance(id, film) => rika.eyes.ask(w.eyes, id, film)
+        .Watch { sit } => rika.sofa.set_sits(w.sofa, sit)
+        .Sound(id, order) => { let _ = w.chores.try_send(.Sound(id, order)) }
+        .Launch(id, what) => { let _ = w.chores.try_send(.Launch(id, what.clone())) }
+        .Trick(id, what) => {
+            rika.show.end_show(mut s, w.net, "outro pedido")
+            let ball = what is .Snowball
+            if !ball { rika.play.end_play(mut s) }
+            let done: Result<(), str> = if s.elsewhere || s.stream.away { .Err("fora da tela") } else if s.is_big() || s.is_switching() { .Err("no modo grande") } else if ball { rika.play.play_ball(mut s, w.net) } else { s.pet.trick(what) }
+            rika.companion.send(w.net, match done { .Ok(_) => rika.protocol.did_line(id, true), .Err(why) => rika.protocol.did_not_line(id, why) })
+        }
+        .File(id, what) => rika.parcel.run_errand(mut s, w.net, w.errands, id, what)
+        .Hush(seconds) => { s.play.hushed = seconds }
+        .Attend(seconds) => s.ear.attend(seconds)
+        .Home { here } => {
+            s.elsewhere = !here
+            // Her card goes with her.
+            if !here && s.card_open { s.toggle_card() }
+        }
+        .Lost => {
+            rika.show.end_show(mut s, w.net, "")
+            s.blender.free.end()
+            s.elsewhere = false
+            s.told = Told {}
+            s.set_board_mood(.None)
+            s.crew.lost()
+            s.card.board = .None
+        }
+        _ => {}
+    }
+    // What she says and does in the panel is not done again here.
+    if !s.pet.is_paused() && (!s.stream.away || is_state) { s.conv.handle(msg) }
+}
+
+/// Running, to where he is on this screen.
+priv fn State.come_to_cursor(mut s: State) needs { rika.win32.Sys } {
+    if s.is_big() || s.stream.away { return }
+    let .Some(c) = rika.win32.cursor_position_px() else { return }
+    if rika.win32.point_monitor(c.0, c.1) is .Some(m) { if m.2 == s.pet.work_area() { s.pet.come_to(c.0.to_f32()) } }
+}
+
+pub fn State.set_board_mood(mut s: State, mood: Option<rika.harness.MoodPresentation>) {
+    let (was, was_mood) = if s.board_mood is .Some(m) { (m.bubble_text.clone(), Option<rika.harness.HarnessMood>.Some(m.mood)) } else { ("\0", Option<rika.harness.HarnessMood>.None) }
+    let (is, is_mood) = if mood is .Some(m) { (m.bubble_text.clone(), Option<rika.harness.HarnessMood>.Some(m.mood)) } else { ("\0", Option<rika.harness.HarnessMood>.None) }
+    if was != is { s.bubble_sec = 0.0 }
+    if was_mood != is_mood { s.board_pose_sec = BOARD_POSE_SEC }
+    s.board_mood = mood.clone()
+}
+
+pub fn State.toggle_card(mut s: State) {
+    s.card_open = !s.card_open
+    s.card_click = .None
+    s.card_toggled = .Some(std.perf.now_ns())
+}
+
+/// Beside her, on the side with room, always inside the work area. Its place, its size in points and the scale go to `card_at`.
+pub fn State.place_card(mut s: State) needs { rika.win32.Sys } {
+    let her = s.view.frame
+    let .Some(m) = rika.win32.point_monitor(her.x + her.width / 2, her.bottom() - 8) else { return }
+    let (work, scale) = (m.2, m.3)
+    let height = std.f32.min(rika.card.CARD_HEIGHT, (work.height.to_f64() / scale).to_f32())
+    let (w, h) = (rika.pet_state.scaled_px(rika.card.CARD_WIDTH, scale), rika.pet_state.scaled_px(height, scale))
+    // Over the empty margin of her frame.
+    let margin = her.width * (if s.is_big() { 14 } else { 26 }) / 100
+    let left = her.x + margin - w
+    let x = if left >= work.x { left } else { her.right() - margin }
+    x = std.num.max(std.num.min(x, work.right() - w), work.x)
+    let y = std.num.max(std.num.min(her.bottom() - h, work.bottom() - h), work.y)
+    s.card_at = .Some(CardPlace { x, y, height, scale: scale.to_f32() })
+}
+
+pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika.poses.EvaluatedPose {
+    let pose = s.blender.evaluate(lib, s.forced_preview && !s.preview_motion)
+    let snap = s.pet.snapshot()
+    pose.tilt = snap.swing * (1.0 - s.view.mix)
+    pose.floor = if s.pet.on_bed() { s.edge() } else if (snap.mode is .Land) && (snap.surface is .Taskbar) { .Some(0.0) } else { .None }
+    pose.pivot = rika.v2(snap.hand.0 / s.view.k, snap.hand.1 / s.view.k + s.view.lens.floor)
+    if snap.slope != 0.0 {
+        pose.tilt = snap.slope * 0.85 * (1.0 - s.view.mix)
+        pose.pivot = rika.V2 {}
+    }
+    pose
+}

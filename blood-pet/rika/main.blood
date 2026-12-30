@@ -1,96 +1,45 @@
 namespace rika
 
-priv fn ms(from: u64) -> str {
-    let us = (std.perf.now_ns() - from) / 1000
-    "${us / 1000}.${us % 1000 / 100}"
+/// Everything that touches this PC.
+pub bundle All = {
+    rika.Host, rika.ui.Paint, rika.win32.Sys, rika.audio.Sys, rika.keys.Sys, rika.reading.Sys, rika.film.Sys, rika.tray.Sys, rika.launch.Sys, rika.sound.Sys, rika.target.Sys, rika.parcel.Sys,
 }
 
-/// The parts that need no screen, timed, with places to compare with the Rust build.
-priv fn time(root: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Broken, image.Error } {
-    let t0 = std.perf.now_ns()
-    let g = Glb.open("$root/neve.vrm")?
-    std.sys.Stdio.eprintln("json ${ms(t0)}")
-    let t1 = std.perf.now_ns()
-    let m = Model.read(g)?
-    std.sys.Stdio.eprintln("model ${ms(t1)}")
-    let t2 = std.perf.now_ns()
-    let used: Vec<bool> = Vec.filled(count(g.doc, "textures"), false)
-    for l in m.looks {
-        if l.base != NONE { used[l.base.to_u64()] = true }
-        if l.glow != NONE { used[l.glow.to_u64()] = true }
-    }
-    let decoding: u64 = 0
-    let bytes: u64 = 0
-    let sum: u64 = 0
-    for i in 0..used.len() {
-        if !used[i] { continue }
-        let a = std.perf.now_ns()
-        let (at, size) = g.picture(i)
-        let whole = read_picture(g.bin[at..at + size], 1024)?
-        decoding += std.perf.now_ns() - a
-        let p = pack(move whole)?
-        bytes += p.blocks.len()
-        for b in p.blocks { sum = sum.wrapping_add(b.to_u64()) }
-    }
-    std.sys.Stdio.eprintln("textures ${ms(t2)} (decode ${decoding / 1_000_000}) $bytes bytes sum $sum")
-    let t3 = std.perf.now_ns()
-    m.fit(small_window(), EYE_Z)
-    std.sys.Stdio.eprintln("fit ${ms(t3)} size ${m.size} lift ${m.lift}")
-    let t4 = std.perf.now_ns()
-    let clip = Clip.read(Glb.open("$root/anim/idle.vrma")?, true, false)?
-    std.sys.Stdio.eprintln("clip ${ms(t4)}")
-    let b = Body {}
-    let pose = Pose {}
-    let dt: f32 = 1.0 / 60.0
-    for round in 0..5u64 {
-        let t5 = std.perf.now_ns()
-        for f in 0..4000u64 {
-            clip.at((round * 4000 + f).to_f32() / 60.0, mut pose)
-            m.live(pose, 0.0, 0.0, dt, V3 {}, mut b)
-            if round == 0 && (f == 0 || f == 100 || f == 3999) { show(m, b, f) }
-        }
-        std.sys.Stdio.eprintln("frame ns ${(std.perf.now_ns() - t5) / 4000}")
-    }
+fn has(args: Vec<str>, what: str) -> bool { args.contains(what) }
+
+pub fn main() {
+    // The tasks may read the environment only as it was at the start.
+    provide { std.sys.Host, std.tasks.PoolTasks, All } { provide { std.sys.Env.Snapshot } { start() } }
 }
 
-priv fn show(m: Model, b: Body, f: u64) needs { std.sys.Stdio } {
-    let s = "at $f"
-    for n in [m.bones[13].node, m.bones[17].node, m.bones[3].node, m.springs.joints[2].node, m.springs.joints[40].node] {
-        let p = b.world[n.to_u64()].at()
-        s.push(" ${p.x},${p.y},${p.z}")
-    }
-    std.sys.Stdio.eprintln(s)
-}
+fn start() needs { std.sys.Host, std.tasks.Tasks, All } {
+    let args = std.os.args()
+    rika.win32.ensure_dpi_awareness()
+    if has(args, "--time-eyes") { rika.eyes.time(); return }
+    if has(args, "--time-mic") { rika.audio.time_mic(); return }
+    if has(args, "--time-sound") { rika.sound.time(); return }
+    if has(args, "--time-launch") { rika.launch.time(args); return }
+    if has(args, "--time-beat") { rika.beat.time(); return }
+    if args.len() == 3 && args[0] == "--time-find" { rika.target.time(args[1], args[2]); return }
+    if args.len() == 3 && args[0] == "--time-film" { rika.sofa.time(args[1], args[2]); return }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Host } {
-        let args = std.os.args()
-        if args.len() == 2 && args[0] == "--time" {
-            try { time(args[1])? } catch {
-                Broken { why } => std.sys.Stdio.eprintln(why)
-                _ => std.sys.Stdio.eprintln("falhou")
-            }
-            return 0
-        }
-        let w = Wish {}
-        for i in 0..args.len() {
-            let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
-            match args[i] {
-                "--root" => w.root = move next
-                "--force-walk" => w.walk = true
-                "--stay-open-ms" => w.stay_ms = std.num.parse_u64(next) ?? 0
-                "--frames-file" => w.frames = move next
-                "--save" => w.save = move next
-                "--scale" => w.scale = (std.num.parse_f64(next) ?? 1.0).to_f32()
-                "--blink" => w.blink = (std.num.parse_f64(next) ?? 0.0).to_f32()
-                "--save-at" => w.save_at = (std.num.parse_f64(next) ?? 0.0).to_f32()
-                _ => {}
-            }
-        }
-        try { live(w)? } catch {
-            Broken { why } => std.sys.Stdio.eprintln(why)
-            _ => std.sys.Stdio.eprintln("falhou")
-        }
+    let c = rika.run.read_cli(args)
+    if c.scene.starts_with("card") { rika.capture.card(c); return }
+    let headless = c.snap is .Some(_)
+    if !headless {
+        if !rika.win32.only_one(if c.test_instance { "rika-pet-teste" } else { "rika-pet" }) { return }
+        rika.win32.keep_errors()
     }
-    0
+    let root = rika.run.find_avatar_root()
+    let poses = match rika.poses.load_pose_library("$root/poses.json") {
+        .Ok(p) => p,
+        .Err(why) => { std.sys.Stdio.eprintln("poses.json: $why"); return }
+    }
+    let wires = rika.run.wires(rika.motion.load(root), headless)
+    if headless { rika.capture.her(c, root, poses, wires) } else {
+        let timer = rika.win32.TimerResolutionGuard.acquire_1ms()
+        rika.run.with_tasks(c, root, poses, wires)
+        timer.release()
+    }
+    rika.run.release(move wires)
 }

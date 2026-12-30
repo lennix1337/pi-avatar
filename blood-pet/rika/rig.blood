@@ -1,121 +1,343 @@
 namespace rika
 
-/// Turns in the normalised rig, one per bone of `BONES`, and the hips in hip heights.
+/// Turns in the normalised rig, one per bone of `BONES`, that take the place of the still pose's, and the hips in hip heights: `motion::ClipPose`.
 pub struct Pose {
     pub turns: [Q; 54] = [Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }; 54]
     pub has: [bool; 54] = [false; 54]
     pub hips: V3 = V3 {}
+    /// How much each hand, left and right, is where something put it: that arm stays as it is told.
+    pub placed: [f32; 2] = [0.0; 2]
 }
+
+namespace rika.vrm
 
 /// Everything of one frame, used again for the next.
-pub struct Body {
-    pub world: Vec<M4> = []
-    pub local: Vec<Q> = []
-    pub turns: Vec<Q> = []
-    pub draped: Vec<(u32, Q)> = []
+pub struct RigScratch {
+    pub world: Vec<rika.M4> = []
+    pub local: Vec<rika.Q> = []
+    pub turns: Vec<rika.Q> = []
+    /// How the front of the wide skirt drapes over raised thighs.
+    pub draped: Vec<(u32, rika.Q)> = []
+}
+
+pub struct RigFrame {
+    /// Matrices by columns, one after the other: what the GPU takes.
     pub skins: Vec<Vec<f32>> = []
-    pub swing: Swing = Swing {}
+    /// Places in `rika.BONES`.
+    pub hit_bones: Vec<(u64, rika.V3)> = []
+    pub scratch: RigScratch = RigScratch {}
+    pub hair: rika.SpringState = rika.SpringState {}
 }
 
-priv fn open_arm(q: Q, side: f32, open: f32) -> Q {
-    let hangs = std.f32.clamp((-q.turn(v3(side, 0.0, 0.0)).y - 0.72) / 0.2, 0.0, 1.0)
-    Q.about(v3(0.0, 0.0, 1.0), side * open * hangs).mul(q)
+/// The air by her head moved: see `SpringState.blow`.
+pub fn RigFrame.blow(mut f: RigFrame, at: rika.V3, push: rika.V3) { f.hair.blow(at, push) }
+
+// Places in `rika.BONES`.
+const LEFT_LEG: u64 = 1
+const RIGHT_LEG: u64 = 5
+const CHEST: u64 = 10
+const UPPER_CHEST: u64 = 11
+const HEAD: u64 = 13
+const LEFT_ARM: u64 = 15
+const RIGHT_ARM: u64 = 19
+/// Key humanoid bones for silhouette hit-testing & gaze targeting.
+const TRACKED: [u64; 17] = [0, 9, 10, 12, 13, 15, 16, 17, 19, 20, 21, 1, 2, 3, 5, 6, 7]
+
+@inline(always)
+priv fn moved(q: rika.Q, at: rika.V3) -> rika.M4 { rika.M4.of(rika.v3(1.0, 1.0, 1.0), q, at) }
+
+/// A turn of the normalised rig (@pixiv/three-vrm) as the bone's own:
+/// inv(parent_world_rest) * turn * parent_world_rest * rest_local.
+@inline(always)
+priv fn VrmModel.local_turn(m: VrmModel, r: HumanoidBoneRig, turn: rika.Q) -> rika.Q {
+    let q = if m.turned { rika.Q { x: -turn.x, y: turn.y, z: -turn.z, w: turn.w } } else { turn }
+    r.under.mul(q).mul(r.over).mul(r.rest).unit()
 }
 
-pub fn Model.pose(m: Model, p: Pose, yaw: f32, bob: f32, mut b: Body) {
-    let n = m.nodes.len()
-    if b.world.len() != n {
-        b.world = Vec.filled(n, M4.one())
-        b.local = Vec.filled(n, ONE)
-        b.turns = Vec.filled(n, ONE)
-    }
-    for i in 0..n { b.local[i] = m.nodes[i].q }
-    b.draped.clear()
-    let lifts: [f32; 2] = [0.0, 0.0]
-    let whole = m.bones[11].node != NONE
-    for i in 0..N {
-        let r = m.bones[i]
-        if !p.has[i] || r.node == NONE { continue }
-        let q = p.turns[i]
-        if i == 10 && !whole { q = q.mul(p.turns[11]) }
-        if i == 15 { q = open_arm(q, 1.0, m.arms_open) }
-        if i == 19 { q = open_arm(q, -1.0, m.arms_open) }
-        b.local[r.node.to_u64()] = r.under.mul(q).mul(r.over).mul(r.rest).unit()
-        if i == 1 || i == 5 {
-            let down = q.turn(v3(0.0, -1.0, 0.0))
-            lifts[if i == 1 { 0u64 } else { 1u64 }] = std.f32.max(std.f32.atan2(down.z, -down.y), 0.0)
-        }
-    }
-    let hips = m.bones[0].node
-    let shift = m.bones[0].under.turn(p.hips.scale(m.hips))
-    for s in m.skirt {
-        let turn = Q.about(v3(1.0, 0.0, 0.0), lifts[if s.right { 1u64 } else { 0u64 }] * s.fall)
-        b.local[s.node.to_u64()] = b.local[s.node.to_u64()].mul(turn)
-        if s.fall < 1.0 { b.draped.push((s.node, turn)) }
-    }
-    let about = Q.about(v3(0.0, 1.0, 0.0), yaw)
-    let root = M4.of(v3(m.size, m.size, m.size), about, v3(0.0, bob + m.lift, 0.0))
-    for i in m.order {
+/// Only an arm that hangs opens; a raised one stays as it is.
+priv fn VrmModel.open_arm(m: VrmModel, turn: rika.Q, side: f32, placed: f32) -> rika.Q {
+    let hangs = std.f32.clamp((-turn.turn(rika.v3(side, 0.0, 0.0)).y - 0.72) / 0.2, 0.0, 1.0) * (1.0 - placed)
+    rika.Q.rz(side * m.arms_open * hangs).mul(turn)
+}
+
+priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about: rika.Q, hips: u32, shift: rika.V3) {
+    for i in m.topo_order {
         let k = i.to_u64()
-        let node = m.nodes[k]
-        let local = M4.of(node.scale, b.local[k], if i == hips { node.at.add(shift) } else { node.at })
-        if node.parent == NONE {
-            b.world[k] = root.mul(local)
-            b.turns[k] = about.mul(b.local[k]).unit()
+        let n = m.nodes[k]
+        let local = rika.M4.of(n.scale, s.local[k], if i == hips { n.at.add(shift) } else { n.at })
+        if n.parent == rika.NONE {
+            s.world[k] = root.mul(local)
+            s.turns[k] = about.mul(s.local[k]).unit()
         } else {
-            let up = node.parent.to_u64()
-            b.world[k] = b.world[up].mul(local)
-            b.turns[k] = b.turns[up].mul(b.local[k]).unit()
+            let up = n.parent.to_u64()
+            s.world[k] = s.world[up].mul(local)
+            s.turns[k] = s.turns[up].mul(s.local[k]).unit()
         }
     }
 }
 
-pub fn Model.skin(m: Model, mut b: Body) {
-    if b.skins.len() != m.skins.len() {
-        b.skins = []
-        for s in m.skins { b.skins.push(Vec.filled(std.num.max<u64>(s.joints.len(), 1) * 16, 0.0)) }
+pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip: Option<view rika.Pose>, root_yaw: f32, root_bob_y: f32, mut s: RigScratch) {
+    let count = m.nodes.len()
+    if s.world.len() != count {
+        s.world = Vec.filled(count, rika.M4.one())
+        s.local = Vec.filled(count, rika.ONE)
+        s.turns = Vec.filled(count, rika.ONE)
+    }
+    for i in 0..count { s.local[i] = m.nodes[i].q }
+    s.draped.clear()
+
+    let lift_of: [f32; 2] = [0.0, 0.0]
+    if pose.has[LEFT_LEG] { lift_of[0] = std.f32.max(-pose.turn[LEFT_LEG][0], 0.0) }
+    if pose.has[RIGHT_LEG] { lift_of[1] = std.f32.max(-pose.turn[RIGHT_LEG][0], 0.0) }
+    let hips = rika.NONE
+    let shift = rika.ZERO
+    if clip is .Some(c) {
+        let no_upper_chest = m.bones[UPPER_CHEST].node == rika.NONE
+        for i in 0..rika.N {
+            let r = m.bones[i]
+            if !c.has[i] || r.node == rika.NONE { continue }
+            let turn = c.turns[i]
+            // Without that bone, the one below does its part.
+            if i == CHEST && no_upper_chest && c.has[UPPER_CHEST] { turn = turn.mul(c.turns[UPPER_CHEST]) }
+            if i == LEFT_ARM { turn = m.open_arm(turn, 1.0, c.placed[0]) }
+            if i == RIGHT_ARM { turn = m.open_arm(turn, -1.0, c.placed[1]) }
+            s.local[r.node.to_u64()] = m.local_turn(r, turn)
+            if i == LEFT_LEG || i == RIGHT_LEG {
+                let down = turn.turn(rika.v3(0.0, -1.0, 0.0))
+                lift_of[if i == LEFT_LEG { 0u64 } else { 1u64 }] = std.f32.max(std.f32.atan2(down.z, -down.y), 0.0)
+            }
+        }
+        let r = m.bones[0]
+        if r.node != rika.NONE {
+            hips = r.node
+            let way = if m.turned { rika.v3(-c.hips.x, c.hips.y, -c.hips.z) } else { c.hips }
+            shift = r.under.turn(way.scale(m.hip_height))
+        }
+    } else {
+        for i in 0..rika.N {
+            let r = m.bones[i]
+            if !pose.has[i] || r.node == rika.NONE { continue }
+            let e = pose.turn[i]
+            s.local[r.node.to_u64()] = m.local_turn(r, rika.Q.xyz(e[0], e[1], e[2]))
+        }
+    }
+
+    // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
+    for k in m.skirt {
+        let lifted = lift_of[if k.right { 1u64 } else { 0u64 }]
+        let turn = rika.Q.rx((if m.turned { -lifted } else { lifted }) * k.fall)
+        s.local[k.node.to_u64()] = s.local[k.node.to_u64()].mul(turn)
+        if k.fall < SKIRT_FALL { s.draped.push((k.node, turn)) }
+    }
+
+    let about = rika.Q.ry(if m.turned { root_yaw + std.f32.PI } else { root_yaw })
+    let root = rika.M4.of(rika.v3(m.fit.0, m.fit.0, m.fit.0), about, rika.v3(0.0, root_bob_y + m.fit.1, 0.0))
+    m.recompute(mut s, root, about, hips, shift)
+    if m.constraints.is_empty() { return }
+
+    // Apply VRM 1.0 VRMC_node_constraint (aim, roll, rotation) so sleeves, shoulders, and hips track limbs.
+    for c in m.constraints {
+        let dst = c.destination.to_u64()
+        let src = c.source.to_u64()
+        let dst_rest = m.nodes[dst].q
+        let src_rest = m.nodes[src].q
+        let target = dst_rest
+        match c.kind {
+            .Aim(aim_axis) => {
+                let p = m.nodes[dst].parent
+                let over = if p == rika.NONE { about } else { s.turns[p.to_u64()] }
+                let a0 = over.turn(dst_rest.turn(aim_axis)).unit()
+                let a1 = s.world[src].at().sub(s.world[dst].at()).unit()
+                if a0.len2() > 0.00000001 && a1.len2() > 0.00000001 { target = over.inv().mul(rika.Q.arc(a0, a1)).mul(over).mul(dst_rest).unit() }
+            }
+            .Roll(roll_axis) => {
+                let delta = dst_rest.inv().mul(s.local[src]).mul(src_rest.inv()).mul(dst_rest).unit()
+                let n1 = delta.turn(roll_axis).unit()
+                let from_to = if n1.len2() > 0.00000001 { rika.Q.arc(n1, roll_axis) } else { rika.ONE }
+                target = dst_rest.mul(from_to).mul(delta).unit()
+            }
+            .Rotation => { target = dst_rest.mul(src_rest.inv().mul(s.local[src])).unit() }
+        }
+        s.local[dst] = dst_rest.slerp(target, c.weight).unit()
+    }
+    m.recompute(mut s, root, about, hips, shift)
+}
+
+/// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation
+/// feeds both the GPU skinning and the click-through silhouette.
+pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose, dt: f32, drift: rika.V3, mut out: RigFrame) {
+    m.evaluate_world_matrices(live.pose, if live.clip is .Some(c) { Option<view rika.Pose>.Some(c) } else { Option<view rika.Pose>.None }, live.root_yaw, live.root_bob_y, mut out.scratch)
+    if live.tilt != 0.0 {
+        let turn = rika.Q.rz(live.tilt)
+        let pivot = live.pivot.extend(0.0)
+        let about = moved(turn, pivot).mul(moved(rika.ONE, pivot.neg()))
+        for w in mut out.scratch.world { w = about.mul(w) }
+        for q in mut out.scratch.turns { q = turn.mul(q) }
+    }
+    if m.bones[HEAD].node != rika.NONE { out.hair.head = out.scratch.world[m.bones[HEAD].node.to_u64()].point(rika.v3(0.0, 0.1, 0.0)) }
+    m.hair.step(m.nodes, out.scratch.draped, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    m.finish_frame(mut out)
+}
+
+/// The same, without what swings.
+pub fn VrmModel.evaluate_frame(m: VrmModel, pose: rika.poses.Pose, root_yaw: f32, root_bob_y: f32, mut out: RigFrame) {
+    m.evaluate_world_matrices(pose, .None, root_yaw, root_bob_y, mut out.scratch)
+    m.finish_frame(mut out)
+}
+
+/// Her clothes changed while she moved: the hair goes on from where it was.
+pub fn VrmModel.keep_swinging(m: VrmModel, mut frame: RigFrame, was: VrmModel, before: RigFrame) { m.hair.follow(mut frame.hair, was.hair, before.hair) }
+
+/// Where a bone is this frame, how it turns from its rest and how large she is.
+pub fn VrmModel.bone_frame(m: VrmModel, frame: RigFrame, bone: str) -> Option<(rika.V3, rika.Q, f32)> {
+    let i = rika.bone(bone)
+    if i == rika.N || m.bones[i].node == rika.NONE { i = CHEST }
+    let r = m.bones[i]
+    if r.node == rika.NONE || r.node >= frame.scratch.world.len() { return .None }
+    let turn = frame.scratch.turns[r.node.to_u64()].mul(r.over.mul(r.rest).inv())
+    // An older file faces the other way and is turned as a whole.
+    if m.turned { turn = turn.mul(rika.Q.ry(std.f32.PI)) }
+    .Some((frame.scratch.world[r.node.to_u64()].at(), turn, m.fit.0))
+}
+
+priv fn VrmModel.finish_frame(m: VrmModel, mut out: RigFrame) {
+    m.skin_from_world(out.scratch.world, mut out.skins)
+    m.hit_bones_from_world(out.scratch.world, mut out.hit_bones)
+}
+
+priv fn VrmModel.hit_bones_from_world(m: VrmModel, world: [rika.M4], mut out: Vec<(u64, rika.V3)>) {
+    out.clear()
+    for i in TRACKED { if m.bones[i].node != rika.NONE { out.push((i, world[m.bones[i].node.to_u64()].at())) } }
+}
+
+priv fn VrmModel.skin_from_world(m: VrmModel, world: [rika.M4], mut out: Vec<Vec<f32>>) {
+    if out.len() != m.skins.len() {
+        out.clear()
+        for s in m.skins {
+            let one: Vec<f32> = Vec.filled(s.room * 16, 0.0)
+            for k in 0..s.room { rika.M4.one().write(mut one, k * 16) }
+            out.push(one)
+        }
     }
     for s in 0..m.skins.len() {
         let joints: [u32] = m.skins[s].joints
-        let inverse: [M4] = m.skins[s].inverse
-        for k in 0..joints.len() { b.world[joints[k].to_u64()].mul(inverse[k]).write(mut b.skins[s], k * 16) }
+        let inverse: [rika.M4] = m.skins[s].inverse
+        for k in 0..joints.len() { world[joints[k].to_u64()].mul(inverse[k]).write(mut out[s], k * 16) }
     }
 }
 
-/// One frame: the pose, then hair and cloth, then what the GPU needs.
-pub fn Model.live(m: Model, p: Pose, yaw: f32, bob: f32, dt: f32, drift: V3, mut b: Body) {
-    m.pose(p, yaw, bob, mut b)
-    m.springs.step(m.nodes, b.draped, mut b.swing, mut b.world, mut b.turns, dt, drift)
-    m.skin(mut b)
+/// Where a vertex is once the bones moved it.
+@inline(always)
+priv fn placed(v: VrmVertex, skin: [f32]) -> rika.V3 {
+    let at = rika.ZERO
+    let p = rika.v3(v.position[0], v.position[1], v.position[2])
+    for c in 0..4u64 {
+        if v.weights[c] == 0.0 { continue }
+        let o = v.joints[c].to_u64() * 16
+        at = at.add(rika.M4.from(skin[o..o + 16]).point(p).scale(v.weights[c]))
+    }
+    at
 }
 
-/// As tall as the window was laid out for, soles on the line of the taskbar.
-pub fn Model.fit(mut m: Model, look: M4, eye: f32) {
-    let b = Body {}
-    let y_axis = std.simd.f32x4.to_array(look.y)
+/// Any model stands as tall as the window was laid out for, soles on the taskbar line.
+pub fn VrmModel.fit_to_window(mut m: VrmModel, view_proj: rika.M4) {
+    let tall: f32 = 0.76
+    let skins: Vec<Vec<f32>> = []
+    let s = RigScratch {}
+    let across = std.simd.f32x4.to_array(view_proj.y)
     for _ in 0..2u64 {
-        m.pose(Pose {}, 0.0, 0.0, mut b)
-        m.skin(mut b)
+        m.evaluate_world_matrices(rika.poses.Pose {}, .None, 0.0, 0.0, mut s)
+        m.skin_from_world(s.world, mut skins)
         let top: f32 = std.f32.MAX
         let bottom: f32 = -std.f32.MAX
         for part in m.parts {
-            let skin: [f32] = b.skins[part.skin]
+            let skin: [f32] = skins[part.skin]
             for v in part.vertices {
-                let at = V3 {}
-                for c in 0..4u64 {
-                    if v.weights[c] == 0.0 { continue }
-                    let o = v.joints[c].to_u64() * 16
-                    at = at.add(M4.from(skin[o..o + 16]).point(v3(v.p[0], v.p[1], v.p[2])).scale(v.weights[c]))
-                }
-                let clip = std.simd.f32x4.to_array(look.x * std.simd.f32x4.splat(at.x) + look.y * std.simd.f32x4.splat(at.y) + look.z * std.simd.f32x4.splat(at.z) + look.w)
+                let at = placed(v, skin)
+                let clip = std.simd.f32x4.to_array(view_proj.x * std.simd.f32x4.splat(at.x) + view_proj.y * std.simd.f32x4.splat(at.y) + view_proj.z * std.simd.f32x4.splat(at.z) + view_proj.w)
                 let y: f32 = 0.5 - clip[1] / clip[3] * 0.5
-                top = std.f32.min(top, y)
+                if !part.hat { top = std.f32.min(top, y) }
                 bottom = std.f32.max(bottom, y)
             }
         }
         if bottom <= top { return }
-        let metres: f32 = 2.0 / y_axis[1] * eye
-        m.size *= 0.76 / (bottom - top)
-        m.lift += (bottom - SOLES) * metres
+        let metres: f32 = 2.0 / across[1] * rika.EYE_Z
+        m.fit = (m.fit.0 * (tall / (bottom - top)), m.fit.1 + (bottom - rika.SOLES) * metres)
     }
+}
+
+/// Her joints at rest, for what is not a clip.
+priv fn VrmModel.rig(m: VrmModel) -> rika.free.Rig {
+    let world: Vec<rika.M4> = Vec.filled(m.nodes.len(), rika.M4.one())
+    for i in m.topo_order {
+        let n = m.nodes[i.to_u64()]
+        let local = rika.M4.of(n.scale, n.q, n.at)
+        world[i.to_u64()] = if n.parent == rika.NONE { local } else { world[n.parent.to_u64()].mul(local) }
+    }
+    let facing = if m.turned { rika.v3(-1.0, 1.0, -1.0) } else { rika.v3(1.0, 1.0, 1.0) }
+    rika.free.Rig.new({ bone =>
+        let i = rika.bone(bone)
+        if i < rika.N && m.bones[i].node != rika.NONE { Option.Some(world[m.bones[i].node.to_u64()].at().times(facing)) } else { Option<rika.V3>.None }
+    }, m.fit)
+}
+
+/// One vertex in three is plenty for an outline with a margin.
+priv fn VrmModel.outline(m: VrmModel, pose: rika.poses.Pose, clip: Option<view rika.Pose>, yaw: f32, mut s: RigScratch, mut skins: Vec<Vec<f32>>, see: (rika.V3, bool) -> ()) {
+    m.evaluate_world_matrices(pose, clip, yaw, 0.0, mut s)
+    m.skin_from_world(s.world, mut skins)
+    // Counted through all the parts of a mesh, as they follow one another.
+    let i: u64 = 0
+    let on = rika.NONE
+    for part in m.parts {
+        if part.node != on {
+            on = part.node
+            i = 0
+        }
+        let skin: [f32] = skins[part.skin]
+        while i < part.vertices.len() {
+            see(placed(part.vertices[i], skin), part.hat)
+            i += 3
+        }
+        i -= part.vertices.len()
+    }
+}
+
+/// How much room she needs, over every pose, once fitted.
+pub fn VrmModel.figure(m: VrmModel, poses: rika.poses.PoseMap, lib: rika.motion.Library) -> rika.stream.Figure {
+    let skins: Vec<Vec<f32>> = []
+    let room = RigScratch {}
+    let idle = if poses.get("idle") is .Some(p) { p.to_owned() } else { rika.poses.Pose {} }
+    let crown: f32 = -std.f32.MAX
+    m.outline(idle, .None, 0.0, mut room, mut skins) { p, hat => if !hat { crown = std.f32.max(crown, p.y) } }
+    let height: [Option<f32>; 54] = [Option<f32>.None; 54]
+    for i in TRACKED { if m.bones[i].node != rika.NONE { height[i] = .Some(room.world[m.bones[i].node.to_u64()].at().y) } }
+    let figure = rika.stream.Figure.of(height[0] ?? crown * 0.55, crown)
+    let lenses = [rika.stream.Lens.small(), rika.stream.Lens.big(figure)]
+    let half: f32 = 0.0
+    let top = crown
+    let clips = lib.extremes()
+    for k in 0..poses.all.len() + clips.len() {
+        let still = k < poses.all.len()
+        let clip = if still { Option<view rika.Pose>.None } else { Option<view rika.Pose>.Some(clips[k - poses.all.len()]) }
+        m.outline(if still { poses.all[k].clone() } else { idle.clone() }, clip, 0.0, mut room, mut skins) { p, _ =>
+            for lens in lenses {
+                let nearer = lens.eye_z / std.f32.max(lens.eye_z - p.z, 0.5)
+                half = std.f32.max(half, (p.x * nearer).abs())
+                top = std.f32.max(top, lens.eye_y + (p.y - lens.eye_y) * nearer)
+            }
+        }
+    }
+    // What she holds up and the signs around her, measured on the body the clips were made with.
+    let head = height[HEAD] ?? crown * 0.85
+    let (above, aside) = lib.props_reach()
+    half = std.f32.max(half, aside * head / 1.318 * 1.08)
+    top = std.f32.max(top, head + above * head / 1.318 * 1.04)
+    for side in [1i8, -1i8] {
+        m.outline(idle, .None, rika.pet_state.facing_to_yaw_rad(side), mut room, mut skins) { p, _ => half = std.f32.max(half, p.x.abs() * 1.3) }
+    }
+    figure.hips = m.hip_height * m.fit.0
+    figure.rig = m.rig()
+    figure.half = half + rika.stream.MARGIN
+    figure.top = top + rika.stream.MARGIN
+    figure
 }

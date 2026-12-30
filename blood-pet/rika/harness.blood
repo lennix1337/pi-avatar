@@ -1,0 +1,147 @@
+/// Local JSON harness state watcher (zero network calls) mapping agent/CI status to pet moods
+/// and short speech bubbles.
+namespace rika.harness
+
+@derive(Eq)
+pub struct HarnessState {
+    pub ci_red: bool = false
+    pub merged: bool = false
+    pub workers: u32 = 0
+    pub waiting_operator: bool = false
+    pub idle_minutes: f32 = 0.0
+}
+
+priv fn yes(v: std.json.Value, key: str, i: u64) -> Option<bool> {
+    if rika.protocol.part(v, key, i) is .Some(b) { b.as_bool() } else { .Some(false) }
+}
+
+/// The whole file, or `.None` when any field is of another type.
+pub fn HarnessState.read(text: str) -> Option<HarnessState> {
+    let v = rika.protocol.json_read(text)?
+    if !rika.protocol.is_record(v, 5) { return .None }
+    let workers: u64 = 0
+    if rika.protocol.part(v, "workers", 2) is .Some(n) { workers = n.as_u64()? }
+    if workers > std.u32.MAX.to_u64() { return .None }
+    .Some(HarnessState {
+        ci_red: yes(v, "ciRed", 0)?
+        merged: yes(v, "merged", 1)?
+        workers: workers.to_u32()
+        waiting_operator: yes(v, "waitingOperator", 3)?
+        idle_minutes: if rika.protocol.part(v, "idleMinutes", 4) is .Some(n) { rika.protocol.single(n)? } else { 0.0 }
+    })
+}
+
+@derive(Copy, Eq)
+pub enum HarnessMood {
+    Worried
+    Celebrate
+    Working
+    Wave
+    Sleep
+}
+
+@derive(Eq)
+pub struct MoodPresentation {
+    pub mood: HarnessMood
+    pub pose: str
+    pub expression: str
+    pub eyes_closed: bool = false
+    pub bubble_text: str
+    /// What is going on in it now, smaller, under the words.
+    pub detail: str = ""
+    pub accent_rgb: [u8; 3]
+}
+
+pub fn mood_preset(mood: HarnessMood, workers: u32) -> MoodPresentation {
+    match mood {
+        .Worried => MoodPresentation { mood, pose: "think", expression: "sad", bubble_text: "CI vermelho!", accent_rgb: [239, 68, 68] }
+        .Celebrate => MoodPresentation { mood, pose: "cheer", expression: "happy", bubble_text: "PR mergeado!", accent_rgb: [16, 185, 129] }
+        .Wave => MoodPresentation { mood, pose: "wave", expression: "happy", bubble_text: "Sua vez!", accent_rgb: [245, 158, 11] }
+        .Working => MoodPresentation {
+            mood
+            pose: "idle"
+            expression: "neutral"
+            bubble_text: if workers <= 1 { "1 worker ativo" } else { "$workers workers ativos" }
+            accent_rgb: [59, 130, 246]
+        }
+        .Sleep => MoodPresentation { mood, pose: "sit", expression: "relaxed", eyes_closed: true, bubble_text: "Zzz...", accent_rgb: [139, 92, 246] }
+    }
+}
+
+/// Deterministic priority mapping from local harness state to pet mood & speech bubble.
+pub fn evaluate_mood(state: HarnessState) -> Option<MoodPresentation> {
+    if state.ci_red { .Some(mood_preset(.Worried, state.workers)) }
+    else if state.merged { .Some(mood_preset(.Celebrate, state.workers)) }
+    else if state.waiting_operator { .Some(mood_preset(.Wave, state.workers)) }
+    else if state.workers > 0 { .Some(mood_preset(.Working, state.workers)) }
+    else if state.idle_minutes >= 15.0 { .Some(mood_preset(.Sleep, 0)) }
+    else { .None }
+}
+
+/// The same moods, from what the companion says she is doing.
+pub fn board_mood(board: rika.protocol.Board) -> Option<MoodPresentation> {
+    let agents = board.agents.len().to_u32()
+    match board.state {
+        .SemSinal => .Some(MoodPresentation { bubble_text: "Sem sinal", ..mood_preset(.Worried, agents) })
+        .Esperando => {
+            if board.pending == 0 { return .None }
+            let first = if board.todo.get_view(0) is .Some(t) { rika.protocol.trimmed(t.what) } else { "" }
+            let words = if board.pending == 1 { "1 coisa espera você" } else { "${board.pending} coisas esperam você" }
+            .Some(MoodPresentation { bubble_text: words, detail: first, ..mood_preset(.Wave, agents) })
+        }
+        .Trabalhando => {
+            let step = rika.protocol.trimmed(board.step)
+            let words = rika.protocol.trimmed(board.brief)
+            if words.is_empty() { words = rika.protocol.trimmed(board.title) }
+            if words.is_empty() { words = step.clone() }
+            if words.is_empty() { words = "Trabalhando" }
+            let detail = if words == step { "" } else { step }
+            .Some(MoodPresentation { bubble_text: words, detail, ..mood_preset(.Working, agents) })
+        }
+        .Livre => .None
+    }
+}
+
+pub struct HarnessWatcher {
+    priv path: Option<str>
+    /// How long the file was and when it was written, in nanoseconds.
+    priv last_sig: Option<(u64, i64)> = .None
+    priv current: Option<MoodPresentation> = .None
+    priv reads: u64 = 0
+}
+
+pub fn HarnessWatcher.new(path: Option<str>) -> HarnessWatcher { HarnessWatcher { path: path.clone() } }
+
+/// Checks file metadata (`len` + `modified`) first and skips disk read & JSON parse on unchanged ticks.
+pub fn HarnessWatcher.poll(mut w: HarnessWatcher) -> Option<view MoodPresentation> from { w } needs { std.sys.Fs } {
+    w.look()
+    w.current()
+}
+
+priv fn HarnessWatcher.look(mut w: HarnessWatcher) needs { std.sys.Fs } {
+    let .Some(at) = w.path else { return }
+    let path = at.clone()
+    let meta = std.sys.Fs.stat(path) catch {
+        _ => {
+            w.last_sig = .None
+            w.current = .None
+            return
+        }
+    }
+    if !(meta.kind is .File) || meta.len > 256 * 1024 { return }
+    let sig = (meta.len, meta.modified.ns)
+    if w.last_sig is .Some(last) { if last == sig { return } }
+    w.last_sig = .Some(sig)
+    w.reads += 1
+    let raw = std.sys.Fs.read_text(path) catch { _ => return }
+    if HarnessState.read(raw) is .Some(parsed) { w.current = evaluate_mood(parsed) }
+}
+
+pub fn HarnessWatcher.current(w: HarnessWatcher) -> Option<view MoodPresentation> from { w } {
+    if w.current is .Some(m) { .Some(m) } else { .None }
+}
+
+/// How many times the file was read.
+pub fn HarnessWatcher.read_count(w: HarnessWatcher) -> u64 { w.reads }
+
+pub fn HarnessWatcher.path(w: HarnessWatcher) -> Option<str> { w.path.clone() }

@@ -1,0 +1,480 @@
+/// A file he leaves in her arms. She holds only where it is: nothing of it is read, copied, moved or told, but its kind.
+/// He drags it out of her arms again, or asks: to open it, to show it in its folder, to have it back.
+namespace rika.parcel
+
+/// Her hands let go of it this long after she holds it out, and it is gone so much later.
+const LET_GO_SEC: f32 = 0.62
+const FLY_SEC: f32 = 0.75
+/// She takes it up again this long after her hands were needed.
+const AGAIN_SEC: f32 = 0.35
+/// So many files are opened at once.
+const MOST_OPEN: i32 = 5
+/// How far his pointer goes from where he pressed on the sheet, in points, before it leaves her arms.
+pub const DRAG_AFTER: f32 = 4.0
+const TAU: f32 = 6.2831855
+const PI: f32 = 3.1415927
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Picture
+    Document
+    Video
+    Audio
+    Archive
+    Program
+    Folder
+    Several
+    Other
+}
+
+pub fn Kind.of(paths: Vec<str>) -> Kind needs { Sys } {
+    if paths.len() != 1 { return .Several }
+    let one: view str = paths[0]
+    if Sys.what(one) == 2 { return .Folder }
+    if is_program(one) { return .Program }
+    match ending(one) {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "heic" | "avif" | "tif" | "tiff" | "psd" | "ai" => .Picture
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "xls" | "xlsx" | "csv" | "ods" | "ppt" | "pptx" | "odp" | "epub" | "html" | "htm" | "json" | "xml" => .Document
+        "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "wmv" => .Video
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "wma" => .Audio
+        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "iso" => .Archive
+        _ => .Other
+    }
+}
+
+/// All that her brain hears of it.
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Picture => "picture"
+        .Document => "document"
+        .Video => "video"
+        .Audio => "audio"
+        .Archive => "archive"
+        .Program => "program"
+        .Folder => "folder"
+        .Several => "several"
+        .Other => "other"
+    }
+}
+
+/// The last part of a path, as `Path::file_name` gives it: nothing for a root or for `..`.
+priv fn file_name(path: str) -> str {
+    let end = path.len()
+    loop {
+        while end > 0 && is_slash(path.byte(end - 1)) { end -= 1 }
+        if end >= 2 && path.byte(end - 1) == '.' && is_slash(path.byte(end - 2)) { end -= 1 } else { break }
+    }
+    let from = end
+    while from > 0 && !is_slash(path.byte(from - 1)) { from -= 1 }
+    // `C:name` and `C:`.
+    if from == 0 && end >= 2 && path.byte(1) == ':' { from = 2 }
+    if path[from..end] == ".." { "" } else { path[from..end].clone() }
+}
+priv fn is_slash(b: u8) -> bool { b == '\\' || b == '/' }
+
+/// How the name ends, as Windows reads it: what comes after the last dot, without the dots and blanks it drops.
+priv fn ending(path: str) -> str {
+    let name = file_name(path)
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == '.' || name.byte(end - 1) == ' ') { end -= 1 }
+    let from = end
+    while from > 0 && name.byte(from - 1) != '.' { from -= 1 }
+    if from == 0 { "" } else { std.text.lower(name[from..end]) }
+}
+
+const MORE: [str; 44] = [
+    "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "vbs", "vbe", "js", "jse", "mjs", "cjs", "wsf", "wsh", "wsc", "hta", "msi", "msp", "msix", "appx", "appinstaller",
+    "jar", "py", "pyw", "pyz", "rb", "pl", "sh", "ahk", "au3", "reg", "inf", "cpl", "msc", "lnk", "url", "scf", "library-ms", "application", "chm",
+]
+
+/// It would run instead of being shown: those Windows itself warns about, scripts of what he has installed, and what only
+/// points at another file. Opening is by his voice, and what is written on a screen can put words in it: nothing that runs.
+pub fn is_program(path: str) -> bool needs { Sys } {
+    let end = ending(path)
+    for i in 0..44u64 { if MORE[i] == end { return true } }
+    !end.is_empty() && Sys.dangerous(".$end") != 0
+}
+
+/// What he asks to be done with it.
+@derive(Copy, Eq)
+pub enum Errand {
+    Open
+    Show
+    Return
+}
+
+pub fn Errand.read(name: str) -> Option<Errand> {
+    match name {
+        "open" => .Some(.Open)
+        "show" => .Some(.Show)
+        "return" => .Some(.Return)
+        _ => .None
+    }
+}
+
+/// What became of a file he dragged out of her arms.
+@derive(Copy, Eq)
+pub enum DragOutcome {
+    Copied
+    Moved
+    Linked
+    Cancelled
+}
+
+pub struct Parcel {
+    priv paths: Vec<str>
+    priv kind: Kind
+    /// How much of it is there: it is put away while her hands do something else.
+    priv there: f32 = 0.0
+    /// The run of the movement that holds it.
+    priv hug: Option<u64> = .None
+    priv idle: f32 = AGAIN_SEC
+    /// He has it on his pointer.
+    pub out: bool = false
+    /// On its way back to him: since when, and from where it flew.
+    priv back: Option<f32> = .None
+    priv from: Option<(f32, f32)> = .None
+    /// Where it was drawn last, on the desktop.
+    priv at: (f32, f32)
+}
+
+pub fn Parcel.moves(p: Parcel) -> bool { p.back.is_some() || (p.there > 0.0 && p.there < 1.0) }
+pub fn Parcel.flies(p: Parcel) -> bool { p.from.is_some() }
+
+/// Her arms are full of it and nothing else goes on: she may walk about.
+pub fn hugs(s: rika.live.State) -> bool {
+    let .Some(p) = s.play.parcel else { return false }
+    if p.hug is .Some(run) { s.blender.free.plays(run) } else { false }
+}
+
+/// He drags something over her.
+pub fn sees_file(mut s: rika.live.State, over: bool) {
+    s.play.over = over && !s.pet.is_paused()
+    if s.play.over {
+        rika.play.end_play(mut s)
+        s.pet.stand_still()
+        if s.pet.is_ready() || s.pet.is_seated() || s.stream.stage.big { rika.play.act_play(mut s, rika.moves.receive()) }
+    } else if rika.play.acts(s) {
+        s.blender.free.end()
+    }
+}
+
+pub fn give_file(mut s: rika.live.State, net: rika.companion.Link, paths: Vec<str>) needs { Sys } {
+    sees_file(mut s, false)
+    if paths.is_empty() { return }
+    let kind = Kind.of(paths)
+    let at = s.play.pointer()
+    s.play.parcel = .Some(Parcel { paths: paths.clone(), kind, at })
+    rika.play.feel(mut s, .Happy)
+    let fast: f32 = 110.0 * s.scale.to_f32()
+    for i in 0..10u64 {
+        let (sin, cos) = std.f32.sin_cos(i.to_f32() / 10.0 * TAU)
+        s.play.fleck(.Flake, at, (cos * fast, sin * fast), 0.7, 0.015)
+    }
+    rika.companion.send(net, rika.protocol.played_line("file", "gave", paths.len().to_u32(), .Some(kind.name())))
+}
+
+priv fn has_no_file(mut s: rika.live.State, net: rika.companion.Link) {
+    if s.play.parcel.is_none() { return }
+    s.play.parcel = .None
+    rika.companion.send(net, rika.protocol.played_line("file", "returned", 1, .None))
+}
+
+// ------------------------------------------------------------------------------ what he asks for
+
+priv struct Job { id: u64, paths: Vec<str>, show: bool }
+
+/// Between the thread that draws her and `run`.
+pub struct Link { priv jobs: std.sync.Channel<Job> }
+
+pub fn Link.new() -> Link { Link { jobs: std.sync.Channel.new(0) } }
+/// `run` comes back soon after this.
+pub fn Link.stop(l: Link) { std.sync.Channel.close(l.jobs) }
+pub fn Link.release(move l: Link) {
+    let Link { jobs } = move l
+    std.sync.Channel.release(move jobs)
+}
+
+/// `did` for the brain, with why when it cannot be.
+pub fn run_errand(mut s: rika.live.State, net: rika.companion.Link, errands: Link, id: u64, what: Errand) needs { Sys } {
+    let .Some(p) = std.mem.replace(mut s.play.parcel, Option<Parcel>.None) else { return refuse(net, id, "sem arquivo") }
+    if p.back.is_some() {
+        s.play.parcel = .Some(p)
+        return refuse(net, id, "sem arquivo")
+    }
+    if what == .Return {
+        p.back = .Some(0.0)
+        s.play.parcel = .Some(p)
+        rika.companion.send(net, rika.protocol.did_line(id, true))
+        return rika.play.act_play(mut s, rika.moves.hand_back())
+    }
+    let paths = p.paths.clone()
+    s.play.parcel = .Some(p)
+    if what == .Open { for f in paths { if is_program(f) { return refuse(net, id, "programa") } } }
+    // A test opens nothing of his.
+    if s.test_instance || s.headless { return rika.companion.send(net, rika.protocol.did_line(id, true)) }
+    // Windows may take its time: never on the thread that draws her.
+    if !errands.jobs.try_send(Job { id, paths, show: what == .Show }).is_ok() { refuse(net, id, "não abriu") }
+}
+
+priv fn refuse(net: rika.companion.Link, id: u64, why: str) { rika.companion.send(net, rika.protocol.did_not_line(id, why)) }
+
+/// Does what `run_errand` asks for, until `Link.stop`: any number of them at once.
+pub fn run(errands: Link, net: rika.companion.Link) needs { Sys } {
+    let going: Vec<(u64, u64)> = []
+    loop {
+        match errands.jobs.recv_timeout(if going.is_empty() { 500_000_000 } else { 15_000_000 }) {
+            .Ok(job) => {
+                let h = Sys.start(joined(job.paths), if job.show { 1 } else { MOST_OPEN }, if job.show { 1 } else { 0 })
+                if h == 0 { refuse(net, job.id, "não abriu") } else { going.push((job.id, h)) }
+            }
+            .Err(.Closed) => break
+            .Err(_) => {}
+        }
+        let i: u64 = 0
+        while i < going.len() {
+            let (id, h) = going[i]
+            let r = Sys.wait(h, 0)
+            if r < 0 {
+                i += 1
+                continue
+            }
+            Sys.leave(h)
+            let _ = try going.remove(i)
+            if r == 1 { rika.companion.send(net, rika.protocol.did_line(id, true)) } else { refuse(net, id, if r == 2 { "sumiu" } else { "não abriu" }) }
+        }
+    }
+    for one in going { Sys.leave(one.1) }
+}
+
+/// Each with a zero after it.
+priv fn joined(paths: Vec<str>) -> Vec<u8> {
+    let all = std.bytes.Bytes.new()
+    for p in paths {
+        all.push_str(p)
+        all.push_byte(0)
+    }
+    std.bytes.Bytes.into_vec(move all)
+}
+
+pub fn step_parcel(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, dt: f32) needs { Sys } {
+    if !s.headless { ends_drag(mut s, net) }
+    let scale = s.scale.to_f32()
+    let pointer = s.play.pointer()
+    if s.play.over {
+        let at = rika.play.to_world(s, pointer)
+        s.blender.free.aim_at(.Some(at), dt)
+    }
+    let held = hugs(s)
+    let easy = s.blender.at_ease(lib) && !s.play.is_on() && !(s.pet.snapshot().mode is .Fall | .Climb | .Carried)
+    let .Some(p) = std.mem.replace(mut s.play.parcel, Option<Parcel>.None) else { return }
+    if p.back is .Some(before) {
+        let t: f32 = before + dt
+        p.back = .Some(t)
+        if t < LET_GO_SEC {
+            p.there = std.f32.min(p.there + dt / 0.15, 1.0)
+            s.play.parcel = .Some(p)
+            let world = rika.play.to_world(s, pointer)
+            return s.blender.free.aim_at(.Some(world), dt)
+        }
+        if p.from.is_none() {
+            p.from = .Some(p.at)
+            p.there = 0.0
+        }
+        let at = flight(p.from ?? pointer, pointer, (t - LET_GO_SEC) / FLY_SEC, scale)
+        s.play.parcel = .Some(p)
+        if s.play.rand() < dt * 34.0 {
+            let a: f32 = s.play.rand() - 0.5
+            let b: f32 = s.play.rand() - 0.5
+            s.play.fleck(.Flake, (at.0 + a * 26.0 * scale, at.1 + b * 26.0 * scale), (a * 40.0 * scale, 20.0 * scale), 0.6, 0.012)
+        }
+        if t > LET_GO_SEC + FLY_SEC { has_no_file(mut s, net) }
+        return
+    }
+    // Her arms are there first.
+    p.idle = if held { std.f32.min(p.idle, 0.0) - dt } else if easy { std.f32.max(p.idle, 0.0) + dt } else { 0.0 }
+    p.there = std.f32.clamp(p.there + (if p.idle < -0.16 && !p.out { dt / 0.24 } else { -dt / 0.16 }), 0.0, 1.0)
+    if p.idle > AGAIN_SEC {
+        p.hug = .Some(s.blender.play_on(rika.moves.hug()))
+        p.idle = 0.0
+    }
+    s.play.parcel = .Some(p)
+}
+
+// --------------------------------------------------------------------------- out of her arms
+
+/// What he would take out of her arms.
+pub fn carries(s: rika.live.State) -> Option<Vec<str>> {
+    let .Some(p) = s.play.parcel else { return .None }
+    if p.back.is_some() { .None } else { .Some(p.paths.clone()) }
+}
+
+/// He pressed on the sheet (`Play.sheet`) and his pointer went `DRAG_AFTER` points from there: the files go with it, to any
+/// other program. How it ends is seen by `step_parcel`. `window`: hers. False when there is nothing to take.
+pub fn drags_out(mut s: rika.live.State, window: u64) -> bool needs { Sys } {
+    let .Some(paths) = carries(s) else { return false }
+    takes_file(mut s)
+    if Sys.drag(window, joined(paths), picture(), PAGE_W, PAGE_H) == 0 { ended(mut s, .Cancelled) }
+    true
+}
+
+pub fn takes_file(mut s: rika.live.State) { set_out(mut s, true) }
+
+priv fn set_out(mut s: rika.live.State, out: bool) {
+    let .Some(p) = std.mem.replace(mut s.play.parcel, Option<Parcel>.None) else { return }
+    p.out = out
+    s.play.parcel = .Some(p)
+}
+
+priv fn ended(mut s: rika.live.State, how: DragOutcome) { if how == .Cancelled { set_out(mut s, false) } }
+
+priv fn ends_drag(mut s: rika.live.State, net: rika.companion.Link) needs { Sys } {
+    match Sys.dragged() {
+        0 => took_file(mut s, net, .Cancelled)
+        1 => took_file(mut s, net, .Copied)
+        2 => took_file(mut s, net, .Moved)
+        3 => took_file(mut s, net, .Linked)
+        _ => {}
+    }
+}
+
+pub fn took_file(mut s: rika.live.State, net: rika.companion.Link, how: DragOutcome) {
+    if s.play.parcel.is_none() { return }
+    set_out(mut s, false)
+    if how != .Cancelled {
+        has_no_file(mut s, net)
+        rika.play.gesture(mut s, .Wave)
+    }
+}
+
+// ----------------------------------------------------------------------------- into her arms
+
+/// Files that come over her window from another program.
+pub enum Drop {
+    /// `sees_file`
+    Over(bool)
+    /// `give_file`, or a character to put on.
+    Files(Vec<str>)
+}
+
+/// From now on files can be dropped on this window. On the thread that made it, once.
+pub fn accepts(window: u64) -> bool needs { Sys } { Sys.accept(window) != 0 }
+/// Before the window goes.
+pub fn refuses(window: u64) needs { Sys } { Sys.refuse(window) }
+
+/// What came since the last call, one at a time.
+pub fn next_drop() -> Option<Drop> needs { Sys } {
+    let size: u32 = 0
+    match Sys.next(mut size) {
+        1 => .Some(.Over(true))
+        2 => .Some(.Over(false))
+        3 => {
+            let all: Vec<u8> = Vec.filled(size.to_u64(), 0)
+            Sys.files(mut all)
+            let out: Vec<str> = []
+            let from: u64 = 0
+            for i in 0..all.len() {
+                if all[i] != 0 { continue }
+                out.push(std.text.from_utf8_lossy(all.view_of()[from..i]))
+                from = i + 1
+            }
+            .Some(.Files(out))
+        }
+        _ => .None
+    }
+}
+
+// ------------------------------------------------------------------------------------ drawing
+
+/// It keeps where the sheet is: hence `mut`.
+pub fn draw_sheet(mut s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
+    s.play.sheet = .None
+    let body = s.play.body
+    let .Some(p) = std.mem.replace(mut s.play.parcel, Option<Parcel>.None) else { return }
+    if p.there <= 0.0 || !body.seen {
+        s.play.parcel = .Some(p)
+        return
+    }
+    let turn = body.chest.1
+    let fit = body.chest.2
+    let held = rika.play.on_bone(body.chest, rika.v3(0.0, -0.045, 0.195))
+    // Held out to him it lies in both hands.
+    let k: f32 = if p.back is .Some(t) { std.f32.clamp(t / 0.4, 0.0, 1.0) } else { 0.0 }
+    let at = held.lerp(body.palms[0].add(body.palms[1]).scale(0.5).add(rika.v3(0.0, 0.12, 0.0)), k * k * (3.0 - 2.0 * k))
+    let size: f32 = p.there * (2.0 - p.there) * fit
+    rika.toys.sheet(p.kind, at, turn.turn(rika.X), turn.turn(rika.v3(0.05, 0.98, -0.10)).unit(), size, mut out)
+    p.at = rika.play.to_screen(s, at)
+    if p.there > 0.6 && p.back.is_none() {
+        let r: f32 = 0.17 * fit
+        s.play.sheet = .Some((rika.play.to_screen(s, at.add(rika.v3(-r, r, 0.0))), rika.play.to_screen(s, at.add(rika.v3(r, -r, 0.0)))))
+    }
+    s.play.parcel = .Some(p)
+}
+
+pub fn draw_flying_sheet(s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
+    let .Some(p) = s.play.parcel else { return }
+    let .Some(from) = p.from else { return }
+    let .Some(t) = p.back else { return }
+    let k = std.f32.clamp((t - LET_GO_SEC) / FLY_SEC, 0.0, 1.0)
+    let at = rika.play.to_world(s, flight(from, s.play.pointer(), k, s.scale.to_f32()))
+    let (sin, cos) = std.f32.sin_cos(0.5 * rika.sin(k * 7.0) * (1.0 - k))
+    rika.toys.sheet(p.kind, at, rika.v3(cos, sin, 0.0), rika.v3(-sin, cos, 0.0), 1.0 - 0.9 * k * k, mut out)
+}
+
+/// From her hands to his, in an arc.
+priv fn flight(from: (f32, f32), to: (f32, f32), part: f32, scale: f32) -> (f32, f32) {
+    let k = rika.ramp(part)
+    (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k - 60.0 * scale * rika.sin(k * PI))
+}
+
+const PAGE_W: u32 = 44
+const PAGE_H: u32 = 56
+
+/// A small page, for his pointer to carry: red, green, blue and how solid, from the top.
+priv fn picture() -> Vec<u8> {
+    let pixels: Vec<u8> = Vec.with_capacity((PAGE_W * PAGE_H * 4).to_u64())
+    for y in 0..PAGE_H {
+        for x in 0..PAGE_W {
+            let folded = x > PAGE_W - 14 && y < 14
+            let corner = x + (PAGE_H - y) > PAGE_W + PAGE_H - 14
+            let cut = folded && x - (PAGE_W - 14) > y
+            let edge = x == 0 || y == 0 || x == PAGE_W - 1 || y == PAGE_H - 1 || (folded && x - (PAGE_W - 14) == y)
+            let line = x >= 10 && x < PAGE_W - 10 && y > 18 && y < PAGE_H - 8 && y % 8 < 2
+            let c: [u8; 4] = if cut {
+                [0, 0, 0, 0]
+            } else if edge {
+                [70, 120, 205, 255]
+            } else if line {
+                [120, 165, 230, 255]
+            } else if corner && y < 14 {
+                [190, 215, 245, 255]
+            } else {
+                [246, 250, 255, 255]
+            }
+            for i in 0..4u64 { pixels.push(c[i]) }
+        }
+    }
+    pixels
+}
+
+/// `win/parcel.cpp`: the shell. Lists of paths are UTF-8, each with a zero after it.
+shareable extern service Sys {
+    /// 0 when there is no such thing, 1 for a file, 2 for a folder.
+    fn what(path: [u8]) -> i32 = "rk_parcel_what"
+    fn dangerous(ending: [u8]) -> i32 = "rk_parcel_dangerous"
+    /// Opens the first `most` of them, or shows the first in its folder, on a thread of its own; 0 when it cannot.
+    fn start(paths: [u8], most: i32, show: i32) -> u64 = "rk_parcel_start"
+    /// -1 while it goes on, 0 when it did not, 1 when it did, 2 when one is gone.
+    fn wait(h: u64, ms: u32) -> i32 = "rk_parcel_wait"
+    /// Nobody waits for it any more.
+    fn leave(h: u64) = "rk_parcel_leave"
+    /// His pointer takes them out of the window, with this picture; 0 when another drag goes on.
+    fn drag(window: u64, paths: [u8], picture: [u8], w: u32, h: u32) -> i32 = "rk_parcel_drag"
+    /// How the drag ended, once: 0 let go of, 1 copied, 2 moved, 3 linked; -1 when none ended.
+    fn dragged() -> i32 = "rk_parcel_dragged"
+    fn accept(window: u64) -> i32 = "rk_parcel_accept"
+    fn refuse(window: u64) = "rk_parcel_refuse"
+    /// 1 files came over the window, 2 they left it, 3 they were let go there: `files` has them, so many bytes.
+    fn next(mut size: u32) -> i32 = "rk_parcel_next"
+    fn files(mut paths: [u8]) = "rk_parcel_files"
+}

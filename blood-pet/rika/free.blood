@@ -1,0 +1,1007 @@
+/// Movements that are written while she lives, not recorded: the `move` of `companion/PROTOCOL.md`, "Corpo livre".
+///
+/// The numbers come ready from the brain, on the axes of `scripts/anim/act.mjs`, whose solver this follows: hands are
+/// put where they are told, the elbow finds its way, the feet stay on the floor, and each joint arrives a little later
+/// than the one before it. All of it goes over whatever she is doing, so she breathes, looks and talks under it.
+namespace rika.free
+
+const N: u64 = 54
+/// The joints the solver needs come first in `BONES`: legs, trunk and arms. And the one each hangs from.
+const BODY: u64 = 22
+const FROM: [u64; 22] = [0, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 12, 11, 14, 15, 16, 11, 18, 19, 20]
+const HIPS: u64 = 0
+const SPINE: u64 = 9
+const CHEST: u64 = 10
+const UPPER_CHEST: u64 = 11
+const NECK: u64 = 12
+const HEAD: u64 = 13
+/// Shoulder of each arm, then upper arm, forearm and hand; first finger bone; thigh, shin and foot, then toes.
+const SHOULDER: [u64; 2] = [14, 18]
+const FINGER: [u64; 2] = [22, 37]
+const THIGH: [u64; 2] = [1, 5]
+/// To the left of her body x grows.
+const SIDE: [f32; 2] = [1.0, -1.0]
+
+/// Height of the head joint of the body the metres of the protocol are measured on.
+const HEAD_HEIGHT: f32 = 1.318
+const MOST_KEYS: u64 = 12
+const MOST_SECONDS: f32 = 12.0
+/// A loop that nobody ends does not hold her for ever.
+const LOOP_SEC: f32 = 60.0
+const MOST_BEND: f32 = 80.0
+const MOST_TWIST: f32 = 90.0
+/// From the wrist to the tip of the index finger, on the reference body.
+const TO_TIP: f32 = 0.165
+/// Fingers at rest and pointing: index, middle, ring, little, thumb, spread. The thumb's fourth is how far it crosses the palm.
+const RELAXED: [f32; 17] = [14.0, 18.0, 10.0, 20.0, 24.0, 14.0, 25.0, 28.0, 16.0, 28.0, 30.0, 18.0, 14.0, 10.0, 8.0, 4.9, 2.0]
+const POINTING: [f32; 17] = [2.0, 4.0, 2.0, 64.0, 88.0, 52.0, 70.0, 90.0, 55.0, 72.0, 88.0, 54.0, 32.0, 28.0, 30.0, 11.2, 0.0]
+const TAU: f32 = 2.0 * std.f32.PI
+
+priv fn radians(degrees: f32) -> f32 { degrees * (std.f32.PI / 180.0) }
+
+priv fn none() -> (f32, f32) { (0.0, 0.0) }
+
+/// Her joints at rest, in the model's own metres and facing us, and how the model was made to fit her window.
+@derive(Copy)
+pub struct Rig {
+    /// Each from the one it hangs from; one she lacks is where that one is.
+    pub joints: [rika.V3; 22] = [rika.ZERO; 22]
+    pub fit: (f32, f32) = none()
+}
+
+/// `at`: where a bone of `rika.BONES` is, by its name.
+pub fn Rig.new(at: str -> Option<rika.V3>, fit: (f32, f32)) -> Rig {
+    let world: [rika.V3; 22] = [rika.ZERO; 22]
+    for i in 0..BODY { world[i] = at(rika.BONES[i]) ?? world[FROM[i]] }
+    let out = Rig { fit }
+    out.joints[0] = world[0]
+    for i in 1..BODY { out.joints[i] = world[i].sub(world[FROM[i]]) }
+    out
+}
+
+priv fn Rig.head(r: Rig) -> f32 { r.joints[HIPS].y + r.joints[SPINE].y + r.joints[CHEST].y + r.joints[UPPER_CHEST].y + r.joints[NECK].y + r.joints[HEAD].y }
+
+/// From the metres of the protocol to hers.
+priv fn Rig.size(r: Rig) -> f32 { r.head() / HEAD_HEIGHT }
+
+// ------------------------------------------------------------------------------ what was asked
+
+/// Values over time, on a monotone cubic: it holds on equal keys and never goes past one.
+@derive(Eq)
+priv struct Track {
+    /// How many values each key has.
+    wide: u64
+    at: Vec<f32> = []
+    /// `wide` values for each time of `at`.
+    values: Vec<f32> = []
+    /// Seconds of a round.
+    round: Option<f32> = .None
+}
+
+priv fn Track.push(mut k: Track, t: f32, v: [f32]) {
+    k.at.push(t)
+    for x in v { k.values.push(x) }
+}
+
+/// Time and place of key `i`, that may be before the first or after the last one when it goes round.
+priv fn Track.key(k: Track, i: i64) -> Option<(f32, u64)> {
+    let n = k.at.len().to_i64()
+    if k.round is .Some(round) {
+        let place = ((i % n) + n) % n
+        let rounds = (i - place) / n
+        return .Some((k.at[place.to_u64()] + rounds.to_f32() * round, place.to_u64()))
+    }
+    if i >= 0 && i < n { .Some((k.at[i.to_u64()], i.to_u64())) } else { .None }
+}
+
+priv fn slope(l: (f32, f32), m: (f32, f32), r: (f32, f32)) -> f32 {
+    let before: f32 = (m.1 - l.1) / std.f32.max(m.0 - l.0, 0.001)
+    let after: f32 = (r.1 - m.1) / std.f32.max(r.0 - m.0, 0.001)
+    if before * after <= 0.0 { 0.0 } else { 2.0 * before * after / (before + after) }
+}
+
+/// Nothing is written for a track without keys.
+priv fn Track.read(k: Track, t: f32, mut out: [f32]) {
+    let n = k.at.len()
+    if n == 0 { return }
+    let first = k.at[0]
+    let s: f32 = if k.round is .Some(round) { std.f32.rem_euclid(t - first, round) + first } else { std.f32.max(t, first) }
+    let i = n - 1
+    while i > 0 && !(k.at[i] <= s) { i -= 1 }
+    let here = i.to_i64()
+    let .Some(b) = k.key(here + 1) else {
+        for c in 0..k.wide { out[c] = k.values[i * k.wide + c] }
+        return
+    }
+    let a = (k.at[i], i)
+    let before = k.key(here - 1)
+    let after = k.key(here + 2)
+    let h = std.f32.max(b.0 - a.0, 0.001)
+    let x = std.f32.clamp((s - a.0) / h, 0.0, 1.0)
+    let x2: f32 = x * x
+    let x3: f32 = x2 * x
+    for c in 0..k.wide {
+        let va = (a.0, k.values[a.1 * k.wide + c])
+        let vb = (b.0, k.values[b.1 * k.wide + c])
+        let from: f32 = if before is .Some(l) { slope((l.0, k.values[l.1 * k.wide + c]), va, vb) } else { 0.0 }
+        let to: f32 = if after is .Some(r) { slope(va, vb, (r.0, k.values[r.1 * k.wide + c])) } else { 0.0 }
+        out[c] = (2.0 * x3 - 3.0 * x2 + 1.0) * va.1 + (x3 - 2.0 * x2 + x) * h * from + (3.0 * x2 - 2.0 * x3) * vb.1 + (x3 - x2) * h * to
+    }
+}
+
+priv fn Track.three(k: Track, t: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0; 3]
+    k.read(t, mut out)
+    out
+}
+
+/// The bone a key goes by, and since when.
+@derive(Copy, Eq)
+priv struct By { at: f32, bone: u64 }
+
+/// Where one hand goes.
+@derive(Eq)
+priv struct Arm {
+    /// How much of it is hers to say, from 0 to 1.
+    on: Track
+    /// Wrist, elbow's way and turn, on the axes of the bone it goes by.
+    hand: Track
+    fingers: Track
+    by: Vec<By> = []
+    round: Option<f32>
+}
+
+/// The bones it goes by at `t`, and how far it is from the first to the second.
+priv fn Arm.frames(a: Arm, t: f32) -> (u64, u64, f32) {
+    let s: f32 = if a.round is .Some(round) { std.f32.rem_euclid(t, round) } else { t }
+    let last = a.by.len() - 1
+    let i: u64 = last
+    while i > 0 && !(a.by[i].at <= s) { i -= 1 }
+    if i == 0 && !(a.by[0].at <= s) && a.round is .Some(_) { i = last }
+    let j: u64 = i + 1
+    if i == last {
+        if a.round is .None { return (a.by[i].bone, a.by[i].bone, 0.0) }
+        j = 0
+    }
+    let from = a.by[i].at
+    let to = a.by[j].at
+    let round = a.round ?? 0.0
+    if s < from { from -= round }
+    if !(s < to) { to += round }
+    (a.by[i].bone, a.by[j].bone, ease((s - from) / std.f32.max(to - from, 0.001)))
+}
+
+/// What she points at, and with what.
+@derive(Eq)
+pub struct Aim {
+    pub hand: Option<u64>
+    pub to: Option<rika.target.Target>
+    /// Her body and her eyes go to it as well, not only the hand.
+    pub whole: bool
+    /// Her finger goes all the way to it.
+    pub touch: bool
+}
+
+pub struct Move {
+    pub seconds: f32
+    priv fade_in: f32
+    priv fade_out: f32
+    priv looped: bool
+    priv leads: bool
+    priv face: Option<rika.protocol.EmotionKind>
+    priv torso: Track
+    priv look: Track
+    priv hips: Track
+    /// How far each shoulder rises, left and right, in degrees.
+    priv shoulders: Track
+    /// Left and right; none where she is not told of it.
+    priv arms: Vec<Option<Arm>>
+    pub aim: Option<Aim>
+    /// `[time, left, right]` lids.
+    priv eyes: rika.props.Keys
+    priv props: Vec<rika.props.Prop>
+    priv fx: Vec<rika.props.Cloud>
+}
+
+// ---- the message, field by field. One that is null is as if it had not come, and one of another type spoils it all.
+
+priv struct Bad { why: str }
+const ODD: str = "campo ausente ou de outro tipo"
+
+/// A field that is there and is not null.
+priv fn given(v: std.json.Value, key: str, place: u64) -> Option<view std.json.Value> from { v } {
+    let .Some(x) = rika.protocol.part(v, key, place) else { return .None }
+    if x.is_null() { .None } else { .Some(x) }
+}
+
+priv fn real(v: std.json.Value, key: str) -> Option<f32> fails { Bad } {
+    let .Some(x) = given(v, key, 0) else { return .None }
+    let .Some(n) = rika.wire.real(x) else { fail Bad { why: ODD } }
+    .Some(n)
+}
+
+/// `[f32; 3]`, and for the shoulders two of them.
+priv fn numbers(v: std.json.Value, key: str, place: u64, wide: u64) -> Option<[f32; 3]> fails { Bad } {
+    let .Some(x) = given(v, key, place) else { return .None }
+    let out: [f32; 3] = [0.0; 3]
+    if wide == 2 {
+        let two: [f32; 2] = [0.0; 2]
+        if !rika.wire.row(x, mut two) { fail Bad { why: ODD } }
+        out = [two[0], two[1], 0.0]
+    } else if !rika.wire.row(x, mut out) { fail Bad { why: ODD } }
+    .Some(out)
+}
+
+priv struct WireKey {
+    at: f32
+    torso: Option<[f32; 3]>
+    look: Option<[f32; 3]>
+    hips: Option<[f32; 3]>
+    shoulders: Option<[f32; 3]>
+}
+
+/// A key may come as a list too, with each field in its place; so may `aim` and the fingers.
+priv fn WireKey.read(v: std.json.Value) -> WireKey fails { Bad } {
+    if !rika.protocol.is_record(v, 7) { fail Bad { why: ODD } }
+    let .Some(at) = real(v, "at")? else { fail Bad { why: ODD } }
+    WireKey { at, torso: numbers(v, "torso", 1, 3)?, look: numbers(v, "look", 2, 3)?, hips: numbers(v, "hips", 3, 3)?, shoulders: numbers(v, "shoulders", 4, 2)? }
+}
+
+priv struct WireHand {
+    bone: Option<u64>
+    wrist: [f32; 3]
+    points: [f32; 3]
+    palm: [f32; 3]
+    pole: [f32; 3]
+    /// None when the thumb has too few numbers.
+    fingers: Option<[f32; 17]>
+}
+
+const FRAME: u64 = 0
+const WRIST: u64 = 1
+const POINTS: u64 = 2
+const PALM: u64 = 3
+const POLE: u64 = 4
+const FINGERS: u64 = 5
+const HAND: [str; 6] = ["frame", "wrist", "points", "palm", "pole", "fingers"]
+const UNTOLD: u64 = 0xffff_ffff
+const FINGER_NAMES: [str; 4] = ["Index", "Middle", "Ring", "Little"]
+
+/// What a key says of the hand of one side.
+priv fn hand_of(key: std.json.Value, side: u64) -> Option<view std.json.Value> from { key } { rika.protocol.part(key, if side == 0 { "left" } else { "right" }, 5 + side) }
+
+/// The field `f` of a hand, in the last key that spoke of it.
+priv fn told(keys: std.json.Value, side: u64, f: u64, last: [u64; 6]) -> Option<view std.json.Value> from { keys } {
+    if last[f] == UNTOLD { return .None }
+    let .Some(key) = keys.at_view(last[f]) else { return .None }
+    let .Some(hand) = hand_of(key, side) else { return .None }
+    hand.get_view(HAND[f])
+}
+
+priv fn three(keys: std.json.Value, side: u64, f: u64, last: [u64; 6]) -> [f32; 3] fails { Bad } {
+    let .Some(v) = told(keys, side, f, last) else { fail Bad { why: "mão" } }
+    let out: [f32; 3] = [0.0; 3]
+    if !rika.wire.row(v, mut out) { fail Bad { why: "mão" } }
+    out
+}
+
+/// A hand with what each of its fields was last told to be.
+priv fn WireHand.read(keys: std.json.Value, side: u64, last: [u64; 6]) -> WireHand fails { Bad } {
+    let .Some(frame) = told(keys, side, FRAME, last) else { fail Bad { why: "mão" } }
+    let .Some(name) = frame.as_str_view() else { fail Bad { why: "mão" } }
+    let bone: Option<u64> = match name {
+        "chest" => .Some(UPPER_CHEST)
+        "head" => .Some(HEAD)
+        "hips" => .Some(HIPS)
+        _ => .None
+    }
+    let out = WireHand { bone, wrist: three(keys, side, WRIST, last)?, points: three(keys, side, POINTS, last)?, palm: three(keys, side, PALM, last)?, pole: [0.5, -1.0, -0.35], fingers: .Some(RELAXED) }
+    if told(keys, side, POLE, last) is .Some(v) { if !v.is_null() { if !rika.wire.row(v, mut out.pole) { fail Bad { why: "mão" } } } }
+    if told(keys, side, FINGERS, last) is .Some(v) { if !v.is_null() { out.fingers = fingers(v)? } }
+    out
+}
+
+priv fn fingers(v: std.json.Value) -> Option<[f32; 17]> fails { Bad } {
+    if !rika.protocol.is_record(v, 6) { fail Bad { why: "mão" } }
+    let out: [f32; 17] = [0.0; 17]
+    for i in 0..4u64 {
+        let .Some(x) = rika.protocol.part(v, FINGER_NAMES[i], i) else { fail Bad { why: "mão" } }
+        let one: [f32; 3] = [0.0; 3]
+        if !rika.wire.row(x, mut one) { fail Bad { why: "mão" } }
+        for c in 0..3u64 { out[i * 3 + c] = one[c] }
+    }
+    let .Some(thumb) = rika.protocol.part(v, "Thumb", 4) else { fail Bad { why: "mão" } }
+    if !thumb.is_array() { fail Bad { why: "mão" } }
+    for i in 0..thumb.len() {
+        let .Some(x) = thumb.at_view(i) else { break }
+        let .Some(n) = rika.wire.real(x) else { fail Bad { why: "mão" } }
+        if i < 4 { out[12 + i] = n }
+    }
+    let spread: f32 = 0.0
+    if rika.protocol.part(v, "spread", 5) is .Some(x) {
+        let .Some(n) = rika.wire.real(x) else { fail Bad { why: "mão" } }
+        spread = n
+    }
+    if thumb.len() < 3 { return .None }
+    if thumb.len() == 3 { out[15] = out[12] * 0.35 }
+    for i in 0..16u64 { out[i] = std.f32.clamp(out[i], -100.0, 110.0) }
+    out[16] = std.f32.clamp(spread, -5.0, 25.0)
+    .Some(out)
+}
+
+/// How a hand is turned, by where its fingers and its palm look.
+priv fn palm_turn(side: u64, points: rika.V3, palm: rika.V3) -> rika.Q {
+    let along = points.unit_or(rika.v3(0.0, -1.0, 0.0)).scale(SIDE[side])
+    let up = palm.neg()
+    up = up.sub(along.scale(up.dot(along)))
+    up = up.unit_or(along.perpendicular())
+    rika.Q.axes(along, up, along.cross(up))
+}
+
+/// From the numbers of one side to her own axes.
+priv fn mine(side: u64, v: [f32; 3]) -> rika.V3 { rika.v3(v[0] * SIDE[side], v[1], v[2]).at_most(3.0) }
+
+priv fn read_arm(side: u64, keys: std.json.Value, times: [WireKey], round: Option<f32>) -> Option<Arm> fails { Bad } {
+    let arm = Arm { on: Track { wide: 1, round }, hand: Track { wide: 10, round }, fingers: Track { wide: 17, round }, round }
+    let last: [u64; 6] = [UNTOLD; 6]
+    let holds = false
+    let known = false
+    let hands: Vec<Option<WireHand>> = []
+    let ons: Vec<f32> = []
+    for i in 0..times.len() {
+        let .Some(key) = keys.at_view(i) else { break }
+        // Absent, it stays as it was; null, it is given back.
+        if hand_of(key, side) is .Some(new) {
+            if new.is_null() { holds = false } else if new.is_object() {
+                holds = true
+                known = true
+                for f in 0..6u64 { if new.get_view(HAND[f]) is .Some(_) { last[f] = i } }
+            } else { fail Bad { why: "mão" } }
+        }
+        ons.push(if holds { 1.0 } else { 0.0 })
+        if known { hands.push(.Some(WireHand.read(keys, side, last)?)) } else { hands.push(.None) }
+    }
+    if !known { return .None }
+    // She takes it up from where it is to the first key that speaks of it.
+    if hands[0] is .Some(_) && round is .None && times[0].at > 0.02 { arm.on.push(0.0, [0.0]) }
+    let before = rika.ONE
+    let fresh = true
+    for i in 0..times.len() {
+        let at = times[i].at
+        arm.on.push(at, [ons[i]])
+        if hands[i] is .Some(hand) {
+            let .Some(bone) = hand.bone else { fail Bad { why: "frame" } }
+            let points = mine(side, hand.points)
+            let palm = mine(side, hand.palm)
+            if points.len2() < 0.000001 || palm.len2() < 0.000001 { fail Bad { why: "points ou palm" } }
+            let turn = palm_turn(side, points, palm)
+            if !fresh && turn.dot(before) < 0.0 { turn = turn.neg() }
+            fresh = false
+            before = turn
+            let wrist = mine(side, hand.wrist)
+            let pole = mine(side, hand.pole)
+            let .Some(shape) = hand.fingers else { fail Bad { why: "fingers" } }
+            arm.hand.push(at, [wrist.x, wrist.y, wrist.z, pole.x, pole.y, pole.z, turn.x, turn.y, turn.z, turn.w])
+            arm.fingers.push(at, shape)
+            arm.by.push(By { at, bone })
+        }
+    }
+    .Some(arm)
+}
+
+/// One line of the keys, from rest to the first that speaks of it.
+priv fn track(keys: [WireKey], round: Option<f32>, wide: u64, pick: WireKey -> Option<[f32; 3]>, least: [f32; 3], most: [f32; 3]) -> Track {
+    let out = Track { wide, round }
+    let first: Option<[f32; 3]> = .None
+    for k in keys { if first is .None { first = pick(k) } }
+    let .Some(start) = first else { return Track { wide } }
+    let now: [f32; 3] = if round is .Some(_) { start } else { [0.0, 0.0, 0.0] }
+    if round is .None && keys[0].at > 0.02 { out.push(0.0, now[0..wide]) }
+    for k in keys {
+        now = pick(k) ?? now
+        let v: [f32; 3] = [0.0; 3]
+        for c in 0..wide { v[c] = std.f32.clamp(now[c], least[c], most[c]) }
+        out.push(k.at, v[0..wide])
+    }
+    out
+}
+
+/// What was wrong with it, for the log; never what it says.
+pub fn Move.read(v: std.json.Value) -> Result<Move, str> {
+    try { .Ok(read_move(v)?) } catch { Bad { why } => .Err(why.clone()) }
+}
+
+priv fn read_move(v: std.json.Value) -> Move fails { Bad } {
+    if !v.is_object() { fail Bad { why: ODD } }
+    let .Some(seconds) = real(v, "seconds")? else { fail Bad { why: ODD } }
+    let into = real(v, "in")?
+    let out_of = real(v, "out")?
+    let looped = false
+    if given(v, "loop", 0) is .Some(x) {
+        let .Some(b) = x.as_bool() else { fail Bad { why: ODD } }
+        looped = b
+    }
+    let face: Option<rika.protocol.EmotionKind> = .None
+    if given(v, "face", 0) is .Some(x) {
+        let .Some(name) = x.as_str_view() else { fail Bad { why: ODD } }
+        face = rika.protocol.EmotionKind.from_name(name)
+    }
+    let .Some(raw) = v.get_view("keys") else { fail Bad { why: ODD } }
+    if !raw.is_array() { fail Bad { why: ODD } }
+    let keys: Vec<WireKey> = []
+    for i in 0..raw.len() { if raw.at_view(i) is .Some(k) { keys.push(WireKey.read(k)?) } }
+    let aim: Option<Aim> = .None
+    if given(v, "aim", 0) is .Some(a) {
+        if !rika.protocol.is_record(a, 2) { fail Bad { why: ODD } }
+        let .Some(hand) = rika.protocol.part(a, "hand", 0) else { fail Bad { why: ODD } }
+        let .Some(hand) = hand.as_str_view() else { fail Bad { why: ODD } }
+        let .Some(to) = rika.protocol.part(a, "to", 1) else { fail Bad { why: ODD } }
+        if hand == "left" || hand == "right" {
+            let to = rika.target.Target.read(to)
+            if to is .Some(_) { aim = .Some(Aim { hand: .Some(if hand == "left" { 0 } else { 1 }), to, whole: false, touch: false }) }
+        }
+    }
+    let eyes = rika.props.Keys {}
+    if given(v, "eyes", 0) is .Some(x) {
+        let .Some(all) = rika.props.read_keys(x, 3) else { fail Bad { why: ODD } }
+        eyes = all
+    }
+    let props: Vec<rika.props.Prop> = []
+    if given(v, "props", 0) is .Some(_) { props = rika.wire.props_or(v, "props") catch { rika.Broken { .. } => fail Bad { why: ODD } } }
+    let fx: Vec<rika.props.Cloud> = []
+    if given(v, "fx", 0) is .Some(_) { fx = rika.wire.clouds_or(v, "fx") catch { rika.Broken { .. } => fail Bad { why: ODD } } }
+
+    if keys.is_empty() || keys.len() > MOST_KEYS { fail Bad { why: "número de chaves" } }
+    if !(seconds >= 0.2 && seconds <= MOST_SECONDS) { fail Bad { why: "duração" } }
+    if keys[0].at < 0.0 { fail Bad { why: "chaves fora de ordem" } }
+    for i in 1..keys.len() { if keys[i].at < keys[i - 1].at { fail Bad { why: "chaves fora de ordem" } } }
+    let round: Option<f32> = if looped { .Some(seconds) } else { .None }
+    if looped { for k in keys { if k.at >= seconds + 0.001 { fail Bad { why: "chave depois do fim" } } } }
+    let half: f32 = seconds * 0.5
+    let fade_in = std.f32.clamp(into ?? 0.35, 0.1, std.f32.max(half, 0.1))
+    let arms: Vec<Option<Arm>> = []
+    arms.push(read_arm(0, raw, keys, round)?)
+    arms.push(read_arm(1, raw, keys, round)?)
+    Move {
+        seconds
+        fade_in
+        leads: !looped && keys[0].at >= fade_in
+        // Arms that hang again in less than this drop like stones.
+        fade_out: std.f32.clamp(std.f32.max(out_of ?? 0.45, std.f32.min(seconds * 0.25, 0.65)), 0.1, std.f32.max(half, 0.1))
+        looped
+        face
+        torso: track(keys, round, 3, { k => k.torso }, [-35.0, -60.0, -35.0], [60.0, 60.0, 35.0])
+        look: track(keys, round, 3, { k => k.look }, [-45.0, -75.0, -35.0], [45.0, 75.0, 35.0])
+        hips: track(keys, round, 3, { k => k.hips }, [-15.0, -42.0, -15.0], [15.0, 8.0, 15.0])
+        shoulders: track(keys, round, 2, { k => k.shoulders }, [-10.0, -10.0, 0.0], [25.0, 25.0, 0.0])
+        arms
+        aim
+        eyes
+        props
+        fx
+    }
+}
+
+/// The same, with all of her turned to something: `hand` points at it, or touches it.
+pub fn Move.shows(move m: Move, hand: Option<u64>, touch: bool) -> Move {
+    let out = m
+    out.aim = .Some(Aim { hand, to: .None, whole: true, touch })
+    out
+}
+
+// -------------------------------------------------------------------------------- playing it
+
+/// What was done to each bone the last time she was drawn, to leave from there.
+priv struct Seen {
+    clock: f32 = 0.0
+    away: [rika.V3; 54] = [rika.ZERO; 54]
+    speed: [rika.V3; 54] = [rika.ZERO; 54]
+    hips: rika.V3 = rika.ZERO
+    hips_speed: rika.V3 = rika.ZERO
+    /// Turn of each forearm, so that it never jumps to the other way round.
+    roll: [f32; 2] = [0.0; 2]
+}
+
+pub struct Free {
+    priv rig: Rig = Rig {}
+    /// What is in scene, its moment, and the number of the last one, that no other has.
+    priv now: Option<Move> = .None
+    priv t: f32 = 0.0
+    priv runs: u64 = 0
+    priv clock: f32 = 0.0
+    priv left: [rika.motion.Rest; 54] = [rika.motion.Rest {}; 54]
+    priv hips_left: rika.motion.Rest = rika.motion.Rest {}
+    /// What is left of the movement before, this frame.
+    priv resting: bool = false
+    priv rest_turns: [rika.Q; 54] = [rika.ONE; 54]
+    priv rest_hips: rika.V3 = rika.ZERO
+    /// What she held then, while it fades, its moment, and how long it still does.
+    priv leaving: Option<Move> = .None
+    priv leaving_t: f32 = 0.0
+    priv leaving_left: f32 = 0.0
+    /// What she points at, in the world of her body, and how much she does.
+    priv at: Option<rika.V3> = .None
+    priv aimed: f32 = 0.0
+    /// Her feet are on the floor.
+    priv ground: f32 = 1.0
+    priv seen: Seen = Seen {}
+}
+
+/// What she held fades in this time.
+const FADE_SEC: f32 = 0.22
+
+priv fn ease(t: f32) -> f32 {
+    let x = std.f32.clamp(t, 0.0, 1.0)
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+priv fn degrees(v: [f32; 3], share: f32) -> rika.Q { rika.Q.xyz(radians(v[0] * share), radians(v[1] * share), radians(v[2] * share)) }
+
+/// A joint, where it is and how it is turned.
+@derive(Copy)
+priv struct Joint { place: rika.V3 = rika.ZERO, turn: rika.Q = rika.ONE }
+
+/// The turn that takes `rest`, square to `hinge`, to `along`, and `hinge` to `axis`.
+priv fn turned(along: rika.V3, axis: rika.V3, rest: rika.V3, hinge: rika.V3) -> rika.Q {
+    let r = rest.sub(hinge.scale(rest.dot(hinge))).unit_or(rika.X)
+    let across = r.cross(hinge)
+    let third = along.cross(axis)
+    rika.Q.axes(
+        along.scale(r.x).add(axis.scale(hinge.x)).add(third.scale(across.x)),
+        along.scale(r.y).add(axis.scale(hinge.y)).add(third.scale(across.y)),
+        along.scale(r.z).add(axis.scale(hinge.z)).add(third.scale(across.z)),
+    ).unit()
+}
+
+/// The last stretch of an arm is slow: from here on it never snaps straight.
+const SOFT: f32 = 0.97
+
+/// Two bones from `root` to `target`, the joint between them toward `pole`. `rest`: the bones at rest, and `hinge` what
+/// their joint turns about. Gives how each one turns in the world.
+priv fn reach(root: rika.V3, rest: [rika.V3; 2], target: rika.V3, pole: rika.V3, hinge: rika.V3, bends: f32) -> [rika.Q; 2] {
+    let a = std.f32.max(rest[0].length(), 0.001)
+    let b = std.f32.max(rest[1].length(), 0.001)
+    let to = target.sub(root)
+    let full: f32 = (a + b) * 0.999
+    let far = to.length()
+    let d: f32 = if far > full * SOFT {
+        full * (SOFT + (1.0 - SOFT) * (1.0 - std.f32.exp(-(far / full - SOFT) / (1.0 - SOFT))))
+    } else { std.f32.max(far, (a - b).abs() + 0.25 * std.f32.min(a, b)) }
+    let dir = to.unit_or(rika.v3(0.0, -1.0, 0.0))
+    let side = pole.sub(dir.scale(pole.dot(dir))).unit_or(dir.perpendicular())
+    let cos = std.f32.clamp((a * a + d * d - b * b) / (2.0 * a * d), -1.0, 1.0)
+    let joint = root.add(dir.scale(a).scale(cos)).add(side.scale(a).scale(std.f32.sqrt(1.0 - cos * cos)))
+    let axis = side.cross(dir).scale(bends)
+    [
+        turned(joint.sub(root).unit_or(dir), axis, rest[0], hinge),
+        turned(root.add(dir.scale(d)).sub(joint).unit_or(dir), axis, rest[1], hinge),
+    ]
+}
+
+/// How far a place is from the middle of her trunk, 1 at its skin, and where it is on the axes of her chest.
+priv fn in_trunk(chest: Joint, at: rika.V3, size: f32) -> (f32, rika.V3) {
+    let p = chest.turn.inv().turn(at.sub(chest.place)).scale(1.0 / size)
+    let along: f32 = std.f32.max(std.f32.max(-0.38 - p.y, p.y - 0.1), 0.0) / 0.08
+    (rika.v3(p.x / 0.13, along, p.z / 0.12).length(), p)
+}
+
+/// The same place, brought out of her trunk or her head when it is in there.
+priv fn clear_of(chest: Joint, head: Joint, at: rika.V3, size: f32) -> rika.V3 {
+    let (deep, p) = in_trunk(chest, at, size)
+    if deep < 1.0 {
+        // Out by the nearer face, and in doubt by the front.
+        let way = rika.v3(p.x, 0.0, if p.z > -0.05 { p.z + 0.06 } else { p.z })
+        let out = p.add(way.unit_or(rika.Z).scale((1.0 - deep) * 0.12))
+        return chest.place.add(chest.turn.turn(out).scale(size))
+    }
+    let middle = head.place.add(head.turn.turn(rika.v3(0.0, 0.06, 0.01)).scale(size))
+    let away = at.sub(middle)
+    if away.length() < 0.105 * size { middle.add(away.unit_or(head.turn.turn(rika.Z)).scale(0.105 * size)) } else { at }
+}
+
+pub fn Free.new() -> Free { Free {} }
+
+pub fn Free.set_rig(mut f: Free, rig: Rig) { f.rig = rig }
+
+pub fn Free.is_playing(f: Free) -> bool { f.now is .Some(_) }
+
+/// From the metres of the protocol to hers.
+pub fn Free.size(f: Free) -> f32 { f.rig.size() }
+
+/// Something of it is still to be seen.
+pub fn Free.is_moving(f: Free) -> bool { f.now is .Some(_) || f.resting }
+
+/// Gives the number of this run, for `plays`.
+pub fn Free.play(mut f: Free, move way: Move) -> u64 {
+    f.end()
+    f.seen.roll = [0.0, 0.0]
+    f.at = .None
+    f.aimed = 0.0
+    f.runs += 1
+    f.now = .Some(way)
+    f.t = 0.0
+    f.runs
+}
+
+/// The same, still looking at what she looked at.
+pub fn Free.play_on(mut f: Free, move way: Move) -> u64 {
+    let at = f.at
+    let aimed = f.aimed
+    let run = f.play(move way)
+    f.at = at
+    f.aimed = aimed
+    run
+}
+
+/// This very run is the one in scene.
+pub fn Free.plays(f: Free, run: u64) -> bool { f.now is .Some(_) && f.runs == run }
+
+/// What she does now gives way: from the angle and speed each bone has.
+pub fn Free.end(mut f: Free) {
+    if f.now is .None { return }
+    f.leaving = std.mem.replace(mut f.now, .None)
+    f.leaving_t = f.t
+    f.leaving_left = FADE_SEC
+    let far: f32 = f.seen.hips.length() * 4.0
+    for v in f.seen.away { far = std.f32.max(far, v.length()) }
+    let lasts = std.f32.max(far * 0.2, 0.3)
+    for i in 0..N { f.left[i] = rika.motion.Rest { from: f.seen.away[i], speed: f.seen.speed[i].at_most(8.0), age: 0.0, lasts } }
+    f.hips_left = rika.motion.Rest { from: f.seen.hips, speed: f.seen.hips_speed.at_most(1.0), age: 0.0, lasts }
+    f.resting = true
+    f.rest_turns = [rika.ONE; 54]
+    f.rest_hips = rika.ZERO
+}
+
+/// Where the thing is now, in the world of her body.
+pub fn Free.aim_at(mut f: Free, at: Option<rika.V3>, dt: f32) {
+    let .Some(to) = at else {
+        f.at = .None
+        return
+    }
+    f.at = if f.at is .Some(was) { .Some(was.add(to.sub(was).scale(1.0 - std.f32.exp(-dt * 12.0)))) } else { .Some(to) }
+}
+
+/// `grounded`: she stands, so that her hips may move over her feet.
+pub fn Free.step(mut f: Free, dt: f32, grounded: bool) {
+    let floor: f32 = if grounded { 1.0 } else { 0.0 }
+    if !f.is_moving() && f.leaving is .None {
+        f.ground = floor
+        return
+    }
+    f.clock += dt
+    f.ground += (floor - f.ground) * (1.0 - std.f32.exp(-dt * 8.0))
+    let toward: f32 = if f.at is .Some(_) { dt } else { -dt }
+    f.aimed = std.f32.clamp(f.aimed + toward / 0.55, 0.0, 1.0)
+    f.t += dt
+    let endless = false
+    let over = false
+    if f.now is .Some(way) {
+        endless = way.looped && f.t > LOOP_SEC
+        over = !way.looped && f.t >= way.seconds
+    }
+    if endless { f.end() }
+    if over { f.now = .None }
+    f.leaving_t += dt
+    f.leaving_left -= dt
+    if !(f.leaving_left > 0.0) { f.leaving = .None }
+    if f.resting {
+        f.rest_hips = f.hips_left.step(dt)
+        for i in 0..N { f.rest_turns[i] = rika.Q.scaled(f.left[i].step(dt)) }
+        f.resting = f.hips_left.age < f.hips_left.lasts
+    }
+}
+
+/// How much of the movement is there at `t`: she goes into it and out of it. A first key that leaves her the time is
+/// itself the way in.
+priv fn Move.weight(way: Move, t: f32) -> f32 {
+    let into: f32 = if way.leads { 1.0 } else { ease(t / way.fade_in) }
+    into * (if way.looped { 1.0 } else { ease((way.seconds - t) / way.fade_out) })
+}
+
+/// Her eyes, when all of her is turned to something: up or down and to the side.
+pub fn Free.eyes(f: Free) -> Option<[f32; 2]> {
+    let .Some(way) = f.now else { return .None }
+    let .Some(aim) = way.aim else { return .None }
+    if !aim.whole { return .None }
+    let .Some(at) = f.at else { return .None }
+    let .Some(v) = f.toward(at, f.rig.head()) else { return .None }
+    let w = way.weight(f.t)
+    .Some([-0.10 * v.y * w, 0.14 * v.x * w])
+}
+
+/// The way to a place of the screen from this height of her, across and up; what is near counts for less.
+priv fn Free.toward(f: Free, at: rika.V3, height: f32) -> Option<rika.V3> {
+    let v = f.unfit(at).sub(rika.v3(0.0, height, 0.0))
+    let far = v.flat().length()
+    if !(far > 0.001) { return .None }
+    .Some(rika.v3(v.x, v.y, 0.0).scale(1.0 / std.f32.max(far, 0.55 * f.rig.size())))
+}
+
+/// From the world of her body to the model's own metres.
+priv fn Free.unfit(f: Free, at: rika.V3) -> rika.V3 { at.sub(rika.v3(0.0, f.rig.fit.1, 0.0)).scale(1.0 / std.f32.max(f.rig.fit.0, 0.001)) }
+
+/// Her face and what she holds, over what the clips say.
+pub fn Free.acting(f: Free, mut out: rika.motion.Acting) {
+    if f.now is .Some(way) {
+        if way.looped || f.t < way.seconds - way.fade_out { if way.face is .Some(face) { out.face = .Some(face) } }
+        way.shown(f.t, way.weight(f.t) * std.f32.min(f.t / 0.2, 1.0), mut out)
+    }
+    if f.leaving is .Some(way) { way.shown(f.leaving_t, f.leaving_left / FADE_SEC, mut out) }
+}
+
+priv fn Move.shown(way: Move, at: f32, weight: f32, mut out: rika.motion.Acting) {
+    let t: f32 = if way.looped { std.f32.rem_euclid(at, way.seconds) } else { at }
+    let lids = rika.props.at_time(way.eyes, t)
+    out.features[2] = std.f32.max(out.features[2], std.f32.clamp(lids[1], 0.0, 1.0) * weight)
+    out.features[3] = std.f32.max(out.features[3], std.f32.clamp(lids[2], 0.0, 1.0) * weight)
+    out.brings(way.props, way.fx, t, weight)
+}
+
+/// Where each joint is and how it is turned.
+priv fn Rig.world(r: Rig, q: [rika.Q; 54], hips: rika.V3) -> [Joint; 22] {
+    let out: [Joint; 22] = [Joint {}; 22]
+    out[0] = Joint { place: r.joints[0].add(hips), turn: q[0] }
+    for i in 1..BODY {
+        let up = out[FROM[i]]
+        out[i] = Joint { place: up.place.add(up.turn.turn(r.joints[i])), turn: up.turn.mul(q[i]) }
+    }
+    out
+}
+
+/// Puts the movement over what she is doing.
+pub fn Free.apply(mut f: Free, mut pose: rika.Pose) {
+    let tall = f.rig.joints[0].y
+    if !f.is_moving() || tall <= 0.0 { return }
+    let base = pose.turns
+    let q = base
+    let hips = pose.hips.scale(tall)
+    if f.resting {
+        for i in 0..N { q[i] = f.rest_turns[i].mul(q[i]) }
+        hips = hips.add(f.rest_hips.scale(tall))
+    }
+    let roll = f.seen.roll
+    if f.now is .Some(way) { f.act(way, f.t, mut q, mut hips, mut pose.placed, mut roll) }
+    f.seen.roll = roll
+    let dt: f32 = f.clock - f.seen.clock
+    let fresh = dt > 0.0001
+    for i in 0..N {
+        let turn = q[i].unit()
+        let away = rika.motion.turn_vector(turn.mul(base[i].inv()))
+        if fresh { f.seen.speed[i] = if dt < 0.1 { away.sub(f.seen.away[i]).scale(1.0 / dt) } else { rika.ZERO } }
+        f.seen.away[i] = away
+        pose.turns[i] = turn
+    }
+    let by = hips.scale(1.0 / tall).sub(pose.hips)
+    if fresh { f.seen.hips_speed = if dt < 0.1 { by.sub(f.seen.hips).scale(1.0 / dt) } else { rika.ZERO } }
+    f.seen.hips = by
+    f.seen.clock = f.clock
+    pose.hips = hips.scale(1.0 / tall)
+}
+
+/// What she points at this frame.
+@derive(Copy)
+priv struct Mark { hand: Option<u64>, whole: bool, touch: bool, at: rika.V3, aimed: f32 }
+
+priv fn Free.act(f: Free, way: Move, t: f32, mut q: [rika.Q; 54], mut hips: rika.V3, mut placed: [f32; 2], mut roll: [f32; 2]) {
+    let size = f.rig.size()
+    let weight = way.weight(t)
+    let feet = f.rig.world(q, hips)
+    let mark: Option<Mark> = .None
+    if way.aim is .Some(a) { if f.at is .Some(at) { mark = .Some(Mark { hand: a.hand, whole: a.whole, touch: a.touch, at, aimed: ease(f.aimed) * weight }) } }
+
+    // The trunk: what was asked, and toward what she shows.
+    let asked = way.hips.three(t)
+    let k: f32 = size * weight * f.ground
+    let shift = rika.v3(asked[0] / 100.0 * k, asked[1] / 100.0 * k, asked[2] / 100.0 * k)
+    hips = hips.add(shift)
+    let heading: f32 = 0.0
+    if mark is .Some(m) {
+        // Told where to look, she keeps to it: only her hand points.
+        let share: f32 = if m.whole { 1.0 } else if way.look.at.is_empty() { 0.6 } else { 0.0 }
+        if share > 0.0 {
+            if f.toward(m.at, f.rig.head()) is .Some(v) {
+                let aimed: f32 = m.aimed * share
+                heading = 9.0 * v.x * aimed * f.ground
+                // To touch it she leans over to it.
+                let over: f32 = if m.touch { -14.0 * v.x } else { 0.0 }
+                bend(mut q, { _ => [-5.0 * v.y, 15.0 * v.x, over] }, { _ => [-28.0 * v.y, 31.0 * v.x, -4.0 * v.x] }, aimed)
+            }
+        }
+    }
+    q[HIPS] = rika.Q.ry(radians(heading)).mul(q[HIPS])
+    bend(mut q, { late => way.torso.three(t - late) }, { late => way.look.three(t - late) }, weight)
+    let ups = way.shoulders.three(t - 0.05)
+    for side in 0..2u64 { q[SHOULDER[side]] = rika.Q.rz(radians(SIDE[side] * ups[side] * weight)).mul(q[SHOULDER[side]]) }
+
+    // A hand that goes up takes its shoulder and a little of the trunk with it.
+    let w = f.rig.world(q, hips)
+    let goals: [Option<Goal>; 2] = [f.goal(way, 0, t, w, mark), f.goal(way, 1, t, w, mark)]
+    for side in 0..2u64 {
+        if goals[side] is .Some(g) {
+            let chest = w[UPPER_CHEST]
+            let up: f32 = chest.turn.inv().turn(g.wrist.sub(chest.place)).y / size
+            up = std.f32.clamp(up / 0.55, 0.0, 1.0) * g.on[0]
+            q[SHOULDER[side]] = rika.Q.rz(radians(SIDE[side] * up * 13.0)).mul(q[SHOULDER[side]])
+            q[SPINE] = rika.Q.rz(radians(SIDE[side] * up * 1.6)).mul(q[SPINE])
+            hips.x -= SIDE[side] * up * 0.006 * size * f.ground
+        }
+    }
+    // Its bone went with that: the goal is taken again.
+    w = f.rig.world(q, hips)
+    for side in 0..2u64 {
+        if f.goal(way, side, t, w, mark) is .Some(goal) {
+            placed[side] = goal.on[1]
+            f.arm(side, goal, w, mut q, mut roll)
+            close(side, goal, mut q)
+        }
+    }
+    if f.ground > 0.01 && (shift.x.abs() + shift.y.abs() + shift.z.abs() > 0.00001 || heading != 0.0) {
+        f.stand(mut q, hips, feet, std.f32.max(shift.y, 0.0))
+    }
+}
+
+/// The trunk and the head, each bone a little later than the one before.
+priv fn bend(mut q: [rika.Q; 54], torso: f32 -> [f32; 3], look: f32 -> [f32; 3], weight: f32) {
+    q[SPINE] = degrees(torso(0.0), 0.3 * weight).mul(q[SPINE])
+    q[CHEST] = degrees(torso(0.04), 0.35 * weight).mul(q[CHEST])
+    q[UPPER_CHEST] = degrees(torso(0.08), 0.35 * weight).mul(q[UPPER_CHEST])
+    q[NECK] = degrees(look(0.02), 0.4 * weight).mul(q[NECK])
+    q[HEAD] = degrees(look(0.06), 0.6 * weight).mul(q[HEAD])
+}
+
+/// Where a hand has to be this frame.
+@derive(Copy)
+priv struct Goal {
+    /// For the upper arm, the forearm and the hand.
+    on: [f32; 3]
+    wrist: rika.V3
+    pole: rika.V3
+    turn: rika.Q
+    /// The shape at five moments: the fingers close one after the other.
+    fingers: [[f32; 17]; 5]
+}
+
+const FINGER_LATE: [f32; 5] = [0.0, 0.02, 0.04, 0.05, 0.06]
+
+priv fn Free.goal(f: Free, way: Move, side: u64, t: f32, w: [Joint; 22], mark: Option<Mark>) -> Option<Goal> {
+    let told: Option<Goal> = .None
+    if way.arms[side] is .Some(arm) {
+        let (one, two, k) = arm.frames(t)
+        let place = w[one].place.lerp(w[two].place, k)
+        let turn = w[one].turn.slerp(w[two].turn, k)
+        let now: [f32; 10] = [0.0; 10]
+        arm.hand.read(t, mut now)
+        let later: [f32; 10] = [0.0; 10]
+        arm.hand.read(t - 0.05, mut later)
+        let g = Goal {
+            on: [0.0; 3]
+            wrist: place.add(turn.turn(rika.v3(now[0], now[1], now[2])).scale(f.rig.size()))
+            pole: turn.turn(rika.v3(now[3], now[4], now[5]))
+            turn: turn.mul(rika.Q { x: later[6], y: later[7], z: later[8], w: later[9] }.unit())
+            fingers: [[0.0; 17]; 5]
+        }
+        // Shoulder first, then elbow, then wrist.
+        for j in 0..3u64 {
+            let late: f32 = t - j.to_f32() * 0.035
+            let on: [f32; 1] = [0.0]
+            arm.on.read(late, mut on)
+            g.on[j] = std.f32.clamp(on[0] * way.weight(late), 0.0, 1.0)
+        }
+        for j in 0..5u64 { arm.fingers.read(t - FINGER_LATE[j], mut g.fingers[j]) }
+        told = .Some(g)
+    }
+    let .Some(m) = mark else { return told }
+    if m.hand != Option.Some(side) { return told }
+    let points = f.pointing(side, w, m, t)
+    let .Some(g) = told else { return .Some(Goal { on: [m.aimed, m.aimed, m.aimed], ..points }) }
+    // Told as well: it goes from there to the pointing.
+    let goal = g
+    goal.wrist = goal.wrist.lerp(points.wrist, m.aimed)
+    goal.pole = goal.pole.lerp(points.pole, m.aimed)
+    goal.turn = goal.turn.slerp(points.turn, m.aimed)
+    for j in 0..3u64 { goal.on[j] = 1.0 - (1.0 - goal.on[j]) * (1.0 - m.aimed) }
+    .Some(goal)
+}
+
+/// An arm held out to a place of the screen.
+priv fn Free.pointing(f: Free, side: u64, w: [Joint; 22], m: Mark, t: f32) -> Goal {
+    let s = SIDE[side]
+    let size = f.rig.size()
+    let arm = SHOULDER[side] + 1
+    let root = w[arm].place
+    let long: f32 = f.rig.joints[arm + 1].length() + f.rig.joints[arm + 2].length()
+    let to = f.unfit(m.at).sub(root)
+    // The thing is on the glass and so is she: her arm comes a little out of it, and more when it goes across her,
+    // for it not to hide her face.
+    let flat = to.flat().length()
+    let across = std.f32.max(-to.x * s / std.f32.max(flat, 0.001), 0.0)
+    to.z = flat * (0.2 + 0.9 * across)
+    let dir = to.unit_or(rika.v3(s, 0.0, 0.0))
+    // Twice, as one does: there, that one.
+    let beat: f32 = if m.whole && !m.touch && t >= 0.75 && t < 1.65 { 0.045 * std.f32.max(rika.sin((t - 0.75) * 7.0), 0.0) } else { 0.0 }
+    let near: f32 = to.length() - TO_TIP * size - (if m.touch { 0.0 } else { 0.06 * size })
+    let far = std.f32.clamp(near, 0.45 * long, long * ((if m.touch { 0.98 } else { 0.92 }) + beat))
+    let up = std.f32.max(dir.y, 0.0)
+    let down = std.f32.max(-dir.y, 0.0)
+    let palm = rika.v3(-s * 0.35, -(1.0 - dir.y * dir.y), 0.6 * dir.y)
+    let pole = rika.v3(s * (0.3 + 0.7 * up + 0.3 * down), -1.0 + 0.75 * up + 0.9 * down, -0.35 + 0.35 * up - 0.4 * down + 0.5 * across)
+    Goal { on: [0.0; 3], wrist: root.add(dir.scale(far)), pole, turn: palm_turn(side, dir, palm), fingers: [POINTING; 5] }
+}
+
+priv fn Free.arm(f: Free, side: u64, goal: Goal, w: [Joint; 22], mut q: [rika.Q; 54], mut roll: [f32; 2]) {
+    let s = SIDE[side]
+    let shoulder = SHOULDER[side]
+    let upper = shoulder + 1
+    let lower = shoulder + 2
+    let hand = shoulder + 3
+    let size = f.rig.size()
+    let chest = w[UPPER_CHEST]
+    let wrist = clear_of(chest, w[HEAD], goal.wrist, size)
+    let bones: [rika.V3; 2] = [f.rig.joints[lower], f.rig.joints[hand]]
+    let turns = reach(w[upper].place, bones, wrist, goal.pole, rika.Y, -s)
+    // An elbow that would be inside her goes round, the more the deeper it is.
+    let (skin, _) = in_trunk(chest, w[upper].place.add(turns[0].turn(bones[0])), size)
+    let deep: f32 = 1.0 - skin
+    if deep > 0.0 {
+        let out = chest.turn.turn(rika.v3(s, -0.4, 0.0))
+        turns = reach(w[upper].place, bones, wrist, goal.pole.unit_or(out).add(out.scale(deep * 4.0)), rika.Y, -s)
+    }
+    let a = turns[0]
+    let b = turns[1]
+    // The turn of the hand is shared with the forearm, or the wrist would collapse.
+    let local = b.inv().mul(goal.turn)
+    let twist: f32 = 2.0 * std.f32.atan2(local.x, local.w)
+    twist -= TAU * std.f32.round((twist - roll[side]) / TAU)
+    roll[side] = twist
+    let bent = rika.motion.turn_vector(local.mul(rika.Q.rx(twist).inv())).at_most(radians(MOST_BEND))
+    let most = radians(MOST_TWIST)
+    let fore = std.f32.clamp(twist * 0.6, -most, most)
+    let rest = std.f32.clamp(twist - fore, -0.6 * most, 0.6 * most)
+    q[upper] = q[upper].slerp(w[shoulder].turn.inv().mul(a), goal.on[0])
+    q[lower] = q[lower].slerp(a.inv().mul(b).mul(rika.Q.rx(fore)), goal.on[1])
+    q[hand] = q[hand].slerp(rika.Q.rx(-fore).mul(rika.Q.scaled(bent)).mul(rika.Q.rx(fore + rest)), goal.on[2])
+}
+
+const SPREAD: [f32; 4] = [1.0, 0.2, -0.6, -1.4]
+/// The moment of the shape for each finger: the little one leads.
+const MOMENT: [u64; 5] = [4, 2, 1, 0, 3]
+
+/// The fingers of a hand.
+priv fn close(side: u64, goal: Goal, mut q: [rika.Q; 54]) {
+    let s = SIDE[side]
+    for bone in 0..15u64 {
+        // Thumb first in the skeleton, last in the values.
+        let finger = (bone / 3 + 4) % 5
+        let joint = bone % 3
+        let shape = goal.fingers[MOMENT[finger]]
+        let v = shape[finger * 3 + joint]
+        let turn = if finger == 4 {
+            if joint == 0 { degrees([shape[15], s * v * 0.6, -s * std.f32.max(v, 0.0) * 0.4], 1.0) } else { degrees([0.0, s * v, -s * v * 0.25], 1.0) }
+        } else if joint == 0 { degrees([0.0, -s * SPREAD[finger] * shape[16], -s * v], 1.0) } else { degrees([0.0, 0.0, -s * v], 1.0) }
+        let at = FINGER[side] + bone
+        q[at] = q[at].slerp(turn, goal.on[2])
+    }
+}
+
+/// Both feet where they were, whatever the hips do; `rise`: up on her toes.
+priv fn Free.stand(f: Free, mut q: [rika.Q; 54], hips: rika.V3, feet: [Joint; 22], rise: f32) {
+    let w = f.rig.world(q, hips)
+    let size = f.rig.size()
+    let up = std.f32.min(rise, 0.09 * size)
+    let tilt = std.f32.asin(std.f32.clamp(up / (0.115 * size), 0.0, 1.0))
+    for side in 0..2u64 {
+        let thigh = THIGH[side]
+        let shin = thigh + 1
+        let foot = thigh + 2
+        let toes = thigh + 3
+        // Her knees go where her feet look.
+        let ahead = feet[foot].turn.turn(rika.v3(SIDE[side] * 0.12, 0.0, 1.0))
+        let bones: [rika.V3; 2] = [f.rig.joints[shin], f.rig.joints[foot]]
+        let turns = reach(w[thigh].place, bones, feet[foot].place.add(rika.v3(0.0, up, up * 0.35)), ahead, rika.X, 1.0)
+        let turn = feet[foot].turn.mul(rika.Q.rx(tilt))
+        q[thigh] = q[thigh].slerp(w[HIPS].turn.inv().mul(turns[0]), f.ground)
+        q[shin] = q[shin].slerp(turns[0].inv().mul(turns[1]), f.ground)
+        q[foot] = q[foot].slerp(turns[1].inv().mul(turn), f.ground)
+        q[toes] = q[toes].slerp(rika.Q.rx(-tilt).mul(q[toes]), f.ground)
+    }
+}

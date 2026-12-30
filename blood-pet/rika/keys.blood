@@ -1,0 +1,141 @@
+/// The two keys she hears from anywhere: hold to talk, and Esc twice to stop her. No keyboard
+/// hook: the first is a registered hotkey, and Esc is only looked at while there is something to stop.
+namespace rika.keys
+
+/// `win/keys.c`
+shareable extern service Sys {
+    fn register(id: i32, mods: u32, key: u32) -> i32 = "rk_keys_register"
+    fn unregister(id: i32) = "rk_keys_unregister"
+    fn down(key: u32) -> i32 = "rk_keys_down"
+    fn wait(ms: u32, id: i32, mut of_id: u32, mut others: u32) = "rk_keys_wait"
+    fn front(mut pid: u32) -> u64 = "rk_keys_front"
+    fn out_of_reach(pid: u32) -> i32 = "rk_keys_out_of_reach"
+}
+
+/// What the thread of the keys and the others share. `live` forks `run`.
+pub struct Link {
+    priv armed: std.sync.Atomic<bool>
+    priv hands: std.sync.Atomic<bool>
+    priv taken: std.sync.Atomic<bool>
+    priv over: std.sync.Atomic<bool>
+}
+
+pub fn Link.new() -> Link { Link { armed: std.sync.Atomic.new(false), hands: std.sync.Atomic.new(false), taken: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) } }
+
+/// The thread leaves in a tenth of a second.
+pub fn Link.stop(l: Link) { l.over.store(true, .Release) }
+pub fn Link.release(move l: Link) { let Link { armed: _, hands: _, taken: _, over: _ } = move l }
+
+/// She speaks or is using the PC, so Esc twice means "stop".
+pub fn set_armed(l: Link, on: bool) { l.armed.store(on, .Relaxed) }
+
+/// She is using the PC: Esc has to reach her whatever is in front.
+pub fn set_hands(l: Link, on: bool) { l.hands.store(on, .Relaxed) }
+
+/// Another program already owns the talk key.
+pub fn taken(l: Link) -> bool { l.taken.load(.Relaxed) }
+
+const TWICE: u64 = 480_000_000
+
+const MOD_ALT: u32 = 1
+const MOD_CONTROL: u32 = 2
+const MOD_SHIFT: u32 = 4
+const MOD_WIN: u32 = 8
+const MOD_NOREPEAT: u32 = 0x4000
+const VK_ESCAPE: u32 = 0x1b
+const VK_SPACE: u32 = 0x20
+const VK_F1: u32 = 0x70
+
+/// `"Ctrl+Alt+R"` to its modifiers and key code.
+priv fn parse(combo: str) -> Option<(u32, u32)> {
+    let mods: u32 = 0
+    let key: Option<u32> = .None
+    for one in combo.split("+") {
+        let part = std.text.ascii_upper_str(one.trim())
+        match part {
+            "CTRL" => mods |= MOD_CONTROL
+            "ALT" => mods |= MOD_ALT
+            "SHIFT" => mods |= MOD_SHIFT
+            "WIN" => mods |= MOD_WIN
+            "SPACE" | "ESPAÇO" => key = .Some(VK_SPACE)
+            _ => {
+                if part.len() == 1 && std.text.is_ascii_alnum(part.byte(0)) {
+                    key = .Some(part.byte(0).to_u32())
+                } else {
+                    if !part.starts_with("F") { return .None }
+                    let n = std.num.parse_u64(part[1..]) catch { _ => 0 }
+                    if n < 1 || n > 24 { return .None }
+                    key = .Some(VK_F1 + n.to_u32() - 1)
+                }
+            }
+        }
+    }
+    if key is .Some(k) { .Some((mods, k)) } else { .None }
+}
+
+/// Windows hides the keys from her while a program run as administrator is in front, or a
+/// frozen one (the system draws that window itself). Both keep their token from her.
+pub fn out_of_reach(pid: u32) -> bool needs { Sys } { Sys.out_of_reach(pid) != 0 }
+
+/// The program in front, and whether it is out of reach; asked again only when it changes.
+priv fn front(mut last: (u64, bool)) -> bool needs { Sys } {
+    let pid: u32 = 0
+    let window = Sys.front(mut pid)
+    if window != last.0 { last = (window, pid != 0 && out_of_reach(pid)) }
+    last.1
+}
+
+const TALK: i32 = 1
+const STOP: i32 = 2
+
+/// Hears the keys until `Link.stop`.
+pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link) needs { Sys, rika.audio.Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let wish = parse(combo)
+    let mine = if wish is .Some(k) { Sys.register(TALK, k.0 | MOD_NOREPEAT, k.1) != 0 } else { false }
+    l.taken.store(!mine, .Relaxed)
+    let key: u32 = if wish is .Some(k) { k.1 } else { 0 }
+    let held = false
+    let escape_down = true
+    let last_escape: Option<u64> = .None
+    let in_front: (u64, bool) = (0, false)
+    // Esc as a hotkey: the one way it arrives when the program in front is out of reach. That
+    // program does not get it meanwhile, so only then and only while she uses the PC.
+    let own_escape = false
+    while !l.over.load(.Acquire) {
+        let armed = l.armed.load(.Relaxed)
+        let wanted = armed && l.hands.load(.Relaxed) && front(mut in_front)
+        if wanted != own_escape {
+            if wanted { own_escape = Sys.register(STOP, MOD_NOREPEAT, VK_ESCAPE) != 0 } else {
+                Sys.unregister(STOP)
+                own_escape = false
+            }
+        }
+        let escapes: u32 = 0
+        let talks: u32 = 0
+        Sys.wait(if held || armed { 10 } else { 100 }, STOP, mut escapes, mut talks)
+        if talks > 0 && !held {
+            held = true
+            rika.audio.talk_down(voice)
+        }
+        if held && Sys.down(key) == 0 {
+            held = false
+            rika.audio.talk_up(voice, net)
+        }
+        if !armed {
+            escape_down = true
+            last_escape = .None
+            continue
+        }
+        let now = Sys.down(VK_ESCAPE) != 0
+        if now && !escape_down && !own_escape { escapes += 1 }
+        for _ in 0..escapes {
+            let last = last_escape
+            last_escape = .None
+            if last is .Some(t) && std.perf.now_ns() - t <= TWICE { rika.companion.halt(net, voice) } else { last_escape = .Some(std.perf.now_ns()) }
+        }
+        escape_down = now
+    }
+    // The thread goes on to other work: nothing of hers stays on the keyboard.
+    if mine { Sys.unregister(TALK) }
+    if own_escape { Sys.unregister(STOP) }
+}

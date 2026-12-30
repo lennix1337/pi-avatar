@@ -1,0 +1,246 @@
+/// What he is doing on his desktop, so that she lives there without being in his way. It knows that a key went down, never
+/// which one; where the pointer and the caret are; whether something fills the screen or listens to his microphone.
+namespace rika.sense
+
+/// One look at the desktop.
+@derive(Copy)
+pub struct Look {
+    pub cursor: (i32, i32) = origin()
+    /// Changes with every key, click, wheel or movement.
+    pub input: u32 = 0
+    pub pressed: bool = false
+    /// The window he works in.
+    pub front: Option<rika.Rect> = .None
+    pub caret: Option<rika.Rect> = .None
+    /// It fills the monitor: a film, a game, a presentation.
+    pub full: bool = false
+}
+priv fn origin() -> (i32, i32) { (0, 0) }
+priv fn nowhere() -> (f32, f32) { (0.0, 0.0) }
+
+/// Where she is, in desktop pixels.
+@derive(Copy)
+pub struct Her {
+    pub body: rika.Rect = rika.Rect {}
+    pub head: (f32, f32) = nowhere()
+    pub scale: f32 = 0.0
+    /// She can be asked to move: not in his hand, not in the air.
+    pub free: bool = false
+    /// What is under his pointer is hers too: the ball they play with.
+    pub toy: bool = false
+}
+
+/// What it asks of her now.
+@derive(Copy, Eq)
+pub struct Manners {
+    /// Seen through and clicked through: he wants what is behind her.
+    pub glass: bool = false
+    /// She is over what he types or reaches for.
+    pub in_the_way: bool = false
+    /// He is at work: nothing that catches the eye.
+    pub calm: bool = false
+    pub hide: bool = false
+    /// He came after her: it is her he wants.
+    pub wanted: bool = false
+}
+
+/// What her brain hears about, once each time.
+@derive(Copy, Eq)
+pub enum Notice {
+    Back { minutes: u32 }
+    LongWork { minutes: u32 }
+}
+
+const TYPING_SEC: f64 = 1.6
+/// He used the desktop, not her, this short ago.
+const BUSY_SEC: f64 = 25.0
+/// The pointer rests on her for this long when he wants what is behind.
+const REACH_SEC: f64 = 0.22
+const GLASS_SEC: f64 = 1.4
+/// Coming back to her this soon after she made room is looking for her.
+const CHASE_SEC: f64 = 5.0
+const WANTED_SEC: f64 = 20.0
+const CALM_SEC: f64 = 45.0
+const AWAY_MIN: f64 = 15.0
+const REST_MIN: f64 = 5.0
+const LONG_MIN: f64 = 100.0
+/// Places of the pointer kept for where not to stand: one every quarter of a second.
+const TRAIL: u64 = 160
+
+/// A place of the pointer or of a click, with how much it counts.
+@derive(Copy)
+priv struct Mark { x: i32, y: i32, weight: f32 }
+
+pub struct Sense {
+    priv last: Option<Look>
+    priv keys: std.VecDeque<f64>
+    priv click: Option<(i32, i32)>
+    priv used_at: Option<f64>
+    priv trail: std.VecDeque<Mark>
+    priv trail_at: f64
+    priv over_since: Option<f64>
+    priv glass_until: f64
+    priv moved_at: Option<f64>
+    priv wanted_until: f64
+    priv active_at: Option<f64>
+    priv work_since: Option<f64>
+    priv told_long: f64
+    priv notices: Vec<Notice>
+}
+
+pub fn Sense.default() -> Sense {
+    Sense {
+        last: .None, keys: std.VecDeque.new(), click: .None, used_at: .None, trail: std.VecDeque.new(), trail_at: 0.0, over_since: .None, glass_until: 0.0,
+        moved_at: .None, wanted_until: 0.0, active_at: .None, work_since: .None, told_long: 0.0, notices: [],
+    }
+}
+
+priv fn inside(r: rika.Rect, x: i32, y: i32, pad: i32) -> bool { x >= r.x - pad && x <= r.right() + pad && y >= r.y - pad && y <= r.bottom() + pad }
+priv fn meet(a: rika.Rect, b: rika.Rect) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+/// It was at `t`, less than `span` ago.
+priv fn within(t: Option<f64>, now: f64, span: f64) -> bool { if t is .Some(at) { now - at < span } else { false } }
+
+pub fn Sense.look(mut s: Sense, now: f64, look: Look, her: Her) -> Manners {
+    let before = s.last ?? look
+    s.last = .Some(look)
+    let moved = look.cursor.0 != before.cursor.0 || look.cursor.1 != before.cursor.1
+    let input = look.input != before.input
+    if input || moved { s.lives(now) }
+    // Something was used and it was neither the pointer nor its button: a key.
+    if input && !moved && !look.pressed && !before.pressed {
+        s.keys.push_back(now)
+        s.used_at = .Some(now)
+    }
+    while !s.keys.is_empty() && now - (s.keys.get(0) ?? now) > 6.0 { let _ = s.keys.pop_front() }
+    let on_her = her.toy || inside(her.body, look.cursor.0, look.cursor.1, 0)
+    if look.pressed && !before.pressed && !on_her {
+        s.click = .Some(look.cursor)
+        s.used_at = .Some(now)
+        s.leave(look.cursor, 8.0)
+    }
+    if now - s.trail_at >= 0.25 {
+        s.trail_at = now
+        if moved && !on_her { s.leave(look.cursor, 1.0) }
+    }
+
+    let typing = s.is_typing(now)
+    let busy = within(s.used_at, now, BUSY_SEC)
+    let speed = std.f64.hypot((look.cursor.0 - before.cursor.0).to_f64(), (look.cursor.1 - before.cursor.1).to_f64()).to_f32()
+    let on_head = std.f32.hypot(look.cursor.0.to_f32() - her.head.0, look.cursor.1.to_f32() - her.head.1) < 34.0 * her.scale
+    // He works in the window behind her, so what is under his pointer is most likely what he is after.
+    let behind = if look.front is .Some(w) { inside(w, look.cursor.0, look.cursor.1, 0) } else { false }
+    if on_her && within(s.moved_at, now, CHASE_SEC) && now > s.glass_until { s.wanted_until = now + WANTED_SEC }
+    let wanted = now < s.wanted_until
+    if on_her && busy && behind && !on_head && !wanted && her.free {
+        // Crossing her on the way to somewhere else is nothing; slowing down is.
+        if speed < 14.0 * her.scale && s.over_since.is_none() { s.over_since = .Some(now) }
+    } else {
+        s.over_since = .None
+    }
+    let reaches = if s.over_since is .Some(t) { now - t > REACH_SEC } else { false }
+    if reaches { s.glass_until = now + GLASS_SEC }
+    let glass = now < s.glass_until && !wanted
+    let covers = typing && over(s.field(look, her.scale), her.body)
+    Manners {
+        glass: glass || (covers && !wanted)
+        in_the_way: her.free && !wanted && (glass || covers)
+        calm: typing || s.keys_since(now, CALM_SEC)
+        hide: look.full
+        wanted
+    }
+}
+
+priv fn over(field: Option<rika.Rect>, body: rika.Rect) -> bool { if field is .Some(f) { meet(f, body) } else { false } }
+
+priv fn Sense.keys_since(s: Sense, now: f64, seconds: f64) -> bool { if s.keys.back() is .Some(t) { now - t < seconds } else { false } }
+
+pub fn Sense.is_typing(s: Sense, now: f64) -> bool {
+    if !s.keys_since(now, TYPING_SEC) { return false }
+    let n: u64 = 0
+    for i in 0..s.keys.len() { if now - (s.keys.get(i) ?? now) < 3.0 { n += 1 } }
+    n >= 3
+}
+
+/// Where his words go: the caret, or else where he last clicked in this window.
+priv fn Sense.field(s: Sense, look: Look, scale: f32) -> Option<rika.Rect> {
+    let window = look.front?
+    let x: i32 = 0
+    let y: i32 = 0
+    let tall: i32 = 1
+    if look.caret is .Some(c) {
+        x = c.x
+        y = c.y + c.height / 2
+        tall = std.num.max(c.height, 1)
+    } else {
+        let at = s.click?
+        if !inside(window, at.0, at.1, 0) { return .None }
+        x = at.0
+        y = at.1
+    }
+    let w = (300.0 * scale).to_i32()
+    let h = (46.0 * scale).to_i32() + tall / 2
+    .Some(rika.Rect { x: x - w, y: y - h, width: 2 * w, height: 2 * h })
+}
+
+/// With her body there he would not see what he types.
+pub fn Sense.covers(s: Sense, body: rika.Rect, scale: f32) -> bool {
+    let .Some(look) = s.last else { return false }
+    over(s.field(look, scale), body)
+}
+
+priv fn Sense.leave(mut s: Sense, at: (i32, i32), weight: f32) {
+    if s.trail.len() == TRAIL { let _ = s.trail.pop_front() }
+    s.trail.push_back(Mark { x: at.0, y: at.1, weight })
+}
+
+/// How bad a place is for her to stand.
+priv fn Sense.cost(s: Sense, look: Look, field: Option<rika.Rect>, body: rika.Rect, off: f32, scale: f32) -> f32 {
+    let trail: f32 = 0.0
+    let pad = (24.0 * scale).to_i32()
+    for i in 0..s.trail.len() {
+        if s.trail.get(i) is .Some(p) { if inside(body, p.x, p.y, pad) { trail += p.weight } }
+    }
+    let near: f32 = if inside(body, look.cursor.0, look.cursor.1, (60.0 * scale).to_i32()) { 60.0 } else { 0.0 }
+    let words: f32 = if over(field, body) { 200.0 } else { 0.0 }
+    trail + near + words + off.abs() / scale * 0.012
+}
+
+/// The best place for her to stand: `at(x)` is where her body would be. None when it is no better than here.
+pub fn Sense.room(s: Sense, here: f32, from: f32, to: f32, scale: f32, at: f32 -> rika.Rect) -> Option<f32> {
+    let look = s.last?
+    let field = s.field(look, scale)
+    let step: f32 = 36.0 * scale
+    let best = from
+    let least = s.cost(look, field, at(from), from - here, scale)
+    for i in 1..=((to - from) / step).to_u64() {
+        let x = from + i.to_f32() * step
+        let c = s.cost(look, field, at(x), x - here, scale)
+        if c < least {
+            best = x
+            least = c
+        }
+    }
+    if least + 8.0 < s.cost(look, field, at(here), 0.0, scale) { .Some(best) } else { .None }
+}
+
+pub fn Sense.made_room(mut s: Sense, now: f64) {
+    s.moved_at = .Some(now)
+    s.over_since = .None
+}
+
+/// He is here: how long he was away, how long he has been at it.
+priv fn Sense.lives(mut s: Sense, now: f64) {
+    let gone: f64 = if s.active_at is .Some(t) { (now - t) / 60.0 } else { 0.0 }
+    s.active_at = .Some(now)
+    if gone >= AWAY_MIN { s.notices.push(.Back(gone.to_u32())) }
+    if gone >= REST_MIN || s.work_since.is_none() {
+        s.work_since = .Some(now)
+        s.told_long = now
+    }
+    if (now - s.told_long) / 60.0 >= LONG_MIN {
+        s.told_long = now
+        s.notices.push(.LongWork(((now - (s.work_since ?? now)) / 60.0).to_u32()))
+    }
+}
+
+pub fn Sense.notices(mut s: Sense) -> Vec<Notice> { std.mem.take(mut s.notices) }

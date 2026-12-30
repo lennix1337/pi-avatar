@@ -1,0 +1,438 @@
+namespace rika.scenes
+
+// What a capture shows: `--snap file --scene name`.
+
+const SCENE_SAY: str = "{\"t\":\"say\",\"id\":\"s1\",\"text\":\"Oi! Eu sou a Rika, e agora consigo falar com você.\"}"
+const SCENE_SPEAKING: str = "{\"t\":\"state\",\"speaking\":true}"
+const SCENE_HANDS: str = "{\"t\":\"board\",\"state\":\"trabalhando\",\"title\":\"Baixar a nota\",\"pending\":2,\"hands\":{\"task\":\"Baixar a nota do contador\",\"step\":\"abrindo o site da prefeitura\"}}"
+/// The monitor of the big captures.
+pub const SCENE_SCREEN: rika.Rect = rika.Rect { x: 0, y: 0, width: 2560, height: 1440 }
+const SCENE_WORK: rika.Rect = rika.Rect { x: 0, y: 0, width: 2560, height: 1392 }
+const FRAME: f32 = 0.016666668
+
+pub const ALL: [str; 26] = [
+    "idle", "walk", "landing", "drowsy", "tap-feet", "arms-up", "mood-worried", "mood-celebrate", "mood-working", "mood-wave", "mood-sleep", "delight-pat",
+    "talk-aa", "talk-oh", "emo-smug", "emo-embarrassed", "emo-excited", "emo-confused", "listening", "thinking", "subtitle-long", "fit", "big-idle", "big-talk", "hands", "big-hands",
+]
+
+fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// Poses her for the scene of that name. `false` when there is none.
+pub fn set(mut s: rika.live.State, w: rika.live.Wires, name: str) -> bool needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, rika.ui.Paint, std.tasks.Tasks } {
+    let none: Vec<str> = []
+    match name {
+        "" | "idle" => s.apply_scene_preview("idle", "neutral", .None)
+        "drowsy" => {
+            s.apply_scene_preview("idle", "neutral", .None)
+            s.preview_motion = true
+            for _ in 0..75 { s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: "idle", target_expression: "neutral", ambient_drowsiness: rika.live.idle_drowsiness(120, 23) }) }
+        }
+        "walk" => {
+            s.pet.set_forced_behavior(.ForceWalk)
+            s.forced_preview = true
+            s.preview_motion = true
+            for _ in 0..90 {
+                let snap = s.pet.step(FRAME)
+                s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: snap.pose, target_expression: snap.expression, walking: true, cue: snap.cue })
+            }
+        }
+        "landing" => {
+            s.apply_scene_preview("fall", "surprised", .None)
+            s.preview_motion = true
+            for _ in 0..8 { s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: "land", target_expression: "relaxed" }) }
+        }
+        "arms-up" => s.apply_scene_preview("cheer", "happy", .None)
+        "mood-worried" => {
+            let m = rika.harness.mood_preset(.Worried, 0)
+            s.apply_scene_preview(m.pose, m.expression, .Some(m.clone()))
+            s.preview_motion = true
+            for _ in 0..240 { s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: m.pose.clone(), target_expression: m.expression.clone(), harness_mood: .Some(m.mood) }) }
+        }
+        "mood-celebrate" => mood(mut s, rika.harness.mood_preset(.Celebrate, 0))
+        "mood-working" => mood(mut s, rika.harness.mood_preset(.Working, 2))
+        "mood-wave" => mood(mut s, rika.harness.mood_preset(.Wave, 0))
+        "mood-sleep" => mood(mut s, rika.harness.mood_preset(.Sleep, 0))
+        "tap-feet" => {
+            s.apply_scene_preview("react", "surprised", .None)
+            s.delight.trigger_click_sparkles(110.0, 226.0, .Feet)
+            let _ = s.delight.update(0.10, .None, (0.0, 0.0), false)
+        }
+        "delight-pat" => {
+            s.apply_scene_preview("cheer", "happy", .None)
+            s.delight.trigger_pat_burst(rika.pet_state.PET_WINDOW_WIDTH * 0.5, 62.0)
+            for sp in mut s.delight.sparkles {
+                sp.age = 0.25
+                sp.x += sp.vx * 0.25
+                sp.y += sp.vy * 0.25
+            }
+        }
+        "talk-aa" => talk(mut s, w, [SCENE_SPEAKING, SCENE_SAY], "{\"t\":\"mouth\",\"aa\":0.9}", 90)
+        "talk-oh" => talk(mut s, w, [SCENE_SPEAKING, SCENE_SAY], "{\"t\":\"mouth\",\"oh\":0.85,\"ou\":0.2}", 90)
+        "emo-smug" => talk(mut s, w, ["{\"t\":\"say\",\"id\":\"s2\",\"text\":\"Eu avisei que ia dar certo.\",\"emotion\":\"smug\"}"], "", 120)
+        "emo-embarrassed" => talk(mut s, w, ["{\"t\":\"say\",\"id\":\"s3\",\"text\":\"Ah... não precisa elogiar tanto.\",\"emotion\":\"embarrassed\"}"], "", 120)
+        "emo-excited" => talk(mut s, w, ["{\"t\":\"say\",\"id\":\"s4\",\"text\":\"Funcionou! Funcionou de primeira!\",\"emotion\":\"excited\"}"], "{\"t\":\"mouth\",\"ee\":0.6,\"aa\":0.3}", 90)
+        "emo-confused" => talk(mut s, w, ["{\"t\":\"say\",\"id\":\"s5\",\"text\":\"Hm? Não entendi essa parte.\",\"emotion\":\"confused\"}"], "", 120)
+        "listening" => talk(mut s, w, ["{\"t\":\"state\",\"listening\":true}"], "", 90)
+        "thinking" => talk(mut s, w, ["{\"t\":\"state\",\"thinking\":true}"], "", 90)
+        "subtitle-long" => talk(mut s, w, [SCENE_SPEAKING, "{\"t\":\"say\",\"id\":\"s6\",\"text\":\"Essa é uma fala bem comprida para testar a legenda: ela quebra em várias linhas, rola conforme eu vou falando e some sozinha logo depois que eu termino de falar.\",\"emotion\":\"relaxed\"}"], "{\"t\":\"mouth\",\"ih\":0.5,\"aa\":0.4}", 400)
+        "fit" => fit(mut s, w)
+        "big-idle" => big(mut s, w, none, "", 90)
+        "big-talk" => big(mut s, w, [SCENE_SPEAKING, "{\"t\":\"say\",\"id\":\"b1\",\"text\":\"Achei o erro da fila! Agora só falta você aprovar a versão nova.\",\"emotion\":\"happy\"}"], "{\"t\":\"mouth\",\"aa\":0.8}", 100)
+        "hands" => {
+            talk(mut s, w, [SCENE_SPEAKING, "{\"t\":\"say\",\"id\":\"h1\",\"text\":\"Deixa comigo!\",\"emotion\":\"happy\"}"], "{\"t\":\"mouth\",\"aa\":0.7}", 90)
+            hands(mut s, w)
+        }
+        "big-hands" => {
+            big(mut s, w, none, "", 90)
+            hands(mut s, w)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn mood(mut s: rika.live.State, m: rika.harness.MoodPresentation) { s.apply_scene_preview(m.pose, m.expression, .Some(m.clone())) }
+
+/// Plays protocol lines into the conversation and steps the rig, so the snapshot shows the
+/// settled look. `mouth` is re-sent every frame because a live companion streams it.
+fn talk(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, frames: u64) needs { std.sys.Stdio } {
+    s.apply_scene_preview("idle", "neutral", .None)
+    s.preview_motion = true
+    for l in lines { if rika.protocol.parse_line(l, w.lib) is .Some(m) { s.conv.handle(m) } }
+    for _ in 0..frames {
+        if mouth.len() > 0 { if rika.protocol.parse_line(mouth, w.lib) is .Some(m) { s.conv.handle(m) } }
+        s.conv.step(FRAME)
+        s.blender.set_conversation(s.conv.frame())
+        s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: "idle", target_expression: "neutral" })
+    }
+}
+
+fn stage(mut s: rika.live.State, big: bool, size: f32) needs { std.sys.Env } {
+    let scale = std.num.parse_f64(env("RIKA_SCALE")) ?? 1.0
+    s.scale = scale
+    s.screen = rika.stream.Screen { bounds: SCENE_SCREEN, work: SCENE_WORK, scale }
+    s.pet.set_environment(SCENE_WORK, scale)
+    s.stream = rika.stream.Stream.new(rika.config.Stage { big, size, at: .None }, s.stream.figure)
+    s.stream.glide(10.0, s.screen)
+    s.view = s.stream.view(s.screen, (1280.0, 1440.0))
+}
+
+fn big(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, frames: u64) needs { std.sys.Host } {
+    stage(mut s, true, 0.45)
+    // Only the frame, so that the texts can be read.
+    s.view.canvas = s.view.frame
+    s.view.stand = (s.view.frame.width.to_f32() * 0.5, s.view.frame.height.to_f32())
+    s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2)
+    talk(mut s, w, lines, mouth, frames)
+    for _ in 0..frames { s.stream.step(FRAME, .None, mouth.len() > 0, s.conv.loudness()) }
+    s.blender.set_stream(.Some(s.stream.offsets()))
+}
+
+fn hands(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Stdio } {
+    if rika.protocol.parse_line(SCENE_HANDS, w.lib) is .Some(m) { if m is .Board(b) { s.card.board = .Some(b.clone()) } }
+    s.note_sec = 8.0
+}
+
+/// "a", lips shut, "o", "i": 60 frames a second, as the companion sends.
+fn lip_track() -> Vec<[f32; 5]> {
+    let track: Vec<[f32; 5]> = []
+    let still: [f32; 5] = [0.0; 5]
+    let a: [f32; 5] = [0.9, 0.0, 0.0, 0.0, 0.0]
+    let o: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.9]
+    let i: [f32; 5] = [0.0, 0.9, 0.0, 0.0, 0.0]
+    for (n, shape) in [(6u64, still), (12u64, a), (3u64, still), (12u64, o), (3u64, still), (12u64, i)] { for _ in 0..n { track.push(shape) } }
+    track
+}
+
+/// The whole window, to check that nothing is cut. `RIKA_FIT` is `mode size kind name seconds`,
+/// as in `big 0.45 gesture wave 0.8`. Prints the area she may draw on.
+fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+    let what = env("RIKA_FIT")
+    if what.len() == 0 { what = "big 0.45 pose idle 1" }
+    let part: Vec<str> = [p.clone() for p in what.split(" ")]
+    if part.len() != 5 { return }
+    let (mode, kind, name) = (part[0].clone(), part[2].clone(), part[3].clone())
+    let size = (std.num.parse_f64(part[1]) ?? 0.45).to_f32()
+    let seconds = (std.num.parse_f64(part[4]) ?? 1.0).to_f32()
+    stage(mut s, mode == "big", size)
+    if (try std.num.parse_f64(mode)).ok() is .Some(mix) {
+        s.stream.halfway(mix.to_f32())
+        s.view = s.stream.view(s.screen, (1280.0, 1440.0))
+    }
+    if kind == "film" { film(mut s, w, name, seconds); return }
+    s.apply_scene_preview("idle", "neutral", .None)
+    s.preview_motion = true
+    if kind == "walk" { s.pet.set_forced_behavior(.ForceWalk) }
+    if kind == "gesture" { if rika.protocol.parse_line("{\"t\":\"gesture\",\"name\":\"$name\"}", w.lib) is .Some(g) { s.conv.handle(g) } }
+    let speaks = kind == "lip" || kind == "talk"
+    if speaks || kind == "listen" || kind == "think" {
+        if rika.protocol.EmotionKind.from_name(name) is .Some(e) { s.conv.handle(.Emotion { kind: e, intensity: 1.0 }) }
+        s.conv.handle(.State { listening: kind == "listen", thinking: kind == "think", speaking: speaks })
+    }
+    let lips = lip_track()
+    for i in 0..std.f32.round(seconds * 60.0).to_u64() {
+        if kind == "lip" { s.conv.handle(.Mouth(rika.audio.shape(lips, 60.0, i.to_f32() / 60.0))) }
+        s.conv.step(FRAME)
+        s.stream.step(FRAME, .None, kind == "lip", s.conv.loudness())
+        s.blender.set_conversation(s.conv.frame())
+        // `dance` holds the clip by its name to a beat of 120 in a minute.
+        let cue = s.pet.step(FRAME).cue
+        if (cue is .None) && kind == "dance" { cue = rika.beat.on_beat(name, i.to_f32() / 30.0) }
+        s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: if kind == "pose" { name.clone() } else { "idle" }, target_expression: "neutral", walking: kind == "walk", cue })
+    }
+    let mix = s.stream.mix()
+    s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
+    let (x, y, rw, rh) = s.view.region()
+    std.sys.Stdio.eprintln("region $x $y $rw $rh")
+}
+
+/// `RIKA_STUNT` is `how pixels from`, as in `pillar 700 60`: the way up to an edge that high over her floor, on a window
+/// that begins so many pixels right of her.
+fn stunt_of(or: str) -> (str, i32, i32) needs { std.sys.Env } {
+    let what = env("RIKA_STUNT")
+    if what.len() == 0 { what = or.clone() }
+    let part: Vec<str> = [p.clone() for p in what.split(" ")]
+    (part[0].clone(), rika.live.number(part, 1, 600), rika.live.number(part, 2, -200))
+}
+
+fn board(state: str, pending: u32) -> str { "{\"t\":\"board\",\"state\":\"$state\",\"title\":\"\",\"step\":\"\",\"agents\":[],\"pending\":$pending,\"said\":\"\",\"panel\":\"\"}" }
+
+fn line(mut s: rika.live.State, w: rika.live.Wires, text: str) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
+    if rika.protocol.parse_line(text, w.lib) is .Some(m) { s.take_message(w, m) }
+}
+
+fn numbers(what: str) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for p in what.split(" ") { if (try std.num.parse_i64(p)).ok() is .Some(n) { out.push(n.to_i32()) } }
+    out
+}
+
+struct Hand { at: f32, x: f32, y: f32, what: str }
+
+/// Where her feet, hips and hands are drawn on the desktop, frame by frame, in pixels: `RIKA_TRACE=file.jsonl`
+/// with `film`. A foot that carries her must not move.
+struct Trace { model: rika.vrm.VrmModel, rig: rika.vrm.RigFrame, lines: str, path: str }
+
+const TRACED: [str; 8] = ["leftFoot", "leftToes", "rightFoot", "rightToes", "hips", "head", "leftHand", "rightHand"]
+
+fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64) -> (rika.poses.EvaluatedPose, rika.V3) {
+    let pose = s.evaluate_frame_pose(w.lib)
+    let drift = s.take_drift()
+    t.model.evaluate_live_frame(pose, FRAME, drift, mut t.rig)
+    let nothing: Vec<rika.props.PropVertex> = []
+    rika.play.draw_with_her(mut s, { b => t.model.bone_frame(t.rig, b) }, mut nothing)
+    s.crew.feel({ b => t.model.bone_frame(t.rig, b) })
+    let v = s.view
+    let (rx, ry, rw, rh) = v.region()
+    let lens = v.view_proj()
+    let bones = ""
+    for b in TRACED {
+        let at = if t.model.bone_frame(t.rig, b) is .Some(f) { f.0 } else { rika.ZERO }
+        let c = lens.clip_of(at)
+        let x = v.canvas.x.to_f32() + rx + (c.0 / c.3 * 0.5 + 0.5) * rw
+        let y = v.canvas.y.to_f32() + ry + (0.5 - c.1 / c.3 * 0.5) * rh
+        bones.push("${if bones.len() > 0 { "," } else { "" }}\"$b\":[$x,$y,${at.y}]")
+    }
+    let snap = s.pet.snapshot()
+    t.lines.push("{\"bones\":{$bones},\"i\":$i,\"mode\":\"${rika.live.mode_name(snap.mode)}\",\"play\":${rika.protocol.json_text(rika.play.play_trace(s))},\"pose\":\"${snap.pose}\",\"veil\":${s.veil}}\n")
+    (pose, drift)
+}
+
+/// The pet as it runs, from its first frame, with something happening at 0.5 s.
+fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+    let (x, y) = s.pet.anchor()
+    let self_at = (0i32, 0i32)
+    // `lines`: what a file says, `seconds json` in each line; `RIKA_STUNT` seats her first, `RIKA_WINDOW` puts a window there.
+    let said: Vec<(f32, str)> = []
+    let hands: Vec<Hand> = []
+    let needs_bones = false
+    for l in (std.sys.Fs.read_text(env("RIKA_LINES")) ?? "").lines() {
+        let .Some(cut) = (try l.find(" ")).ok() else { continue }
+        let .Ok(at) = try std.num.parse_f64(l[0..cut]) else { continue }
+        // Counted in whole sixtieths of a second.
+        let when = (at.to_f32() * 60.0).to_u64().to_f32() / 60.0
+        let what = l[cut + 1..l.len()].clone()
+        needs_bones = needs_bones || what.starts_with("hand") || what.contains("\"crew\"")
+        // `hand x y [down|up]` moves a pointer that is not his: straight from one to the next.
+        if what.starts_with("hand ") {
+            let p: Vec<str> = [v.clone() for v in what.split(" ")]
+            if p.len() >= 3 { hands.push(Hand { at: when, x: (std.num.parse_f64(p[1]) ?? 0.0).to_f32(), y: (std.num.parse_f64(p[2]) ?? 0.0).to_f32(), what: rika.live.nth(p, 3, "") }) }
+        }
+        said.push((when, what))
+    }
+    // What she plays with is held by her bones, and the crew goes to them: the film has to know where they are.
+    let path = env("RIKA_TRACE")
+    let trace: Vec<Trace> = []
+    if path.len() > 0 || (story == "lines" && needs_bones) { if move rika.run.first_character(s.root, s.blender.all, w.lib) is .Some(found) { let (_, model, _) = move found; trace.push(Trace { model, rig: rika.vrm.RigFrame {}, lines: "", path }) } }
+    let hz = (std.num.parse_f64(env("RIKA_HZ")) ?? 60.0).to_f32()
+    let done: f32 = -1.0
+    let pressed = false
+    let frames = std.f32.round(seconds * hz).to_u64()
+    for frame in 0..frames {
+        let now = frame.to_f32() / hz
+        // The stories count in sixtieths of a second.
+        let i = (now * 60.0 + 0.01).to_u64()
+        match story {
+            "walk" => { if i == 0 { s.pet.set_forced_behavior(.ForceWalk) } }
+            "go-right" | "go-left" | "go-edge" => {
+                if i == 6 {
+                    let gait = env("RIKA_WALK")
+                    let (at, facing) = match story { "go-right" => (900.0f32, 1i8), "go-left" => (1300.0f32, -1i8), _ => (1900.0f32, 1i8) }
+                    s.pet.show_walk(at, if gait.len() > 0 { gait } else { "stroll" }, facing, if story == "go-edge" { 3000.0 } else { 260.0 })
+                }
+            }
+            "lines" => {
+                // `RIKA_FILM` is where the film is, `x y w h`, then `full` when it fills the screen and `right` to seat her on that end.
+                let scene = env("RIKA_FILM")
+                if i == 6 && scene.len() > 0 {
+                    let n = numbers(scene)
+                    if n.len() != 4 { return }
+                    rika.sofa.pretend(w.sofa, rika.sofa.Scene { game: false, rect: rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }, full: scene.contains("full"), wanted: true })
+                    if scene.contains("right") { s.couch.pretend_right() }
+                    s.pet.set_environment(s.floor_of(w, s.screen), 1.0)
+                } else {
+                    let window = env("RIKA_WINDOW")
+                    if i == 0 && window.len() > 0 {
+                        let n = numbers(window)
+                        if n.len() != 4 { return }
+                        s.cached_candidates = [rika.pet_state.WindowCandidate { id: 9, rect: rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true, true] }]
+                        s.pet.sync_window_candidates(s.cached_candidates)
+                    }
+                    if i == 0 && env("RIKA_STUNT").len() > 0 {
+                        let (how, edge, from) = stunt_of("hop 300")
+                        s.pet.show_climb(how, 1000.0, edge, from)
+                    }
+                    for l in said {
+                        if l.0 > now + 0.0001 || l.0 <= done { continue }
+                        let what = l.1.clone()
+                        if what.starts_with("file ") { rika.parcel.give_file(mut s, w.net, [what[5..what.len()].clone()]) }
+                        else if what.starts_with("quiet ") { s.pet.tire() }
+                        else if what.starts_with("over ") { rika.parcel.sees_file(mut s, what == "over 1") }
+                        else if what.starts_with("hand ") {}
+                        else if what == "busy typing" { s.typed_at = now.to_f64() }
+                        else if what.starts_with("busy ") { s.told.busy = if what == "busy call" { "call" } else { "full" } }
+                        else { line(mut s, w, what) }
+                    }
+                    if hands.len() > 0 {
+                        let next = hands.len()
+                        for k in 0..hands.len() { if hands[k].at > now + 0.0001 { next = k; break } }
+                        let (a, b) = (if next > 0 { next - 1 } else { 0 }, std.num.min(next, hands.len() - 1))
+                        let k = if hands[b].at > hands[a].at { std.f32.clamp((now - hands[a].at) / (hands[b].at - hands[a].at), 0.0, 1.0) } else { 0.0f32 }
+                        let (hx, hy) = (rika.mix(hands[a].x, hands[b].x, k), rika.mix(hands[a].y, hands[b].y, k))
+                        let cursor = (std.f32.round(hx).to_i32(), std.f32.round(hy).to_i32())
+                        s.pretend = .Some(rika.sense.Look { cursor, pressed, input: 1, front: .Some(SCENE_WORK) })
+                        for h in hands {
+                            if h.at > now + 0.0001 || h.at <= done { continue }
+                            if h.what == "down" {
+                                pressed = true
+                                std.sys.Stdio.eprintln("down ${rika.play.take_ball(mut s, h.x, h.y)}")
+                            } else if h.what == "up" {
+                                pressed = false
+                                let _ = rika.play.throw_ball(mut s)
+                            }
+                        }
+                        s.pretend = .Some(rika.sense.Look { cursor, pressed, input: 1, front: .Some(SCENE_WORK) })
+                    }
+                    done = now
+                }
+            }
+            "climb" => {
+                if i == 12 {
+                    let (how, edge, from) = stunt_of("side 620")
+                    s.pet.show_climb(how, 1000.0, edge, from)
+                }
+            }
+            "fall" => {
+                if i == 12 {
+                    let part: Vec<str> = [p.clone() for p in env("RIKA_STUNT").split(" ")]
+                    if part.len() != 4 { return }
+                    s.pet.show_fall(match part[0] { "hop" => .Hop, "gone" => .Gone, _ => .Dropped }, part[1], part[2], 1000.0, rika.live.number(part, 3, 600))
+                }
+            }
+            "carry" => {
+                if i >= 12 {
+                    // Still, a slow way to the right, shaken, still again.
+                    let t = (i - 12).to_f32() / 60.0
+                    let along = if t < 1.0 { 0.0f32 } else if t < 2.0 { 300.0 * (t - 1.0) } else { 300.0 + 170.0 * rika.sin((std.f32.min(t, 4.5) - 2.0) * 7.0) }
+                    if i == 12 { s.pet.start_drag(x, y - 200.0) }
+                    s.pet.move_drag(x + along, y - 500.0)
+                }
+            }
+            // He types where she stands; or he works elsewhere and then reaches for something behind her.
+            "type" | "reach" => {
+                if i == 0 { self_at = (x.to_i32(), y.to_i32()) }
+                let types = story == "type"
+                let typing = i % 6 == 0 && (types && i >= 60 || i < 90 && !types)
+                let cursor = if !types && i >= 120 { (self_at.0, self_at.1 - 90) } else { (200i32, 300i32) }
+                let caret: Option<rika.Rect> = if types { .Some(rika.Rect { x: self_at.0, y: self_at.1 - 60, width: 2, height: 18 }) } else { .None }
+                let before = if s.pretend is .Some(l) { l.input } else { 0u32 }
+                s.pretend = .Some(rika.sense.Look { cursor, input: before + if typing { 1 } else { 0 }, front: .Some(SCENE_WORK), caret })
+            }
+            // The microphone, from closed to answered.
+            "ear" => {
+                let voice = 0.35 + 0.4 * std.f32.abs(rika.sin(i.to_f32() * 0.31) * rika.cos(i.to_f32() * 0.093))
+                let mic: rika.audio.Mic = if i < 20 { .Off } else { .On }
+                let loud = (i >= 60 && i < 200) || (i >= 300 && i < 400)
+                s.pretend_mic = .Some((mic, if loud { voice } else { 0.0f32 }, i >= 620))
+                match i {
+                    0 => line(mut s, w, "{\"t\":\"board\",\"state\":\"trabalhando\",\"title\":\"Corrigir a fila de e-mails do painel de vendas\",\"brief\":\"Arrumando os e-mails\",\"step\":\"Rodando os testes\",\"agents\":[],\"pending\":0,\"said\":\"\",\"panel\":\"\"}")
+                    240 => line(mut s, w, "{\"t\":\"attend\",\"for\":8}")
+                    310 => line(mut s, w, "{\"t\":\"state\",\"listening\":true}")
+                    405 => line(mut s, w, "{\"t\":\"state\",\"thinking\":true}")
+                    520 => line(mut s, w, "{\"t\":\"state\"}")
+                    _ => {}
+                }
+            }
+            // Off to the panel in the middle of a sentence, and back.
+            "panel" => match i {
+                0 => { s.pretend = .Some(rika.sense.Look { cursor: (200, 300), front: .Some(SCENE_WORK) }) }
+                30 => {
+                    line(mut s, w, board("trabalhando", 0))
+                    line(mut s, w, "{\"t\":\"say\",\"id\":\"g\",\"text\":\"Vou ali no painel.\",\"emotion\":\"happy\"}")
+                }
+                90 => line(mut s, w, "{\"t\":\"home\",\"you\":false}")
+                240 => line(mut s, w, "{\"t\":\"home\",\"you\":true}")
+                _ => {}
+            }
+            "working" => { if i == 30 { line(mut s, w, board("trabalhando", 0)) } }
+            "working-start" => { if i == 0 { line(mut s, w, board("trabalhando", 0)) } }
+            "waiting" => { if i == 30 { line(mut s, w, board("esperando", 1)) } }
+            "worried" => { if i == 30 { line(mut s, w, board("sem-sinal", 0)) } }
+            "celebrate" => { if i == 30 { s.set_board_mood(.Some(rika.harness.mood_preset(.Celebrate, 1))) } }
+            "asleep" => { if i == 30 { s.set_board_mood(.Some(rika.harness.mood_preset(.Sleep, 1))) } }
+            "greeting" => {
+                if i == 30 {
+                    line(mut s, w, "{\"t\":\"say\",\"id\":\"g\",\"text\":\"Oi! Cheguei.\",\"emotion\":\"happy\"}")
+                    line(mut s, w, "{\"t\":\"gesture\",\"name\":\"wave\"}")
+                } else if i == 200 { line(mut s, w, "{\"t\":\"end\",\"id\":\"g\"}") }
+            }
+            "talk" => {
+                if i == 30 { line(mut s, w, "{\"t\":\"say\",\"id\":\"g\",\"text\":\"Os testes passaram e o banco não muda.\",\"emotion\":\"neutral\"}") } else if i == 270 { line(mut s, w, "{\"t\":\"end\",\"id\":\"g\"}") }
+            }
+            "listen" => { if i == 30 { line(mut s, w, "{\"t\":\"state\",\"listening\":true}") } }
+            "think" => { if i == 30 { line(mut s, w, "{\"t\":\"state\",\"thinking\":true}") } }
+            "reconnect" => {
+                if i == 0 || i == 200 { line(mut s, w, board("trabalhando", 0)) } else if i == 90 { s.take_message(w, .Lost) }
+            }
+            "poke" => { if i == 30 { s.pet.on_click(.Head) } }
+            "double" => { if i == 30 { s.pet.on_double_click() } }
+            "drag" => {
+                if i == 30 { s.pet.start_drag(x, y - 100.0) } else if i > 30 && i <= 150 { s.pet.move_drag(x - (i - 30).to_f32(), y - 100.0 - (i - 30).to_f32() * 1.5) } else if i == 151 {
+                    let none: Vec<rika.pet_state.WindowCandidate> = []
+                    s.pet.end_drag_with_candidates(none)
+                }
+            }
+            _ => {}
+        }
+        let _ = s.step_animation(w, 1.0 / hz, now.to_f64())
+        let shot = if trace.len() > 0 { trace[0].frame(mut s, w, i) } else { (s.evaluate_frame_pose(w.lib), s.take_drift()) }
+        if frame + 1 < frames { s.film.push(shot) }
+    }
+    for t in trace { if t.path.len() > 0 { std.sys.Fs.write(t.path, std.bytes.of_str(t.lines)) catch { e => std.sys.Stdio.eprintln("${t.path}: ${e.kind}") } } }
+    let point = env("RIKA_POINT")
+    if point.len() > 0 { s.crew.pretend_point(point) }
+    s.preview_motion = true
+    let snap = s.pet.snapshot()
+    let (rx, ry, rw, rh) = s.view.region()
+    std.sys.Stdio.eprintln("region $rx $ry $rw $rh mouth ${rika.live.mode_name(snap.mode)} ${snap.pose} canvas ${s.view.canvas.x} ${s.view.canvas.y}")
+}

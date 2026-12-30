@@ -1,0 +1,360 @@
+namespace rika.toys
+
+// What she plays with, in the triangles of her ice: the snowball, the snow that flies off it, what sticks to her face, and
+// the sheet of a file he gave her.
+
+const SHADE: rika.V3 = rika.V3 { x: 0.27, y: 0.45, z: 0.84 }
+const LIT: rika.V3 = rika.V3 { x: 0.80, y: 0.90, z: 1.0 }
+/// Around it, for it to be seen on a white page.
+const RIM: rika.V3 = rika.V3 { x: 0.16, y: 0.34, z: 0.72 }
+const SUN: rika.V3 = rika.V3 { x: -0.42, y: 0.74, z: 0.52 }
+const WHITE: rika.V3 = rika.V3 { x: 1.0, y: 1.0, z: 1.0 }
+
+/// A snowball this frame, in metres.
+@derive(Copy)
+pub struct Snowball {
+    pub at: rika.V3
+    pub r: f32
+    pub turn: f32
+    /// Pressed along `way`; below 0, drawn out along it.
+    pub squash: f32
+    pub way: rika.V3
+    /// How long the game has gone on without a slip: it takes on light.
+    pub glow: f32
+    /// One pixel, for a soft border.
+    pub pixel: f32
+    /// Round toward him, or flat on the glass.
+    pub round: bool
+}
+
+@derive(Copy, Eq)
+pub enum Bit {
+    /// A crumb of snow.
+    Crumb
+    /// Fine snow, drawn out along its way.
+    Powder
+    /// A flake that glitters.
+    Flake
+    /// A breath of cold air.
+    Mist
+}
+
+const RINGS: u64 = 6
+const SIDES: u64 = 22
+
+/// How a snowball is pressed: across its way, how thin along it and how wide beside it.
+@derive(Copy)
+struct Press { across: rika.V3, thin: f32, wide: f32 }
+
+/// A place on it, as it is turned, with the light it gets.
+priv fn point(b: Snowball, p: Press, ring: u64, i: u64) -> (rika.V3, rika.V3) {
+    let f = rika.sin(ring.to_f32() / RINGS.to_f32() * std.f32.HALF_PI)
+    let own = (i % SIDES).to_f32() / SIDES.to_f32() * std.f32.TAU
+    // Pressed by hand: never quite round.
+    let lump = 1.0 + (0.016 * rika.sin(own * 3.0 + 1.0) + 0.013 * rika.sin(own * 5.0 + 4.0) + 0.010 * rika.sin(own * 8.0)) * f
+    let (s, c) = std.f32.sin_cos(own + b.turn)
+    let x = c * f * lump
+    let y = s * f * lump
+    let z = std.f32.sqrt(std.f32.max(1.0 - f * f, 0.0))
+    let dent = 0.30 * (rika.ice.hash(0x5B, (ring * 31 + i % SIDES).to_u32()) - 0.5)
+    let light = rika.v3(x, y, z).dot(SUN) + dent
+    let flat = b.way.scale((x * b.way.x + y * b.way.y) * p.thin).add(p.across.scale((x * p.across.x + y * p.across.y) * p.wide))
+    let color = SHADE.lerp(LIT, rika.ice.smooth(light * 1.1 + 0.42)).lerp(WHITE, rika.ice.smooth(light * 1.7 - 0.55))
+    let up: f32 = if b.round { z * 0.8 } else { 0.0 }
+    (b.at.add(flat.add(rika.v3(0.0, 0.0, up)).scale(b.r)), color.lerp(RIM, 0.55 * rika.ice.smooth((f - 0.86) / 0.14)))
+}
+
+/// A little out from the middle, for the soft border.
+priv fn outward(b: Snowball, v: rika.V3) -> rika.V3 { v.add(rika.v3(v.x - b.at.x, v.y - b.at.y, 0.0).unit().scale(b.pixel).scale(1.3)) }
+
+pub fn ball(b: Snowball, clock: f32, mut out: Vec<rika.props.PropVertex>) {
+    if b.r < 0.002 { return }
+    let w = rika.ice.Work.on(mut out)
+    if b.glow > 0.01 { w.glow(rika.v3(b.at.x, b.at.y, b.at.z - 0.004), b.r * (2.1 + 0.25 * rika.sin(clock * 7.0)), rika.v3(0.16, 0.55, 1.0), 0.55 * b.glow) }
+    let press = Press { across: rika.v3(-b.way.y, b.way.x, 0.0), thin: 1.0 - b.squash, wide: 1.0 / std.f32.sqrt(std.f32.max(1.0 - b.squash, 0.4)) }
+    for ring in 0..RINGS {
+        let v0 = point(b, press, ring, 0)
+        let v1 = point(b, press, ring + 1, 0)
+        for i in 0..SIDES {
+            let v2_ = point(b, press, ring + 1, i + 1)
+            let v3_ = point(b, press, ring, i + 1)
+            w.blend([v0.0, v1.0, v2_.0], [v0.1, v1.1, v2_.1], [1.0; 3])
+            if ring > 0 { w.blend([v0.0, v2_.0, v3_.0], [v0.1, v2_.1, v3_.1], [1.0; 3]) }
+            v0 = v3_
+            v1 = v2_
+        }
+    }
+    let p = point(b, press, RINGS, 0).0
+    let p2 = outward(b, p)
+    for i in 0..SIDES {
+        let q = point(b, press, RINGS, i + 1).0
+        let q2 = outward(b, q)
+        w.raw(p, p2, q, RIM, [0.85, 0.0, 0.85])
+        w.raw(q, p2, q2, RIM, [0.85, 0.0, 0.0])
+        p = q
+        p2 = q2
+    }
+    // Grains that catch the light as it turns.
+    for i in 0..5u32 {
+        let a = rika.ice.hash(0x6A1, i * 3)
+        let c = rika.ice.hash(0x6A1, i * 3 + 1)
+        let d = rika.ice.hash(0x6A1, i * 3 + 2)
+        let (s, co) = std.f32.sin_cos(a * std.f32.TAU + b.turn)
+        let shine = rika.powi(std.f32.max(rika.sin(clock * (1.0 + c) + d * 9.0 + b.turn), 0.0), 8)
+        if shine > 0.05 { w.star(b.at.add(rika.v3(co, s, 0.0).scale(b.r).scale(0.75).scale(std.f32.sqrt(c))).add(rika.v3(0.0, 0.0, if b.round { b.r } else { 0.0 })), b.r * 0.34, d, shine) }
+    }
+    w.off(mut out)
+}
+
+/// The air it leaves behind, from where it is now back to where it was.
+pub fn streak(way: [rika.V3], r: f32, glow: f32, mut out: Vec<rika.props.PropVertex>) {
+    let n = way.len()
+    if n < 2 { return }
+    let w = rika.ice.Work.on(mut out)
+    let color = rika.v3(0.62, 0.82, 1.0).lerp(rika.v3(0.20, 0.62, 1.0), glow)
+    for i in 0..n - 1 {
+        let here = way[i]
+        let next = way[i + 1]
+        let along = here.sub(next).unit()
+        let side = rika.v3(-along.y, along.x, 0.0).scale(r)
+        let k: f32 = 1.0 - i.to_f32() / (n - 1).to_f32()
+        let k2: f32 = 1.0 - (i + 1).to_f32() / (n - 1).to_f32()
+        let a = 0.55 * k * k
+        let b = 0.55 * k2 * k2
+        for s in [-1.0f32, 1.0] {
+            let rim = here.add(side.scale(0.25 + 0.65 * k).scale(s))
+            w.raw(here, rim, next, color, [a, 0.0, b])
+            w.raw(rim, next.add(side.scale(0.25 + 0.65 * k2).scale(s)), next, color, [0.0, 0.0, b])
+        }
+    }
+    w.off(mut out)
+}
+
+/// What it throws on the floor under it: small and dark when it is near.
+pub fn shadow(at: rika.V3, r: f32, dark: f32, mut out: Vec<rika.props.PropVertex>) {
+    let w = rika.ice.Work.on(mut out)
+    for i in 0..16u64 {
+        let (s, c) = rika.ice.around(i, 16, 0.0)
+        let (s2, c2) = rika.ice.around(i + 1, 16, 0.0)
+        w.raw(at, at.add(rika.v3(c * r, s * r * 0.24, 0.0)), at.add(rika.v3(c2 * r, s2 * r * 0.24, 0.0)), rika.v3(0.01, 0.03, 0.10), [dark, 0.0, 0.0])
+    }
+    w.off(mut out)
+}
+
+/// A corner of a crumb, with the light it gets.
+priv fn corner(seed: u32, own: f32, life: f32, r: f32, i: u64) -> (rika.V3, rika.V3) {
+    let (s, c) = rika.ice.around(i % 7, 7, own + life * 3.0 * (own - 0.5))
+    let far = 0.75 + 0.5 * rika.ice.hash(seed, (i % 7).to_u32())
+    (rika.v3(c, s, 0.0).scale(r).scale(far), SHADE.lerp(WHITE, rika.ice.smooth(0.55 + 0.6 * (s * 0.8 - c * 0.5))))
+}
+
+/// `way`: metres a second. `life` from 0 to 1.
+pub fn bit(kind: Bit, at: rika.V3, way: rika.V3, r: f32, life: f32, seed: u32, mut out: Vec<rika.props.PropVertex>) {
+    let w = rika.ice.Work.on(mut out)
+    let own = rika.ice.hash(seed, 5)
+    let light = std.f32.pow(1.0 - life, 0.7)
+    match kind {
+        .Crumb => {
+            let r = r * (1.0 - 0.5 * life)
+            for i in 0..7u64 {
+                let (p, a) = corner(seed, own, life, r, i)
+                let (q, b) = corner(seed, own, life, r, i + 1)
+                w.blend([at, at.add(p), at.add(q)], [LIT, a, b], [light; 3])
+                w.raw(at.add(p), at.add(p.scale(1.35)), at.add(q), RIM, [0.5 * light, 0.0, 0.5 * light])
+                w.raw(at.add(q), at.add(p.scale(1.35)), at.add(q.scale(1.35)), RIM, [0.5 * light, 0.0, 0.0])
+            }
+        }
+        .Powder => { w.speck(at, way.scale(0.022), r, light * 0.95) }
+        .Flake => { w.star(at, r * 2.4, own + life * 2.0 * (own - 0.5), light * (0.65 + 0.35 * rika.sin(life * 22.0 + own * 9.0))) }
+        .Mist => { w.puff(at, rika.v3(r, r * 0.8, 1.0).scale(0.6 + 1.6 * life), 0.34 * (1.0 - life) * rika.ice.smooth(life * 8.0)) }
+    }
+    w.off(mut out)
+}
+
+const WHERE: [(f32, f32, f32); 9] = [(0.0, 0.085, 0.040), (0.038, 0.105, 0.032), (-0.042, 0.10, 0.034), (0.055, 0.065, 0.026), (-0.055, 0.06, 0.028), (0.012, 0.045, 0.026), (-0.02, 0.135, 0.034), (0.03, 0.15, 0.028), (-0.012, 0.02, 0.018)]
+
+/// `up` over the skin of her face.
+priv fn skin(head: (rika.V3, rika.Q, f32), x: f32, y: f32, up: f32) -> rika.V3 {
+    head.0.add(head.1.turn(rika.v3(x, y, 0.118 - 6.5 * x * x - 2.2 * (y - 0.07) * (y - 0.07) + up)).scale(head.2))
+}
+
+/// Snow on her face; `left` of it, from 1 to 0.
+pub fn on_face(head: (rika.V3, rika.Q, f32), left: f32, mut out: Vec<rika.props.PropVertex>) {
+    let w = rika.ice.Work.on(mut out)
+    for n in 0..9u64 {
+        let (x, y, r) = WHERE[n]
+        // The small ones go first.
+        let there = rika.ice.smooth((left - 0.75 * rika.ice.hash(0xFACE, n.to_u32())) * 5.0)
+        if there <= 0.02 { continue }
+        let r = r * there
+        let seed: u32 = 0xFACE ^ (y * 900.0).to_u32()
+        let middle = skin(head, x, y, 0.022)
+        let inner: [rika.V3; 13] = [rika.V3 {}; 13]
+        let outer: [rika.V3; 13] = [rika.V3 {}; 13]
+        let tone: [rika.V3; 13] = [rika.V3 {}; 13]
+        for i in 0..13u64 {
+            let (s, c) = rika.ice.around(i % 12, 12, 0.3)
+            let k = 0.8 + 0.35 * rika.ice.hash(seed, (i % 12).to_u32())
+            let near = r * 0.6 * k
+            let far = r * k
+            inner[i] = skin(head, x + c * near, y + s * near, 0.016)
+            outer[i] = skin(head, x + c * far, y + s * far, 0.0)
+            tone[i] = SHADE.lerp(WHITE, rika.ice.smooth(0.62 + 0.5 * s))
+        }
+        for i in 0..12u64 {
+            let a = tone[i].lerp(WHITE, 0.5)
+            let b = tone[i + 1].lerp(WHITE, 0.5)
+            w.blend([middle, inner[i], inner[i + 1]], [WHITE, a, b], [1.0; 3])
+            w.blend([inner[i], outer[i], inner[i + 1]], [a, tone[i], b], [1.0; 3])
+            w.blend([inner[i + 1], outer[i], outer[i + 1]], [b, tone[i], tone[i + 1]], [1.0; 3])
+        }
+    }
+    w.off(mut out)
+}
+
+priv fn circling(head: (rika.V3, rika.Q, f32), i: f32, t: f32) -> rika.V3 {
+    let (s, c) = std.f32.sin_cos(t * 4.6 + i / 5.0 * std.f32.TAU)
+    head.0.add(head.1.turn(rika.v3(0.0, 0.235, 0.0)).add(rika.v3(c * 0.19, 0.018 * rika.sin(t * 3.0 + i) - 0.035 * s, s * 0.17)).scale(head.2))
+}
+
+/// Flakes that go round her head when he made her dizzy.
+pub fn dizzy(head: (rika.V3, rika.Q, f32), t: f32, light: f32, mut out: Vec<rika.props.PropVertex>) {
+    let w = rika.ice.Work.on(mut out)
+    for n in 0..5u64 {
+        let i = n.to_f32()
+        for n in 1..4u64 { w.glow(circling(head, i, t - 0.045 * n.to_f32()), 0.016, rika.ice.LIGHT, light * 0.35 * (1.0 - n.to_f32() / 4.0)) }
+        let now = circling(head, i, t)
+        w.star(now, 0.05, t * 1.5 + i, light)
+        w.star(now, 0.032, -t * 1.5, light)
+    }
+    w.sort()
+    w.off(mut out)
+}
+
+const PAPER: rika.V3 = rika.V3 { x: 0.86, y: 0.94, z: 1.0 }
+const LOW: rika.V3 = rika.V3 { x: 0.52, y: 0.70, z: 0.95 }
+const INK: rika.V3 = rika.V3 { x: 0.06, y: 0.24, z: 0.62 }
+const ICE: rika.V3 = rika.V3 { x: 0.18, y: 0.60, z: 0.98 }
+const GOLD: rika.V3 = rika.V3 { x: 1.0, y: 0.62, z: 0.16 }
+const LEAF: rika.V3 = rika.V3 { x: 0.16, y: 0.62, z: 0.55 }
+/// Half the width and half the height of a page, and how much of its corner is folded.
+const W: f32 = 0.125
+const H: f32 = 0.165
+const FOLD: f32 = 0.05
+
+/// A sheet being built, one flat shape over the other.
+struct Page { w: rika.ice.Work, at: rika.V3, right: rika.V3, up: rika.V3, out_of: rika.V3, size: f32, layer: f32 }
+
+/// `high` at its top, `low` at its bottom.
+priv fn Page.fill(mut p: Page, points: [rika.V2], high: rika.V3, low: rika.V3, alpha: f32) {
+    p.layer += 0.0016
+    let top: f32 = std.f32.MIN
+    let bottom: f32 = std.f32.MAX
+    for v in points {
+        top = std.f32.max(top, v.y)
+        bottom = std.f32.min(bottom, v.y)
+    }
+    let tall = std.f32.max(top - bottom, 0.0001)
+    let base = p.at.add(p.out_of.scale(p.layer))
+    for i in 1..points.len() - 1 {
+        let v: [rika.V3; 3] = [rika.V3 {}; 3]
+        let c: [rika.V3; 3] = [rika.V3 {}; 3]
+        for n in 0..3u64 {
+            let q = points[if n == 0 { 0 } else { i + n - 1 }]
+            v[n] = base.add(p.right.scale(q.x).add(p.up.scale(q.y)).scale(p.size))
+            c[n] = low.lerp(high, (q.y - bottom) / tall)
+        }
+        p.w.blend(v, c, [alpha; 3])
+    }
+}
+
+/// From its left upper corner.
+priv fn Page.bar(mut p: Page, x: f32, y: f32, wide: f32, tall: f32, high: rika.V3, low: rika.V3, alpha: f32) {
+    p.fill([rika.v2(x, y), rika.v2(x + wide, y), rika.v2(x + wide, y - tall), rika.v2(x, y - tall)], high, low, alpha)
+}
+
+priv fn Page.round(mut p: Page, x: f32, y: f32, r: f32, high: rika.V3, low: rika.V3) {
+    let points: [rika.V2; 12] = [rika.V2 {}; 12]
+    for i in 0..12u64 {
+        let (s, c) = rika.ice.around(i, 12, 0.0)
+        points[i] = rika.v2(x + c * r, y + s * r)
+    }
+    p.fill(points, high, low, 1.0)
+}
+
+/// The points around the middle of a thing that is drawn several times, each turned a little more.
+priv fn turned(s: f32, c: f32, x: f32, y: f32, up: f32) -> rika.V2 { rika.v2(x * c - y * s, up + x * s + y * c) }
+
+const LINES: [f32; 6] = [0.18, 0.165, 0.18, 0.14, 0.175, 0.09]
+
+/// The sheet in her arms: `right` and `up` along it, `size` from 0 to 1.
+pub fn sheet(kind: rika.parcel.Kind, at: rika.V3, right: rika.V3, up: rika.V3, size: f32, mut out: Vec<rika.props.PropVertex>) {
+    if size < 0.02 { return }
+    let p = Page { w: rika.ice.Work.on(mut out), at, right, up, out_of: right.cross(up), size, layer: 0.0 }
+    if kind is .Folder | .Several { p.folder(kind is .Several) } else { p.page(kind) }
+    let Page { w, .. } = move p
+    w.off(mut out)
+}
+
+priv fn Page.folder(mut p: Page, several: bool) {
+    let back: [rika.V2; 8] = [rika.v2(-0.165, 0.105), rika.v2(-0.155, 0.125), rika.v2(-0.06, 0.125), rika.v2(-0.04, 0.10), rika.v2(0.155, 0.10), rika.v2(0.165, 0.09), rika.v2(0.165, -0.11), rika.v2(-0.165, -0.11)]
+    let around = back
+    for i in 0..8u64 { around[i] = rika.v2(back[i].x * 1.05, back[i].y * 1.06) }
+    p.fill(around, INK, INK, 0.9)
+    p.fill(back, ICE.lerp(INK, 0.35), ICE.lerp(INK, 0.5), 1.0)
+    p.bar(-0.135, 0.115, 0.27, 0.18, WHITE, PAPER, 1.0)
+    if several { p.fill([rika.v2(-0.12, 0.135), rika.v2(0.13, 0.15), rika.v2(0.14, -0.02), rika.v2(-0.11, -0.03)], PAPER, LOW, 1.0) }
+    p.fill([rika.v2(-0.175, 0.065), rika.v2(0.175, 0.065), rika.v2(0.163, -0.112), rika.v2(-0.163, -0.112)], ICE.lerp(rika.ice.LIGHT, 0.45), ICE, 1.0)
+    for turn in 0..3u64 {
+        let (s, c) = std.f32.sin_cos(turn.to_f32() * (std.f32.PI / 3.0))
+        p.fill([turned(s, c, -0.042, 0.005, -0.022), turned(s, c, 0.042, 0.005, -0.022), turned(s, c, 0.042, -0.005, -0.022), turned(s, c, -0.042, -0.005, -0.022)], WHITE, WHITE, 0.95)
+    }
+}
+
+priv fn Page.page(mut p: Page, kind: rika.parcel.Kind) {
+    let page: [rika.V2; 5] = [rika.v2(-W, H), rika.v2(W - FOLD, H), rika.v2(W, H - FOLD), rika.v2(W, -H), rika.v2(-W, -H)]
+    let around = page
+    for i in 0..5u64 { around[i] = rika.v2(page[i].x * 1.055, page[i].y * 1.04) }
+    p.fill(around, INK, INK, 0.9)
+    p.fill(page, WHITE, PAPER, 1.0)
+    match kind {
+        .Picture => {
+            p.bar(-0.1, 0.095, 0.2, 0.17, rika.v3(0.30, 0.68, 1.0), rika.v3(0.72, 0.90, 1.0), 1.0)
+            p.round(0.052, 0.052, 0.022, GOLD, GOLD)
+            p.fill([rika.v2(-0.1, -0.075), rika.v2(-0.045, 0.045), rika.v2(0.02, -0.075)], WHITE, LEAF, 1.0)
+            p.fill([rika.v2(-0.03, -0.075), rika.v2(0.045, 0.015), rika.v2(0.1, -0.05), rika.v2(0.1, -0.075)], WHITE, INK, 1.0)
+        }
+        .Video => {
+            p.bar(-0.1, 0.075, 0.2, 0.15, INK, INK.scale(0.5), 1.0)
+            p.fill([rika.v2(-0.028, 0.042), rika.v2(0.048, 0.0), rika.v2(-0.028, -0.042)], WHITE, rika.ice.LIGHT, 1.0)
+            for i in 0..5u64 {
+                for y in [0.071f32, -0.061] { p.bar(-0.09 + 0.04 * i.to_f32(), y, 0.02, 0.01, rika.ice.LIGHT, rika.ice.LIGHT, 0.9) }
+            }
+        }
+        .Audio => {
+            p.round(-0.035, -0.055, 0.03, ICE, INK)
+            p.round(0.052, -0.035, 0.03, ICE, INK)
+            p.bar(-0.017, 0.07, 0.013, 0.125, ICE, INK, 1.0)
+            p.bar(0.069, 0.09, 0.013, 0.125, ICE, INK, 1.0)
+            p.fill([rika.v2(-0.017, 0.082), rika.v2(0.082, 0.105), rika.v2(0.082, 0.072), rika.v2(-0.017, 0.049)], ICE, ICE, 1.0)
+        }
+        .Program => {
+            for i in 0..8u64 {
+                let (s, c) = rika.ice.around(i, 8, 0.0)
+                p.fill([turned(s, c, 0.03, 0.015, 0.0), turned(s, c, 0.078, 0.011, 0.0), turned(s, c, 0.078, -0.011, 0.0), turned(s, c, 0.03, -0.015, 0.0)], INK, ICE, 1.0)
+            }
+            p.round(0.0, 0.0, 0.056, ICE, INK)
+            p.round(0.0, 0.0, 0.024, PAPER, PAPER)
+        }
+        .Archive => {
+            for i in 0..9u64 { p.bar(if i % 2 == 0 { -0.022 } else { 0.0 }, 0.16 - 0.022 * i.to_f32(), 0.022, 0.014, INK, INK, 1.0) }
+            p.bar(-0.03, -0.04, 0.06, 0.065, ICE, INK, 1.0)
+            p.bar(-0.012, -0.065, 0.024, 0.026, PAPER, PAPER, 1.0)
+        }
+        .Document | .Other | .Folder | .Several => {
+            p.bar(-0.09, 0.105, 0.09, 0.02, ICE, INK, 1.0)
+            for i in 0..6u64 { p.bar(-0.09, 0.055 - 0.032 * i.to_f32(), LINES[i], 0.011, LOW.scale(0.8), LOW.scale(0.8), 1.0) }
+        }
+    }
+    p.fill([rika.v2(W - FOLD, H), rika.v2(W - FOLD, H - FOLD), rika.v2(W, H - FOLD)], LOW, LOW.scale(0.7), 1.0)
+}

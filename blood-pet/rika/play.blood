@@ -1,0 +1,1175 @@
+/// She plays with him: a snowball that goes from hand to hand, his pointer when he teases her with it, and a file he leaves
+/// in her arms. Nothing here ever moves his pointer, and all of it ends when he goes back to work.
+namespace rika.play
+
+/// He is here, near her and idle: now and then she asks for a game, this many seconds apart.
+const OWN_FIRST: f32 = 1500.0
+const OWN_LAST: f32 = 3300.0
+const OWN_QUIET_SEC: f64 = 240.0
+/// Without his hand in it a game does not last.
+const IGNORED_SEC: f32 = 24.0
+const LONGEST_SEC: f32 = 260.0
+const MOST_BALLS: u32 = 8
+const MOST_BITS: u64 = 260
+/// How near his click has to be, in points: to take the ball, and to catch it in the air.
+const GRAB: f32 = 27.0
+const CATCH: f32 = 54.0
+/// She needs this long to see where it goes.
+const REACT_SEC: f32 = 0.17
+/// Her hands set out this long before the ball is there.
+const REACH_SEC: f32 = 0.34
+pub const MAKE_SEC: f32 = 1.9
+/// It is done, before her arms come down again.
+const MADE_SEC: f32 = 1.6
+/// Steps of its way that are still seen behind it.
+const STREAK: u64 = 26
+pub const RELEASE_SEC: f32 = 0.47
+pub const THROW_SEC: f32 = 1.05
+pub const PICK_SEC: f32 = 0.45
+/// Height of the middle of her head over the floor until it is seen, and how much higher her hands go.
+pub const HEAD: f32 = 172.0
+const ARMS_UP: f32 = 34.0
+const MOST_LEAP: f32 = 105.0
+
+const RADIUS: f32 = rika.ball.RADIUS
+const STEP: f32 = rika.ball.STEP
+const TAU: f32 = 6.2831855
+const ONE: rika.Q = rika.Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+priv fn nowhere() -> (rika.V3, rika.Q, f32) { (rika.ZERO, ONE, 1.0) }
+priv fn origin() -> (f32, f32) { (0.0, 0.0) }
+
+/// Where parts of her were drawn, in the world she stands in.
+@derive(Copy)
+pub struct Body {
+    pub seen: bool = false
+    pub palms: [rika.V3; 2] = [rika.V3 {}; 2]
+    pub head: (rika.V3, rika.Q, f32) = nowhere()
+    pub chest: (rika.V3, rika.Q, f32) = nowhere()
+}
+
+@derive(Copy)
+priv struct Fleck {
+    kind: rika.toys.Bit
+    at: (f32, f32)
+    v: (f32, f32)
+    age: f32
+    life: f32
+    r: f32
+    seed: u32
+}
+
+@derive(Copy, Eq)
+priv enum Held {
+    Both
+    One(u64)
+}
+
+@derive(Copy, Eq)
+priv enum Scene {
+    /// Down from her window first.
+    Down
+    Make
+    /// In her hand, for him to take.
+    Offer
+    His
+    /// His throw.
+    Flight
+    /// It hit her face.
+    Struck
+    Caught
+    Throw
+    /// Her throw, on its way to his pointer.
+    Return
+    /// On the floor after a miss, or in pieces.
+    Loose
+    Fetch
+    Bye
+}
+
+priv fn scene_name(s: Scene) -> str {
+    match s {
+        .Down => "Down"
+        .Make => "Make"
+        .Offer => "Offer"
+        .His => "His"
+        .Flight => "Flight"
+        .Struck => "Struck"
+        .Caught => "Caught"
+        .Throw => "Throw"
+        .Return => "Return"
+        .Loose => "Loose"
+        .Fetch => "Fetch"
+        .Bye => "Bye"
+    }
+}
+
+@derive(Copy, Eq)
+priv enum How {
+    Catch
+    Miss
+    Face
+}
+
+/// What she means to do about a throw: where the ball will be, when, and where she stands then.
+@derive(Copy)
+priv struct Plan {
+    how: How
+    t: f32
+    at: (f32, f32)
+    stand: f32
+    leap: f32
+    went: bool = false
+    leapt: bool = false
+    reached: bool = false
+}
+
+priv struct Game {
+    scene: Scene
+    t: f32 = 0.0
+    age: f32 = 0.0
+    ignored: f32 = 0.0
+    ball: rika.ball.Ball = rika.ball.Ball {}
+    whole: bool = false
+    /// 0 to 1 while she makes it, and back when it melts.
+    grown: f32 = 0.0
+    /// She has it, and how.
+    hers: bool = false
+    held: Held = .Both
+    /// From where it was to where her hands have it.
+    slip: (f32, f32) = origin()
+    rally: u32 = 0
+    balls: u32 = 0
+    /// Since it left a hand, and the ground it covered since the last snow it lost.
+    air: f32 = 0.0
+    shed: f32 = 0.0
+    /// Where it was in the last steps, the newest first.
+    path: [(f32, f32); 26] = [origin(); 26]
+    path_len: u64 = 0
+    plan: Option<Plan> = .None
+    did: bool = false
+    /// The second part of what she does has begun: down on it, to pick it up.
+    bent: bool = false
+    /// Which way it was going when it hit her.
+    side: f32 = 1.0
+    /// She throws the next one as soon as she has it.
+    keen: bool = false
+    lobs: u32 = 0
+}
+
+priv fn Game.go(mut g: Game, scene: Scene) {
+    g.scene = scene
+    g.t = 0.0
+    g.did = false
+    g.bent = false
+}
+
+priv fn Game.flies(g: Game) -> bool { g.whole && !g.hers && g.scene != .His }
+
+priv fn Game.glow(g: Game) -> f32 { std.f32.clamp((g.rally.to_f32() - 2.0) / 6.0, 0.0, 1.0) }
+
+pub struct Play {
+    priv game: Option<Game> = .None
+    pub chase: rika.chase.Chase = rika.chase.Chase.new()
+    pub parcel: Option<rika.parcel.Parcel> = .None
+    pub over: bool = false
+    pub body: Body = Body {}
+    /// Where the sheet in her arms is on the desktop: two corners of it.
+    pub sheet: Option<((f32, f32), (f32, f32))> = .None
+    priv bits: Vec<Fleck> = []
+    pub look: rika.sense.Look = rika.sense.Look {}
+    /// His button went down since the last frame.
+    priv clicked: bool = false
+    /// Where his pointer was: seconds and place.
+    priv trail: Vec<(f32, (f32, f32))> = []
+    priv clock: f32 = 0.0
+    priv spare: f32 = 0.0
+    /// How far between two steps this frame is.
+    priv part: f32 = 1.0
+    priv seed: u32
+    priv snow_on_face: f32 = 0.0
+    pub stars: f32 = 0.0
+    /// `x5`, where it goes up from, and since when.
+    priv count: Option<(u32, (f32, f32), f32)> = .None
+    priv next_own: f32 = OWN_FIRST
+    /// Seconds in which he wants quiet.
+    pub hushed: f32 = 0.0
+    /// The run of the movement this module gave her last.
+    priv way: Option<u64> = .None
+    priv walls: rika.ball.Walls = rika.ball.Walls {}
+    priv walls_at: f32 = -10.0
+}
+
+pub fn Play.new(seed: u32) -> Play { Play { seed: seed | 1 } }
+
+@overflow(wrap)
+pub fn Play.rand(mut p: Play) -> f32 {
+    p.seed = p.seed * 1_664_525 + 1_013_904_223
+    (p.seed >> 8).to_f32() / 16_777_216.0
+}
+
+/// There is a game with the ball.
+pub fn Play.has_game(p: Play) -> bool { p.game.is_some() }
+
+/// She is at a game with him.
+pub fn Play.is_on(p: Play) -> bool { p.game.is_some() || p.chase.is_on() || p.over }
+
+/// Something of it moves on the screen.
+pub fn Play.moves(p: Play) -> bool {
+    p.is_on() || !p.bits.is_empty() || p.count.is_some() || (if p.parcel is .Some(one) { one.moves() } else { false })
+}
+
+pub fn Play.is_fast(p: Play) -> bool { if p.game is .Some(g) { (g.flies() && !g.ball.rests) || g.scene == .His } else { false } }
+
+pub fn Play.sees(mut p: Play, look: rika.sense.Look) {
+    p.clicked = look.pressed && !p.look.pressed
+    p.look = look
+}
+
+pub fn Play.has_him(p: Play) -> bool { if p.game is .Some(g) { g.scene == .His } else { false } }
+
+pub fn Play.pointer(p: Play) -> (f32, f32) { (p.look.cursor.0.to_f32(), p.look.cursor.1.to_f32()) }
+
+/// What of hers is under his pointer: the ball, on its own way too, or the sheet in her arms.
+pub fn Play.takes(p: Play, x: i32, y: i32, scale: f32) -> bool {
+    let at = (x.to_f32(), y.to_f32())
+    let on_sheet = if p.sheet is .Some(r) { at.0 >= r.0.0 && at.0 <= r.1.0 && at.1 >= r.0.1 && at.1 <= r.1.1 } else { false }
+    on_sheet || p.has_him() || p.can_take(at, scale)
+}
+
+priv fn Play.can_take(p: Play, at: (f32, f32), scale: f32) -> bool {
+    let .Some(g) = p.game else { return false }
+    let far = std.f32.hypot(g.ball.at.0 - at.0, g.ball.at.1 - at.1)
+    let near: f32 = if g.scene == .Return && !g.ball.rests { CATCH } else { GRAB }
+    g.whole && far < near * scale && (g.flies() || g.scene == .Offer)
+}
+
+/// How fast his hand goes, over the last moments.
+pub fn Play.hand_speed(p: Play) -> (f32, f32) {
+    let from: f32 = p.clock - 0.075
+    let n: f32 = 0.0
+    for one in p.trail { if one.0 >= from { n += 1.0 } }
+    if n < 2.0 { return (0.0, 0.0) }
+    let mt: f32 = 0.0
+    let mx: f32 = 0.0
+    let my: f32 = 0.0
+    for one in p.trail {
+        if one.0 < from { continue }
+        mt += one.0 / n
+        mx += one.1.0 / n
+        my += one.1.1 / n
+    }
+    let t2: f32 = 0.0
+    let tx: f32 = 0.0
+    let ty: f32 = 0.0
+    for one in p.trail {
+        if one.0 < from { continue }
+        let t: f32 = one.0 - mt
+        t2 += t * t
+        tx += t * (one.1.0 - mx)
+        ty += t * (one.1.1 - my)
+    }
+    if t2 <= 0.0 { (0.0, 0.0) } else { (tx / t2, ty / t2) }
+}
+
+pub fn Play.fleck(mut p: Play, kind: rika.toys.Bit, at: (f32, f32), v: (f32, f32), life: f32, r: f32) {
+    if p.bits.len() < MOST_BITS {
+        let seed = p.seed
+        let _ = p.rand()
+        p.bits.push(Fleck { kind, at, v, age: 0.0, life, r, seed })
+    }
+}
+
+priv fn Play.between(mut p: Play, a: f32, b: f32) -> f32 { a + (b - a) * p.rand() }
+
+/// Snow that flies from here, `out` first and along with `v`.
+priv fn Play.burst(mut p: Play, from: (f32, f32), out: (f32, f32), v: (f32, f32), power: f32, scale: f32) {
+    let count: f32 = 5.0 + 26.0 * power
+    for i in 0..count.to_u32() {
+        let turn = p.between(-1.35, 1.35)
+        let (s, c) = std.f32.sin_cos(turn)
+        let fast: f32 = p.between(60.0, 180.0 + 420.0 * power) * scale
+        let way = ((out.0 * c - out.1 * s) * fast + v.0 * 0.22, (out.1 * c + out.0 * s) * fast + v.1 * 0.12)
+        let dx: f32 = p.between(-6.0, 6.0) * scale
+        let dy: f32 = p.between(-6.0, 6.0) * scale
+        let at = (from.0 + dx, from.1 + dy)
+        let which = i % 5
+        if which < 2 {
+            let life = p.between(0.35, 0.85)
+            let size = p.between(0.012, 0.020 + 0.026 * power)
+            p.fleck(.Crumb, at, way, life, size)
+        } else if which == 4 && power > 0.3 {
+            let life = p.between(0.5, 1.1)
+            p.fleck(.Flake, at, (way.0 * 0.7, way.1 * 0.7), life, 0.016)
+        } else {
+            let life = p.between(0.25, 0.6)
+            let size = p.between(0.008, 0.018)
+            p.fleck(.Powder, at, (way.0 * 1.25, way.1 * 1.25), life, size)
+        }
+    }
+    let puffs: f32 = 1.0 + 5.0 * power
+    for _ in 0..puffs.to_u32() {
+        let x: f32 = out.0 * 60.0 * scale + p.between(-70.0, 70.0) * scale
+        let y: f32 = out.1 * 60.0 * scale + p.between(-40.0, 40.0) * scale
+        let size = p.between(0.05, 0.07 + 0.10 * power)
+        p.fleck(.Mist, from, (x, y), 0.55, size)
+    }
+}
+
+priv fn Play.step_bits(mut p: Play, scale: f32) {
+    let floor = p.walls.floor
+    for b in mut p.bits {
+        b.age += STEP
+        let g: f32 = 0.0
+        let drag: f32 = 0.0
+        match b.kind {
+            .Crumb => {
+                g = 1300.0
+                drag = 0.6
+            }
+            .Powder => {
+                g = 700.0
+                drag = 2.6
+            }
+            .Flake => {
+                g = 120.0
+                drag = 2.4
+            }
+            .Mist => {
+                g = -20.0
+                drag = 3.0
+            }
+        }
+        let slow: f32 = 1.0 - drag * STEP
+        b.v = (b.v.0 * slow, (b.v.1 + g * scale * STEP) * slow)
+        b.at = (b.at.0 + b.v.0 * STEP, b.at.1 + b.v.1 * STEP)
+        if floor > 0.0 && b.at.1 > floor - 1.0 && b.kind != .Mist {
+            b.at = (b.at.0, floor - 1.0)
+            b.v = (b.v.0 * 0.9, 0.0)
+        }
+    }
+    p.bits.retain({ b => b.age < b.life })
+}
+
+// ------------------------------------------------------------------------------ places
+
+/// Where she stands on the desktop, in pixels.
+pub fn stand(s: rika.live.State) -> (f32, f32) { (s.view.canvas.x.to_f32() + s.view.stand.0, s.view.canvas.y.to_f32() + s.view.stand.1) }
+
+pub fn to_world(s: rika.live.State, at: (f32, f32)) -> rika.V3 {
+    let on = stand(s)
+    rika.v3((at.0 - on.0) / s.view.k, s.view.lens.floor + (on.1 - at.1) / s.view.k, 0.0)
+}
+
+/// Where a place of her world is seen on the desktop.
+pub fn to_screen(s: rika.live.State, at: rika.V3) -> (f32, f32) {
+    let on = stand(s)
+    let near: f32 = s.view.lens.eye_z / std.f32.max(s.view.lens.eye_z - at.z, 0.5)
+    let x: f32 = at.x * near
+    let y: f32 = s.view.lens.eye_y + (at.y - s.view.lens.eye_y) * near
+    (on.0 + x * s.view.k, on.1 - (y - s.view.lens.floor) * s.view.k)
+}
+
+priv fn in_hand(s: rika.live.State, held: Held) -> rika.V3 {
+    let palms = s.play.body.palms
+    match held {
+        .Both => palms[0].add(palms[1]).scale(0.5)
+        .One(side) => palms[side]
+    }
+}
+
+/// `at` on the axes of a bone, in the world.
+pub fn on_bone(bone: (rika.V3, rika.Q, f32), at: rika.V3) -> rika.V3 { bone.0.add(bone.1.turn(at).scale(bone.2)) }
+
+/// The middle of her head over the floor, in points.
+priv fn head_height(s: rika.live.State) -> f32 {
+    if !s.play.body.seen || !s.pet.is_ready() { return HEAD }
+    let at = to_screen(s, on_bone(s.play.body.head, rika.v3(0.0, 0.09, 0.0)))
+    std.f32.clamp((s.pet.work_area().bottom().to_f32() - at.1) / s.scale.to_f32(), 120.0, 230.0)
+}
+
+/// A place of her world in the metres and on the axes of her chest that `move` speaks in.
+priv fn from_chest(s: rika.live.State, at: rika.V3) -> rika.V3 {
+    let (place, turn, fit) = s.play.body.chest
+    turn.inv().turn(at.sub(place)).scale(1.0 / std.f32.max(fit * s.blender.free.size(), 0.001))
+}
+
+pub fn her_middle(s: rika.live.State) -> f32 { s.pet.anchor().0 }
+
+/// Whatever can be asked of her feet is only asked in the small mode.
+priv fn is_small(s: rika.live.State) -> bool { !s.stream.stage.big && !s.stream.switching() }
+
+// ------------------------------------------------------------------------------ her acting
+
+pub fn act_play(mut s: rika.live.State, move way: rika.free.Move) { s.play.way = .Some(s.blender.play_on(move way)) }
+
+/// The movement this module gave her last still goes on.
+pub fn acts(s: rika.live.State) -> bool { if s.play.way is .Some(run) { s.blender.free.plays(run) } else { false } }
+
+pub fn feel(mut s: rika.live.State, kind: rika.protocol.EmotionKind) { s.conv.handle(.Emotion { kind, intensity: 0.9 }) }
+
+pub fn gesture(mut s: rika.live.State, kind: rika.protocol.GestureKind) { s.conv.handle(.Gesture(kind)) }
+
+// ------------------------------------------------------------------------------ the game
+
+/// He asked for it, or she did.
+pub fn play_ball(mut s: rika.live.State, net: rika.companion.Link) -> Result<(), str> {
+    if !is_small(s) { return .Err("no modo grande") }
+    // Asked for, it wins over the quiet he wanted before.
+    s.play.hushed = 0.0
+    if must_stop(s, std.f64.INFINITY) || s.play.has_him() { return .Err("agora não") }
+    if s.play.game.is_some() { return .Ok(()) }
+    rika.show.end_show(mut s, net, "outro pedido")
+    rika.chase.end_chase(mut s)
+    s.pet.notify_user_activity()
+    s.play.game = .Some(Game { scene: .Down })
+    .Ok(())
+}
+
+/// He went back to something else: the ball falls apart where it is, and she lets it go.
+pub fn end_play(mut s: rika.live.State) {
+    rika.chase.end_chase(mut s)
+    if std.mem.replace(mut s.play.game, Option<Game>.None) is .Some(g) {
+        if g.whole { s.play.burst(g.ball.at, (0.0, -1.0), (0.0, 0.0), 0.3, s.scale.to_f32()) }
+        if acts(s) { s.blender.free.end() }
+    }
+}
+
+pub fn tell(net: rika.companion.Link, what: str, result: str, count: u32) {
+    rika.companion.send(net, rika.protocol.played_line(what, result, count, .None))
+}
+
+/// He is busy, or she is not there.
+pub fn must_stop(s: rika.live.State, now: f64) -> bool {
+    let busy = s.told.busy == "call" || s.told.busy == "full" || s.told.busy == "game" || s.told.busy == "away"
+    busy || s.manners.hide || s.elsewhere || s.stream.away || s.going.is_some() || !is_small(s) || s.drag_active || s.pet.snapshot().dragging
+        || s.pet.is_paused() || s.play.hushed > 0.0 || now - s.typed_at < 0.2
+}
+
+/// He clicked on something that is not hers, and not because he reached for the ball.
+priv fn works_again(s: rika.live.State) -> bool {
+    let at = s.play.pointer()
+    let scale = s.scale.to_f32()
+    if !s.play.clicked || s.play.has_him() || s.play.over { return false }
+    let body = s.pet.body_at(s.pet.floor().0)
+    let on_her = at.0 >= body.x.to_f32() && at.0 <= body.right().to_f32() && at.1 >= body.y.to_f32() && at.1 <= body.bottom().to_f32()
+    let for_it = if s.play.game is .Some(g) { g.whole && std.f32.hypot(g.ball.at.0 - at.0, g.ball.at.1 - at.1) < 240.0 * scale } else { false }
+    !on_her && !for_it
+}
+
+pub fn step_play(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, dt: f32, now: f64) needs { rika.win32.Sys, rika.parcel.Sys } {
+    s.play.clock = (s.play.clock + dt) % 36_000.0
+    s.play.hushed = std.f32.max(s.play.hushed - dt, 0.0)
+    let clock = s.play.clock
+    let pointer = s.play.pointer()
+    s.play.trail.retain({ one => one.0 <= clock && clock - one.0 < 0.3 })
+    s.play.trail.push((clock, pointer))
+
+    if s.play.is_on() && (must_stop(s, now) || works_again(s)) { end_play(mut s) }
+    if !s.play.moves() { ask_to_play(mut s, lib, net, dt, now) }
+    rika.chase.mind_pointer(mut s, lib, net, dt, now)
+    rika.parcel.step_parcel(mut s, lib, net, dt)
+    if s.play.count is .Some(c) { s.play.count = if c.2 < 0.95 { .Some((c.0, c.1, c.2 + dt)) } else { .None } }
+    s.play.stars = std.f32.max(s.play.stars - dt, 0.0)
+    if s.play.game.is_none() && s.play.bits.is_empty() {
+        s.play.spare = 0.0
+        return
+    }
+
+    if clock - s.play.walls_at > 0.25 || clock < s.play.walls_at {
+        s.play.walls_at = clock
+        // Looked for again only while the ball can meet them.
+        let flies = if s.play.game is .Some(g) { g.flies() } else { false }
+        if !s.headless && flies { s.cached_candidates = rika.win32.find_sit_candidates(s.my_pid, s.screen.work, s.screen.scale) }
+        s.play.walls = rika.ball.Walls.new(s.screen.bounds, s.screen.work, s.cached_candidates)
+    }
+    let game = std.mem.replace(mut s.play.game, Option<Game>.None)
+    s.play.spare += std.f32.min(dt, 0.1)
+    let scale = s.scale.to_f32()
+    if move game is .Some(g) {
+        while s.play.spare >= STEP {
+            s.play.spare -= STEP
+            s.play.step_bits(scale)
+            step_ball(mut s, mut g)
+        }
+        s.play.part = s.play.spare / STEP
+        if run_game(mut s, lib, net, mut g, dt) { s.play.game = .Some(g) }
+    } else {
+        while s.play.spare >= STEP {
+            s.play.spare -= STEP
+            s.play.step_bits(scale)
+        }
+        s.play.part = s.play.spare / STEP
+    }
+}
+
+/// He is idle and near, and nothing goes on: once in a long while she would like to play.
+priv fn ask_to_play(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, dt: f32, now: f64) {
+    s.play.next_own -= dt
+    if s.play.next_own > 0.0 { return }
+    let near = (s.play.pointer().0 - her_middle(s)).abs() < 620.0 * s.scale.to_f32()
+    let here = if s.idle_and_hour is .Some(h) { h.0 < 12 && h.1 >= 8 && h.1 < 23 } else { false }
+    let free = s.told.busy.is_empty() && !s.manners.calm && now - s.typed_at > OWN_QUIET_SEC && !s.conv.is_active() && !s.card_shown && s.play.parcel.is_none()
+    if near && here && free && s.pet.is_ready() && s.blender.at_ease(lib) && !must_stop(s, now) {
+        let dice = s.play.rand()
+        s.play.next_own = OWN_FIRST + (OWN_LAST - OWN_FIRST) * dice
+        let _ = play_ball(mut s, net)
+    } else {
+        s.play.next_own = 5.0
+    }
+}
+
+priv fn step_ball(mut s: rika.live.State, mut g: Game) {
+    let scale = s.scale.to_f32()
+    g.air += STEP
+    if g.hers || !g.whole {
+        g.path_len = 0
+    } else {
+        g.path_len = std.num.min<u64>(g.path_len + 1, STREAK)
+        let i = g.path_len - 1
+        while i > 0 {
+            g.path[i] = g.path[i - 1]
+            i -= 1
+        }
+        g.path[0] = g.ball.at
+    }
+    if g.scene == .His {
+        // It hangs a little behind his hand: it has weight.
+        let to = s.play.pointer()
+        let ease: f32 = 1.0 - std.f32.exp(-STEP * 62.0)
+        let was = g.ball.at
+        let at = (was.0 + (to.0 - was.0) * ease, was.1 + (to.1 - was.1) * ease)
+        g.ball.settle()
+        g.ball.turn += (at.0 - was.0) / (RADIUS * scale) * 0.35
+        g.ball.was = was
+        g.ball.v = ((at.0 - was.0) / STEP, (at.1 - was.1) / STEP)
+        g.ball.at = at
+        return shed_snow(mut s, mut g, 0.35)
+    }
+    if g.hers {
+        g.slip = (g.slip.0 * (1.0 - 20.0 * STEP), g.slip.1 * (1.0 - 20.0 * STEP))
+        let at = to_screen(s, in_hand(s, g.held))
+        let turn = g.ball.turn
+        let spin: f32 = g.ball.spin * (1.0 - 9.0 * STEP)
+        g.ball.settle()
+        g.ball.hold((at.0 + g.slip.0, at.1 + g.slip.1))
+        g.ball.turn = turn + spin * STEP
+        g.ball.spin = spin
+        return
+    }
+    if !g.flies() { return }
+    match g.ball.step(s.play.walls, scale) {
+        .Some(.Bounce { out, hard }) => s.play.burst(g.ball.at, out, (0.0, 0.0), hard * 0.45, scale)
+        .Some(.Broke(out)) => return break_ball(mut s, mut g, out, 1.0)
+        .None => {}
+    }
+    shed_snow(mut s, mut g, 1.0)
+    if g.scene != .Flight { return }
+    // On her face, meant or not.
+    let body = s.play.body
+    let catches = if g.plan is .Some(p) { p.how == .Catch } else { false }
+    if body.seen && !catches && g.ball.speed() > 230.0 * scale {
+        let face = to_screen(s, on_bone(body.head, rika.v3(0.0, 0.08, 0.1)))
+        if std.f32.hypot(face.0 - g.ball.at.0, face.1 - g.ball.at.1) < (RADIUS + 15.0) * scale {
+            let v = g.ball.v
+            let speed = std.f32.max(g.ball.speed(), 1.0)
+            break_ball(mut s, mut g, (-v.0 / speed, -v.1 / speed), 0.75)
+            s.play.snow_on_face = 1.0
+            g.side = if v.0 < 0.0 { -1.0 } else { 1.0 }
+            return g.go(.Struck)
+        }
+    }
+    let .Some(plan) = g.plan else { return }
+    if plan.how != .Catch || g.air < plan.t { return }
+    let hands = to_screen(s, in_hand(s, .Both))
+    if body.seen && std.f32.hypot(hands.0 - g.ball.at.0, hands.1 - g.ball.at.1) > 62.0 * scale {
+        // She did not get there.
+        g.plan = .Some(Plan { how: .Miss, ..plan })
+        return
+    }
+    let at = g.ball.at
+    let speed = g.ball.speed()
+    g.slip = if body.seen { (at.0 - hands.0, at.1 - hands.1) } else { (0.0, 0.0) }
+    g.held = .Both
+    g.hers = true
+    let least = std.f32.max(speed, 1.0)
+    g.ball.press((g.ball.v.0 / least, g.ball.v.1 / least), 0.35 + speed / (2200.0 * scale))
+    g.ball.spin *= 0.3
+    s.play.burst(at, (0.0, -1.0), g.ball.v, std.f32.min(speed / (5200.0 * scale), 0.4), scale)
+    g.go(.Caught)
+}
+
+/// The snow it loses on its way.
+priv fn shed_snow(mut s: rika.live.State, mut g: Game, much: f32) {
+    let scale = s.scale.to_f32()
+    let speed = g.ball.speed()
+    if speed < 420.0 * scale { return }
+    g.shed += speed * STEP * much / scale
+    if g.shed < 0.0 { return }
+    // Never evenly.
+    g.shed = -3.0 - 9.0 * s.play.rand()
+    let a: f32 = s.play.rand() - 0.5
+    let b: f32 = s.play.rand() - 0.5
+    let c = s.play.rand()
+    let at = (g.ball.at.0 + a * RADIUS * 1.3 * scale, g.ball.at.1 + b * RADIUS * 1.3 * scale)
+    let v = (g.ball.v.0 * 0.16 + b * 60.0 * scale, g.ball.v.1 * 0.16 + a * 60.0 * scale)
+    if c < 0.10 {
+        s.play.fleck(.Mist, at, v, 0.45, 0.085)
+    } else if c < 0.17 + 0.4 * g.glow() {
+        s.play.fleck(.Flake, at, v, 0.75, 0.014)
+    } else if c < 0.72 {
+        s.play.fleck(.Powder, at, v, 0.24 + 0.3 * (a + 0.5), 0.011 + 0.006 * c)
+    } else {
+        s.play.fleck(.Crumb, at, v, 0.30 + 0.3 * (b + 0.5), 0.008 + 0.012 * (a + 0.5))
+    }
+}
+
+priv fn break_ball(mut s: rika.live.State, mut g: Game, out: (f32, f32), power: f32) {
+    s.play.burst(g.ball.at, out, g.ball.v, power, s.scale.to_f32())
+    g.whole = false
+    g.hers = false
+    g.grown = 0.0
+}
+
+// ------------------------------------------------------------------------------ his hand
+
+/// His button went down here. True when it was on the ball.
+pub fn take_ball(mut s: rika.live.State, x: f32, y: f32) -> bool {
+    let scale = s.scale.to_f32()
+    if !s.play.can_take((x, y), scale) { return false }
+    let .Some(g) = std.mem.replace(mut s.play.game, Option<Game>.None) else { return false }
+    g.ignored = 0.0
+    g.lobs = 0
+    if g.scene == .Return && !g.ball.rests {
+        // Out of the air: the rally goes on.
+        g.rally += 1
+        s.play.count = .Some((g.rally, g.ball.at, 0.0))
+        let speed = std.f32.max(g.ball.speed(), 1.0)
+        g.ball.press((g.ball.v.0 / speed, g.ball.v.1 / speed), 0.5)
+        s.play.burst(g.ball.at, (0.0, -1.0), g.ball.v, 0.12, scale)
+    } else if g.scene != .Offer {
+        g.rally = 0
+    }
+    g.plan = .None
+    g.hers = false
+    g.ball.rests = false
+    g.go(.His)
+    s.play.game = .Some(g)
+    true
+}
+
+/// He let go: it leaves with the speed of his hand.
+pub fn throw_ball(mut s: rika.live.State) -> bool needs { std.sys.Env } {
+    if !s.play.has_him() { return false }
+    let .Some(g) = std.mem.replace(mut s.play.game, Option<Game>.None) else { return false }
+    let scale = s.scale.to_f32()
+    let v = s.play.hand_speed()
+    let speed = std.f32.hypot(v.0, v.1)
+    let share = std.f32.min(rika.ball.FASTEST * scale / std.f32.max(speed, 1.0), 1.0)
+    g.ball.v = (v.0 * share, v.1 * share)
+    g.ball.spin = std.f32.clamp(g.ball.v.0 / (RADIUS * scale) * 0.35, -24.0, 24.0)
+    g.air = 0.0
+    g.ball.rests = false
+    g.go(.Flight)
+    g.plan = plan(mut s, g)
+    s.play.game = .Some(g)
+    true
+}
+
+/// Where on its way she can meet it, and whether she will.
+priv fn plan(mut s: rika.live.State, g: Game) -> Option<Plan> needs { std.sys.Env } {
+    let scale = s.scale.to_f32()
+    let head = head_height(s)
+    let dice = s.play.rand()
+    let _ = s.play.rand()
+    // Now and then she would rather leap for it than run to where it comes down.
+    let keen = s.play.rand()
+    let asked: str = std.sys.Env.var("RIKA_PLAY") ?? ""
+    let how: How = if asked == "catch" {
+        .Catch
+    } else if asked == "leap" {
+        keen = 1.0
+        .Catch
+    } else if asked == "miss" {
+        .Miss
+    } else if asked == "hit" {
+        .Face
+    } else if dice < 0.12 {
+        .Face
+    } else if dice < 0.20 + 0.012 * std.num.min<u32>(g.rally, 12).to_f32() {
+        // The longer it goes on, the harder it gets.
+        .Miss
+    } else {
+        .Catch
+    }
+    let way = rika.ball.way(g.ball, s.play.walls, scale, 3.0)
+    let there = Meeting { floor: s.play.walls.floor, middle: her_middle(s), scale, head, keen }
+    let first = there.meet(way, how)
+    if first.is_some() { first } else { there.meet(way, .Catch) }
+}
+
+@derive(Copy)
+priv struct Meeting { floor: f32, middle: f32, scale: f32, head: f32, keen: f32 }
+
+priv fn Meeting.meet(m: Meeting, way: Vec<(f32, (f32, f32), (f32, f32))>, how: How) -> Option<Plan> {
+    let best: Option<(f32, Plan)> = .None
+    let face = how == .Face
+    for one in way {
+        let t = one.0
+        let at = one.1
+        let v = one.2
+        if !(t > REACT_SEC + 0.1) { continue }
+        let high: f32 = (m.floor - at.1) / m.scale
+        let dx: f32 = (at.0 - m.middle) / m.scale
+        let leap: f32 = if face { 0.0 } else { std.f32.max(high - m.head - ARMS_UP, 0.0) }
+        let ahead: f32 = if face { dx.abs() } else { std.f32.max(dx.abs() - 24.0, 0.0) }
+        let ready: f32 = REACT_SEC + rika.sport.dash_sec(ahead) + (if leap > 0.0 { rika.sport.rise_sec(leap) + rika.sport.BEND_SEC } else { 0.0 })
+        if high < 34.0 || leap > MOST_LEAP || ready > t { continue }
+        if face && ((high - m.head).abs() > 9.0 || std.f32.hypot(v.0, v.1) < 280.0 * m.scale) { continue }
+        let cost: f32 = if face {
+            ahead * 0.004 + t * 0.6
+        } else {
+            (high - leap - 0.74 * m.head).abs() * (0.011 - 0.007 * m.keen) + ahead * 0.0045 + leap * (0.012 - 0.010 * m.keen) + t * 0.9
+        }
+        let better = if best is .Some(b) { cost < b.0 } else { true }
+        if better {
+            // When she misses she is a step off.
+            let off: f32 = if how == .Miss { if dx < 0.0 { 46.0 } else { -46.0 } } else { 0.0 }
+            let stand: f32 = if ahead > 0.0 || off != 0.0 { at.0 - (if face { 0.0 } else { std.f32.copysign(1.0, dx) * 14.0 * m.scale }) + off * m.scale } else { m.middle }
+            best = .Some((cost, Plan { how, t, at, stand, leap: leap * m.scale }))
+        }
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+
+// ------------------------------------------------------------------------------ her turn
+
+/// `f32::signum`: 1 for zero too.
+priv fn sign(x: f32) -> f32 { std.f32.copysign(1.0, x) }
+
+priv fn side_of(right: bool) -> u64 { if right { 1 } else { 0 } }
+
+priv fn is_feast(rally: u32) -> bool { rally == 5 || rally == 10 || rally == 15 || rally == 20 }
+
+/// One frame of the game. False when it is over.
+priv fn run_game(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, mut g: Game, dt: f32) -> bool {
+    g.t += dt
+    g.age += dt
+    if !(g.scene is .His | .Flight | .Struck | .Caught | .Throw | .Return) { g.ignored += dt }
+    let scale = s.scale.to_f32()
+    // Lost with the window: a button that is up holds nothing.
+    if g.scene == .His && g.t > 0.1 && !s.play.look.pressed {
+        g.ball.v = (0.0, 0.0)
+        g.go(.Flight)
+        g.air = 0.0
+    }
+    if g.ignored > IGNORED_SEC && !(g.scene is .Bye | .Down) { g.go(.Bye) }
+    let watched = if g.scene is .Offer | .Caught | .Throw | .Make { to_world(s, s.play.pointer()) } else { to_world(s, g.ball.at) }
+    s.blender.free.aim_at(.Some(watched), dt)
+    match g.scene {
+        .Down => {
+            if s.pet.is_seated() {
+                s.pet.come_down()
+            } else if s.pet.is_ready() {
+                s.pet.stand_still()
+                g.go(.Make)
+            } else if g.t > 9.0 {
+                return false
+            }
+        }
+        .Make => {
+            if !g.did {
+                g.did = true
+                g.balls += 1
+                g.held = .Both
+                g.hers = true
+                g.slip = (0.0, 0.0)
+                act_play(mut s, rika.moves.make())
+                feel(mut s, .Excited)
+            }
+            g.grown = std.f32.clamp((g.t - 0.45) / 1.05, 0.0, 1.0)
+            g.whole = g.grown > 0.0
+            if g.t > 0.2 && g.t < 1.45 && s.play.rand() < dt * 70.0 {
+                // Snow comes to her hands from all around.
+                let (sin, cos) = std.f32.sin_cos(s.play.rand() * TAU)
+                let far: f32 = (46.0 + 40.0 * s.play.rand()) * scale
+                let at = (g.ball.at.0 + cos * far, g.ball.at.1 + sin * far * 0.8)
+                let life: f32 = 0.42
+                let kind: rika.toys.Bit = if s.play.rand() < 0.5 { .Flake } else { .Powder }
+                s.play.fleck(kind, at, (-cos * far / life * 1.6, -sin * far * 0.8 / life * 1.6 - 60.0 * scale), life, 0.013)
+            }
+            if g.t >= MADE_SEC { g.go(if g.keen { Scene.Throw } else { Scene.Offer }) }
+        }
+        .Offer => {
+            let side = side_of(s.play.pointer().0 < her_middle(s))
+            if !g.did || (!acts(s) && g.t > 0.5) {
+                if !g.did { hand_over(s, mut g, .One(side)) }
+                g.did = true
+                let .One(near) = g.held else { return true }
+                act_play(mut s, rika.moves.offer(near))
+            }
+            // He does not come for it: she sends it to him.
+            if g.t > 6.5 && g.lobs < 2 && s.pet.is_ready() {
+                g.lobs += 1
+                g.go(.Throw)
+            }
+        }
+        .His => {
+            if !g.did || !acts(s) {
+                g.did = true
+                act_play(mut s, rika.moves.ready(0.3))
+            }
+            let middle = her_middle(s)
+            let away: f32 = s.play.pointer().0 - middle
+            // Not under his hand, nor so far that no throw reaches her.
+            if g.t > 0.5 && away.abs() < 90.0 * scale && s.pet.is_ready() {
+                let to: f32 = middle - sign(away) * 170.0 * scale
+                let room = s.pet.work_area()
+                let inside = to >= room.x.to_f32() + 120.0 * scale && to < room.right().to_f32() - 120.0 * scale
+                s.pet.dash(if inside { to } else { middle + sign(away) * 260.0 * scale })
+            }
+        }
+        .Flight => meet_ball(mut s, net, mut g)
+        .Struck => {
+            if !g.did {
+                g.did = true
+                act_play(mut s, rika.moves.struck(g.side))
+                tell(net, "snowball", "hit", g.rally)
+                g.rally = 0
+            }
+            if g.t >= 0.72 && g.t < 1.5 {
+                s.play.snow_on_face = std.f32.max(s.play.snow_on_face - dt / 0.85, 0.0)
+                if s.play.rand() < dt * 46.0 {
+                    let from = to_screen(s, on_bone(s.play.body.head, rika.v3(0.0, 0.1, 0.0)))
+                    let side = sign(rika.sin(g.t * 26.0))
+                    let vx: f32 = side * (170.0 + 220.0 * s.play.rand()) * scale
+                    let vy: f32 = (-190.0 + 150.0 * s.play.rand()) * scale
+                    let kind: rika.toys.Bit = if s.play.rand() < 0.6 { .Crumb } else { .Powder }
+                    s.play.fleck(kind, (from.0 + side * 12.0 * scale, from.1), (vx, vy), 0.6, 0.017)
+                }
+            } else if g.t > 1.5 {
+                s.play.snow_on_face = 0.0
+            }
+            if g.t > 2.7 && s.pet.is_ready() {
+                // Hers now.
+                g.keen = true
+                let teases = s.play.rand() < 0.6
+                feel(mut s, if teases { .Teasing } else { .Happy })
+                g.go(if g.age > LONGEST_SEC || g.balls >= MOST_BALLS { Scene.Bye } else { Scene.Make })
+            }
+        }
+        .Caught => {
+            if !g.did {
+                g.did = true
+                g.rally += 1
+                s.play.count = .Some((g.rally, g.ball.at, 0.0))
+                rejoice(mut s, g.rally)
+            }
+            // The better it goes, the faster it goes.
+            let wait: f32 = if g.rally == 5 || g.rally == 10 || g.rally == 15 { 1.5 } else { 0.95 - 0.05 * std.num.min<u32>(g.rally, 9).to_f32() }
+            if g.t > wait && s.pet.is_ready() {
+                g.go(if g.age > LONGEST_SEC { Scene.Bye } else { Scene.Throw })
+            } else if g.t > 0.42 && !g.bent && s.pet.is_ready() && !is_feast(g.rally) {
+                g.bent = true
+                act_play(mut s, rika.moves.proud(g.rally))
+            }
+        }
+        .Throw => {
+            if !g.did {
+                g.did = true
+                g.keen = false
+                // The far hand: it goes over her head to the other side.
+                let side = side_of(s.play.pointer().0 >= her_middle(s))
+                hand_over(s, mut g, .One(side))
+                s.pet.stand_still()
+                act_play(mut s, rika.moves.throw(side))
+            }
+            if g.t >= RELEASE_SEC { launch(mut s, mut g) }
+        }
+        .Return => {
+            if g.t > THROW_SEC - RELEASE_SEC && !acts(s) { act_play(mut s, rika.moves.hope()) }
+            let lost = !g.whole || g.ball.rests || g.t > 3.2 || (g.air > 0.5 && g.ball.at.1 + (RADIUS + 3.0) * scale > s.play.walls.floor)
+            if lost {
+                if g.rally > 0 { tell(net, "snowball", "missed", g.rally) }
+                feel(mut s, if g.rally > 4 { .Surprised } else { .Teasing })
+                g.rally = 0
+                g.go(.Loose)
+            }
+        }
+        .Loose => {
+            if !g.did || !acts(s) {
+                g.did = true
+                act_play(mut s, rika.moves.ready(0.35))
+            }
+            let high: f32 = (s.play.walls.floor - g.ball.at.1) / scale
+            if !g.whole && g.t > 0.9 && s.pet.is_ready() {
+                g.go(if g.balls >= MOST_BALLS || g.age > LONGEST_SEC { Scene.Bye } else { Scene.Make })
+            } else if g.whole && g.t > 1.4 && s.pet.is_ready() && (g.ball.rests || high < 60.0) {
+                if high < 70.0 {
+                    g.go(.Fetch)
+                } else if g.t > 5.0 {
+                    // On top of a window, out of her reach.
+                    break_ball(mut s, mut g, (0.0, -1.0), 0.3)
+                    g.t = 0.0
+                }
+            }
+        }
+        .Fetch => {
+            let dx: f32 = g.ball.at.0 - her_middle(s)
+            let side = side_of(g.ball.at.0 < her_middle(s))
+            if g.did {
+                if g.t > PICK_SEC + 0.3 && g.held is .One(_) { hand_over(s, mut g, .Both) }
+                if g.t > PICK_SEC + 0.55 && s.pet.is_ready() { g.go(if s.play.rand() < 0.7 { Scene.Throw } else { Scene.Offer }) }
+            } else if s.pet.is_sporting() {
+                s.pet.dash(g.ball.at.0 - sign(dx) * 27.0 * scale)
+                g.t = 0.0
+            } else if dx.abs() > 60.0 * scale {
+                s.pet.dash(g.ball.at.0 - sign(dx) * 27.0 * scale)
+                if g.t > 1.0 { g.go(.Bye) }
+            } else if !g.bent {
+                g.bent = true
+                g.held = .One(side)
+                g.t = 0.0
+                act_play(mut s, rika.moves.pick_up(side))
+            } else if g.t > PICK_SEC {
+                let at = to_screen(s, in_hand(s, g.held))
+                g.slip = (g.ball.at.0 - at.0, g.ball.at.1 - at.1)
+                g.did = true
+                g.hers = true
+            }
+        }
+        .Bye => {
+            if !g.did {
+                g.did = true
+                s.blender.free.end()
+                let name: str = match (s.play.rand() * 4.0).to_u64() % 4 {
+                    0 => "wave"
+                    1 => "bow"
+                    2 => "shrug"
+                    _ => "side_stretch"
+                }
+                if rika.protocol.GestureKind.from_name(name, lib) is .Some(kind) { gesture(mut s, kind) }
+            }
+            g.grown -= dt / 0.5
+            if s.play.rand() < dt * 40.0 && g.whole {
+                let a: f32 = s.play.rand() - 0.5
+                let b: f32 = s.play.rand() - 0.5
+                s.play.fleck(.Powder, (g.ball.at.0 + a * 16.0 * scale, g.ball.at.1 + b * 10.0 * scale), (a * 30.0 * scale, 0.0), 0.5, 0.012)
+            }
+            if g.grown <= 0.0 { return false }
+        }
+    }
+    true
+}
+
+/// From one hand to the other, or from both to one, without a jump.
+priv fn hand_over(s: rika.live.State, mut g: Game, to: Held) {
+    let a = to_screen(s, in_hand(s, g.held))
+    let b = to_screen(s, in_hand(s, to))
+    g.slip = (g.slip.0 + a.0 - b.0, g.slip.1 + a.1 - b.1)
+    g.held = to
+}
+
+/// Out of her hand, on the arc that ends at his pointer.
+priv fn launch(mut s: rika.live.State, mut g: Game) {
+    let scale = s.scale.to_f32()
+    let bounds = s.screen.bounds
+    let edge: f32 = 20.0 * scale
+    let hand = s.play.pointer()
+    let to = (std.f32.clamp(hand.0, bounds.x.to_f32() + edge, bounds.right().to_f32() - edge), std.f32.clamp(hand.1, bounds.y.to_f32() + edge, s.screen.work.bottom().to_f32() - edge))
+    let far: f32 = std.f32.hypot(to.0 - g.ball.at.0, to.1 - g.ball.at.1) / scale
+    // Slow enough for him to see it come.
+    let seconds = std.f32.clamp(0.62 + far / 2300.0 - 0.012 * std.num.min<u32>(g.rally, 10).to_f32(), 0.5, 1.35)
+    g.ball.v = rika.ball.aimed(g.ball.at, to, seconds, scale)
+    g.ball.spin = std.f32.clamp(g.ball.v.0 / (RADIUS * scale) * 0.4, -16.0, 16.0)
+    g.ball.press((0.0, 1.0), 0.0)
+    g.ball.squash = -0.12
+    g.hers = false
+    g.air = 0.0
+    g.ball.rests = false
+    g.slip = (0.0, 0.0)
+    let speed = std.f32.max(g.ball.speed(), 1.0)
+    s.play.burst(g.ball.at, (-g.ball.v.0 / speed, -g.ball.v.1 / speed), (0.0, 0.0), 0.12, scale)
+    g.go(.Return)
+}
+
+/// She has it: more of it each time.
+priv fn rejoice(mut s: rika.live.State, rally: u32) {
+    let scale = s.scale.to_f32()
+    feel(mut s, if rally == 1 || rally == 2 { .Happy } else if rally == 3 || rally == 4 { .Smug } else if rally >= 5 && rally <= 9 { .Excited } else { .Teasing })
+    if is_feast(rally) {
+        act_play(mut s, rika.moves.on_high())
+        s.pet.leap(26.0 * scale, 0.0)
+        let at = to_screen(s, in_hand(s, .Both))
+        for _ in 0..16u64 {
+            let (sin, cos) = std.f32.sin_cos(s.play.rand() * TAU)
+            let fast: f32 = 120.0 + 200.0 * s.play.rand()
+            s.play.fleck(.Flake, (at.0, at.1 - 20.0 * scale), (cos * fast * scale, sin * fast * scale), 1.1, 0.019)
+        }
+    }
+}
+
+/// His throw is in the air: she watches, runs, leaps and puts her hands where it will be.
+priv fn meet_ball(mut s: rika.live.State, net: rika.companion.Link, mut g: Game) {
+    let scale = s.scale.to_f32()
+    if !g.did {
+        g.did = true
+        act_play(mut s, rika.moves.ready(0.18))
+    }
+    let .Some(p) = g.plan else {
+        // Nowhere on its way can she be in time.
+        if g.t > 0.9 || !g.whole { g.go(.Loose) }
+        return
+    }
+    let left: f32 = p.t - g.air
+    if !p.went && g.air > REACT_SEC {
+        p.went = true
+        if (p.stand - her_middle(s)).abs() > 9.0 * scale { s.pet.dash(p.stand) }
+    }
+    if p.leap > 0.0 && !p.leapt && left <= rika.sport.rise_sec(p.leap / scale) + rika.sport.BEND_SEC {
+        p.leapt = true
+        // Up to where it is, and the rest of the way across.
+        s.pet.leap(p.leap, std.f32.clamp(p.stand - her_middle(s), -70.0 * scale, 70.0 * scale))
+    }
+    let late: f32 = if p.how == .Miss { 0.10 } else { 0.0 }
+    if p.how != .Face && !p.reached && left <= REACH_SEC - late {
+        p.reached = true
+        // Where the ball will be from where she will be.
+        let on = stand(s)
+        let place = to_world(s, (p.at.0 - (p.stand - on.0), p.at.1 + p.leap))
+        let r: f32 = RADIUS * scale / s.view.k
+        let to = from_chest(s, place.add(rika.v3(0.0, 0.0, 0.24)))
+        let size: f32 = s.blender.free.size() * s.play.body.chest.2
+        act_play(mut s, rika.moves.catch(to, r / std.f32.max(size, 0.1), std.f32.max(left, 0.12) + late, p.how == .Miss))
+    }
+    let over = left < -0.45 || (!g.whole && left < 0.1)
+    g.plan = .Some(p)
+    if over {
+        // It went by.
+        if g.rally > 0 || p.how == .Miss { tell(net, "snowball", "missed", g.rally) }
+        feel(mut s, if g.rally > 4 { .Sad } else { .Embarrassed })
+        g.rally = 0
+        g.go(.Loose)
+    }
+}
+
+// ------------------------------------------------------------------------------ drawing
+
+priv fn palm(bone: (rika.V3, rika.Q, f32), side: f32, r: f32) -> rika.V3 {
+    bone.0.add(bone.1.turn(rika.v3(0.075 * side, -0.022, 0.0).scale(bone.2).sub(rika.v3(0.0, r * 0.9, 0.0))))
+}
+
+/// What of the game goes with her body: seen by the renderer, and by the captures that trace it. It keeps where her hands
+/// are: hence `mut`.
+pub fn draw_with_her(mut s: rika.live.State, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
+    if !s.play.is_on() && s.play.parcel.is_none() && s.play.stars <= 0.0 && s.play.snow_on_face <= 0.0 {
+        s.play.sheet = .None
+        return
+    }
+    let r: f32 = RADIUS * s.scale.to_f32() / s.view.k
+    let left = bone("leftHand")
+    let right = bone("rightHand")
+    let head = bone("head")
+    let chest = bone("upperChest")
+    if chest.is_none() { chest = bone("chest") }
+    if left is .Some(l) && right is .Some(rt) && head is .Some(h) && chest is .Some(c) {
+        s.play.body = Body { seen: true, palms: [palm(l, 1.0, r), palm(rt, -1.0, r)], head: h, chest: c }
+        if s.play.snow_on_face > 0.0 { rika.toys.on_face(h, s.play.snow_on_face, mut out) }
+        if s.play.stars > 0.0 { rika.toys.dizzy(h, s.play.clock, std.f32.min(s.play.stars * 2.0, 1.0), mut out) }
+    }
+    rika.parcel.draw_sheet(mut s, mut out)
+    if s.play.game is .Some(g) {
+        if g.hers && g.whole {
+            let k: f32 = 1.0 / s.view.k
+            let at = in_hand(s, g.held).add(rika.v3(g.slip.0 * k, -g.slip.1 * k, 0.0))
+            rika.toys.ball(snowball(s, g, at, true), s.play.clock, mut out)
+        }
+    }
+}
+
+/// What of it flies about the desktop, wherever that is.
+pub fn draw_far(s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
+    let scale = s.scale.to_f32()
+    let k = s.view.k
+    if s.play.game is .Some(g) {
+        if g.whole && !g.hers {
+            let at = g.ball.seen(s.play.part)
+            let high: f32 = (s.play.walls.floor - at.1) / scale - RADIUS
+            if high < 150.0 {
+                let near: f32 = 1.0 - std.f32.max(high, 0.0) / 150.0
+                rika.toys.shadow(to_world(s, (at.0, s.play.walls.floor - 1.0)), RADIUS * scale / k * (1.9 - 0.8 * near), 0.42 * near * near, mut out)
+            }
+            if g.ball.speed() > 420.0 * scale && g.path_len > 2 {
+                let way: [rika.V3; 10] = [rika.V3 {}; 10]
+                way[0] = to_world(s, at)
+                let n: u64 = 1
+                let i: u64 = 3
+                while i < g.path_len {
+                    way[n] = to_world(s, g.path[i])
+                    n += 1
+                    i += 3
+                }
+                rika.toys.streak(way[0..n], RADIUS * scale / k, g.glow(), mut out)
+            }
+            rika.toys.ball(snowball(s, g, to_world(s, at), false), s.play.clock, mut out)
+        }
+    }
+    for b in s.play.bits {
+        rika.toys.bit(b.kind, to_world(s, b.at), rika.v3(b.v.0, -b.v.1, 0.0).scale(1.0 / k), b.r, b.age / b.life, b.seed, mut out)
+    }
+    rika.parcel.draw_flying_sheet(s, mut out)
+}
+
+priv fn snowball(s: rika.live.State, g: Game, at: rika.V3, round: bool) -> rika.toys.Snowball {
+    let scale = s.scale.to_f32()
+    let k = s.view.k
+    let speed = g.ball.speed()
+    // Drawn out by its speed, unless something just pressed it.
+    let long: f32 = if g.ball.squash.abs() < 0.03 && speed > 500.0 * scale { -std.f32.min((speed / scale - 500.0) / 9000.0, 0.2) } else { g.ball.squash }
+    let along = if long < 0.0 && speed > 1.0 { rika.v3(g.ball.v.0 / speed, -g.ball.v.1 / speed, 0.0) } else { rika.v3(g.ball.squash_way.0, -g.ball.squash_way.1, 0.0) }
+    let way = if along.len2() < 0.5 { rika.Y } else { along.unit() }
+    let grown = std.f32.clamp(g.grown, 0.0, 1.0)
+    rika.toys.Snowball { at, r: RADIUS * scale / k * grown * (2.0 - grown), turn: -g.ball.turn, squash: std.f32.clamp(long, -0.3, 0.45), way, glow: g.glow(), pixel: 1.0 / k, round }
+}
+
+pub fn draws_far(s: rika.live.State) -> bool {
+    if !s.play.bits.is_empty() { return true }
+    if s.play.game is .Some(g) { if g.whole && !g.hers { return true } }
+    if s.play.parcel is .Some(p) { p.flies() } else { false }
+}
+
+/// `x5` and where, in desktop pixels, and how much of it is there.
+pub fn rally_mark(s: rika.live.State) -> Option<(u32, (f32, f32), f32)> {
+    let .Some(c) = s.play.count else { return .None }
+    if c.0 <= 1 { return .None }
+    let t = c.2
+    let light: f32 = std.f32.min(t / 0.12, 1.0) * std.f32.clamp((0.95 - t) / 0.35, 0.0, 1.0)
+    .Some((c.0, (c.1.0, c.1.1 - (30.0 + 34.0 * (1.0 - std.f32.exp(-t * 5.0))) * s.scale.to_f32()), light))
+}
+
+priv fn num(x: f32) -> str { rika.protocol.json_f64(x.to_f64()) }
+priv fn pair(at: (f32, f32)) -> str { "[${num(at.0)},${num(at.1)}]" }
+/// As `{:?}` writes it.
+priv fn seen_as(x: f32) -> str {
+    let t = "$x"
+    if t.contains(".") || t.contains("e") || t.contains("n") { t } else { "$t.0" }
+}
+
+/// For the captures: where the ball is and what goes on.
+pub fn play_trace(s: rika.live.State) -> std.json.Value {
+    let x = num(her_middle(s))
+    let .Some(g) = s.play.game else { return rika.protocol.json_read("{\"scene\":\"${s.play.chase.name()}\",\"x\":$x}") ?? .Null }
+    let plan: str = if g.plan is .Some(p) {
+        let how: str = match p.how {
+            .Catch => "Catch"
+            .Miss => "Miss"
+            .Face => "Face"
+        }
+        "\"Plan { how: $how, t: ${seen_as(p.t)}, at: (${seen_as(p.at.0)}, ${seen_as(p.at.1)}), stand: ${seen_as(p.stand)}, leap: ${seen_as(p.leap)}, went: ${p.went}, leapt: ${p.leapt}, reached: ${p.reached} }\""
+    } else {
+        "null"
+    }
+    let hands = to_screen(s, in_hand(s, .Both))
+    let head = to_screen(s, s.play.body.head.0)
+    rika.protocol.json_read("{\"scene\":\"${scene_name(g.scene)}\",\"ball\":${pair(g.ball.seen(s.play.part))},\"v\":${pair(g.ball.v)},\"rally\":${g.rally},\"hands\":${pair(hands)},\"head\":${pair(head)},\"x\":$x,\"plan\":$plan}") ?? .Null
+}

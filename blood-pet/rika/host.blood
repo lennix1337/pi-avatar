@@ -1,15 +1,107 @@
 namespace rika
 
-/// `win/host.c`: the window and the GPU.
-extern service Host {
-    fn open(x: i32, y: i32, w: i32, h: i32, rw: i32, rh: i32, shown: u32) -> i32 = "rk_open"
-    fn picture(slot: u32, w: u32, h: u32, levels: u32, blocks: [u8]) -> i32 = "rk_picture"
-    fn part(v: [f32], i: [u32], @ptr look: [f32], skin: u32, base: u32, glow: u32, blend: u32, moves: u32) -> i32 = "rk_part"
+/// What the window heard. `x`, `y` in pixels of the canvas, `sx`, `sy` of the desktop.
+@repr(C)
+@derive(Copy)
+pub struct HostEvent {
+    /// One of the `EV_` below.
+    pub kind: i32 = 0
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub sx: i32 = 0
+    pub sy: i32 = 0
+    /// Which click of a run it is: 1, then 2 and on, the same on the press, the move and the release. In a turn of the wheel, 1 with Ctrl.
+    pub clicks: i32 = 0
+    /// See each of the `EV_`.
+    pub data: i32 = 0
+}
+/// The left button went down; the mouse is hers until it goes up.
+pub const EV_PRESS: i32 = 1
+/// `data`: 1 while the button is down.
+pub const EV_MOVE: i32 = 2
+/// `data`: 1 when something else took the mouse, and it is no click.
+pub const EV_RELEASE: i32 = 3
+/// Right after the press that makes a pair.
+pub const EV_DOUBLE: i32 = 4
+/// `data`: 120 for each notch.
+pub const EV_WHEEL: i32 = 5
+/// Files are being held over her (`data` 1) or not any more (0), also when they fall.
+pub const EV_HOVER: i32 = 6
+/// `data` files fell on her: `Host.dropped`, or `dropped_files`.
+pub const EV_FILES: i32 = 7
+/// She was asked to leave: `Host.wait` gives 0 from now on.
+pub const EV_CLOSE: i32 = 8
+
+/// `win/host.c`: the window and the GPU. `picture`, `body`, `look`, `part` and what drops them may be called from any task; the rest, by the
+/// one that opened it.
+pub shareable extern service Host {
+    /// The canvas in desktop pixels; it is not seen until its first frame, and clicks go through it until `through(0)`. `headless`: no window.
+    fn open(x: i32, y: i32, w: i32, h: i32, headless: u32) -> i32 = "rk_open"
+    fn close() = "rk_close"
+    fn window() -> u64 = "rk_window"
+    fn place(x: i32, y: i32, w: i32, h: i32) -> i32 = "rk_place"
+    fn visible(on: u32) -> i32 = "rk_visible"
+    /// See `click_through`.
+    fn through(on: u32) -> i32 = "rk_through"
+    /// Sleeps so many nanoseconds, or until something comes. 0: she has to leave; 1: the time is up; 2: events, or `wake`.
+    fn wait(ns: u64) -> i32 = "rk_wait"
+    /// Ends the wait, from any task.
+    fn wake() = "rk_wake"
+    fn event(mut e: HostEvent) -> i32 = "rk_event"
+    fn dropped(i: u32, mut out: [u8]) -> u64 = "rk_dropped"
+    fn size(mut w: i32, mut h: i32) = "rk_size"
+    /// Bytes of the graphics card in use.
+    fn memory() -> u64 = "rk_memory"
+
+    fn lost() -> i32 = "rk_lost"
+    fn recover() -> i32 = "rk_recover"
+    fn break_device() = "rk_break"
+    fn settle() = "rk_settle"
+
+    fn picture(w: u32, h: u32, levels: u32, blocks: [u8]) -> u64 = "rk_picture"
+    fn picture_keep(picture: u64) = "rk_picture_keep"
+    fn picture_drop(picture: u64) = "rk_picture_drop"
+    fn body(looks: u32, skins: u32) -> u64 = "rk_body"
+    fn look(body: u64, i: u32, u: rika.vrm.Material, base: u64, glow: u64, blend: u32) -> i32 = "rk_look"
+    fn part(body: u64, vertices: [rika.vrm.VrmVertex], indices: [u32], skin: u32, look: u32, moves: u32) -> i32 = "rk_part"
+    fn body_drop(body: u64) = "rk_body_drop"
+
+    fn target(w: u32, h: u32) -> i32 = "rk_target"
+    fn strip(w: u32, h: u32) -> i32 = "rk_strip"
+    /// Keeps a picture to lay over her: `w * h * 4` bytes of blue, green, red and alpha, already multiplied by it. Up to 32 of them. 0 by 0 gives it back.
+    fn overlay(slot: u32, w: u32, h: u32, pixels: [u8]) -> i32 = "rk_overlay"
+    /// Lays it in the next frame, over everything and over the ones before, in pixels of the canvas. To be called for every frame, before `Renderer.render`.
+    fn over(slot: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32) -> i32 = "rk_over"
+
     fn begin() -> i32 = "rk_begin"
-    fn skin(i: u32, m: [f32]) -> i32 = "rk_skin"
-    fn face(part: u32, v: [f32]) -> i32 = "rk_face"
-    fn show(@ptr camera: [f32], x: f32, y: f32, w: f32, h: f32, presence: f32) -> i32 = "rk_show"
-    fn rest(gap: u64) -> i32 = "rk_rest"
-    fn screen(which: i32) -> i32 = "rk_screen"
-    fn save(path: std.ffi.CStr) -> i32 = "rk_save"
+    fn skin(body: u64, i: u32, matrices: [f32]) -> i32 = "rk_skin"
+    fn face(body: u64, part: u32, vertices: [rika.vrm.VrmVertex]) -> i32 = "rk_face"
+    fn props(vertices: [rika.props.PropVertex]) -> i32 = "rk_props"
+    fn show(s: rika.renderer.Shot) -> i32 = "rk_show"
+    fn read(mut out: [u8]) -> i32 = "rk_read"
+}
+
+/// Clicks go to what is behind her, or to her. Says whether it did.
+pub fn click_through(on: bool) -> bool needs { Host } { Host.through(if on { 1 } else { 0 }) != 0 }
+
+pub fn next_event() -> Option<HostEvent> needs { Host } {
+    let e = HostEvent {}
+    if Host.event(mut e) == 0 { .None } else { .Some(e) }
+}
+
+/// The paths of the last files that fell on her.
+pub fn dropped_files() -> Vec<str> needs { Host } {
+    let out: Vec<str> = []
+    let room: Vec<u8> = Vec.filled(1024, 0)
+    loop {
+        let i = out.len().to_u32()
+        let n = Host.dropped(i, mut room)
+        if n == 0 { break }
+        if n > room.len() {
+            room = Vec.filled(n, 0)
+            let _ = Host.dropped(i, mut room)
+        }
+        out.push(std.text.from_utf8_lossy(room[0..n]))
+    }
+    out
 }

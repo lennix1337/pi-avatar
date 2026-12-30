@@ -1,0 +1,79 @@
+/// The sound of his PC when he asks for it: pause, change the song, the volume. No keys pressed, no window touched.
+namespace rika.sound
+
+/// `win/sound.cpp`
+shareable extern service Sys {
+    fn volume(mut level: f32, mut muted: i32) -> i32 = "rk_sound_volume"
+    fn set(level: f32) -> i32 = "rk_sound_set"
+    fn mute(on: i32) -> i32 = "rk_sound_mute"
+    fn players() -> i32 = "rk_sound_players"
+    fn playing() -> i32 = "rk_sound_playing"
+    fn press(which: i32) -> i32 = "rk_sound_press"
+}
+
+@derive(Copy, Eq)
+pub enum Order {
+    Pause
+    Play
+    Next
+    Previous
+    Mute(bool)
+    /// Percent points up or down.
+    By(i32)
+    /// Percent.
+    To(i32)
+}
+
+/// Obeys away from the frame (to be forked) and tells the brain whether it worked.
+pub fn run_obey(net: rika.companion.Link, id: u64, order: Order) needs { Sys } {
+    let ok = match order {
+        .Mute(on) => Sys.mute(if on { 1 } else { 0 }) != 0
+        .By(points) => change(points)
+        .To(percent) => set_volume(percent.to_f32() / 100.0, true)
+        _ => play(order)
+    }
+    rika.companion.send(net, rika.protocol.did_line(id, ok))
+}
+
+priv fn change(points: i32) -> bool needs { Sys } {
+    let level: f32 = 0.0
+    let muted: i32 = 0
+    if Sys.volume(mut level, mut muted) == 0 { return false }
+    set_volume(level + points.to_f32() / 100.0, points >= 0)
+}
+
+/// `heard`: he asked for sound, so it is no longer mute.
+priv fn set_volume(level: f32, heard: bool) -> bool needs { Sys } { Sys.set(std.f32.clamp(level, 0.0, 1.0)) != 0 && (!heard || Sys.mute(0) != 0) }
+
+/// What plays; with nothing playing, what he paused last.
+priv fn play(order: Order) -> bool needs { Sys } {
+    let playing = Sys.playing()
+    if playing < 0 || (order == .Pause && playing == 0) { return false }
+    if order == .Play && playing > 0 { return true }
+    Sys.press(match order {
+        .Pause => 0
+        .Play => 1
+        .Next => 2
+        _ => 3
+    }) != 0
+}
+
+/// Whether the volume and the players answer here, in a file. Sets the volume to what it already is; plays nothing.
+pub fn time() needs { Sys, rika.reading.Sys, std.sys.Env, std.sys.Fs } {
+    let began = std.perf.now_ns()
+    let level: f32 = 0.0
+    let muted: i32 = 0
+    let before = told()
+    let same = Sys.volume(mut level, mut muted) != 0 && Sys.set(level) != 0
+    let took = (std.perf.now_ns() - began) / 1_000_000
+    // Pausing is only tried with nothing playing: it must say no.
+    let idle = if rika.reading.playing() is .Some(_) { "None" } else { "Some(${play(.Pause)})" }
+    let out = "volume antes $before, gravou o mesmo $same, depois ${told()}, em ${took}ms; programas com controle de mídia ${Sys.players()}; pausar sem nada tocando $idle\n"
+    let _ = std.sys.write_text(std.path.join(rika.audio.temp_dir(), "rika-som.txt"), out) catch { _ => {} }
+}
+
+priv fn told() -> str needs { Sys } {
+    let level: f32 = 0.0
+    let muted: i32 = 0
+    if Sys.volume(mut level, mut muted) == 0 { "Err" } else { "Ok(($level, ${muted != 0}))" }
+}

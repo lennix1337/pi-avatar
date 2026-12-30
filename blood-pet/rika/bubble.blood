@@ -1,0 +1,98 @@
+namespace rika.bubble
+
+// Her words and what she does, around her.
+
+const SUBTITLE_ACCENT: [f32; 3] = [139.0, 92.0, 246.0]
+const HIS_ACCENT: [f32; 3] = [14.0, 165.0, 201.0]
+const SUBTITLE_PAD_Y: f32 = 6.0
+const SUBTITLE_TOP_PAD: f32 = 4.0
+const SUBTITLE_TAIL_PT: f32 = 5.0
+const SUBTITLE_TAIL_GAP: f32 = 2.0
+/// As wide as the words of the bubble get.
+const BUBBLE_ROOM: f32 = 178.0
+/// Width of a big subtitle line, in the units the text is wrapped with.
+pub const BIG_SUBTITLE_ROOM: f32 = 232.0
+const PAPER: rika.Color = rika.Color { r: 0.99, g: 0.99, b: 1.0, a: 0.95 }
+const INK: rika.Color = rika.Color { r: 0.09, g: 0.11, b: 0.15, a: 1.0 }
+
+/// Height in points of the subtitle bubble (pad + lines + tail), for the click-through mask.
+pub fn subtitle_bubble_height(lines: u64) -> f32 {
+    SUBTITLE_TOP_PAD + 2.0 * SUBTITLE_PAD_Y + lines.to_f32() * rika.conversation.SUBTITLE_FONT_PT * 1.25 + SUBTITLE_TAIL_GAP + SUBTITLE_TAIL_PT
+}
+
+fn rgb(c: [f32; 3], a: f32) -> rika.Color { rika.Color { r: c[0] / 255.0, g: c[1] / 255.0, b: c[2] / 255.0, a } }
+fn of_u8(c: [u8; 3]) -> [f32; 3] { [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()] }
+
+/// A small dark label near her; amber all over when she is on his PC.
+pub fn chip(words: str, font: f32, max_width: f32, solid: bool) -> rika.ui.El {
+    let (fill, ink) = if solid { (rika.card.AMBER, rika.card.BACK) } else { (rika.card.BACK, rika.card.AMBER) }
+    rika.ui.row().px(font * 0.8).py(font * 0.35).most_w(max_width).radius(font).filled(fill).border(1.0, rika.card.AMBER)
+        .child(rika.ui.text(words).style(rika.ui.TextStyle { size: font, weight: 600.0 }).color(ink).truncate())
+}
+
+/// Streamer subtitles: white with a dark outline, over the bottom of the frame.
+pub fn big_subtitle(v: rika.conversation.SubtitleView, width: f32, height: f32) -> rika.ui.El {
+    let size = height * 0.050
+    let line = size * 1.22
+    let style = rika.ui.TextStyle { size, weight: 800.0 }
+    let ink = if v.his { rika.Color { r: 0.45, g: 0.87, b: 1.0, a: 1.0 } } else { rika.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
+    let edge = rika.Color { r: 0.012, g: 0.010, b: 0.035, a: 1.0 }
+    let reach = size * 0.085
+    let lines = rika.ui.col().absolute(0.0, height * 0.965 - line * v.lines.len().to_f32()).wide(width).seen_as(v.opacity)
+    for words in v.lines {
+        let one = rika.ui.el().size(width, line)
+        for step in 0..12 {
+            let (s, c) = std.f32.sin_cos(step.to_f32() / 12.0 * 2.0 * std.f32.PI)
+            one = one.child(copy_of(words, c * reach, s * reach, width, line, style, edge))
+        }
+        lines = lines.child(one.child(copy_of(words, 0.0, 0.0, width, line, style, ink)))
+    }
+    lines
+}
+
+priv fn copy_of(words: str, dx: f32, dy: f32, width: f32, line: f32, style: rika.ui.TextStyle, ink: rika.Color) -> rika.ui.El {
+    rika.ui.row().absolute(dx, dy).size(width, line).center().child(rika.ui.text(words).style(style).color(ink))
+}
+
+/// Word-wrapped subtitle pill with its tail; the whole thing fades with `opacity`.
+pub fn subtitle_bubble(v: rika.conversation.SubtitleView) -> rika.ui.El {
+    // It fades by its colours: this window does not draw a see-through group.
+    let fade = v.opacity
+    let paper = PAPER.alpha(0.96 * fade)
+    let accent = if v.his { HIS_ACCENT } else { SUBTITLE_ACCENT }
+    let lines = rika.ui.col().items_center()
+    for i in 0..v.lines.len() {
+        let shown = if i == 0 && v.more_above { "…${v.lines[i]}" } else { v.lines[i].clone() }
+        lines = lines.child(rika.ui.text(shown).style(rika.ui.TextStyle { size: rika.conversation.SUBTITLE_FONT_PT, weight: 500.0 }).color(INK.alpha(fade)))
+    }
+    let pill = rika.ui.row().center().px(10.0).py(SUBTITLE_PAD_Y).most_w(rika.pet_state.PET_WINDOW_WIDTH - 20.0).radius(12.0).filled(paper)
+        .border(1.2, rgb(accent, 0.75 * fade)).shadow(2.0, 8.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 * fade }).child(lines)
+    let tail = rika.ui.el().size(8.0, SUBTITLE_TAIL_PT).radius(2.5).filled(paper).border(1.0, rgb(accent, 0.6 * fade))
+    rika.ui.col().w_full().items_center().pt(SUBTITLE_TOP_PAD).apart(SUBTITLE_TAIL_GAP).child(pill).child(tail)
+}
+
+/// One short line, whatever happens: what she works on, or what waits for him, in turns with what is being done for it at
+/// this moment. `clock` turns them; `lively` makes the dot breathe.
+pub fn work_bubble(words: str, detail: str, accent: [u8; 3], clock: f32, lively: bool) -> rika.ui.El {
+    let (words_sec, detail_sec) = (7.0f32, 4.0f32)
+    let t = std.f32.rem_euclid(clock, words_sec + detail_sec)
+    let (says, age, left) = if detail.len() == 0 { (words.clone(), 1.0f32, 1.0f32) }
+        else if t < words_sec { (words.clone(), t, words_sec - t) }
+        else { (detail.clone(), t - words_sec, words_sec + detail_sec - t) }
+    let seen = std.f32.clamp(std.f32.min(age, left) / 0.22, 0.0, 1.0)
+    let breath = if lively { 0.55 + 0.45 * rika.sin(clock * 3.2) } else { 1.0f32 }
+    let label = rika.ui.text(says).style(rika.ui.TextStyle { size: 11.0, weight: 600.0 }).color(INK.alpha(seen)).most_w(BUBBLE_ROOM).truncate()
+    let dot = rika.ui.el().size(6.0, 6.0).radius(3.0).filled(rgb(of_u8(accent), breath))
+    let pill = rika.ui.row().center().apart(6.0).px(9.0).py(4.0).radius(11.0).filled(PAPER).border(1.2, rgb(of_u8(accent), 0.75)).child(dot).child(label)
+    let tail = rika.ui.el().size(8.0, 5.0).radius(2.5).filled(PAPER).border(1.0, rgb(of_u8(accent), 0.6))
+    rika.ui.col().w_full().items_center().pt(4.0).apart(2.0).child(pill).child(tail)
+}
+
+/// The same for the big mode, where her words go.
+pub fn big_label(words: str, accent: [u8; 3], width: f32, height: f32) -> rika.ui.El {
+    let font = std.f32.max(height * 0.026, 12.0)
+    let label = rika.ui.text(words).style(rika.ui.TextStyle { size: font, weight: 600.0 }).color(INK).most_w(width * 0.8).truncate()
+    let dot = rika.ui.el().size(font * 0.55, font * 0.55).radius(font * 0.3).filled(rgb(of_u8(accent), 1.0))
+    let pill = rika.ui.row().center().apart(font * 0.5).px(font * 0.8).py(font * 0.35).radius(font).filled(PAPER).border(1.5, rgb(of_u8(accent), 0.75)).child(dot).child(label)
+    rika.ui.col().absolute(0.0, height * 0.88).wide(width).items_center().child(pill)
+}

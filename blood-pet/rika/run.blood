@@ -1,0 +1,513 @@
+namespace rika.run
+
+const APP_NAME: str = "Rika"
+const MEASURE_WARMUP_SEC: f64 = 1.0
+const SEC: f64 = 1_000_000_000.0
+
+/// How the program was called.
+pub struct Cli {
+    pub forced: rika.pet_state.ForcedBehavior = .Auto
+    pub sit_first: bool = false
+    pub state_file: Option<str> = .None
+    pub measure_secs: Option<u64> = .None
+    pub stay_open_ms: Option<u64> = .None
+    pub stats_file: Option<str> = .None
+    /// Every frame of a measurement: when, how far apart, what she was doing and what it cost.
+    pub frames_file: Option<str> = .None
+    /// `climb side 600`, `fall gone air_flail land_sit 700`: again and again, on no real window.
+    pub act: Option<str> = .None
+    /// Companion address to connect to (`None` with `--no-companion`).
+    pub companion: Option<str> = .None
+    /// Timestamped JSON lines to play instead of connecting (`--companion-replay`).
+    pub replay: Option<str> = .None
+    /// Runs beside his own pet: another name, so the two do not take each other's place.
+    pub test_instance: bool = false
+    /// A capture: `--snap file --scene name --scale n --size WxH`.
+    pub snap: Option<str> = .None
+    pub scene: str = ""
+    pub scale: f32 = 2.0
+    pub size: Option<(i32, i32)> = .None
+}
+
+pub fn read_cli(args: Vec<str>) -> Cli needs { std.sys.Env, std.sys.Fs } {
+    let c = Cli { companion: .Some(rika.config.companion() ?? "127.0.0.1:47800") }
+    let i: u64 = 0
+    while i < args.len() {
+        let next = if i + 1 < args.len() { Option.Some(args[i + 1].clone()) } else { Option<str>.None }
+        let took = true
+        match args[i] {
+            "--state-file" => { c.state_file = next }
+            "--measure-secs" => { if next is .Some(v) { let n = std.num.parse_u64(v) ?? 0; if n > 0 { c.measure_secs = .Some(n) } } }
+            "--stay-open-ms" => { if next is .Some(v) { c.stay_open_ms = (try std.num.parse_u64(v)).ok() } }
+            "--companion" => { if next is .Some(v) { c.companion = .Some(v) } }
+            "--frames-file" => { c.frames_file = next }
+            "--act" => { c.act = next }
+            "--companion-replay" => { c.replay = next }
+            "--stats-file" => { c.stats_file = next }
+            "--snap" => { c.snap = next }
+            "--scene" => { c.scene = next ?? "" }
+            "--scale" => { c.scale = (std.num.parse_f64(next ?? "2") ?? 2.0).to_f32() }
+            "--size" => {
+                let part: Vec<str> = [p.clone() for p in (next ?? "").split("x")]
+                if part.len() == 2 { c.size = .Some((rika.live.number(part, 0, 0), rika.live.number(part, 1, 0))) }
+            }
+            _ => {
+                took = false
+                match args[i] {
+                    "--force-idle" => { c.forced = .ForceIdle }
+                    "--force-walk" => { c.forced = .ForceWalk }
+                    "--force-arms-up" => { c.forced = .ForceArmsUp }
+                    "--sit-first" => { c.sit_first = true }
+                    "--test-instance" => { c.test_instance = true }
+                    "--no-companion" => { c.companion = .None }
+                    _ => {}
+                }
+            }
+        }
+        i += if took { 2 } else { 1 }
+    }
+    c
+}
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn find_avatar_root() -> str needs { std.sys.Fs, std.sys.Env, rika.ui.Paint } {
+    let asked = std.sys.Env.var("AVATAR_ROOT") ?? ""
+    if asked.len() > 0 && there("$asked/poses.json") { return asked }
+    let path: [u8; 4096] = [0; 4096]
+    let n = rika.ui.Paint.self_path(mut path).to_u64()
+    let at = std.text.from_utf8_lossy(path[0..n]).replace("\\", "/")
+    while (try at.rfind("/")).ok() is .Some(cut) {
+        at = at[0..cut].clone()
+        for root in [at.clone(), "$at/labs/avatar"] { if there("$root/poses.json") && there("$root/models/avatar.vrm") { return root.clone() } }
+    }
+    "."
+}
+
+fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
+    [
+        rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
+        rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
+        rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
+        rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
+        rika.tray.TrayItem.action("character", "Trocar personagem"),
+        rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
+        rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
+        .Separator,
+        rika.tray.TrayItem.action("quit", "Sair"),
+    ]
+}
+
+fn two(x: f64) -> str { rika.protocol.json_f64(std.f64.round(x * 100.0) / 100.0) }
+
+fn emit_measurement_report(c: Cli, m: rika.renderer.RenderMetrics, print: bool) needs { std.sys.Fs, std.sys.Stdio, rika.win32.Sys } {
+    let s = m.summary()
+    let mode = match c.forced { .Auto => "auto", .ForceIdle => "idle", .ForceWalk => "walk", .ForceArmsUp => "arms-up" }
+    let text = "{\n  \"avg_fps\": ${two(s.avg_fps)},\n  \"duration_sec\": ${two(s.duration_sec)},\n  \"frames\": ${s.frames},\n  \"min_fps\": ${two(s.min_fps)},\n  \"mode\": \"$mode\",\n  \"p5_fps\": ${two(s.p5_fps)},\n  \"total_frames\": ${m.total_frames},\n  \"working_set_mb\": ${two(rika.win32.process_working_set_mb())}\n}"
+    if print { std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) catch { _ => {} } }
+    if c.stats_file is .Some(path) { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { e => std.sys.Stdio.eprintln("$path: ${e.kind}") } }
+    if c.frames_file is .Some(path) { std.sys.Fs.write(path, std.bytes.of_str(std.text.join(m.frames, ""))) catch { e => std.sys.Stdio.eprintln("$path: ${e.kind}") } }
+}
+
+/// The thread that draws: from the first frame until he closes her.
+pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    s.refresh_characters()
+    if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) }
+    let window = rika.Host.window()
+    let _ = rika.parcel.accepts(window)
+    let pixels: Vec<u8> = Vec.filled(4096, 0u8)
+    let _ = rika.ui.Paint.icon(mut pixels[0..4096])
+    let tray: Option<rika.tray.Tray> = rika.tray.Tray.new(APP_NAME, 32, 32, pixels, tray_menu(s.tray_state))
+    let card = rika.card.CardState {}
+    let sent = rika.card.CardData { said: "\0" }
+    let pictures = rika.around.Pictures {}
+    let stay = if c.measure_secs is .Some(n) { Option<f64>.Some(n.to_f64() + MEASURE_WARMUP_SEC) } else if c.stay_open_ms is .Some(ms) { Option<f64>.Some(ms.to_f64() / 1000.0) } else { Option<f64>.None }
+    let start = std.perf.now_ns()
+    let through = false
+    let over_sheet = false
+    loop {
+        let t = (std.perf.now_ns() - start).to_f64() / SEC
+        if stay is .Some(end) { if t >= end { break } }
+        let placed = s.view.canvas
+
+        // What he does with the mouse on her.
+        while rika.next_event() is .Some(e) { mouse(mut s, w, window, e, mut over_sheet) }
+        while rika.parcel.next_drop() is .Some(drop) {
+            match drop {
+                .Over(over) => rika.parcel.sees_file(mut s, over)
+                .Files(files) => {
+                    if files.len() == 1 && std.text.lower(files[0]).ends_with(".vrm") {
+                        rika.parcel.sees_file(mut s, false)
+                        s.add_character(w, files[0])
+                    } else { rika.parcel.give_file(mut s, w.net, files) }
+                }
+            }
+        }
+
+        let quit = false
+        if tray is .Some(icon) {
+            while icon.event() is .Some(e) { if e is .Menu(id) { quit = menu(mut s, w, id) || quit } }
+        }
+        if quit { break }
+
+        s.take_messages(w)
+        s.sync_characters(w, window)
+        step_card(mut s, w, mut card, mut sent, window)
+        if rika.win32.asked() {
+            // He started the program again: here she is.
+            s.pet.set_paused(false)
+            s.pacer.reset()
+            s.pet.on_double_click()
+        }
+        if std.mem.replace(mut s.open_url, .None) is .Some(url) { open(s, url) }
+        let state = rika.live.TrayState {
+            paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), big: s.is_big(),
+            panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
+        }
+        if state != s.tray_state {
+            s.tray_state = state
+            if tray is .Some(icon) { icon.set_menu(tray_menu(state)) }
+        }
+
+        let (changed, rest) = (false, 0.1f64)
+        if s.pet.is_paused() {
+            // Still keep click-through responsive while paused at 10 Hz
+            let _ = s.update_cursor_interactions(0.1, s.pet.snapshot())
+        } else {
+            match s.pacer.tick(t) {
+                .Wait { next_wake } => { rest = next_wake }
+                .Render { dt_sec, next_wake } => {
+                    let began = std.perf.now_ns()
+                    changed = s.step_animation(w, dt_sec, t)
+                    rest = next_wake
+                    if s.stream.absent() {
+                        // The last frame already took her off the screen.
+                        changed = !s.drawn_away
+                        s.drawn_away = true
+                        rest = 0.12
+                    } else {
+                        s.drawn_away = false
+                        s.step_ms = (std.perf.now_ns() - began).to_f32() / 1_000_000.0
+                    }
+                }
+            }
+        }
+        if s.through != through {
+            through = s.through
+            let _ = rika.click_through(through)
+        }
+        // Dragging and dropping move her between two steps.
+        if changed || s.view.canvas != placed {
+            if s.last_canvas != Option.Some(s.view.canvas) {
+                // Alone among the frames that move the window, the one that brings it back under her has to be shown whole.
+                let hop = (s.last_canvas is .Some(_)) && !s.is_big() && !s.is_switching()
+                s.last_canvas = .Some(s.view.canvas)
+                rika.win32.place_window(window, s.view.canvas, hop)
+                let _ = rika.Host.place(s.view.canvas.x, s.view.canvas.y, s.view.canvas.width, s.view.canvas.height)
+            }
+            let around = pictures.update(s, { slot, pw, ph, px => { let _ = rika.Host.overlay(slot, pw.to_u32(), ph.to_u32(), px) } })
+            for one in around { let _ = rika.Host.over(one.slot, one.x, one.y, one.w.to_f32(), one.h.to_f32(), one.opacity) }
+            // The device is gone: it comes back in another frame.
+            if !r.render(mut s, w.lib, w.clothes) { rest = 0.1 }
+        }
+        if rika.Host.wait((std.f64.max(rest, 0.0) * SEC).to_u64()) == 0 { break }
+    }
+    emit_measurement_report(c, r.metrics, c.measure_secs is .Some(_))
+    if s.card_shown { let _ = rika.ui.Paint.card_hide() }
+    rika.parcel.refuses(window)
+    if tray is .Some(icon) { icon.close() }
+}
+
+fn open(s: rika.live.State, url: str) needs { rika.tray.Sys, std.sys.Stdio } {
+    // A test never opens a page in his browser.
+    if s.test_instance { std.sys.Stdio.eprintln("open $url") } else { let _ = rika.tray.open_url(url) }
+}
+
+/// What he picked in the menu. Whether she goes.
+fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std.sys.Host, rika.All } {
+    match id {
+        "pause" => {
+            let next = !s.pet.is_paused()
+            s.pet.set_paused(next)
+            if !next { s.pacer.reset() }
+        }
+        "mic" => rika.audio.toggle_mic(w.voice)
+        "eyes" => rika.eyes.set_open(w.eyes, !rika.eyes.open(w.eyes))
+        "mode" => s.set_big()
+        "character" => {
+            let n = s.card.characters.len()
+            let at: u64 = 0
+            for i in 0..n { if s.card.characters[i].stem == s.card.character { at = (i + 1) % n } }
+            if at < n { s.choose(w, s.card.characters[at].stem.clone(), true, false) }
+        }
+        "mute" => rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
+        "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
+        "quit" => return true
+        _ => {}
+    }
+    false
+}
+
+fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEvent, mut over_sheet: bool) needs { std.sys.Host, rika.All } {
+    let (x, y) = (e.sx, e.sy)
+    let (px, py) = (x.to_f32(), y.to_f32())
+    match e.kind {
+        rika.EV_DOUBLE => {
+            if !s.play.is_on() {
+                // A slow second click may have opened the card already: undo it.
+                let waited = std.mem.replace(mut s.card_click, .None)
+                if waited is .None { if s.card_toggled is .Some(t) { if std.perf.now_ns() - t < 500_000_000 { s.toggle_card() } } }
+                s.pet.on_double_click()
+                rika.companion.send_poke(w.net, .Double)
+                s.delight.trigger_pat_burst(rika.pet_state.PET_WINDOW_WIDTH * 0.5, 62.0)
+            }
+        }
+        rika.EV_PRESS => {
+            over_sheet = false
+            if s.play.parcel is .Some(_) { if s.play.sheet is .Some(r) { over_sheet = px >= r.0.0 && px < r.1.0 && py >= r.0.1 && py < r.1.1 } }
+            if !over_sheet && rika.play.take_ball(mut s, px, py) { return }
+            s.press_origin_px = .Some((px, py))
+            s.press_window_pt = .Some(((x - s.view.canvas.x).to_f32() / s.scale.to_f32(), (y - s.view.canvas.y).to_f32() / s.scale.to_f32()))
+            s.drag_active = false
+        }
+        rika.EV_MOVE => {
+            if e.data == 0 || s.play.has_him() { return }
+            if !s.drag_active {
+                if s.press_origin_px is .Some(o) {
+                    let thresh = std.num.max(rika.pet_state.scaled_px(rika.pet_state.DRAG_THRESHOLD_DIP, s.scale), 4).to_f32()
+                    if std.f32.hypot(px - o.0, py - o.1) >= thresh {
+                        if over_sheet {
+                            // The file goes with his pointer, not she.
+                            s.press_origin_px = .None
+                            if rika.parcel.drags_out(mut s, window) { return }
+                        }
+                        s.drag_active = true
+                        if s.is_big() { s.stream.grab(o.0.to_i32(), o.1.to_i32(), s.view.frame) } else { s.pet.start_drag(o.0, o.1) }
+                        rika.companion.send_poke(w.net, .Drag)
+                    }
+                }
+            }
+            if s.drag_active && s.is_big() { s.stream.drag(x, y) } else if s.drag_active {
+                let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
+                if wa != s.pet.work_area() || std.f64.abs(scale - s.scale) > 0.0001 {
+                    s.scale = scale
+                    s.pet.set_environment(wa, scale)
+                }
+                s.pet.move_drag(px, py)
+            }
+        }
+        rika.EV_RELEASE => {
+            if rika.play.throw_ball(mut s) { return }
+            let was_drag = s.drag_active
+            let press = std.mem.replace(mut s.press_window_pt, .None)
+            s.press_origin_px = .None
+            s.drag_active = false
+            if was_drag && s.is_big() {
+                s.stream.drop()
+                rika.companion.send_poke(w.net, .Drop)
+                s.moments.dropped()
+            } else if was_drag {
+                let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
+                s.scale = scale
+                s.pet.set_environment(wa, scale)
+                s.cached_candidates = rika.win32.find_sit_candidates(s.my_pid, s.pet.work_area(), s.pet.scale())
+                s.pet.sync_window_candidates(s.cached_candidates)
+                s.pet.end_drag_with_candidates(s.cached_candidates)
+                rika.companion.send_poke(w.net, .Drop)
+                s.moments.dropped()
+            } else if e.data == 0 {
+                if s.crew.tap() is .Some(id) { rika.companion.send(w.net, rika.protocol.crewtap_line(id)) } else if e.clicks == 1 {
+                    let .Some(p) = press else { return }
+                    // Points of the window to the drawing's area and to the frame.
+                    let (cx, cy) = (p.0 * s.scale.to_f32(), p.1 * s.scale.to_f32())
+                    let (rx, ry, rw, rh) = s.view.region()
+                    let (nx, ny) = (std.f32.clamp((cx - rx) / rw, 0.0, 1.0), std.f32.clamp((cy - ry) / rh, 0.0, 1.0))
+                    let (fx, fy) = s.in_frame(s.view.canvas.x.to_f64() + cx.to_f64(), s.view.canvas.y.to_f64() + cy.to_f64())
+                    if s.mask.hit_zone(nx, ny) is .Some(zone) {
+                        s.pet.on_click(zone)
+                        s.card_click = .Some(std.perf.now_ns())
+                        let (lx, ly) = s.as_small(fx, fy)
+                        s.delight.trigger_click_sparkles(lx, std.f32.max(ly - 12.0, 16.0), zone)
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    s.place()
+}
+
+/// The card follows what the pet knows, and she obeys what he presses on it.
+fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.CardState, mut sent: rika.card.CardData, window: u64) needs { std.sys.Host, rika.All } {
+    let now = std.perf.now_ns()
+    if s.card_click is .Some(t) { if now - t >= 250_000_000 { s.toggle_card() } }
+    for a in std.mem.take(mut s.acted) { card.acted(a.0, a.1, a.2.clone()) }
+    s.card.connected = rika.companion.connected(w.net)
+    s.card.mic = rika.audio.mic(w.voice)
+    s.card.big = s.is_big()
+    s.card.key_taken = rika.keys.taken(w.keys)
+    let hands = s.hands() is .Some(_)
+    rika.keys.set_hands(w.keys, hands)
+    rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands)
+    if s.card != sent {
+        sent = s.card.clone()
+        card.show(s.card.clone())
+    }
+    let just = s.card_open != s.card_shown
+    if just {
+        s.card_shown = s.card_open
+        if s.card_open {
+            s.card_at = .None
+            // It opens on his click on her, so the keys go to the field he will type in.
+            card.opened()
+            s.place_card()
+        } else { let _ = rika.ui.Paint.card_hide() }
+    }
+    if !s.card_shown { return }
+    let .Some(at) = s.card_at else { return }
+    for a in card.step(w.net, at.scale, now) {
+        match a {
+            .Character(stem) => s.choose(w, stem, true, false)
+            .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
+            .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
+            .Big => s.set_big()
+            .Mic => rika.audio.toggle_mic(w.voice)
+            .Halt => rika.companion.halt(w.net, w.voice)
+            .Open(url) => open(s, url)
+            .Close => { if s.card_open { s.toggle_card() } }
+        }
+    }
+    if just || card.is_dirty() || card.at != s.card_at {
+        card.at = s.card_at
+        if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if just { 1 } else { 0 }) }
+    }
+}
+
+/// Everything the tasks and the thread that draws share, new.
+pub fn wires(move lib: rika.motion.Library, headless: bool) -> rika.live.Wires {
+    rika.live.Wires {
+        lib, net: rika.companion.Link.new(), voice: rika.audio.Link.new(), keys: rika.keys.Link.new(), eyes: rika.eyes.Link.new(), sofa: rika.sofa.Link.new(), beat: rika.beat.Link.new(),
+        who: rika.characters.Link.new(), clothes: rika.wardrobe.Link.new(headless), hunt: rika.target.Link.new(), errands: rika.parcel.Link.new(),
+        pc: Shared.new_mutex(rika.live.Pc {}), pc_ask: std.sync.Channel.new(1), chores: std.sync.Channel.new(16),
+    }
+}
+
+pub fn release(move w: rika.live.Wires) needs { rika.audio.Sys } {
+    let rika.live.Wires { lib, net, voice, keys, eyes, sofa, beat, who, clothes, hunt, errands, pc, pc_ask, chores } = move w
+    rika.companion.Link.release(move net)
+    rika.audio.Link.release(move voice)
+    rika.keys.Link.release(move keys)
+    rika.eyes.Link.release(move eyes)
+    rika.sofa.Link.release(move sofa)
+    rika.beat.Link.release(move beat)
+    rika.characters.Link.release(move who)
+    rika.wardrobe.Link.release(move clothes)
+    rika.target.Link.release(move hunt)
+    rika.parcel.Link.release(move errands)
+    Shared.release_mutex(move pc)
+    std.sync.Channel.release(move pc_ask)
+    std.sync.Channel.release(move chores)
+}
+
+/// The one he chose, else Neve, else whatever loads.
+pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Library) -> Option<(rika.characters.Character, rika.vrm.VrmModel, rika.stream.Figure)> needs { std.sys.Host, std.tasks.Tasks } {
+    let outfit = std.sys.Env.var("RIKA_OUTFIT") ?? (rika.config.outfit() ?? "")
+    let wanted: Vec<str> = [std.sys.Env.var("RIKA_CHARACTER") ?? "", rika.config.character() ?? "", "neve"]
+    let all = rika.characters.list(root)
+    let order: Vec<u64> = []
+    for w in wanted { for i in 0..all.len() { if all[i].stem == w && !order.contains(i) { order.push(i) } } }
+    for i in 0..all.len() { if !order.contains(i) { order.push(i) } }
+    for i in order {
+        let paths: Vec<str> = []
+        if rika.wardrobe.file(root, all[i].stem, outfit) is .Some(p) { paths.push(p) }
+        paths.push(all[i].path.clone())
+        for path in paths {
+            match move rika.characters.read(path, poses, lib) {
+                .Ok(found) => {
+                    let (model, figure) = move found
+                    let who = all[i].clone()
+                    who.path = path.clone()
+                    return .Some((who, move model, figure))
+                }
+                .Err(why) => std.sys.Stdio.eprintln("$path: $why")
+            }
+        }
+    }
+    .None
+}
+
+/// The window, the tasks, and the loop until he closes her.
+pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    let .Some(first) = move first_character(root, poses.poses, w.lib) else {
+        std.sys.Stdio.eprintln("no character to show in models/")
+        return
+    }
+    let (who, model, figure) = move first
+    let (work, scale) = rika.win32.primary_work_area()
+    let start = rika.live.Start { test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale }
+    let s = rika.live.State.new(start, poses.clone(), figure, w)
+    // Where the first frame will put it: she must not appear elsewhere first.
+    if rika.win32.point_monitor(work.x + work.width / 2, work.bottom() - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work, scale } }
+    s.place()
+    let at = s.view.canvas
+    s.last_canvas = .Some(at)
+    if rika.Host.open(at.x, at.y, at.width, at.height, 0) == 0 {
+        std.sys.Stdio.eprintln("no window")
+        return
+    }
+    rika.win32.apply_tool_window_style(rika.Host.window())
+    let r = rika.renderer.Renderer.new(who.path, move model, rika.props.Shapes.load("$root/models/anim"), MEASURE_WARMUP_SEC, c.frames_file is .Some(_))
+    let online = (c.companion is .Some(_)) || (c.replay is .Some(_))
+    let real = (c.companion is .Some(_)) && (c.replay is .None)
+    let addr = c.companion ?? ""
+    let replay = c.replay ?? ""
+    let combo = rika.config.talk_key()
+    if real { rika.eyes.start(w.eyes) }
+    scope {
+        let net = fork { if replay.len() > 0 { rika.companion.run_replay(w.net, replay, w.voice, w.lib, { => rika.Host.wake() }) } else if real { rika.companion.run(w.net, addr, w.voice, w.lib, { => rika.Host.wake() }) } }
+        let player = fork { if online { rika.audio.run_player(w.voice) } }
+        let mic = fork { if real { rika.audio.run_mic(w.voice, w.net) } }
+        let keys = fork { if real { rika.keys.run(w.keys, combo, w.voice, w.net) } }
+        let eyes = fork { if real { rika.eyes.run(w.eyes, w.sofa, w.net, w.lib) } }
+        let sofa = fork { if real { rika.sofa.run(w.sofa, w.net, w.voice, w.lib) } }
+        let beat = fork { if real { rika.beat.run(w.beat, w.eyes, w.net, w.voice) } }
+        let who_ = fork { rika.characters.run(w.who, w.lib) }
+        let clothes = fork { rika.wardrobe.run(w.clothes) }
+        let hunt = fork { rika.target.run(w.hunt, w.eyes) }
+        let errands = fork { rika.parcel.run(w.errands, w.net) }
+        let pc = fork { rika.live.run_pc(w.pc, w.pc_ask, w.voice, w.eyes, w.sofa) }
+        let chores = fork { rika.live.run_chores(w.chores, w.net) }
+        let more = fork { rika.live.run_chores(w.chores, w.net) }
+        if real && rika.config.mic_open() { rika.audio.open_mic(w.voice, true) }
+        live(c, mut s, w, mut r)
+        rika.Host.visible(0)
+        rika.companion.Link.stop(w.net)
+        rika.audio.Link.stop(w.voice)
+        rika.keys.Link.stop(w.keys)
+        rika.eyes.Link.stop(w.eyes)
+        rika.sofa.Link.stop(w.sofa)
+        rika.beat.Link.stop(w.beat)
+        rika.characters.Link.stop(w.who)
+        rika.wardrobe.Link.stop(w.clothes)
+        rika.target.Link.stop(w.hunt)
+        rika.parcel.Link.stop(w.errands)
+        std.sync.Channel.close(w.pc_ask)
+        std.sync.Channel.close(w.chores)
+        net.join_ok()
+        player.join_ok()
+        mic.join_ok()
+        keys.join_ok()
+        eyes.join_ok()
+        sofa.join_ok()
+        beat.join_ok()
+        who_.join_ok()
+        clothes.join_ok()
+        hunt.join_ok()
+        errands.join_ok()
+        pc.join_ok()
+        chores.join_ok()
+        more.join_ok()
+    }
+    r.release_gpu()
+    rika.Host.close()
+}

@@ -179,3 +179,173 @@ pub fn M4.write(m: M4, mut out: [f32], at: u64) {
     std.simd.f32x4.store_slice(m.z, mut out, at + 8)
     std.simd.f32x4.store_slice(m.w, mut out, at + 12)
 }
+
+// ---------------------------------------------------------------------------- what the port needs besides
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct V2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+@inline(always)
+pub fn v2(x: f32, y: f32) -> V2 { V2 { x, y } }
+@inline(always)
+pub fn V2.add(a: V2, b: V2) -> V2 { v2(a.x + b.x, a.y + b.y) }
+@inline(always)
+pub fn V2.sub(a: V2, b: V2) -> V2 { v2(a.x - b.x, a.y - b.y) }
+@inline(always)
+pub fn V2.scale(a: V2, k: f32) -> V2 { v2(a.x * k, a.y * k) }
+@inline(always)
+pub fn V2.dot(a: V2, b: V2) -> f32 { a.x * b.x + a.y * b.y }
+@inline(always)
+pub fn V2.len2(a: V2) -> f32 { a.dot(a) }
+@inline(always)
+pub fn V2.length(a: V2) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V2.unit_or(a: V2, other: V2) -> V2 {
+    let k: f32 = 1.0 / a.length()
+    if k > 0.0 && std.f32.is_finite(k) { a.scale(k) } else { other }
+}
+pub fn V2.at_most(a: V2, most: f32) -> V2 {
+    let l = a.length()
+    if l > most { a.scale(most / l) } else { a }
+}
+@inline(always)
+pub fn V2.lerp(a: V2, b: V2, t: f32) -> V2 { v2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) }
+@inline(always)
+pub fn V2.extend(a: V2, z: f32) -> V3 { v3(a.x, a.y, z) }
+
+pub const X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const Y: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const Z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+pub const ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+
+@inline(always)
+pub fn V3.neg(a: V3) -> V3 { v3(-a.x, -a.y, -a.z) }
+@inline(always)
+pub fn V3.lerp(a: V3, b: V3, t: f32) -> V3 { v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) }
+@inline(always)
+pub fn V3.flat(a: V3) -> V2 { v2(a.x, a.y) }
+@inline(always)
+pub fn V3.far(a: V3, b: V3) -> f32 { a.sub(b).length() }
+pub fn V3.at_most(a: V3, most: f32) -> V3 {
+    let l = a.length()
+    if l > most { a.scale(most / l) } else { a }
+}
+/// `angle_between`: neither has to be of length one.
+pub fn V3.angle(a: V3, b: V3) -> f32 { std.f32.acos(std.f32.clamp(a.dot(b) / std.f32.sqrt(a.len2() * b.len2()), -1.0, 1.0)) }
+
+@inline(always)
+pub fn Q.neg(q: Q) -> Q { Q { x: -q.x, y: -q.y, z: -q.z, w: -q.w } }
+@inline(always)
+pub fn Q.rx(a: f32) -> Q { Q.about(X, a) }
+@inline(always)
+pub fn Q.ry(a: f32) -> Q { Q.about(Y, a) }
+@inline(always)
+pub fn Q.rz(a: f32) -> Q { Q.about(Z, a) }
+/// `from_euler(EulerRot::XYZ, x, y, z)`.
+pub fn Q.xyz(x: f32, y: f32, z: f32) -> Q { Q.rx(x).mul(Q.ry(y)).mul(Q.rz(z)) }
+/// `from_scaled_axis`.
+pub fn Q.scaled(v: V3) -> Q {
+    let l = v.length()
+    if l == 0.0 { ONE } else { Q.about(v.scale(1.0 / l), l) }
+}
+/// `to_scaled_axis`.
+pub fn Q.to_scaled(q: Q) -> V3 {
+    let v = v3(q.x, q.y, q.z)
+    let l = v.length()
+    if l < 0.00000001 { return ZERO }
+    let angle: f32 = 2.0 * std.f32.atan2(l, q.w)
+    v.scale((if angle > std.f32.PI { angle - 2.0 * std.f32.PI } else { angle }) / l)
+}
+/// From three axes that are square to each other and of length one: `from_mat3(from_cols(x, y, z))`.
+pub fn Q.axes(x: V3, y: V3, z: V3) -> Q {
+    if z.z <= 0.0 {
+        let d: f32 = y.y - x.x
+        let o: f32 = 1.0 - z.z
+        if d <= 0.0 {
+            let f = o - d
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: f * k, y: (x.y + y.x) * k, z: (x.z + z.x) * k, w: (y.z - z.y) * k }
+        } else {
+            let f = o + d
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (x.y + y.x) * k, y: f * k, z: (y.z + z.y) * k, w: (z.x - x.z) * k }
+        }
+    } else {
+        let s: f32 = y.y + x.x
+        let o: f32 = 1.0 + z.z
+        if s <= 0.0 {
+            let f = o - s
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (x.z + z.x) * k, y: (y.z + z.y) * k, z: f * k, w: (x.y - y.x) * k }
+        } else {
+            let f = o + s
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (y.z - z.y) * k, y: (z.x - x.z) * k, z: (x.y - y.x) * k, w: f * k }
+        }
+    }
+}
+
+@inline(always)
+pub fn sin(x: f32) -> f32 {
+    let (s, _) = std.f32.sin_cos(x)
+    s
+}
+@inline(always)
+pub fn cos(x: f32) -> f32 {
+    let (_, c) = std.f32.sin_cos(x)
+    c
+}
+@inline(always)
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+/// `x * x * (3 - 2x)`, held between 0 and 1: `smooth_ramp`.
+@inline(always)
+pub fn ramp(t: f32) -> f32 {
+    let x = std.f32.clamp(t, 0.0, 1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+/// `f32::powi` for the small whole powers the pet uses.
+pub fn powi(x: f32, n: u32) -> f32 {
+    let r: f32 = 1.0
+    for _ in 0..n { r *= x }
+    r
+}
+
+/// Whole pixels of the desktop: `pet_state::Rect`.
+@derive(Copy, Eq)
+pub struct Rect { pub x: i32 = 0, pub y: i32 = 0, pub width: i32 = 0, pub height: i32 = 0 }
+priv fn past(a: i32, b: i32) -> i32 { std.num.clamp(a.to_i64() + b.to_i64(), -2147483648, 2147483647).to_i32() }
+pub fn Rect.right(r: Rect) -> i32 { past(r.x, r.width) }
+pub fn Rect.bottom(r: Rect) -> i32 { past(r.y, r.height) }
+
+/// Linear light, not premultiplied: `rune::Color`.
+@derive(Copy, Eq)
+pub struct Color { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 1.0 }
+pub fn Color.alpha(c: Color, a: f32) -> Color { Color { r: c.r, g: c.g, b: c.b, a } }
+
+/// The names of a face that can be weighted, in the order of `Face`: `renderer::MORPH_NAMES`.
+pub const FACES: [str; 34] = [
+    "happy", "angry", "sad", "relaxed", "surprised", "blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh",
+    "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised", "EYE_Angry", "EYE_Fun", "EYE_Joy", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Spread", "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Small", "MTH_Close", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised",
+]
+/// `HashMap<&'static str, f32>` of expressions.
+@derive(Copy)
+pub struct Face { pub w: [f32; 34] = [0.0; 34] }
+pub fn face(name: str) -> u64 {
+    for i in 0..34u64 { if FACES[i] == name { return i } }
+    34
+}
+pub fn Face.get(f: Face, name: str) -> f32 {
+    let i = face(name)
+    if i < 34 { f.w[i] } else { 0.0 }
+}
+pub fn Face.set(mut f: Face, name: str, w: f32) {
+    let i = face(name)
+    if i < 34 { f.w[i] = w }
+}
+
+/// A point through it before the divide: `m * (at, 1)`.
+pub fn M4.clip_of(m: M4, at: V3) -> (f32, f32, f32, f32) {
+    let c: [f32; 16] = [0.0; 16]
+    m.write(mut c, 0)
+    (c[0] * at.x + c[4] * at.y + c[8] * at.z + c[12], c[1] * at.x + c[5] * at.y + c[9] * at.z + c[13], c[2] * at.x + c[6] * at.y + c[10] * at.z + c[14], c[3] * at.x + c[7] * at.y + c[11] * at.z + c[15])
+}

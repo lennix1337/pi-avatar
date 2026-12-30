@@ -1,0 +1,162 @@
+/// What she notices on her own, from words and music alone: a song begins, a test passes, a build breaks. No model takes part.
+namespace rika.reflex
+
+@derive(Eq)
+pub struct Reflex {
+    pub kind: str
+    pub gesture: str
+    pub title: str = ""
+    pub artist: str = ""
+}
+
+/// The same thing again this soon is nothing new, in seconds.
+const AGAIN: f64 = 600.0
+const TOOLS: [str; 16] = ["windowsterminal", "powershell", "pwsh", "cmd", "code", "code - insiders", "cursor", "zed", "idea64", "webstorm64", "pycharm64", "rider64", "devenv", "genexus", "godot", "robloxstudiobeta"]
+const BROKE: [str; 11] = ["error:", "erro:", "error[", "traceback (most", "panicked at", "fatal:", "build failed", "tests failed", "falhou", "unhandled exception", "command not found"]
+const WORKED: [str; 9] = ["test result: ok", "tests passed", "all checks passed", "build succeeded", "compiled successfully", "deploy complete", "deployed to production", "publicado com sucesso", "concluído com sucesso"]
+const WON: [str; 6] = ["victory", "vitória", "you win", "you won", "winner winner", "você venceu"]
+const LOST: [str; 6] = ["defeat", "derrota", "game over", "you died", "você morreu", "você perdeu"]
+const OFFLINE: [str; 5] = ["err_internet_disconnected", "err_name_not_resolved", "no internet", "sem internet", "não é possível acessar esse site"]
+
+pub struct Reflexes {
+    priv known: Set<str> = Set.new()
+    priv program: str = ""
+    priv playing: Option<rika.reading.Playing> = .None
+    priv listened: bool = false
+    priv told: Map<str, f64> = Map.new()
+}
+
+pub fn Reflexes.default() -> Reflexes { Reflexes {} }
+
+priv fn without_end(s: str, end: str) -> str {
+    let n = s.len()
+    while s[..n].ends_with(end) { n -= end.len() }
+    s[..n].clone()
+}
+
+pub fn Reflexes.hears(mut r: Reflexes, now: f64, playing: Option<rika.reading.Playing>) -> Option<Reflex> {
+    let changed = playing != r.playing
+    // What was already playing when she arrived is not news.
+    let first = !r.listened
+    r.listened = true
+    r.playing = playing.clone()
+    let .Some(song) = playing else { return .None }
+    if !changed || first { return .None }
+    let music = song.is_music()
+    let kind = if music { "music" } else { "video" }
+    if !r.once(now, kind) { return .None }
+    .Some(Reflex { kind, gesture: if music { "headphones" } else { "lean_in" }, title: clean(song.title), artist: clean(without_end(without_end(song.artist, "- Topic"), "VEVO")) })
+}
+
+/// Whether one of the lines has one of the words. `most`: only lines shorter than this, in bytes.
+priv fn has(lines: Vec<str>, words: [str], most: u64) -> bool {
+    for l in lines {
+        if l.len() >= most { continue }
+        for w in words { if l.contains(w) { return true } }
+    }
+    false
+}
+
+pub fn Reflexes.reads(mut r: Reflexes, now: f64, program: str, lines: Vec<str>) -> Option<Reflex> {
+    // In another window everything is new to her and nothing just happened.
+    let same = r.program == program
+    r.program = program.clone()
+    let known: Set<str> = Set.new()
+    let new: Vec<str> = []
+    for l in lines {
+        let low = rika.protocol.lowered(l)
+        if !r.known.contains(low) { new.push(low.clone()) }
+        let _ = known.insert(low)
+    }
+    let all = std.u64.MAX
+    let tool = false
+    for t in TOOLS { if t == program { tool = true } }
+    let kind = ""
+    let gesture = ""
+    // A big word alone on its line, not a sentence about it, when she looks for who won.
+    if has(new, OFFLINE, all) {
+        kind = "offline"
+        gesture = "shrug"
+    } else if !same {
+    } else if tool && has(new, BROKE, all) {
+        kind = "broke"
+        gesture = "facepalm"
+    } else if tool && has(new, WORKED, all) {
+        kind = "worked"
+        gesture = "fist_pump"
+    } else if !tool && has(new, WON, 24) {
+        kind = "won"
+        gesture = "cheer"
+    } else if !tool && has(new, LOST, 24) {
+        kind = "lost"
+        gesture = "gasp"
+    }
+    r.known = known
+    if kind.is_empty() { return .None }
+    // The next match may end soon after this one.
+    if kind == "won" || kind == "lost" {
+        if r.told.lookup(kind) is .Some(t) { if now - t > AGAIN / 5.0 { let _ = r.told.remove(kind) } }
+    }
+    if !r.once(now, kind) { return .None }
+    .Some(Reflex { kind, gesture })
+}
+
+priv fn Reflexes.once(mut r: Reflexes, now: f64, kind: str) -> bool {
+    if r.told.lookup(kind) is .Some(t) { if !(now - t > AGAIN) { return false } }
+    r.told.insert(kind.clone(), now)
+    true
+}
+
+/// A title as one would say it: without what is in brackets or after a bar.
+priv fn clean(title: str) -> str {
+    let depth: i32 = 0
+    let plain = ""
+    for c in title.chars() {
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        let ends = c == ')' || c == ']' || c == '}'
+        if ends { depth -= 1 }
+        if depth > 0 || ends { continue }
+        if c == '|' || c == 0x2022 { break }
+        plain.push(std.text.from_scalar(c))
+    }
+    let said = std.text.join(rika.protocol.words_of(plain), " ")
+    let out = ""
+    let n: u64 = 0
+    for c in said.chars() {
+        if n == 60 { break }
+        out.push(std.text.from_scalar(c))
+        n += 1
+    }
+    out
+}
+
+/// Without what says who somebody is or opens a door: addresses, long numbers and keys.
+pub fn scrub(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for (i, c) in text.char_indices() {
+        if !rika.protocol.is_space(c) { continue }
+        let word = text[from..i].clone()
+        out.push(hide(word))
+        out.push(std.text.from_scalar(c))
+        from = i + std.text.scalar_len(text.byte(i))
+    }
+    let last = text[from..].clone()
+    out.push(hide(last))
+    out
+}
+
+priv fn hide(bare: str) -> str {
+    let digits: u64 = 0
+    let letters: u64 = 0
+    let others: u64 = 0
+    for b in std.bytes.of_str(bare) {
+        if std.text.is_ascii_digit(b) { digits += 1 }
+        else if std.text.is_ascii_alpha(b) { letters += 1 }
+        else if !(b == '-' || b == '_' || b == '.' || b == '=' || b == '+' || b == '/') { others += 1 }
+    }
+    if bare.contains("@") && bare.contains(".") { return "[e-mail]" }
+    if bare.len() >= 20 && digits >= 3 && letters > 0 && others == 0 { return "[chave]" }
+    if digits >= 8 { return "[número]" }
+    bare.clone()
+}

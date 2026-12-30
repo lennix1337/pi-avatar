@@ -1,0 +1,429 @@
+/// Draws her:
+/// - 2x supersampling + 4x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
+/// - Linear-light sRGB mipmaps + 8x anisotropic filtering for crisp HD textures
+/// - Pictures laid over her for speech bubbles & sparkles
+/// - Live pose-aware `AvatarHitMask` publication for per-avatar click-through (zero GPU readback)
+namespace rika.renderer
+
+/// A character ready to take the place of the current one.
+pub struct NextModel { pub path: str, pub model: rika.vrm.VrmModel }
+
+pub struct RenderMetrics {
+    pub started_at: u64
+    pub total_frames: u64
+    pub tracker: rika.pacing.FpsTracker
+    pub frames: Vec<str>
+}
+pub fn RenderMetrics.new(warmup_sec: f64) -> RenderMetrics { RenderMetrics { started_at: std.perf.now_ns(), total_frames: 0, tracker: rika.pacing.FpsTracker.new(warmup_sec), frames: [] } }
+priv fn seconds(since: u64) -> f64 { (std.perf.now_ns() - since).to_f64() / 1_000_000_000.0 }
+pub fn RenderMetrics.record(mut m: RenderMetrics) {
+    m.total_frames += 1
+    m.tracker.record_frame(seconds(m.started_at))
+}
+pub fn RenderMetrics.summary(m: RenderMetrics) -> rika.pacing.FpsSummary { m.tracker.summary() }
+
+/// One frame, as `win/host.c` takes it.
+@repr(C)
+@derive(Copy)
+pub struct Shot {
+    camera: [f32; 16]
+    strip_camera: [f32; 16]
+    far_camera: [f32; 16]
+    /// For her ice: where she stands on the desktop, in metres, and the time.
+    stand: [f32; 4]
+    /// While she changes her clothes: how high the frost is, 1 when there is one, and the time.
+    frost: [f32; 4]
+    /// Where she goes on the canvas.
+    place: [f32; 4]
+    strip: [f32; 4]
+    presence: f32
+    factor: f32
+    // How many vertices of the props come before the end of each group.
+    hidden: u32
+    over: u32
+    frosted: u32
+    all: u32
+    body: u64
+    before: u64
+}
+
+/// One model on the GPU.
+pub struct Dressed {
+    body: u64 = 0
+    /// The pictures her clothes share, by their place in the file of her body.
+    shared: Vec<(u64, u64)> = []
+}
+
+/// A face as it was sent last, and how many of the frames in turn still have the one before.
+@derive(Copy)
+struct Shape { sig: [u32; 34], left: u32 }
+const FRAMES: u32 = 3
+priv fn unseen() -> Shape { Shape { sig: [std.u32.MAX; 34], left: FRAMES } }
+
+/// What she is taking off, while the frost climbs.
+struct Before { model: rika.vrm.VrmModel, body: Dressed, frame: rika.vrm.RigFrame, shape: Shape }
+
+/// Clothes that she does not have on yet.
+pub struct Folded { round: u64, name: str, path: str, model: rika.vrm.VrmModel, body: Dressed }
+
+/// Room for the triangles of what she holds: the busiest clip uses a third of it.
+const MAX_PROP_VERTICES: u64 = 24_000
+
+pub struct Renderer {
+    pub path: str
+    pub model: rika.vrm.VrmModel
+    priv body: Dressed
+    /// One or none.
+    priv before: Vec<Before>
+    /// The outfit that is drawn, by its name.
+    priv wears: Option<str>
+    /// The next one: on its way to the GPU, in a task of its own, and ready to go on.
+    priv folded: Option<Folded>
+    priv round: u64
+    priv frame: rika.vrm.RigFrame
+    priv shape: Shape
+    priv morphed: Vec<rika.vrm.VrmVertex>
+    priv shapes: rika.props.Shapes
+    priv triangles: Vec<rika.props.PropVertex>
+    /// Size of what she is drawn in, before supersampling. 0 by 0: none yet.
+    priv out_size: (u32, u32)
+    priv strip: (u32, u32)
+    priv last_frame: u64
+    pub metrics: RenderMetrics
+    /// `--frames-file`
+    pub logs_frames: bool
+}
+
+/// `shapes`: of `models/anim`. After `Host.open`.
+pub fn Renderer.new(path: str, move model: rika.vrm.VrmModel, move shapes: rika.props.Shapes, warmup_sec: f64, logs_frames: bool) -> Renderer {
+    Renderer {
+        path: path.clone(), model, body: Dressed {}, before: [], wears: .None, folded: .None, round: 0, frame: rika.vrm.RigFrame {}, shape: unseen(), morphed: [], shapes, triangles: []
+        out_size: (0, 0), strip: (0, 0), last_frame: std.perf.now_ns(), metrics: RenderMetrics.new(warmup_sec), logs_frames
+    }
+}
+
+/// Sends a model to the GPU: its textures one at a time, but for those that are `there`, then its meshes. It can run away from the thread that draws.
+priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)]) -> Dressed needs { rika.Host } {
+    let white = rika.Host.picture(4, 4, 1, rika.pack_plain([255, 255, 255, 255]))
+    let black = rika.Host.picture(4, 4, 1, rika.pack_plain([0, 0, 0, 255]))
+    // By glTF texture index.
+    let views: Vec<(u64, u64)> = []
+    for s in m.shared { for t in there { if t.0 == s.1 { views.push((s.0, t.1)) } } }
+    let mine: Vec<u64> = [white, black]
+    for t in move m.take_textures() {
+        let (i, p) = move t
+        let picture = rika.Host.picture(p.w, p.h, p.levels, p.blocks)
+        if picture == 0 { continue }
+        views.push((i, picture))
+        mine.push(picture)
+    }
+    let body = rika.Host.body(m.materials.len().to_u32(), std.num.max<u64>(m.skins.len(), 1).to_u32())
+    for i in 0..m.materials.len() {
+        let l = m.materials[i]
+        let _ = rika.Host.look(body, i.to_u32(), l.u, found(views, l.base_color_texture, white), found(views, l.emissive_texture, black), if l.blend { 1 } else { 0 })
+    }
+    for p in mut m.parts {
+        let moves = p.morphs.len() > 0
+        let _ = rika.Host.part(body, p.vertices, p.indices, p.skin.to_u32(), std.num.min(p.material, rika.NONE.to_u64()).to_u32(), if moves { 1 } else { 0 })
+        p.indices = []
+        if !moves { p.vertices = [] }
+    }
+    let shared: Vec<(u64, u64)> = []
+    for s in m.shared { for v in views { if v.0 == s.0 { shared.push((s.1, v.1)) } } }
+    // The materials keep them from here on.
+    for picture in mine { rika.Host.picture_drop(picture) }
+    Dressed { body, shared }
+}
+priv fn found(views: [(u64, u64)], texture: Option<u64>, other: u64) -> u64 {
+    if texture is .Some(t) { for v in views { if v.0 == t { return v.1 } } }
+    other
+}
+
+/// `dress` for the task of the wardrobe: what is `there` was kept for it until now.
+pub fn fold(move next: NextModel, name: str, round: u64, there: [(u64, u64)]) -> Folded needs { rika.Host } {
+    let NextModel { path, model } = move next
+    let body = dress(mut model, there)
+    for t in there { rika.Host.picture_drop(t.1) }
+    Folded { round, name: name.clone(), path, model, body }
+}
+
+priv fn places(d: Dressed) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in d.shared { out.push(s.0) }
+    out
+}
+
+/// The device, her body on it and room to draw her. False when there is nothing to draw with.
+priv fn Renderer.ensure_gpu(mut r: Renderer) -> bool needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
+    if rika.Host.lost() != 0 {
+        if rika.Host.recover() == 0 { return false }
+        r.release_gpu()
+    }
+    if r.body.body != 0 { return true }
+    // What was on its way was for the GPU before this one.
+    r.round += 1
+    r.fold_away()
+    // Reload textures & static geometry from disk only if recovering from a lost GPU device.
+    if !r.model.has_textures() {
+        if move rika.vrm.VrmModel.load(r.path) is .Ok(again) {
+            again.fit_to_window(rika.small_window())
+            r.model = move again
+        }
+    }
+    r.body = dress(mut r.model, [])
+    r.shape = unseen()
+    r.body.body != 0
+}
+
+priv fn Renderer.fold_away(mut r: Renderer) needs { rika.Host } {
+    if r.folded is .Some(f) { rika.Host.body_drop(f.body.body) }
+    r.folded = .None
+}
+priv fn Renderer.take_off(mut r: Renderer) needs { rika.Host } {
+    for b in r.before { rika.Host.body_drop(b.body.body) }
+    r.before.clear()
+}
+
+/// Everything of hers on the GPU goes back. The next frame sends it again.
+pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
+    r.take_off()
+    r.fold_away()
+    rika.Host.body_drop(r.body.body)
+    r.body = Dressed {}
+    let _ = rika.Host.target(0, 0)
+    let _ = rika.Host.strip(0, 0)
+    r.out_size = (0, 0)
+    r.strip = (0, 0)
+}
+
+/// While she grows or shrinks the targets only grow, so they are not remade every frame.
+priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool) needs { rika.Host } {
+    let (w, h) = r.out_size
+    let fresh = w == 0
+    let small = w < size.0 || h < size.1
+    if !small && !(exact && (w != size.0 || h != size.1)) { return }
+    // In strides: what grows a little will grow more.
+    r.out_size = if exact || fresh { size } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
+    let k: u32 = if r.supersampled() { 2 } else { 1 }
+    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k)
+}
+/// 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
+/// width (the big mode over about 55% of a 1440p screen) the pixels are small enough.
+priv fn Renderer.supersampled(r: Renderer) -> bool { r.out_size.0 < 2000 }
+
+/// New clothes go to the GPU while she is drawn as she is; when she turns, both are there until the frost has passed.
+priv fn Renderer.change_clothes(mut r: Renderer, mut w: rika.wardrobe.Wardrobe, l: rika.wardrobe.Link, pose: rika.poses.EvaluatedPose) needs { rika.Host } {
+    if r.wears.is_none() {
+        w.there = places(r.body)
+        r.wears = .Some(rika.wardrobe.name_of(r.path))
+    }
+    let sent = false
+    if move w.take() is .Some(it) {
+        let (name, next) = move it
+        // A round of its own, so that what arrives for a GPU that is gone goes nowhere.
+        r.round += 1
+        for s in r.body.shared { rika.Host.picture_keep(s.1) }
+        l.send(move next, name, r.round, r.body.shared.clone())
+        sent = true
+    }
+    while move l.arrived(sent) is .Some(f) {
+        sent = false
+        if f.round != r.round {
+            rika.Host.body_drop(f.body.body)
+            continue
+        }
+        r.fold_away()
+        r.folded = .Some(f)
+        w.arrived()
+    }
+    if r.folded is .Some(f) { if !w.expects(f.name) { r.fold_away() } }
+    let on = w.on()
+    let goes = if r.folded is .Some(f) { f.name == on } else { false }
+    if on != (r.wears ?? "") && goes {
+        if move std.mem.replace(mut r.folded, .None) is .Some(f) {
+            let Folded { name, path, model, body, .. } = move f
+            r.take_off()
+            r.wears = .Some(name)
+            r.path = path
+            let model = std.mem.replace(mut r.model, move model)
+            let body = std.mem.replace(mut r.body, move body)
+            let frame = std.mem.replace(mut r.frame, rika.vrm.RigFrame {})
+            let shape = std.mem.replace(mut r.shape, unseen())
+            w.there = places(r.body)
+            // The new cloth hangs before it is seen; her hair goes on swinging.
+            r.model.evaluate_live_frame(pose, 0.0, rika.ZERO, mut r.frame)
+            r.model.keep_swinging(mut r.frame, model, frame)
+            r.before.push(Before { model, body, frame, shape })
+        }
+    }
+    if w.frost().is_none() { r.take_off() }
+}
+
+/// Where a bone is this frame, how it turns from its rest and how large she is.
+pub fn Renderer.bone(r: Renderer, name: str) -> Option<(rika.V3, rika.Q, f32)> { r.model.bone_frame(r.frame, name) }
+
+/// The matrices of a model, and its face when it changed: each of the frames in turn has its own.
+priv fn send(m: rika.vrm.VrmModel, body: u64, frame: rika.vrm.RigFrame, sig: [u32; 34], face: rika.Face, mut shape: Shape, mut morphed: Vec<rika.vrm.VrmVertex>) needs { rika.Host } {
+    for i in 0..frame.skins.len() { let _ = rika.Host.skin(body, i.to_u32(), frame.skins[i]) }
+    let same = true
+    for i in 0..34u64 { if sig[i] != shape.sig[i] { same = false } }
+    if !same {
+        shape.sig = sig
+        shape.left = FRAMES
+    }
+    if shape.left == 0 { return }
+    shape.left -= 1
+    for i in 0..m.parts.len() {
+        if m.parts[i].morphs.is_empty() { continue }
+        m.apply_morphs(i, face, mut morphed)
+        let _ = rika.Host.face(body, i.to_u32(), morphed)
+    }
+}
+
+/// One frame. The bubbles (`Host.over`) were laid before it. False when nothing was drawn: the device is gone and comes back in another one.
+pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion.Library, clothes: rika.wardrobe.Link) -> bool needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
+    let began = std.perf.now_ns()
+    if move std.mem.replace(mut s.next_model, .None) is .Some(next) {
+        // The one before goes with its GPU memory.
+        r.release_gpu()
+        rika.Host.settle()
+        let NextModel { path, model } = move next
+        r.model = move model
+        r.path = path
+        r.frame = rika.vrm.RigFrame {}
+        r.wears = .None
+    }
+    s.blender.face_has_features = r.model.has_features()
+    if !r.ensure_gpu() || rika.Host.begin() == 0 { return false }
+
+    // The view is in desktop pixels; a headless capture may be drawn at another scale.
+    let wide: i32 = 0
+    let tall: i32 = 0
+    rika.Host.size(mut wide, mut tall)
+    let ratio = tall.to_f32() / std.num.max<i32>(s.view.canvas.height, 1).to_f32()
+    let view = s.view.scaled(ratio, (wide.to_u32(), tall.to_u32()))
+    let (rx, ry, rw, rh) = view.region()
+    r.room((
+        std.f32.max(std.f32.min(std.f32.ceil(view.reserve.0 * ratio), wide.to_f32()), rw).to_u32(),
+        std.f32.max(std.f32.min(std.f32.ceil(view.reserve.1 * ratio), tall.to_f32()), rh).to_u32(),
+    ), !s.is_gliding() && !s.ice_moves())
+
+    let pose = s.evaluate_frame_pose(lib)
+    r.change_clothes(mut s.wardrobe, clothes, pose)
+
+    let view_proj = view.view_proj()
+    let now = std.perf.now_ns()
+    let dt = (now - r.last_frame).to_f32() / 1_000_000_000.0
+    r.last_frame = now
+    let drift = s.take_drift()
+    if s.puff is .Some(p) { r.frame.blow(p.0, p.1) }
+    s.puff = .None
+    for f in std.mem.take(mut s.film) { r.step(f.0, 1.0 / 60.0, f.1) }
+    r.step(pose, dt, drift)
+
+    // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.
+    // Its radii were tuned on the small window, 2.2 m tall.
+    s.mask = rika.hit_mask.AvatarHitMask.from_world_bones(r.frame.hit_bones, view_proj, rw / rh, rika.stream.Lens.small().height * view.k / rh, s.bubble_rect())
+
+    // What she holds, in two groups: what her body may hide and what is always in front.
+    let out = std.mem.take(mut r.triangles)
+    out.clear()
+    r.hold(pose, false, mut out)
+    for c in pose.clouds { if r.bone(c.0.bone) is .Some(bone) { rika.ice.cloud(c.0, c.1, c.2, bone, mut out) } }
+    s.draw_ice(lib, { name => r.bone(name) }, mut out)
+    s.draw_crew({ name => r.bone(name) }, mut out)
+    s.wardrobe.draw(mut out)
+    let hidden = std.num.min(out.len(), MAX_PROP_VERTICES).to_u32()
+    r.hold(pose, true, mut out)
+    let over = std.num.min(out.len(), MAX_PROP_VERTICES).to_u32()
+    let part: Option<(f32, f32, f32, f32)> = .None
+    if s.draw_frost(lib, mut out) is .Some(world) { part = view.pixels(world) }
+    let frosted = std.num.min(out.len(), MAX_PROP_VERTICES).to_u32()
+    if rika.play.draws_far(s) { rika.play.draw_far(s, mut out) }
+    out.truncate(MAX_PROP_VERTICES)
+    let _ = rika.Host.props(out)
+
+    let strip = if part is .Some(p) { (p.2.to_u32(), p.3.to_u32()) } else { (0u32, 0u32) }
+    if strip.0 != r.strip.0 || strip.1 != r.strip.1 {
+        r.strip = strip
+        let _ = rika.Host.strip(strip.0, strip.1)
+    }
+
+    // Update morphed face vertices only when expression or blink weights actually changed.
+    let sig: [u32; 34] = [0; 34]
+    for i in 0..34u64 { sig[i] = std.f32.round(std.f32.clamp(pose.expressions.w[i], 0.0, 1.5) * 1000.0).to_u32() }
+    send(r.model, r.body.body, r.frame, sig, pose.expressions, mut r.shape, mut r.morphed)
+    let before: u64 = 0
+    for b in mut r.before {
+        let shape = b.shape
+        send(b.model, b.body.body, b.frame, sig, pose.expressions, mut shape, mut r.morphed)
+        b.shape = shape
+        before = b.body.body
+    }
+
+    let grain = s.ice_grain()
+    let at = seconds(r.metrics.started_at)
+    let shot = Shot {
+        camera: flat(view_proj), strip_camera: [0.0; 16], far_camera: flat(view.view_proj_of((0.0, 0.0, wide.to_f32(), tall.to_f32())))
+        stand: [grain[0], grain[1], grain[2], 0.0], frost: [0.0; 4], place: [rx, ry, rw, rh], strip: [0.0; 4]
+        presence: view.presence * s.veil, factor: if r.supersampled() { 2.0 } else { 1.0 }
+        hidden, over, frosted, all: out.len().to_u32(), body: r.body.body, before
+    }
+    if part is .Some(p) {
+        shot.strip = [p.0, p.1, p.2, p.3]
+        shot.strip_camera = flat(view.view_proj_of(p))
+    }
+    if before != 0 { if s.wardrobe.frost() is .Some(line) { shot.frost = [line, 1.0, std.f64.rem_euclid(at, 600.0).to_f32(), 0.0] } }
+    r.triangles = move out
+    let drawn = rika.Host.show(shot) != 0
+
+    r.metrics.record()
+    if r.logs_frames { r.metrics.frames.push(s.frame_line(seconds(r.metrics.started_at), dt, (std.perf.now_ns() - began).to_f32() / 1_000_000.0)) }
+    drawn
+}
+
+priv fn flat(m: rika.M4) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    m.write(mut out, 0)
+    out
+}
+
+/// She and what she is taking off move together.
+priv fn Renderer.step(mut r: Renderer, pose: rika.poses.EvaluatedPose, dt: f32, drift: rika.V3) {
+    r.model.evaluate_live_frame(pose, dt, drift, mut r.frame)
+    for b in mut r.before {
+        let frame = std.mem.replace(mut b.frame, rika.vrm.RigFrame {})
+        b.model.evaluate_live_frame(pose, dt, drift, mut frame)
+        b.frame = move frame
+    }
+}
+
+priv fn Renderer.hold(r: Renderer, pose: rika.poses.EvaluatedPose, over: bool, mut out: Vec<rika.props.PropVertex>) {
+    for shown in pose.props {
+        if shown.prop.over != over { continue }
+        if r.bone(shown.prop.bone) is .Some(bone) { r.shapes.draw(shown, bone, mut out) }
+    }
+}
+
+/// What the canvas shows, saved with its transparency: a PNG, or the bytes as they are (blue, green, red and alpha, multiplied by it) in a file of any other name.
+pub fn save(path: str) -> bool needs { std.sys.Fs, rika.Host } {
+    let w: i32 = 0
+    let h: i32 = 0
+    rika.Host.size(mut w, mut h)
+    let px: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    if rika.Host.read(mut px) == 0 { return false }
+    if std.text.ascii_lower_str(path).ends_with(".png") {
+        for i in 0..px.len() / 4 {
+            let a = px[i * 4 + 3].to_u32()
+            let b = px[i * 4]
+            px[i * 4] = apart(px[i * 4 + 2], a)
+            px[i * 4 + 1] = apart(px[i * 4 + 1], a)
+            px[i * 4 + 2] = apart(b, a)
+        }
+        px = image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }) catch { _ => return false }
+    }
+    try { std.sys.Fs.write(path, px)? } catch { _ => return false }
+    true
+}
+/// Without its alpha.
+priv fn apart(c: u8, a: u32) -> u8 { if a == 0 { 0 } else { std.num.min<u32>((c.to_u32() * 255 + a / 2) / a, 255).to_u8() } }

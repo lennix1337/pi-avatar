@@ -1,0 +1,287 @@
+/// He teases her with his pointer: she sees it, stalks it and strikes. When she has it she only looks as if she had: his
+/// pointer is never moved, held or covered. Circles make her dizzy, and she tires of it.
+namespace rika.chase
+
+/// To and fro this many times in so many seconds, each this long: nobody works like that.
+const TURNS: u64 = 4
+const TURNS_SEC: f32 = 1.25
+const SWING: f32 = 42.0
+/// How near her, in points.
+const NEAR: f32 = 60.0
+const FAR: f32 = 330.0
+const TYPED_SEC: f64 = 8.0
+const REST_SEC: f32 = 170.0
+const LONGEST_SEC: f32 = 24.0
+/// Rounds about her head before it goes on without her, and how many she forgets in a second.
+const ROUNDS: f32 = 2.3
+const FORGETS: f32 = 0.35
+const KEPT_SEC: f32 = 1.5
+const TAU: f32 = 6.2831855
+const PI: f32 = 3.1415927
+
+@derive(Copy, Eq)
+priv enum Stage {
+    Off
+    /// Her eyes first, then her head.
+    Notice
+    Stalk
+    Strike
+    Kept
+    Gone
+    Reel
+    Sit
+    Pant
+}
+
+pub struct Chase {
+    priv stage: Stage = .Off
+    priv t: f32 = 0.0
+    priv age: f32 = 0.0
+    /// When she strikes, and how many more times she will.
+    priv wait: f32 = 0.0
+    priv breath: u32 = 0
+    priv grabs: u32 = 0
+    priv side: u64 = 0
+    priv kept_at: (f32, f32) = origin()
+    /// Until she feels like it again.
+    priv rest: f32 = 0.0
+    priv turns: Vec<f32> = []
+    priv going: [f32; 2] = [0.0; 2]
+    priv swing: [f32; 2] = [0.0; 2]
+    priv last: Option<(f32, f32)> = .None
+    priv angle: Option<f32> = .None
+    priv rounds: f32 = 0.0
+    priv clock: f32 = 0.0
+}
+
+priv fn origin() -> (f32, f32) { (0.0, 0.0) }
+
+pub fn Chase.new() -> Chase { Chase {} }
+
+pub fn Chase.is_on(c: Chase) -> bool { c.stage != .Off }
+
+pub fn Chase.name(c: Chase) -> str {
+    match c.stage {
+        .Off => "Off"
+        .Notice => "Notice"
+        .Stalk => "Stalk"
+        .Strike => "Strike"
+        .Kept => "Kept"
+        .Gone => "Gone"
+        .Reel => "Reel"
+        .Sit => "Sit"
+        .Pant => "Pant"
+    }
+}
+
+priv fn Chase.go(mut c: Chase, stage: Stage) {
+    c.stage = stage
+    c.t = 0.0
+}
+
+/// Counts the times his pointer turned back, in points.
+pub fn Chase.feel(mut c: Chase, dt: f32, at: (f32, f32)) {
+    c.clock = (c.clock + dt) % 36_000.0
+    let last = c.last ?? at
+    c.last = .Some(at)
+    let moved: [f32; 2] = [at.0 - last.0, at.1 - last.1]
+    for axis in 0..2u64 {
+        let by = moved[axis]
+        if by * c.going[axis] < 0.0 {
+            if c.swing[axis] > SWING { c.turns.push(c.clock) }
+            c.swing[axis] = 0.0
+        }
+        if by != 0.0 {
+            c.going[axis] = by
+            c.swing[axis] += by.abs()
+        }
+    }
+    let now = c.clock
+    c.turns.retain({ t => t <= now && now - t < TURNS_SEC })
+}
+
+/// How far round her head he has gone.
+pub fn Chase.circle(mut c: Chase, dt: f32, from_head: (f32, f32)) {
+    c.rounds -= std.f32.clamp(c.rounds, -FORGETS * dt, FORGETS * dt)
+    let far = std.f32.hypot(from_head.0, from_head.1)
+    if !(far >= 18.0 && far < 240.0) {
+        c.angle = .None
+        return
+    }
+    let now = std.f32.atan2(from_head.1, from_head.0)
+    if c.angle is .Some(before) {
+        let by: f32 = std.f32.rem_euclid(now - before + PI, TAU) - PI
+        if by.abs() < 1.6 { c.rounds += by / TAU }
+    }
+    c.angle = .Some(now)
+}
+
+/// Turns back so far, and rounds: for the drivers.
+pub fn Chase.felt(c: Chase) -> (u64, f32) { (c.turns.len(), c.rounds) }
+
+pub fn end_chase(mut s: rika.live.State) {
+    if !s.play.chase.is_on() { return }
+    s.play.chase.rest = REST_SEC
+    s.play.chase.go(.Off)
+    if rika.play.acts(s) { s.blender.free.end() }
+}
+
+priv fn chase_is_over(mut s: rika.live.State, net: rika.companion.Link) {
+    let grabs = s.play.chase.grabs
+    rika.play.tell(net, "chase", if grabs > 0 { "caught" } else { "missed" }, grabs)
+    end_chase(mut s)
+}
+
+pub fn mind_pointer(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, dt: f32, now: f64) {
+    let scale = s.scale.to_f32()
+    let at = s.play.pointer()
+    let body = s.play.body
+    let head = if body.seen { rika.play.to_screen(s, rika.play.on_bone(body.head, rika.v3(0.0, 0.1, 0.0))) } else { (rika.play.her_middle(s), rika.play.stand(s).1 - rika.play.HEAD * scale) }
+    s.play.chase.rest = std.f32.max(s.play.chase.rest - dt, 0.0)
+    s.play.chase.feel(dt, (at.0 / scale, at.1 / scale))
+    s.play.chase.circle(dt, ((at.0 - head.0) / scale, (at.1 - head.1) / scale))
+    let teased = s.play.chase.turns.len() >= TURNS || s.play.chase.rounds.abs() > ROUNDS - 0.6
+    if s.play.chase.is_on() { return chase(mut s, net, dt, head) }
+    if !teased { return }
+    let far: f32 = std.f32.hypot(at.0 - rika.play.her_middle(s), at.1 - (rika.play.stand(s).1 - 115.0 * scale)) / scale
+    let here = far >= NEAR && far < FAR && !s.play.look.pressed && now - s.typed_at > TYPED_SEC && s.told.busy.is_empty()
+    let free = !s.play.has_game() && !s.play.over && s.play.parcel.is_none() && (s.pet.is_ready() || s.pet.is_seated()) && !s.conv.is_active() && !s.card_shown
+    if !here || !free || rika.play.must_stop(s, now) || s.show.is_some() { return }
+    s.play.chase.turns.clear()
+    if s.play.chase.rest > 0.0 {
+        // Again so soon? Only a look.
+        if s.play.chase.rest < REST_SEC - 20.0 && s.blender.at_ease(lib) {
+            s.play.chase.rest += 20.0
+            rika.play.gesture(mut s, .LookAway)
+        }
+        return
+    }
+    let dice = s.play.rand()
+    s.play.chase.age = 0.0
+    s.play.chase.grabs = 0
+    s.play.chase.breath = 4 + (dice * 3.0).to_u32()
+    s.play.chase.go(.Notice)
+    s.pet.notify_user_activity()
+    s.pet.stand_still()
+    rika.play.feel(mut s, .Surprised)
+    rika.play.act_play(mut s, rika.moves.ready(0.45))
+}
+
+priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (f32, f32)) {
+    let scale = s.scale.to_f32()
+    let at = s.play.pointer()
+    let middle = rika.play.her_middle(s)
+    let dx: f32 = (at.0 - middle) / scale
+    let over_head: f32 = (head.1 - at.1) / scale
+    let seated = s.pet.is_seated()
+    // Her palm goes to it, not the tip of her finger.
+    let way = (at.0 - middle, at.1 - head.1 - 50.0 * scale)
+    let far = std.f32.max(std.f32.hypot(way.0, way.1), 1.0)
+    let past: f32 = if s.play.chase.stage is .Strike | .Kept { 10.0 * scale / far } else { 0.0 }
+    let world = rika.play.to_world(s, (at.0 + way.0 * past, at.1 + way.1 * past))
+    s.blender.free.aim_at(.Some(world), dt)
+    s.play.chase.t += dt
+    s.play.chase.age += dt
+    let stage = s.play.chase.stage
+    let t = s.play.chase.t
+    // He went elsewhere with it.
+    if dx.abs() > 900.0 || (s.play.chase.age > LONGEST_SEC && stage == .Stalk) {
+        if dx.abs() > 900.0 || seated { return chase_is_over(mut s, net) }
+        s.play.chase.breath = 0
+    }
+    if s.play.chase.rounds.abs() > ROUNDS && stage is .Notice | .Stalk | .Strike | .Gone {
+        let round = std.f32.copysign(1.0, s.play.chase.rounds)
+        s.play.chase.rounds = 0.0
+        s.play.chase.go(.Reel)
+        s.play.stars = if seated { 2.4 } else { 4.4 }
+        rika.play.feel(mut s, .Confused)
+        return rika.play.act_play(mut s, rika.moves.reel(round))
+    }
+    match stage {
+        .Off => {}
+        .Notice => {
+            if t > 0.75 {
+                rika.play.feel(mut s, .Excited)
+                stalk(mut s)
+            }
+        }
+        .Stalk => {
+            if !rika.play.acts(s) { rika.play.act_play(mut s, rika.moves.stalk()) }
+            if s.play.chase.breath == 0 {
+                s.play.chase.go(.Pant)
+                rika.play.feel(mut s, .Happy)
+                return rika.play.act_play(mut s, rika.moves.pant())
+            }
+            let reach: f32 = 74.0
+            if !seated && dx.abs() > reach && t > 0.15 { s.pet.dash(at.0 - std.f32.copysign(1.0, dx) * 44.0 * scale) }
+            let near = dx.abs() < reach + 12.0 && over_head < 150.0
+            if t > s.play.chase.wait && near && (seated || s.pet.is_ready()) {
+                let side: u64 = if dx < 0.0 { 1 } else { 0 }
+                s.play.chase.side = side
+                s.play.chase.breath -= 1
+                s.play.chase.go(.Strike)
+                if !seated && over_head > 34.0 {
+                    s.pet.leap(std.f32.clamp((over_head - 22.0) * scale, 18.0 * scale, 118.0 * scale), std.f32.clamp(dx, -46.0, 46.0) * scale * 0.6)
+                }
+                rika.play.act_play(mut s, rika.moves.swat(side))
+            }
+        }
+        .Strike => {
+            let side = s.play.chase.side
+            let hand = rika.play.to_screen(s, s.play.body.palms[side])
+            let off: f32 = std.f32.hypot(hand.0 - at.0, hand.1 - at.1) / scale
+            let speed = s.play.hand_speed()
+            let there: f32 = 0.2 + (if over_head > 34.0 && !seated { rika.sport.rise_sec(over_head - 22.0) * 0.6 } else { 0.0 })
+            if t > there && off < 40.0 && std.f32.hypot(speed.0, speed.1) < 520.0 * scale {
+                s.play.chase.grabs += 1
+                s.play.chase.kept_at = at
+                s.play.chase.go(.Kept)
+                rika.play.feel(mut s, .Excited)
+                rika.play.act_play(mut s, rika.moves.keep(side))
+                for i in 0..9u64 {
+                    let (sin, cos) = std.f32.sin_cos(i.to_f32() / 9.0 * TAU)
+                    s.play.fleck(.Flake, at, (cos * 130.0 * scale, sin * 130.0 * scale), 0.6, 0.014)
+                }
+            } else if t > 0.62 {
+                stalk(mut s)
+            }
+        }
+        .Kept => {
+            let from = s.play.chase.kept_at
+            let left: f32 = std.f32.hypot(from.0 - at.0, from.1 - at.1) / scale
+            if left > 58.0 || t > KEPT_SEC {
+                s.play.chase.go(.Gone)
+                rika.play.feel(mut s, .Surprised)
+                rika.play.act_play(mut s, rika.moves.gone())
+            }
+        }
+        .Gone => { if t > 0.8 && (seated || s.pet.is_ready()) { stalk(mut s) } }
+        .Reel => {
+            if t > 1.75 {
+                if seated || !s.pet.is_ready() { return chase_is_over(mut s, net) }
+                s.play.chase.go(.Sit)
+                let mirror = s.play.rand() < 0.5
+                s.pet.act_out(["land_sit", "rise_sit"], mirror)
+            }
+        }
+        .Sit => {
+            if t > 0.5 && s.pet.is_ready() {
+                rika.play.gesture(mut s, .Shake)
+                chase_is_over(mut s, net)
+            }
+        }
+        .Pant => {
+            if t >= 0.7 && t < 2.2 && s.play.rand() < dt * 5.0 && s.play.body.seen {
+                let mouth = rika.play.to_screen(s, rika.play.on_bone(s.play.body.head, rika.v3(0.0, 0.03, 0.14)))
+                s.play.fleck(.Mist, mouth, (0.0, 26.0 * scale), 0.7, 0.045)
+            }
+            if t > 2.95 { chase_is_over(mut s, net) }
+        }
+    }
+}
+
+priv fn stalk(mut s: rika.live.State) {
+    s.play.chase.wait = 0.45 + 0.9 * s.play.rand()
+    s.play.chase.go(.Stalk)
+    rika.play.act_play(mut s, rika.moves.stalk())
+}

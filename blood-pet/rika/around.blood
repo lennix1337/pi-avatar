@@ -1,0 +1,137 @@
+namespace rika.around
+
+// What is drawn around her: her words, what she does, whether she hears him, the sparkles. It comes and goes with her.
+
+/// Every group is a picture of its own, so that one that moves does not make the others be drawn again. In points of her frame.
+pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
+    let out: Vec<rika.ui.El> = []
+    // What is drawn around her comes and goes with her.
+    if s.view.presence <= 0.0 { return out }
+    let (width, height) = s.window_size()
+    let big = s.is_big()
+    // Live subtitles of the companion, then (only when it is silent) the harness mood bubble, above the head.
+    let words = rika.ui.el().size(width, height)
+    if s.is_switching() {
+        // Between the two modes she goes alone.
+    } else if big {
+        // In the place of her words, until there are some.
+        if s.subtitle() is .Some(v) { words = words.child(rika.bubble.big_subtitle(v, width, height)) }
+        else if s.crew.label() is .Some(l) { words = words.child(rika.bubble.big_label(l.0, l.1, width, height)) }
+        else if s.ear.bubble(std.f32.max(height * 0.027 / 11.5, 1.4)) is .Some(e) { words = words.child(rika.ui.col().absolute(0.0, height * 0.87).wide(width).items_center().child(e)) }
+    } else if s.subtitle() is .Some(v) { words = words.child(rika.bubble.subtitle_bubble(v)) }
+    else if s.ear.bubble(1.0) is .Some(e) { words = words.child(rika.ui.col().w_full().items_center().pt(8.0).child(e)) }
+    else if s.crew.label() is .Some(l) { words = words.child(rika.bubble.work_bubble(l.0, "", l.1, 1.0, false)) }
+    else if s.bubble_text() is .Some(b) {
+        let working = if s.active_mood() is .Some(m) { m.mood is .Working } else { false }
+        words = words.child(rika.bubble.work_bubble(b.0, b.1, b.2, s.bubble_sec, working))
+    }
+    out.push(words)
+
+    // Over the headroom of the big frame, under her feet in the small one.
+    let chips = rika.ui.col().wide(width).items_center().apart(4.0)
+    let font = if big { std.f32.max(height * 0.023, 12.0) } else { 11.0f32 }
+    if s.hands() is .Some(hands) { chips = chips.child(rika.bubble.chip("mexendo no PC: ${if hands.step.len() == 0 { hands.task.clone() } else { hands.step.clone() }}", font, width - 12.0, true)) }
+    if big && s.note_sec > 0.0 {
+        if s.card.board is .Some(b) {
+            let n = std.num.max(b.pending, b.todo.len().to_u32())
+            chips = chips.child(rika.bubble.chip(if n == 1 { "1 coisa espera você" } else { "$n coisas esperam você" }, font, width - 12.0, false).seen_as(std.f32.min(s.note_sec, 1.0)))
+        }
+    }
+    if s.card.notice is .Some(n) { chips = chips.child(rika.bubble.chip(n, font, width - 12.0, false)) }
+    out.push(rika.ui.el().size(width, height).child(chips.absolute(0.0, if big { height * 0.012 } else { height - 26.0 })))
+
+    // Whether she hears him, always in the same place by her head.
+    let k = if big { std.f32.clamp(height / 300.0, 1.8, 3.2) } else { 1.0f32 }
+    let ear = rika.ui.el().size(width, height)
+    if !s.is_switching() {
+        if s.ear.mark(k) is .Some(m) { ear = ear.child(if big { m.absolute(width * 0.74, height * 0.32) } else { m.absolute(width - 72.0, 60.0) }) }
+    }
+    out.push(ear)
+
+    // Delightful touch: floating pastel sparkles on head-pat / joyful double-click.
+    let sparkles = rika.ui.el().size(width, height)
+    for sp in s.delight.sparkles {
+        let progress = std.f32.clamp(sp.age / sp.lifetime, 0.0, 1.0)
+        let a = std.f32.pow(1.0 - progress, 1.4)
+        let color = if sp.warm { rika.Color { r: 1.0, g: 0.45, b: 0.68, a } } else { rika.Color { r: 1.0, g: 0.82, b: 0.32, a } }
+        let sz = sp.size * (0.75 + 0.35 * (1.0 - progress)) * std.f32.sqrt(s.magnification())
+        let (x, y) = if big {
+            let m = s.magnification()
+            (s.head.0 + (sp.x - rika.live.SMALL_HEAD.0) * m, s.head.1 + (sp.y - rika.live.SMALL_HEAD.1) * m)
+        } else { (sp.x, sp.y) }
+        sparkles = sparkles.child(rika.ui.el().absolute(x - sz * 0.5, y - sz * 0.5).size(sz, sz).radius(sz * 0.5).filled(color))
+    }
+    out.push(sparkles)
+    out
+}
+
+/// How many times the ball went from hand to hand. In points of the canvas.
+pub fn rally(s: rika.live.State) -> rika.ui.El {
+    let out = rika.ui.el()
+    let .Some(m) = rika.play.rally_mark(s) else { return out }
+    let (n, at, light) = m
+    let scale = s.scale.to_f32()
+    let (x, y) = ((at.0 - s.view.canvas.x.to_f32()) / scale, (at.1 - s.view.canvas.y.to_f32()) / scale)
+    let size = 19.0 + 1.2 * std.num.min(n, 10).to_f32()
+    for (dx, dy, color) in [(1.2f32, 1.4f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.75 * light }), (-0.8f32, -0.8f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.5 * light }), (0.0f32, 0.0f32, rika.Color { r: 0.72, g: 0.93, b: 1.0, a: light })] {
+        out = out.child(rika.ui.row().absolute(x - 40.0 + dx, y - 14.0 + dy).size(80.0, 28.0).center().child(rika.ui.text("x$n").style(rika.ui.TextStyle { size, weight: 800.0 }).color(color)))
+    }
+    out
+}
+
+/// A picture on her canvas: what it shows, and where it is from the corner of its place, in pixels.
+struct Picture { marks: Vec<rika.ui.Mark> = [], scale: f32 = 0.0, x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0 }
+
+pub struct Pictures { all: Vec<Picture> = [], bytes: Vec<u8> = [] }
+
+/// One of them on the canvas: which, its left top corner and its size in pixels, and how solid.
+@derive(Copy)
+pub struct Placed { pub slot: u32, pub x: f32, pub y: f32, pub w: i32, pub h: i32, pub opacity: f32 }
+
+/// Draws again only what changed and gives where each goes. `upload`: slot, width, height and the pixels.
+pub fn Pictures.update(mut p: Pictures, s: rika.live.State, upload: (u32, i32, i32, [u8]) -> ()) -> Vec<Placed> needs { rika.ui.Paint } { p.update_at(s, 1.0, upload) }
+
+/// `ratio`: how much larger than on the desktop a capture is drawn.
+pub fn Pictures.update_at(mut p: Pictures, s: rika.live.State, ratio: f32, upload: (u32, i32, i32, [u8]) -> ()) -> Vec<Placed> needs { rika.ui.Paint } {
+    let out: Vec<Placed> = []
+    let scale = s.scale.to_f32() * ratio
+    let all = layers(s)
+    let in_frame = all.len()
+    all.push(rally(s))
+    let (width, height) = s.window_size()
+    // With her to the fraction of a pixel: `stand` is the frame's bottom centre.
+    let corner = (s.view.stand.0 * ratio - width * scale * 0.5, s.view.stand.1 * ratio - height * scale)
+    for i in 0..all.len() {
+        while p.all.len() <= i { p.all.push(Picture {}) }
+        let page = rika.ui.Page {}
+        rika.ui.lay(mut page, mut all[i], 0.0, 0.0, width, height, 0.0)
+        if page.marks != p.all[i].marks || scale != p.all[i].scale {
+            p.all[i].scale = scale
+            p.all[i].w = 0
+            if page.marks.len() > 0 {
+                let (l, t, r, b) = rika.ui.bounds(page.marks)
+                let (x, y) = (std.f32.floor(l * scale).to_i32() - 1, std.f32.floor(t * scale).to_i32() - 1)
+                let (w, h) = (std.f32.ceil(r * scale).to_i32() + 1 - x, std.f32.ceil(b * scale).to_i32() + 1 - y)
+                if w > 0 && h > 0 && w < 8192 && h < 8192 && rika.ui.Paint.begin(w, h, scale) != 0 {
+                    rika.ui.draw(page.marks, -x.to_f32() / scale, -y.to_f32() / scale)
+                    let n = (w * h * 4).to_u64()
+                    if p.bytes.len() < n { p.bytes = Vec.filled(n, 0u8) }
+                    if rika.ui.Paint.end(mut p.bytes[0..n]) != 0 {
+                        upload(i.to_u32(), w, h, p.bytes[0..n])
+                        p.all[i].x = x
+                        p.all[i].y = y
+                        p.all[i].w = w
+                        p.all[i].h = h
+                    }
+                }
+            }
+            p.all[i].marks = page.marks
+        }
+        let one: view Picture = p.all[i]
+        if one.w > 0 {
+            let from = if i < in_frame { corner } else { (0.0f32, 0.0f32) }
+            out.push(Placed { slot: i.to_u32(), x: from.0 + one.x.to_f32(), y: from.1 + one.y.to_f32(), w: one.w, h: one.h, opacity: s.view.presence })
+        }
+    }
+    out
+}

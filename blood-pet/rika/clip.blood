@@ -1,123 +1,377 @@
-namespace rika
+/// Reading what the serde structs read: a field that is there has to be of its type, one that is absent has a default.
+namespace rika.wire
 
-/// A recorded motion, thirty poses a second.
-pub struct Clip {
-    pub seconds: f32
-    pub looped: bool
-    pub has: [bool; 54]
-    pub n: u64
-    /// `n` rows of 54 turns.
-    pub turns: Vec<Q>
-    pub hips: Vec<V3>
+pub fn real(v: std.json.Value) -> Option<f32> {
+    let .Some(x) = v.as_f64() else { return .None }
+    .Some(x.to_f32())
 }
 
-pub fn Clip.at(c: Clip, t: f32, mut out: Pose) {
-    let last = c.n - 1
+/// A list of as many numbers as `out` holds, no more and no less.
+pub fn row(v: std.json.Value, mut out: [f32]) -> bool {
+    if !v.is_array() || v.len() != out.len() { return false }
+    for i in 0..out.len() {
+        let .Some(x) = v.at_view(i) else { return false }
+        let .Some(n) = real(x) else { return false }
+        out[i] = n
+    }
+    true
+}
+
+priv fn wrong(key: str) -> rika.Broken { rika.Broken { why: "`$key` não é do tipo certo" } }
+
+pub fn real_or(v: std.json.Value, key: str, other: f32) -> f32 fails { rika.Broken } {
+    let .Some(x) = v.get_view(key) else { return other }
+    let .Some(n) = real(x) else { fail wrong(key) }
+    n
+}
+
+pub fn bool_or(v: std.json.Value, key: str, other: bool) -> bool fails { rika.Broken } {
+    let .Some(x) = v.get_view(key) else { return other }
+    let .Some(b) = x.as_bool() else { fail wrong(key) }
+    b
+}
+
+pub fn text_or(v: std.json.Value, key: str, other: str) -> str fails { rika.Broken } {
+    let .Some(x) = v.get_view(key) else { return other.clone() }
+    let .Some(s) = x.as_str() else { fail wrong(key) }
+    s
+}
+
+/// `Keys<3>`.
+pub fn keys3_or(v: std.json.Value, key: str) -> rika.props.Keys fails { rika.Broken } {
+    let .Some(x) = v.get_view(key) else { return rika.props.Keys {} }
+    let .Some(all) = rika.props.read_keys(x, 3) else { fail wrong(key) }
+    all
+}
+
+pub fn props_or(v: std.json.Value, key: str) -> Vec<rika.props.Prop> fails { rika.Broken } {
+    let out: Vec<rika.props.Prop> = []
+    let .Some(x) = v.get_view(key) else { return out }
+    if !x.is_array() { fail wrong(key) }
+    for i in 0..x.len() { 
+        let .Some(one) = x.at_view(i) else { break }
+        let .Some(one) = rika.props.Prop.read(one) else { fail wrong(key) }
+        out.push(one)
+    }
+    out
+}
+
+pub fn clouds_or(v: std.json.Value, key: str) -> Vec<rika.props.Cloud> fails { rika.Broken } {
+    let out: Vec<rika.props.Cloud> = []
+    let .Some(x) = v.get_view(key) else { return out }
+    if !x.is_array() { fail wrong(key) }
+    for i in 0..x.len() { 
+        let .Some(one) = x.at_view(i) else { break }
+        let .Some(one) = rika.props.Cloud.read(one) else { fail wrong(key) }
+        out.push(one)
+    }
+    out
+}
+
+namespace rika.motion
+
+const N: u64 = 54
+const FPS: f32 = 30.0
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Idle
+    Talk
+    Gesture
+    Move
+    Rest
+    /// With the orb that only the panel draws.
+    Orb
+}
+
+priv fn Kind.from_name(name: str) -> Option<Kind> {
+    match name {
+        "idle" => .Some(.Idle)
+        "talk" => .Some(.Talk)
+        "gesture" => .Some(.Gesture)
+        "move" => .Some(.Move)
+        "rest" => .Some(.Rest)
+        "orb" => .Some(.Orb)
+        _ => .None
+    }
+}
+
+@derive(Copy)
+pub struct Frame {
+    pub turns: [rika.Q; 54] = [rika.ONE; 54]
+    /// Hips away from their rest place, in hip heights.
+    pub hips: rika.V3 = rika.ZERO
+}
+
+pub struct Clip {
+    pub kind: Kind
+    pub upper: bool
+    /// Her face turns on purpose: the eyes go with it instead of staying on him.
+    pub looks_elsewhere: bool
+    pub looped: bool
+    pub fade_in: f32
+    pub fade_out: f32
+    pub emotions: Vec<rika.protocol.EmotionKind>
+    pub weight: f32
+    /// The face it is made with.
+    pub face: Option<rika.protocol.EmotionKind>
+    /// `[time, open, round]` and `[time, left, right]` lids.
+    pub mouth: rika.props.Keys
+    pub eyes: rika.props.Keys
+    pub props: Vec<rika.props.Prop>
+    pub fx: Vec<rika.props.Cloud>
+    /// How far the hands and the props go: above the head joint and sideways.
+    pub reach: [f32; 2]
+    /// Needs room on both sides and behind: the edge of a window has it, her seat of ice does not.
+    pub wide: bool
+    pub seconds: f32
+    /// Its index says where it takes her.
+    pub goes: bool
+    /// Bones the file moves.
+    pub has: [bool; 54]
+    /// How many frames there are; each has 54 turns in a row of `frames`.
+    pub count: u64
+    pub frames: Vec<rika.Q>
+    pub hips: Vec<rika.V3>
+}
+
+pub fn Clip.at(c: Clip, t: f32, mut out: Frame) {
+    let last = c.count - 1
     let s: f32 = if c.looped { std.f32.rem_euclid(t, c.seconds) } else { std.f32.clamp(t, 0.0, c.seconds) }
-    let f = std.f32.min(s * 30.0, last.to_f32())
+    let f = std.f32.min(s * FPS, last.to_f32())
     let i = f.to_u64()
     let k: f32 = f - i.to_f32()
     let j = std.num.min<u64>(i + 1, last)
-    let a: [Q] = c.turns[i * N..i * N + N]
-    let b: [Q] = c.turns[j * N..j * N + N]
+    let a: [rika.Q] = c.frames[i * N..i * N + N]
+    let b: [rika.Q] = c.frames[j * N..j * N + N]
     for x in 0..N { out.turns[x] = a[x].lerp(b[x], k) }
-    out.hips = c.hips[i].add(c.hips[j].sub(c.hips[i]).scale(k))
-    out.has = c.has
+    out.hips = c.hips[i].lerp(c.hips[j], k)
 }
 
-pub fn Clip.read(g: Glb, looped: bool, goes: bool) -> Clip fails { Broken } {
-    let .Some(raw) = g.doc.get_view("nodes") else { fail Broken { why: "sem ossos" } }
-    let n = raw.len()
-    let parent: Vec<u32> = Vec.filled(n, NONE)
-    let turn: Vec<Q> = []
-    let place: Vec<V3> = []
-    let size: Vec<V3> = []
-    for i in 0..n {
-        let .Some(v) = raw.at_view(i) else { break }
-        turn.push(turn4(v, "rotation"))
-        place.push(vec3(v, "translation", V3 {}))
-        size.push(vec3(v, "scale", v3(1.0, 1.0, 1.0)))
-        if v.get_view("children") is .Some(kids) {
-            for k in 0..kids.len() { if kids.at_view(k) is .Some(c) { parent[c.as_u64() ?? 0] = i.to_u32() } }
+/// A `.vrma`: its document and its bytes, header and all.
+pub struct File { pub doc: std.json.Value, pub bytes: Vec<u8> }
+
+@inline
+@overflow(wrap)
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+pub fn File.open(path: str) -> File needs { std.sys.Fs } fails { rika.Broken } {
+    let bytes = std.sys.Fs.read(path) catch { _ => fail rika.Broken { why: "não abriu" } }
+    if bytes.len() < 28 || word(bytes, 0) != 0x46546c67 { fail bad() }
+    let long = word(bytes, 12).to_u64()
+    if 28 + long > bytes.len() { fail bad() }
+    let doc = std.json.Value.parse_bytes(bytes[20..20 + long]) catch { _ => fail rika.Broken { why: "não é um JSON" } }
+    File { doc, bytes }
+}
+
+/// Where the numbers of an accessor are: floats or short whole numbers, all of them inside the file.
+@derive(Copy)
+priv struct Row { at: u64, step: u64, n: u64, short: bool }
+
+/// More than any file has: what a number of the document may not reach.
+const FAR: u64 = 0x100_0000_0000
+
+priv fn File.row(g: File, index: Option<u64>, width: u64) -> Row fails { rika.Broken } {
+    let .Some(i) = index else { fail bad() }
+    let .Some(all) = g.doc.get_view("accessors") else { fail bad() }
+    let .Some(a) = all.at_view(i) else { fail bad() }
+    let .Some(which) = whole(a, "bufferView") else { fail bad() }
+    let .Some(views) = g.doc.get_view("bufferViews") else { fail bad() }
+    let .Some(piece) = views.at_view(which) else { fail bad() }
+    let kind = whole(a, "componentType") ?? 0
+    if kind != 5126 && kind != 5122 { fail bad() }
+    let .Some(n) = whole(a, "count") else { fail bad() }
+    let size: u64 = if kind == 5122 { 2 } else { 4 }
+    let step = whole(piece, "byteStride") ?? width * size
+    let from = whole(piece, "byteOffset") ?? 0
+    let more = whole(a, "byteOffset") ?? 0
+    if n > FAR / 0x10000 || step > 0x10000 || from > FAR || more > FAR { fail bad() }
+    let at = 28 + word(g.bytes, 12).to_u64() + from + more
+    if n > 0 && at + (n - 1) * step + width * size > g.bytes.len() { fail bad() }
+    Row { at, step, n, short: kind == 5122 }
+}
+
+@inline
+priv fn File.f(g: File, r: Row, i: u64, c: u64) -> f32 {
+    if r.short {
+        let at = r.at + i * r.step + c * 2
+        let raw = (g.bytes[at].to_u16() | g.bytes[at + 1].to_u16() << 8).to_i16()
+        return std.f32.max(raw.to_f32() / 32767.0, -1.0)
+    }
+    std.f32.from_bits(word(g.bytes, r.at + i * r.step + c * 4))
+}
+
+priv fn bad() -> rika.Broken { rika.Broken { why: "arquivo fora do formato" } }
+
+priv fn whole(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(x) { x.as_u64() } else { .None }
+}
+
+/// What the index says and what the file has. `goes`: it takes her somewhere, and its way is already taken out.
+pub fn Clip.read(g: File, entry: std.json.Value, kind: str, goes: bool) -> Clip fails { rika.Broken } {
+    let .Some(kind) = Kind.from_name(kind) else { fail rika.Broken { why: "`kind` desconhecido" } }
+    let reach: [f32; 2] = [0.0, 0.0]
+    if entry.get_view("reach") is .Some(x) { if !rika.wire.row(x, mut reach) { fail rika.Broken { why: "`reach` não é do tipo certo" } } }
+    let emotions: Vec<rika.protocol.EmotionKind> = []
+    if entry.get_view("emotions") is .Some(all) {
+        if !all.is_array() { fail rika.Broken { why: "`emotions` não é do tipo certo" } }
+        for i in 0..all.len() {
+            let .Some(one) = all.at_view(i) else { break }
+            let .Some(name) = one.as_str_view() else { fail rika.Broken { why: "`emotions` não é do tipo certo" } }
+            if rika.protocol.EmotionKind.from_name(name) is .Some(e) { emotions.push(e) }
         }
     }
-    let bone_at: Vec<u64> = Vec.filled(n, N)
-    if g.doc.get_view("extensions") is .Some(e) {
-        if e.get_view("VRMC_vrm_animation") is .Some(a) {
-            if list(a, "humanoid", "humanBones") is .Some(human) {
-                for b in 0..N { if human.get_view(BONES[b]) is .Some(it) { bone_at[num(it, "node", 0)] = b } }
+    let out = Clip {
+        kind
+        upper: rika.wire.text_or(entry, "body", "")? == "upper"
+        looks_elsewhere: rika.wire.bool_or(entry, "turns", false)?
+        looped: rika.wire.bool_or(entry, "loop", false)?
+        fade_in: rika.wire.real_or(entry, "in", 0.25)?
+        fade_out: rika.wire.real_or(entry, "out", 0.25)?
+        emotions
+        weight: std.f32.max(rika.wire.real_or(entry, "weight", 1.0)?, 0.0)
+        face: rika.protocol.EmotionKind.from_name(rika.wire.text_or(entry, "face", "")?)
+        mouth: rika.wire.keys3_or(entry, "mouth")?
+        eyes: rika.wire.keys3_or(entry, "eyes")?
+        props: rika.wire.props_or(entry, "props")?
+        fx: rika.wire.clouds_or(entry, "fx")?
+        reach
+        wide: rika.wire.bool_or(entry, "wide", false)?
+        seconds: 0.0
+        goes
+        has: [false; 54]
+        count: 0
+        frames: []
+        hips: []
+    }
+    out.fill(g)?
+    out
+}
+
+/// A channel of the file that moves a bone.
+@derive(Copy)
+priv struct Channel { node: u64, bone: u64, turning: bool, step: bool, times: Row, values: Row }
+
+priv fn Clip.fill(mut c: Clip, g: File) fails { rika.Broken } {
+    // Rest pose of the file's own skeleton.
+    let .Some(nodes) = g.doc.get_view("nodes") else { fail bad() }
+    if !nodes.is_array() { fail bad() }
+    let n = nodes.len()
+    let parent: Vec<u32> = Vec.filled(n, rika.NONE)
+    let turn: Vec<rika.Q> = Vec.with_capacity(n)
+    let place: Vec<rika.V3> = Vec.with_capacity(n)
+    let size: Vec<rika.V3> = Vec.with_capacity(n)
+    for i in 0..n {
+        let .Some(v) = nodes.at_view(i) else { fail bad() }
+        turn.push(rika.turn4(v, "rotation"))
+        place.push(rika.vec3(v, "translation", rika.ZERO))
+        size.push(rika.vec3(v, "scale", rika.v3(1.0, 1.0, 1.0)))
+        if v.get_view("children") is .Some(kids) {
+            for k in 0..kids.len() {
+                let .Some(kid) = kids.at_view(k) else { break }
+                let .Some(at) = kid.as_u64() else { continue }
+                if at >= n { fail bad() }
+                parent[at] = i.to_u32()
             }
         }
     }
-    let .Some(all) = g.doc.get_view("animations") else { fail Broken { why: "sem movimento" } }
-    let .Some(anim) = all.at_view(0) else { fail Broken { why: "sem movimento" } }
-    let .Some(channels) = anim.get_view("channels") else { fail Broken { why: "sem movimento" } }
-    let .Some(samplers) = anim.get_view("samplers") else { fail Broken { why: "sem movimento" } }
-    let seconds: f32 = 0.0
-    for c in 0..channels.len() {
-        let .Some(ch) = channels.at_view(c) else { break }
-        let .Some(s) = samplers.at_view(num(ch, "sampler", 0)) else { continue }
-        let r = g.reach(num(s, "input", 0), 1)
-        if r.n > 0 { seconds = std.f32.max(seconds, g.f(r, r.n - 1, 0)) }
+
+    let bone_of: Vec<u64> = Vec.filled(n, N)
+    let .Some(extensions) = g.doc.get_view("extensions") else { fail bad() }
+    let .Some(vrma) = extensions.get_view("VRMC_vrm_animation") else { fail bad() }
+    let .Some(humanoid) = vrma.get_view("humanoid") else { fail bad() }
+    let .Some(human) = humanoid.get_view("humanBones") else { fail bad() }
+    if !human.is_object() { fail bad() }
+    for b in 0..N {
+        let .Some(it) = human.get_view(rika.BONES[b]) else { continue }
+        let .Some(at) = whole(it, "node") else { continue }
+        if at < n { bone_of[at] = b }
     }
-    if seconds <= 0.0 { fail Broken { why: "sem movimento" } }
-    let count = std.f32.round(seconds * 30.0).to_u64() + 1
-    let out = Clip { seconds: (count - 1).to_f32() / 30.0, looped, has: [false; 54], n: count, turns: Vec.filled(count * N, ONE), hips: Vec.filled(count, V3 {}) }
-    for c in 0..channels.len() {
-        let .Some(ch) = channels.at_view(c) else { break }
-        let .Some(target) = ch.get_view("target") else { continue }
-        let node = num(target, "node", 0)
-        let b = bone_at[node]
-        if b == N { continue }
-        let turning = name_of(target, "path") == "rotation"
-        if !turning && !(b == 0 && name_of(target, "path") == "translation") { continue }
-        let .Some(s) = samplers.at_view(num(ch, "sampler", 0)) else { continue }
-        let step = name_of(s, "interpolation") == "STEP"
-        let times = g.reach(num(s, "input", 0), 1)
-        let values = g.reach(num(s, "output", 0), if turning { 4 } else { 3 })
-        let over = ONE
-        let world = M4.one()
-        let up = parent[node]
-        while up != NONE {
+
+    let .Some(animations) = g.doc.get_view("animations") else { fail bad() }
+    let .Some(animation) = animations.at_view(0) else { fail bad() }
+    let tracks: Vec<Channel> = []
+    let seconds: f32 = 0.0
+    if animation.get_view("channels") is .Some(channels) {
+        for i in 0..channels.len() {
+            let .Some(channel) = channels.at_view(i) else { break }
+            let .Some(target) = channel.get_view("target") else { continue }
+            let .Some(node) = whole(target, "node") else { continue }
+            if node >= n { continue }
+            let bone = bone_of[node]
+            if bone == N { continue }
+            let path = rika.name_of(target, "path")
+            let turning = path == "rotation"
+            if !turning && !(path == "translation" && bone == 0) { continue }
+            let .Some(which) = whole(channel, "sampler") else { fail bad() }
+            let .Some(samplers) = animation.get_view("samplers") else { fail bad() }
+            let .Some(sampler) = samplers.at_view(which) else { fail bad() }
+            let how = rika.name_of(sampler, "interpolation")
+            if how == "CUBICSPLINE" { fail rika.Broken { why: "interpolação CUBICSPLINE" } }
+            let times = g.row(whole(sampler, "input"), 1)?
+            let values = g.row(whole(sampler, "output"), if turning { 4 } else { 3 })?
+            if times.n == 0 || values.n != times.n { fail bad() }
+            seconds = std.f32.max(seconds, g.f(times, times.n - 1, 0))
+            tracks.push(Channel { node, bone, turning, step: how == "STEP", times, values })
+        }
+    }
+    if tracks.is_empty() || !(seconds > 0.0) { fail rika.Broken { why: "sem movimento" } }
+
+    let count = std.f32.round(seconds * FPS).to_u64() + 1
+    c.count = count
+    c.seconds = (count - 1).to_f32() / FPS
+    c.frames = Vec.filled(count * N, rika.ONE)
+    c.hips = Vec.filled(count, rika.ZERO)
+    for track in tracks {
+        // Of the parent: what carries a node's own values into the world.
+        let over = rika.ONE
+        let world = rika.M4.one()
+        let up = parent[track.node]
+        let guard: u64 = 0
+        while up != rika.NONE && guard < 200 {
             let k = up.to_u64()
             over = turn[k].mul(over)
-            world = M4.of(size[k], turn[k], place[k]).mul(world)
+            world = rika.M4.of(size[k], turn[k], place[k]).mul(world)
             up = parent[k]
+            guard += 1
         }
-        let back = over.mul(turn[node]).inv()
-        let origin = world.point(place[node])
+        let back = over.mul(turn[track.node]).inv()
+        let origin = world.point(place[track.node])
         let height = std.f32.max(origin.y, 0.0001)
-        out.has[b] = true
+        c.has[track.bone] = true
+        let times = track.times
+        let values = track.values
         let i: u64 = 0
         for f in 0..count {
-            let t: f32 = f.to_f32() / 30.0
+            let t: f32 = f.to_f32() / FPS
             while i + 2 < times.n && g.f(times, i + 1, 0) <= t { i += 1 }
             let j = std.num.min<u64>(i + 1, times.n - 1)
             let ti = g.f(times, i, 0)
             let k: f32 = if i == j { 0.0 } else { std.f32.clamp((t - ti) / std.f32.max(g.f(times, j, 0) - ti, 0.000001), 0.0, 1.0) }
-            if step { k = std.f32.floor(k) }
-            if turning {
-                let qa = Q { x: g.f(values, i, 0), y: g.f(values, i, 1), z: g.f(values, i, 2), w: g.f(values, i, 3) }.unit()
-                let qb = Q { x: g.f(values, j, 0), y: g.f(values, j, 1), z: g.f(values, j, 2), w: g.f(values, j, 3) }.unit()
-                out.turns[f * N + b] = over.mul(qa.slerp(qb, k)).mul(back).unit()
+            if track.step { k = std.f32.floor(k) }
+            if track.turning {
+                let a = rika.Q { x: g.f(values, i, 0), y: g.f(values, i, 1), z: g.f(values, i, 2), w: g.f(values, i, 3) }.unit()
+                let b = rika.Q { x: g.f(values, j, 0), y: g.f(values, j, 1), z: g.f(values, j, 2), w: g.f(values, j, 3) }.unit()
+                c.frames[f * N + track.bone] = over.mul(a.slerp(b, k)).mul(back).unit()
             } else {
-                let pa = v3(g.f(values, i, 0), g.f(values, i, 1), g.f(values, i, 2))
-                let pb = v3(g.f(values, j, 0), g.f(values, j, 1), g.f(values, j, 2))
-                out.hips[f] = world.point(pa.add(pb.sub(pa).scale(k))).sub(origin).scale(1.0 / height)
+                let a = rika.v3(g.f(values, i, 0), g.f(values, i, 1), g.f(values, i, 2))
+                let b = rika.v3(g.f(values, j, 0), g.f(values, j, 1), g.f(values, j, 2))
+                c.hips[f] = world.point(a.lerp(b, k)).sub(origin).scale(1.0 / height)
             }
         }
     }
-    if !goes {
-        let middle = V3 {}
-        for h in out.hips { middle = middle.add(h) }
+    // She stays where the pet puts her: only the sway around the clip's own middle is kept. A clip that goes
+    // somewhere already has its way taken out.
+    if !c.goes {
+        let middle = rika.ZERO
+        for h in c.hips { middle = middle.add(h) }
         middle = middle.scale(1.0 / count.to_f32())
-        for f in 0..count { out.hips[f] = out.hips[f].sub(v3(middle.x, 0.0, middle.z)) }
+        for f in 0..count { c.hips[f] = c.hips[f].sub(rika.v3(middle.x, 0.0, middle.z)) }
     }
     for f in 1..count {
         for b in 0..N {
-            let q = out.turns[f * N + b]
-            if q.dot(out.turns[(f - 1) * N + b]) < 0.0 { out.turns[f * N + b] = Q { x: -q.x, y: -q.y, z: -q.z, w: -q.w } }
+            let q = c.frames[f * N + b]
+            if q.dot(c.frames[(f - 1) * N + b]) < 0.0 { c.frames[f * N + b] = q.neg() }
         }
     }
-    out
 }

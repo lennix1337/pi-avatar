@@ -1,0 +1,240 @@
+/// How she covers the ground: the walks of `models/anim/pet`, each a start, a cycle, a turn and a stop.
+/// The clip says how far its steps go, so the window goes as fast as her feet and a foot that is down stays put.
+namespace rika.gait
+
+/// One clip of the pet as its index describes it.
+pub struct Move {
+    pub seconds: f32
+    /// `[time, ahead, up]` in hip heights: the way she goes while it plays.
+    priv keys: Vec<[f32; 3]> = []
+    /// Where the cycle goes on after this one, in seconds.
+    pub from: f32 = 0.0
+    /// A landing starts this long before she touches.
+    pub lead: f32 = 0.0
+}
+
+priv fn number(v: std.json.Value, key: str) -> Option<f32> fails { rika.Broken } {
+    let .Some(x) = v.get_view(key) else { return .None }
+    let .Some(n) = x.as_f64() else { fail rika.Broken { why: "`$key` não é um número" } }
+    .Some(n.to_f32())
+}
+
+/// From its entry in the index.
+pub fn Move.read(v: std.json.Value) -> Move fails { rika.Broken } {
+    let .Some(seconds) = number(v, "seconds")? else { fail rika.Broken { why: "falta `seconds`" } }
+    let root: Vec<[f32; 3]> = []
+    if v.get_view("root") is .Some(keys) {
+        for i in 0..keys.len() {
+            let key: [f32; 3] = [0.0; 3]
+            let .Some(k) = keys.at_view(i) else { fail rika.Broken { why: "`root` não é uma lista" } }
+            if k.len() != 3 { fail rika.Broken { why: "`root` tem uma linha sem três números" } }
+            for c in 0..3u64 {
+                let .Some(x) = k.at_view(c) else { fail rika.Broken { why: "`root` tem uma linha sem três números" } }
+                let .Some(n) = x.as_f64() else { fail rika.Broken { why: "`root` tem o que não é um número" } }
+                key[c] = n.to_f32()
+            }
+            root.push(key)
+        }
+    }
+    Move { seconds, keys: root, from: number(v, "from")? ?? 0.0, lead: number(v, "lead")? ?? 0.0 }
+}
+
+/// Ahead and up at `t`. A cycle goes on for ever.
+pub fn Move.root(m: Move, t: f32) -> [f32; 2] {
+    let n = m.keys.len()
+    if n == 0 { return [0.0, 0.0] }
+    let last = m.keys[n - 1]
+    // The rest is taken from the same count of rounds: the two must not round apart where one ends.
+    let rounds: f32 = if last[0] > 0.0 && t > last[0] { std.f32.floor(t / last[0]) } else { 0.0 }
+    let rest: f32 = t - rounds * last[0]
+    let i: u64 = n - 1
+    while i > 0 && !(m.keys[i][0] <= rest) { i -= 1 }
+    let a = m.keys[i]
+    let b = m.keys[std.num.min<u64>(i + 1, n - 1)]
+    let k: f32 = if b[0] > a[0] { std.f32.clamp((rest - a[0]) / (b[0] - a[0]), 0.0, 1.0) } else { 0.0 }
+    [rounds * last[1] + a[1] + (b[1] - a[1]) * k, rounds * last[2] + a[2] + (b[2] - a[2]) * k]
+}
+
+pub fn Move.reach(m: Move) -> f32 { if m.keys.is_empty() { 0.0 } else { m.keys[m.keys.len() - 1][1] } }
+
+pub fn Move.rise(m: Move) -> f32 { if m.keys.is_empty() { 0.0 } else { m.keys[m.keys.len() - 1][2] } }
+
+/// All of them, in the order of their names. What runs keeps the place of a clip here, not its name.
+pub struct Moves {
+    pub names: Vec<str> = []
+    pub all: Vec<Move> = []
+}
+
+pub fn Moves.new() -> Moves { Moves {} }
+
+/// Where it is, or where it would go.
+priv fn Moves.place(m: Moves, name: str) -> (u64, bool) {
+    let low: u64 = 0
+    let high = m.names.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match m.names[middle].cmp(name) {
+            .Less => { low = middle + 1 }
+            .Greater => { high = middle }
+            .Equal => { return (middle, true) }
+        }
+    }
+    (low, false)
+}
+
+pub fn Moves.find(m: Moves, name: str) -> Option<u64> {
+    let (at, there) = m.place(name)
+    if there { .Some(at) } else { .None }
+}
+
+pub fn Moves.get(m: Moves, name: str) -> Option<view Move> {
+    let (at, there) = m.place(name)
+    if there { m.all.get_view(at) } else { .None }
+}
+
+pub fn Moves.insert(mut m: Moves, name: str, move way: Move) {
+    let (at, there) = m.place(name)
+    if there {
+        m.all[at] = way
+    } else {
+        // `at` is never past the end.
+        m.names.insert(at, name.clone()) catch { NotFound => {} }
+        m.all.insert(at, way) catch { NotFound => {} }
+    }
+}
+
+/// How long before the touch this landing starts.
+pub fn Moves.lead(m: Moves, name: str) -> f32 { if m.get(name) is .Some(way) { way.lead } else { 0.0 } }
+
+/// What the pet asks of the clips this frame.
+@derive(Eq)
+pub struct Cue {
+    pub clip: str
+    pub t: f32
+    /// Made for the right of the screen; this shows it for the left.
+    pub mirror: bool = false
+    /// It needs her hands too: no gesture goes over it.
+    pub whole: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Part {
+    Start
+    Go
+    Turn
+    Stop
+}
+
+const ENDINGS: [str; 6] = ["", "_start", "_start_l", "_stop", "_stop_l", "_turn"]
+
+/// The parts of one walk, by their places in `Moves`.
+@derive(Copy)
+priv struct Gait { parts: [u64; 6] }
+
+priv fn Gait.of(moves: Moves, name: str) -> Option<Gait> {
+    let parts: [u64; 6] = [0; 6]
+    for i in 0..6u64 {
+        let .Some(at) = moves.find("walk_$name${ENDINGS[i]}") else { return .None }
+        parts[i] = at
+    }
+    .Some(Gait { parts })
+}
+
+priv fn Gait.part(g: Gait, part: Part, left: bool) -> u64 {
+    g.parts[match part {
+        .Go => 0u64
+        .Start => if left { 2u64 } else { 1u64 }
+        .Stop => if left { 4u64 } else { 3u64 }
+        .Turn => 5u64
+    }]
+}
+
+/// A walk under way.
+@derive(Copy)
+pub struct Walk {
+    priv gait: Gait
+    priv part: Part
+    priv t: f32
+    /// Whole cycles behind her.
+    priv rounds: f32
+    /// -1 to the left of the screen, 1 to the right.
+    pub facing: i8
+    /// Ground still to cover before she stops, in hip heights.
+    priv left: f32
+    priv stopping: bool
+    priv skating: bool
+    /// Her steps are this much longer than the clip's, for the last one to end where she wants it. Too little to be seen.
+    pub stretch: f32
+}
+
+/// `ahead` and `behind`: the room on each side, and `far` how far she means to go, all in hip heights.
+pub fn Walk.new(moves: Moves, name: str, facing: i8, far: f32, ahead: f32, behind: f32) -> Option<Walk> {
+    let .Some(gait) = Gait.of(moves, name) else { return .None }
+    let least: f32 = std.f32.max(moves.all[gait.parts[1]].reach(), moves.all[gait.parts[2]].reach()) + 0.5 * moves.all[gait.parts[0]].reach() + moves.all[gait.parts[3]].reach()
+    let on = ahead >= least
+    let room: f32 = if on { ahead } else { behind }
+    if !(room >= least) { return .None }
+    .Some(Walk { gait, part: .Start, t: 0.0, rounds: 0.0, facing: if on { facing } else { -facing }, left: far, stopping: false, skating: name == "skate", stretch: 1.0 })
+}
+
+pub fn Walk.stop(mut w: Walk) { w.stopping = true }
+
+pub fn Walk.name(w: Walk, moves: Moves) -> str { moves.names[w.gait.parts[0]].clone() }
+
+pub fn Walk.stretched(w: Walk, stretch: f32) -> Walk { Walk { stretch, ..w } }
+
+pub fn Walk.skates(w: Walk) -> bool { w.skating }
+
+pub fn Walk.cue(w: Walk, moves: Moves) -> Cue {
+    Cue { clip: moves.names[w.gait.part(w.part, w.facing < 0)].clone(), t: w.t, mirror: w.facing < 0, whole: false }
+}
+
+/// Ground covered in `dt`, in hip heights along the screen, and whether she is still walking. `space`: how far the
+/// edge of her floor is on the left and on the right.
+pub fn Walk.step(mut w: Walk, moves: Moves, dt: f32, space: [f32; 2]) -> (f32, bool) {
+    let moved: f32 = 0.0
+    let left_over: f32 = dt
+    let room: [f32; 2] = [space[0], space[1]]
+    while true {
+        let clip = w.gait.part(w.part, w.facing < 0)
+        let seconds = moves.all[clip].seconds
+        // A cycle is left only where it begins: the other parts are made to meet it there.
+        let end: f32 = if w.part is .Go { (w.rounds + 1.0) * seconds } else { seconds }
+        let now = std.f32.min(left_over, end - w.t)
+        let ground: f32 = moves.all[clip].root(w.t + now)[0] - moves.all[clip].root(w.t)[0]
+        let step: f32 = ground * w.facing.to_f32() * w.stretch
+        moved += step
+        w.left -= ground
+        room = [room[0] + step, room[1] - step]
+        w.t += now
+        left_over -= now
+        if w.t < end - 0.00001 { return (moved, true) }
+        match w.part {
+            .Stop => { return (moved, false) }
+            .Start => {
+                w.part = .Go
+                w.t = moves.all[clip].from
+                w.rounds = 0.0
+            }
+            .Turn => {
+                w.facing = -w.facing
+                w.part = .Go
+                w.t = 0.0
+                w.rounds = 0.0
+            }
+            .Go => {
+                w.rounds += 1.0
+                let stop = moves.all[w.gait.part(.Stop, w.facing < 0)].reach()
+                let ahead = if w.facing > 0 { room[1] } else { room[0] }
+                if w.stopping || w.left < stop {
+                    w.part = .Stop
+                    w.t = 0.0
+                } else if ahead < moves.all[w.gait.parts[0]].reach() + stop {
+                    w.part = .Turn
+                    w.t = 0.0
+                }
+            }
+        }
+    }
+    (moved, true)
+}

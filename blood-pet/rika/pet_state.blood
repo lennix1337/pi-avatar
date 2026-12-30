@@ -1,0 +1,1901 @@
+/// Pure desktop pet state machine, DPI-aware floor height math, and verified window-sit logic.
+///
+/// Desktop coordinates (`Rect`, `PetSnapshot.x/y`, drag positions) are in **physical desktop
+/// pixels** matching Win32 `MONITORINFO::rcWork`, `DWMWA_EXTENDED_FRAME_BOUNDS` and the place of her
+/// window. Logical DIP constants are scaled by `scale` (`dpi / 96.0`).
+namespace rika.pet_state
+
+pub const PET_WINDOW_WIDTH: f32 = 220.0
+pub const PET_WINDOW_HEIGHT: f32 = 280.0
+/// Logical DIP distance from the bottom of the 220x280 window up to the standing shoe soles
+/// under the `CAMERA_Y = 1.02, CAMERA_Z = 3.85, FOV = 32 deg` projection.
+pub const FOOT_BOTTOM_MARGIN_DIP: f32 = 5.8
+/// Logical DIP distance from the bottom of the 220x280 window up to the seated hips/thighs
+/// in `sit` pose so the avatar rests flush on a window's top edge with calves dangling naturally.
+pub const SEAT_BOTTOM_MARGIN_DIP: f32 = 107.0
+pub const GRAVITY_DIP: f32 = 1500.0
+pub const MAX_FALL_SPEED_DIP: f32 = 960.0
+/// With her skirt for a parasol.
+const GLIDE_SPEED_DIP: f32 = 210.0
+/// The leap itself makes up for steps that ended this short of the window.
+const LEAP_ASIDE_DIP: f32 = 60.0
+/// Close enough to a side to jump to it.
+const NEAR_HOLD_DIP: f32 = 34.0
+/// A window that moves further than this in a frame has slipped out of her hands.
+const WHISKED_DIP: f32 = 90.0
+/// Her soles over the bottom of her window.
+const SOLE_DIP: f32 = 10.6
+/// Her shoulders, too, whether she stands or sits.
+const SHOULDER_DIP: f32 = 172.0
+/// From her middle to the end of her skirt when she sits.
+const SEAT_HALF_DIP: f32 = 50.0
+/// From his hand to where her weight hangs: how slowly she swings.
+const PENDULUM_DIP: f32 = 105.0
+const MAX_SWING: f32 = 0.62
+pub const DRAG_THRESHOLD_DIP: f32 = 5.0
+/// Her seat of ice among the windows, how high it is, and how long she leaves it alone after she had to make room.
+const SEAT: u64 = 0xffff_ffff_ffff_ffff
+const SEAT_DIP: f32 = 72.0
+const SEAT_WAIT_SEC: f32 = 20.0
+/// Her bed of ice, in a corner of the screen: as high as the seat, and as wide as her window needs.
+const BED: u64 = 0xffff_ffff_ffff_fffe
+pub const IDLE_STRETCH_SEC: f32 = 45.0
+pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0
+/// Height of her hips in the small window until her model says its own.
+const HIPS_DIP: f32 = 113.0
+/// She has this long to get to what he asked for: a walk to the window may come first.
+const WISH_SEC: f32 = 30.0
+/// A breath between two things she does.
+pub const BREATH_SEC: f32 = 0.7
+
+/// Without a trap for a rectangle that somebody else made up.
+@inline(always)
+priv fn past(at: i32, size: i32) -> i32 { std.num.clamp<i64>(at.to_i64() + size.to_i64(), -2_147_483_648, 2_147_483_647).to_i32() }
+
+/// Verified snapshot of a real OS window candidate in physical desktop pixels.
+@derive(Copy, Eq)
+pub struct WindowCandidate {
+    pub id: u64
+    pub rect: rika.Rect
+    pub exists: bool
+    pub visible: bool
+    pub minimized: bool
+    pub cloaked: bool
+    pub occluded: bool
+    /// Its left and its right side are in sight from top to bottom.
+    pub sides: [bool; 2]
+}
+
+@derive(Copy, Eq)
+pub enum PetMode {
+    Idle
+    Walk
+    Sit
+    Wave
+    Climb
+    Cheer
+    React
+    Carried
+    Fall
+    Land
+    Stretch
+    Sleep
+}
+
+/// Something of hers that he asks for by name.
+@derive(Copy, Eq)
+pub enum Trick {
+    /// Onto a window, any way.
+    Up
+    Down
+    /// Her soldiers of ice: they take her up, catch her on the way down, or just come.
+    Soldiers
+    Pillar
+    Steps
+    Skate
+    /// Down from a window on her skates; up first when she is on the floor.
+    Ramp
+    Spirits
+    /// A game with a snowball: `play.blood` begins it.
+    Snowball
+}
+
+pub fn Trick.read(name: str) -> Option<Trick> {
+    match name {
+        "up" => .Some(.Up)
+        "down" => .Some(.Down)
+        "soldiers" => .Some(.Soldiers)
+        "pillar" => .Some(.Pillar)
+        "steps" => .Some(.Steps)
+        "skate" => .Some(.Skate)
+        "ramp" => .Some(.Ramp)
+        "spirits" => .Some(.Spirits)
+        "snowball" => .Some(.Snowball)
+        _ => .None
+    }
+}
+
+/// The ice that takes her up, or nothing.
+priv fn Trick.climb(t: Trick) -> str {
+    match t {
+        .Soldiers => "soldiers"
+        .Pillar => "pillar"
+        .Steps => "steps"
+        _ => ""
+    }
+}
+
+/// How she stands with something she goes to.
+@derive(Copy, Eq)
+pub enum Way {
+    There
+    /// On her way; true when she has just set off.
+    Going(bool)
+    /// There is no place by it for her.
+    Nowhere
+}
+
+@derive(Copy, Eq)
+pub enum Surface {
+    Taskbar
+    Window
+}
+
+@derive(Copy, Eq)
+pub enum ForcedBehavior {
+    Auto
+    ForceIdle
+    ForceWalk
+    ForceArmsUp
+}
+
+priv fn origin() -> (f32, f32) { (0.0, 0.0) }
+
+pub struct PetSnapshot {
+    pub mode: PetMode = .Idle
+    pub surface: Surface = .Taskbar
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub facing: i8 = 0
+    pub pose: str = "idle"
+    pub expression: str = "neutral"
+    /// The clip and moment of it that go with where she is; it wins over `pose`.
+    pub cue: Option<rika.gait.Cue> = .None
+    pub walking: bool = false
+    pub dragging: bool = false
+    pub paused: bool = false
+    pub eyes_closed: bool = false
+    pub sleeping_local: bool = false
+    /// She hangs from his hand: how far her feet are to the right, in radians, and where he has her, in pixels from
+    /// the bottom centre of her window.
+    pub swing: f32 = 0.0
+    pub hand: (f32, f32) = origin()
+    /// The slope under her skates, in radians: she leans with it about her feet.
+    pub slope: f32 = 0.0
+    pub should_render: bool = true
+}
+
+/// What sets the way she walks.
+@derive(Copy)
+pub struct Feeling {
+    pub mood: rika.protocol.EmotionKind = .Neutral
+    pub working: bool = false
+    pub drowsy: bool = false
+    pub night: bool = false
+}
+
+pub struct SimpleRng { priv state: u64 }
+
+pub fn SimpleRng.new(seed: u64) -> SimpleRng { SimpleRng { state: if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed } } }
+
+@overflow(wrap)
+pub fn SimpleRng.next_f32(mut r: SimpleRng) -> f32 {
+    let x = r.state
+    x ^= x >> 12
+    x ^= x << 25
+    x ^= x >> 27
+    r.state = x
+    let v: u64 = (x * 0x2545_F491_4F6C_DD1D) >> 40
+    v.to_f32() / 16_777_216.0
+}
+
+pub fn sanitized_scale(scale: f64) -> f64 { if std.f64.is_finite(scale) && scale > 0.25 { scale } else { 1.0 } }
+
+pub fn scaled_px(dip: f32, scale: f64) -> i32 { std.f64.round(dip.to_f64() * sanitized_scale(scale)).to_i32() }
+
+pub fn scaled_avatar_size(scale: f64) -> (i32, i32) { (scaled_px(PET_WINDOW_WIDTH, scale), scaled_px(PET_WINDOW_HEIGHT, scale)) }
+
+/// Real floor Y coordinate (top of the taskbar = bottom of the monitor work area) in physical px.
+pub fn work_area_floor_y(work_area: rika.Rect) -> i32 { past(work_area.y, work_area.height) }
+
+/// Top-left window Y (in physical pixels) that places the standing avatar's shoe soles flush on
+/// the real taskbar top (`work_area.bottom()`) at the given DPI `scale`.
+pub fn floor_window_y(work_area: rika.Rect, scale: f64) -> i32 {
+    std.num.max<i32>(work_area_floor_y(work_area) - scaled_px(PET_WINDOW_HEIGHT, scale) + scaled_px(FOOT_BOTTOM_MARGIN_DIP, scale), work_area.y)
+}
+
+/// Top-left window Y (in physical pixels) that seats the avatar's hips/thighs flush on a real
+/// window's top edge (`target_rect.y`) with calves dangling over the title bar.
+pub fn sit_window_y(target_rect: rika.Rect, scale: f64) -> i32 {
+    target_rect.y - scaled_px(PET_WINDOW_HEIGHT, scale) + scaled_px(SEAT_BOTTOM_MARGIN_DIP, scale)
+}
+
+/// Pure validation of a window sit target: must exist, be visible, not minimized, not cloaked,
+/// not occluded on its top edge, wide/tall enough, horizontally overlapping the work area, and
+/// positioned vertically with headroom above it and clear separation above the taskbar.
+pub fn is_valid_sit_target(candidate: Option<WindowCandidate>, work_area: rika.Rect, scale: f64) -> bool {
+    let .Some(c) = candidate else { return false }
+    if !c.exists || !c.visible || c.minimized || c.cloaked || c.occluded { return false }
+    let avatar_w = scaled_px(PET_WINDOW_WIDTH, scale)
+    if c.rect.width < avatar_w + scaled_px(16.0, scale) || c.rect.height < scaled_px(60.0, scale) { return false }
+    let overlap_left = std.num.max<i32>(c.rect.x, work_area.x)
+    let overlap_right = std.num.min<i32>(past(c.rect.x, c.rect.width), past(work_area.x, work_area.width))
+    if overlap_right.to_i64() - overlap_left.to_i64() < avatar_w.to_i64() { return false }
+    if sit_window_y(c.rect, scale) < work_area.y + scaled_px(4.0, scale) { return false }
+    let floor = work_area_floor_y(work_area)
+    if c.rect.y > floor - scaled_px(60.0, scale) { return false }
+    c.rect.y < floor && past(c.rect.y, c.rect.height) > work_area.y
+}
+
+/// Pure selection of a real visible window directly matching a drag-drop position.
+pub fn select_drop_window(candidates: [WindowCandidate], x: f32, y: f32, work_area: rika.Rect, scale: f64) -> Option<WindowCandidate> {
+    let avatar_w: f32 = scaled_px(PET_WINDOW_WIDTH, scale).to_f32()
+    let snap_pad_x: f32 = scaled_px(20.0, scale).to_f32()
+    let snap_tol_y: f32 = scaled_px(44.0, scale).to_f32()
+    for win in candidates {
+        if is_valid_sit_target(.Some(win), work_area, scale)
+            && x >= win.rect.x.to_f32() - snap_pad_x
+            && x <= past(win.rect.x, win.rect.width).to_f32() - avatar_w + snap_pad_x
+            && (y - sit_window_y(win.rect, scale).to_f32()).abs() <= snap_tol_y {
+            return .Some(win)
+        }
+    }
+    .None
+}
+
+pub fn facing_to_yaw_rad(facing: i8) -> f32 {
+    if facing == 0 { 0.0 } else if facing > 0 { 0.42 * std.f32.PI } else { -0.42 * std.f32.PI }
+}
+
+/// How often each walk comes, by what she feels.
+priv fn walks(f: Feeling) -> Vec<(str, f32)> {
+    if f.night { return [("tiptoe", 6.0), ("stroll", 2.0), ("drag", 1.0)] }
+    if f.drowsy { return [("drag", 5.0), ("stroll", 3.0)] }
+    match f.mood {
+        .Happy | .Excited | .Teasing => { return [("happy", 5.0), ("skip", 3.0), ("stroll", 1.0), ("run", 1.0)] }
+        .Sad | .Bored => { return [("drag", 5.0), ("stroll", 2.0)] }
+        .Angry | .Serious => { return [("firm", 6.0), ("stroll", 1.0)] }
+        .Embarrassed => { return [("tiptoe", 2.0), ("stroll", 3.0)] }
+        _ => {}
+    }
+    if f.working { return [("firm", 3.0), ("stroll", 4.0), ("happy", 1.0)] }
+    [("stroll", 6.0), ("happy", 3.0), ("firm", 1.0), ("skip", 1.0), ("tiptoe", 0.6), ("run", 0.4)]
+}
+
+/// On her way down.
+priv struct Air {
+    clip: str
+    land: str
+    cause: rika.stunt.Cause
+    /// The side she falls on: the same from the first moment to the last.
+    mirror: bool
+    t: f32
+    /// How far into the landing she is already, before she touches.
+    landing: Option<f32>
+    help: Option<rika.stunt.Help>
+    /// The ice that waits for her on the floor is there.
+    helped: bool
+}
+
+/// In his hand.
+priv struct Carry {
+    clip: str = ""
+    t: f32 = 0.0
+    /// How long this way of hanging has lasted, and how long nothing shook her.
+    held: f32 = 0.0
+    still: f32 = 0.0
+    /// How much he shakes her, 0 to 1.
+    shaken: f32 = 0.0
+    last_x: f32 = 0.0
+    last_v: f32 = 0.0
+}
+
+/// Everything about a thing she is to show that does not depend on where she stands.
+@derive(Copy)
+priv struct Goal {
+    /// Its middle.
+    cx: f32
+    cy: f32
+    /// Of something wide she shows the middle.
+    wide: f32
+    kept: rika.Rect
+    touch: bool
+}
+
+/// A place on the edge of a window from where she could show something.
+@derive(Copy)
+priv struct Perch { win: WindowCandidate, x: f32, far: f32 }
+
+/// A walk that ends near where she wants to be.
+priv struct Course { gait: str, facing: i8, px: f32, left: f32, stretch: f32 }
+
+/// How bad a place is that she may not take.
+const COVERS: f32 = 5000.0
+
+pub struct PetStateMachine {
+    priv work_area: rika.Rect
+    priv scale: f64
+    priv rng: SimpleRng
+    priv behavior: ForcedBehavior = .Auto
+    priv prefer_sit_first: bool = false
+
+    priv mode: PetMode = .Idle
+    priv surface: Surface = .Taskbar
+    priv x: f32
+    priv y: f32
+    priv moves: rika.gait.Moves
+    /// Height of her hips, in points: the unit of the clips.
+    priv hips: f32 = HIPS_DIP
+    priv walk: Option<rika.gait.Walk> = .None
+    /// She is on her way because he called: nothing holds her back.
+    priv called: bool = false
+    priv last_walk: str = ""
+    priv feeling: Feeling = Feeling {}
+    priv facing: i8 = 0
+    priv pose: str = "idle"
+    priv expression: str = "neutral"
+    priv state_elapsed: f32 = 0.0
+    priv state_duration: f32 = 1.8
+    priv paused: bool = false
+    priv dragging: bool = false
+    priv drag_offset: (f32, f32) = origin()
+    priv last_drag_x: Option<f32> = .None
+    priv carry: Carry = Carry {}
+    priv swing: f32 = 0.0
+    priv swing_speed: f32 = 0.0
+    priv fall_vx: f32 = 0.0
+    priv fall_vy: f32 = 0.0
+    priv skip_catch_window_id: Option<u64> = .None
+    priv stunt: Option<rika.stunt.Stunt> = .None
+    priv air: Option<Air> = .None
+    /// She plays: this wins over any other step of hers.
+    priv sport: Option<rika.sport.Sport> = .None
+    /// The window she is walking to, to climb it.
+    priv heading: Option<u64> = .None
+    /// Where she goes as soon as she is on the floor.
+    priv aside: Option<f32> = .None
+    priv calm: bool = false
+    priv last_climb: str = ""
+    priv last_air: str = ""
+    priv last_land: str = ""
+    priv ice: rika.ice.Ice
+    /// The ice that took her up last; empty before the first time.
+    priv last_ice: str = ""
+    priv last_help: Option<rika.stunt.Help> = .None
+    /// Ground since the last mark of her skates.
+    priv skated: f32 = 0.0
+    priv slope: f32 = 0.0
+    /// Until a few small spirits come by.
+    priv visit: f32 = 150.0
+    /// The window she sits on and how much of its edge is in sight.
+    priv edge: Option<(u64, i32, i32)> = .None
+    priv sit_window: Option<WindowCandidate> = .None
+    /// Hers, made of ice, to watch with him; and how long until she goes back to it after she was sent off.
+    priv seat: Option<WindowCandidate> = .None
+    priv seat_wait: f32 = 0.0
+    /// Where her bed is or was: in the right corner?
+    priv bed: bool = true
+    priv candidate_window: Option<WindowCandidate> = .None
+    /// What he asked for, and how much longer she may take.
+    priv wish: Option<(Trick, f32)> = .None
+    priv window_candidates: Vec<WindowCandidate> = []
+    priv idle_since_interaction_sec: f32 = 0.0
+    priv did_idle_stretch: bool = false
+    priv click_count: u32 = 0
+    /// Stay in place (talking, reacting to a mood, card open): no walks, climbs or naps.
+    priv hold: bool = false
+    /// For the captures: the walk of `ForceWalk`, and the ice that comes every time, or `no`.
+    pub forced_walk: str = "stroll"
+    pub forced_ice: Option<str> = .None
+}
+
+pub fn PetStateMachine.new(work_area: rika.Rect, scale: f64, seed: u64, move moves: rika.gait.Moves) -> PetStateMachine {
+    let k = sanitized_scale(scale)
+    let (avatar_w, _) = scaled_avatar_size(k)
+    let right = past(work_area.x, work_area.width)
+    let min_x: f32 = work_area.x.to_f32()
+    let max_x: f32 = std.num.max<i32>(right - avatar_w, work_area.x).to_f32()
+    let right_pad: f32 = scaled_px(80.0, k).to_f32()
+    PetStateMachine {
+        work_area
+        scale: k
+        rng: SimpleRng.new(seed)
+        x: std.f32.clamp((right - avatar_w).to_f32() - right_pad, min_x, max_x)
+        y: floor_window_y(work_area, k).to_f32()
+        moves
+        ice: rika.ice.Ice.new()
+    }
+}
+
+/// What the captures ask for: `RIKA_WALK` and `RIKA_ICE`.
+pub fn PetStateMachine.read_env(mut s: PetStateMachine) needs { std.sys.Env } {
+    if std.sys.Env.var("RIKA_WALK") is .Some(name) { s.forced_walk = name.clone() }
+    s.forced_ice = std.sys.Env.var("RIKA_ICE")
+}
+
+/// Free to be asked to stand somewhere else.
+pub fn PetStateMachine.can_move(s: PetStateMachine) -> bool {
+    !s.paused && !s.dragging && !s.airborne() && s.aside.is_none() && !(s.mode is .Land) && s.behavior is .Auto
+}
+
+/// He asks for one of her tricks. Says why when she cannot.
+pub fn PetStateMachine.trick(mut s: PetStateMachine, what: Trick) -> Result<(), str> {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return .Err("agora não") }
+    let up = s.surface is .Window
+    if what is .Up && up { return .Err("já em cima") }
+    if what is .Down && !up { return .Err("já no chão") }
+    if what is .Up | .Pillar | .Steps | .Ramp && !up && s.perch(what).is_none() { return .Err("sem janela") }
+    s.notify_user_activity()
+    s.wish = .Some((what, WISH_SEC))
+    s.pursue()
+    .Ok(())
+}
+
+priv fn has(all: [(str, f32)], name: str) -> bool {
+    for a in all { if a.0 == name { return true } }
+    false
+}
+
+/// How high the seat on it is over where she is now, in hip heights.
+priv fn PetStateMachine.rise_to(s: PetStateMachine, win: WindowCandidate) -> f32 { (s.y - sit_window_y(win.rect, s.scale).to_f32()) / s.hips_px() }
+
+/// The nearest window this can take her to; any of them when none is high enough for it.
+priv fn PetStateMachine.perch(s: PetStateMachine, what: Trick) -> Option<WindowCandidate> {
+    let how = what.climb()
+    let best: Option<WindowCandidate> = .None
+    let any: Option<WindowCandidate> = .None
+    let best_far: f32 = 0.0
+    let any_far: f32 = 0.0
+    for w in s.window_candidates {
+        let far = s.beside(w)
+        let rise: f32 = (s.taskbar_y() - sit_window_y(w.rect, s.scale).to_f32()) / s.hips_px()
+        if (how == "" || has(rika.stunt.ice_climbs(rise), how)) && (best.is_none() || far < best_far) {
+            best = .Some(w)
+            best_far = far
+        }
+        if any.is_none() || far < any_far {
+            any = .Some(w)
+            any_far = far
+        }
+    }
+    if best.is_some() { best } else if what is .Soldiers { .None } else { any }
+}
+
+/// The next step toward what he asked for.
+priv fn PetStateMachine.pursue(mut s: PetStateMachine) {
+    let .Some(wish) = s.wish else { return }
+    if !s.can_move() { return }
+    let what = wish.0
+    let up = s.surface is .Window
+    if what is .Spirits {
+        s.wish = .None
+        s.ice.add(rika.ice.Piece.new(.Spirits, s.anchor(), 0.0, 14.0).mirrored(true).follows(.Her))
+    } else if up {
+        s.begin_fall(if what is .Soldiers { .Dropped } else { .Hop })
+    } else if what is .Skate {
+        s.wish = .None
+        let right = s.max_x() - s.x > s.x - s.min_x()
+        s.called = s.begin_walk("skate", if right { 1 } else { -1 }, 1300.0 * s.scale.to_f32())
+    } else if s.perch(what) is .Some(win) {
+        s.begin_climb_to_window(win)
+    } else if what is .Soldiers {
+        s.muster()
+    } else {
+        s.wish = .None
+    }
+}
+
+/// Her soldiers come out of the floor around her, for no more than to be there.
+priv fn PetStateMachine.muster(mut s: PetStateMachine) {
+    s.wish = .None
+    let stunt = rika.stunt.Stunt.new(s.facing_dice())
+    stunt.then(s.moves, "ice_call")
+    let called = stunt.lasts()
+    s.enter_mode(.Climb, 99_999.0)
+    s.stunt = .Some(stunt)
+    s.expression = "happy"
+    let ice: Vec<rika.ice.Piece> = []
+    let men: [(f32, f32); 4] = [(-1.15, 0.0), (1.15, 0.12), (-2.2, 0.3), (2.2, 0.42)]
+    for man in men {
+        ice.push(rika.ice.Piece.new(.Soldier { act: .Catch, met: 0.0 }, (man.0, 0.0), called + man.1 - 0.15, 6.5 - man.1).mirrored(man.0 > 0.0))
+    }
+    s.place_ice(ice)
+}
+
+/// Her room on the floor, and where she is on it.
+pub fn PetStateMachine.floor(s: PetStateMachine) -> (f32, f32, f32) { (s.x, s.min_x(), s.max_x()) }
+
+/// What she covers of the desktop with her left side there.
+pub fn PetStateMachine.body_at(s: PetStateMachine, x: f32) -> rika.Rect { s.body_on(x, s.anchor().1, s.is_seated()) }
+
+priv fn PetStateMachine.body_on(s: PetStateMachine, x: f32, foot: f32, seated: bool) -> rika.Rect {
+    let k: f32 = s.scale.to_f32()
+    let middle: f32 = x + s.avatar_w() * 0.5
+    let top: f32 = if seated { 244.0 } else { 240.0 }
+    let bottom: f32 = if seated { 72.0 } else { 26.0 }
+    let half: f32 = 50.0
+    rika.Rect { x: (middle - half * k).to_i32(), y: (foot - top * k).to_i32(), width: (2.0 * half * k).to_i32(), height: ((top - bottom) * k).to_i32() }
+}
+
+pub fn PetStateMachine.is_stepping_aside(s: PetStateMachine) -> bool { s.aside.is_some() || (s.mode is .Walk && s.called) || s.airborne() }
+
+/// Out of his way, to there; from a window she first jumps off it.
+pub fn PetStateMachine.step_aside(mut s: PetStateMachine, to: f32) {
+    s.notify_user_activity()
+    s.seat_wait = SEAT_WAIT_SEC
+    if s.surface is .Window {
+        s.aside = .Some(to)
+        s.begin_fall(.Hop)
+        return
+    }
+    let far: f32 = (to - s.x).abs()
+    let gait = if far > 200.0 * s.scale.to_f32() { "run" } else { "happy" }
+    if s.begin_walk(gait, if to > s.x { 1 } else { -1 }, far) { s.called = true }
+}
+
+/// Off to the panel, with a leap into the snow. Says in how many seconds she is far enough up to go out of sight.
+pub fn PetStateMachine.depart(mut s: PetStateMachine) -> Option<f32> {
+    if s.paused || s.dragging || !(s.mode is .Idle | .Walk | .Sit | .Sleep) { return .None }
+    let mirror = s.facing_dice()
+    let (stunt, up) = rika.stunt.depart(s.moves, s.mode is .Sit, mirror)
+    s.enter_mode(.Climb, 99_999.0)
+    s.sit_window = .None
+    s.surface = .Taskbar
+    s.ice.shatter { _ => true }
+    s.stunt = .Some(stunt)
+    s.ice.add(rika.ice.Piece.new(.Flurry, s.anchor(), std.f32.max(up - 0.25, 0.0), 0.95).follows(.Her))
+    .Some(up + 0.3)
+}
+
+/// He looked back before she was gone.
+pub fn PetStateMachine.stay(mut s: PetStateMachine) { s.begin_fall(.Dropped) }
+
+/// Back on his desktop: down from above, slowly.
+pub fn PetStateMachine.arrive(mut s: PetStateMachine) {
+    if s.dragging { return }
+    s.stand()
+    s.y = s.taskbar_y() - 420.0 * s.scale.to_f32()
+    s.begin_fall(.Dropped)
+    if std.mem.take(mut s.air) is .Some(air) {
+        s.air = .Some(Air { clip: "air_glide", land: "land_soft", cause: air.cause, mirror: air.mirror, t: air.t, landing: air.landing, help: .None, helped: air.helped })
+    }
+    s.ice.add(rika.ice.Piece.new(.Flurry, s.anchor(), 0.0, 1.1).mirrored(true).follows(.Her))
+}
+
+/// He works: she keeps still where she is, without waves or climbs.
+pub fn PetStateMachine.set_calm(mut s: PetStateMachine, calm: bool) { s.calm = calm }
+
+pub fn PetStateMachine.set_hold(mut s: PetStateMachine, hold: bool) {
+    s.hold = hold
+    if !hold || !(s.behavior is .Auto) { return }
+    s.notify_user_activity()
+    if s.walk.is_some() {
+        if !s.called { s.stop_walking() }
+    } else if s.mode is .Sleep {
+        s.rest()
+    }
+}
+
+priv fn PetStateMachine.stop_walking(mut s: PetStateMachine) {
+    let .Some(w) = s.walk else { return }
+    let walk = w
+    walk.stop()
+    s.walk = .Some(walk)
+}
+
+/// A seat of ice on the floor, its middle at `x`, for as long as there is something to watch.
+pub fn PetStateMachine.set_seat(mut s: PetStateMachine, x: Option<f32>) {
+    let was = s.seat
+    s.seat = if x is .Some(at) { .Some(s.of_ice(SEAT, at.to_i32() - s.ice_width() / 2)) } else { .None }
+    if s.seat.is_none() && was.is_some() && s.on_seat() && !s.airborne() { s.begin_fall(.Hop) }
+}
+
+priv fn PetStateMachine.is_on(s: PetStateMachine, id: u64) -> bool {
+    if s.sit_window is .Some(w) { s.surface is .Window && w.id == id } else { false }
+}
+
+pub fn PetStateMachine.on_seat(s: PetStateMachine) -> bool { s.is_on(SEAT) }
+
+priv fn PetStateMachine.ice_width(s: PetStateMachine) -> i32 { scaled_px(PET_WINDOW_WIDTH, s.scale) + scaled_px(17.0, s.scale) }
+
+/// Something of hers to sit on, that stands on the floor like a window would.
+priv fn PetStateMachine.of_ice(s: PetStateMachine, id: u64, x: i32) -> WindowCandidate {
+    let height = scaled_px(SEAT_DIP, s.scale)
+    let rect = rika.Rect { x, y: work_area_floor_y(s.work_area) - height, width: s.ice_width(), height }
+    WindowCandidate { id, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [false, false] }
+}
+
+priv fn PetStateMachine.bed(s: PetStateMachine) -> WindowCandidate {
+    s.of_ice(BED, if s.bed { past(s.work_area.x, s.work_area.width) - s.ice_width() } else { s.work_area.x })
+}
+
+pub fn PetStateMachine.on_bed(s: PetStateMachine) -> bool { s.is_on(BED) }
+
+/// In her bed, eyes closed: what goes on at work does not wake her.
+pub fn PetStateMachine.in_bed(s: PetStateMachine) -> bool { s.mode is .Sleep && s.on_bed() }
+
+/// Nothing for her to do: to bed as soon as she is free.
+pub fn PetStateMachine.tire(mut s: PetStateMachine) { s.idle_since_interaction_sec = std.f32.max(s.idle_since_interaction_sec, LONG_IDLE_SLEEP_SEC) }
+
+/// The next step to her bed, in the nearer corner; from a window she comes down first.
+priv fn PetStateMachine.go_to_bed(mut s: PetStateMachine) {
+    if s.on_bed() {
+        s.enter_mode(.Sleep, 99_999.0)
+    } else if s.surface is .Window {
+        s.begin_fall(.Hop)
+    } else {
+        s.bed = s.max_x() - s.x <= s.x - s.min_x()
+        let bed = s.bed()
+        s.begin_climb_to_window(bed)
+    }
+}
+
+pub fn PetStateMachine.set_hips(mut s: PetStateMachine, points: f32) { s.hips = points }
+
+pub fn PetStateMachine.set_feeling(mut s: PetStateMachine, feeling: Feeling) { s.feeling = feeling }
+
+/// Where the middle of her window's bottom is, to a fraction of a pixel.
+pub fn PetStateMachine.anchor(s: PetStateMachine) -> (f32, f32) {
+    let (width, height) = scaled_avatar_size(s.scale)
+    (s.x + width.to_f32() * 0.5, s.y + height.to_f32())
+}
+
+pub fn PetStateMachine.hips_px(s: PetStateMachine) -> f32 { s.hips * s.scale.to_f32() }
+
+/// A walk from where she is, one way or the other, with the room there is.
+priv fn PetStateMachine.plan(s: PetStateMachine, name: str, facing: i8, far_px: f32) -> Option<rika.gait.Walk> {
+    let hips = s.hips_px()
+    let room = s.room()
+    rika.gait.Walk.new(s.moves, name, facing, far_px / hips, if facing > 0 { room[1] } else { room[0] }, if facing > 0 { room[0] } else { room[1] })
+}
+
+/// How far the edges of her floor are on the left and on the right, in hip heights.
+priv fn PetStateMachine.room(s: PetStateMachine) -> [f32; 2] { [(s.x - s.min_x()) / s.hips_px(), (s.max_x() - s.x) / s.hips_px()] }
+
+/// Sets off, one way or the other. False when there is no room or no clip for it.
+priv fn PetStateMachine.begin_walk(mut s: PetStateMachine, name: str, facing: i8, far_px: f32) -> bool {
+    let .Some(walk) = s.plan(name, facing, far_px) else { return false }
+    s.last_walk = walk.name(s.moves)
+    s.facing = walk.facing
+    s.enter_mode(.Walk, 99_999.0)
+    s.walk = .Some(walk)
+    if name == "happy" || name == "skip" || name == "run" { s.expression = "happy" }
+    true
+}
+
+/// For the captures: from `x`, this way, this far.
+pub fn PetStateMachine.show_walk(mut s: PetStateMachine, x: f32, name: str, facing: i8, far_px: f32) {
+    s.x = x
+    let _ = s.begin_walk(name, facing, far_px)
+}
+
+/// A stroll of her own, the way she feels like.
+priv fn PetStateMachine.wander(mut s: PetStateMachine) {
+    let facing: i8 = if s.rng.next_f32() < 0.5 { -1 } else { 1 }
+    let dice = s.rng.next_f32()
+    let far: f32 = (160.0 + 420.0 * (dice * dice)) * s.scale.to_f32()
+    let all = walks(s.feeling)
+    let sum: f32 = 0.0
+    for i in 0..all.len() {
+        if s.last_walk.ends_with(all[i].0) { all[i].1 *= 0.25 }
+        sum += all[i].1
+    }
+    let at: f32 = s.rng.next_f32() * sum
+    let name: str = all[0].0.clone()
+    for a in all {
+        at -= a.1
+        if at <= 0.0 {
+            name = a.0.clone()
+            break
+        }
+    }
+    if s.last_walk != "walk_skate" && s.rng.next_f32() < 0.12 { name = "skate" }
+    // Quick feet want somewhere to go.
+    if name == "run" || name == "skip" || name == "skate" { far *= 1.8 }
+    if !s.begin_walk(name, facing, far) { s.enter_mode(.Idle, 3.0) }
+}
+
+/// Where a walk of that kind would leave her.
+priv fn PetStateMachine.lands(s: PetStateMachine, name: str, facing: i8, far_px: f32) -> Option<f32> {
+    let .Some(walk) = s.plan(name, facing, far_px) else { return .None }
+    let (ground, _) = walk.step(s.moves, 600.0, s.room())
+    .Some(std.f32.clamp(s.x + ground * s.hips_px(), s.min_x(), s.max_x()))
+}
+
+/// Her body there would be beside it, not over or under it.
+priv fn PetStateMachine.level(s: PetStateMachine, g: Goal, foot: f32, seated: bool) -> bool {
+    let b = s.body_on(0.0, foot, seated)
+    b.y < past(g.kept.y, g.kept.height) && g.kept.y < past(b.y, b.height)
+}
+
+/// How far from its middle she stands to show it.
+priv fn PetStateMachine.off_middle(s: PetStateMachine, g: Goal, foot: f32, seated: bool) -> f32 {
+    let k: f32 = s.scale.to_f32()
+    if s.level(g, foot, seated) { g.wide + (if g.touch { 66.0 } else { 78.0 }) * k } else { 70.0 * k }
+}
+
+/// How bad a place is, in points off the best one.
+priv fn PetStateMachine.cost(s: PetStateMachine, g: Goal, x: f32, foot: f32, seated: bool, clear: rika.Rect -> bool) -> f32 {
+    let body = s.body_on(x, foot, seated)
+    let over = s.level(g, foot, seated) && body.x < past(g.kept.x, g.kept.width) && g.kept.x < past(body.x, body.width)
+    ((g.cx - x - s.avatar_w() * 0.5).abs() - s.off_middle(g, foot, seated)).abs() / s.scale.to_f32() + (if over || !clear(body) { COVERS } else { 0.0 })
+}
+
+/// To the left and to the right of it, between these two.
+priv fn PetStateMachine.places(s: PetStateMachine, g: Goal, foot: f32, seated: bool, from: f32, to: f32) -> [f32; 2] {
+    let off = s.off_middle(g, foot, seated)
+    let middle: f32 = g.cx - s.avatar_w() * 0.5
+    [std.f32.clamp(middle - off, from, to), std.f32.clamp(middle + off, from, to)]
+}
+
+priv fn PetStateMachine.reach_to(s: PetStateMachine, g: Goal, x: f32, foot: f32) -> f32 {
+    std.f32.hypot(g.cx - x - s.avatar_w() * 0.5, g.cy - foot + SHOULDER_DIP * s.scale.to_f32())
+}
+
+/// Toward something of the desktop, to show it: beside it, or a little aside under it; on the edge of a window when
+/// that is much nearer. `touch`: within her arm's reach. `clear`: her body may be there. `again`: she may still set off for a better place.
+pub fn PetStateMachine.approach(mut s: PetStateMachine, thing: rika.Rect, touch: bool, clear: rika.Rect -> bool, again: bool) -> Way {
+    let k: f32 = s.scale.to_f32()
+    let cx: f32 = thing.x.to_f32() + thing.width.to_f32() * 0.5
+    let cy: f32 = thing.y.to_f32() + thing.height.to_f32() * 0.5
+    let wide = std.f32.min(thing.width.to_f32() * 0.5, 150.0 * k)
+    let pad: f32 = 12.0 * k
+    let g = Goal { cx, cy, wide, touch, kept: rika.Rect { x: (cx - wide - pad).to_i32(), y: past(thing.y, -pad.to_i32()), width: (2.0 * (wide + pad)).to_i32(), height: past(thing.height, 2 * pad.to_i32()) } }
+
+    let tall: f32 = scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32()
+    let floor: f32 = s.taskbar_y() + tall
+    let on_window: Option<WindowCandidate> = if s.surface is .Window { s.sit_window } else { .None }
+    let below = s.places(g, floor, false, s.min_x(), s.max_x())
+    let from_floor = std.f32.min(s.reach_to(g, below[0], floor), s.reach_to(g, below[1], floor))
+    // With her arm up she shows from the floor what is just over her head.
+    let perch: Option<Perch> = .None
+    if from_floor > 280.0 * k {
+        let n = s.window_candidates.len()
+        for i in 0..=n {
+            let w = if i < n { s.window_candidates[i] } else if on_window is .Some(on) { on } else { break }
+            let foot: f32 = sit_window_y(w.rect, s.scale).to_f32() + tall
+            let (from, to) = s.window_x_bounds(w.rect)
+            let two = s.places(g, foot, true, from, to)
+            let first = s.cost(g, two[0], foot, true, clear)
+            let second = s.cost(g, two[1], foot, true, clear)
+            let x: f32 = if second < first { two[1] } else { two[0] }
+            let far = s.reach_to(g, x, foot)
+            if std.f32.min(first, second) < COVERS && far < 0.6 * from_floor {
+                let nearer = if perch is .Some(p) { far < p.far } else { true }
+                if nearer { perch = .Some(Perch { win: w, x, far }) }
+            }
+        }
+    }
+
+    let here = s.cost(g, s.x, s.anchor().1, on_window.is_some(), clear)
+    let stay: Way = if here < COVERS { .There } else { .Nowhere }
+    if !again { return stay }
+    if on_window is .Some(on) && here < COVERS {
+        if perch is .Some(p) {
+            if p.win.id == on.id || s.reach_to(g, s.x, s.anchor().1) < 1.3 * p.far { return .There }
+        }
+    }
+    let goal: f32 = if perch is .Some(p) { p.x } else {
+        let first: f32 = s.cost(g, below[0], floor, false, clear) + (below[0] - s.x).abs() / k * 0.02
+        let second: f32 = s.cost(g, below[1], floor, false, clear) + (below[1] - s.x).abs() / k * 0.02
+        if second < first { below[1] } else { below[0] }
+    }
+    if on_window.is_some() {
+        s.step_aside(goal)
+        return .Going(true)
+    }
+    // Of the ways she walks, the one whose steps end nearest to there.
+    let long: f32 = (goal - s.x).abs() / k
+    // The slow ones only when there is little to walk.
+    let gaits: Vec<(str, f32)> = if long > 700.0 {
+        [("run", 0.0), ("skip", 0.0), ("happy", 20.0)]
+    } else if long > 250.0 {
+        [("happy", 0.0), ("skip", 0.0), ("firm", 5.0)]
+    } else {
+        [("happy", 0.0), ("stroll", 0.0), ("firm", 0.0), ("tiptoe", 5.0)]
+    }
+    let best: Option<Course> = .None
+    let least: f32 = 0.0
+    let ends_at: [f32; 3] = [goal, goal - 45.0 * k, goal + 45.0 * k]
+    for to in ends_at {
+        for gait in gaits {
+            let facing: i8 = if to > s.x { 1 } else { -1 }
+            let px: f32 = (to - s.x).abs()
+            let .Some(lands) = s.lands(gait.0, facing, px) else { continue }
+            let stretch: f32 = if (lands - s.x).abs() > 1.0 { std.f32.clamp((goal - s.x) / (lands - s.x), 0.9, 1.1) } else { 1.0 }
+            let ends: f32 = s.x + (lands - s.x) * stretch
+            let left: f32 = (if perch.is_some() { (ends - goal).abs() / k } else { s.cost(g, ends, floor, false, clear) }) + gait.1
+            if best.is_none() || left < least {
+                best = .Some(Course { gait: gait.0.clone(), facing, px, left, stretch })
+                least = left
+            }
+        }
+    }
+    let now: f32 = if perch.is_some() { (s.x - goal).abs() / k } else { s.cost(g, s.x, floor, false, clear) }
+    s.notify_user_activity()
+    if best is .Some(b) {
+        if now > (if touch { 14.0 } else { 45.0 }) && b.left + 12.0 < now && b.left < COVERS && s.begin_walk(b.gait, b.facing, b.px) {
+            s.called = true
+            if s.walk is .Some(w) { s.walk = .Some(rika.gait.Walk.stretched(w, b.stretch)) }
+            return .Going(true)
+        }
+    }
+    if perch is .Some(p) {
+        if s.beside(p.win) <= LEAP_ASIDE_DIP * k {
+            s.climb_under(p.win, s.rise_to(p.win))
+            return .Going(true)
+        }
+    }
+    stay
+}
+
+/// He calls: she comes running along the floor, and stops short of `x`.
+pub fn PetStateMachine.come_to(mut s: PetStateMachine, x: f32) {
+    if !(s.behavior is .Auto) || !(s.surface is .Taskbar) || s.dragging || s.paused || !(s.mode is .Idle | .Walk | .Wave | .Stretch | .Sleep) { return }
+    let away: f32 = x - s.anchor().0
+    let far: f32 = away.abs() - 150.0 * s.scale.to_f32()
+    if far > 260.0 * s.scale.to_f32() {
+        s.notify_user_activity()
+        s.called = s.begin_walk("run", if away > 0.0 { 1 } else { -1 }, far)
+    }
+}
+
+/// Back on her feet on the taskbar, wherever she was perched or falling.
+pub fn PetStateMachine.stand(mut s: PetStateMachine) {
+    s.ice.clear()
+    s.surface = .Taskbar
+    s.sit_window = .None
+    s.dragging = false
+    s.y = s.taskbar_y()
+    s.enter_mode(.Idle, 2.5)
+}
+
+priv fn PetStateMachine.rest(mut s: PetStateMachine) {
+    if s.surface is .Window { s.enter_mode(.Sit, 4.0) } else { s.enter_mode(.Idle, 2.5) }
+}
+
+pub fn PetStateMachine.set_prefer_sit_first(mut s: PetStateMachine, prefer: bool) {
+    s.prefer_sit_first = prefer
+    if prefer && s.mode is .Idle { s.state_duration = std.f32.min(s.state_duration, 0.4) }
+}
+
+pub fn PetStateMachine.set_forced_behavior(mut s: PetStateMachine, behavior: ForcedBehavior) {
+    s.behavior = behavior
+    if behavior is .Auto { return }
+    s.surface = .Taskbar
+    s.sit_window = .None
+    s.y = s.taskbar_y()
+    match behavior {
+        .Auto => {}
+        .ForceIdle => s.enter_mode(.Idle, 99_999.0)
+        .ForceWalk => {
+            let name = s.forced_walk.clone()
+            let _ = s.begin_walk(name, -1, std.f32.MAX)
+        }
+        .ForceArmsUp => s.enter_mode(.Cheer, 99_999.0)
+    }
+}
+
+pub fn PetStateMachine.scale(s: PetStateMachine) -> f64 { s.scale }
+
+pub fn PetStateMachine.work_area(s: PetStateMachine) -> rika.Rect { s.work_area }
+
+pub fn PetStateMachine.tracked_window_id(s: PetStateMachine) -> Option<u64> {
+    if s.surface is .Window { if s.sit_window is .Some(w) { return .Some(w.id) } }
+    .None
+}
+
+pub fn PetStateMachine.sit_anchor_center_x(s: PetStateMachine) -> i32 { std.f32.round(s.anchor().0).to_i32() }
+
+pub fn PetStateMachine.avatar_w(s: PetStateMachine) -> f32 { scaled_px(PET_WINDOW_WIDTH, s.scale).to_f32() }
+
+pub fn PetStateMachine.taskbar_y(s: PetStateMachine) -> f32 { floor_window_y(s.work_area, s.scale).to_f32() }
+
+pub fn PetStateMachine.min_x(s: PetStateMachine) -> f32 { s.work_area.x.to_f32() }
+
+pub fn PetStateMachine.max_x(s: PetStateMachine) -> f32 { std.f32.max(past(s.work_area.x, s.work_area.width).to_f32() - s.avatar_w(), s.min_x()) }
+
+priv fn PetStateMachine.window_x_bounds(s: PetStateMachine, rect: rika.Rect) -> (f32, f32) {
+    let hers = if s.seat is .Some(seat) { seat.rect == rect } else { false }
+    if hers || s.bed().rect == rect {
+        let middle = std.f32.clamp(rect.x.to_f32() + (rect.width.to_f32() - s.avatar_w()) * 0.5, s.min_x(), s.max_x())
+        return (middle, middle)
+    }
+    // Her skirt stays on it.
+    let pad: f32 = scaled_px(SEAT_HALF_DIP, s.scale).to_f32() - s.avatar_w() * 0.5
+    let left = std.f32.clamp(rect.x.to_f32() + pad, s.min_x(), s.max_x())
+    let right = std.f32.max(std.f32.clamp(past(rect.x, rect.width).to_f32() - s.avatar_w() - pad, s.min_x(), s.max_x()), left)
+    (left, right)
+}
+
+pub fn PetStateMachine.enter_mode(mut s: PetStateMachine, next: PetMode, duration: f32) {
+    s.mode = next
+    s.state_elapsed = 0.0
+    s.state_duration = duration
+    s.walk = .None
+    s.called = false
+    s.heading = .None
+    s.stunt = .None
+    s.air = .None
+    s.sport = .None
+    if !(next is .Walk | .Climb) { s.facing = 0 }
+    match next {
+        .Idle => s.looks("idle", "neutral")
+        .Sit => s.looks("sit", "relaxed")
+        .Wave => s.looks("wave", "happy")
+        .Cheer => s.looks("cheer", "happy")
+        .Walk => s.looks("idle", "neutral")
+        .Climb => s.looks("jump", "happy")
+        .React => s.looks(if s.surface is .Window { "sit" } else { "react" }, "happy")
+        .Carried => s.looks("carry", "surprised")
+        .Fall => s.looks("fall", "surprised")
+        .Land => s.looks("land", "relaxed")
+        .Stretch => s.looks("stretch", "relaxed")
+        .Sleep => s.looks(if s.on_bed() { "sleep_bed" } else if s.surface is .Window { "sleep_sit" } else { "sleep" }, "relaxed")
+    }
+}
+
+pub fn PetStateMachine.looks(mut s: PetStateMachine, pose: str, expression: str) {
+    s.pose = pose.clone()
+    s.expression = expression.clone()
+}
+
+/// Down from where she is. A step of a few pixels is only a step.
+pub fn PetStateMachine.begin_fall(mut s: PetStateMachine, cause: rika.stunt.Cause) {
+    let left = std.mem.take(mut s.sit_window)
+    s.surface = .Taskbar
+    s.x = std.f32.clamp(s.x, s.min_x(), s.max_x())
+    s.skip_catch_window_id = .None
+    if left is .Some(w) { if cause is .Hop { s.skip_catch_window_id = .Some(w.id) } }
+    let floor = s.taskbar_y()
+    if floor - s.y <= scaled_px(8.0, s.scale).to_f32() {
+        s.y = floor
+        s.ice.shatter { p => p.shape.holds_her() }
+        s.enter_mode(.Idle, 2.5)
+        return
+    }
+    let drop: f32 = (floor - s.y) / s.hips_px()
+    let dice: [f32; 2] = [0.0, 0.0]
+    dice[0] = s.rng.next_f32()
+    dice[1] = s.rng.next_f32()
+    s.ice.shatter { _ => true }
+    let wished: Option<Trick> = if s.wish is .Some(w) { .Some(w.0) } else { .None }
+    // Asked for, she takes the side with the most room.
+    let mirror = if wished.is_some() { s.x - s.min_x() > s.max_x() - s.x } else { s.facing_dice() }
+    let room: f32 = (if mirror { s.x - s.min_x() } else { s.max_x() - s.x }) / s.hips_px()
+    let hard = s.fall_vx.abs() > 150.0 * s.scale.to_f32()
+    let ice = rika.stunt.ice_falls(drop, cause, hard, room)
+    let help: Option<rika.stunt.Help> = .None
+    if wished is .Some(what) {
+        let wanted: Option<rika.stunt.Help> = if what is .Soldiers { .Some(.Caught) } else if what is .Ramp | .Skate { .Some(.Ramp) } else { .None }
+        for i in ice { if wanted == .Some(i.0) { help = wanted } }
+    } else {
+        let names: Vec<(str, f32)> = []
+        for i in ice { names.push((i.0.name(), i.1)) }
+        let last = if s.last_help is .Some(h) { h.name() } else { "" }
+        if s.with_ice(names, last) is .Some(i) { help = .Some(ice[i].0) }
+    }
+    s.last_help = help
+    if wished is .Some(what) {
+        if what is .Down | .Soldiers {
+            s.wish = .None
+        } else if what is .Ramp | .Skate {
+            // Without room for the ramp she skates on the floor.
+            if help.is_some() { s.wish = .None } else if s.wish is .Some(w) { s.wish = .Some((.Skate, w.1)) }
+        }
+    }
+    let clip = if help is .Some(.Spirits) { "air_glide" } else if help is .Some(.Caught) { "air_back" } else { rika.stunt.choose(rika.stunt.falls(drop, cause), s.last_air, dice[0]) }
+    let land = if help is .Some(.Caught) { "land_caught" } else if help is .Some(.Snow) { "land_sit" } else if help is .Some(.Shield) { "land_crouch" } else { rika.stunt.choose(rika.stunt.landings(clip, drop), s.last_land, dice[1]) }
+    s.enter_mode(.Fall, 99_999.0)
+    s.last_air = clip.clone()
+    s.last_land = land.clone()
+    s.air = .Some(Air { clip, land, cause, mirror, t: 0.0, landing: .None, help, helped: false })
+    if help is .Some(.Spirits) { s.ice.add(rika.ice.Piece.new(.Spirits, s.anchor(), 0.3, 99.0).follows(.Her)) }
+    match cause {
+        .Hop => {
+            if help is .Some(.Ramp) {
+                let (stunt, slabs) = rika.stunt.ramp(s.moves, drop, mirror)
+                s.stunt = .Some(stunt)
+                s.place_ice(slabs)
+            } else {
+                let stunt = rika.stunt.Stunt.new(mirror)
+                stunt.then(s.moves, "off_hop")
+                s.stunt = .Some(stunt)
+                s.fall_vy = -70.0 * s.scale.to_f32()
+            }
+            s.expression = "happy"
+        }
+        .Gone => {
+            let stunt = rika.stunt.Stunt.new(mirror)
+            stunt.then(s.moves, "off_gone")
+            s.stunt = .Some(stunt)
+            s.fall_vy = 0.0
+        }
+        .Dropped => { s.fall_vy = 0.0 }
+    }
+}
+
+/// Neither standing nor sitting anywhere yet.
+pub fn PetStateMachine.airborne(s: PetStateMachine) -> bool { s.mode is .Fall | .Climb }
+
+/// About one time in three, and never the same help twice in a row: its place in `all`.
+priv fn PetStateMachine.with_ice(mut s: PetStateMachine, all: [(str, f32)], last: str) -> Option<u64> {
+    // For the captures: this one, or `no`.
+    if s.forced_ice is .Some(name) {
+        for i in 0..all.len() { if all[i].0 == name { return .Some(i) } }
+        return .None
+    }
+    if all.is_empty() || s.rng.next_f32() > 0.34 { return .None }
+    let sum: f32 = 0.0
+    for a in all { if a.0 != last || all.len() == 1 { sum += a.1 } }
+    let at: f32 = s.rng.next_f32() * sum
+    for i in 0..all.len() {
+        let w: f32 = if all[i].0 != last || all.len() == 1 { all[i].1 } else { 0.0 }
+        at -= w
+        if w > 0.0 && at <= 0.0 { return .Some(i) }
+    }
+    .None
+}
+
+/// Ice told in hip heights from where she is now.
+priv fn PetStateMachine.place_ice(mut s: PetStateMachine, ice: [rika.ice.Piece]) {
+    let (x, y) = s.anchor()
+    let hips = s.hips_px()
+    for p in ice {
+        s.ice.add(rika.ice.Piece { at: (x + p.at.0 * hips, y - SOLE_DIP * s.scale.to_f32() - p.at.1 * hips), tall: p.tall * hips, ..p })
+    }
+}
+
+/// What waits for her on the floor.
+priv fn PetStateMachine.wait_below(mut s: PetStateMachine, help: rika.stunt.Help, soon: f32) {
+    let hips = s.hips_px()
+    let floor: f32 = s.taskbar_y() - s.y
+    // She still drifts on her way there.
+    let drift: f32 = s.fall_vx * (1.0 - std.f32.exp(-3.5 * soon)) / 3.5 / hips
+    let under: f32 = -floor / hips
+    let ice: Vec<rika.ice.Piece> = []
+    match help {
+        .Caught => {
+            ice.push(rika.ice.Piece.new(.Soldier { act: .Catch, met: soon }, (-0.5 + drift, under), 0.0, soon + 2.9))
+            ice.push(rika.ice.Piece.new(.Soldier { act: .Catch, met: soon }, (0.54 + drift, under), 0.06, soon + 2.8).mirrored(true))
+        }
+        .Snow => ice.push(rika.ice.Piece.new(.Snow, (0.0 + drift, under), soon - 0.5, 3.6))
+        .Shield => ice.push(rika.ice.Piece.new(.Shield, (0.0 + drift, under), soon - 0.05, 0.95))
+        .Spirits | .Ramp => {}
+    }
+    s.place_ice(ice)
+}
+
+/// How high the edge she sits on is over the bottom of her window, in pixels.
+pub fn PetStateMachine.edge_height(s: PetStateMachine) -> Option<f32> {
+    if s.is_seated() { .Some(scaled_px(SEAT_BOTTOM_MARGIN_DIP, s.scale).to_f32()) } else { .None }
+}
+
+pub fn PetStateMachine.ice(s: PetStateMachine) -> view rika.ice.Ice from { s } { s.ice }
+
+/// The clip of her stunt is this one now.
+priv fn PetStateMachine.is_doing(s: PetStateMachine, name: str) -> bool { if s.stunt is .Some(stunt) { stunt.is_at(s.moves, name) } else { false } }
+
+/// Her skates are on.
+pub fn PetStateMachine.skates(s: PetStateMachine) -> bool {
+    if s.walk is .Some(w) { if w.skates() { return true } }
+    s.is_doing("ice_slide") || s.is_doing("ice_brake")
+}
+
+priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32)) {
+    let her = s.anchor()
+    let sole: f32 = SOLE_DIP * s.scale.to_f32()
+    let gone: f32 = (her.0 - was.0).abs()
+    let slope: f32 = if gone > 0.01 && s.is_doing("ice_slide") { std.f32.atan((was.1 - her.1) / (her.0 - was.0)) } else { 0.0 }
+    s.slope += (slope - s.slope) * (1.0 - std.f32.exp(-dt * 14.0))
+    if s.slope.abs() < 0.001 { s.slope = 0.0 }
+    if s.skates() && s.surface is .Taskbar && (her.1 - s.taskbar_y() - scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32()).abs() < 2.0 {
+        s.skated += gone
+        if s.skated > 0.12 * s.hips_px() {
+            // It goes on where the last one ended; the first one begins out of nothing.
+            let older: f32 = 99.0
+            if s.ice.last_trail() is .Some(t) { if t < 0.5 { older = t } }
+            let fast: f32 = gone / std.f32.max(dt, 0.001) / s.hips_px()
+            let spray: f32 = if s.is_doing("ice_brake") { std.f32.min(fast / 2.5, 1.0) } else { 0.0 }
+            s.ice.add(rika.ice.Piece.new(.Trail { back: s.skated, older, spray }, (her.0, her.1 - sole), 0.0, 0.9).mirrored(her.0 < was.0))
+            s.skated = 0.0
+        }
+    } else {
+        s.skated = 0.0
+    }
+    s.visit -= dt
+    if s.visit < 0.0 && s.mode is .Idle | .Sit {
+        s.visit = 240.0 + 240.0 * s.rng.next_f32()
+        s.ice.add(rika.ice.Piece.new(.Spirits, her, 0.0, 14.0).mirrored(true).follows(.Her))
+    }
+    if s.ice.is_empty() { return }
+    if !(s.mode is .Fall) { s.ice.shatter { p => p.shape is .Spirits && p.until > 50.0 } }
+    if !(s.surface is .Window) || s.dragging {
+        s.ice.shatter { p => p.shape is .Frost || p.shape.holds_her() }
+    } else if s.sit_window is .Some(win) {
+        let left = win.rect.x
+        let right = past(win.rect.x, win.rect.width)
+        let from = left
+        let to = right
+        if s.edge is .Some(e) {
+            if e.0 == win.id {
+                from = std.num.max<i32>(e.1, left)
+                to = std.num.min<i32>(e.2, right)
+            }
+        }
+        s.ice.along((from.to_f32(), to.to_f32()), [from == left, to == right])
+    }
+    let asleep = s.in_bed()
+    s.ice.tuck(dt, asleep)
+    s.ice.step(dt, (her.0, her.1 - sole))
+}
+
+priv fn PetStateMachine.facing_dice(mut s: PetStateMachine) -> bool { s.rng.next_f32() < 0.5 }
+
+/// Where a fall from here ends: the nearest window under her, or her floor.
+priv fn PetStateMachine.below(s: PetStateMachine) -> (f32, Option<WindowCandidate>) {
+    let pad: f32 = scaled_px(12.0, s.scale).to_f32()
+    let nearest: Option<WindowCandidate> = .None
+    let high: i32 = 0
+    for w in s.window_candidates {
+        if s.skip_catch_window_id is .Some(id) { if id == w.id { continue } }
+        let y = sit_window_y(w.rect, s.scale)
+        if s.x >= w.rect.x.to_f32() - pad && s.x <= past(w.rect.x, w.rect.width).to_f32() - s.avatar_w() + pad && y.to_f32() >= s.y - 2.0 && (nearest.is_none() || y < high) {
+            nearest = .Some(w)
+            high = y
+        }
+    }
+    (if nearest.is_some() { high.to_f32() } else { s.taskbar_y() }, nearest)
+}
+
+priv fn PetStateMachine.step_fall(mut s: PetStateMachine, dt: f32) {
+    let .Some(air) = std.mem.take(mut s.air) else {
+        s.begin_fall(.Dropped)
+        return
+    }
+    if s.stunt.is_some() {
+        let ramp = air.help is .Some(.Ramp)
+        s.air = .Some(air)
+        if !s.step_stunt(dt) {
+            s.stunt = .None
+            if ramp {
+                s.y = s.taskbar_y()
+                s.enter_mode(.Idle, 2.6)
+            }
+        }
+        return
+    }
+    let scale: f32 = s.scale.to_f32()
+    let glides = air.clip == "air_glide"
+    let gravity: f32 = (if glides { GRAVITY_DIP * 0.5 } else { GRAVITY_DIP }) * scale
+    let fastest: f32 = (if glides { GLIDE_SPEED_DIP } else { MAX_FALL_SPEED_DIP }) * scale
+    s.fall_vy = std.f32.min(s.fall_vy + gravity * dt, fastest)
+    s.fall_vx *= std.f32.max(1.0 - 3.5 * dt, 0.0)
+    air.t += dt
+    // Like a leaf, from side to side.
+    if glides { s.x += std.f32.sin(air.t * 2.3) * 34.0 * scale * dt }
+    s.x = std.f32.clamp(s.x + s.fall_vx * dt, s.min_x(), s.max_x())
+    let (floor, window) = s.below()
+    let left: f32 = floor - s.y
+    let land = if window.is_some() { "perch_land" } else { air.land.clone() }
+    let lead = s.moves.lead(land)
+    let speed = std.f32.max(s.fall_vy, 1.0)
+    let soon: f32 = if speed >= fastest { left / speed } else { (std.f32.sqrt(speed * speed + 2.0 * gravity * std.f32.max(left, 0.0)) - speed) / gravity }
+    if s.fall_vy > 0.0 && soon <= lead {
+        air.landing = .Some(if air.landing is .Some(t) { std.f32.min(t + dt, lead) } else { lead - soon })
+    }
+    if air.help is .Some(help) {
+        if !air.helped && window.is_none() && s.fall_vy > 0.0 && soon < 0.62 {
+            air.helped = true
+            s.wait_below(help, soon)
+        }
+    }
+    s.y += s.fall_vy * dt
+    if s.fall_vy <= 0.0 || s.y < floor {
+        s.air = .Some(air)
+        return
+    }
+    s.y = floor
+    s.fall_vx = 0.0
+    s.fall_vy = 0.0
+    s.skip_catch_window_id = .None
+    let dice = s.rng.next_f32()
+    s.enter_mode(.Land, 99_999.0)
+    if window is .Some(win) {
+        let stunt = rika.stunt.Stunt.new(air.mirror)
+        stunt.then(s.moves, land)
+        stunt.from(lead)
+        s.stunt = .Some(stunt)
+        let (from, to) = s.window_x_bounds(win.rect)
+        s.surface = .Window
+        s.sit_window = .Some(win)
+        s.x = std.f32.clamp(s.x, from, to)
+    } else {
+        s.stunt = .Some(rika.stunt.land(s.moves, land, air.cause, air.mirror, dice))
+    }
+}
+
+/// Goes on with the stunt, and she with it. False at its end.
+priv fn PetStateMachine.step_stunt(mut s: PetStateMachine, dt: f32) -> bool {
+    let .Some(stunt) = std.mem.take(mut s.stunt) else { return false }
+    let (by, going) = stunt.step(s.moves, dt)
+    s.stunt = .Some(stunt)
+    let hips = s.hips_px()
+    s.x = std.f32.clamp(s.x + by[0] * hips, s.min_x(), s.max_x())
+    s.y -= by[1] * hips
+    going
+}
+
+/// Up onto a window: from where she is when it is over her, else she walks there first.
+priv fn PetStateMachine.begin_climb_to_window(mut s: PetStateMachine, win: WindowCandidate) {
+    let rise = s.rise_to(win)
+    let low = !rika.stunt.climbs(rise).is_empty()
+    let k: f32 = s.scale.to_f32()
+    if s.hold_of(win, rise) is .Some(hold) {
+        if s.asked_ice(rise) == "" && (!low || s.rng.next_f32() < 0.6) {
+            // The leap takes her over what the walk left.
+            if (hold.0 - s.x).abs() > 1.6 * NEAR_HOLD_DIP * k {
+                s.walk_to_window(win, hold.0)
+                return
+            }
+            let slips = rise > 4.0 && s.last_climb != "slip" && s.rng.next_f32() < 0.35
+            let ways = rika.stunt.ice_climbs(rise)
+            let last = s.last_ice.clone()
+            let how = if slips { "slip" } else { "side" }
+            if s.with_ice(ways, last) is .Some(i) { if s.beside(win) <= LEAP_ASIDE_DIP * k { how = ways[i].0.clone() } }
+            s.climb(win, how, hold.1)
+            return
+        }
+    }
+    if s.beside(win) > LEAP_ASIDE_DIP * k {
+        let (left, right) = s.window_x_bounds(win.rect)
+        let inside: f32 = std.f32.min(right - left, 260.0 * k) * (0.2 + 0.8 * s.rng.next_f32())
+        let to: f32 = if s.x < left { left + inside } else { right - inside }
+        s.walk_to_window(win, to)
+        return
+    }
+    s.climb_under(win, rise)
+}
+
+/// The ice he asked her to climb with, if it reaches that high; else nothing.
+priv fn PetStateMachine.asked_ice(s: PetStateMachine, rise: f32) -> str {
+    let .Some(wish) = s.wish else { return "" }
+    let how = wish.0.climb()
+    if how != "" && has(rika.stunt.ice_climbs(rise), how) { how } else { "" }
+}
+
+/// Up from right under it.
+priv fn PetStateMachine.climb_under(mut s: PetStateMachine, win: WindowCandidate, rise: f32) {
+    let low = !rika.stunt.climbs(rise).is_empty()
+    let mirror = s.facing_dice()
+    let how = s.asked_ice(rise)
+    let ways = rika.stunt.ice_climbs(rise)
+    let last = s.last_ice.clone()
+    if how == "" && low { if s.with_ice(ways, last) is .Some(i) { how = ways[i].0.clone() } }
+    if how == "" {
+        // Nothing to hold on to and too high to jump: only the ice takes her there.
+        let dice = s.rng.next_f32()
+        how = if low { rika.stunt.choose(rika.stunt.climbs(rise), s.last_climb, dice) } else { rika.stunt.choose(ways, last, dice) }
+    }
+    s.climb(win, how, mirror)
+}
+
+priv fn PetStateMachine.walk_to_window(mut s: PetStateMachine, win: WindowCandidate, to: f32) {
+    let k: f32 = s.scale.to_f32()
+    let far: f32 = (to - s.x).abs()
+    let facing: i8 = if to > s.x { 1 } else { -1 }
+    if win.id == SEAT || win.id == BED {
+        // Narrow, and with the end of the screen behind it: the quickest of her ways that ends under it.
+        let gaits: [str; 5] = ["run", "happy", "firm", "stroll", "tiptoe"]
+        let more: [f32; 3] = [0.0, -60.0, 60.0]
+        let gait: str = ""
+        let px: f32 = 0.0
+        let off: f32 = 0.0
+        let there = false
+        for g in gaits {
+            if g == "run" && !(far > 500.0 * k) { continue }
+            for m in more {
+                if there { break }
+                let long = std.f32.max(far + m * k, 1.0)
+                let .Some(x) = s.lands(g, facing, long) else { continue }
+                let ends: f32 = (x - to).abs()
+                there = ends < 0.8 * LEAP_ASIDE_DIP * k
+                if gait == "" || ends < off || there {
+                    gait = g.clone()
+                    px = long
+                    off = ends
+                }
+            }
+        }
+        if gait != "" && off < far && s.begin_walk(gait, facing, px) {
+            s.called = true
+            s.heading = .Some(win.id)
+        } else {
+            s.enter_mode(.Idle, 3.0)
+        }
+        return
+    }
+    let gait = if far / k > 700.0 { "run" } else if far / k > 300.0 { "happy" } else { "stroll" }
+    if s.begin_walk(gait, facing, far) { s.heading = .Some(win.id) } else { s.enter_mode(.Idle, 3.0) }
+}
+
+/// Where she stands to climb the nearer side of a window, and whether that is its right one: a side she can see, that
+/// begins within a leap of her floor and has room for her beside it.
+priv fn PetStateMachine.hold_of(s: PetStateMachine, win: WindowCandidate, rise: f32) -> Option<(f32, bool)> {
+    let hips = s.hips_px()
+    if !rika.stunt.has_side(s.moves, rise) || !(s.surface is .Taskbar) || (work_area_floor_y(s.work_area) - past(win.rect.y, win.rect.height)).to_f32() > rika.stunt.GAP * hips { return .None }
+    let half: f32 = s.avatar_w() * 0.5
+    let best: Option<(f32, bool)> = .None
+    for i in 0..2u64 {
+        if !win.sides[i] { continue }
+        let x: f32 = (if i == 0 { win.rect.x.to_f32() - rika.stunt.HOLD * hips } else { past(win.rect.x, win.rect.width).to_f32() + rika.stunt.HOLD * hips }) - half
+        if !(x >= s.min_x() && x <= s.max_x()) { continue }
+        let nearer = if best is .Some(b) { (x - s.x).abs() < (b.0 - s.x).abs() } else { true }
+        if nearer { best = .Some((x, i == 1)) }
+    }
+    best
+}
+
+/// How far she is from being right under the window.
+priv fn PetStateMachine.beside(s: PetStateMachine, win: WindowCandidate) -> f32 {
+    let (left, right) = s.window_x_bounds(win.rect)
+    (std.f32.clamp(s.x, left, right) - s.x).abs()
+}
+
+/// `mirror`: up its right side, or the other way round.
+priv fn PetStateMachine.climb(mut s: PetStateMachine, win: WindowCandidate, how: str, mirror: bool) {
+    let hips = s.hips_px()
+    let (left, right) = s.window_x_bounds(win.rect)
+    let rise = s.rise_to(win)
+    let floor = work_area_floor_y(s.work_area)
+    let gap: f32 = (floor - past(win.rect.y, win.rect.height)).to_f32() / hips
+    let ahead: f32 = (std.f32.clamp(s.x, left, right) - s.x) / hips
+    if how == "side" || how == "slip" {
+        let edge: f32 = if mirror { past(win.rect.x, win.rect.width).to_f32() + rika.stunt.HOLD * hips } else { win.rect.x.to_f32() - rika.stunt.HOLD * hips }
+        ahead = (edge - s.anchor().0) / hips
+    }
+    s.enter_mode(.Climb, 99_999.0)
+    // To come down the ramp she had to get up here first.
+    if s.wish is .Some(w) { if !(w.0 is .Ramp) { s.wish = .None } }
+    s.last_climb = how.clone()
+    s.surface = .Window
+    s.sit_window = .Some(win)
+    s.ice.shatter { _ => true }
+    if win.id == SEAT || win.id == BED {
+        let middle: f32 = win.rect.x.to_f32() + win.rect.width.to_f32() * 0.5
+        let half: f32 = s.work_area.x.to_f32() + s.work_area.width.to_f32() * 0.5
+        let shape: rika.ice.Shape = if win.id == BED { .Bed { cover: 0.0 } } else { .Seat }
+        let seat = rika.ice.Piece.new(shape, (middle, floor.to_f32()), 0.0, 99_999.0).mirrored(middle > half)
+        s.ice.add(rika.ice.Piece { tall: win.rect.height.to_f32(), ..seat })
+    }
+    if how == "pillar" || how == "steps" || how == "soldiers" {
+        let (stunt, ice) = rika.stunt.ice_climb(s.moves, how, ahead, rise, mirror)
+        s.stunt = .Some(stunt)
+        s.last_ice = how.clone()
+        s.place_ice(ice)
+    } else {
+        s.stunt = .Some(rika.stunt.climb(s.moves, how, ahead, rise, gap, mirror))
+    }
+}
+
+/// The stretch of the edge under her that is in sight, for what grows on it.
+pub fn PetStateMachine.see_edge(mut s: PetStateMachine, window: u64, from: i32, to: i32) { s.edge = .Some((window, from, to)) }
+
+pub fn PetStateMachine.has_frost(s: PetStateMachine) -> bool { s.ice.has { p => p.shape is .Frost } }
+
+/// For the captures: up onto a window whose edge is this many pixels over her floor, `from` pixels right of her.
+pub fn PetStateMachine.show_climb(mut s: PetStateMachine, how: str, x: f32, edge: i32, from: i32) {
+    s.x = x
+    let left = if how == "side" || how == "slip" { (s.anchor().0 + rika.stunt.HOLD * s.hips_px()).to_i32() } else { s.anchor().0.to_i32() + from }
+    let rect = rika.Rect { x: left, y: work_area_floor_y(s.work_area) - edge, width: 700, height: edge }
+    s.climb(WindowCandidate { id: 1, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true, true] }, how, false)
+}
+
+/// For the captures: down from there, in this way.
+pub fn PetStateMachine.show_fall(mut s: PetStateMachine, cause: rika.stunt.Cause, clip: str, land: str, x: f32, edge: i32) {
+    s.x = x
+    s.y = (work_area_floor_y(s.work_area) - edge).to_f32() - scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32() + scaled_px(SEAT_BOTTOM_MARGIN_DIP, s.scale).to_f32()
+    s.fall_vx = if clip == "hard" { 200.0 } else { 0.0 }
+    s.begin_fall(cause)
+    if std.mem.take(mut s.air) is .Some(air) {
+        let given = air.help.is_none()
+        s.air = .Some(Air { clip: if given { clip.clone() } else { air.clip.clone() }, land: if given { land.clone() } else { air.land.clone() }, cause: air.cause, mirror: air.mirror, t: air.t, landing: air.landing, help: air.help, helped: air.helped })
+    }
+}
+
+priv fn PetStateMachine.pick_next_mode(mut s: PetStateMachine) {
+    if !(s.behavior is .Auto) { return }
+    if std.mem.take(mut s.aside) is .Some(to) {
+        if s.surface is .Taskbar {
+            s.step_aside(to)
+            if s.mode is .Walk { return }
+        }
+    }
+    if s.seat is .Some(seat) {
+        s.notify_user_activity()
+        if s.surface is .Taskbar && s.seat_wait <= 0.0 { s.begin_climb_to_window(seat) } else { s.rest() }
+        return
+    }
+    // Also while he works: in her corner she is less in his way than in the middle of the screen.
+    if s.idle_since_interaction_sec >= LONG_IDLE_SLEEP_SEC && !s.hold {
+        s.go_to_bed()
+        return
+    }
+    if s.hold || s.calm {
+        s.rest()
+        return
+    }
+    if s.surface is .Window {
+        // While perched on a verified real window, stay seated or hop back down to the taskbar.
+        if !is_valid_sit_target(s.sit_window, s.work_area, s.scale) {
+            s.begin_fall(.Gone)
+        } else if s.rng.next_f32() < 0.65 {
+            let dur: f32 = 4.0 + s.rng.next_f32() * 3.0
+            s.enter_mode(.Sit, dur)
+        } else {
+            s.begin_fall(.Hop)
+        }
+        return
+    }
+
+    // Prolonged idle stretch before eventually falling asleep
+    if s.idle_since_interaction_sec >= IDLE_STRETCH_SEC && !s.did_idle_stretch {
+        s.did_idle_stretch = true
+        s.enter_mode(.Stretch, 3.4)
+        return
+    }
+
+    // On the taskbar: never enter mid-air `Sit`; prefer calm idle, natural strolls,
+    // brief gestures, and climbing only onto verified real visible windows.
+    let able = is_valid_sit_target(s.candidate_window, s.work_area, s.scale)
+    if s.prefer_sit_first && able {
+        if s.candidate_window is .Some(win) {
+            s.prefer_sit_first = false
+            s.begin_climb_to_window(win)
+            return
+        }
+    }
+
+    let r = s.rng.next_f32()
+    if r < 0.36 {
+        let dur: f32 = 3.0 + s.rng.next_f32() * 3.0
+        s.enter_mode(.Idle, dur)
+    } else if r < 0.68 {
+        s.wander()
+    } else if r < 0.76 {
+        let dur: f32 = 2.0 + s.rng.next_f32() * 1.4
+        s.enter_mode(.Wave, dur)
+    } else if r < 0.82 {
+        let dur: f32 = 2.0 + s.rng.next_f32() * 1.4
+        s.enter_mode(.Cheer, dur)
+    } else {
+        if able { if s.candidate_window is .Some(win) {
+            s.begin_climb_to_window(win)
+            return
+        } }
+        let dur: f32 = 2.5 + s.rng.next_f32() * 2.5
+        s.enter_mode(.Idle, dur)
+    }
+}
+
+pub fn PetStateMachine.set_environment(mut s: PetStateMachine, next_work_area: rika.Rect, next_scale: f64) {
+    let prev_scale = s.scale
+    s.work_area = next_work_area
+    s.scale = sanitized_scale(next_scale)
+
+    if s.dragging {
+        let ratio: f32 = (s.scale / std.f64.max(prev_scale, 0.25)).to_f32()
+        s.drag_offset = (s.drag_offset.0 * ratio, s.drag_offset.1 * ratio)
+        return
+    }
+
+    if s.surface is .Window {
+        if !is_valid_sit_target(s.sit_window, s.work_area, s.scale) {
+            s.begin_fall(.Gone)
+        } else if s.sit_window is .Some(win) {
+            if !(s.mode is .Climb) {
+                let (left, right) = s.window_x_bounds(win.rect)
+                s.x = std.f32.clamp(s.x, left, right)
+                s.y = sit_window_y(win.rect, s.scale).to_f32()
+            }
+        }
+        return
+    }
+
+    s.x = std.f32.clamp(s.x, s.min_x(), s.max_x())
+    if !(s.mode is .Fall) || s.y >= s.taskbar_y() { s.y = s.taskbar_y() }
+}
+
+pub fn PetStateMachine.sync_window_candidates(mut s: PetStateMachine, candidates: [WindowCandidate]) {
+    s.window_candidates.clear()
+    for c in candidates { if is_valid_sit_target(.Some(c), s.work_area, s.scale) { s.window_candidates.push(c) } }
+    s.candidate_window = if s.window_candidates.is_empty() { .None } else { .Some(s.window_candidates[0]) }
+}
+
+/// Reconciles live per-frame OS window state for both the currently tracked sit/climb target
+/// and the best available climb candidate. Any closed, hidden, minimized, cloaked, occluded,
+/// or off-screen tracked window immediately aborts sitting or climbing back to the taskbar.
+pub fn PetStateMachine.sync_window_targets(mut s: PetStateMachine, tracked: Option<WindowCandidate>, best_candidate: Option<WindowCandidate>) {
+    s.candidate_window = if is_valid_sit_target(best_candidate, s.work_area, s.scale) { best_candidate } else { .None }
+
+    if !(s.surface is .Window) || s.dragging { return }
+
+    let now = tracked
+    let same = false
+    let moved_x: i32 = 0
+    let moved_y: i32 = 0
+    if s.sit_window is .Some(before) {
+        if before.id == SEAT {
+            now = s.seat
+        } else if before.id == BED {
+            // It does not go along when the floor moves: she makes another one there.
+            let bed = s.bed()
+            now = if before == bed { .Some(bed) } else { .None }
+        }
+        if now is .Some(live) {
+            same = live.id == before.id && is_valid_sit_target(now, s.work_area, s.scale)
+            if same {
+                moved_x = live.rect.x - before.rect.x
+                moved_y = live.rect.y - before.rect.y
+            }
+        }
+    }
+    if !same {
+        s.begin_fall(.Gone)
+        return
+    }
+    let .Some(live) = now else { return }
+    if !(s.mode is .Climb) {
+        let (left, right) = s.window_x_bounds(live.rect)
+        s.x = std.f32.clamp(s.x + moved_x.to_f32(), left, right)
+        s.y = sit_window_y(live.rect, s.scale).to_f32()
+    } else if std.num.max<i32>(moved_x.abs(), moved_y.abs()) > scaled_px(WHISKED_DIP, s.scale) || s.y > s.taskbar_y() + scaled_px(WHISKED_DIP, s.scale).to_f32() {
+        s.begin_fall(.Gone)
+        return
+    } else if moved_x != 0 || moved_y != 0 {
+        let hips = s.hips_px()
+        let aimed = false
+        if s.stunt.is_some() {
+            let stunt = std.mem.take(mut s.stunt) ?? rika.stunt.Stunt.new(false)
+            aimed = stunt.aim([moved_x.to_f32() / hips, (-moved_y).to_f32() / hips])
+            s.stunt = .Some(stunt)
+        }
+        if !aimed {
+            s.x += moved_x.to_f32()
+            s.y += moved_y.to_f32()
+        }
+    }
+    s.sit_window = .Some(live)
+}
+
+pub fn PetStateMachine.notify_user_activity(mut s: PetStateMachine) {
+    s.idle_since_interaction_sec = 0.0
+    s.did_idle_stretch = false
+}
+
+pub fn PetStateMachine.set_paused(mut s: PetStateMachine, paused: bool) { s.paused = paused }
+
+pub fn PetStateMachine.is_paused(s: PetStateMachine) -> bool { s.paused }
+
+pub fn PetStateMachine.on_click(mut s: PetStateMachine, zone: rika.hit_mask.ClickZone) {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+    s.notify_user_activity()
+    if s.airborne() { return }
+    s.click_count = s.click_count.wrapping_add(1)
+
+    if s.surface is .Window {
+        // Stay seated on the real window and play a happy seated reaction.
+        s.enter_mode(.React, 1.4)
+        s.looks("sit", "happy")
+        return
+    }
+
+    match zone {
+        .Head => {
+            s.enter_mode(.React, 1.5)
+            s.looks("react", "happy")
+        }
+        .Feet => {
+            s.enter_mode(.React, 1.2)
+            s.looks("react", "surprised")
+        }
+        .Body => {
+            match s.click_count % 4 {
+                0 => s.enter_mode(.Wave, 1.9)
+                1 => {
+                    s.enter_mode(.React, 1.5)
+                    s.looks("react", "happy")
+                }
+                2 => s.enter_mode(.Cheer, 1.8)
+                _ => {
+                    s.enter_mode(.React, 1.6)
+                    s.looks("bow", "happy")
+                }
+            }
+        }
+    }
+}
+
+pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+    s.notify_user_activity()
+    if s.mode is .Sleep {
+        if s.surface is .Window { s.enter_mode(.Sit, 4.5) } else { s.enter_mode(.Idle, 3.0) }
+        s.expression = "happy"
+    } else if s.walk.is_some() {
+        s.stop_walking()
+        s.expression = "happy"
+    }
+}
+
+pub fn PetStateMachine.on_double_click(mut s: PetStateMachine) {
+    if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+    s.notify_user_activity()
+    if s.airborne() { return }
+    if s.surface is .Window {
+        s.enter_mode(.React, 1.6)
+        s.looks("sit", "happy")
+    } else if s.mode is .Cheer {
+        s.enter_mode(.Wave, 2.2)
+    } else {
+        s.enter_mode(.Cheer, 2.6)
+    }
+}
+
+pub fn PetStateMachine.start_drag(mut s: PetStateMachine, screen_x: f32, screen_y: f32) {
+    s.notify_user_activity()
+    s.dragging = true
+    s.drag_offset = (screen_x - s.x, screen_y - s.y)
+    s.last_drag_x = .Some(screen_x)
+    s.fall_vx = 0.0
+    s.fall_vy = 0.0
+    s.skip_catch_window_id = .None
+    s.surface = .Taskbar
+    s.sit_window = .None
+    s.ice.shatter { _ => true }
+    s.enter_mode(.Carried, 9999.0)
+    s.carry = Carry { clip: "carry_hang", last_x: s.x }
+}
+
+pub fn PetStateMachine.move_drag(mut s: PetStateMachine, screen_x: f32, screen_y: f32) {
+    if !s.dragging { return }
+    if s.last_drag_x is .Some(prev_x) {
+        let max_throw: f32 = 240.0 * s.scale.to_f32()
+        s.fall_vx = std.f32.clamp((screen_x - prev_x) * 16.0, -max_throw, max_throw)
+    }
+    s.last_drag_x = .Some(screen_x)
+    s.x = std.f32.clamp(screen_x - s.drag_offset.0, s.min_x(), s.max_x())
+    s.y = std.f32.clamp(screen_y - s.drag_offset.1, s.work_area.y.to_f32(), s.taskbar_y())
+}
+
+pub fn PetStateMachine.end_drag_with_candidates(mut s: PetStateMachine, candidates: [WindowCandidate]) {
+    if !s.dragging { return }
+    s.dragging = false
+    s.last_drag_x = .None
+    let .Some(win) = select_drop_window(candidates, s.x, s.y, s.work_area, s.scale) else {
+        s.begin_fall(.Dropped)
+        return
+    }
+    let (left, right) = s.window_x_bounds(win.rect)
+    s.surface = .Window
+    s.sit_window = .Some(win)
+    s.x = std.f32.clamp(s.x, left, right)
+    s.y = sit_window_y(win.rect, s.scale).to_f32()
+    s.fall_vx = 0.0
+    s.fall_vy = 0.0
+    s.enter_mode(.Land, 99_999.0)
+    let stunt = rika.stunt.Stunt.new(false)
+    stunt.then(s.moves, "perch_land")
+    stunt.from(0.1)
+    s.stunt = .Some(stunt)
+}
+
+/// She hangs from his hand like a pendulum, and minds how he moves it.
+priv fn PetStateMachine.step_carry(mut s: PetStateMachine, dt: f32) {
+    let scale: f32 = s.scale.to_f32()
+    let v: f32 = (s.x - s.carry.last_x) / std.f32.max(dt, 0.001)
+    let push = std.f32.clamp((v - s.carry.last_v) / std.f32.max(dt, 0.001), -9000.0 * scale, 9000.0 * scale)
+    s.carry.last_v += (v - s.carry.last_v) * (1.0 - std.f32.exp(-dt * 30.0))
+    s.carry.last_x = s.x
+    s.swing_speed -= (GRAVITY_DIP * std.f32.sin(s.swing) + push / scale * std.f32.cos(s.swing)) / PENDULUM_DIP * dt
+
+    let shake = std.f32.min(std.f32.max(std.f32.min(v.abs() / (900.0 * scale), 1.0), s.swing_speed.abs() / 5.0), 1.0)
+    s.carry.shaken += (shake - s.carry.shaken) * (1.0 - std.f32.exp(-dt * (if shake > s.carry.shaken { 9.0 } else { 1.6 })))
+    s.carry.still = if s.carry.shaken < 0.16 { s.carry.still + dt } else { 0.0 }
+    s.carry.held += dt
+    let held = s.carry.held
+    let shaken = s.carry.shaken
+    if held >= 1.1 {
+        let hangs = s.carry.clip == "carry_hang"
+        let kicks = s.carry.clip == "carry_kick"
+        let next = ""
+        if (hangs || s.carry.clip == "carry_calm") && shaken > 0.5 {
+            next = if s.rng.next_f32() < 0.5 { "carry_kick" } else { "carry_cling" }
+        } else if (kicks || s.carry.clip == "carry_cling") && shaken < 0.2 {
+            next = "carry_hang"
+        } else if kicks && held > 3.5 {
+            // Shaken for long, she changes her mind about what helps.
+            next = "carry_cling"
+        } else if hangs && s.carry.still > 3.5 {
+            next = "carry_calm"
+        }
+        if next != "" {
+            s.expression = match next {
+                "carry_kick" => "angry"
+                "carry_cling" => "surprised"
+                "carry_calm" => "relaxed"
+                _ => "neutral"
+            }
+            s.carry.clip = next
+            s.carry.t = 0.0
+            s.carry.held = 0.0
+        }
+    }
+    s.carry.t += dt
+}
+
+/// The swing itself: it goes on for a moment after he lets go.
+priv fn PetStateMachine.step_swing(mut s: PetStateMachine, dt: f32) {
+    if !s.dragging { s.swing_speed -= s.swing * 60.0 * dt }
+    s.swing_speed *= std.f32.exp(-dt * (if s.dragging { 1.7 } else { 12.0 }))
+    s.swing += s.swing_speed * dt
+    if s.swing.abs() > MAX_SWING {
+        s.swing = std.f32.clamp(s.swing, -MAX_SWING, MAX_SWING)
+        s.swing_speed *= -0.2
+    }
+}
+
+pub fn PetStateMachine.step(mut s: PetStateMachine, dt_sec: f32) -> PetSnapshot {
+    let was = s.anchor()
+    let dt = std.f32.max(dt_sec, 0.0)
+    if !s.paused { s.advance(dt) }
+    s.step_ice(dt, was)
+    s.snapshot()
+}
+
+priv fn PetStateMachine.advance(mut s: PetStateMachine, dt: f32) {
+    if s.dragging { s.step_carry(dt) }
+    s.step_swing(dt)
+    if s.dragging {
+        s.fall_vx *= std.f32.max(1.0 - 8.0 * dt, 0.0)
+        return
+    }
+
+    if s.behavior is .Auto { s.idle_since_interaction_sec += dt }
+
+    s.state_elapsed += dt
+    s.seat_wait = std.f32.max(s.seat_wait - dt, 0.0)
+    if s.wish is .Some(w) {
+        s.wish = if w.1 - dt > 0.0 { .Some((w.0, w.1 - dt)) } else { .None }
+        if s.wish.is_some() && s.state_elapsed > BREATH_SEC && !(s.mode is .Walk | .Carried) { s.pursue() }
+    }
+
+    if s.sport.is_some() {
+        s.step_sport(dt)
+        return
+    }
+    if s.walk is .Some(under_way) {
+        let walk = under_way
+        let hips = s.hips_px()
+        let left = s.min_x()
+        let right: f32 = past(s.work_area.x, s.work_area.width).to_f32() - s.avatar_w()
+        let (ground, going) = walk.step(s.moves, dt, [(s.x - left) / hips, (right - s.x) / hips])
+        s.walk = .Some(walk)
+        s.facing = walk.facing
+        s.x = std.f32.clamp(s.x + ground * hips, left, std.f32.max(right, left))
+        if !going { s.arrive_walking() }
+    } else if s.mode is .Fall {
+        s.step_fall(dt)
+        return
+    } else if s.stunt.is_some() {
+        if !s.step_stunt(dt) { s.end_stunt() }
+        return
+    } else if s.mode is .Climb | .Land {
+        // Without the clips she is simply there.
+        s.enter_mode(if s.surface is .Window { .Sit } else { .Idle }, 2.6)
+    } else if s.mode is .React && s.state_elapsed >= s.state_duration {
+        if s.surface is .Window { s.enter_mode(.Sit, 4.0) } else { s.enter_mode(.Idle, 2.4) }
+        return
+    } else if s.mode is .Sleep {
+        // Stay peacefully sleeping until woken by user interaction or harness mood.
+        return
+    }
+
+    if s.behavior is .Auto && (s.state_elapsed >= s.state_duration || (s.aside.is_some() && s.mode is .Idle)) { s.pick_next_mode() }
+}
+
+/// The walk is over: up onto the window it was for, when she is by it.
+priv fn PetStateMachine.arrive_walking(mut s: PetStateMachine) {
+    let to: Option<WindowCandidate> = .None
+    if s.heading is .Some(id) {
+        for w in s.window_candidates { if to.is_none() && w.id == id { to = .Some(w) } }
+        if to.is_none() { if s.candidate_window is .Some(w) { if w.id == id { to = s.candidate_window } } }
+        if to.is_none() { if s.seat is .Some(w) { if w.id == id { to = s.seat } } }
+        if to.is_none() && id == BED { to = .Some(s.bed()) }
+    }
+    s.enter_mode(.Idle, 2.5)
+    let .Some(win) = to else { return }
+    if s.hold && win.id != SEAT { return }
+    let near = s.beside(win) <= LEAP_ASIDE_DIP * s.scale.to_f32()
+    if !near { if s.hold_of(win, s.rise_to(win)) is .Some(h) { near = (h.0 - s.x).abs() < 1.6 * NEAR_HOLD_DIP * s.scale.to_f32() } }
+    if near { s.begin_climb_to_window(win) }
+}
+
+/// The last clip of a stunt is over: she sits on the window it took her to, or stands.
+priv fn PetStateMachine.end_stunt(mut s: PetStateMachine) {
+    if s.surface is .Taskbar || s.sit_window.is_none() {
+        s.enter_mode(.Idle, 2.6)
+        return
+    }
+    let .Some(win) = s.sit_window else { return }
+    if !is_valid_sit_target(.Some(win), s.work_area, s.scale) {
+        s.begin_fall(.Gone)
+        return
+    }
+    s.y = sit_window_y(win.rect, s.scale).to_f32()
+    s.enter_mode(.Sit, 4.5)
+    if win.id == SEAT || win.id == BED { return }
+    let often: f32 = if s.last_ice != "" && s.last_ice == s.last_climb { 0.8 } else { 0.2 }
+    if s.rng.next_f32() < often {
+        // As high over her soles as the edge is.
+        let tall: f32 = scaled_px(SEAT_BOTTOM_MARGIN_DIP, s.scale).to_f32() - SOLE_DIP * s.scale.to_f32()
+        s.ice.add(rika.ice.Piece { tall, ..rika.ice.Piece.new(.Frost, s.anchor(), 0.2, 9_999.0).follows(.Her) })
+    }
+}
+
+/// A clip by its name, when it is there.
+pub fn PetStateMachine.cue_of(s: PetStateMachine, clip: str, t: f32, mirror: bool, whole: bool) -> Option<rika.gait.Cue> {
+    if s.moves.find(clip).is_some() { .Some(rika.gait.Cue { clip: clip.clone(), t, mirror, whole }) } else { .None }
+}
+
+priv fn PetStateMachine.cue(s: PetStateMachine) -> Option<rika.gait.Cue> {
+    if s.dragging { return s.cue_of(s.carry.clip, s.carry.t, false, true) }
+    if s.sport is .Some(sport) {
+        let cue = s.sport_cue(sport)
+        if cue.is_some() { return cue }
+    }
+    if s.stunt is .Some(stunt) {
+        let cue = stunt.cue(s.moves)
+        if cue.is_some() { return cue }
+    }
+    if s.air is .Some(air) {
+        let .Some(t) = air.landing else { return s.cue_of(air.clip, air.t, air.mirror, true) }
+        return s.cue_of(if s.below().1.is_some() { "perch_land" } else { air.land.clone() }, t, air.mirror, true)
+    }
+    // Made for the right corner.
+    if s.in_bed() { return s.cue_of("sleep_bed", s.state_elapsed, !s.bed, false) }
+    if s.walk is .Some(walk) { .Some(walk.cue(s.moves)) } else { .None }
+}
+
+pub fn PetStateMachine.snapshot(s: PetStateMachine) -> PetSnapshot {
+    let sleeping_local = s.mode is .Sleep
+    PetSnapshot {
+        mode: s.mode
+        surface: s.surface
+        x: std.f32.round(s.x).to_i32()
+        y: std.f32.round(s.y).to_i32()
+        facing: s.facing
+        pose: s.pose.clone()
+        expression: s.expression.clone()
+        cue: s.cue()
+        walking: !s.paused && s.mode is .Walk
+        dragging: s.dragging
+        paused: s.paused
+        eyes_closed: sleeping_local
+        sleeping_local
+        swing: s.swing
+        slope: s.slope
+        hand: (s.drag_offset.0 - s.avatar_w() * 0.5, scaled_px(PET_WINDOW_HEIGHT, s.scale).to_f32() - s.drag_offset.1)
+        should_render: !s.paused
+    }
+}

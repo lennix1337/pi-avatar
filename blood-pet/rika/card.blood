@@ -1,0 +1,494 @@
+namespace rika.card
+
+// The card beside her: what she is doing, who is working, what waits for him, and a line to talk
+// to her. It has its own state; the pet feeds it and decides where it goes.
+
+pub const CARD_WIDTH: f32 = 340.0
+pub const CARD_HEIGHT: f32 = 640.0
+/// Room for the shadow around the card.
+const MARGIN: f32 = 12.0
+const AGENTS_SHOWN: u64 = 4
+const FIELD: str = "field"
+const ANSWER: str = "answer"
+
+/// What he asked for on it; the pet answers.
+pub enum Ask {
+    Character(str)
+    Add
+    Folder
+    Big
+    Mic
+    Halt
+    Open(str)
+    Close
+}
+
+// Linear light; the web panel's palette.
+pub const BACK: rika.Color = rika.Color { r: 0.0030, g: 0.0116, b: 0.0222, a: 1.0 } // #0a1c29
+const PANE: rika.Color = rika.Color { r: 0.0056, g: 0.0296, b: 0.0561, a: 1.0 } // #113043
+const LINE: rika.Color = rika.Color { r: 0.0086, g: 0.0369, b: 0.0685, a: 1.0 } // #17364a
+const INK: rika.Color = rika.Color { r: 0.7605, g: 0.8963, b: 0.9560, a: 1.0 } // #e2f3fa
+const MUTED: rika.Color = rika.Color { r: 0.2747, g: 0.4342, b: 0.5271, a: 1.0 } // #8fb0c0
+const ACCENT: rika.Color = rika.Color { r: 0.1746, g: 0.7379, b: 1.0000, a: 1.0 } // #74dfff
+pub const AMBER: rika.Color = rika.Color { r: 1.0000, g: 0.4735, b: 0.0953, a: 1.0 } // #ffb757
+const GOOD: rika.Color = rika.Color { r: 0.1529, g: 0.6867, b: 0.3613, a: 1.0 } // #6dd7a2
+const BAD: rika.Color = rika.Color { r: 1.0000, g: 0.1912, b: 0.1746, a: 1.0 } // #ff7974
+
+const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 600.0 }
+const BODY: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 400.0 }
+const NAME: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 600.0 }
+const SMALL: rika.ui.TextStyle = rika.ui.TextStyle { size: 11.5, weight: 500.0 }
+const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 15.0, weight: 650.0 }
+
+@derive(Eq)
+pub struct CardData {
+    pub connected: bool = false
+    pub board: Option<rika.protocol.Board> = .None
+    pub mic: rika.audio.Mic = .Off
+    pub big: bool = false
+    pub characters: Vec<rika.characters.Character> = []
+    /// The one showing, by its file name.
+    pub character: str = ""
+    /// Something went wrong, in one sentence.
+    pub notice: Option<str> = .None
+    /// The talk key belongs to another program.
+    pub key_taken: bool = false
+    /// Her last words, and his since then.
+    pub said: str = ""
+    pub heard: Option<str> = .None
+}
+
+/// What came of a decision he took here, until the board drops the item.
+pub enum Act {
+    Sending
+    Done { ok: bool, text: str }
+}
+
+pub struct CardState {
+    pub data: CardData = CardData {}
+    pub draft: rika.ui.TextEdit = rika.ui.TextEdit {}
+    /// The open item of "Precisa de você", and his answer to it.
+    pub open: Option<str> = .None
+    pub answer: rika.ui.TextEdit = rika.ui.TextEdit {}
+    pub acts: Vec<(str, Act)> = []
+    /// The list of characters is open.
+    pub choosing: bool = false
+    /// The keys go to his answer, not to the line that talks to her.
+    in_answer: bool = false
+    scroll: f32 = 0.0
+    /// Where it was shown.
+    pub at: Option<rika.live.CardPlace> = .None
+    mouse: Option<(f32, f32)> = .None
+    /// The thumb of what he pressed, until he lets go.
+    pressed: str = ""
+    spots: Vec<rika.ui.Spot> = []
+    has_keys: bool = false
+    caret_shown: bool = true
+    caret_since: u64 = 0
+    /// Half of a letter outside the first 65536.
+    half: u32 = 0
+    dirty: bool = true
+}
+
+priv fn there(d: CardData, id: str) -> bool {
+    if d.board is .Some(b) { for t in b.todo { if t.id == id { return true } } }
+    false
+}
+
+pub fn CardState.show(mut s: CardState, move data: CardData) {
+    let kept: Vec<(str, Act)> = []
+    let all = std.mem.take(mut s.acts)
+    for one in move all {
+        if there(data, one.0) && (data.connected || !(one.1 is .Sending)) { kept.push(move one) }
+    }
+    s.acts = move kept
+    let gone = if s.open is .Some(id) { !there(data, id) } else { false }
+    if gone {
+        s.open = .None
+        s.answer.clear()
+        s.in_answer = false
+    }
+    s.data = move data
+    s.dirty = true
+}
+
+pub fn CardState.acted(mut s: CardState, id: str, ok: bool, move text: str) {
+    s.put_act(id, .Done { ok, text: move text })
+}
+
+priv fn CardState.put_act(mut s: CardState, id: str, move act: Act) {
+    s.dirty = true
+    for i in 0..s.acts.len() {
+        if s.acts[i].0 == id {
+            s.acts[i].1 = move act
+            return
+        }
+    }
+    s.acts.push((id.clone(), move act))
+}
+
+priv fn CardState.act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
+    if !rika.companion.connected(net) { return }
+    let id = ""
+    if s.data.board is .Some(b) {
+        if i >= b.todo.len() { return }
+        rika.companion.send(net, rika.protocol.act_line(b.todo[i], action, text))
+        id = b.todo[i].id.clone()
+    }
+    s.put_act(id, .Sending)
+}
+
+priv fn send(mut s: CardState, net: rika.companion.Link) {
+    let words = s.draft.text.trim()
+    // Without a connection the draft stays in the field.
+    if words.len() == 0 || !rika.companion.connected(net) { return }
+    rika.companion.send(net, rika.protocol.text_line(words))
+    s.data.heard = .Some(words)
+    s.draft.clear()
+}
+
+priv fn button(press: str, image: rika.ui.Icon, on: bool) -> rika.ui.El {
+    rika.ui.row().size(32.0, 32.0).center().radius(8.0).filled(if on { AMBER } else { LINE }).over(if on { AMBER } else { PANE }).on_press(press)
+        .child(rika.ui.icon(image, 16.0).color(if on { BACK } else { ACCENT }))
+}
+
+/// A tinted block with a few lines of text.
+priv fn block() -> rika.ui.El { rika.ui.col().w_full().padding(10.0).apart(3.0).radius(10.0).filled(PANE) }
+
+priv fn heading(words: str) -> rika.ui.El { rika.ui.text(words).style(SMALL).color(MUTED).pt(2.0) }
+
+priv fn small_button(press: str, label: str, ink: rika.Color) -> rika.ui.El {
+    rika.ui.row().px(10.0).py(5.0).most_w(CARD_WIDTH - 80.0).radius(7.0).filled(LINE).over(BACK).on_press(press)
+        .child(rika.ui.text(label).style(NAME).color(ink).wrapped(3))
+}
+
+priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El {
+    let open = if s.open is .Some(id) { id == todo.id } else { false }
+    let item = rika.ui.col().w_full().radius(10.0).filled(PANE).border(1.0, AMBER.alpha(if open { 0.55 } else { 0.25 }))
+    item = item.child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(6.0).radius(10.0).over(LINE).on_press("todo:$i")
+            .child(rika.ui.text(todo.what).style(NAME).color(INK).grows().wrapped(if open { 8 } else { 2 }))
+            .child(rika.ui.icon(if open { .Up } else { .Down }, 16.0).color(MUTED)))
+    let decided = false
+    for a in s.acts {
+        if a.0 != todo.id { continue }
+        let (words, ink) = match a.1 {
+            .Sending => ("Enviando", MUTED),
+            .Done { ok, text } => (text.clone(), if ok { GOOD } else { AMBER }),
+        }
+        decided = match a.1 { .Sending => true, .Done { ok, .. } => ok }
+        item = item.child(rika.ui.text(words).style(BODY).color(ink).wrapped(0).px(10.0).pb(8.0))
+    }
+    // Decided: nothing left to press unless it failed.
+    if !open || decided { return item }
+
+    let more = rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0)
+    if todo.next.len() > 0 { more = more.child(rika.ui.text(todo.next).style(BODY).color(MUTED).wrapped(8)) }
+    if todo.choices.len() > 0 {
+        let choices = rika.ui.row().w_full().flex_wrap().apart(6.0)
+        for k in 0..todo.choices.len() { choices = choices.child(small_button("choice:$i:$k", todo.choices[k], ACCENT)) }
+        more = more.child(choices)
+    }
+    let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(INK)
+    field.hint = "Outra resposta, Enter envia"
+    field.hint_ink = MUTED
+    field.caret_ink = ACCENT
+    more = more.child(rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(8.0).filled(BACK).child(field))
+    more = more.child(
+        rika.ui.row().w_full().apart(6.0).pt(2.0)
+            .child(small_button("feito:$i", "Já fiz", GOOD))
+            .child(rika.ui.el().grows())
+            .child(small_button("retirar:$i", "Retirar", MUTED)))
+    item.child(more)
+}
+
+priv fn tone(name: str) -> rika.Color {
+    match name { "good" => GOOD, "warn" => AMBER, "bad" => BAD, _ => INK }
+}
+
+/// What his web panel shows, in the same order. A section the board does not bring is not there.
+priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
+    let out: Vec<rika.ui.El> = []
+    if board.hands is .Some(hands) {
+        let now = block().border(1.0, AMBER)
+            .child(rika.ui.row().w_full().items_center().apart(8.0)
+                .child(rika.ui.text("Mexendo no seu PC").style(NAME).color(AMBER).grows())
+                .child(small_button("halt", "Parar", AMBER)))
+            .child(rika.ui.text(hands.task).style(NAME).color(INK).wrapped(2))
+        if hands.step.len() > 0 { now = now.child(rika.ui.text(hands.step).style(BODY).color(MUTED).wrapped(2)) }
+        out.push(now.child(rika.ui.text("Esc duas vezes também para.").style(SMALL).color(MUTED)))
+    }
+    if board.title.len() > 0 {
+        let now = block().child(rika.ui.text(board.title).style(NAME).color(INK).wrapped(2))
+        if board.step.len() > 0 { now = now.child(rika.ui.text(board.step).style(BODY).color(MUTED).wrapped(2)) }
+        out.push(now)
+    }
+    if board.todo.len() > 0 {
+        let list = rika.ui.col().w_full().apart(6.0).child(heading("Precisa de você"))
+        for i in 0..board.todo.len() { list = list.child(todo_item(s, i, board.todo[i])) }
+        out.push(list)
+    } else if board.pending > 0 {
+        let waiting = if board.pending == 1 { "1 coisa espera você" } else { "${board.pending} coisas esperam você" }
+        out.push(rika.ui.row().w_full().px(10.0).py(7.0).radius(10.0).border(1.0, AMBER.alpha(0.5)).over(PANE).on_press("panel")
+            .child(rika.ui.text(waiting).style(NAME).color(AMBER)))
+    }
+    if board.agents.len() > 0 {
+        let team = block()
+        for i in 0..std.num.min(board.agents.len(), AGENTS_SHOWN) {
+            let a: view rika.protocol.Agent = board.agents[i]
+            team = team.child(
+                rika.ui.row().w_full().apart(8.0)
+                    .child(rika.ui.text(a.name).style(NAME).color(ACCENT).most_w(110.0).truncate())
+                    .child(rika.ui.text(if a.task.len() == 0 { a.step.clone() } else { a.task.clone() }).style(BODY).color(INK).truncate().grows()))
+        }
+        if board.agents.len() > AGENTS_SHOWN { team = team.child(rika.ui.text("e mais ${board.agents.len() - AGENTS_SHOWN}").style(BODY).color(MUTED)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Equipe")).child(team))
+    }
+    if board.today.figures.len() > 0 || board.today.note.len() > 0 {
+        let today = block()
+        if board.today.figures.len() > 0 {
+            let figures = rika.ui.row().w_full().flex_wrap().gaps(8.0, 18.0)
+            for f in board.today.figures {
+                let value = if f.value.as_str() is .Some(v) { v.clone() } else { rika.protocol.json_text(f.value) }
+                figures = figures.child(rika.ui.col().child(rika.ui.text(value).style(FIGURE).color(tone(f.tone))).child(rika.ui.text(f.label).style(SMALL).color(MUTED)))
+            }
+            today = today.child(figures)
+        }
+        if board.today.note.len() > 0 { today = today.child(rika.ui.text(board.today.note).style(BODY).color(MUTED).wrapped(3)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Hoje")).child(today))
+    }
+    if board.quota.len() > 0 {
+        let bars = block().apart(6.0)
+        for q in board.quota {
+            let used = std.f32.clamp(q.used, 0.0, 100.0)
+            let ink = if used >= 90.0 { BAD } else if used >= 75.0 { AMBER } else { ACCENT }
+            bars = bars.child(
+                rika.ui.row().w_full().items_center().apart(8.0)
+                    .child(rika.ui.text(q.name).style(BODY).color(INK).truncate().wide(110.0))
+                    .child(rika.ui.row().grows().high(6.0).radius(3.0).filled(LINE).child(rika.ui.el().w_frac(used / 100.0).high(6.0).radius(3.0).filled(ink)))
+                    .child(rika.ui.row().wide(36.0).justify_end().child(rika.ui.text("${std.f32.round_ties_even(q.used).to_i32()}%").style(SMALL).color(MUTED))))
+        }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Cota")).child(bars))
+    }
+    if board.links.len() > 0 {
+        let links = rika.ui.row().w_full().flex_wrap().apart(6.0)
+        for i in 0..board.links.len() { links = links.child(small_button("link:$i", board.links[i].name, ACCENT)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Telas")).child(links))
+    }
+    if s.data.said.len() > 0 { out.push(rika.ui.text(s.data.said).style(BODY).color(INK).wrapped(4)) }
+    if s.data.heard is .Some(heard) { out.push(rika.ui.text("Você: $heard").style(BODY).color(MUTED).wrapped(2)) }
+    out
+}
+
+/// Folded, it is one line with her name.
+priv fn character_section(s: CardState) -> rika.ui.El {
+    let name = ""
+    for c in s.data.characters { if c.stem == s.data.character { name = c.name.clone() } }
+    let section = rika.ui.col().w_full().radius(10.0).filled(PANE).child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(10.0).over(LINE).on_press("choose")
+            .child(rika.ui.text("Personagem").style(BODY).color(MUTED))
+            .child(rika.ui.text(name).style(NAME).color(INK).truncate().grows())
+            .child(rika.ui.icon(if s.choosing { .Up } else { .Down }, 16.0).color(MUTED)))
+    if !s.choosing { return section }
+    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
+    for c in s.data.characters { list = list.child(small_button("who:${c.stem}", c.name, if c.stem == s.data.character { AMBER } else { ACCENT })) }
+    list = list.child(small_button("who-add", "Adicionar arquivo .vrm…", INK)).child(small_button("who-folder", "Abrir pasta", INK))
+    section.child(list)
+}
+
+priv fn view_of(s: CardState) -> rika.ui.El {
+    let nothing = rika.protocol.Board {}
+    let board = if s.data.board is .Some(b) { b.clone() } else { nothing }
+    let (status, light) = if !s.data.connected { ("sem conexão", MUTED) } else {
+        match board.state {
+            .Trabalhando => ("trabalhando", ACCENT),
+            .Esperando => ("esperando você", AMBER),
+            .SemSinal => ("sem sinal", AMBER),
+            .Livre => ("livre", MUTED),
+        }
+    }
+    let header = rika.ui.row().w_full().items_center().apart(8.0)
+        .child(rika.ui.el().size(8.0, 8.0).radius(4.0).filled(light))
+        .child(rika.ui.text("Rika").style(TITLE).color(INK))
+        .child(rika.ui.text(status).style(BODY).color(MUTED).grows())
+        .child(button("mode", if s.data.big { .Small } else { .Big }, false))
+    if board.panel.len() > 0 { header = header.child(button("panel", .Panel, false)) }
+
+    let card = rika.ui.col().w_full().most_h(CARD_HEIGHT - 2.0 * MARGIN).gives().padding(14.0).apart(10.0).radius(16.0).filled(BACK).border(1.0, LINE)
+        .shadow(3.0, 10.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
+        .on_press("card")
+        .child(header)
+    if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(AMBER).wrapped(3)) }
+    if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
+    let all = sections(s, board)
+    if all.len() > 0 {
+        let inside = rika.ui.col().w_full().apart(10.0)
+        for one in move all { inside = inside.child(one) }
+        card = card.child(rika.ui.col().w_full().scrolls("sections").child(inside))
+    }
+    if s.data.mic is .Failed { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(AMBER)) }
+    if s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(AMBER)) }
+
+    let on = s.data.mic is .On
+    let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(INK)
+    field.hint = if on { "Ouvindo você" } else { "Escreva para a Rika" }
+    field.hint_ink = MUTED
+    field.caret_ink = ACCENT
+    card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
+        .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(8.0).filled(PANE).child(field))
+        .child(button("mic", .Mic, on)))
+    rika.ui.col().w_full().h_full().padding(MARGIN).justify_end().child(card)
+}
+
+/// Lays it out and draws it on a new page. What comes next takes the page: `card_show`, or `end` in a capture.
+pub fn CardState.draw(mut s: CardState, height: f32, scale: f32) -> bool needs { rika.ui.Paint } {
+    let page = rika.ui.Page { mouse: s.mouse }
+    let root = view_of(s)
+    rika.ui.lay(mut page, mut root, 0.0, 0.0, CARD_WIDTH, height, s.scroll)
+    let begun = rika.ui.Paint.begin(std.f32.round(CARD_WIDTH * scale).to_i32(), std.f32.round(height * scale).to_i32(), scale) != 0
+    if begun { rika.ui.draw(page.marks, 0.0, 0.0) }
+    s.spots = page.spots
+    for p in s.spots { if p.scroll.len() > 0 { s.scroll = std.f32.clamp(s.scroll, 0.0, p.over) } }
+    s.dirty = false
+    begun
+}
+
+/// On his click on her the keys go to the field he will type in.
+pub fn CardState.opened(mut s: CardState) {
+    s.has_keys = true
+    s.in_answer = false
+    s.dirty = true
+    s.mouse = .None
+}
+
+priv fn CardState.under(s: CardState, x: f32, y: f32) -> Option<u64> {
+    let i = s.spots.len()
+    while i > 0 {
+        i -= 1
+        if s.spots[i].press.len() > 0 && s.spots[i].has(x, y) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
+
+priv fn CardState.edit(mut s: CardState, words: str) { if s.in_answer { s.answer.insert(words) } else { s.draft.insert(words) } }
+
+/// What he did on it since the last frame. `scale` is of its monitor; `now` in nanoseconds.
+pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, now: u64) -> Vec<Ask> needs { rika.ui.Paint } {
+    let asked: Vec<Ask> = []
+    let got: [i32; 256] = [0; 256]
+    let n = rika.ui.Paint.card_events(mut got).to_u64()
+    for i in 0..n {
+        let (kind, a, b, key) = (got[i * 4], got[i * 4 + 1], got[i * 4 + 2], got[i * 4 + 3])
+        let (x, y) = (a.to_f32() / scale, b.to_f32() / scale)
+        s.dirty = true
+        match kind {
+            1 => {
+                s.has_keys = true
+                s.caret_since = now
+                if s.under(x, y) is .Some(at) {
+                    s.pressed = s.spots[at].press.clone()
+                    if s.spots[at].input {
+                        s.in_answer = s.pressed == ANSWER
+                        let from = x - s.spots[at].over
+                        let words = if s.in_answer { s.answer.text.clone() } else { s.draft.text.clone() }
+                        let place = rika.ui.Paint.place(std.bytes.of_str(words), from, BODY.size, BODY.weight)
+                        if s.in_answer { s.answer.caret = place } else { s.draft.caret = place }
+                        if key == 0 { if s.in_answer { s.answer.from = place } else { s.draft.from = place } }
+                    }
+                }
+            }
+            2 => {
+                s.mouse = .Some((x, y))
+                let which = 0i32
+                if s.under(x, y) is .Some(at) { which = if s.spots[at].input { 2 } else if s.spots[at].press == "card" { 0 } else { 1 } }
+                let _ = rika.ui.Paint.card_cursor(which)
+                if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER) {
+                    for p in s.spots {
+                        if p.press != s.pressed { continue }
+                        let words = if s.in_answer { s.answer.text.clone() } else { s.draft.text.clone() }
+                        let place = rika.ui.Paint.place(std.bytes.of_str(words), x - p.over, BODY.size, BODY.weight)
+                        if s.in_answer { s.answer.caret = place } else { s.draft.caret = place }
+                    }
+                }
+            }
+            3 => {
+                let on = if s.under(x, y) is .Some(at) { s.spots[at].press.clone() } else { "" }
+                let was = s.pressed.clone()
+                s.pressed = ""
+                if on == was { s.press(net, on, mut asked) }
+            }
+            4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
+            5 => {
+                s.caret_since = now
+                match key {
+                    27 => asked.push(.Close)
+                    13 => {
+                        if s.in_answer {
+                            let words = s.answer.text.trim()
+                            if words.len() > 0 && s.open_index() is .Some(i) { s.act(net, i, "responder", .Some(words)) }
+                        } else { send(mut s, net) }
+                    }
+                    9 => { if s.open is .Some(_) { s.in_answer = !s.in_answer } }
+                    _ => { let _ = if s.in_answer { s.answer.key(key, a != 0, b != 0) } else { s.draft.key(key, a != 0, b != 0) } }
+                }
+            }
+            6 => {
+                s.caret_since = now
+                let c = key.to_u32()
+                if c >= 0xD800 && c < 0xDC00 { s.half = c } else {
+                    if c >= 0xDC00 && c < 0xE000 { c = 0x10000 + ((s.half - 0xD800) << 10) + (c - 0xDC00) }
+                    s.edit(std.text.from_scalar(c))
+                }
+            }
+            7 => { s.mouse = .None }
+            8 => { s.has_keys = false }
+            _ => {}
+        }
+    }
+    let shown = s.has_keys && ((now - std.num.min(now, s.caret_since)) / 530_000_000) % 2 == 0
+    if shown != s.caret_shown {
+        s.caret_shown = shown
+        s.dirty = true
+    }
+    asked
+}
+
+pub fn CardState.is_dirty(s: CardState) -> bool { s.dirty }
+
+priv fn CardState.open_index(s: CardState) -> Option<u64> {
+    if s.data.board is .Some(b) { if s.open is .Some(id) { for i in 0..b.todo.len() { if b.todo[i].id == id { return .Some(i) } } } }
+    .None
+}
+
+priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: Vec<Ask>) {
+    let part: Vec<str> = [p.clone() for p in what.split(":")]
+    let i = if part.len() > 1 { number(part[1]) } else { 0 }
+    match part[0] {
+        "mode" => asked.push(.Big)
+        "mic" => asked.push(.Mic)
+        "halt" => asked.push(.Halt)
+        "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
+        "link" => { if s.data.board is .Some(b) { if i < b.links.len() { asked.push(.Open(b.links[i].url.clone())) } } }
+        "choose" => { s.choosing = !s.choosing }
+        "who" => asked.push(.Character(what[4..what.len()].clone()))
+        "who-add" => asked.push(.Add)
+        "who-folder" => asked.push(.Folder)
+        "todo" => {
+            let id = if s.data.board is .Some(b) { if i < b.todo.len() { b.todo[i].id.clone() } else { "" } } else { "" }
+            let same = if s.open is .Some(o) { o == id } else { false }
+            s.open = if same { .None } else { .Some(id) }
+            s.answer.clear()
+            s.in_answer = false
+        }
+        "choice" => {
+            let words = ""
+            if s.data.board is .Some(b) { let k = number(part[2]); if i < b.todo.len() && k < b.todo[i].choices.len() { words = b.todo[i].choices[k].clone() } }
+            s.act(net, i, "responder", .Some(words))
+        }
+        "feito" => s.act(net, i, "feito", .None)
+        "retirar" => s.act(net, i, "retirar", .None)
+        _ => {}
+    }
+}

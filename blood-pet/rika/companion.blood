@@ -1,0 +1,293 @@
+/// Non-blocking companion client: a task of its own owns the TCP connection (reconnecting every
+/// 2 s), parses lines into an inbox the UI thread drains (her voice goes straight to the player),
+/// and writes what this body sends. The UI thread
+/// only ever takes a short mutex or pushes to a channel, so a dead or slow companion never costs
+/// a frame.
+namespace rika.companion
+
+pub const DEFAULT_ADDR: str = "127.0.0.1:47800"
+pub const RECONNECT_DELAY: u64 = 2_000_000_000
+const CONNECT_TIMEOUT_NS: i64 = 800_000_000
+const READ_SLICE: u64 = 40_000_000
+/// A blank line this often: a connection to a machine that vanished fails instead of hanging.
+const KEEPALIVE: u64 = 15_000_000_000
+/// A peer that takes nothing for this long is gone.
+const WRITE_TIMEOUT: u64 = 10_000_000_000
+/// A stalled UI thread must not let a flood of `mouth` frames grow memory without bound.
+const INBOX_CAP: u64 = 2048
+
+/// Decides how long to wait before the next connection attempt: attempts are at least
+/// [[RECONNECT_DELAY]] apart, measured from the previous attempt, never from the disconnect.
+/// Everything in nanoseconds.
+pub struct ReconnectTimer { priv last_attempt: Option<u64> = .None }
+
+pub fn ReconnectTimer.default() -> ReconnectTimer { ReconnectTimer {} }
+
+pub fn ReconnectTimer.wait(t: ReconnectTimer, now: u64) -> u64 {
+    let .Some(last) = t.last_attempt else { return 0 }
+    let gone = if now > last { now - last } else { 0 }
+    if gone >= RECONNECT_DELAY { 0 } else { RECONNECT_DELAY - gone }
+}
+
+pub fn ReconnectTimer.mark_attempt(mut t: ReconnectTimer, now: u64) { t.last_attempt = .Some(now) }
+
+/// Splits a byte stream into `\n` terminated lines. A line longer than `MAX_LINE_BYTES` is
+/// discarded as a whole (its tail included) so a hostile or broken peer cannot grow memory.
+pub struct LineBuffer {
+    priv buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv discarding: bool = false
+}
+
+pub fn LineBuffer.default() -> LineBuffer { LineBuffer {} }
+
+pub fn LineBuffer.push(mut l: LineBuffer, bytes: [u8]) -> Vec<str> {
+    let lines: Vec<str> = []
+    let from: u64 = 0
+    while from < bytes.len() {
+        let to = std.bytes.find_byte(bytes, from, bytes.len(), '\n')
+        if !l.discarding {
+            if l.buf.len() + (to - from) > rika.protocol.MAX_LINE_BYTES {
+                l.buf.clear()
+                l.discarding = true
+            } else {
+                l.buf.push_bytes(bytes[from..to])
+            }
+        }
+        if to == bytes.len() { break }
+        if !l.discarding && l.buf.len() > 0 { lines.push(std.text.from_utf8_lossy(l.buf.view_of())) }
+        l.buf.clear()
+        l.discarding = false
+        from = to + 1
+    }
+    lines
+}
+
+/// What the companion said and nobody read yet.
+pub struct Inbox { priv queue: std.VecDeque<rika.protocol.Incoming> = std.VecDeque.new() }
+
+pub fn Inbox.default() -> Inbox { Inbox {} }
+
+pub fn Inbox.push(mut i: Inbox, move msg: rika.protocol.Incoming) {
+    if i.queue.len() >= INBOX_CAP { let _ = i.queue.pop_front() }
+    i.queue.push_back(move msg)
+}
+
+pub fn Inbox.drain(mut i: Inbox) -> Vec<rika.protocol.Incoming> {
+    let out: Vec<rika.protocol.Incoming> = Vec.with_capacity(i.queue.len())
+    while i.queue.pop_front() is .Some(msg) { out.push(msg) }
+    out
+}
+
+/// What the network task, the UI thread and the other tasks share. `live` forks [[run]] (or [[run_replay]]).
+pub struct Link {
+    priv inbox: std.sync.Mutex<Inbox>
+    priv outbox: std.sync.Channel<str>
+    priv standing: std.sync.Mutex<str>
+    priv on: std.sync.Atomic<bool>
+    priv over: std.sync.Atomic<bool>
+}
+
+pub fn Link.new() -> Link {
+    Link { inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
+}
+
+/// The task leaves within a second.
+pub fn Link.stop(l: Link) { l.over.store(true, .Release) }
+
+pub fn Link.release(move l: Link) {
+    let Link { inbox, outbox, standing, .. } = move l
+    let _ = std.sync.Mutex.into_inner(move inbox)
+    let _ = std.sync.Mutex.into_inner(move standing)
+    std.sync.Channel.release(move outbox)
+}
+
+priv fn Link.done(l: Link) -> bool { l.over.load(.Acquire) }
+
+/// Messages that arrived since the last call (empty without a companion).
+pub fn drain(l: Link) -> Vec<rika.protocol.Incoming> { l.inbox.with { mut i => i.drain() } }
+
+pub fn connected(l: Link) -> bool { l.on.load(.Relaxed) }
+
+/// Queues a protocol line. A no-op without a connection.
+pub fn send(l: Link, line: str) { if connected(l) { let _ = l.outbox.try_send(line.clone()) } }
+
+/// A line that stays true until the next one: a companion that starts later hears it too.
+pub fn stand(l: Link, line: str) {
+    l.standing.with { mut s => s = line.clone() }
+    send(l, line)
+}
+
+/// As if the companion had said it.
+pub fn receive(l: Link, move msg: rika.protocol.Incoming) { l.inbox.with { mut i => i.push(msg.clone()) } }
+
+/// Tells the companion the user poked the avatar.
+pub fn send_poke(l: Link, kind: rika.protocol.PokeKind) { send(l, rika.protocol.poke_line(kind)) }
+
+/// He said stop: her voice ends here at once, and the companion drops what she was doing.
+pub fn halt(l: Link, voice: rika.audio.Link) needs { rika.audio.Sys } {
+    send(l, rika.protocol.halt_line())
+    rika.audio.stop(voice)
+    receive(l, .End(""))
+}
+
+priv fn deliver(l: Link, voice: rika.audio.Link, move msg: rika.protocol.Incoming) needs { rika.audio.Sys } {
+    if msg is .Audio(_) {
+        let .Audio(sentence) = move msg else { return }
+        rika.audio.play(voice, move sentence)
+        return
+    }
+    if msg is .Stop { rika.audio.stop(voice) }
+    receive(l, move msg)
+}
+
+/// Where `addr` (`host:port`) is, every way there is to get there.
+priv fn places(addr: str) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } {
+    try { return [std.sys.SocketAddr.parse(addr)?] } catch { _ => {} }
+    try {
+        let at = addr.rfind(":")?
+        let port = std.num.parse_u64(addr[at + 1..])?
+        if port > 65_535 { return [] }
+        let host = addr[..at].clone()
+        std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(host)?, port.to_u16())?
+    } catch { _ => [] }
+}
+
+/// The client, until [[Link.stop]]. `wake` is called after each message, to wake the UI thread.
+pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } {
+    let timer = ReconnectTimer.default()
+    while !l.done() {
+        // What was sent while nobody listens is dropped, not replayed on the next connection.
+        let deadline = std.perf.now_ns() + timer.wait(std.perf.now_ns())
+        while !l.done() {
+            let now = std.perf.now_ns()
+            if now >= deadline { break }
+            while l.outbox.try_recv() is .Ok(_) {}
+            std.tasks.sleep(std.time.nanos(std.num.min<u64>(50_000_000, deadline - now))) catch { _ => return }
+        }
+        timer.mark_attempt(std.perf.now_ns())
+        for at in places(addr) {
+            if l.done() { return }
+            let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS })) catch { _ => continue }
+            l.on.store(true, .Relaxed)
+            run_session(l, fd, voice, lib, wake) catch { _ => {} }
+            std.sys.Net.close_quiet(move fd)
+            l.on.store(false, .Relaxed)
+            // Whatever the companion was doing stops when it goes away.
+            receive(l, .State { listening: false, thinking: false, speaking: false })
+            receive(l, .End(""))
+            receive(l, .Lost)
+            wake()
+            break
+        }
+    }
+}
+
+/// The peer went away, or takes nothing any more.
+priv struct Gone {}
+
+/// Sends all of `text` without ever waiting where a stop is not seen.
+priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
+    let tx = std.bytes.Bytes.from_vec(std.bytes.of_str(text))
+    let at: u64 = 0
+    let since = std.perf.now_ns()
+    while at < tx.len() {
+        try {
+            let n = std.sys.Net.send_from(fd, tx, at)?
+            at += n
+            if n > 0 { since = std.perf.now_ns() }
+        } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => {
+                if l.done() || std.perf.now_ns() - since > WRITE_TIMEOUT { fail Gone {} }
+                std.tasks.sleep(std.time.millis(5)) catch { _ => fail Gone {} }
+            }
+            _ => fail Gone {}
+        }
+    }
+}
+
+/// Serves one connection until it drops: `hello`, then read lines into the inbox and write the
+/// lines queued by the UI and the microphone.
+priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } fails { Gone, std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, true)?
+    let poller = std.sys.Poll.open()?
+    defer close_poller(mut poller)
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let standing = l.standing.with { mut s => s.clone() }
+    put(l, fd, "${rika.protocol.hello_line(rika.audio.audible(voice))}$standing")?
+    let lines = LineBuffer.default()
+    let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
+    let ready: Vec<std.sys.PollEvent> = []
+    let last_write = std.perf.now_ns()
+    while !l.done() {
+        ready.clear()
+        let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(READ_SLICE))?
+        if !ready.is_empty() {
+            chunk.clear()
+            let n = try { std.sys.Net.recv_upto(fd, mut chunk, 64 * 1024)? } catch {
+                std.sys.IoError { kind, .. } if kind is .WouldBlock => std.u64.MAX
+                _ => ?
+            }
+            if n == 0 { return }
+            let any = false
+            for line in lines.push(chunk.view_of()) {
+                if rika.protocol.parse_line(line, lib) is .Some(msg) {
+                    deliver(l, voice, msg)
+                    any = true
+                }
+            }
+            if any { wake() }
+        }
+        while l.outbox.try_recv() is .Ok(line) {
+            put(l, fd, line)?
+            last_write = std.perf.now_ns()
+        }
+        if std.perf.now_ns() - last_write >= KEEPALIVE {
+            put(l, fd, "\n")?
+            last_write = std.perf.now_ns()
+        }
+    }
+}
+
+priv fn close_poller(mut p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) catch { _ => {} } }
+
+/// Parses a replay file: protocol lines with an extra `"at"` (seconds since start). Lines with
+/// no `at` follow the previous one. Invalid lines are skipped.
+pub fn parse_replay(text: str, lib: rika.motion.Library) -> Vec<(f64, rika.protocol.Incoming)> needs { std.sys.Stdio } {
+    let out: Vec<(f64, rika.protocol.Incoming)> = []
+    let last: f64 = 0.0
+    for line in text.lines() {
+        let .Some(msg) = rika.protocol.parse_line(line, lib) else { continue }
+        if rika.protocol.json_read(line) is .Some(v) {
+            if v.get_view("at") is .Some(at) { if at.as_f64() is .Some(t) { if t >= 0.0 { last = t } } }
+        }
+        out.push((last, msg))
+    }
+    out.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+    out
+}
+
+/// Plays a recorded stream into the inbox in real time, as if a companion had sent it, until its end or [[Link.stop]].
+pub fn run_replay(l: Link, path: str, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("companion replay: ${kind.message()}")
+            return
+        }
+        _ => {
+            std.sys.Stdio.eprintln("companion replay: stream did not contain valid UTF-8")
+            return
+        }
+    }
+    let start = std.perf.now_ns()
+    for e in parse_replay(text, lib) {
+        let due = start + (e.0 * 1_000_000_000.0).to_u64()
+        loop {
+            if l.done() { return }
+            let now = std.perf.now_ns()
+            if now >= due { break }
+            std.tasks.sleep(std.time.nanos(std.num.min<u64>(due - now, 200_000_000))) catch { _ => return }
+        }
+        deliver(l, voice, e.1.clone())
+        wake()
+    }
+}

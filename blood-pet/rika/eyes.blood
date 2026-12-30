@@ -1,0 +1,442 @@
+/// Her eyes on his PC: the window he works in, looked at when it changes, and only when the brain asks. A picture lives in
+/// memory until it is sent. Money, passwords and private browsing are never looked at, and that is decided here.
+namespace rika.eyes
+
+/// Between two small looks that only tell whether something changed.
+const EVERY: u64 = 1_500_000_000
+/// Of the small look, and the longest side of the one she is shown.
+const SMALL: (i32, i32) = (40, 24)
+const LONGEST: i32 = 1400
+/// Mean difference of a pixel, out of 255: what is still the same picture, and what is a new one.
+const SAME: f32 = 2.0
+const NEW: f32 = 6.0
+/// In a game she looks less often and at a smaller picture: his frames come first.
+const EVERY_IN_GAME: u32 = 3
+const GAME_WIDTH: i32 = 1280
+/// A picture this dark is one that Windows would not give.
+const BLACK: u64 = 2
+/// So many looks without rest are a film or a game: it counts as something new now and then.
+const RESTLESS: u32 = 16
+/// A tree with fewer letters than this says nothing (a game, a film): then what is written on the picture counts.
+const FEW_LETTERS: u64 = 200
+/// Letters she is told at most, and how long she waits for them.
+const LETTERS: u64 = 3500
+const TREE_WAIT: u64 = 1_500_000_000
+
+/// The brain wants to see. `film`: what just happened in what they watch, and nothing else of the window.
+@derive(Copy)
+priv struct Ask { id: u64, film: bool }
+
+/// Where the program of her hands is, and the environment it runs in: read once, for the thread that looks cannot read it.
+priv struct Hands { home: str = "", env: Vec<str> = [] }
+
+/// What the eyes share with the one who draws.
+pub struct Link {
+    priv open: std.sync.Atomic<bool>
+    priv alone: std.sync.Atomic<bool>
+    priv asked: std.sync.Channel<Ask>
+    priv quit: std.sync.Atomic<bool>
+    priv hands: std.sync.Mutex<Hands>
+}
+
+pub fn Link.new() -> Link {
+    Link { open: std.sync.Atomic.new(true), alone: std.sync.Atomic.new(false), asked: std.sync.Channel.new(0), quit: std.sync.Atomic.new(false), hands: std.sync.Mutex.new(Hands {}) }
+}
+pub fn Link.stop(l: Link) {
+    l.quit.store(true, .Release)
+    std.sync.Channel.close(l.asked)
+}
+pub fn Link.release(move l: Link) {
+    let Link { open, alone, asked, quit, hands } = move l
+    let _ = std.sync.Atomic.into_inner(move open)
+    let _ = std.sync.Atomic.into_inner(move alone)
+    std.sync.Channel.release(move asked)
+    let _ = std.sync.Atomic.into_inner(move quit)
+    let _ = std.sync.Mutex.into_inner(move hands)
+}
+
+pub fn open(l: Link) -> bool { l.open.load(.Relaxed) }
+
+pub fn set_open(l: Link, open: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    l.open.store(open, .Relaxed)
+    rika.config.save_eyes(open)
+}
+
+/// The window he works in, when she may look at it.
+pub fn front(l: Link) -> Option<rika.win32.FrontWindow> needs { rika.win32.Sys } {
+    let w = rika.win32.front_window()?
+    if open(l) && !w.secret && !private(w.title, w.program) { .Some(move w) } else { .None }
+}
+
+/// Nobody is there: what changes on the screen is news to no one.
+pub fn set_alone(l: Link, alone: bool) { l.alone.store(alone, .Relaxed) }
+
+/// The brain wants to see. `film`: what just happened in what they watch, and nothing else of the window.
+pub fn ask(l: Link, id: u64, film: bool) { let _ = l.asked.try_send(Ask { id, film }) }
+
+/// As he left them the last time. Before `run` is forked.
+pub fn start(l: Link) needs { std.sys.Fs, std.sys.Env } {
+    l.open.store(rika.config.eyes_open(), .Relaxed)
+    let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else { return }
+    let home = std.path.join(local, "pi-agent-desktop")
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if std.text.upper(k) != "AGENT_DESKTOP_HOME" && !k.is_empty() && !k.starts_with("=") { env.push("$k=$v") } }
+    env.push("AGENT_DESKTOP_HOME=${std.path.join(home, "state")}")
+    l.hands.with { mut h => h = Hands { home: home.clone(), env: env.clone() } }
+}
+
+/// Looks, until `Link.stop`.
+pub fn run(l: Link, sofa: rika.sofa.Link, net: rika.companion.Link, lib: rika.motion.Library) needs { rika.win32.Sys, rika.reading.Sys, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let watch = Watch {}
+    let reflexes = rika.reflex.Reflexes.default()
+    let began = std.perf.now_ns()
+    let turn: u32 = 0
+    let judge = rika.sofa.Judge.default()
+    let plays: Option<rika.reading.Playing> = .None
+    while true {
+        let ask: Option<Ask> = match l.asked.recv_timeout(EVERY) {
+            .Ok(a) => Option.Some(a)
+            .Err(.Timeout) => Option<Ask>.None
+            .Err(.Closed) => { return }
+        }
+        if l.quit.load(.Acquire) { return }
+        if !open(l) || !rika.companion.connected(net) {
+            if ask is .Some(a) { rika.companion.send(net, rika.protocol.glance_line(a.id, Glance {})) }
+            judge.ends(sofa)
+            continue
+        }
+        let front = front(l)
+        if ask is .Some(a) {
+            let seen = if front is .Some(w) { if a.film { strip(sofa, w) } else { glance(l, w) } } else { Glance {} }
+            rika.companion.send(net, rika.protocol.glance_line(a.id, seen))
+            continue
+        }
+        if l.alone.load(.Relaxed) {
+            judge.ends(sofa)
+            continue
+        }
+        let now = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+        turn = turn.wrapping_add(1)
+        let heard: Option<rika.reflex.Reflex> = .None
+        if turn % 2 == 0 {
+            plays = rika.reading.playing()
+            if (if plays is .Some(p) { private(p.title, "") } else { false }) { plays = .None }
+            heard = reflexes.hears(now, plays.clone())
+        }
+        judge.looks(sofa, now, front, plays)
+        let .Some(w) = front else {
+            if heard is .Some(r) { reacts(net, lib, r) }
+            continue
+        }
+        if w.game {
+            if turn % EVERY_IN_GAME == 0 {
+                if picture(w) is .Some(p) {
+                    // A game never comes to rest: what is worth a look is for the brain to space out.
+                    rika.companion.send(net, rika.protocol.scene_line())
+                    if reflexes.reads(now, w.program, rika.reading.words(p.rgb, p.size)) is .Some(r) { rika.companion.send(net, rika.protocol.reflex_line(r)) }
+                }
+            }
+            continue
+        }
+        // A film never comes to rest and has nothing to read: `sofa` feels it.
+        let seen: Option<rika.reflex.Reflex> = .None
+        if rika.sofa.scene(sofa).is_none() && !people(w.title, w.program) {
+            if rika.win32.grab(w.rect, SMALL) is .Some(small) {
+                if watch.sees(small.clone()) {
+                    rika.companion.send(net, rika.protocol.scene_line())
+                    let size: (i32, i32) = (w.rect.width, w.rect.height)
+                    if rika.win32.grab(w.rect, size) is .Some(rgb) { seen = reflexes.reads(now, w.program, rika.reading.words(rgb, size)) }
+                }
+            }
+        }
+        if heard is .Some(r) { reacts(net, lib, r) } else if seen is .Some(r) { reacts(net, lib, r) }
+    }
+}
+
+priv fn reacts(net: rika.companion.Link, lib: rika.motion.Library, r: rika.reflex.Reflex) needs { std.sys.Stdio } {
+    if rika.protocol.parse_line("{\"t\":\"gesture\",\"name\":\"${r.gesture}\"}", lib) is .Some(line) { rika.companion.receive(net, line.clone()) }
+    rika.companion.send(net, rika.protocol.reflex_line(r))
+}
+
+/// All there is to tell about a window: its picture, and its words as the program itself says them.
+pub struct Glance {
+    pub app: str = ""
+    pub title: str = ""
+    pub text: str = ""
+    pub jpeg: Option<Vec<u8>> = .None
+    pub game: bool = false
+    /// He talks with somebody there: only for when he shows it himself.
+    pub people: bool = false
+    /// Windows gives no picture of the film.
+    pub hidden: bool = false
+}
+
+/// What they watch now, and over it the last seconds in small, the oldest first.
+priv fn strip(sofa: rika.sofa.Link, w: rika.win32.FrontWindow) -> Glance needs { rika.win32.Sys } {
+    let wide: i32 = rika.sofa.SHOT.0 * rika.sofa.SHOTS.to_i32()
+    let .Some(watching) = rika.sofa.watching(sofa) else { return Glance {} }
+    let about = Glance { app: w.program.clone(), title: watching.title.clone(), game: w.game, hidden: watching.hidden }
+    if watching.hidden { return about }
+    let size: (i32, i32) = (wide, (wide.to_f32() * w.rect.height.to_f32() / w.rect.width.to_f32()).to_i32())
+    let .Some(now) = rika.win32.grab(w.rect, size) else { return about }
+    let shots = rika.sofa.shots(sofa)
+    let row = (rika.sofa.SHOT.0 * 3).to_u64()
+    let high = rika.sofa.SHOT.1.to_u64()
+    let rgb: Vec<u8> = Vec.with_capacity(now.len() + row * rika.sofa.SHOTS * high)
+    let black: Vec<u8> = Vec.filled(row, 0)
+    for y in 0..high {
+        for i in 0..rika.sofa.SHOTS {
+            if i < shots.len() && (y + 1) * row <= shots[i].len() { rgb.push_bytes(shots[i].view_of()[y * row..(y + 1) * row]) } else { rgb.push_bytes(black) }
+        }
+    }
+    rgb.push_bytes(now)
+    about.jpeg = jpeg(rgb, (wide, size.1 + rika.sofa.SHOT.1))
+    about
+}
+
+priv struct Picture { rgb: Vec<u8>, size: (i32, i32) }
+
+/// The size of a window made smaller by `k`.
+priv fn smaller(r: rika.Rect, k: f32) -> (i32, i32) { ((r.width.to_f32() * k).to_i32(), (r.height.to_f32() * k).to_i32()) }
+
+/// How bright a picture is, out of 255.
+priv fn bright(rgb: [u8]) -> u64 {
+    let sum: u64 = 0
+    for i in 0..rgb.len() { sum += rgb[i].to_u64() }
+    sum / std.num.max<u64>(rgb.len(), 1)
+}
+
+/// The whole of a game, small; nothing when the screen comes back black.
+priv fn picture(w: rika.win32.FrontWindow) -> Option<Picture> needs { rika.win32.Sys } {
+    let size = smaller(w.rect, std.f32.min(GAME_WIDTH.to_f32() / w.rect.width.to_f32(), 1.0))
+    let rgb = rika.win32.grab(w.rect, size)?
+    if bright(rgb) > BLACK { .Some(Picture { rgb: move rgb, size }) } else { .None }
+}
+
+priv fn glance(l: Link, w: rika.win32.FrontWindow) -> Glance needs { rika.win32.Sys, rika.reading.Sys, std.sys.Fs, std.sys.Process } {
+    let about = Glance { app: w.program.clone(), title: rika.reflex.scrub(w.title), game: w.game }
+    if w.game {
+        // Only the picture on the screen: nothing asks the game itself.
+        let .Some(p) = picture(w) else { return Glance {} }
+        about.jpeg = jpeg(p.rgb, p.size)
+        return about
+    }
+    let size = smaller(w.rect, std.f32.min(LONGEST.to_f32() / std.num.max(w.rect.width, w.rect.height).to_f32(), 1.0))
+    if rika.win32.grab(w.rect, size) is .Some(rgb) { about.jpeg = jpeg(rgb, size) }
+    let text = outline(l, w.title) ?? ""
+    if text.len() < FEW_LETTERS {
+        let whole: (i32, i32) = (w.rect.width, w.rect.height)
+        text = if rika.win32.grab(w.rect, whole) is .Some(rgb) { std.text.join(rika.reading.words(rgb, whole), "\n") } else { "" }
+    }
+    about.text = rika.reading.first(rika.reflex.scrub(text), LETTERS)
+    about.people = people(w.title, w.program)
+    about
+}
+
+/// Runs the program of her hands without a window; what it wrote, or nothing when it takes too long.
+priv fn asks(l: Link, program: str, env: Vec<str>, args: Vec<str>) -> Option<std.json.Value> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.env = .Some(env.clone())
+    c.stderr = .Null
+    let began = std.perf.now_ns()
+    let out = std.bytes.Bytes.new()
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }) catch { _ => return .None }
+    let done = false
+    while !done && !l.quit.load(.Acquire) && std.perf.now_ns() - began <= TREE_WAIT {
+        let n: u64 = child.read_stdout_within(mut out, 100_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 } }
+        done = n == 0
+    }
+    if !done {
+        child.abort()
+        return .None
+    }
+    while !(((try child.wait_within(15_000_000)).ok() ?? .None) is .Some(_)) {
+        if l.quit.load(.Acquire) || std.perf.now_ns() - began > TREE_WAIT {
+            child.abort()
+            return .None
+        }
+    }
+    let _ = try child.close_exit()
+    rika.protocol.json_read(out.to_str() catch { _ => return .None })
+}
+
+/// The names in the window's own tree, from the `agent-desktop` her hands use, when it is on this PC.
+///
+/// He may have changed windows meanwhile: only the one that was judged fit for her eyes is read.
+priv fn outline(l: Link, title: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let hands = l.hands.with { mut h => h.clone() }
+    if hands.home.is_empty() { return .None }
+    let newest = ""
+    let latest: i64 = std.i64.MIN
+    for d in std.sys.Fs.list(hands.home) catch { _ => return .None } {
+        let program = std.path.join(std.path.join(hands.home, d.name), "agent-desktop.exe")
+        if (try std.sys.Fs.stat(program)).ok() is .Some(s) {
+            if newest.is_empty() || s.modified.ns >= latest {
+                newest = program
+                latest = s.modified.ns
+            }
+        }
+    }
+    if newest.is_empty() { return .None }
+    let windows = asks(l, newest, hands.env, ["list-windows"])?
+    let list = windows.get_view("data")?
+    // Not in front when he types to her: then the title alone tells which.
+    let id = ""
+    let named = false
+    for i in 0..list.len() {
+        let .Some(w) = list.at_view(i) else { break }
+        if text_of(w, "title") != title { continue }
+        let focused = if w.get_view("is_focused") is .Some(f) { f.as_bool() ?? false } else { false }
+        if !named || focused { id = text_of(w, "id") }
+        if focused { break }
+        named = true
+    }
+    if id.is_empty() { return .None }
+    let tree = asks(l, newest, hands.env, ["snapshot", "--window-id", id, "--max-depth", "10"])?
+    let lines: Vec<str> = []
+    if tree.get_view("data") is .Some(data) { gather(data, mut lines) }
+    .Some(std.text.join(lines, "\n"))
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(t) { t.as_str() ?? "" } else { "" } }
+
+/// Every name and value of a tree, each once in a row.
+priv fn gather(node: std.json.Value, mut out: Vec<str>) {
+    match node {
+        .List(items) => { for i in 0..items.len() { gather(items.get(i), mut out) } }
+        .Object { keys, values } => {
+            for key in ["name", "value", "text"] {
+                let t = rika.protocol.trimmed(text_of(node, key))
+                if t.len() > 2 && (out.is_empty() || out[out.len() - 1] != t) { out.push(t) }
+            }
+            // In the order of their names.
+            let order: Vec<u64> = []
+            for i in 0..keys.len() { if values.get(i).is_array() || values.get(i).is_object() { order.push(i) } }
+            order.sort_by { a, b => keys.get(a).cmp(keys.get(b)) }
+            for i in order { gather(values.get(i), mut out) }
+        }
+        _ => {}
+    }
+}
+
+priv fn jpeg(rgb: [u8], size: (i32, i32)) -> Option<Vec<u8>> {
+    let pixels: Vec<u8> = Vec.with_capacity(rgb.len() / 3 * 4)
+    for i in 0..rgb.len() / 3 {
+        pixels.push(rgb[i * 3])
+        pixels.push(rgb[i * 3 + 1])
+        pixels.push(rgb[i * 3 + 2])
+        pixels.push(255)
+    }
+    (try image.jpeg_encode(image.Image { w: size.0.to_u32(), h: size.1.to_u32(), pixels: move pixels }, 72)).ok()
+}
+
+/// Where what the measurements say goes: `std::env::temp_dir()`.
+pub fn temp() -> str needs { std.sys.Env } { std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "." }
+
+priv fn clock(mut out: str, what: str, from: u64, found: str) {
+    out.push("$what: ")
+    std.text.push_f64_ties_even(mut out, (std.perf.now_ns() - from).to_f64() / 1_000_000.0, 0)
+    out.push(" ms, $found\n")
+}
+
+/// How long each part takes on this PC, and how much it finds; never what it finds.
+pub fn time() needs { rika.win32.Sys, rika.reading.Sys, std.sys.Fs, std.sys.Env } {
+    let out = ""
+    let t = std.perf.now_ns()
+    let .Some(w) = rika.win32.front_window() else { return }
+    let whole: (i32, i32) = (w.rect.width, w.rect.height)
+    clock(mut out, "janela", t, "${w.program} ${whole.0}x${whole.1}, reservada: ${w.secret || private(w.title, w.program)}")
+    t = std.perf.now_ns()
+    let small = rika.win32.grab(w.rect, SMALL).is_some()
+    clock(mut out, "miniatura", t, "$small")
+    let size = smaller(w.rect, std.f32.min(LONGEST.to_f32() / std.num.max(whole.0, whole.1).to_f32(), 1.0))
+    t = std.perf.now_ns()
+    let rgb = rika.win32.grab(w.rect, size) ?? []
+    clock(mut out, "captura", t, "(${size.0}, ${size.1}), brilho ${bright(rgb)}")
+    t = std.perf.now_ns()
+    let kb: u64 = if jpeg(rgb, size) is .Some(j) { j.len() / 1024 } else { 0 }
+    clock(mut out, "jpeg", t, "$kb KB")
+    for i in 0..2u64 {
+        let name = if i == 0 { "texto reduzido" } else { "texto inteiro" }
+        let of: (i32, i32) = if i == 0 { size } else { whole }
+        let picture = rika.win32.grab(w.rect, of) ?? []
+        t = std.perf.now_ns()
+        let lines = rika.reading.words(picture, of)
+        let letters: u64 = 0
+        let named = false
+        for line in lines {
+            letters += line.len()
+            let n: u64 = 0
+            for part in line.split(" ") { if part.len() > 4 && w.title.contains(part) { n += 1 } }
+            if n > 1 { named = true }
+        }
+        clock(mut out, name, t, "${lines.len()} linhas, $letters letras, título achado: $named")
+    }
+    t = std.perf.now_ns()
+    let playing = rika.reading.playing()
+    clock(mut out, "tocando", t, if playing is .Some(p) { "${p.from} (título de ${p.title.len()} letras)" } else { "nada" })
+    let _ = std.sys.write_text(std.path.join(temp(), "rika-olhos.txt"), out) catch { _ => {} }
+}
+
+pub struct Watch {
+    priv last: Vec<u8> = []
+    priv known: Vec<u8> = []
+    priv restless: u32 = 0
+}
+
+/// Mean difference between two pictures of the same size.
+priv fn apart(a: [u8], b: [u8]) -> f32 {
+    if a.len() != b.len() { return 255.0 }
+    let sum: f32 = 0.0
+    for i in 0..a.len() { sum += (if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] }).to_f32() }
+    sum / a.len().to_f32()
+}
+
+/// Something new is there and it has come to rest.
+pub fn Watch.sees(mut w: Watch, move now: Vec<u8>) -> bool {
+    let still = apart(now, w.last) < SAME
+    w.restless = if still { 0 } else { w.restless + 1 }
+    let new = (still && apart(now, w.known) > NEW) || w.restless >= RESTLESS
+    if new {
+        w.known = now.clone()
+        w.restless = 0
+    }
+    w.last = move now
+    new
+}
+
+priv fn any(text: str, words: [str]) -> bool {
+    for i in 0..words.len() { if text.contains(words[i]) { return true } }
+    false
+}
+
+const SHOPS: [str; 5] = [r"\steamapps\common\", r"\xboxgames\", r"\epic games\", r"\riot games\", r"\gog galaxy\games\"]
+const OTHERS: [str; 7] = ["wallpaper", "vtube studio", "steamworks", "steamvr", "launcher", "soundpad", "obs studio"]
+/// A program that a game shop installed, but for the ones that are no game.
+pub fn is_game(path: str) -> bool {
+    let low = rika.reading.lower(path)
+    any(low, SHOPS) && !any(low, OTHERS)
+}
+
+const PLACES: [str; 14] = ["whatsapp", "telegram", "signal", "messenger", "discord", "slack", "teams", "outlook", "thunderbird", "gmail", "e-mail", "caixa de entrada", "inbox", "direct"]
+/// Where he talks with other people. What they write is theirs too.
+pub fn people(title: str, program: str) -> bool { any(rika.reading.lower(program), PLACES) || any(rika.reading.lower(title), PLACES) }
+
+/// The song that plays, for "what song is this?". Nothing with her eyes closed.
+pub fn music(l: Link) -> Option<str> needs { rika.reading.Sys } {
+    if !open(l) { return .None }
+    let p = rika.reading.playing()?
+    if !p.is_music() || private(p.title, "") { return .None }
+    .Some(if p.artist.is_empty() { p.title.clone() } else { "${p.title}, de ${p.artist}" })
+}
+
+const PROGRAMS: [str; 9] = ["1password", "bitwarden", "keepass", "lastpass", "dashlane", "protonpass", "authenticator", "consent", "credentialuibroker"]
+const WORDS: [str; 44] = [
+    "senha", "password", "passkey", "passphrase", "credencia", "credential", "secret", "token", "api key", ".env", "vault", "cofre", "2fa", "verificação em duas", "autenticador", "authenticator",
+    "login", "sign in", "log in", "iniciar sessão", "fazer login",
+    "banco", "bank", "itaú", "itau", "bradesco", "santander", "caixa econômica", "picpay", "mercado pago", "paypal", "fatura", "cartão", "carteira", "wallet", "metamask", "checkout", "imposto de renda",
+    "anônim", "incognito", "inprivate", "private browsing", "navegação privada", "guia privada",
+]
+/// Not for her eyes, by what the window is called.
+pub fn private(title: str, program: str) -> bool { any(rika.reading.lower(program), PROGRAMS) || any(rika.reading.lower(title).replace("banco de dados", ""), WORDS) }

@@ -1,0 +1,97 @@
+namespace rika.capture
+
+// `--snap file --scene name`: one frame into a picture, with no window.
+
+const SCENE: str = "{\"t\":\"board\",\"state\":\"trabalhando\",\"title\":\"Corrigir a fila de e-mails do painel\",\"step\":\"rodando os testes do envio\",\"agents\":[{\"name\":\"revisor\",\"task\":\"revisar o PR da fila\"},{\"name\":\"testes\",\"task\":\"suíte de integração do servidor de mensagens\"}],\"pending\":2,\"panel\":\"https://exemplo.test/\"}"
+/// Every section, the first item open and the second already answered.
+const FULL: str = "{\"t\":\"board\",\"state\":\"esperando\",\"title\":\"Corrigir a fila de e-mails do painel\",\"step\":\"rodando os testes do envio\",\"agents\":[{\"name\":\"revisor\",\"task\":\"revisar o PR da fila\"},{\"name\":\"testes\",\"task\":\"suíte de integração do servidor de mensagens\"}],\"pending\":3,\"panel\":\"https://exemplo.test/\",\"todo\":[{\"id\":\"a1\",\"key\":\"k1\",\"what\":\"Publicar a versão 1.4 do painel?\",\"next\":\"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.\",\"choices\":[\"Publica agora\",\"Espera até amanhã\"]},{\"id\":\"a2\",\"key\":\"k2\",\"what\":\"Escolher o nome do domínio novo\",\"next\":\"\",\"choices\":[]},{\"id\":\"a3\",\"key\":\"k3\",\"what\":\"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro\",\"next\":\"\",\"choices\":[]}],\"today\":{\"figures\":[{\"label\":\"PRs\",\"value\":7,\"tone\":\"good\"},{\"label\":\"falhas\",\"value\":1,\"tone\":\"bad\"},{\"label\":\"tarefas\",\"value\":\"12/15\",\"tone\":\"\"},{\"label\":\"custo\",\"value\":\"R$ 38\",\"tone\":\"warn\"}],\"note\":\"Dia calmo: a única falha já tem conserto a caminho.\"},\"quota\":[{\"name\":\"principal\",\"used\":42},{\"name\":\"reserva\",\"used\":81},{\"name\":\"testes\",\"used\":96.4}],\"hands\":{\"task\":\"Baixar a nota do contador\",\"step\":\"abrindo o site da prefeitura\"},\"links\":[{\"name\":\"Painel\",\"url\":\"https://exemplo.test/\"},{\"name\":\"Métricas\",\"url\":\"https://exemplo.test/m\"},{\"name\":\"Repositório\",\"url\":\"https://exemplo.test/r\"}]}"
+
+fn who(stem: str, name: str) -> rika.characters.Character { rika.characters.Character { stem: stem.clone(), name: name.clone(), path: stem.clone() } }
+
+fn board(line: str) -> Option<rika.protocol.Board> needs { std.sys.Stdio } {
+    let lib = rika.motion.Library {}
+    if rika.protocol.parse_line(line, lib) is .Some(m) { if m is .Board(b) { return .Some(b.clone()) } }
+    .None
+}
+
+pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
+    let s = rika.card.CardState {}
+    if c.scene == "card" {
+        s.show(rika.card.CardData {
+            connected: true, board: board(SCENE), mic: .On, characters: [who("avatar", "Seed-san"), who("neve", "Neve"), who("rika", "Rika")], character: "rika",
+            notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
+        })
+        s.choosing = true
+    } else {
+        let b = board(FULL)
+        // The sections below the fold of `card-full`.
+        if c.scene == "card-day" {
+            if b is .Some(all) {
+                let less = all.clone()
+                less.todo = []
+                less.pending = 0
+                b = .Some(less)
+            }
+        }
+        s.show(rika.card.CardData { connected: true, board: b })
+        if c.scene == "card-full" {
+            s.open = .Some("\"a1\"")
+            s.acted("\"a2\"", true, "Entregue. Ela já está cuidando disso.")
+        }
+    }
+    let (w, h) = (std.f32.round(rika.card.CARD_WIDTH * c.scale).to_i32(), std.f32.round(rika.card.CARD_HEIGHT * c.scale).to_i32())
+    let px: Vec<u8> = Vec.filled((w * h * 4).to_u64(), 0u8)
+    let ok = s.draw(rika.card.CARD_HEIGHT, c.scale) && rika.ui.Paint.end(mut px[0..px.len()]) != 0
+    if !ok || rika.ui.Paint.png(std.bytes.of_str(c.snap ?? ""), w, h, px) == 0 { std.sys.Stdio.eprintln("the picture was not written") }
+}
+
+pub fn her(c: rika.run.Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    let .Some(first) = move rika.run.first_character(root, poses.poses, w.lib) else {
+        std.sys.Stdio.eprintln("no character to show in models/")
+        return
+    }
+    let (who, model, figure) = move first
+    let (work, scale) = rika.win32.primary_work_area()
+    let start = rika.live.Start { headless: true, test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale }
+    let s = rika.live.State.new(start, poses.clone(), figure, w)
+    let stream = rika.stream.Stream.new(rika.config.Stage { big: true }, figure)
+    let size = if c.scene == "fit" { stream.canvas_size(rika.scenes.SCENE_SCREEN.height.to_f32(), 1.0) } else if c.scene.starts_with("big-") {
+        let screen = rika.stream.Screen { bounds: rika.scenes.SCENE_SCREEN, work: rika.scenes.SCENE_SCREEN, scale: 1.0 }
+        stream.glide(10.0, screen)
+        let f = stream.view(screen, (0.0, 0.0)).frame
+        (f.width, f.height)
+    } else { (rika.pet_state.PET_WINDOW_WIDTH.to_i32(), rika.pet_state.PET_WINDOW_HEIGHT.to_i32()) }
+    if c.size is .Some(asked) { size = asked }
+    let (pw, ph) = (std.f32.round(size.0.to_f32() * c.scale).to_i32(), std.f32.round(size.1.to_f32() * c.scale).to_i32())
+    if rika.Host.open(0, 0, pw, ph, 1) == 0 {
+        std.sys.Stdio.eprintln("no GPU")
+        return
+    }
+    let r = rika.renderer.Renderer.new(who.path, move model, rika.props.Shapes.load("$root/models/anim"), 1.0, false)
+    s.blender.face_has_features = r.model.has_features()
+    scope {
+        // A change of clothes in a film waits for this one.
+        let clothes = fork { rika.wardrobe.run(w.clothes) }
+        draw(c, mut s, w, mut r, pw, ph)
+        rika.wardrobe.Link.stop(w.clothes)
+        clothes.join_ok()
+    }
+    r.release_gpu()
+    rika.Host.close()
+}
+
+fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer, pw: i32, ph: i32) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    if !rika.scenes.set(mut s, w, c.scene) { std.sys.Stdio.eprintln("no scene ${c.scene}") }
+    // Alive to the end: the frame that is shown is the one after the last of the film.
+    if !s.forced_preview { if s.pacer.tick(0.0) is .Render { dt_sec, .. } { let _ = s.step_animation(w, dt_sec, 0.0) } }
+    let pictures = rika.around.Pictures {}
+    // The view is in pixels of its desktop; the capture may be drawn at another scale.
+    let ratio = ph.to_f32() / s.view.canvas.height.to_f32()
+    let around = pictures.update_at(s, ratio, { slot, a, b, px => { let _ = rika.Host.overlay(slot, a.to_u32(), b.to_u32(), px) } })
+    for one in around { let _ = rika.Host.over(one.slot, one.x, one.y, one.w.to_f32(), one.h.to_f32(), one.opacity) }
+    // Her hair takes at most a tenth of a second at a time: so the picture does not depend on how fast this computer is.
+    std.tasks.sleep(std.time.millis(110)) catch { _ => {} }
+    let _ = r.render(mut s, w.lib, w.clothes)
+    let px: Vec<u8> = Vec.filled((pw * ph * 4).to_u64(), 0u8)
+    if rika.Host.read(mut px[0..px.len()]) == 0 || rika.ui.Paint.png(std.bytes.of_str(c.snap ?? ""), pw, ph, px) == 0 { std.sys.Stdio.eprintln("the picture was not written") }
+}

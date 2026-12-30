@@ -1,0 +1,237 @@
+/// Her clothes. `models/roupas/index.json` says which there are and her brain which one she wears (`outfit`). The new ones
+/// are read and sent to the GPU by a task of their own, and go on when she is free: a frost climbs from her feet while she
+/// turns, and what it leaves behind is the new outfit.
+namespace rika.wardrobe
+
+/// What a character wears in her own file.
+pub const BASE: str = "padrao"
+/// When the frost starts to climb after she begins to turn, and how long it takes: the turn of the clip.
+const TURN_SEC: f32 = 0.55
+const CLIMB_SEC: f32 = 1.15
+/// How tall every character is here, hat and all, in metres.
+const TALL: f32 = 1.75
+/// The light that stays in the air after it.
+const AFTER_SEC: f32 = 0.9
+
+/// The file of an outfit of this character, or nothing: then she wears her own.
+pub fn file(root: str, character: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = std.path.join(root, "models/roupas")
+    let bytes = std.sys.Fs.read(std.path.join(dir, "index.json")) catch { _ => return .None }
+    let all = std.json.Value.parse_bytes(bytes) catch {
+        e => {
+            std.sys.Stdio.eprintln("roupas/index.json: $e")
+            return .None
+        }
+    }
+    let .Some(o) = all.get_view(name) else { return .None }
+    let is = rika.name_of(o, "file")
+    // Whose it is.
+    let of = if o.get_view("of").is_some() { rika.name_of(o, "of") } else { "neve" }
+    if is.is_empty() || of != character || rika.characters.file_name(is) != is { return .None }
+    let path = std.path.join(dir, is)
+    let there = (try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false })
+    if there { .Some(path) } else { .None }
+}
+
+/// The outfit a file has.
+pub fn name_of(path: str) -> str {
+    let dir = std.path.parent(path) ?? ""
+    if rika.characters.file_name(dir) == "roupas" { rika.characters.file_stem(path) } else { BASE.clone() }
+}
+
+/// What the task does away from the thread that draws. `round`: whoever asked and does not wait any more drops the answer.
+pub enum Job {
+    Read { round: u64, name: str, path: str, there: Vec<u64> }
+    Send { round: u64, name: str, next: rika.renderer.NextModel, there: Vec<(u64, u64)> }
+}
+pub struct Read { pub round: u64, pub name: str, pub got: Result<rika.renderer.NextModel, str> }
+
+pub struct Link {
+    /// A capture has no frames in between: there every answer is waited for. `run` has to be there all the same.
+    pub headless: bool
+    jobs: std.sync.Channel<Job>
+    read: std.sync.Channel<Read>
+    sent: std.sync.Channel<rika.renderer.Folded>
+}
+pub fn Link.new(headless: bool) -> Link { Link { headless, jobs: std.sync.Channel.unbounded(), read: std.sync.Channel.unbounded(), sent: std.sync.Channel.unbounded() } }
+/// The task leaves once it has done what it is doing.
+pub fn Link.stop(l: Link) { std.sync.Channel.close(l.jobs) }
+pub fn Link.release(move l: Link) {
+    let Link { jobs, read, sent, .. } = move l
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move read)
+    std.sync.Channel.release(move sent)
+}
+pub fn Link.send(l: Link, move next: rika.renderer.NextModel, name: str, round: u64, move there: Vec<(u64, u64)>) { let _ = l.jobs.send(Job.Send { round, name: name.clone(), next, there }) }
+const LONG: u64 = 60_000_000_000
+/// What is on the GPU by now.
+pub fn Link.arrived(l: Link, sent: bool) -> Option<rika.renderer.Folded> {
+    if l.headless && sent { return l.sent.recv_timeout(LONG).ok() }
+    l.sent.try_recv().ok()
+}
+
+/// Reads outfits and sends them to the GPU, until `Link.stop`.
+pub fn run(l: Link) needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
+    loop {
+        let job = l.jobs.recv() catch { _ => break }
+        match move job {
+            .Read { round, name, path, there } => {
+                let got: Result<rika.renderer.NextModel, str> = match move rika.characters.clothes(path, there) {
+                    .Ok(model) => Result.Ok(rika.renderer.NextModel { path, model })
+                    .Err(why) => Result.Err(why)
+                }
+                let _ = l.read.send(Read { round, name, got })
+            }
+            .Send { round, name, next, there } => { let _ = l.sent.send(rika.renderer.fold(move next, name, round, there)) }
+        }
+        rika.Host.wake()
+    }
+}
+
+pub struct Wardrobe {
+    pub wears: str
+    /// What her brain asked for last, whoever is here.
+    priv asked: str
+    /// What this one has of it, and its file.
+    priv wants: (str, str)
+    /// The outfit on its way: being read, on its way to the GPU, or waiting for her.
+    priv coming: Option<str>
+    priv round: u64
+    /// For the renderer to take.
+    priv next: Option<(str, rika.renderer.NextModel)>
+    priv ready: bool
+    /// The pictures of her body that are on the GPU: see `VrmModel.shared`.
+    pub there: Vec<u64>
+    /// Seconds since she began to change.
+    priv change: Option<f32>
+    /// The flakes that go up with it, low and high, and the dust they leave.
+    priv flakes: [rika.props.Cloud; 3]
+}
+
+priv fn cloud(kind: str, count: u32, size: f32, until: f32) -> rika.props.Cloud { rika.props.Cloud { kind: kind.clone(), bone: "", at: rika.ZERO, from: 0.0, until, count, size } }
+
+pub fn Wardrobe.new(wears: str) -> Wardrobe {
+    Wardrobe {
+        asked: wears.clone(), wants: (wears.clone(), ""), wears: wears.clone(), coming: .None, round: 0, next: .None, ready: false, there: [], change: .None
+        flakes: [cloud("swirl", 90, 0.42, CLIMB_SEC + 0.35), cloud("swirl", 60, 0.30, CLIMB_SEC + 0.2), cloud("dust", 120, 0.75, CLIMB_SEC + AFTER_SEC)]
+    }
+}
+
+pub fn Wardrobe.asked(w: Wardrobe) -> str { w.asked.clone() }
+
+/// Her brain says what to wear. `file`: of that outfit, when it is there and is hers; `own`: her own. Another name changes nothing.
+pub fn Wardrobe.want(mut w: Wardrobe, name: str, file: Option<str>, own: Option<str>) {
+    w.asked = name.clone()
+    if (if name == BASE { own } else { file }) is .Some(path) { w.wants = (name.clone(), path.clone()) }
+}
+
+/// Another character came in, dressed for good.
+pub fn Wardrobe.dressed(mut w: Wardrobe, wears: str) {
+    let next = Wardrobe.new(wears)
+    next.asked = w.asked.clone()
+    next.round = w.round + 1
+    w = move next
+}
+
+/// `free`: she can turn now. Says what she does with it.
+pub fn Wardrobe.step(mut w: Wardrobe, l: Link, lib: rika.motion.Library, dt: f32, free: bool, seated: bool) -> Option<rika.protocol.GestureKind> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if w.change is .Some(before) {
+        let t = before + dt
+        w.change = .Some(t)
+        if t > TURN_SEC + CLIMB_SEC + AFTER_SEC {
+            w.wears = std.mem.replace(mut w.coming, .None) ?? ""
+            w.change = .None
+            w.ready = false
+            rika.config.save_outfit(w.wears, l.headless)
+        }
+        return .None
+    }
+    let asked = false
+    if w.coming.is_none() {
+        // Not read before she can turn: two outfits in memory only for the time it takes.
+        if !free || w.wants.0 == w.wears { return .None }
+        w.coming = .Some(w.wants.0.clone())
+        w.round += 1
+        let _ = l.jobs.send(Job.Read { round: w.round, name: w.wants.0.clone(), path: w.wants.1.clone(), there: w.there.clone() })
+        return .None
+    }
+    let answer: Option<Read> = .None
+    // One that nobody waits for any more is let go.
+    loop {
+        let got = if l.headless && !w.ready && w.next.is_none() { l.read.recv_timeout(LONG).ok() } else { l.read.try_recv().ok() }
+        let .Some(one) = move got else { break }
+        if one.round == w.round {
+            answer = .Some(one)
+            break
+        }
+    }
+    if move answer is .Some(one) {
+        let Read { name, got, .. } = move one
+        match move got {
+            .Ok(next) => {
+                if name != w.wants.0 {
+                    w.coming = .None
+                    return .None
+                }
+                w.next = .Some((name, move next))
+                // A capture has no frames in between: there the renderer makes it ready when it draws.
+                w.ready = l.headless
+            }
+            .Err(why) => {
+                std.sys.Stdio.eprintln("roupa $name: $why")
+                w.wants.0 = w.wears.clone()
+                w.coming = .None
+                return .None
+            }
+        }
+    }
+    if !w.ready { return .None }
+    // He asked for another one while this one waited.
+    if (w.coming ?? "") != w.wants.0 {
+        w.coming = .None
+        w.ready = false
+        return .None
+    }
+    if free {
+        w.change = .Some(0.0)
+        return rika.protocol.GestureKind.from_name(if seated { "ta_da" } else { "twirl" }, lib)
+    }
+    .None
+}
+
+pub fn Wardrobe.take(mut w: Wardrobe) -> Option<(str, rika.renderer.NextModel)> { std.mem.replace(mut w.next, .None) }
+
+/// The renderer has it on the GPU.
+pub fn Wardrobe.arrived(mut w: Wardrobe) { w.ready = true }
+
+/// Still waiting to go on, or on already in a capture that skipped the change; what he no longer asks for is let go.
+pub fn Wardrobe.expects(w: Wardrobe, name: str) -> bool {
+    if w.coming is .Some(c) { if c == name { return true } }
+    w.wears == name
+}
+
+/// What is on her now, or goes on now.
+pub fn Wardrobe.on(w: Wardrobe) -> str {
+    if w.change.is_some() { if w.coming is .Some(c) { return c.clone() } }
+    w.wears.clone()
+}
+
+/// She is changing: how high the frost is.
+pub fn Wardrobe.frost(w: Wardrobe) -> Option<f32> {
+    let .Some(t) = w.change else { return .None }
+    let p = std.f32.clamp((t - TURN_SEC) / CLIMB_SEC, 0.0, 1.0)
+    let eased = p * p * (3.0 - 2.0 * p) * 0.6 + p * 0.4
+    .Some(-0.12 + eased * (TALL + 0.55))
+}
+
+pub fn Wardrobe.draw(w: Wardrobe, mut out: Vec<rika.props.PropVertex>) {
+    let .Some(since) = w.change else { return }
+    let .Some(line) = w.frost() else { return }
+    let t = since - TURN_SEC + 0.15
+    if t > 0.0 {
+        // Flat rings: `swirl` scatters over half of its size, up and down.
+        rika.ice.cloud(w.flakes[0], t, 1.0, (rika.v3(0.0, line - 0.06, 0.0), rika.Q.ry(t * 5.0), 1.0), mut out)
+        rika.ice.cloud(w.flakes[1], t, 1.0, (rika.v3(0.0, line + 0.10, 0.0), rika.Q.ry(t * 5.0), 1.0), mut out)
+    }
+    if t > 0.25 { rika.ice.cloud(w.flakes[2], t - 0.25, 0.8, (rika.v3(0.0, std.f32.min(line, TALL * 0.6), 0.0), rika.ONE, 1.0), mut out) }
+}

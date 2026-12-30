@@ -1,0 +1,149 @@
+/// The characters he can choose: every `.vrm` that came with the program and every one in his own
+/// folder, `%APPDATA%/pi-avatar/models`.
+namespace rika.characters
+
+@derive(Eq)
+pub struct Character {
+    /// The file name without `.vrm`: how `pet.json` and the companion call it.
+    pub stem: str
+    pub name: str
+    pub path: str
+}
+
+pub struct Loaded {
+    pub stem: str
+    pub next: rika.renderer.NextModel
+    pub figure: rika.stream.Figure
+}
+
+struct Job { who: Character, poses: rika.poses.PoseMap }
+
+/// Who to read, and the answers for the pet to pick up.
+pub struct Link { priv asked: std.sync.Channel<Job>, priv ready: std.sync.Channel<Result<Loaded, str>> }
+
+pub fn Link.new() -> Link { Link { asked: std.sync.Channel.unbounded(), ready: std.sync.Channel.unbounded() } }
+/// The task leaves once it has read what it is reading.
+pub fn Link.stop(l: Link) { std.sync.Channel.close(l.asked) }
+pub fn Link.release(move l: Link) {
+    let Link { asked, ready } = move l
+    std.sync.Channel.release(move asked)
+    std.sync.Channel.release(move ready)
+}
+
+pub fn folder() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(home) = std.sys.Env.var("APPDATA") else { return .None }
+    let dir = std.path.join(home, "pi-avatar/models")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return .None }
+    .Some(dir)
+}
+
+/// The file of a path, with and without what comes after its last dot.
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { from = i + 1 } }
+    path[from..].clone()
+}
+pub fn file_stem(path: str) -> str {
+    let name = file_name(path)
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' { return name[0..i].clone() }
+    }
+    name
+}
+pub fn is_vrm(path: str) -> bool { std.text.ascii_lower_str(file_name(path)).ends_with(".vrm") && file_name(path).len() > 4 }
+
+/// The name its author gave it, from the header alone.
+priv fn title(path: str) -> Option<str> needs { std.sys.Fs } {
+    let head = head_of(path, 0, 20) ?? return .None
+    let long = head[12].to_u64() | head[13].to_u64() << 8 | head[14].to_u64() << 16 | head[15].to_u64() << 24
+    let json = head_of(path, 20, long) ?? return .None
+    let doc = std.json.Value.parse_bytes(json) catch { _ => return .None }
+    let .Some(e) = doc.get_view("extensions") else { return .None }
+    let name = ""
+    if e.get_view("VRMC_vrm") is .Some(v) { if v.get_view("meta") is .Some(m) { name = rika.name_of(m, "name") } }
+    if name.is_empty() { if e.get_view("VRM") is .Some(v) { if v.get_view("meta") is .Some(m) { name = rika.name_of(m, "title") } } }
+    name = name.trim()
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn head_of(path: str, at: u64, n: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return .None }
+    let out = std.bytes.Bytes.new()
+    let got = std.sys.Fs.read_at(fd, at, n, mut out) ?? 0
+    let _ = try std.sys.Fs.close(move fd)
+    if got < n { .None } else { .Some(out.into_vec()) }
+}
+
+pub fn list(root: str) -> Vec<Character> needs { std.sys.Env, std.sys.Fs } {
+    let all: Vec<Character> = []
+    let dirs: Vec<str> = [std.path.join(root, "models")]
+    if folder() is .Some(dir) { dirs.push(dir) }
+    for dir in dirs {
+        let found: Vec<str> = []
+        for e in std.sys.Fs.list(dir) ?? [] { if is_vrm(e.name) { found.push(e.name.clone()) } }
+        found.sort()
+        for name in found {
+            let path = std.path.join(dir, name)
+            let stem = file_stem(name)
+            // His own file wins over a bundled one of the same name.
+            all.retain { c => c.stem != stem }
+            all.push(Character { name: title(path) ?? stem.clone(), stem, path })
+        }
+    }
+    all
+}
+
+/// Copies a file he picked or dropped into his folder. Gives its stem.
+pub fn import(file: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let stem = file_stem(file)
+    if !is_vrm(file) { return .Err("\"$stem\" não é um arquivo .vrm.") }
+    let .Some(dir) = folder() else { return .Err("Não achei a pasta de personagens.") }
+    let target = std.path.join(dir, "$stem.vrm")
+    if std.path.normalize(file) != std.path.normalize(target) {
+        try { let _ = std.sys.Fs.copy_file_with(file, target, std.sys.CopyOptions {})? } catch { e => return .Err("Não consegui copiar \"$stem\": $e.") }
+    }
+    .Ok(stem)
+}
+
+pub fn read(path: str, poses: rika.poses.PoseMap, lib: rika.motion.Library) -> Result<(rika.vrm.VrmModel, rika.stream.Figure), str> needs { std.sys.Fs, std.tasks.Tasks } {
+    let model = clothes(path, [])?
+    let figure = model.figure(poses, lib)
+    .Ok((move model, figure))
+}
+
+/// Another outfit of someone who is already here: the room she takes stays, and so do the pictures that are `there`.
+pub fn clothes(path: str, there: [u64]) -> Result<rika.vrm.VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } {
+    let model = rika.vrm.VrmModel.load_beside(path, there)?
+    if model.parts.is_empty() || !model.has_bone("head") { return .Err("o arquivo não tem um corpo humano") }
+    model.fit_to_window(rika.small_window())
+    .Ok(move model)
+}
+
+/// Asks for a character, that `run` reads; `take` has the answer.
+pub fn load(l: Link, move who: Character, poses: rika.poses.PoseMap) { let _ = l.asked.send(Job { who, poses: poses.clone() }) }
+
+/// The last answer.
+pub fn take(l: Link) -> Option<Result<Loaded, str>> {
+    let last: Option<Result<Loaded, str>> = .None
+    while l.ready.try_recv() is .Ok(answer) { last = .Some(answer) }
+    last
+}
+
+/// Reads the characters he asks for, until `Link.stop`.
+pub fn run(l: Link, lib: rika.motion.Library) needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
+    loop {
+        let job = l.asked.recv() catch { _ => break }
+        let Job { who, poses } = move job
+        let answer: Result<Loaded, str> = match move read(who.path, poses, lib) {
+            .Ok(got) => {
+                let (model, figure) = move got
+                Result.Ok(Loaded { stem: who.stem.clone(), next: rika.renderer.NextModel { path: who.path.clone(), model }, figure })
+            }
+            .Err(why) => Result.Err("Não consegui usar \"${who.name}\": $why.")
+        }
+        let _ = l.ready.send(move answer)
+        rika.Host.wake()
+    }
+}
