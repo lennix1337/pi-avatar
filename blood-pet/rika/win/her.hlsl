@@ -55,11 +55,11 @@ float noise(float3 p) {
 // colour is touched.
 float3 warmed(float3 c) {
     float l = dot(c, float3(0.25, 0.55, 0.20));
-    float3 r = lerp(float3(0.05, 0.002, 0.010), float3(0.40, 0.006, 0.06), smoothstep(0.0, 0.42, l));
-    r = lerp(r, float3(0.84, 0.07, 0.17), smoothstep(0.38, 0.74, l));
-    r = lerp(r, float3(1.0, 0.36, 0.40), smoothstep(0.72, 0.90, l));
+    float3 r = lerp(float3(0.05, 0.002, 0.010), float3(0.36, 0.004, 0.028), smoothstep(0.0, 0.42, l));
+    r = lerp(r, float3(0.80, 0.045, 0.10), smoothstep(0.38, 0.74, l));
+    r = lerp(r, float3(1.0, 0.24, 0.26), smoothstep(0.72, 0.90, l));
     r = lerp(r, float3(1.0, 0.95, 0.92), smoothstep(0.88, 1.0, l));
-    return lerp(c, r, saturate((c.b - c.r) * 2.4));
+    return lerp(c, r, smoothstep(0.05, 0.30, c.b - c.r));
 }
 
 // The frost that climbs over her while she changes: above it the old clothes, below it the new ones. Gives its colour and
