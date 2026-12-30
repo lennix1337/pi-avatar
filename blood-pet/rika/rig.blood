@@ -82,6 +82,10 @@ const ELBOW: f32 = 0.026
 /// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
 const CORNER: f32 = 0.6
 const CORNER_MOST: f32 = 0.7
+/// The bone shows as soon as she begins to bend it.
+const EARLY: f32 = 0.18
+/// How much narrower than the arm it is, bent.
+const POINTED: f32 = 0.5
 
 /// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
 /// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
@@ -97,9 +101,20 @@ priv fn VrmModel.point_elbows(m: VrmModel, mut s: RigScratch) {
         let c = std.f32.sqrt(std.f32.clamp((1.0 + u.dot(f)) * 0.5, 0.01, 1.0))
         let out = u.sub(f)
         if out.len2() < 0.0004 { continue }
-        let far = std.f32.min((1.0 / c - 1.0) * CORNER, CORNER_MOST) * ELBOW * m.fit.0
+        let s2 = std.f32.sqrt(1.0 - c * c)
+        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * ELBOW * m.fit.0
+        // It is a point from the side and from the front: the bone behind is a third as wide as the arm.
+        let n = u.cross(f).unit()
+        let p = POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0)
+        let by = n.scale(p * n.dot(elbow)).add(out.unit().scale(far))
+        let squeeze = rika.M4.from([
+            1.0 - p * n.x * n.x, 0.0 - p * n.x * n.y, 0.0 - p * n.x * n.z, 0.0
+            0.0 - p * n.y * n.x, 1.0 - p * n.y * n.y, 0.0 - p * n.y * n.z, 0.0
+            0.0 - p * n.z * n.x, 0.0 - p * n.z * n.y, 1.0 - p * n.z * n.z, 0.0
+            by.x, by.y, by.z, 1.0
+        ])
         let k = tip.to_u64()
-        s.world[k] = moved(rika.ONE, out.unit().scale(far)).mul(s.world[k])
+        s.world[k] = squeeze.mul(s.world[k])
     }
 }
 

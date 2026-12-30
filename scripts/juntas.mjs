@@ -11,7 +11,7 @@ const BLUNT = 0.005;
 
 /**
  * The arms of the VRoid samples follow the textbook: hanging, the wrist is where the legs begin. She is drawn with shorter ones, about 0.8 of that on the
- * sheets she is measured against; this is half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
+ * sheets she is measured against; this is a little more than half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
  */
 const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
 const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
@@ -69,7 +69,7 @@ export function jointed(bones, skin, [x, y, z]) {
     const limb = [J(s, "UpperArm"), J(s, "LowerArm"), ...["ArmSwing", "ArmHalf", "ForeSwing", "ForeHalf", "Elbow", "ElbowTip"].map((n) => `${n}_${s}`)];
     const own = of(limb);
     if (own) {
-      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 1.15, 0.034, 0.062), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
+      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 0.95, 0.026, 0.056), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
       const share = bend(between([
         [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at - BLUNT, `Elbow_${s}`, true], [at + BLUNT, `Elbow_${s}`, true],
         [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],

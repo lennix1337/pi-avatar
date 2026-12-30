@@ -46,6 +46,8 @@ pub struct Joint {
     /// Its own side of the arm that the tube is around, in the space of that arm, and the arm.
     side: V3
     limb: u32
+    /// 1 when that arm points to +X at rest, -1 when it is the other one.
+    way: f32
     /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
     lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
@@ -237,8 +239,14 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 }
                 let way = tip.sub(head).unit_or(axis)
                 let angle = std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0))
-                if angle > j.bend {
-                    let turn = Q.about(axis.cross(way).unit_or(axis.perpendicular()), j.bend)
+                // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
+                let most = j.bend
+                if j.limb != NONE {
+                    let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
+                    most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
+                }
+                if angle > most {
+                    let turn = Q.about(axis.cross(way).unit_or(axis.perpendicular()), most)
                     tip = head.add(turn.turn(axis).scale(length))
                 }
                 if floor is .Some(y) {
@@ -313,6 +321,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 gaps: [0.0; 2]
                 side: rika.ZERO
                 limb: NONE
+                way: 0.0
                 node: node.to_u32()
                 tail: nodes[after].at
                 stiffness: real(j, "stiffness", 1.0) * (if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 })
@@ -345,6 +354,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 let from = tip.sub(rest_of(nodes, limb, rika.ZERO))
                 out.joints[i].side = v3(0.0, from.y, from.z).unit()
                 out.joints[i].limb = limb
+                out.joints[i].way = if from.x < 0.0 { -1.0 } else { 1.0 }
             }
             for side in 0..2u64 {
                 let k = t.0 + (thread + (if side == 0 { 1u64 } else { threads - 1 })) % threads * 2 + link

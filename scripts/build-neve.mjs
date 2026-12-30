@@ -447,7 +447,7 @@ function sleeve(s) {
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
     // A small puff under the band, close to her arm down to the elbow, and from there it opens.
-    const loose = 0.0365 + 0.0075 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
+    const loose = 0.0375 + 0.0050 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
     const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
@@ -487,7 +487,7 @@ function sleeve(s) {
   // The inside is shallow: not far from the mouth the lining closes around her arm. When she folds it, her upper arm and her hair are where the bell
   // would be, and this keeps them out of sight.
   const rowAt = (out) => profile[round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS)];
-  const MOUTH = 0.526, THROAT = 0.488, wide = rowAt(MOUTH), tight = rowAt(THROAT);
+  const MOUTH = 0.526, THROAT = 0.466, wide = rowAt(MOUTH), tight = rowAt(THROAT);
   const closing = sheet(36, 5, (u, v) => {
     const a = u * 2 * PI, out = lerp(THROAT, MOUTH, v ** 1.6), radius = lerp(0.014, wide.r - 0.0035 + 0.0085 * wide.open ** 1.7 * cos(a * FLUTES), v);
     const middle = [0, 1].map((k) => lerp(tight.middle[k], wide.middle[k], v)), hangs = smooth(0.1, 0.8, v);
@@ -869,7 +869,9 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     <rect y="${hem}" width="${W}" height="${H - hem}" fill="${NAVY.lit}"/>${shaded}
     ${Array.from({ length: FLUTES * 3 }, (_, k) => crystal(((k + 0.5) / (FLUTES * 3)) * W, (hem + H) / 2 + 4, k % 3 === 1 ? 34 : 62, "#f1ecff", { turn: k % 3 === 1 ? 30 : 0 })).join("")}
     ${cord(`M0 ${hem}H${W}`, 26, GOLDEN)}<path d="M0 ${hem - 34}H${W}" stroke="#d9ae58" stroke-width="7"/>${cord(`M0 ${H - 13}H${W}`, 24, GOLDEN)}`, `0 0 ${W} ${H}`);
-  paint.sleeveLining = await solid(256, 256, `<rect width="${W}" height="${H}" fill="#a79fcb"/>${wrapped(Array.from({ length: FLUTES }, (_, k) => { const x = (k / FLUTES) * W; return `<path d="M${x} 700Q${x - 40} 1500 ${x - 90} ${H}H${x + 90}Q${x + 40} 1500 ${x} 700Z" fill="#8d84b8"/>`; }).join(""))}<rect y="${hem}" width="${W}" height="${H}" fill="#8d84b8"/>`, `0 0 ${W} ${H}`);
+  paint.sleeveLining = await solid(256, 256, `<rect width="${W}" height="${H}" fill="#a79fcb"/>${wrapped(Array.from({ length: FLUTES }, (_, k) => { const x = (k / FLUTES) * W; return `<path d="M${x} 700Q${x - 40} 1500 ${x - 90} ${H}H${x + 90}Q${x + 40} 1500 ${x} 700Z" fill="#8d84b8"/>`; }).join(""))}<rect y="${hem}" width="${W}" height="${H}" fill="#8d84b8"/>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#443a78"/><stop offset="0.45" stop-color="#554b8c"/><stop offset="1" stop-color="#8d84b8" stop-opacity="0"/></linearGradient>
+    <rect y="${H * 0.28}" width="${W}" height="${H * 0.17}" fill="url(#deep)"/>`, `0 0 ${W} ${H}`);
   // The veil under it, thin enough to take the colour of what is behind.
   const n = 48;
   const c = W / n;
@@ -979,7 +981,7 @@ const covers = ([x, y, z]) => {
 const torsoTop = new Set(torso.pos.map((p) => p.join()));
 const hidden = (v) => {
   const [x, y] = body.pos[v];
-  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.285;
+  if (abs(x) > SLEEVE.top && y > 1.1) return abs(x) > SLEEVE.top + 0.022 && abs(x) < 0.435;
   if (y < SHAFT_TOP - 0.05) return true;
   return y > 0.955 && torsoTop.has(body.pos[v].join()) && (y < 0.985 || covers(body.pos[v]));
 };

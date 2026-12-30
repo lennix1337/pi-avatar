@@ -3,7 +3,9 @@ import { AnimationClip, AnimationMixer } from 'three';
 
 const { random, min, max } = Math;
 const suave = (p) => p * p * p * (p * (p * 6 - 15) + 10);
-const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, bracos: /Shoulder|Arm|Hand|Thumb|Index|Middle|Ring|Little/ };
+const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, esquerdo: /^left(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/, direito: /^right(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/ };
+/** Um gesto de uma mão só não traz o outro braço: ele continua onde estava. */
+const BRACO = ['esquerdo', 'direito'];
 const VARIA = [8, 20], REPOUSO = 'idle';
 /** Entrar por cima de braços já em movimento, ou soltar o orbe, pede mais tempo do que sair do repouso. */
 const TROCA = 0.42;
@@ -12,7 +14,7 @@ const BRINCA = 50;
 
 /**
  * Camada de animação: uma pilha de clipes sobre o repouso, cada um entrando e saindo com peso próprio.
- * Pernas, tronco e braços são pesados à parte: o que um clipe não anima continua com o que está embaixo dele.
+ * Pernas, tronco e cada braço são pesados à parte: o que um clipe não anima continua com o que está embaixo dele.
  * `baixar(nome)` devolve a animação VRMA; `catalogo()` devolve o index.json, ou `{}` enquanto ele não chega; `comOrbe()` diz se ela segura o orbe.
  */
 export function criarMovimentos({ baixar, catalogo, comOrbe }) {
@@ -43,7 +45,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     const mesmo = pilha.find((c) => c.nome === nome);
     if (mesmo) { if (ehPostura || papel === 'casa') { mesmo.saindo = false; mesmo.fim = vezes ? mesmo.fim : Infinity; } return; }
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
-    const entra = (pilha.length || comOrbe()) && clipe.acoes.some(([parte]) => parte === 'bracos') ? max(ficha.in, TROCA) : ficha.in;
+    const entra = (pilha.length || comOrbe()) && clipe.acoes.some(([parte]) => BRACO.includes(parte)) ? max(ficha.in, TROCA) : ficha.in;
     // No quarto, sentada, o clipe de antes espera o novo chegar: no meio dos dois ela ficaria de pé.
     for (const c of pilha) if (papel === 'casa' && c.papel === papel) c.fim = min(c.fim, c.tempo + entra + c.ficha.out); else if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto, toca }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
@@ -99,7 +101,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       brincou -= dt;
       if (pilha.length) proxima = VARIA[0] + random() * (VARIA[1] - VARIA[0]);
       else if ((proxima -= dt) < 0) { const nome = sortear([...dotipo('idle'), ...(comOrbe() && brincou < 0 ? dotipo('orb') : [])].filter((n) => n !== REPOUSO && !catalogo()[n].of && catalogo()[n].weight > 0)); ultima = nome; proxima = VARIA[0]; if (nome && orbita(nome)) brincou = BRINCA + random() * BRINCA; if (nome) por(nome, 'acaso', { vezes: 1 }); }
-      const resta = { pernas: 1, tronco: 1, bracos: 1 };
+      const resta = { pernas: 1, tronco: 1, esquerdo: 1, direito: 1 };
       for (let i = pilha.length - 1; i >= 0; i -= 1) {
         const c = pilha[i]; c.tempo += dt; if (c.tempo > c.fim - c.ficha.out || (c.toca && !c.toca())) c.saindo = true;
         c.p = min(1, max(0, c.p + (c.saindo ? -dt / c.ficha.out : dt / c.entra)));
