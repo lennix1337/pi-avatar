@@ -17,6 +17,8 @@ const BEND: f32 = 0.61
 const CLOTH_BEND: f32 = 0.55
 /// A sleeve at its two joints: it hangs from an arm held out, and never turns inside out over one that is up.
 const SLEEVE_BEND: [f32; 2] = [0.62, 0.55]
+/// From the middle of her forearm to the cloth that lies on it, in metres.
+const ARM_ROOM: f32 = 0.034
 const LONG_WEIGHT: f32 = 1.5
 /// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
 const HAIR_AIR: (f32, f32) = (0.07, 0.15)
@@ -41,6 +43,9 @@ pub struct Joint {
     /// The same place on the threads at both sides of it, and how far they are when the cloth is flat: cloth folds, it does not stretch.
     beside: [u32; 2]
     gaps: [f32; 2]
+    /// Its own side of the arm that the tube is around, in the space of that arm, and the arm.
+    side: V3
+    limb: u32
     /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
     lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
@@ -207,6 +212,12 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         if to.len2() > most * most { tip = tip.add(to.scale(0.5 * (1.0 - most / to.length()))) }
                     }
                     if solid.is_there { tip = solid.clears(tip, j.radius) }
+                    if j.limb != NONE {
+                        // Every thread stays on its own side of her arm: so the ring goes around it wherever it falls, and she never slips out between two.
+                        let out = turns[j.limb.to_u64()].turn(j.side)
+                        let short = ARM_ROOM * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
+                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                    }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
                 if j.lies && solid.is_there {
@@ -299,6 +310,8 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 beside: [NONE; 2]
                 lies: hair && long > 0.0 && link > 0
                 gaps: [0.0; 2]
+                side: rika.ZERO
+                limb: NONE
                 node: node.to_u32()
                 tail: nodes[after].at
                 stiffness: real(j, "stiffness", 1.0) * (if hair { mix(1.0, mix(0.85, 0.34, long), tip) } else { 1.0 })
@@ -326,6 +339,12 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         for i in t.0..t.1 {
             let (thread, link) = ((i - t.0) / 2, (i - t.0) % 2)
             let tip = rest_of(nodes, out.joints[i].node, out.joints[i].tail)
+            let limb = nodes[out.joints[i - link].node.to_u64()].parent
+            if limb != NONE {
+                let from = tip.sub(rest_of(nodes, limb, rika.ZERO))
+                out.joints[i].side = v3(0.0, from.y, from.z).unit()
+                out.joints[i].limb = limb
+            }
             for side in 0..2u64 {
                 let k = t.0 + (thread + (if side == 0 { 1u64 } else { threads - 1 })) % threads * 2 + link
                 out.joints[i].beside[side] = k.to_u32()

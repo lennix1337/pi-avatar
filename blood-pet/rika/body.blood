@@ -17,6 +17,8 @@ const LOCKED: f32 = 10.0
 const WRIST: f32 = 75.0
 /// How far what she wears on her upper arm stands off it, in metres: the mouth of a sleeve falls over it when she folds her arm.
 const WORN: f32 = 0.022
+/// What of her trunk comes between two threads of cloth, in metres.
+const BULGE: f32 = 0.016
 /// Room for the thickness of a lock and for the lace it lies on, in metres.
 const LIES: f32 = 0.012
 const RING: f32 = 0.055
@@ -389,7 +391,7 @@ pub fn Solid.clears(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
         }
     }
     for x in 0..4u64 {
-        let hit = s.shape.trunk[x].holds(s.at[x], s.turns[x], s.scale, p, r)
+        let hit = s.shape.trunk[x].holds(s.at[x], s.turns[x], s.scale, p, r + BULGE)
         if hit.0 > 0.0 { p = p.add(hit.1.scale(hit.0)) }
     }
     if !s.stands { return p }
