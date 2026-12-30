@@ -40,7 +40,7 @@ Os dois pets completos, no mesmo PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), e
 - O processador varia de uma volta para outra: parada, de 1,3 a 7,0% em Rust e de 0,5 a 2,5% em Blood. Falando, há empate.
 - O uso da placa de vídeo variou mais entre voltas do que entre os programas, porque o relógio dela muda. Não dá para dizer quem ganha.
 - A tabela é da 0.0.26. A 0.0.27, em voltas alternadas com ela, deu o mesmo dentro da variação: abrir em 563 contra 557 ms, 130 contra 130 MB andando (`docs/medidas/0.0.27.jsonl`; `b26` e `b27` são as versões).
-- O desenho com contorno e sombra projetada custa mais à placa de vídeo: de 0,16 para 0,3 ms por quadro no tamanho de uso, e de 0,35 para até 0,9 ms com ela em 3154 × 1449. O programa passou a 5,8 MB com as fontes e as magias.
+- O desenho com contorno e sombra projetada custa mais à placa de vídeo: de 0,16 para 0,3 ms por quadro no tamanho de uso, e de 0,35 para até 0,9 ms com ela em 3154 × 1449. O programa está em 5,8 MB.
 - Roteiro em `scripts/medir.ps1`, dados em `docs/medidas/completos.jsonl`.
 
 ## Igual ao pet em Rust

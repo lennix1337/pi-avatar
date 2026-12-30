@@ -57,7 +57,7 @@ Medidas da ficha de rosto de frente, divididas pela largura do rosto na altura d
 Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do rosto do VRoid já é quase o da ficha: mude pouco, e compare a cada mudança.
 
 - A bochecha é cheia até a altura da boca. Dali a linha vai quase reta até um queixo pequeno.
-- Rosto curto, olho redondo muito aberto e brilho branco grande também viram boneco.
+- Olho redondo muito aberto e brilho branco grande também viram boneco.
 - Os olhos ficam na metade de baixo da cabeça.
 - A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
 - Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
