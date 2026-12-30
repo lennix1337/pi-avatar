@@ -1,0 +1,114 @@
+/// O que o cérebro sabe (`S`), o que não muda enquanto ele corre (`App`), e as tarefas que ele abre.
+namespace cerebro
+
+/// As expressões da conversa, compiladas uma vez.
+pub struct Rules { quota: Re, until: Re, greets: Re, digits: Re, pieces: Re, commas: Re, pauses: Re, teach: Re, forget: Re, stop: Re, points: Re, shows: Re, looks: Re, past: Re, part: Re, marks: Re, his: Re, host: Re, ending: Re, app: Re, here: Re, about_games: Re, blip: Re }
+pub fn Rules.new() -> Rules fails { Broken } {
+    let voice = "(?:(?:a )?minha voz|(?:o )?meu jeito|(?:como|quando) eu te cham\\w+|a me (?:ouvir|escutar|reconhecer))"
+    Rules {
+        quota: Re.new(r"(?i)\b429\b|rate.?limit|usage limit|quota")?
+        until: Re.new(r"(?i)\b(até|às|hora|horas|minuto|minutos|meia|amanhã|lembr\w*|avisa\w*|timer|alarme|despert\w*|chama)\b")?
+        greets: Re.new(r"(?i)^\W*(oi+|ol[áa]|e a[íi]|bom dia|boa tarde|boa noite|cheguei|voltei|acordei)\b.{0,40}$")?
+        digits: Re.new(r"\d+")?
+        pieces: Re.new(r"\be\b|,|;")?
+        commas: Re.new(r",|\be\b")?
+        pauses: Re.new(r"(?<=[,;:])\s+")?
+        teach: Re.new("(?i)\\b(?:aprend\\w+|decor\\w+|grav[ae]\\w*|trein\\w+|ensin\\w+|reconhec\\w+)\\b.{0,30}$voice|\\bcontinua\\w* (?:a aula|a lição|o ensino)")?
+        forget: Re.new(r"(?i)\b(?:esque[cç]\w*|apag\w+|delet\w+)\b.{0,20}\b(?:minha voz|meu jeito)\b")?
+        stop: Re.new(r"(?i)\b(?:par[ae]|parou|chega|cancela\w*|depois|agora não|deixa pra lá)\b")?
+        points: Re.new(r"(?i)\b(iss[oa]|ess[ea]|est[ea]|aqui|aí|tela|olha\w*|vendo|v[eê]|viu|erro|página|janela|vídeo|imagem|foto|código|texto|mensagem|gráfico|quant[oa]s?|qual|quais|quem|cad[eê]|onde|como|por ?qu[eê]|o que|jogo|placar|música)\b|\?")?
+        shows: Re.new(r"(?i)\b(iss[oa]|ess[ea]|est[ea]|aqui|tela|janela|olha\w*|mensagem|mensagens|conversa|e-?mail|respond\w*|escrev\w*|disse|falou|mandou)\b")?
+        looks: Re.new(r"(?i)\b(cor|cores|imagem|foto|v[ií]deo|bonit\w*|fei[oa]|ficou|capa|desenho|gráfico|layout|parece)\b")?
+        past: Re.new(r"(?i)\b(antes|mais cedo|hoje|parei|parou|estava|tava|fiz|fizemos|lembra\w*|de manh[ãa]|de tarde|agora há pouco|aquel[ea]|aquilo|há pouco|onde (eu )?est)\b")?
+        part: Re.new(r"\(\d+\)")?
+        marks: Re.new(r"\]\([^)]*\)|<https?:[^|>]*\|?|[*`>\[]")?
+        his: Re.new(r"(?i)^\[(?:Slack|WhatsApp|tela)[^\]]*\]\s*")?
+        host: Re.new(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")?
+        ending: Re.new(r"(\.(com|net|org|gov|edu|app|dev))?(\.[a-z]{2})?$")?
+        app: Re.new(r"(?:win|launch[\x22'],)\s*\(?\s*[\x22'`]([^\x22'`]+)")?
+        here: Re.new(r"^(?:file://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$")?
+        about_games: Re.new(r"(?i)\b(jog\w*|partida\w*|placar|revanche|ganh\w*|perd\w*|venc\w*|vit[óo]ria|derrota)\b")?
+        blip: Re.new(r"(?i)connection|ECONN|socket|overloaded|\b5\d\d\b")?
+    }
+}
+
+/// O que não muda. `data`: a pasta com personas, vozes e jogos; `models`: a dos modelos; `weights`: a do Hugging Face; `reserve`: a da voz reserva; `env` e `path`: o que os programas filhos recebem.
+pub struct App {
+    cfg: Config, data: str, models: str, weights: str, reserve: str, path: str, env: Vec<str>, token: str, tls: u64, games_at: str, by_sound: bool
+    bells: Vec<std.sync.Semaphore>, rules: Rules, cuts: Cuts, body: Anatomy, tones: Tones, lips: Lips, spoken: Option<Spoken>, vad: Model, net: Option<NameNet>
+}
+/// Tudo o que muda, atrás de uma tranca só. `talk_writer`: a tarefa em que o modelo escreve a resposta em curso.
+pub struct S {
+    loom: Loom, shop: Shop, bodies: Bodies, voice: Voice, talk: Talk, talk_writer: u64 = 0, dice: Dice
+    memory: Memory, initiative: Initiative, life: Life, sense: Sense, playing: Playing, reflexes: Reflexes, reminders: Reminders, moves: Moves, avisos: Avisos
+    work: Job_, crew: Crew, diary: Diary, instant: Instant, hands: Hands_, eyes: Eyes, sofa: Sofa, games: Games, name: Option<Name>, lesson: Lesson, pis: Vec<Pi>
+}
+
+pub enum Door { Pet, Panel, Game }
+/// Cada tarefa que pode ser aberta.
+pub enum Job {
+    Listen(str, i64, Door), Serve(Door, i32, str), Writer(u64, i32), SettleLater(f64), Decide(u64, J), ReadPi(u64, u64, Child)
+    Ears, Turns, Throat, Mouth, Talking, Initiative, Board, Playing
+    ByName(u64, u64), Judge(u64, u64, u64), Transcribe(Said_), TakeCall(Vec<f32>, bool, u64), NoTake, KeepName(bool), Speak(Line), Make(u64, Line), Pause(f64)
+    Turn(Start), Begin(Start), Answer(Utterance), Write(str, bool), Filler(u64, str, u64), Present(u64, Segment, str, u64), Sum
+    Wrote(str), Reflex(str, str), Poke(str), Played(J), CrewTap(J), Brief(str), UseHands(str), HandsLate(u64)
+    Capture, Look, FilmLook(str, bool), FilmSay(FilmLine), WakeGames(f64), Think(str), ReadMine(Child)
+}
+fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World } fails { Stopped } {
+    match job {
+        .Listen(host, port, door) => keep_door(a, st, host, port, door)
+        .Serve(door, raw, address) => match door { .Pet => serve_pet(a, st, raw, address), .Panel => serve_panel(a, st, raw), .Game => serve_game(a, st, raw, address) }
+        .Writer(id, raw) => write_link(a, st, me, id, raw)
+        .SettleLater(wait) => {
+            rest(a, st, me, wait)?
+            locked(a, st) { mut s =>
+                s.bodies.settling = 0
+                s.settle_in(0.0)
+            }
+        }
+        .Decide(body, msg) => {
+            let done = decide(a, msg)
+            locked(a, st) { mut s => s.send_to(body, done) }
+        }
+        .ReadPi(k, run, child) => read_pi(a, st, k, run, child)
+        .Ears => ear_lane(a, st, me)?
+        .Turns => turn_lane(a, st, me)?
+        .Throat => throat_lane(a, st, me)?
+        .Mouth => mouth_lane(a, st, me)?
+        .Talking => main_loop(a, st, me)?
+        .Initiative => initiative_loop(a, st, me)?
+        .Board => watch_board(a, st, me)?
+        .Playing => play_games(a, st, me)?
+        .ByName(body, order) => by_name(a, st, me, body, order)?
+        .Judge(body, early, order) => judge(a, st, me, body, early, order)?
+        .Transcribe(x) => transcribe(a, st, me, x)?
+        .TakeCall(audio, over, order) => take_call(a, st, me, audio, over, order)?
+        .NoTake => no_take(a, st, me)?
+        .KeepName(learn) => if learn { learn_name(a, st) catch { e => note("companion.wake", "não aprendi o jeito dele: ${e.what}") } } else { locked(a, st) { mut s => if s.name is .Some(n) { if a.net is .Some(net) { n.save(net) } } } }
+        .Speak(line) => speak(a, st, me, line)?
+        .Make(id, line) => make(a, st, me, id, line)?
+        .Pause(seconds) => rest(a, st, me, seconds)?
+        .Turn(x) => run_turn(a, st, me, x)?
+        .Begin(x) => start_turn(a, st, me, x)?
+        .Answer(u) => answer_him(a, st, me, u)?
+        .Write(prompt, own) => write_turn(a, st, me, prompt, own)?
+        .Filler(before, text, id) => present_filler(a, st, me, before, text, id)?
+        .Present(before, seg, emotion, id) => present(a, st, me, before, seg, emotion, id)?
+        .Sum => sum_up(a, st, me)?
+        .Wrote(text) => on_wrote(a, st, me, text)?
+        .Reflex(kind, artist) => on_reflex(a, st, me, kind, artist)?
+        .Poke(kind) => on_poke(a, st, me, kind)?
+        .Played(msg) => on_played(a, st, me, msg)?
+        .CrewTap(about) => on_crewtap(a, st, me, about)?
+        .Brief(title) => brief(a, st, me, title)?
+        .UseHands(his) => use_hands(a, st, me, his)?
+        .HandsLate(task) => hands_late(a, st, me, task)?
+        .Capture => { let _ = capture(a, st, me, false)? }
+        .Look => look(a, st, me)?
+        .FilmLook(kind, moment_) => film_look(a, st, me, kind, moment_)?
+        .FilmSay(x) => film_say(a, st, me, x)?
+        .WakeGames(wait) => wake_games(a, st, me, wait)?
+        .Think(prompt) => think_aloud(a, st, me, prompt)?
+        .ReadMine(child) => read_mine(a, st, child)
+    }
+}

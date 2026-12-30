@@ -1,0 +1,264 @@
+/// As bancadas: cada modelo pesado tem uma tarefa só dele, que atende os pedidos na ordem em que chegam.
+namespace cerebro
+
+pub const EAR: u64 = 0      // o que ele disse
+pub const TURN: u64 = 1     // se ele terminou, e a aula do nome
+pub const THROAT: u64 = 2   // a voz natural
+pub const MOUTH: u64 = 3    // as outras vozes
+
+/// Um trecho pronto para tocar: o som, a boca e quando cada palavra começa.
+pub struct Piece { pcm: Vec<u8>, mouth: Vec<[f64; 5]>, seconds: f64, rate: i64, words: Vec<(i64, f64)> = [] }
+pub enum Work { Hear(Vec<f32>), Ended(Vec<f32>), Take(Vec<f32>, str), Sing(str, str, str), Say(str, str, str) }
+pub enum Made { Text(str), Odds(Option<f64>), Sound(Vec<f32>), Voice(Piece), Fail(str) }
+/// `kept`: alguém ainda vai buscar o resultado, mesmo que quem pediu o largue.
+pub struct Order { id: u64, lane: u64, work: Work, begun: bool = false, dropped: bool = false, kept: bool = false, out: Vec<Made> = [], over: bool = false }
+pub struct Shop { orders: Vec<Order>, next: u64 }
+pub fn Shop.new() -> Shop { Shop { orders: [], next: 1 } }
+
+fn S.order_at(s: S, id: u64) -> Option<u64> {
+    for i in 0..s.shop.orders.len() { if s.shop.orders[i].id == id { return .Some(i) } }
+    .None
+}
+pub fn S.order(mut s: S, lane: u64, move work: Work) -> u64 {
+    let id = s.shop.next
+    s.shop.next += 1
+    s.shop.orders.push(Order { id, lane, work })
+    s.stir()
+    id
+}
+fn S.forget_order(mut s: S, id: u64) { if s.order_at(id) is .Some(i) { let _ = try { s.shop.orders.remove(i)? } } }
+/// Ninguém mais quer: o que não começou nem começa; o que corre para assim que puder.
+pub fn S.drop_order(mut s: S, id: u64) {
+    let .Some(i) = s.order_at(id) else { return }
+    if s.shop.orders[i].kept { return }
+    if !s.shop.orders[i].begun || s.shop.orders[i].over { s.forget_order(id) } else { s.shop.orders[i].dropped = true }
+}
+fn S.wanted(s: S, id: u64) -> bool { if s.order_at(id) is .Some(i) { !s.shop.orders[i].dropped } else { false } }
+fn S.deliver(mut s: S, id: u64, move made: Made) {
+    if s.order_at(id) is .Some(i) { s.shop.orders[i].out.push(made) }
+    s.stir()
+}
+fn S.finish(mut s: S, id: u64) {
+    if s.order_at(id) is .Some(i) {
+        s.shop.orders[i].over = true
+        if s.shop.orders[i].dropped { s.forget_order(id) }
+    }
+    s.stir()
+}
+/// O próximo pedido desta bancada.
+fn next_order(a: App, st: view Shared<Mutex<S>>, me: u64, lane: u64) -> (u64, Work) needs { World } fails { Stopped } {
+    wait_for<(u64, Work)>(a, st, me) { mut s =>
+        for i in 0..s.shop.orders.len() {
+            if s.shop.orders[i].lane == lane && !s.shop.orders[i].begun {
+                s.shop.orders[i].begun = true
+                return .Some((s.shop.orders[i].id, s.shop.orders[i].work.clone()))
+            }
+        }
+        .None
+    }?
+}
+/// O próximo resultado de um pedido; nada quando ele acabou. Parar aqui larga o pedido.
+pub fn receive(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> Option<Made> needs { World } fails { Stopped } {
+    let got = try { wait_for<Option<Made>>(a, st, me) { mut s =>
+        let .Some(i) = s.order_at(id) else { return Option<Option<Made>>.Some(.None) }
+        if s.shop.orders[i].out.len() > 0 { return .Some(.Some(s.shop.orders[i].out.remove(0) ?? Made.Odds(.None))) }
+        if !s.shop.orders[i].over { return .None }
+        s.forget_order(id)
+        .Some(.None)
+    }? }
+    if got is .Err(_) { locked(a, st) { mut s =>
+        if s.order_at(id) is .Some(i) { s.shop.orders[i].kept = false }
+        s.drop_order(id)
+    } }
+    got?
+}
+/// O texto de um pedido de escuta.
+fn heard_text(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> str needs { World } fails { Stopped } {
+    let text = ""
+    while receive(a, st, me, id)? is .Some(m) { if m is .Text(t) { text = t.clone() } }
+    text
+}
+
+// --- a escuta
+
+fn ear_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let l = open_listener("${a.models}/parakeet", (a.cfg.remote.threads + 1).to_i32()) catch { e => {
+        note("companion.speech", "sem a escuta: ${e.what}")
+        std.sys.Process.exit(1)
+        return
+    } }
+    let _ = l.hear(Vec<f32>.filled(MIC_SR, 0.0)) catch { _ => "" }
+    Heavy.trim()
+    note("companion.speech", "escuta pronta")
+    while true {
+        let (id, work) = next_order(a, st, me, EAR)?
+        if work is .Hear(audio) {
+            let text = l.hear(audio) catch { e => {
+                note("companion.speech", "não transcrevi: ${e.what}")
+                ""
+            } }
+            locked(a, st) { mut s =>
+                s.deliver(id, .Text(trimmed(text)))
+                s.finish(id)
+            }
+        }
+    }
+}
+fn turn_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let path = "${a.models}/smart-turn-v3.2.onnx"
+    let end: Option<Ending> = if exists(path) { if (try { open_model(path, 1, 1)? }) is .Ok(m) { .Some(Ending.new(m)) } else { .None } } else { .None }
+    while true {
+        let (id, work) = next_order(a, st, me, TURN)?
+        let made: Made = match move work {
+            .Ended(audio) => .Odds(if end is .Some(e) { if (try { e.odds(audio)? }) is .Ok(v) { .Some(v) } else { .None } } else { .None })
+            .Take(audio, text) => .Text(take_lesson(a, st, audio, text))
+            _ => .Odds(.None)
+        }
+        locked(a, st) { mut s =>
+            s.deliver(id, made.clone())
+            s.finish(id)
+        }
+    }
+}
+
+// --- a voz natural
+
+/// Os pesos exatos da voz que ele aprovou. Sem isto, um lançamento do autor troca a voz dela no reinício seguinte.
+priv const VOICE: str = "hub/models--bgub--pokka/snapshots/1d01f1defb43f71f35869675f0dd00be3a366ed1/pokka-q8"
+pub const NATURAL_RATE: u64 = 24_000
+priv const ROOM: u64 = 48_000
+// O primeiro pedaço sai cedo, e cada um só cresce quando o que já está tocando dá tempo de fazê-lo: com 0,3 e logo 0,6 s, qualquer demora abria um buraco no meio da frase. Os maiores seguem a boca melhor.
+priv const PIECES_S: [f64; 4] = [0.3, 0.3, 0.4, 0.6]
+pub fn natural_lang(lang: str) -> bool { among(["pt", "en", "es", "fr", "it", "de"], lang) }
+
+/// Uma gravação FLAC de um canal, em números de -1 a 1.
+fn read_flac(path: str) -> Vec<f32> needs { std.sys.Fs } fails { Broken } {
+    let raw = std.sys.Fs.read(path) catch { _ => fail Broken { what: "sem $path" } }
+    let f = flac.decode(raw, 67_108_864) catch { _ => fail Broken { what: "$path não é um FLAC" } }
+    let wide = f.format.bits_per_sample.to_u64() / 8
+    let step = wide * f.format.channels.to_u64()
+    let shift: i64 = 64 - 8 * wide.to_i64()
+    let scale = std.f64.pow(2.0, 8.0 * wide.to_f64() - 1.0)
+    let out: Vec<f32> = Vec.with_capacity(f.pcm_le.len() / step)
+    for i in 0..f.pcm_le.len() / step {
+        let v: u64 = 0
+        for k in 0..wide { v |= f.pcm_le[i * step + k].to_u64() << (8 * k) }
+        out.push((((v << shift.to_u64()).to_i64() >> shift).to_f64() / scale).to_f32())
+    }
+    out
+}
+fn hash_name(data: [u8]) -> str { std.enc.hex_str(std.crypto.sha1(data)) }
+
+struct Throat { engine: u64, tones: Vec<(str, Vec<f32>)>, kept: Vec<(str, Vec<f32>)> }
+fn Throat.tone(t: Throat, name: str) -> Vec<f32> {
+    let usual: Vec<f32> = []
+    for x in t.tones {
+        if x.0 == name { return x.1.clone() }
+        if x.0 == "neutral" { usual = x.1.clone() }
+    }
+    usual
+}
+/// Fala e entrega cada pedaço que o modelo solta. `hear` devolve falso para parar.
+fn Throat.stream(t: Throat, text: str, lang: str, emotion: str, hear: Vec<f32> -> bool) needs { World } fails { Broken } {
+    let stream = Pokka.start(t.engine, std.bytes.of_str(text), std.bytes.of_str(lang), std.bytes.of_str(if lang == "pt" { "pt-BR" } else { "" }), t.tone(emotion), 0.25)
+    if stream == 0 { fail Broken { what: "a voz natural não começou" } }
+    let bad = false
+    while true {
+        let .Some(piece) = numbers(Heavy.next(stream, ROOM)) else {
+            bad = true
+            break
+        }
+        if piece.len() == 0 || !hear(piece) { break }
+    }
+    let _ = done(Heavy.stop(stream))
+    if bad { fail Broken { what: "a voz natural parou no meio" } }
+}
+fn Throat.whole(t: Throat, text: str) -> Vec<f32> needs { World } fails { Broken } {
+    let out: Vec<f32> = []
+    t.stream(text, "pt", "neutral") { p =>
+        for v in p { out.push(v) }
+        true
+    }?
+    out
+}
+/// Cada `.flac` de uma pasta, em ordem.
+fn flacs_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { if e.name.ends_with(".flac") { out.push(e.name[0..e.name.len() - 5].clone()) } }
+    out.sort()
+    out
+}
+fn open_throat(a: App, st: view Shared<Mutex<S>>) -> Throat needs { World } fails { Broken } {
+    let began = mono()
+    let folder = "${a.data}/remote/vozes/${a.cfg.remote.natural_voice}"
+    let engine = done(Heavy.open(std.bytes.of_str("${a.models}/nativo/librika_pokka.so"), std.bytes.of_str("${a.weights}/$VOICE")))
+    if engine == 0 { fail Broken { what: "sem a voz natural" } }
+    let t = Throat { engine, tones: [], kept: [] }
+    for name in flacs_in(folder) {
+        // Ler os tons leva segundos: o resultado fica em disco.
+        let raw = std.sys.Fs.read("$folder/$name.flac") catch { _ => fail Broken { what: "sem o tom $name" } }
+        let saved = "${a.models}/tons/${hash_name(raw)}.npy"
+        if !exists(saved) {
+            let .Some(tone) = numbers(Heavy.encode(engine, read_flac("$folder/$name.flac")?, 65_536)) else { fail Broken { what: "o tom $name não foi lido" } }
+            let _ = write_whole(saved, of_floats(tone, [tone.len() / 32, 32]).bytes())
+        }
+        let .Some(g) = read_grid(std.sys.Fs.read(saved) ?? []) else { fail Broken { what: "o tom $name está estragado" } }
+        t.tones.push((name.clone(), g.floats()))
+    }
+    let laughs: Vec<(str, Vec<f32>)> = []
+    for name in flacs_in("$folder/risos") { laughs.push((parted(name, "-").0, read_flac("$folder/risos/$name.flac")?)) }
+    let _ = t.whole("Oi, tudo bem?")?
+    let tone = hash_name(std.sys.Fs.read("$folder/neutral.flac") ?? [])
+    for text in FILLERS {
+        let saved = "${a.models}/frases/natural-${hash_name(bytes_of("$tone|$text"))}.npy"
+        if !exists(saved) {
+            let sound = t.whole(text)?
+            let _ = write_whole(saved, of_floats(sound, [sound.len()]).bytes())
+        }
+        if read_grid(std.sys.Fs.read(saved) ?? []) is .Some(g) { t.kept.push((text.clone(), g.floats())) }
+    }
+    locked(a, st) { mut s => for l in laughs { s.voice.laughs.push(l.clone()) } }
+    note("companion.natural", "voz natural pronta em ${tenths(mono() - began)} s")
+    t
+}
+fn throat_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let opened = try { open_throat(a, st)? }
+    Heavy.trim()
+    locked(a, st) { mut s =>
+        s.voice.natural = if opened is .Ok(_) { .Ready } else { .Gone }
+        s.stir()
+    }
+    let t = match move opened {
+        .Ok(t) => t
+        .Err(e) => {
+            note("companion.natural", e.what)
+            return
+        }
+    }
+    while true {
+        let (id, work) = next_order(a, st, me, THROAT)?
+        if work is .Sing(text, lang, emotion) {
+            let ready_line: Option<Vec<f32>> = .None
+            if lang == "pt" { for k in t.kept { if k.0 == text { ready_line = .Some(k.1.clone()) } } }
+            if move ready_line is .Some(sound) { locked(a, st) { mut s => s.deliver(id, .Sound(sound.clone())) } } else if (locked(a, st) { mut s => s.wanted(id) }) {
+                let held: Vec<f32> = []
+                let sent: u64 = 0
+                let done = try { t.stream(text, lang, emotion) { p =>
+                    for v in p { held.push(v) }
+                    if held.len().to_f64() >= PIECES_S[std.num.min(sent, 3)] * NATURAL_RATE.to_f64() {
+                        let sound = std.mem.take(mut held)
+                        sent += 1
+                        locked(a, st) { mut s => s.deliver(id, .Sound(sound.clone())) }
+                    }
+                    locked(a, st) { mut s => s.wanted(id) }
+                }? }
+                let failed = if done is .Err(e) { e.what.clone() } else { "" }
+                locked(a, st) { mut s =>
+                    if held.len() > 0 { s.deliver(id, .Sound(held.clone())) }
+                    if !failed.is_empty() { s.deliver(id, .Fail(failed.clone())) }
+                }
+            }
+        }
+        locked(a, st) { mut s => s.finish(id) }
+    }
+}

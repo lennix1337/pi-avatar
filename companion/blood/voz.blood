@@ -1,0 +1,538 @@
+/// A voz: sintetiza aqui, toca no corpo em que ele está; ouve o microfone que o corpo manda.
+namespace cerebro
+
+pub const FILLERS: [str; 6] = ["hmm...", "peraí...", "deixa eu ver...", "então...", "ó...", "hum..."]
+pub const FPS: u64 = 60
+pub const OUT_RATE: u64 = 24_000
+priv const LINE_CPS: f64 = 16.0          // ritmo da legenda quando ninguém ouve
+priv const WHILE_SPEAKING: f64 = 0.8     // limiar do detector enquanto ela fala: o eco que sobra não a interrompe
+priv const REPLY_S: f64 = 8.0            // depois que ela responde a ele, o tempo para emendar sem repetir o nome
+priv const ANSWERING_S: f64 = 60.0       // enquanto a resposta não termina, ele ainda está na conversa
+priv const NAME_MS: f64 = 900.0          // sem o ouvido do som, confere com este tanto de fala se a frase começou pelo nome dela
+priv const AGAIN_S: f64 = 8.0            // chamou e ela não ouviu: ele repete dentro deste tempo
+priv const EARLY_MS: f64 = 190.0         // nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
+priv const END_MS: f64 = 450.0           // silêncio que encerra a fala quando não dá para saber se ele terminou
+priv const DONE_MS: f64 = 320.0          // terminou a ideia: ela responde antes
+priv const THINKING_MS: f64 = 1600.0     // parou no meio: ela espera ele achar a palavra
+priv const MIN_PIECE: u64 = 24           // trecho menor que isto soa picado
+priv const MAX_IMAGE: u64 = 3_145_728
+priv const MAX_TEXT: u64 = 4000
+priv const LOAD_S: f64 = 20.0
+
+/// O que ele disse, já em texto. `image`: o JPEG que ele mostrou junto.
+pub struct Utterance { text: str, image: str = "" }
+/// O microfone aberto de um corpo: quadros de 32 ms → fala. `note`: a maior nota do nome nesta fala, e quando. `named`: nesta fala, ele já chamou por ela. `checked`: a transcrição do começo desta fala já foi pedida. `over`: esta fala começou por cima da dela.
+pub struct Mic {
+    body: u64, vad: Vad, ear: Option<Ear>, segmenter: Segmenter, note: Option<(f64, f64)> = .None, note_at: f64 = 0.0, rest: Vec<f32> = [], clock: f64 = 0.0
+    to_her: bool = false, early: u64 = 0, named: bool = false, checked: bool = false, over: bool = false, patience: f64 = 450.0
+}
+/// Uma fala dela: quem a toca, quem a faz, e os trechos prontos. `asked`: já entrou na fila da voz natural.
+pub struct Speak { task: u64, asked: bool = false, pieces: Vec<Piece> = [], over: bool = false }
+enum Natural { None, Loading, Ready, Gone }
+pub struct Voice {
+    mics: Vec<Mic> = [], image: str = "", speaks: Vec<Speak> = [], ids: u64 = 0, captions: i64 = 0, sounds: i64 = 0, caption: Vec<J> = [], heard: Vec<Utterance> = []
+    talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = []
+}
+
+/// Trechos para sintetizar: a voz começa no primeiro, em vez de esperar a frase longa inteira.
+fn pieces_of(a: App, text: str) -> Vec<str> {
+    let out: Vec<str> = [""]
+    for p in a.rules.pauses.split(text) {
+        let last = out.len() - 1
+        if chars_in(out[last]) >= MIN_PIECE && chars_in(p) >= MIN_PIECE / 2 { out.push(p.clone()) } else { out[last] = trimmed("${out[last]} $p") }
+    }
+    out
+}
+
+// --- ouvir
+
+fn S.mic_at(s: S, body: u64) -> Option<u64> {
+    for i in 0..s.voice.mics.len() { if s.voice.mics[i].body == body { return .Some(i) } }
+    .None
+}
+/// Um painel está com o microfone aberto: o programa que escuta é a página dela.
+pub fn S.listening(s: S) -> bool {
+    for m in s.voice.mics { if s.peer(m.body) is .Some(i) { if s.bodies.all[i].kind == "painel" { return true } } }
+    false
+}
+pub fn S.in_talk(s: S, a: App) -> bool needs { std.sys.Clock } { a.spoken is .None || s.lesson.on || mono() < s.voice.talking_until }
+/// Por quanto tempo ele pode falar sem chamar por ela; abaixo de zero, sempre.
+pub fn S.attending(s: S, a: App) -> J needs { std.sys.Clock } { obj([("t", js("attend")), ("for", if a.spoken is .Some(_) { .Num(rounded(std.num.max(0.0, s.voice.talking_until - mono()), 1)) } else { .Int(-1) })]) }
+fn S.utter(mut s: S, a: App, text: str) needs { World } {
+    let image = std.mem.take(mut s.voice.image)
+    s.voice.talking_until = mono() + ANSWERING_S
+    s.broadcast(s.attending(a))
+    s.voice.heard.push(Utterance { text: text.clone(), image })
+    s.stir()
+}
+/// O que um corpo diz à voz.
+fn S.voice_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
+    match msg.text("t") {
+        "text" => if !trimmed(msg.text("text")).is_empty() { s.utter(a, cut(trimmed(msg.text("text")), MAX_TEXT)) }
+        "see" => if msg.str_at("jpeg") is .Some(jpeg) { if jpeg.len() <= MAX_IMAGE { s.voice.image = jpeg } }
+        "mic" => s.mic_hears(a, id, msg)
+        "mic_off" => s.mic_leaves(a, id)
+        _ => ()
+    }
+}
+fn S.mic_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
+    let rate = (msg.num("rate") ?? MIC_SR.to_f64()).to_i64()
+    if rate < 8000 || rate > 96_000 { return }
+    let raw = std.enc.base64_decode_vec(bytes_of(msg.text("pcm")), .Standard) catch { _ => return }
+    let audio: Vec<f32> = Vec.with_capacity(raw.len() / 2)
+    for i in 0..raw.len() / 2 { audio.push((raw[2 * i].to_u16() | (raw[2 * i + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0f32) }
+    if s.mic_at(id) is .None { s.voice.mics.push(Mic { body: id, vad: Vad.new(a.vad), ear: if a.by_sound { .Some(Ear.new()) } else { .None }, segmenter: Segmenter.new() }) }
+    let at = s.mic_at(id) ?? 0
+    s.voice.mics[at].to_her = msg.yes("to_her")
+    let threshold: f64 = if s.voice.speaks.len() > 0 { WHILE_SPEAKING } else { 0.5 }
+    for t in s.mic_push(a, at, resample(audio, rate.to_u64(), MIC_SR), threshold) { s.mic_event(a, .Some(at), t, s.voice.mics[at].to_her) }
+    let m = s.voice.mics[at].clone_light()
+    if a.by_sound {
+        if !m.named && m.in_turn && name_heard(m.note) == 2 {
+            note("companion.remote", "o nome, pelo som: ${tenths((m.note ?? (0.0, 0.0)).0)} ${tenths((m.note ?? (0.0, 0.0)).1)}")
+            s.turn_to_him(a, at)
+        }
+    } else if !m.checked && !m.to_her && !s.in_talk(a) && s.voice.mics[at].segmenter.spoken(NAME_MS) {
+        s.voice.mics[at].checked = true
+        let order = s.order(EAR, .Hear(s.voice.mics[at].segmenter.frames.clone()))
+        let _ = s.spawn(.ByName(id, order))
+    }
+    s.mic_ahead(at)
+}
+struct Glimpse { named: bool, checked: bool, to_her: bool, in_turn: bool, note: Option<(f64, f64)> }
+fn Mic.clone_light(m: Mic) -> Glimpse { Glimpse { named: m.named, checked: m.checked, to_her: m.to_her, in_turn: m.segmenter.in_turn(), note: m.note } }
+/// Passa o som pelo detector de voz e pelo ouvido do nome.
+fn S.mic_push(mut s: S, a: App, at: u64, audio: [f32], threshold: f64) -> Vec<Turn> needs { World } {
+    let his: Option<Vec<f64>> = if s.name is .Some(n) { n.his.clone() } else { .None }
+    let events: Vec<Turn> = []
+    for v in audio { s.voice.mics[at].rest.push(v) }
+    let from: u64 = 0
+    while s.voice.mics[at].rest.len() - from >= FRAME {
+        let frame = s.voice.mics[at].rest.slice(from, from + FRAME)
+        from += FRAME
+        s.voice.mics[at].clock += FRAME.to_f64() / MIC_SR.to_f64()
+        let odds = s.voice.mics[at].vad.odds(frame) catch { _ => 0.0 }
+        let patience = s.voice.mics[at].patience
+        if s.voice.mics[at].segmenter.push(frame, odds, threshold, patience) is .Some(t) {
+            if t is .Start { s.voice.mics[at].note = .None }
+            events.push(t.clone())
+        }
+        if a.net is .Some(net) && s.voice.mics[at].ear is .Some(ear) {
+            let e = ear.clone()
+            let talking = s.voice.mics[at].segmenter.in_turn()
+            let seen = e.push(net, his, frame, talking) catch { _ => Option<(f64, f64)>.None }
+            s.voice.mics[at].ear = .Some(e)
+            if seen is .Some(n) {
+                let before = s.voice.mics[at].note ?? (-1.0e9, -1.0e9)
+                if std.num.max(n.0, n.1) > std.num.max(before.0, before.1) {
+                    s.voice.mics[at].note = .Some(n)
+                    s.voice.mics[at].note_at = s.voice.mics[at].clock
+                }
+            }
+        }
+    }
+    s.voice.mics[at].rest = s.voice.mics[at].rest.slice(from, s.voice.mics[at].rest.len())
+    events
+}
+/// Chamada pelo nome, ela já se vira para ele, sem esperar o fim da frase.
+fn S.turn_to_him(mut s: S, a: App, at: u64) needs { World } {
+    s.voice.mics[at].named = true
+    if !s.voice.mics[at].to_her && !s.in_talk(a) { s.speech_start(a) }
+}
+fn by_name(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, order: u64) needs { World } fails { Stopped } {
+    let text = heard_text(a, st, me, order)?
+    let .Some(spoken) = a.spoken else { return }
+    if !spoken.called(text, .None) { return }
+    locked(a, st) { mut s => if s.mic_at(body) is .Some(at) { if s.voice.mics[at].checked && !s.voice.mics[at].named && s.voice.mics[at].segmenter.in_turn() { s.turn_to_him(a, at) } } }
+}
+/// Transcreve na pausa, sem esperar a certeza de que ele terminou.
+fn S.mic_ahead(mut s: S, at: u64) needs { World } {
+    if !s.voice.mics[at].segmenter.paused(EARLY_MS) {
+        if s.voice.mics[at].early != 0 { s.drop_order(s.voice.mics[at].early) }
+        s.voice.mics[at].early = 0
+        s.voice.mics[at].patience = END_MS
+    } else if s.voice.mics[at].early == 0 {
+        let said = s.voice.mics[at].segmenter.frames.clone()
+        let early = s.order(EAR, .Hear(said.clone()))
+        s.voice.mics[at].early = early
+        let odds = s.order(TURN, .Ended(said))
+        let _ = s.spawn(.Judge(s.voice.mics[at].body, early, odds))
+    }
+}
+/// Quanto esperar nesta pausa: a entonação diz se ele terminou. Abaixo da metade, é de quem parou no meio.
+fn judge(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, early: u64, order: u64) needs { World } fails { Stopped } {
+    let odds: Option<f64> = .None
+    while receive(a, st, me, order)? is .Some(m) { if m is .Odds(v) { odds = v } }
+    let .Some(v) = odds else { return }
+    locked(a, st) { mut s => if s.mic_at(body) is .Some(at) { if s.voice.mics[at].early == early && !s.lesson.on { s.voice.mics[at].patience = if v >= 0.5 { DONE_MS } else { THINKING_MS } } } }
+}
+fn S.mic_leaves(mut s: S, a: App, id: u64) needs { World } {
+    let .Some(at) = s.mic_at(id) else { return }
+    let last = s.voice.mics[at].segmenter.flush()
+    let to_her = s.voice.mics[at].to_her
+    let early = s.voice.mics[at].early
+    let _ = try { s.voice.mics.remove(at)? }
+    if early != 0 { s.drop_order(early) }
+    if last is .Some(t) { s.mic_event(a, .None, t, to_her) }
+}
+/// O que o detector contou de um microfone; sem ele quando o microfone acabou de fechar.
+fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) needs { World } {
+    if s.lesson.on {
+        s.in_class(a, at, event)
+        return
+    }
+    let mine = to_her || s.in_talk(a)
+    let sound: Option<i64> = .None
+    let body: u64 = 0
+    if at is .Some(i) {
+        body = s.voice.mics[i].body
+        if s.voice.mics[i].named && !a.by_sound { mine = true }
+        if a.by_sound { sound = .Some(name_heard(s.voice.mics[i].note)) }
+        if !(event is .Start) {
+            s.voice.mics[i].named = false
+            s.voice.mics[i].checked = false
+        }
+    }
+    match event {
+        .Start => if mine { s.speech_start(a) }
+        .Drop => s.nothing_said(a)
+        .End(audio) => {
+            let early: u64 = 0
+            let call: Option<Vec<f32>> = .None
+            if at is .Some(i) {
+                early = s.voice.mics[i].early
+                if s.voice.mics[i].note is .Some(_) {
+                    // Só o pedaço da fala em que está o nome.
+                    let end = clamp(audio.len().to_i64() - ((s.voice.mics[i].clock - s.voice.mics[i].note_at) * MIC_SR.to_f64()).to_i64(), 0, audio.len().to_i64())
+                    call = .Some(audio.slice(std.num.max(end - 19_200, 0).to_u64(), std.num.min(audio.len(), end.to_u64() + 3200)))
+                }
+            }
+            let seconds = audio.len().to_f64() / MIC_SR.to_f64()
+            let order = if early != 0 { early } else { s.order(EAR, .Hear(audio.clone())) }
+            if s.order_at(order) is .Some(k) { s.shop.orders[k].kept = true }
+            let _ = s.spawn(.Transcribe(Said_ { body, order, seconds, ended: mono(), to_her: mine, sound, call }))
+        }
+    }
+}
+/// Uma fala que acabou, à espera da transcrição.
+pub struct Said_ { body: u64, order: u64, seconds: f64, ended: f64, to_her: bool, sound: Option<i64>, call: Option<Vec<f32>> }
+fn transcribe(a: App, st: view Shared<Mutex<S>>, me: u64, x: Said_) needs { World } fails { Stopped } {
+    let text = heard_text(a, st, me, x.order)?
+    note("companion.remote", "ouvi ${tenths(x.seconds)} s em ${cents(mono() - x.ended)} s")
+    let called = if a.spoken is .Some(n) { n.called(text, x.sound) } else { false }
+    let certain = if a.spoken is .Some(n) { called && x.sound == .Some(2) && n.says(text) == 2 } else { false }
+    locked(a, st) { mut s =>
+        if a.by_sound { s.remember_call(certain, called, x) }
+        if called && x.sound == .Some(2) && a.spoken is .Some(n) { text = n.named(text) }
+        if chars_in(text) < 2 || !(x.to_her || called) {
+            s.nothing_said(a)
+            return
+        }
+        if s.peer(x.body) is .Some(i) { s.bodies.all[i].used_at = mono() }
+        if s.name is .Some(_) && a.rules.teach.has(text) {
+            let line = s.lesson_start()
+            s.teach(a, line)
+        } else if s.name is .Some(n) && a.rules.forget.has(text) {
+            let new = n.clone()
+            new.forget()
+            s.name = .Some(new)
+            s.teach(a, FORGOT)
+        } else {
+            s.broadcast(obj([("t", js("heard")), ("text", js(text))]))
+            s.utter(a, text)
+        }
+    }
+}
+/// Só o que o som e o texto confirmam juntos vira exemplo; e o que ela perdeu, se ele repetiu logo depois.
+fn S.remember_call(mut s: S, certain: bool, called: bool, x: Said_) needs { World } {
+    let missed = s.voice.missed.clone()
+    s.voice.missed = .None
+    let .Some(n) = s.name.clone() else { return }
+    let .Some(call) = x.call.clone() else { return }
+    if n.his is .None { return }
+    if certain {
+        let ready_ = n.confirm(call)
+        if missed is .Some(m) && mono() - m.0 < AGAIN_S { ready_ = n.confirm(m.1) }
+        s.name = .Some(n)
+        let _ = s.spawn(.KeepName(ready_))
+    } else if !called && x.sound == .Some(1) && x.seconds < 3.0 { s.voice.missed = .Some((mono(), call)) }
+}
+
+// --- a aula do nome
+
+fn S.teach(mut s: S, a: App, line: str) needs { World } {
+    s.voice.talking_until = mono() + ANSWERING_S
+    s.broadcast(s.attending(a))
+    s.say_line(a, line)
+}
+fn S.in_class(mut s: S, a: App, at: Option<u64>, event: Turn) needs { World } {
+    if s.voice.waiting != 0 {
+        s.stop(s.voice.waiting)
+        s.voice.waiting = 0
+    }
+    let over = if at is .Some(i) { s.voice.mics[i].over } else { true }
+    match event {
+        .Start => {
+            // Por cima do pedido pode ser o eco dela: não conta como tomada, e não a interrompe.
+            let echo = s.voice.speaks.len() > 0
+            if at is .Some(i) { s.voice.mics[i].over = echo }
+            if !echo { s.speech_start(a) }
+        }
+        .End(audio) => {
+            let early = if at is .Some(i) { s.voice.mics[i].early } else { 0 }
+            let order = if early != 0 { early } else { s.order(EAR, .Hear(audio.clone())) }
+            if s.order_at(order) is .Some(k) { s.shop.orders[k].kept = true }
+            let _ = s.spawn(.TakeCall(audio.clone(), over, order))
+        }
+        .Drop => {
+            s.nothing_said(a)
+            s.wait_for_him()
+        }
+    }
+}
+fn take_call(a: App, st: view Shared<Mutex<S>>, me: u64, audio: Vec<f32>, over: bool, order: u64) needs { World } fails { Stopped } {
+    let text = heard_text(a, st, me, order)?
+    let stops = lesson_stops(a, text)
+    let next = locked(a, st) { mut s =>
+        if !s.lesson.on { return 0u64 }
+        if over && !stops {
+            s.wait_for_him()
+            return 0
+        }
+        // Mandou parar no meio do pedido: ela se cala antes de responder.
+        if over { s.speech_start(a) }
+        s.order(TURN, .Take(audio.clone(), text.clone()))
+    }
+    if next == 0 { return }
+    let line = heard_text(a, st, me, next)?
+    locked(a, st) { mut s =>
+        s.teach(a, line)
+        if line == LEARNED { let _ = s.spawn(.KeepName(true)) }
+    }
+}
+/// Ela já pediu: se ele não disser nada, ela repete, e depois dá um tempo.
+fn S.wait_for_him(mut s: S) { if s.lesson.on && s.voice.speaks.len() == 0 && s.voice.waiting == 0 { s.voice.waiting = s.spawn(.NoTake) } }
+fn no_take(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    rest(a, st, me, WAIT_S)?
+    locked(a, st) { mut s =>
+        s.voice.waiting = 0
+        if s.lesson.on && s.voice.speaks.len() == 0 {
+            let line = s.lesson_silence()
+            s.teach(a, line)
+        }
+    }
+}
+
+// --- falar
+
+/// A legenda e os gestos esperam o som da mesma frase: a síntese de uma frase longa leva segundos.
+pub fn S.hold_caption(mut s: S, msg: J) -> bool {
+    if msg.text("t") == "say" { s.voice.captions += 1 }
+    if s.voice.captions <= s.voice.sounds { return false }
+    s.voice.caption.push(msg.clone())
+    true
+}
+fn S.show_caption(mut s: S) needs { World } {
+    s.voice.sounds += 1
+    for msg in std.mem.take(mut s.voice.caption) { s.broadcast(msg) }
+}
+fn S.speak_at(s: S, id: u64) -> Option<u64> {
+    for i in 0..s.voice.speaks.len() { if s.voice.speaks[i].task == id { return .Some(i) } }
+    .None
+}
+/// Uma fala nova entra na fila; uma toca por vez, na ordem.
+pub fn S.speak(mut s: S, text: str, emotion: str, lang: str, laugh: str) -> u64 {
+    let id = s.spawn(.Speak(Line { text: text.clone(), emotion: emotion.clone(), lang: lang.clone(), laugh: laugh.clone() }))
+    s.voice.speaks.push(Speak { task: id })
+    id
+}
+pub struct Line { text: str, emotion: str, lang: str, laugh: str }
+fn speak(a: App, st: view Shared<Mutex<S>>, me: u64, line: Line) needs { World } fails { Stopped } {
+    let maker = locked(a, st) { mut s => s.spawn(.Make(me, line.clone())) }
+    let done = try { play(a, st, me)? }
+    locked(a, st) { mut s =>
+        s.stop(maker)
+        if s.speak_at(me) is .Some(i) { let _ = try { s.voice.speaks.remove(i)? } }
+        s.wait_for_him()
+        // Fala que ela puxou não abre a escuta.
+        if s.voice.speaks.len() == 0 && mono() < s.voice.talking_until {
+            s.voice.talking_until = mono() + REPLY_S
+            s.broadcast(s.attending(a))
+        }
+        s.stir()
+    }
+    done?
+}
+fn play(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
+    let _ = wait_for<bool>(a, st, me) { mut s => if s.voice.speaks.len() == 0 || s.voice.speaks[0].task == me { .Some(true) } else { .None } }?
+    let ends: f64 = 0.0
+    while true {
+        let next = wait_for<Option<Piece>>(a, st, me) { mut s =>
+            let .Some(i) = s.speak_at(me) else { return Option<Option<Piece>>.Some(.None) }
+            if s.voice.speaks[i].pieces.len() > 0 { return .Some(.Some(s.voice.speaks[i].pieces.remove(0) ?? Piece { pcm: [], mouth: [], seconds: 0.0, rate: 24_000 })) }
+            if s.voice.speaks[i].over { .Some(.None) } else { .None }
+        }?
+        let .Some(p) = next else { break }
+        let first = ends == 0.0
+        locked(a, st) { mut s =>
+            if first { s.show_caption() }
+            s.sound(p)
+        }
+        ends = std.num.max(ends, mono()) + p.seconds
+    }
+    // Sem som, o gesto e a legenda saem assim mesmo.
+    if ends == 0.0 { locked(a, st) { mut s => s.show_caption() } }
+    rest(a, st, me, ends - mono())?
+}
+/// O som vai só para o corpo que toca; os outros mexem a boca.
+fn S.sound(mut s: S, p: Piece) needs { World } {
+    s.voice.ids += 1
+    let speaker = if p.pcm.len() > 0 { s.speaker() } else { 0 }
+    let mouth: Vec<J> = []
+    for m in p.mouth { mouth.push(.Arr([.Num(m[0]), .Num(m[1]), .Num(m[2]), .Num(m[3]), .Num(m[4])])) }
+    let msg = obj([("t", js("audio")), ("id", js("a${s.voice.ids}")), ("rate", .Int(p.rate)), ("fps", .Int(FPS.to_i64())), ("seconds", .Num(rounded(p.seconds, 3))), ("mouth", .Arr(mouth)), ("pcm", js(""))])
+    if p.words.len() > 0 {
+        let words_: Vec<J> = []
+        for w in p.words { words_.push(.Arr([.Int(w.0), .Num(w.1)])) }
+        msg.set("words", .Arr(words_))
+    }
+    s.broadcast_but(msg, speaker)
+    if speaker != 0 {
+        msg.set("pcm", .Str(std.enc.base64_str(p.pcm, .Standard)))
+        s.send_to(speaker, msg)
+    }
+}
+/// Corta tudo o que ela fala. `but`: a tarefa que pede não corta a si mesma.
+pub fn S.voice_cancel(mut s: S, but: u64) needs { World } {
+    let tasks: Vec<u64> = [x.task for x in s.voice.speaks]
+    for t in tasks { if t != but { s.stop(t) } }
+    s.voice.captions = s.voice.sounds
+    s.voice.caption = []
+    s.broadcast(obj([("t", js("stop"))]))
+}
+
+fn S.put_piece(mut s: S, speak: u64, p: Piece) {
+    if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].pieces.push(p.clone()) }
+    s.stir()
+}
+/// O pedido desta fala já está na fila da voz, ou não vai estar: a próxima pode pedir.
+fn S.speak_asked(mut s: S, speak: u64) {
+    if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].asked = true }
+    s.stir()
+}
+/// Faz os trechos de uma fala.
+fn make(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
+    let done = try { make_all(a, st, me, speak, line)? }
+    locked(a, st) { mut s =>
+        s.speak_asked(speak)
+        if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].over = true }
+        s.stir()
+    }
+    done?
+}
+fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
+    // Falar antes de carregar sairia com a voz reserva, que não é a dela. Se a carga falhar, a reserva atende.
+    let _ = until<bool>(a, st, me, LOAD_S) { mut s => if s.voice.natural is .Loading { .None } else { .Some(true) } } catch { e => match e {
+        .Stopped => fail Stopped {}
+        .Late | .Broken(_) => false
+    } }
+    let laugh = locked(a, st) { mut s => if !line.laugh.is_empty() && s.speaker() != 0 { s.laugh(line.laugh) } else { [] } }
+    if laugh.len() > 0 {
+        let lips = a.lips.clone()
+        let p = natural_piece(laugh, lips.track(laugh, NATURAL_RATE, FPS), [])
+        locked(a, st) { mut s => s.put_piece(speak, p) }
+    }
+    if line.text.is_empty() { return }
+    if make_natural(a, st, me, speak, line)? { return }
+    let neural = !a.cfg.remote.neural_voice.is_empty()
+    let _ = wait_for<bool>(a, st, me) { mut s => if s.voice.synth > 0 {
+        s.voice.synth -= 1
+        .Some(true)
+    } else { .None } }?
+    let done = try {
+        // A voz neural é rápida e perde a entonação se a frase for picada.
+        let texts: Vec<str> = if neural { [line.text.clone()] } else { pieces_of(a, line.text) }
+        for text in texts {
+            let began = mono()
+            let order = locked(a, st) { mut s =>
+                if s.speaker() == 0 {
+                    s.put_piece(speak, Piece { pcm: [], mouth: [], seconds: chars_in(text).to_f64() / LINE_CPS, rate: OUT_RATE.to_i64() })
+                    0u64
+                } else { s.order(MOUTH, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
+            }
+            if order == 0 { continue }
+            while receive(a, st, me, order)? is .Some(m) { if m is .Voice(p) {
+                note("companion.remote", "falei ${tenths(p.seconds)} s em ${cents(mono() - began)} s")
+                locked(a, st) { mut s => s.put_piece(speak, p) }
+            } }
+        }
+    }
+    locked(a, st) { mut s =>
+        s.voice.synth += 1
+        s.stir()
+    }
+    done?
+}
+/// Uma das gravações desse riso, nunca a mesma duas vezes seguidas.
+fn S.laugh(mut s: S, name: str) -> Vec<f32> {
+    let mine: Vec<u64> = []
+    for i in 0..s.voice.laughs.len() { if s.voice.laughs[i].0 == name { mine.push(i) } }
+    if mine.len() == 0 { return [] }
+    let at = mine[s.dice.below(std.num.max(1, mine.len() - 1))]
+    let one = s.voice.laughs.remove(at) catch { _ => return [] }
+    s.voice.laughs.push(one.clone())
+    one.1.clone()
+}
+fn natural_piece(audio: [f32], move mouth: Vec<[f64; 5]>, move words_: Vec<(i64, f64)>) -> Piece { Piece { pcm: pcm16(audio), mouth, seconds: audio.len().to_f64() / NATURAL_RATE.to_f64(), rate: NATURAL_RATE.to_i64(), words: words_ } }
+pub fn pcm16(audio: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(audio.len() * 2)
+    for v in audio {
+        let n = (std.num.max(-1.0f32, std.num.min(1.0f32, v)) * 32767.0f32).to_i32().to_u16()
+        out.push((n & 255).to_u8())
+        out.push((n >> 8).to_u8())
+    }
+    out
+}
+/// Falso quando nada saiu: a outra voz diz a frase inteira.
+fn make_natural(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) -> bool needs { World } fails { Stopped } {
+    // As falas entram na fila da voz na ordem em que vão soar.
+    let _ = wait_for<bool>(a, st, me) { mut s =>
+        for x in s.voice.speaks {
+            if x.task == speak { break }
+            if !x.asked { return Option<bool>.None }
+        }
+        .Some(true)
+    }?
+    let hour = here().hour
+    // De madrugada, o que não pede emoção sai baixinho.
+    let tone = if line.emotion == "neutral" && (hour < 6 || hour >= 23) { "relaxed" } else { line.emotion.clone() }
+    let order = locked(a, st) { mut s =>
+        let order = if s.voice.natural is .Ready && natural_lang(line.lang) && s.speaker() != 0 { s.order(THROAT, .Sing(line.text.clone(), line.lang.clone(), tone.clone())) } else { 0 }
+        s.speak_asked(speak)
+        order
+    }
+    if order == 0 { return false }
+    let began = mono()
+    let total: f64 = 0.0
+    let lips = a.lips.clone()
+    let follower = Follower.new(line.text, NATURAL_RATE, FPS)
+    while receive(a, st, me, order)? is .Some(m) {
+        match m {
+            .Sound(audio) => {
+                if total == 0.0 { note("companion.remote", "voz natural: 1º som em ${cents(mono() - began)} s") }
+                let since = follower.at
+                let known = follower.starts.len()
+                let mouth = if follower.letters.len() > 0 { follower.mouth(a.lips, audio) } else { lips.track(audio, NATURAL_RATE, FPS) }
+                let words_: Vec<(i64, f64)> = []
+                for i in known..follower.starts.len() { words_.push((follower.starts[i].0.to_i64(), rounded(follower.starts[i].1 - since, 2))) }
+                total += audio.len().to_f64() / NATURAL_RATE.to_f64()
+                let p = natural_piece(audio, mouth, words_)
+                locked(a, st) { mut s => s.put_piece(speak, p) }
+            }
+            .Fail(why) => note("companion.remote", "a voz natural parou depois de ${tenths(total)} s: $why")
+            _ => ()
+        }
+    }
+    note("companion.remote", "voz natural: ${tenths(total)} s em ${cents(mono() - began)} s")
+    total > 0.0
+}

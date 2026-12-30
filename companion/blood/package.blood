@@ -4,7 +4,7 @@ Package {
     version: "0.1.0"
     entry: "cerebro.main"
     ffi: Ffi {
-        symbols: ["rk_*", "SSL_*", "TLS_client_method"]
+        symbols: ["rk_*", "SSL_*", "TLS_client_method", "posix_spawn_file_actions_addchdir_np"]
         linux: Link {
             c_sources: ["nativo/ort.c", "nativo/pokka.c", "nativo/tarefa.c"]
             include_dirs: ["nativo/include"]

@@ -126,3 +126,12 @@ priv const LATIN: [(u32, u32, u8); 41] = [
     (0x1a0, 0x1a1, 'o'), (0x1af, 0x1b0, 'u'), (0x1cd, 0x1ce, 'a'), (0x1cf, 0x1d0, 'i'), (0x1d1, 0x1d2, 'o'), (0x1d3, 0x1dc, 'u'), (0x218, 0x219, 's'),
     (0x1ea0, 0x1eb7, 'a'), (0x1eb8, 0x1ec7, 'e'), (0x1ec8, 0x1ecb, 'i'), (0x1ecc, 0x1ee3, 'o'), (0x1ee4, 0x1ef1, 'u'), (0x1ef2, 0x1ef9, 'y'),
 ]
+/// Os números das letras.
+pub fn codes(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}

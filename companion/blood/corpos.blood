@@ -1,0 +1,468 @@
+/// Os corpos dela: TCP com um JSON por linha (o pet) e WebSocket (o painel). O contrato é o PROTOCOL.md.
+namespace cerebro
+
+priv const MAX_LINE: u64 = 4_194_304
+priv const MAX_QUEUE: u64 = 8_388_608   // corpo que não lê é solto, em vez de acumular áudio
+priv const STAYS_S: f64 = 4.0
+priv const HIDDEN_S: f64 = 0.8
+priv const RELOAD_S: f64 = 2.5
+/// Som de microfone não conta: aberto o dia todo, ele faria a voz dela sair sempre no mesmo corpo.
+priv const HIS_ACTIONS: [str; 7] = ["text", "wrote", "poke", "crewtap", "see", "act", "halt"]
+
+/// Uma conexão aberta: o que falta escrever nela. É de quem escreve fechá-la.
+pub struct Link { id: u64, raw: i32, ws: bool, tx: Vec<u8>, sending: u64 = 0, gone: bool = false, over: bool = false }
+/// Um corpo ligado. `used_at`: a última vez em que ele mexeu ali. `seen_at`: desde quando ele olha para este painel; 0, não olha.
+pub struct Peer { id: u64, kind: str = "?", audio: bool = false, used_at: f64 = 0.0, screen: str = "", seen_at: f64 = 0.0 }
+pub struct Bodies { all: Vec<Peer> = [], home: u64 = 0, settling: u64 = 0, ids: u64 = 0, links: Vec<Link> = [] }
+fn S.link(s: S, id: u64) -> Option<u64> {
+    for i in 0..s.bodies.links.len() { if s.bodies.links[i].id == id { return .Some(i) } }
+    .None
+}
+fn S.link_gone(s: S, id: u64) -> bool { if s.link(id) is .Some(i) { s.bodies.links[i].gone } else { true } }
+/// Uma conexão nova, com o que mandar primeiro.
+fn S.connect(mut s: S, raw: i32, ws: bool, first: str) -> u64 {
+    s.bodies.ids += 1
+    let id = s.bodies.ids
+    s.bodies.links.push(Link { id, raw, ws, tx: bytes_of(first).to_vec() })
+    let _ = s.spawn(.Writer(id, raw))
+    id
+}
+/// Quem lia a conexão saiu: quem escreve termina e a fecha.
+fn S.hang_up(mut s: S, id: u64) {
+    if s.link(id) is .Some(i) { s.bodies.links[i].over = true }
+    s.stir()
+}
+
+fn S.peer(s: S, id: u64) -> Option<u64> {
+    for i in 0..s.bodies.all.len() { if s.bodies.all[i].id == id { return .Some(i) } }
+    .None
+}
+/// O de uso mais recente, entre os que passam; no empate, o primeiro que entrou.
+fn S.latest(s: S, fits: Peer -> bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..s.bodies.all.len() {
+        if !fits(s.bodies.all[i]) { continue }
+        if best is .Some(b) && s.bodies.all[b].used_at >= s.bodies.all[i].used_at { continue }
+        best = .Some(i)
+    }
+    if best is .Some(b) { .Some(s.bodies.all[b].id) } else { .None }
+}
+pub fn S.connected(s: S) -> bool { s.bodies.all.len() > 0 }
+/// O corpo que toca som: onde ela está; sem som ali, o último em que ele mexeu, entre os que têm.
+pub fn S.speaker(s: S) -> u64 {
+    if s.peer(s.bodies.home) is .Some(i) && s.bodies.all[i].audio { return s.bodies.home }
+    s.latest({ b => b.audio }) ?? 0
+}
+pub fn S.screen_open(s: S) -> str { if s.latest({ _ => true }) is .Some(id) { if s.peer(id) is .Some(i) { return s.bodies.all[i].screen.clone() } }
+    ""
+}
+/// O primeiro pet ligado; 0 sem nenhum.
+pub fn S.pet(s: S) -> u64 {
+    for b in s.bodies.all { if b.kind == "pet" { return b.id } }
+    0
+}
+
+pub fn S.send_text(mut s: S, id: u64, text: str) needs { World } {
+    let .Some(i) = s.link(id) else { return }
+    if s.bodies.links[i].gone { return }
+    if s.bodies.links[i].tx.len() + s.bodies.links[i].sending > MAX_QUEUE {
+        note("companion.bodies", "${if s.peer(id) is .Some(k) { s.bodies.all[k].kind.clone() } else { "jogo" }} não lê; solto")
+        s.bodies.links[i].gone = true
+    } else if s.bodies.links[i].ws {
+        let out = std.bytes.Bytes.with_capacity(text.len() + 16)
+        http.ws_encode_frame_into(mut out, true, 1, text, .None)
+        s.bodies.links[i].tx.push_bytes(out.view_of())
+    } else {
+        s.bodies.links[i].tx.push_bytes(bytes_of(text))
+        s.bodies.links[i].tx.push('\n')
+    }
+    s.stir()
+}
+pub fn S.send_to(mut s: S, id: u64, msg: J) needs { World } { s.send_text(id, msg.tight()) }
+/// Para todos, menos `but`. Só o corpo em que ela está procura o que mostrar.
+pub fn S.broadcast_but(mut s: S, msg: J, but: u64) needs { World } {
+    let text = msg.tight()
+    if msg.text("t") == "show" && s.bodies.home != 0 {
+        if s.bodies.home != but { s.send_text(s.bodies.home, text) }
+        return
+    }
+    let ids: Vec<u64> = [b.id for b in s.bodies.all]
+    for id in ids { if id != but { s.send_text(id, text) } }
+}
+pub fn S.broadcast(mut s: S, msg: J) needs { World } { s.broadcast_but(msg, 0) }
+/// O que acompanha uma fala espera o som dela.
+pub fn S.send(mut s: S, msg: J) needs { World } {
+    let kind = msg.text("t")
+    if kind == "mouth" { return }
+    if among(["say", "gesture", "move", "show"], kind) && s.hold_caption(msg) { return }
+    s.broadcast(msg)
+}
+
+/// No painel que ele olha; senão na área de trabalho; sem pet, no painel que houver.
+priv fn S.chosen(s: S) -> u64 {
+    let best: u64 = 0
+    let since: f64 = 0.0
+    for b in s.bodies.all { if b.seen_at > since {
+        best = b.id
+        since = b.seen_at
+    } }
+    if best != 0 { return best }
+    s.latest({ b => b.kind == "pet" }) ?? (s.latest({ _ => true }) ?? 0)
+}
+/// Onde ela fica agora, ou daqui a `wait` segundos.
+pub fn S.settle_in(mut s: S, wait: f64) needs { World } {
+    if s.bodies.settling != 0 {
+        s.stop(s.bodies.settling)
+        s.bodies.settling = 0
+    }
+    if wait > 0.0 {
+        s.bodies.settling = s.spawn(.SettleLater(wait))
+        return
+    }
+    let chosen = s.chosen()
+    if chosen == s.bodies.home { return }
+    s.bodies.home = chosen
+    let ids: Vec<u64> = [b.id for b in s.bodies.all]
+    for id in ids { s.send_to(id, s.home_for(id)) }
+    note("companion.bodies", "ela está no ${if s.peer(chosen) is .Some(i) { s.bodies.all[i].kind.clone() } else { "nada" }}")
+}
+fn S.home_for(s: S, id: u64) -> J {
+    let kind = if s.peer(s.bodies.home) is .Some(i) { s.bodies.all[i].kind.clone() } else { "" }
+    obj([("t", js("home")), ("you", .Bool(id == s.bodies.home)), ("body", js(kind))])
+}
+
+fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
+    let .Some(i) = s.peer(id) else { return }
+    let kind = s.bodies.all[i].kind.clone()
+    let _ = try { s.bodies.all.remove(i)? }
+    s.hang_up(id)
+    // Ao recarregar, a página diz que se escondeu e só então cai: vale onde ela está, não se ele ainda olhava.
+    s.settle_in(if id == s.bodies.home && s.bodies.all.len() > 0 { RELOAD_S } else { 0.0 })
+    s.mic_leaves(a, id)
+    note("companion.bodies", "$kind saiu")
+    s.stir()
+}
+
+/// Uma mensagem de um corpo. O que não tem forma é ignorado.
+fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
+    let .Some(i) = s.peer(id) else { return }
+    let kind = msg.text("t")
+    if kind == "hello" {
+        let new = s.bodies.all[i].kind == "?"
+        let had = s.bodies.all[i].audio
+        s.bodies.all[i].kind = cut(if msg.at("body") is .Some(b) { b.shown() } else { "pet" }, 20)
+        s.bodies.all[i].audio = msg.yes("audio")
+        if s.bodies.all[i].audio && !had { s.bodies.all[i].used_at = mono() }
+        if new {
+            note("companion.bodies", "${s.bodies.all[i].kind} entrou")
+            for first in s.greeting(a) { s.send_to(id, first) }
+            s.body_came(a)
+            // A página recarregada ainda vai dizer se ele a olha.
+            if s.bodies.settling == 0 {
+                s.settle_in(0.0)
+                s.send_to(id, s.home_for(id))
+            }
+        }
+        return
+    }
+    if among(HIS_ACTIONS, kind) { s.bodies.all[i].used_at = mono() }
+    match kind {
+        "seen" => {
+            let on = msg.yes("on")
+            if on && s.bodies.all[i].seen_at == 0.0 {
+                s.bodies.all[i].seen_at = mono()
+                s.settle_in(0.0)
+            } else if !on && (s.bodies.all[i].seen_at != 0.0 || s.bodies.settling != 0) {
+                s.bodies.all[i].seen_at = 0.0
+                s.settle_in(if msg.truthy("hidden") { HIDDEN_S } else { STAYS_S })
+            }
+        }
+        "poke" | "crewtap" | "wrote" | "sense" | "played" => s.pet_says(a, msg)
+        "screen" => s.bodies.all[i].screen = cut(if msg.truthy("name") { msg.get("name").shown() } else { "" }, 200)
+        "look" => {
+            if msg.str_at("name") is .Some(name) { if chars_in(name) > 0 && chars_in(name) <= 80 {
+                let _ = write_whole("${a.cfg.profile}/personagem", name)
+                s.broadcast_but(obj([("t", js("look")), ("name", js(name))]), id)
+            } }
+        }
+        "beat" => s.broadcast_but(obj([("t", js("beat")), ("period", msg.get("period")), ("ago", msg.get("ago"))]), id)
+        "glance" => s.glanced(msg)
+        "did" => if !s.moves.did(msg) { s.instant_did(msg) }
+        "halt" => s.halt()
+        "act" => { let _ = s.spawn(.Decide(id, msg.clone())) }
+        _ => s.voice_hears(a, id, msg)
+    }
+}
+/// O que cada corpo recebe ao entrar.
+fn S.greeting(s: S, a: App) -> Vec<J> needs { World } {
+    let out: Vec<J> = []
+    let name = std.sys.Fs.read_text("${a.cfg.profile}/personagem") ?? ""
+    if !name.is_empty() { out.push(obj([("t", js("look")), ("name", js(name))])) }
+    if s.work.board.truth() {
+        out.push(s.board_for_body())
+        out.push(s.crew.message.clone())
+    }
+    out.push(s.attending(a))
+    for m in s.life.hello() { out.push(m.clone()) }
+    out
+}
+
+// --- as conexões
+
+/// Só um aparelho dele na rede Tailscale, nunca esta máquina: daqui um agente poderia falar como se fosse ele.
+fn his_device(a: App, address: str) -> bool needs { World } {
+    let me = parsed(output(a, ["tailscale", "status", "--peers=false", "--json"], 5.0)) ?? .Null
+    let peer = (parsed(output(a, ["tailscale", "whois", "--json", address.clone()], 5.0)) ?? .Null).get("Node")
+    let mine = me.get("Self")
+    peer.at("User") is .Some(user) && mine.at("UserID") is .Some(own) && user.loose() == own.loose() && !peer.text("StableID").is_empty() && peer.text("StableID") != mine.text("ID")
+}
+
+fn listen(host: str, port: i64) -> std.os.Fd needs { World } fails { Broken } {
+    let there = std.sys.SocketAddr.parse_ip(host, port.to_u16()) catch { _ => fail Broken { what: "endereço inválido: $host" } }
+    std.sys.Net.listen(there, std.sys.ListenOptions {}) catch { _ => fail Broken { what: "a porta $host:$port não abriu" } }
+}
+/// De onde vem a conexão: `endereço:porta`.
+fn peer_of(raw: i32) -> str needs { std.os.Libc } {
+    let a = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let n = std.os.SockLen { len: 128 }
+    let _ = std.os.Libc.getpeername(raw, mut a, mut n) catch { _ => return "" }
+    // Os dois vêm na ordem da rede, com o primeiro número na ponta mais baixa.
+    "${a.addr & 255}.${(a.addr >> 8) & 255}.${(a.addr >> 16) & 255}.${a.addr >> 24}:${((a.port & 255) << 8) | (a.port >> 8)}"
+}
+fn keep_door(a: App, st: view Shared<Mutex<S>>, host: str, port: i64, what: Door) needs { World } {
+    let door = listen(host, port) catch { e => {
+        note("companion.bodies", e.what)
+        if what is .Game {
+            locked(a, st) { mut s => s.games.pages = [] }
+            return
+        }
+        std.sys.Process.exit(1)
+        return
+    } }
+    defer std.sys.Net.close_quiet(move door)
+    note("companion.bodies", match what { .Pet => "corpos em $host:$port", .Panel => "painel em ws $host:$port", .Game => "jogos em ws://$host:$port" })
+    while true {
+        let fd = std.sys.Net.accept_nonblocking(door) catch { _ => {
+            std.tasks.sleep(std.time.millis(100)) ?? ()
+            continue
+        } }
+        let raw = std.os.into_raw(move fd)
+        let peer = peer_of(raw)
+        locked(a, st) { mut s => { let _ = s.spawn(.Serve(what.clone(), raw, peer.clone())) } }
+    }
+}
+
+/// O pet: uma linha, um JSON.
+fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { World } {
+    if !his_device(a, address) {
+        note("companion.bodies", "corpo recusado: $address")
+        std.sys.close_raw(raw)
+        return
+    }
+    let id = locked(a, st) { mut s =>
+        let id = s.connect(raw, false, "")
+        s.bodies.all.push(Peer { id })
+        id
+    }
+    let rx = std.bytes.Bytes.new()
+    let from: u64 = 0
+    while take_some(a, st, id, raw, mut rx) {
+        while true {
+            let end = find_byte(rx.view_of(), '\n', from)
+            if end == rx.len() {
+                from = end
+                break
+            }
+            let msg = parsed(rx.view_of()[0..end]) ?? .Null
+            rx.consume(end + 1)
+            from = 0
+            if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } }
+        }
+        if rx.len() > MAX_LINE { break }
+    }
+    locked(a, st) { mut s => s.leaves(a, id) }
+}
+fn find_byte(b: [u8], wanted: u8, from: u64) -> u64 {
+    let i = from
+    while i < b.len() && b[i] != wanted { i += 1 }
+    i
+}
+/// Lê o que chegou. Falso quando a conexão acabou ou o corpo foi solto.
+fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut rx: std.bytes.Bytes) -> bool needs { World } {
+    let room: [u8; 65_536] = [0; 65_536]
+    while true {
+        if (locked(a, st) { mut s => s.link_gone(id) }) { return false }
+        if !ready(raw, false, 1.0) { continue }
+        let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }
+        if n == 0 { return false }
+        rx.push_bytes(room[0..n])
+        return true
+    }
+    false
+}
+/// Escreve o que se junta para uma conexão, na ordem. É de quem escreve fechar a conexão.
+fn write_link(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, raw: i32) needs { World } {
+    while true {
+        let next = try { wait_for<Option<Vec<u8>>>(a, st, me) { mut s =>
+            let .Some(i) = s.link(id) else { return Option<Option<Vec<u8>>>.Some(.None) }
+            if s.bodies.links[i].gone { return .Some(.None) }
+            s.bodies.links[i].sending = 0
+            if s.bodies.links[i].tx.len() == 0 { return if s.bodies.links[i].over { .Some(.None) } else { .None } }
+            let out = std.mem.take(mut s.bodies.links[i].tx)
+            s.bodies.links[i].sending = out.len()
+            .Some(.Some(out))
+        }? }
+        let .Ok(.Some(data)) = next else { break }
+        if !push_all(a, st, id, raw, data) { break }
+    }
+    locked(a, st) { mut s =>
+        if s.link(id) is .Some(i) { s.bodies.links[i].gone = true }
+        s.stir()
+    }
+    std.os.Libc.shutdown(raw, 2) ?? 0
+    // Quem lê ainda pode estar no descritor: só fecha quando ele sair.
+    let _ = try { wait_for<bool>(a, st, me) { mut s =>
+        let .Some(i) = s.link(id) else { return Option<bool>.Some(true) }
+        if !s.bodies.links[i].over { return .None }
+        let _ = try { s.bodies.links.remove(i)? }
+        .Some(true)
+    }? }
+    std.sys.close_raw(raw)
+}
+fn push_all(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, data: [u8]) -> bool needs { World } {
+    let at: u64 = 0
+    while at < data.len() {
+        if !ready(raw, true, 1.0) {
+            if (locked(a, st) { mut s => s.link_gone(id) }) { return false }
+            continue
+        }
+        let n = std.os.Libc.write(raw, data[at..std.num.min(data.len(), at + 262_144)]) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }
+        at += n.to_u64()
+        let left_ = data.len() - at
+        locked(a, st) { mut s => if s.link(id) is .Some(i) { s.bodies.links[i].sending = left_ } }
+    }
+    true
+}
+
+// --- WebSocket
+
+/// O cabeçalho de um pedido e o que veio depois dele. Dez segundos para chegar inteiro.
+struct Request { line: str, head: str, rest: Vec<u8> }
+fn read_request(raw: i32) -> Option<Request> needs { World } {
+    let until = mono() + 10.0
+    let rx = std.bytes.Bytes.new()
+    let room: [u8; 8192] = [0; 8192]
+    while true {
+        let end = head_end(rx.view_of())
+        if end > 0 {
+            let text = text_of(rx.view_of()[0..end])
+            let first = text.find("\r\n") ?? text.len()
+            return .Some(Request { line: text[0..first].clone(), head: text[first..].clone(), rest: rx.view_of()[end..].to_vec() })
+        }
+        if rx.len() > 65_536 || !ready(raw, false, until - mono()) { return .None }
+        let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return .None } }
+        if n == 0 { return .None }
+        rx.push_bytes(room[0..n])
+    }
+    .None
+}
+fn Request.header(r: Request, name: str) -> str {
+    for line in r.head.split("\r\n") {
+        let at = line.find(":") catch { _ => continue }
+        if line[0..at].eq_ignore_ascii_case(name) { return trimmed(line[at + 1..].clone()) }
+    }
+    ""
+}
+fn Request.path(r: Request) -> str { words(r.line).get_cloned(1) ?? "/" }
+fn answer_plain(raw: i32, status: str, kind: str, body: str) needs { World } {
+    let text = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+    let b = bytes_of(text)
+    let at: u64 = 0
+    while at < b.len() && ready(raw, true, 10.0) { at += (std.os.Libc.write(raw, b[at..]) catch { _ => break }).to_u64() }
+    std.os.Libc.shutdown(raw, 2) ?? 0
+    std.sys.close_raw(raw)
+}
+fn accept_text(key: str) -> str {
+    let hash = std.crypto.sha1("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${std.enc.base64_str(hash, .Standard)}\r\n\r\n"
+}
+
+/// O painel, atrás do servidor dele: entra com o segredo do serviço.
+fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
+    let .Some(r) = read_request(raw) else {
+        std.sys.close_raw(raw)
+        return
+    }
+    let proof = std.crypto.ct_eq(std.crypto.sha256(r.header("authorization")), std.crypto.sha256("Bearer ${a.token}"))
+    if !proof || !lower(r.header("upgrade")).contains("websocket") || r.header("sec-websocket-key").is_empty() {
+        answer_plain(raw, if proof { "426 Upgrade Required" } else { "403 Forbidden" }, "text/plain; charset=utf-8", "")
+        return
+    }
+    let id = locked(a, st) { mut s =>
+        let id = s.connect(raw, true, accept_text(r.header("sec-websocket-key")))
+        s.bodies.all.push(Peer { id })
+        id
+    }
+    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } } } }
+    locked(a, st) { mut s => s.leaves(a, id) }
+}
+/// Junta os quadros em mensagens de texto, responde aos pings e manda os seus a cada 20 s. Volta quando a conexão acaba. `patience`: quanto espera por um pong.
+fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8], most: u64, patience: f64, hear: str -> ()) needs { World } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_bytes(first)
+    let whole: Vec<u8> = []
+    let room: [u8; 65_536] = [0; 65_536]
+    let pinged = mono()
+    let waiting = false
+    while true {
+        while true {
+            match http.ws_decode_frame(rx.view_of(), most) {
+                .Incomplete => break
+                .Frame { frame, consumed } => {
+                    rx.consume(consumed)
+                    if !frame.masked { return }
+                    match frame.opcode {
+                        0 | 1 | 2 => {
+                            if whole.len() + frame.payload.len() > most { return }
+                            for b in frame.payload { whole.push(b) }
+                            if frame.fin {
+                                let text = std.text.from_utf8_slice(whole) catch { _ => "" }
+                                whole.clear()
+                                hear(text)
+                            }
+                        }
+                        8 => {
+                            frame_to(a, st, id, 8, frame.payload)
+                            return
+                        }
+                        9 => frame_to(a, st, id, 10, frame.payload)
+                        10 => waiting = false
+                        _ => return
+                    }
+                }
+                _ => return
+            }
+        }
+        if (locked(a, st) { mut s => s.link_gone(id) }) { return }
+        if waiting && mono() - pinged > patience { return }
+        if !waiting && mono() - pinged > 20.0 {
+            frame_to(a, st, id, 9, b"rika")
+            pinged = mono()
+            waiting = true
+        }
+        if !ready(raw, false, 1.0) { continue }
+        let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return } }
+        if n == 0 { return }
+        rx.push_bytes(room[0..n])
+    }
+}
+fn frame_to(a: App, st: view Shared<Mutex<S>>, id: u64, opcode: u8, payload: [u8]) needs { World } {
+    locked(a, st) { mut s =>
+        if s.link(id) is .Some(i) {
+            let out = std.bytes.Bytes.new()
+            http.ws_encode_frame_into(mut out, true, opcode, payload, .None)
+            s.bodies.links[i].tx.push_bytes(out.view_of())
+            s.stir()
+        }
+    }
+}
