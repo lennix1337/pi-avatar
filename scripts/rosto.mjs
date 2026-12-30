@@ -67,7 +67,7 @@ export function shapeFace(B, style, extra = () => {}) {
       });
     });
   }
-  face.shine.pos = face.shine.pos.map((p) => add(p, [0, 0, 0.0012]));
+  face.shine.pos = face.shine.pos.map((p) => add(p, [0, 0, 0.0006]));
   extra(face, style);
   // Light falls on her face as on an egg: no socket, nose or lip makes a stain. The neck, the ears and what is under the jaw keep their own.
   const { skin } = face;
@@ -78,6 +78,12 @@ export function shapeFace(B, style, extra = () => {}) {
     for (const t of skin.targets) t.nor[i] = mul(t.nor[i], 1 - w);
     return unit(add(mul(n, 1 - w), mul(egg, w)));
   });
+  // The strips that carry her brows are as thin as those of the sample and lie half in her skin: wider and in front of it, or they would
+  // cut the line that is drawn.
+  for (const [name, p] of Object.entries(face)) if (name.startsWith("lid") && p.pos.every((q) => mm(q)[1] > 80)) {
+    const middle = (x) => { let [sum, weight] = [0, 0]; for (const q of p.pos) { const w = Math.exp(-(((q[0] - x) / 0.004) ** 2)); sum += w * q[1]; weight += w; } return sum / weight; };
+    p.pos = p.pos.map((q) => [q[0], q[1] + 0.4 * (q[1] - middle(q[0])), q[2] + 0.0035]);
+  }
   // What is drawn on her takes its place in the drawing from its place on her face.
   for (const [name, p] of Object.entries(face)) if (name.startsWith("lid")) p.uv = p.pos.map((q) => onSheet(mm(q)));
   const whites = pieces(face.parts).filter((p) => p.v[0] > 0.29 && p.v[1] < 0.48).flatMap((p) => p.pos.map((q) => q.join()));
@@ -96,7 +102,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const [x0, x1] = [min(...strip.map((p) => p[0])), max(...strip.map((p) => p[0]))];
   const third = (k) => { const near = strip.filter(([x]) => abs((x - x0) / (x1 - x0) - k) < 0.18); return near.reduce((s, [, y]) => s + y, 0) / near.length; };
   const [a, b, c] = [third(0.15), third(0.5), third(0.85)];
-  const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 0.6, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
+  const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 6.4, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
   return { face, targetNames: names, rim: { ...openings(skin), spine } };
 }
 
@@ -208,6 +214,7 @@ function drawLines({ upper, lower, spine }, { lash, brow }) {
   const line = spine.map(([x, y], i) => [x, y + brow.arch * sin((PI * i) / 8) + brow.tilt * (i / 8 - 0.5)]);
   return mirrored(`${mass}${lash.hairs.map(hair).join("")}${ink(Array.from({ length: 9 }, (_, i) => off(lerp(lash.fold[0], lash.fold[1], i / 8), lash.fold[2] + 0.8 * sin((PI * i) / 8))), taper(0.85, 0.3, 0.6), lash.colour, 0.85)}
     ${ink(outer, (t) => 0.95 * (1 - 0.7 * t) + 0.05, lash.colour)}${lash.points.map(point).join("")}
+    ${ink(Array.from({ length: 7 }, (_, i) => walk(lower, i / 30)), (t) => 0.8 * (1 - t) ** 0.7 + 0.05, lash.colour)}
     ${ink(line, (t) => brow.thick * smooth(-0.05, 0.22, t) * (1 - 0.8 * smooth(0.55, 1, t)) + 0.1, brow.colour)}`);
 }
 
@@ -229,7 +236,7 @@ function drawIris({ iris }) {
       <path d="${slit(iris.pupil + 0.22, 0.60)}" fill="${c.light}" fill-opacity=".9"/><path d="${slit(iris.pupil + 0.07, 0.54)}" fill="${c.rim}"/><path d="${slit(iris.pupil * 0.34, 0.40)}" fill="${c.body}"/>
       <path d="M${f(-rx * 1.1)} ${f(-ry * 1.1)}H${f(rx * 1.1)}V${f(-ry * 0.30)}Q0 ${f(-ry * 0.62)} ${f(-rx * 1.1)} ${f(-ry * 0.30)}Z" fill="${c.rim}" fill-opacity=".78"/>
       <ellipse ${oval(0.95)} fill="none" stroke="${c.rim}" stroke-width="1.15"/></g>`;
-  return { body, light: iris.light(rx, ry) };
+  return { body, light: iris.light(rx * 0.86, ry * 0.92) };
 }
 
 /** What is on her skin: the fold of the lid, a point for the nose, the mouth, and soft colour with a grain of light on the cheeks. */

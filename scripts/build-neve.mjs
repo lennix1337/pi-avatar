@@ -896,7 +896,8 @@ const shared = {
   snow: material("SnowCrystal", "paleGold", { ...METAL, outlineColour: "#7a5a2c", shade: "#e2c07a" }),
   hairGems: material("HairPinGems", "small", JEWEL),
   hairFront: material("HairFront", "hair", HAIR),
-  fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight" }),
+  // Without a contour: it fades into her skin, and its strands are painted.
+  fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight", outline: 0 }),
   hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outlineColour: "#4c4269" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),
   hairBack: material("HairBack", "hair", HAIR),

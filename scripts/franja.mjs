@@ -26,9 +26,9 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
         const [u, v] = [c / COLUMNS, 1 - (1 - r / ROWS) ** 1.25];
         const x = 2 * u - 1;
         const mid = lerp(left[0], right[0], u);
-        // Every piece is longest near its tip, and round on both sides of it.
+        // Every piece is longest near its tip, and round on both sides of it. The inside carries the line: where the piece fades, it ends sooner.
         const [longer, tip] = ends[i];
-        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** 1.5;
+        const end = hem(mid) - longer + round * (abs(x - tip) / (1 + abs(tip))) ** 1.5 + (deep && fades ? 0.04 : 0);
         const rise = lerp(TOP, end, v);
         const near = ([, long]) => clamp(1 - ((rise - end) * 0.118) / (long || 1));
         const open = (slit) => ((slit[2] / 2) * (sweep ? sin(PI * near(slit) ** 0.8) : smooth(0, 1, near(slit)) ** 0.8)) / 0.115;
@@ -53,7 +53,8 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
       const [r, c] = [Math.floor(k / row), k % row];
       const side = c === 0 ? sub(back.pos[k], back.pos[k + 1]) : c === COLUMNS ? sub(back.pos[k], back.pos[k - 1]) : [0, 0, 0];
       const down = r === ROWS && !fades ? sub(back.pos[k], back.pos[k - row]) : [0, 0, 0];
-      const rim = add(unit(side), unit(down));
+      // A curtain that fades has no line where it ends: the ones at its sides thin out on their way there.
+      const rim = mul(add(unit(side), unit(down)), fades ? smooth(1, 0.72, r / ROWS) : 1);
       return c === 0 || c === COLUMNS || (r === ROWS && !fades) ? unit(add(mul(n, 0.3), rim)) : n;
     });
     return [front, back];
@@ -68,7 +69,7 @@ export async function fringePaint({ wide, low, end, colours: { base, deep, line,
   const [W, H] = [2 * wide * MM, (TOP - low) * MM];
   const [x, y] = [(theta) => (theta + wide) * MM, (rise) => (TOP - rise) * MM];
   const draw = (content) => svg(1024, 1024, `<svg width="1024" height="1024" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${content}</svg>`);
-  const stroke = ([theta, from, to, thick]) => { const n = 6; return ink(Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return [x(theta * (1 - 0.10 * t * t)), -y(lerp(from, to, t))]; }), (t) => thick * (1 - smooth(0.35, 1, t)) + 0.05, line); };
+  const stroke = ([theta, from, to, thick]) => { const n = 14; return ink(Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return [x(theta * (1 - 0.10 * t * t)), -y(lerp(from, to, t))]; }), (t) => thick * smooth(-0.05, 0.22, t) * (1 - smooth(0.45, 1, t)) + 0.04, line); };
   const [from, to] = fade ? [(y(end) - fade[1]) / H, y(end) / H] : [1, 1];
   const map = draw(`<defs>${fade ? linearGradient("f", [[0, base], [clamp(from), base], [clamp(to), fade[0]], [1, fade[0]]]) : ""}</defs><rect width="${W}" height="${H}" fill="${fade ? "url(#f)" : base}"/>
     ${shades.map(([a, b, rise]) => `<path d="M${x(a)} ${y(rise)}Q${x(lerp(a, b, 0.35))} ${y(lerp(rise, end, 0.6))} ${x(b)} ${H}H${x(a)}Z" fill="${deep}"/>`).join("")}${lines.map(stroke).join("")}`);
