@@ -232,11 +232,12 @@ const CURTAIN = {
     const look = { free: [0.45, 0.75], tail: 0.56, point: 1.12, rows: 34, columns: 12, ring: RING_LOW };
     wearMane(hair.front, `far${name}`, sideAt, { ...look, s: 1.46, half: 0.27, y: 1.262 - 0.006 * n, sway: 0.10, turn: 0.6, curl: 0.20, flick: 0.014, lift: slope(0.004, 0.0125), box: hairBox(5), skin: rear });
     // It follows her cheek, goes in under her jaw and turns out at its tip. On her right its root closes the parting.
-    const tucked = (u, v) => slope(0.0065, 0.0105)(u, v) - 0.020 * smooth(0.50, 0.80, v);
-    wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.20, half: 0.21, lean: n ? -0.34 : -0.14, y: 1.264 - 0.012 * n, sway: 0.10, turn: 0.2, curl: -0.10, flick: 0.014, lift: tucked, box: hairBox(4), skin: front });
+    // Its front edge stays over the skin of her temple, so that its line never breaks.
+    const tucked = (u, v) => slope(0.0065, 0.0070)(u, v) + 0.0060 * (1 - u) ** 2 * smooth(0.30, 0.44, v) * smooth(0.80, 0.62, v) - 0.020 * smooth(0.56, 0.84, v);
+    wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.18 + 0.05 * n, half: 0.225, lean: n ? -0.34 : -0.14, y: 1.264 - 0.012 * n, sway: 0.10, turn: 0.2, curl: -0.10, flick: 0.014, lift: tucked, box: hairBox(4), skin: front });
   }
   // The long one in front of her right shoulder.
-  const LONG = [onHead(-1.00, 1.36, 0.003), onHead(-1.10, 1.00, 0.0115), onHead(-1.17, 0.66, 0.0135), onHead(-1.21, 0.34, 0.0135), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
+  const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
   // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
   const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6 });
   wearLock(hair.back, "long0", LONG, { wide: 0.034, thick: 0.0085, root: 0.35, belly: 0.30, tail: 0.36, point: 0.95, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
@@ -429,22 +430,23 @@ for (let c = 0; c < CHAINS; c++) {
   const names = chainDrops(c).map((d, k) => bone(`${chainName(c)}_${k}`, k ? `${chainName(c)}_${k - 1}` : back ? HIPS : theta < PI ? "Lap_L" : "Lap_R", skirtPoint(theta, d, 0.01, FLARE)));
   springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: back && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
 }
+/** Cloth falls from her hips and opens only further down: how much less it stands off at her sides. */
+const slim = (theta, d, much) => much * sin(theta) ** 2 * smooth(0.0, 0.10, d) * smooth(0.40, 0.20, d);
 const LAPPED = 0.016; // how far each half goes past the middle of her back
 const TURNS = 4; // folds in each half
 const foldOf = (u) => cos(u * PI * 2 * TURNS + 0.5);
 /** `u` from the front edge to the slit behind, `v` from waist to hem. */
 const panelAt = (side, u, v, extra = 0) => {
-  const long = 0.300 + 0.022 * smooth(0.10, 0.0, u) - 0.012 * sin(PI * min(1, u / 0.5)) + 0.245 * smooth(0.44, 0.90, u) - 0.060 * smooth(0.90, 1, u);
+  const long = 0.300 + 0.022 * smooth(0.10, 0.0, u) - 0.012 * sin(PI * min(1, u / 0.5)) + 0.150 * smooth(0.28, 0.60, u) + 0.095 * smooth(0.55, 0.90, u) - 0.040 * smooth(0.90, 1, u);
   const d = v * long;
   const open = 0.03 + 0.66 * smooth(0.02, 0.30, d) + 0.25 * max(0, d - 0.25);
-  // Behind, one half lies over the other as far as her knees; from there they part in a curve.
-  const part = smooth(0.36, 0.50, d) ** 1.4;
-  const middle = PI + lerp(LAPPED, -0.034, part) / lerp(0.10, 0.20, smooth(0, 0.35, d));
+  // Behind, one half lies over the other in a straight flap, down to the hem.
+  const middle = PI + LAPPED / lerp(0.10, 0.20, smooth(0, 0.35, d));
   const theta = side * lerp(open, middle, u);
   const free = max(0, d - 0.02);
   // A fold is a round ridge and a narrow valley.
   const wave = foldOf(u);
-  const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d) + side * 0.004 * smooth(0.86, 0.95, u) * (1 - part);
+  const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d) + (side > 0 ? 0.0065 * smooth(0.80, 0.91, u) - 0.0015 * smooth(0.95, 1, u) : -0.0040 * smooth(0.84, 0.92, u)) * smooth(0.02, 0.10, d) - slim(theta, d, 0.014);
   return { theta, d, pos: skirtPoint(theta, d, 0.0078 + 0.004 * smooth(0, 0.06, d) + fold + extra, FLARE) };
 };
 const panelSkin = (p) => lapSkin(p.theta, p.d);
@@ -453,11 +455,15 @@ const panels = [1, -1].map((side) => {
   const make = (extra, way) => sheet(54, 14, (u, v) => { const p = panelAt(side, u, v, extra); return { pos: p.pos, uv: [side > 0 ? 0.5 + u / 2 : 0.5 - u / 2, 0.004 + 0.992 * v], skin: panelSkin(p) }; }, (p) => mul(outwards(p), way));
   return { side, outer: make(0.0010, 1), inner: make(-0.0010, -1) };
 });
-for (const { side } of panels) pipes.push(piping([...steps(12, (t) => [0, 0.03 + 0.97 * t]), ...steps(54, (t) => [t, 1]).slice(1), ...steps(8, (t) => [1, 1 - (side > 0 ? 0.30 : 0.13) * t]).slice(1)].map(([u, v]) => { const p = panelAt(side, u, v); return { at: p.pos, out: direction(p.theta), skin: panelSkin(p) }; }), 0.0022, 5));
+// The half that lies on top is faced with its own black along its edge, so that no lining shows in the seam.
+const atEdge = (p) => (tri) => tri.every((v) => p.uv[v][0] > 0.5 + 0.957 / 2);
+const facing = panels.filter((p) => p.side > 0).map((p) => { const strip = subset(p.inner, atEdge(p.inner)); return { ...strip, uv: strip.uv.map(([u]) => [u, 0.5]) }; });
+const linings = panels.map((p) => (p.side > 0 ? subset(p.inner, (tri) => !atEdge(p.inner)(tri)) : p.inner));
+for (const { side } of panels) pipes.push(piping([...steps(12, (t) => [0, 0.03 + 0.97 * t]), ...steps(54, (t) => [t, 1]).slice(1).filter(([u]) => side > 0 || u < 0.96)].map(([u, v]) => { const p = panelAt(side, u, v); return { at: p.pos, out: direction(p.theta), skin: panelSkin(p) }; }), 0.0022, 5));
 
 // ---- the pleated skirt under it, with lace at its hem
 const PLEATS = 26;
-const underAt = (theta, d, pleat) => skirtPoint(theta, d, 0.0005 + 0.034 * max(0, d - 0.02) * pleat + 0.010 * smooth(0.80, 0.97, cos(theta)) * smooth(0.02, 0.16, d), FLARE * 0.80);
+const underAt = (theta, d, pleat) => skirtPoint(theta, d, 0.0005 + 0.034 * max(0, d - 0.02) * pleat + 0.010 * smooth(0.80, 0.97, cos(theta)) * smooth(0.02, 0.16, d) - slim(theta, d, 0.010), FLARE * 0.80);
 const under = sheet(PLEATS * 5, 6, (u, v, c) => {
   const theta = (u + 0.5) * 2 * PI;
   const d = v * 0.272;
@@ -1088,7 +1094,7 @@ const meshes = [
   ] },
   { name: "Body", parts: [
     ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band, ...stops], "linen"), ...wear([...jabot, ...laceCuffs, hemLace], "lace"), ...wear(coat.part, "coat"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),
-    ...wear(lapels, "lapel"), ...wear(underLapels.map((p) => ({ ...p, uv: p.uv.map(([u, v]) => [0.54 + 0.06 * u, 0.64 + 0.32 * v]) })), "lining"), ...wear(panels.map((p) => p.outer), "panels"), ...wear(panels.map((p) => p.inner), "lining"), ...wear(under, "under"), ...wear(sash, "sash"), ...wear(tails, "tails"), ...wear(petals, "petal"),
+    ...wear(lapels, "lapel"), ...wear(underLapels.map((p) => ({ ...p, uv: p.uv.map(([u, v]) => [0.54 + 0.06 * u, 0.64 + 0.32 * v]) })), "lining"), ...wear(panels.map((p) => p.outer), "panels"), ...wear(facing, "panels"), ...wear(linings, "lining"), ...wear(under, "under"), ...wear(sash, "sash"), ...wear(tails, "tails"), ...wear(petals, "petal"),
     ...wear(sleeves, "sleeves"), ...wear(caps, "shoulders"), ...wear([...cuffs.map((c) => ({ ...c, uv: c.uv.map(([u, v]) => [u, 1 - v]) })), ...boots.map((b) => b.cuff)], "trim"), ...wear([...underCaps, ...cuffLinings, ...boots.map((b) => b.lining)], "collarLining"),
     ...wear(boots.map((b) => b.outer), "boots"), ...wear(boots.flatMap((b) => b.straps), "boots"), ...wear(boots.flatMap((b) => b.soles), "soles"), ...wear(pipes, "pipes"), ...wear(silver.filter((p) => !isHead(p)), "silver"), ...wear(small.filter((p) => !isHead(p)), "small"),
   ] },
@@ -1097,7 +1103,7 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.93, bust: 0.016 });
+const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.93, bust: 0.016 });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.86, wide: 0.86 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
