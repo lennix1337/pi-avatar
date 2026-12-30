@@ -1,4 +1,4 @@
-"""O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Corpo livre")."""
+"""O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Free body")."""
 
 from __future__ import annotations
 

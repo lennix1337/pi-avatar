@@ -358,7 +358,7 @@ priv const REMEMBERED_S: f64 = 57_600.0
 priv const TASK_MAX: u64 = 40
 /// `left`: quando saiu do quadro; 0 enquanto trabalha.
 struct Member { name: str, tasks: Vec<str>, steps: Vec<str>, left: f64 = 0.0 }
-/// Cada agente do quadro vira um pequeno espírito de luz perto dela (PROTOCOL.md, "Vida dela"). `waits`: quem espera por ele, e o quê.
+/// Cada agente do quadro vira um pequeno espírito de luz perto dela (PROTOCOL.md, "Her life"). `waits`: quem espera por ele, e o quê.
 pub struct Crew { known: Vec<Member> = [], waits: Vec<(str, str)> = [], seen_at: f64 = 0.0, message: J }
 pub fn Crew.new() -> Crew { Crew { message: obj([("t", js("crew")), ("spirits", .Arr([]))]) } }
 

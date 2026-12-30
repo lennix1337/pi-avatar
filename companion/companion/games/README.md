@@ -1,29 +1,31 @@
-# Jogos
+# Games
 
-Ela joga qualquer jogo que fale o [protocolo aberto da Neuro](https://github.com/VedalAI/neuro-sdk/blob/main/API/SPECIFICATION.md) (MIT): o jogo diz o que está acontecendo e quais ações existem, ela escolhe, o jogo confere e executa. O jogo é o cliente; ela é o servidor. Jogo novo não muda nada no código dela.
+She plays any game that speaks [Neuro's open protocol](https://github.com/VedalAI/neuro-sdk/blob/main/API/SPECIFICATION.md) (MIT): the game says what is happening and which actions exist, she chooses, the game checks and executes. The game is the client; she is the server. A new game changes nothing in her code.
 
 ```
-jogo, mod ou página no PC ──ws──► neuro.py (a porta) ──► player.py (decide a jogada) ──► a fala sai pela voz de sempre
+game, mod or page on the PC ──ws──► the games port ──► decides the move ──► the line comes out in her usual voice
 ```
 
-- A decisão usa o mesmo modelo da conversa, em outro processo: conversar não atrasa o jogo, e jogar não atrasa a conversa.
-- Cada jogada é uma sessão nova, com os 12 últimos avisos do jogo. O custo não cresce com a partida.
-- Sem resposta em 14 s (7 s ou 4 s se o jogo declarou pressa), ou com o modelo fora do ar, sai uma jogada permitida qualquer.
-- Texto de jogo é dado. Só chega a quem decide a jogada, que não tem ferramenta. A conversa recebe nome, última jogada, a opinião dela sobre quem está ganhando, falas e placar, sem colchetes.
-- O placar fica em `jogos.json`, na pasta de perfil: uma linha por jogo.
+Both halves are in `companion/blood/jogos.blood`. The Python files in this folder do the same for the older program; the pages in `paginas/` serve both.
 
-## Ligar
+- The decision uses the same model as the conversation, in another process: talking does not delay the game, and playing does not delay the talk.
+- Each move is a new session, with the game's last 12 messages. The cost does not grow with the match.
+- With no answer in 14 s (7 s or 4 s if the game declared a hurry), or with the model down, any allowed move goes out.
+- Text from a game is data. It reaches only the one that decides the move, which has no tools. The conversation gets the name, the last move, her opinion on who is winning, lines and the score, without brackets.
+- The score is in `jogos.json`, in the profile folder: one line per game.
 
-1. Na máquina do cérebro, em `companion.json`: `"remote": {"games_port": 47802}`. A porta abre no endereço de `remote.host` e só aceita aparelhos do mesmo dono na rede Tailscale. Página de outro site é recusada. Reinicie o serviço.
-2. No PC, para jogos instalados e mods, a variável de ambiente `NEURO_SDK_WS_URL` com `ws://<remote.host>:47802`. Feche e abra o jogo (ou a Steam) depois de criar a variável.
+## Turning it on
 
-As páginas desta pasta não precisam do passo 2: abra `http://<remote.host>:47802/lig-4`, ou peça "joga lig 4 comigo".
+1. On the brain's machine, in `companion.json`: `"remote": {"games_port": 47802}`. The port opens on the address of `remote.host` and accepts only devices of the same owner on the Tailscale network. A page from another site is refused. Restart the service.
+2. On the PC, for installed games and mods, the environment variable `NEURO_SDK_WS_URL` with `ws://<remote.host>:47802`. Close and open the game (or Steam) after you create the variable.
 
-Durante o jogo, ele pode falar com ela: "vai na esquerda", "para de jogar", "joga de novo", "quem está ganhando?". Com dois jogos abertos, ela joga um por vez: "joga o Lig 4".
+The pages in this folder do not need step 2: open `http://<remote.host>:47802/lig-4`, or ask "joga lig 4 comigo".
 
-## Fazer um jogo novo
+During the game he can talk to her: "vai na esquerda", "para de jogar", "joga de novo", "quem está ganhando?". With two games open she plays one at a time: "joga o Lig 4".
 
-Um arquivo em `paginas/` já é um jogo: o `<title>` vira o nome, entra nas telas dela e abre pela voz. Este é inteiro, `paginas/par-ou-impar.html`:
+## Making a new game
+
+A file in `paginas/` is already a game: the `<title>` becomes the name, it joins her screens and opens by voice. The service reads the folder when it starts. This one is complete, `paginas/par-ou-impar.html`:
 
 ```html
 <!doctype html><meta charset="utf-8"><title>Par ou ímpar</title>
@@ -58,32 +60,32 @@ document.getElementById('dedos').append(...[0, 1, 2, 3, 4, 5].map((n) => Object.
 </script>
 ```
 
-Para um jogo que já existe, o adaptador faz o mesmo de dentro dele, em qualquer linguagem: há SDK pronto para Unity, Godot, JavaScript, Python, C#, Java, Lua, Rust, C++, Ren'Py, GameMaker e RPG Maker na [lista do projeto](https://github.com/VedalAI/neuro-sdk#community-maintained).
+For a game that already exists, the adapter does the same from inside it, in any language: there are ready SDKs for Unity, Godot, JavaScript, Python, C#, Java, Lua, Rust, C++, Ren'Py, GameMaker and RPG Maker in the [project's list](https://github.com/VedalAI/neuro-sdk#community-maintained).
 
-O que faz ela jogar bem:
+What makes her play well:
 
-- Escreva a situação em palavras, com o que uma pessoa veria de relance ("o outro fecha quatro na 3"). Ela lê mal um desenho.
-- Dê decisões, não reflexos: uma jogada leva de 1 a 6 s. Em jogo de ação, ela escolhe o objetivo e o adaptador mexe o boneco.
-- Recuse com o motivo e as opções válidas: ela tenta de novo na hora.
-- Use `ephemeral_context: true` quando mandar o estado inteiro a cada jogada, e `silent: true` no que não merece comentário.
-- Conte o fim da partida, contra quem foi e quem ganhou, com `silent: false`. É daí que sai o placar.
+- Write the situation in words, with what a person would see at a glance ("o outro fecha quatro na 3"). She reads a drawing badly.
+- Give decisions, not reflexes: a move takes 1 to 6 s. In an action game, she picks the goal and the adapter moves the character.
+- Refuse with the reason and the valid options: she tries again at once.
+- Use `ephemeral_context: true` when you send the whole state on every move, and `silent: true` for what deserves no comment.
+- Tell the end of the match, against whom it was and who won, with `silent: false`. The score comes from there.
 
-O `paginas/lig-4.html` é o exemplo completo, com reconexão. O Minecraft não passa por aqui: a ordem dele vai direto ao corpo (`remote/game.py`), sem uma chamada de modelo no meio, e a etiqueta é a mesma, `[jogo:...]`.
+`paginas/lig-4.html` is the complete example, with reconnection. Minecraft does not go through here: its order goes straight to the body (`companion/jogo/minecraft.mjs`, called from `jogos.blood`), without a model call in between, and the tag is the same, `[jogo:...]`.
 
-## Jogos que já têm integração pública
+## Games that already have a public integration
 
-Conferidos no GitHub em 29/12/2026, sem instalar. Nenhum foi testado com ela. Todos pedem o próprio jogo, comprado.
+Checked on GitHub on 2026-12-29, without installing. None was tested with her. All of them need the game itself, bought.
 
-| Jogo | Integração | Como vem |
+| Game | Integration | How it comes |
 |---|---|---|
-| Inscryption | [VedalAI/neuro-inscryption](https://github.com/VedalAI/neuro-inscryption) | pronto para baixar, com BepInEx |
-| Cyberpunk 2077 | [VedalAI/neuro-cyberpunk](https://github.com/VedalAI/neuro-cyberpunk) | pronto para baixar, plugin RED4ext |
-| Slay the Spire 2 | [VedalAI/neuro-sts2](https://github.com/VedalAI/neuro-sts2) | compilar, .NET 9 |
-| Hollow Knight | [VedalAI/neuro-hollow-knight](https://github.com/VedalAI/neuro-hollow-knight) | compilar, .NET 8 e BepInEx |
-| Pokémon Platinum | [VedalAI/neuro-pokemon-platinum](https://github.com/VedalAI/neuro-pokemon-platinum) | script do BizHawk e Node; só as batalhas |
-| Balatro | [VX1D/neuro-sdk-neuratro](https://github.com/VX1D/neuro-sdk-neuratro) | da comunidade, pronto para baixar |
-| The Farmer Was Replaced | [pandapanda135/NeuroTFWRIntegration](https://github.com/pandapanda135/NeuroTFWRIntegration) | da comunidade, pronto para baixar, com BepInEx |
-| Monkey Island | [quarkboy/neuro-scumm](https://github.com/quarkboy/neuro-scumm) | da comunidade, pronto para baixar |
-| DOOM e DOOM II | [quarkboy/evil-boom](https://github.com/quarkboy/evil-boom) | da comunidade, pronto para baixar; o robô mira e anda, ela dá as ordens |
+| Inscryption | [VedalAI/neuro-inscryption](https://github.com/VedalAI/neuro-inscryption) | ready to download, with BepInEx |
+| Cyberpunk 2077 | [VedalAI/neuro-cyberpunk](https://github.com/VedalAI/neuro-cyberpunk) | ready to download, RED4ext plugin |
+| Slay the Spire 2 | [VedalAI/neuro-sts2](https://github.com/VedalAI/neuro-sts2) | to compile, .NET 9 |
+| Hollow Knight | [VedalAI/neuro-hollow-knight](https://github.com/VedalAI/neuro-hollow-knight) | to compile, .NET 8 and BepInEx |
+| Pokémon Platinum | [VedalAI/neuro-pokemon-platinum](https://github.com/VedalAI/neuro-pokemon-platinum) | BizHawk script and Node; battles only |
+| Balatro | [VX1D/neuro-sdk-neuratro](https://github.com/VX1D/neuro-sdk-neuratro) | from the community, ready to download |
+| The Farmer Was Replaced | [pandapanda135/NeuroTFWRIntegration](https://github.com/pandapanda135/NeuroTFWRIntegration) | from the community, ready to download, with BepInEx |
+| Monkey Island | [quarkboy/neuro-scumm](https://github.com/quarkboy/neuro-scumm) | from the community, ready to download |
+| DOOM and DOOM II | [quarkboy/evil-boom](https://github.com/quarkboy/evil-boom) | from the community, ready to download; the bot aims and walks, she gives the orders |
 
-De graça e já com o protocolo: [Neuro's Canvas](https://github.com/Kaya-Kaya/neuro-canvas), um quadro em que ela desenha (`pip install neuro-canvas`). O repositório [neuro-buckshotroulette-reference](https://github.com/VedalAI/neuro-buckshotroulette-reference) é só leitura: não vem completo. Integração feita como extensão de um site `https` não alcança este endereço, porque o navegador bloqueia `ws://` ali.
+Free and already with the protocol: [Neuro's Canvas](https://github.com/Kaya-Kaya/neuro-canvas), a board where she draws (`pip install neuro-canvas`). The repository [neuro-buckshotroulette-reference](https://github.com/VedalAI/neuro-buckshotroulette-reference) is for reading only: it is not complete. An integration made as an extension of an `https` site cannot reach this address, because the browser blocks `ws://` there.

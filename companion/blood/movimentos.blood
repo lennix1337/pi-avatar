@@ -1,4 +1,4 @@
-/// O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Corpo livre").
+/// O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Free body").
 namespace cerebro
 
 priv const KEEP: u64 = 30              // movimentos guardados

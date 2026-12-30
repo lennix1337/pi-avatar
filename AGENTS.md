@@ -3,7 +3,7 @@
 Rika: a VRM avatar that lives on your desktop. The pet is `blood-pet/`, written in [Blood](https://github.com/anomalyco/blood) 0.0.28.
 The previous one, in Rust, stays in the Git history up to #119 (`git show 15e054b:rune-pet/`).
 
-- `companion/`: brain and voice, in Python. `companion/PROTOCOL.md` is the contract with the bodies. Whoever changes a message changes both sides.
+- `companion/`: brain and voice. The always-on service is in Blood (`companion/blood/`, built by `montar.sh`); the older program is in Python. What she does goes into both. `companion/PROTOCOL.md` is the contract with the bodies. Whoever changes a message changes both sides.
 - `web/`: the panel. Both bodies read `models/`, `models/anim/` and `poses.json`. The `scripts/build-*.mjs` scripts generate them: change the script, not the file.
 
 ## Build and check
