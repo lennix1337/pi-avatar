@@ -98,7 +98,7 @@ function trouser(s, { from, to, rows, columns = 40, radius, gap = 0.01, ripple =
 }
 
 // ---- hair
-const hairPoints = [...pieces.HairFront.pos, ...pieces.HairLilac.pos, ...pieces.HairBack.pos];
+const hairPoints = [...pieces.HairFront.pos, ...pieces.Fringe.pos, ...pieces.HairLilac.pos, ...pieces.HairBack.pos];
 /** How far the hair reaches from a point along a direction. */
 const reachOf = (from, normal, width = 0.02) => hairPoints.reduce((far, p) => {
   const q = sub(p, from);
@@ -110,12 +110,12 @@ const HEAD = "J_Bip_C_Head";
 const AROUND = 48;
 /** What sits on her hair: rings at each of `lifts`, radians above the band; `room(up)` over the hair. Ring and column give a point, angle 0 is the front. */
 function crown(axis, lifts, room) {
-  const centre = add(baseBones.get(HEAD), [0, 0.108, -0.012]);
+  const centre = add(baseBones.get(HEAD), [0, 0.096, -0.012]);
   const front = unit(cross([1, 0, 0], axis));
   const left = cross(axis, front);
   const way = (a, up) => add(add(mul(front, cos(a) * cos(up)), mul(left, sin(a) * cos(up))), mul(axis, sin(up)));
   const rings = lifts.map((up) => {
-    let r = Array.from({ length: AROUND }, (_, i) => max(0.09, reachOf(centre, way((i / AROUND) * 2 * PI, up), 0.022)));
+    let r = Array.from({ length: AROUND }, (_, i) => max(0.08, reachOf(centre, way((i / AROUND) * 2 * PI, up), 0.022)));
     for (let k = 0; k < 5; k++) r = r.map((x, i) => max(x, (r.at(i - 1) + 2 * x + r[(i + 1) % AROUND]) / 4));
     for (let k = 0; k < 3; k++) r = r.map((x, i) => (r.at(i - 1) + 2 * x + r[(i + 1) % AROUND]) / 4);
     return r.map((x) => x + room(up));

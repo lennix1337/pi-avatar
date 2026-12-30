@@ -2,7 +2,7 @@
 // where they are. What lies further out moves as much as the skin under it, so that cloth keeps its distance.
 import { along, smooth } from "./pano.mjs";
 
-const { hypot, min, exp, abs, sign } = Math;
+const { hypot, min, max, exp, abs, sign } = Math;
 
 /**
  * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `waist`; `bust`: how far forward, in metres.
@@ -33,4 +33,19 @@ export function figure({ hips, thighs, calves, ankles, waist, bust }) {
     return [x + sign(px) * breast * 0.32, y - breast * 0.12, z + breast];
   };
   return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map(move) }));
+}
+
+const EYES = 1.37;
+/**
+ * Her head next to her face. The sample has a tall skull, and hair over it makes a wall of a forehead: on a sheet, from her eyes to the
+ * top of her hair there are 1.95 times what there is between her pupils. `high`: what is left of the height above her brows; `wide`: of
+ * the width of her hair. Moves a mesh by its name, a point, and the ball that keeps hair out of her head.
+ */
+export function crown({ high, wide }) {
+  const from = { Face: [1.395, 1.43], Hair: [1.12, 1.25], Body: [1.33, 1.37] };
+  const point = ([x, y, z], [low, full] = from.Hair) => {
+    const up = max(0, y - EYES - 0.015);
+    return [x * (1 - (1 - wide) * smooth(low, full, y)), y - (1 - high) * up * smooth(0, 0.045, up), z];
+  };
+  return { point, parts: (name, parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => point(q, from[name])) })) };
 }

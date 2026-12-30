@@ -10,7 +10,7 @@ import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, in
 import { measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
-import { figure } from "./figura.mjs";
+import { crown, figure } from "./figura.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -75,20 +75,20 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.16]],
-  eye: { wide: 1.06, high: 1.06, slant: 0.085, brow: 3.0 },
+  eye: { wide: 1.12, high: 1.19, slant: 0.085, brow: 4.4 },
   mouth: { narrow: 0.62, down: 7 },
   short: 0.06,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
   iris: {
-    wide: 1, high: 1.1, up: 0.3, size: [11.2, 13.4], pupil: 0.20,
+    wide: 1.06, high: 1.2, up: 0.5, size: [12.3, 15.0], pupil: 0.20,
     colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
     light: (rx, ry) => `<ellipse cx="${-rx * 0.62}" cy="${-ry * 0.50}" rx="2.9" ry="3.0" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.6 -.5l-.7 1.9l-2.5 .4Z" fill="#fff"/>`,
   },
   lash: {
     colour: "#35293a", thick: 3.0, wing: [5.6, 0.2], outer: 0.70, points: [0.36, 0.46],
     hairs: [[0.05, 3.4, -2.6, 0.95], [0.16, 3.6, -2.6, 0.95], [0.30, 2.2, -1.4, 0.7], [0.93, 1.8, 3.4, 0.9]],
-    above: [[[30.5, 84.6], [33.6, 86.3], [37.0, 86.7]], [[43.5, 86.4], [45.2, 88.2], [45.8, 89.8]]],
+    above: [[[30.0, 86.4], [33.3, 88.1], [37.0, 88.5]], [[43.8, 88.2], [45.6, 90.0], [46.2, 91.6]]],
   },
   brow: { colour: "#94829f", thick: 1.6, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
@@ -465,7 +465,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   for (let k = 1; k < 16; k++) { const theta = 0.12 + (k / 16) * (2 * PI - 0.24); if (abs(theta - PI) < 0.35) continue; const p = beltPoint(theta, 0.996, 0.0072); gold.push(gem(p.at, p.out, up, 0.0036, 0.0058, 0.0020, p.skin, undefined, 4, 2)); }
 }
 // How far the hair reaches from a point along a direction, so that ornaments sit on top of it.
-const hairPoints = [...locks.front, ...locks.back].flatMap((h) => h.pos);
+const hairPoints = [...locks.curtain, ...locks.front, ...locks.back].flatMap((h) => h.pos);
 const hairGold = [];
 const hairGems = [];
 const reachOf = (from, normal, width = 0.02) => max(...hairPoints.map((p) => {
@@ -853,6 +853,7 @@ const shared = {
   hairGold: material("HairPins", "gold", METAL),
   hairGems: material("HairPinGems", "small", JEWEL),
   hairFront: material("HairFront", "hair", HAIR),
+  fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight" }),
   hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outlineColour: "#4c4269" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),
   hairBack: material("HairBack", "hair", HAIR),
@@ -885,11 +886,14 @@ const meshes = [
     ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.map((s) => s.lining), "sleeveLining"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
-  { name: "Hair", parts: [...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
+  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
   // Her chest as it is under the clothes, for the outfits that are cut on it. Nothing draws it.
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
 const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.90, waist: 0.95, bust: 0.010 });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
+const head = crown({ high: 0.8, wide: 0.93 });
+for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
+for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
 writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames });

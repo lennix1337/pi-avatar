@@ -6,7 +6,8 @@
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
-import { figure } from "./figura.mjs";
+import { crown, figure } from "./figura.mjs";
+import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -143,6 +144,8 @@ const wearLock = (list, name, points, options) => { list.push(...lock(points, op
 /** A hair or two that came loose, along points. */
 const wisp = (points, wide, skin) => { const middle = []; return sheet(4, 5 * (points.length - 1), (u, v) => { const c = curve(points, v); const a = u * 2 * PI; const r = wide * sin(PI * (0.10 + 0.90 * v)) ** 0.8; middle.push(c); return { pos: add(c, [cos(a) * r, sin(a) * r * 0.5, sin(a) * r]), uv: [0.004, 0.02], skin: skin(c[1]) }; }, (p, i) => sub(p, middle[i])); };
 const still = () => [[HEAD, 1]];
+/** Her fringe, for `fringe` and `fringePaint`. */
+const CURTAIN = { slits: [[-0.92, 0, 0], [-0.54, 0.016, 0.0026], [-0.24, 0.024, 0.0030], [0.10, 0.015, 0.0022], [0.44, 0.026, 0.0030], [0.92, 0, 0]], hem: (theta) => -0.085 - 0.10 * theta ** 2, low: -0.26, lift: 0.009 };
 {
   // Under all of it, close to her head, what the locks leave open.
   hair.back.push(sheet(32, 7, (u, v) => {
@@ -201,23 +204,11 @@ const still = () => [[HEAD, 1]];
   const top = onHead(0.6, 1.50);
   for (const [dx, dy, dz, wide] of [[-0.022, 0.014, 0.012, 0.0090], [-0.026, 0.007, 0.004, 0.0055]]) wearLock(hair.front, "stray", [add(top, [0.004, -0.010, 0]), add(top, [dx * 0.10, dy * 0.45, 0]), add(top, [dx * 0.50, dy * 0.95, dz * 0.5]), add(top, [dx * 1.15, dy * 0.85, dz])], { wide, thick: wide * 0.4, root: 0.8, belly: 0.3, tail: 0.35, rows: 14, columns: 4, box: hairBox(1), skin: still });
 
-  // The fringe: nine locks from the parting, wide, middling and thin. Each has its own depth, turns to a side and ends in one point.
-  const fringe = Object.fromEntries([["R", -0.6, 1.7], ["M", 0, 1.5], ["L", 0.6, 1.85]].map(([name, theta, stiffness]) => [name, hang(`Fringe${name}`, [1.2, 0.6, 0.2, -0.3].map((rise) => onHead(theta, rise)), [1.450, 1.425, 1.400, 1.372], { stiffness, radius: 0.010, soft: 0.6 })]));
-  [
-    // [group, width, picture, path of [theta, rise, lift]]
-    ["R", 0.034, 0, [[0.02, 1.34, -0.003], [-0.34, 1.08, 0.004], [-0.64, 0.70, 0.007], [-0.80, 0.30, 0.007], [-0.84, -0.02, 0.006], [-0.72, -0.32, 0.006]]],
-    ["R", 0.048, 2, [[0.08, 1.30, -0.003], [-0.12, 1.04, 0.010], [-0.34, 0.70, 0.014], [-0.48, 0.36, 0.013], [-0.58, 0.08, 0.011], [-0.80, -0.14, 0.008]]],
-    ["R", 0.013, 1, [[0.04, 1.20, -0.003], [-0.16, 0.92, 0.012], [-0.31, 0.60, 0.019], [-0.39, 0.30, 0.018], [-0.43, 0.06, 0.015], [-0.60, -0.10, 0.013]]],
-    ["M", 0.029, 3, [[0.10, 1.26, -0.003], [0.00, 1.00, 0.003], [-0.11, 0.66, 0.005], [-0.20, 0.34, 0.005], [-0.28, 0.10, 0.005], [-0.46, -0.06, 0.005]]],
-    ["M", 0.015, 1, [[0.11, 1.18, -0.003], [0.06, 0.90, 0.014], [-0.03, 0.58, 0.020], [-0.08, 0.24, 0.018], [-0.09, -0.08, 0.014], [-0.22, -0.38, 0.010]]],
-    ["M", 0.044, 0, [[0.13, 1.28, -0.003], [0.12, 1.00, 0.008], [0.13, 0.66, 0.012], [0.10, 0.36, 0.012], [0.03, 0.12, 0.010], [-0.17, -0.07, 0.008]]],
-    ["L", 0.031, 2, [[0.17, 1.24, -0.003], [0.28, 0.98, 0.003], [0.38, 0.64, 0.006], [0.41, 0.34, 0.006], [0.35, 0.10, 0.006], [0.16, -0.05, 0.005]]],
-    ["L", 0.012, 1, [[0.18, 1.20, -0.003], [0.36, 0.92, 0.013], [0.51, 0.58, 0.018], [0.55, 0.28, 0.017], [0.50, 0.06, 0.014], [0.35, -0.08, 0.012]]],
-    ["L", 0.039, 3, [[0.18, 1.32, -0.003], [0.44, 1.06, 0.009], [0.68, 0.70, 0.013], [0.77, 0.36, 0.012], [0.72, 0.08, 0.010], [0.53, -0.12, 0.008]]],
-    ["L", 0.018, 1, [[0.22, 1.30, -0.003], [0.56, 1.04, 0.006], [0.84, 0.66, 0.009], [0.92, 0.28, 0.009], [0.86, -0.12, 0.007], [0.68, -0.50, 0.007]]],
-  ].forEach(([group, wide, k, path], i) => {
-    wearLock(hair.front, `fringe${i}`, path.map((p) => onHead(...p)), { wide, thick: max(0.0032, wide * 0.20), root: 0.30, belly: 0.52, tail: 0.60, point: 1.7, twist: i % 2 ? 0.25 : -0.2, rows: 30, columns: wide > 0.02 ? 9 : 6, ring: RING_LOW, box: hairBox(k), skin: fringe[group] });
-  });
+  // The fringe: a curtain with an even hem, cut by thin slits.
+  const groups = [["R", -0.6, 1.7], ["M", 0, 1.5], ["L", 0.6, 1.85]].map(([name, theta, stiffness]) => hang(`Fringe${name}`, [1.2, 0.6, 0.2, -0.3].map((rise) => onHead(theta, rise)), [1.450, 1.425, 1.400, 1.372], { stiffness, radius: 0.010, soft: 0.6 }));
+  // Its sides swing apart from its middle, and all that lies between them follows both.
+  const swing = ([x, y]) => { const side = smooth(0.012, 0.055, abs(x)); return mixSkins([[groups[1](y), 1 - side], [groups[x < 0 ? 0 : 2](y), side]]); };
+  hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: swing });
 
   // Before each ear five locks that part from each other below her cheekbone: some turn to her face, some away from it.
   const JAW = 1.262;
@@ -282,13 +273,13 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.08, high: 1.06, slant: 0.075, brow: 2.0 },
+  eye: { wide: 1.12, high: 1.15, slant: 0.075, brow: 3.0 },
   mouth: { narrow: 0.70, down: 6 },
   short: 0.09,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
   iris: {
-    wide: 1, high: 1.08, up: 0.3, size: [11.5, 13.6], pupil: 0.17,
+    wide: 1.05, high: 1.16, up: 0.4, size: [12.3, 14.7], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
     // The light in her eye is a drop.
     light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
@@ -296,7 +287,7 @@ const FACE = {
   lash: {
     colour: "#1d1013", thick: 3.3, wing: [5.6, -2.2], outer: 0.74, points: [0.30, 0.38, 0.46],
     hairs: [[0.06, 3.0, -2.8, 1.0], [0.20, 4.2, -2.4, 1.0], [0.38, 4.6, -0.8, 1.0], [0.58, 4.8, 1.6, 1.0], [0.78, 3.8, 3.4, 1.05], [0.93, 1.8, 4.2, 1.0]],
-    above: [[[27.5, 84.0], [33.5, 86.6], [41.0, 87.2], [47.5, 86.4]]],
+    above: [[[27.0, 85.2], [33.4, 87.9], [41.4, 88.5], [48.2, 87.7]]],
   },
   brow: { colour: "#3b2a2e", thick: 1.5, arch: 1.4, tilt: 0.6 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
@@ -812,6 +803,11 @@ const shineColumn = (k, size, ring, dye, high, ovals) => {
   const FRONT = [[1, [[0.42, 1.02, 0.52]], [[0.40, 0, 1]]], [1, [], [[0.52, 0.3, 0.8], [0.68, 0.5, 0.5]]], [1, [[0.60, 0.08, 0.40]], []], [1, [[0.55, 1.02, 0.66]], [[0.50, 0.2, 0.7]]], [0.80, [[0.62, 1.02, 0.66], [0.30, 0.10, 0.50]], [[0.42, 0.3, 0.9]]], [0.82, [], []]];
   paint.hairFront = await picture(`${FRONT.map(([dye, lines], k) => lockColumn(k, size, dye, lines, k + 2, 5, [[0.30, 1.0], , [0.35, 1.0], , [0.25, 0.9]][k])).join("")}${insideColumn(6, size, true)}${insideColumn(7, size, false)}`);
   paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.026, ovals)).join("")}`);
+  Object.assign(paint, await fringePaint({
+    wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
+    lines: [[-0.54, -0.02, 0.50, 1.1], [-0.24, 0.02, 0.76, 1.2], [0.10, -0.01, 0.46, 1.1], [0.44, 0.02, 0.80, 1.2], [-0.70, 0.12, 0.60, 0.8], [0.27, 0.36, 0.90, 0.8]],
+    ovals: [[-0.62, 0.50, 1.1, 3.6], [-0.38, 0.52, 0.8, 2.2], [-0.10, 0.53, 1.4, 4.6], [-0.02, 0.49, 0.7, 2.0], [0.30, 0.52, 1.1, 3.4]],
+  }));
   paint.drip = await png(sharp(svg(128, 256, `<rect width="128" height="256" fill="${BLOOD.base}"/><rect width="38" height="256" fill="${BLOOD.deep}"/><ellipse cx="78" cy="192" rx="9" ry="17" fill="#fff"/>`)).removeAlpha());
 }
 
@@ -1064,6 +1060,7 @@ const shared = {
   silver: material("Silver", "silver", { made: "metal", alpha: "OPAQUE", shade: "#77708c", shift: 0, toony: 0.9, outline: 0.0005, outlineColour: "#17121c" }),
   small: material("GlassAndDrops", "small", { made: "cloth", alpha: "OPAQUE", shade: "#c9a3b0", shift: 0.2, toony: 0.85, outline: 0.0006, outlineColour: "#2c040c" }),
   hairFront: material("HairFront", "hairFront", { ...HAIR_LOOK, light: "hairFrontLight", alpha: "OPAQUE" }),
+  fringe: material("Fringe", "fringe", { ...HAIR_LOOK, light: "fringeLight", alpha: "OPAQUE" }),
   hairBack: material("HairBack", "hairBack", { ...HAIR_LOOK, light: "hairBackLight", alpha: "OPAQUE" }),
   drips: material("HairDrips", "drip", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
 };
@@ -1092,12 +1089,15 @@ const meshes = [
     ...wear(boots.map((b) => b.outer), "boots"), ...wear(boots.flatMap((b) => b.straps), "boots"), ...wear(boots.flatMap((b) => b.soles), "soles"), ...wear(pipes, "pipes"), ...wear(silver.filter((p) => !isHead(p)), "silver"), ...wear(small.filter((p) => !isHead(p)), "small"),
   ] },
   { name: "Hair", parts: [
-    ...wear(hair.back, "hairBack"), ...wear(hair.front, "hairFront"),
+    ...wear(hair.back, "hairBack"), ...wear(hair.curtain, "fringe"), ...wear(hair.front, "hairFront"),
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
 const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 0.98, ankles: 0.90, waist: 0.93, bust: 0.016 });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
+const head = crown({ high: 0.86, wide: 0.86 });
+for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
+for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
 writeVrm(output, {
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt.
