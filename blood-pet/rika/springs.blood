@@ -13,6 +13,8 @@ const FALL: f32 = 0.28
 /// model says it is: she falls and leaps, which the model never had to.
 const ROOT_BEND: f32 = 1.92
 const BEND: f32 = 0.61
+/// And a skirt at each of its joints: more would crumple its hem.
+const CLOTH_BEND: f32 = 0.55
 const LONG_WEIGHT: f32 = 1.5
 /// A light breeze, in the units of the springs' gravity, and what a gust adds to it.
 const HAIR_AIR: (f32, f32) = (0.07, 0.15)
@@ -21,6 +23,11 @@ const CLOTH_AIR: (f32, f32) = (0.05, 0.03)
 const PUFF_REACH: f32 = 0.16
 const PUFF_SEC: f32 = 1.1
 const MAX_PUFFS: u64 = 12
+/// When she turns, her skirt opens instead of winding around her legs: how much for the square of her speed, in radians a second, at each metre
+/// from her middle; the time it takes to follow, and the fastest that counts.
+const SPIN: f32 = 0.075
+const SPIN_LAG: f32 = 0.10
+const SPIN_MOST: f32 = 9.0
 
 @derive(Copy)
 pub struct Joint {
@@ -45,6 +52,7 @@ pub struct Joint {
     /// How much of her own way it is left behind by: a skirt goes with her, or a fall would turn it over her head.
     left: f32
     air: (f32, f32)
+    spin: f32
 }
 
 @derive(Copy)
@@ -69,6 +77,9 @@ pub struct SpringState {
     clock: f32 = 0.0
     walls: Vec<Wall> = []
     puffs: Vec<Puff> = []
+    /// Where her hips looked, and how fast they turn.
+    front: V3 = V3 {}
+    turning: f32 = 0.0
     /// The middle of her head in the world, this frame.
     pub head: V3 = V3 {}
 }
@@ -83,6 +94,8 @@ pub fn SpringState.blow(mut s: SpringState, at: V3, push: V3) {
     if s.puffs.len() == MAX_PUFFS { let _ = try s.puffs.remove(0) }
     s.puffs.push(Puff { at, push, age: 0.0 })
 }
+
+priv fn level(a: V3) -> V3 { v3(a.x, 0.0, a.z) }
 
 priv fn pushed(puffs: [Puff], head: V3, at: V3) -> V3 {
     let sum = ZERO
@@ -106,12 +119,14 @@ pub fn Springs.follow(s: Springs, mut state: SpringState, was: Springs, before: 
     state.pending = before.pending
     state.clock = before.clock
     state.puffs = before.puffs.clone()
+    state.front = before.front
+    state.turning = before.turning
 }
 
 /// Moves the loose bones of an already posed skeleton. `drift` is how far the whole window moved, and with a
 /// `floor` nothing hangs lower than that height.
-/// `turned`: bones whose resting pose is turned this frame, and by how much.
-pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], mut st: SpringState, mut world: [M4], mut turns: [Q], dt: f32, drift: V3, floor: Option<f32>) {
+/// `turned`: bones whose resting pose is turned this frame, and by how much. `hips`: where they are and how they are turned.
+pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], hips: (V3, Q), mut st: SpringState, mut world: [M4], mut turns: [Q], dt: f32, drift: V3, floor: Option<f32>) {
     let fresh = st.now.len() != s.joints.len()
     if fresh {
         st.now = Vec.filled(s.joints.len(), V3 {})
@@ -122,6 +137,13 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], m
         st.before[i] = st.before[i].sub(d)
         st.now[i] = st.now[i].sub(d)
     }
+    let front = level(hips.1.turn(v3(0.0, 0.0, 1.0))).unit_or(v3(0.0, 0.0, 1.0))
+    if dt > 0.0 && !fresh {
+        let speed = std.f32.atan2(st.front.cross(front).y, st.front.dot(front)) / dt
+        st.turning += (std.f32.clamp(speed, -SPIN_MOST, SPIN_MOST) - st.turning) * (1.0 - std.f32.exp(-dt / SPIN_LAG))
+    }
+    st.front = front
+    let opens = st.turning * st.turning
     st.pending = std.f32.min(st.pending + dt, 0.1)
     let steps: u64 = if fresh { SETTLE_STEPS } else { (st.pending / STEP + 0.01).to_u64() }
     if !fresh { st.pending -= steps.to_f32() * STEP }
@@ -167,7 +189,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], m
                 let breeze = j.air.0 + j.air.1 * blow
                 let air = v3(0.45 + 0.8 * sin(wave) + 0.35 * sin(wave * 2.3 + 1.0), 0.35 * sin(wave * 1.4 + 2.0), 0.8 * sin(wave * 0.73 + 2.0)).scale(breeze)
                 if st.puffs.len() > 0 { air = air.add(pushed(st.puffs, st.head, head)) }
-                let wind = air.scale(j.loose)
+                let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin))
                 let going = st.now[k].sub(st.before[k])
                 tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(axis.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
@@ -244,7 +266,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 // Without any drag it would ring for ever.
                 drag: if hair { mix(0.36, 0.17, long) } else { std.f32.clamp(real(j, "dragForce", 0.5), 0.12, 1.0) }
                 rush: if hair { 3.0 } else { 0.0 }
-                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else { std.f32.PI }
+                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else if skirt { CLOTH_BEND } else { std.f32.PI }
                 gravity: if bent { v3(0.0, -std.f32.max(power, least) * LONG_WEIGHT, 0.0) } else if power < least { v3(0.0, -least, 0.0) } else { vec3(j, "gravityDir", v3(0.0, -1.0, 0.0)).scale(power) }
                 radius: real(j, "hitRadius", 0.0)
                 first: first.to_u32()
@@ -253,6 +275,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 left: if hair { 0.8 } else if skirt { 0.3 } else { 0.6 }
                 loose: if hair { 0.35 + 0.65 * tip } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
+                spin: if skirt { SPIN } else { 0.0 }
             })
         }
     }

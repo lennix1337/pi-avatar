@@ -49,7 +49,7 @@ export default function inverno(kit) {
   for (const s of ["L", "R"]) {
     const arm = sleeve(s, {
       from: SLEEVE[0], to: SLEEVE[1], rows: 30,
-      radius: (out, bare) => along([[0.084, bare + 0.004], [0.14, max(bare + 0.010, 0.049)], [0.24, 0.052], [0.36, 0.051], [0.46, 0.050], [0.522, 0.052]], out),
+      radius: (out, bare) => along([[0.084, bare + 0.004], [0.14, max(bare + 0.010, 0.048)], [0.24, 0.044], [0.30, 0.042], [0.36, 0.044], [0.46, 0.042], [0.522, 0.046]], out),
       ripple: (a, out) => 0.0016 * sin(a * 4 + out * 26) * smooth(0.18, 0.28, out),
       sag: (out) => 0.006 * smooth(0.18, 0.4, out),
     });

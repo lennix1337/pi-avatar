@@ -5333,8 +5333,8 @@ float chega(vec3 onde) {
   #elif FEITO != EYE && FEITO != LASH
     vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz), olho = normalize(cameraPosition - vMundo);
     float frente = saturate(dot(n, olho)), ndl = dot(n, luzVem), pena = max(.012, .16 * (1. - shadingToonyFactor)), luz = smoothstep(-pena, pena, ndl + shadingShiftFactor);
-    // Nada faz sombra no rosto: qualquer borda rasgada ali parece osso. Ele escurece inteiro, do lado de l\xE1.
-    if (FEITO == FACE) luz = smoothstep(-.05, .05, ndl + .1);
+    // O rosto \xE9 de um tom s\xF3, para onde ela virar, como se desenha: qualquer borda de sombra ali parece osso. A sombra come\xE7a no pesco\xE7o.
+    if (FEITO == FACE) luz = 1.;
     else if (luz > 0.) luz = min(luz, chega(vMundo + n * (FEITO == HAIR && LIVRE > 0. ? .014 : .004) + luzVem * .002));
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os tra\xE7os da bochecha.

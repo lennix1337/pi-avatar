@@ -175,7 +175,9 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
         for q in mut out.scratch.turns { q = turn.mul(q) }
     }
     if m.bones[HEAD].node != rika.NONE { out.hair.head = out.scratch.world[m.bones[HEAD].node.to_u64()].point(rika.v3(0.0, 0.1, 0.0)) }
-    m.hair.step(m.nodes, out.scratch.draped, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    let hips = m.bones[0].node
+    let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
+    m.hair.step(m.nodes, out.scratch.draped, middle, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
     m.finish_frame(mut out)
 }
 
