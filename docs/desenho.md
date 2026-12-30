@@ -83,6 +83,8 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
 - A camada de dentro é mais escura e saturada.
 - Mechas vizinhas se sobrepõem até o meio e só se separam perto da ponta: a linha sobe do vão e morre ali.
+- No alto da cabeça não nasce mecha: o cabelo é uma capa lisa, cortada em 5 a 7 peças largas que se tocam até a cintura (`piece` em `scripts/neve/cabelo.mjs`). Mecha que sai do topo vira tira solta.
+- De perfil, a mecha ao lado do rosto fica entre o olho e a orelha e deixa os dois livres.
 - O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
 - Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
 - O último quarto da franja passa à cor da pele, e as linhas continuam por cima.

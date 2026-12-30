@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { add, along, cross, dot, lerp, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
+import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
 import { RING, HIPS, WAIST_Y, armSkin, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
@@ -66,12 +66,12 @@ const shaft = (() => {
   return { ...part, idx: part.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].every((k) => out[all[t + k]]); }) };
 })();
 /** Her leg under the boots, `room` away from the skin. */
-const calf = (room) => ({ ...shaft, pos: shaft.pos.map((p, i) => sub(p, mul(shaft.nor[i], 0.007 + 0.007 * smooth(0.24, 0.35, p[1]) + 0.012 * (1 - smooth(0.14, 0.19, p[1])) - room))) });
+const calf = (room) => ({ ...shaft, pos: shaft.pos.map((p, i) => sub(p, mul(shaft.nor[i], 0.0045 + 0.0085 * smooth(0.22, 0.35, p[1]) + 0.008 * (1 - smooth(0.12, 0.17, p[1])) - room))) });
 const legs = join(pick(skin, ([x, y]) => abs(x) < 0.2 && y < 0.98), calf(0));
 const arms = pick(skin, ([x, y]) => abs(x) > 0.085 && y > 1.1);
 const upper = join(chest, arms);
 
-const { waistRing, skirtPoint, top, sleeve, armAt, legAt } = measuring({ trunk, arms, legs, upper });
+const { waistRing, skirtPoint, top, sleeve, armAt, legAt } = measuring({ trunk, arms, legs, upper, hug: true });
 
 /** One leg of a pair of trousers, from the waist to `to`; both meet in the middle plane. `radius(y, bare)`, `gap`: room over the hips. */
 function trouser(s, { from, to, rows, columns = 40, radius, gap = 0.01, ripple = () => 0 }) {
@@ -161,6 +161,13 @@ async function unseen(drawn) {
 // ---------------------------------------------------------------- writing
 async function build(name) {
   const outfit = await (await import(`./roupas/${name}.mjs`)).default(kit);
+  // In front her skirts hang from the bones that turn at the crease of the hip, and over her thighs most of the cloth goes with them.
+  for (const part of outfit.parts) if (part.skin.some((skin) => skin.some(([joint]) => /^Skirt_[0167]_/.test(joint)))) part.skin = part.skin.map((skin) => mixSkins(skin.flatMap(([joint, w]) => {
+    const [, chain, k] = /^Skirt_([0167])_(\d)/.exec(joint) ?? [];
+    if (!chain) return [[[[joint, 1]], w]];
+    const lap = k === "1" ? (/[07]/.test(chain) ? 0.70 : 0.62) : 0;
+    return [[[[`SkirtFront_${chain}_${k}`, 1]], w * (1 - lap)], [[[chain < 2 ? "Lap_L" : "Lap_R", 1]], w * lap + 1e-6]];
+  })));
   const paint = {};
   for (const [key, picture] of Object.entries(outfit.paint)) {
     const drawn = await (await picture).png().toBuffer();
