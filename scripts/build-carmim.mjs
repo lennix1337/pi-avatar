@@ -144,11 +144,11 @@ const wearLock = (list, name, points, options) => { list.push(...lock(points, op
 /**
  * A great lock that lies on a surface as one smooth piece of it. `surface(s, t)`: across and down, from 0 to 1. `s`: its middle, `half` its half width,
  * `y` where it ends, `sway` how far it swings from side to side on its way down and `turn` where in its swing it is, `curl` how far its tip bends away.
- * `flick`: how far its tip stands off, so that it is a curve from the side too. `lift(u, v)`: how high its back lies. It is widest until `tail`, and tapers from there to one point.
+ * `lean`: how far its root lies to one side. `flick`: how far its tip stands off, so that it is a curve from the side too. `lift(u, v)`: how high its back lies. It is widest until `tail`, and tapers from there to one point.
  */
-function mane(surface, { s, half, y, sway, turn = 0, curl = 0, free = [0.30, 0.60], tail = 0.60, point = 1.35, flick = 0, limit = 9, lift, rows = 46, columns = 14, box, inner = UNDER, ring = RING_V, skin, own = 0.45 }) {
+function mane(surface, { s, half, y, sway, turn = 0, curl = 0, free = [0.30, 0.60], tail = 0.60, point = 1.35, lean = 0, flick = 0, limit = 9, lift, rows = 46, columns = 14, box, inner = UNDER, ring = RING_V, skin, own = 0.45 }) {
   const end = (() => { let t = 0.3; while (t < 1 && surface(s, t)[1] > y) t += 0.004; return min(1, t); })();
-  const middle = (v) => s + sway * (sin(v * 6.6 + turn) - 0.4 * sin(turn)) * smooth(...free, v) + curl * smooth(0.72, 1, v) ** 1.6;
+  const middle = (v) => s + lean * smooth(0.52, 0.24, v) + sway * (sin(v * 6.6 + turn) - 0.4 * sin(turn)) * smooth(...free, v) + curl * smooth(0.72, 1, v) ** 1.6;
   const wideAt = (v) => half * (v > tail ? max(0, 1 - ((v - tail) / (1 - tail)) ** point) : 1);
   const light = (() => { let v = 0; while (v < 1 && surface(s, end * v)[1] > RING_Y) v += 0.004; return v; })();
   const paintAt = (v) => (v < light ? (v / light) * ring : lerp(ring, 1, (v - light) / (1 - light)));
@@ -184,8 +184,8 @@ const CURTAIN = {
   // Under all of it, close to her head, what the locks leave open.
   hair.back.push(sheet(32, 7, (u, v) => {
     const theta = (u - 0.5) * 2 * PI;
-    const low = lerp(0.50 + 0.05 * cos(theta * 7), -0.35, smooth(0.80, 1.25, abs(theta)));
-    return { pos: onHead(theta, lerp(1.57, low, v), -0.005), uv: UNDER.slice(0, 2).map((x, i) => x + (i ? 0.1 : 0.05)), skin: still() };
+    const low = lerp(0.50 + 0.05 * cos(theta * 7), -0.35, smooth(1.10, 1.45, abs(theta)));
+    return { pos: onHead(theta, lerp(1.57, low, v), -0.005), uv: [0.06, 0.03], skin: still() };
   }, (p) => sub(p, SKULL)));
 
   // Where all of it begins, a round cap closes her crown and goes under the rest at its border.
@@ -195,9 +195,9 @@ const CURTAIN = {
   // second one lies on its neighbours. Three smaller ones hang under them and show at the ends.
   // [middle, half width, where it ends, sway, where in its swing, bend of its tip, how high it lies, place in the picture, stiffness]
   const BACK = [
-    [-0.87, 0.215, 0.955, 0.13, 0.5, -0.12, 0, 1, 1.9], [-0.70, 0.120, 0.985, 0.12, 1.3, 0.12, -1, 7, 1.9], [-0.50, 0.225, 0.880, 0.15, 0.2, 0.16, 1, 0, 1.6],
+    [-0.91, 0.215, 0.955, 0.13, 0.5, -0.12, 0, 1, 1.9], [-0.70, 0.120, 0.985, 0.12, 1.3, 0.12, -1, 7, 1.9], [-0.50, 0.225, 0.880, 0.15, 0.2, 0.16, 1, 0, 1.6],
     [-0.13, 0.215, 0.925, 0.15, 0.6, -0.15, 0, 3, 1.7], [0.04, 0.120, 0.975, 0.13, 1.5, -0.14, -1, 7, 1.9], [0.22, 0.225, 0.862, 0.16, 0.3, 0.16, 1, 2, 1.5],
-    [0.58, 0.215, 0.930, 0.14, 0.8, -0.15, 0, 4, 1.7], [0.72, 0.120, 0.970, 0.12, 0.1, 0.14, -1, 7, 1.9], [0.90, 0.205, 0.940, 0.12, 0.4, 0.12, 1, 1, 1.9],
+    [0.58, 0.215, 0.930, 0.14, 0.8, -0.15, 0, 4, 1.7], [0.72, 0.120, 0.970, 0.12, 0.1, 0.14, -1, 7, 1.9], [0.86, 0.205, 0.945, 0.14, 0.4, -0.20, 1, 1, 1.9],
   ];
   const JOINTS = [1.36, 1.28, 1.20, 1.12, 1.04, 0.96];
   BACK.forEach(([s, half, y, sway, turn, curl, level, k, stiffness], i) => {
@@ -231,12 +231,15 @@ const CURTAIN = {
     const slope = (from, to) => (u, v) => lerp(0.0088, lerp(from, to, u) + 0.0035 * Math.sqrt(sin(PI * u)), smooth(0.08, 0.30, v));
     const look = { free: [0.45, 0.75], tail: 0.56, point: 1.12, rows: 34, columns: 12, ring: RING_LOW };
     wearMane(hair.front, `far${name}`, sideAt, { ...look, s: 1.46, half: 0.27, y: 1.262 - 0.006 * n, sway: 0.10, turn: 0.6, curl: 0.20, flick: 0.014, lift: slope(0.004, 0.0125), box: hairBox(5), skin: rear });
-    wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.09, half: 0.22, y: 1.226 + 0.012 * n, sway: 0.13, turn: 0.2, curl: -0.22, flick: 0.010, lift: slope(0.002, 0.0105), box: hairBox(4), skin: front });
+    // It follows her cheek, goes in under her jaw and turns out at its tip. On her right its root closes the parting.
+    const tucked = (u, v) => slope(0.0065, 0.0105)(u, v) - 0.020 * smooth(0.50, 0.80, v);
+    wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.20, half: 0.21, lean: n ? -0.34 : -0.14, y: 1.264 - 0.012 * n, sway: 0.10, turn: 0.2, curl: -0.10, flick: 0.014, lift: tucked, box: hairBox(4), skin: front });
   }
   // The long one in front of her right shoulder.
-  const LONG = [onHead(-0.98, 1.36, 0.003), onHead(-1.10, 0.90, 0.0115), onHead(-1.17, 0.42, 0.0135), [-0.099, 1.392, 0.029], [-0.101, 1.335, 0.041], [-0.099, 1.275, 0.066], [-0.093, 1.215, 0.116], [-0.082, 1.160, 0.164], [-0.077, 1.110, 0.187], [-0.084, 1.060, 0.187], [-0.100, 1.010, 0.174], [-0.094, 0.965, 0.166]];
-  const longSkin = hang("Long", LONG, [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.026, soft: 0.6 });
-  wearLock(hair.back, "long0", LONG, { wide: 0.035, thick: 0.0085, root: 0.35, belly: 0.40, tail: 0.55, twist: 0.3, rows: 46, columns: 10, box: hairBox(5), skin: longSkin });
+  const LONG = [onHead(-1.00, 1.36, 0.003), onHead(-1.10, 1.00, 0.0115), onHead(-1.17, 0.66, 0.0135), onHead(-1.21, 0.34, 0.0135), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
+  // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
+  const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6 });
+  wearLock(hair.back, "long0", LONG, { wide: 0.034, thick: 0.0085, root: 0.35, belly: 0.30, tail: 0.36, point: 0.95, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
 }
 /** A teardrop, tip up. */
 function drop(centre, up, front, wide, high, skin, box, columns = 14, rows = 12) {
@@ -363,11 +366,14 @@ const collar = { outer: collarSheet(0.0010, 1), inner: collarSheet(-0.0010, -1) 
 silver.push(piping([...steps(6, (t) => [0, t]).slice(0, -1), ...steps(64, (t) => [t, 1]), ...steps(6, (t) => [1, 1 - t]).slice(1)].map(([u, v]) => { const p = collarAt(u, v); return { at: p.pos, out: direction(p.theta), skin: collarSkin(v) }; }), 0.0014));
 // The shirt's own low collar.
 const bandAt = (u, v) => {
-  const theta = lerp(-0.85, 0.85, u);
+  const theta = lerp(-1.35, 1.35, u);
   const d = direction(theta);
   const low = shirt.at(theta, 1.246);
-  const r = lerp(max(ringAt(neckRing, theta), hypot(low[0], low[2] - spineZ(1.268))) + 0.002, min(ringAt(neckRing, theta), 0.056) + 0.001, v ** 0.6);
-  return [d[0] * r, 1.244 + 0.034 * v, spineZ(1.268) + d[2] * r];
+  const neck = min(ringAt(neckRing, theta), 0.056) + 0.001;
+  // In front it goes down into the shirt; at its sides it stays on her neck.
+  const foot = lerp(max(ringAt(neckRing, theta), hypot(low[0], low[2] - spineZ(1.268))) + 0.002, neck, smooth(0.62, 0.90, abs(theta)));
+  const r = lerp(foot, neck, v ** 0.6);
+  return [d[0] * r, 1.244 + (0.036 - 0.007 * smooth(-0.1, 1, cos(theta))) * v, spineZ(1.268) + d[2] * r];
 };
 const band = sheet(32, 3, (u, v) => ({ pos: bandAt(u, v), skin: collarSkin(v * 0.7) }), spineOut);
 
@@ -423,7 +429,7 @@ for (let c = 0; c < CHAINS; c++) {
   const names = chainDrops(c).map((d, k) => bone(`${chainName(c)}_${k}`, k ? `${chainName(c)}_${k - 1}` : back ? HIPS : theta < PI ? "Lap_L" : "Lap_R", skirtPoint(theta, d, 0.01, FLARE)));
   springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: back && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
 }
-const SPLIT = 0.05;
+const LAPPED = 0.016; // how far each half goes past the middle of her back
 const TURNS = 4; // folds in each half
 const foldOf = (u) => cos(u * PI * 2 * TURNS + 0.5);
 /** `u` from the front edge to the slit behind, `v` from waist to hem. */
@@ -431,11 +437,14 @@ const panelAt = (side, u, v, extra = 0) => {
   const long = 0.300 + 0.022 * smooth(0.10, 0.0, u) - 0.012 * sin(PI * min(1, u / 0.5)) + 0.245 * smooth(0.44, 0.90, u) - 0.060 * smooth(0.90, 1, u);
   const d = v * long;
   const open = 0.03 + 0.66 * smooth(0.02, 0.30, d) + 0.25 * max(0, d - 0.25);
-  const theta = side * lerp(open, PI - SPLIT * smooth(0.10, 0.3, d) + 0.03 * smooth(0.12, 0, d), u);
+  // Behind, one half lies over the other as far as her knees; from there they part in a curve.
+  const part = smooth(0.36, 0.50, d) ** 1.4;
+  const middle = PI + lerp(LAPPED, -0.034, part) / lerp(0.10, 0.20, smooth(0, 0.35, d));
+  const theta = side * lerp(open, middle, u);
   const free = max(0, d - 0.02);
   // A fold is a round ridge and a narrow valley.
   const wave = foldOf(u);
-  const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d);
+  const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d) + side * 0.004 * smooth(0.86, 0.95, u) * (1 - part);
   return { theta, d, pos: skirtPoint(theta, d, 0.0078 + 0.004 * smooth(0, 0.06, d) + fold + extra, FLARE) };
 };
 const panelSkin = (p) => lapSkin(p.theta, p.d);
@@ -444,7 +453,7 @@ const panels = [1, -1].map((side) => {
   const make = (extra, way) => sheet(54, 14, (u, v) => { const p = panelAt(side, u, v, extra); return { pos: p.pos, uv: [side > 0 ? 0.5 + u / 2 : 0.5 - u / 2, 0.004 + 0.992 * v], skin: panelSkin(p) }; }, (p) => mul(outwards(p), way));
   return { side, outer: make(0.0010, 1), inner: make(-0.0010, -1) };
 });
-for (const { side } of panels) pipes.push(piping([...steps(12, (t) => [0, 0.03 + 0.97 * t]), ...steps(54, (t) => [t, 1]).slice(1)].map(([u, v]) => { const p = panelAt(side, u, v); return { at: p.pos, out: direction(p.theta), skin: panelSkin(p) }; }), 0.0022, 5));
+for (const { side } of panels) pipes.push(piping([...steps(12, (t) => [0, 0.03 + 0.97 * t]), ...steps(54, (t) => [t, 1]).slice(1), ...steps(8, (t) => [1, 1 - (side > 0 ? 0.30 : 0.13) * t]).slice(1)].map(([u, v]) => { const p = panelAt(side, u, v); return { at: p.pos, out: direction(p.theta), skin: panelSkin(p) }; }), 0.0022, 5));
 
 // ---- the pleated skirt under it, with lace at its hem
 const PLEATS = 26;
@@ -604,8 +613,8 @@ const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
 const BOOT = [
-  [0.012, 0.362, -0.098, 0.346, 0.0465], [0.010, 0.330, -0.099, 0.322, 0.0460], [0.006, 0.285, -0.095, 0.280, 0.0425], [0.001, 0.235, -0.082, 0.232, 0.0350], [-0.001, 0.190, -0.068, 0.190, 0.0280], [0.000, 0.150, -0.061, 0.146, 0.0248],
-  [0.008, 0.120, -0.063, 0.108, 0.0252], [0.020, 0.098, -0.068, 0.066, 0.0270], [0.034, 0.081, -0.070, 0.028, 0.0295], [0.047, 0.068, -0.048, 0.0155, 0.0320], [0.060, 0.057, -0.010, 0.0155, 0.0340], [0.072, 0.048, 0.022, 0.0155, 0.0342], [0.080, 0.040, 0.048, 0.0155, 0.0310], [0.087, 0.033, 0.068, 0.0155, 0.0240], [0.092, 0.026, 0.082, 0.0155, 0.0140], [0.094, 0.020, 0.091, 0.0165, 0.0035],
+  [0.012, 0.362, -0.098, 0.346, 0.0465], [0.010, 0.330, -0.099, 0.322, 0.0460], [0.006, 0.285, -0.095, 0.280, 0.0425], [0.007, 0.235, -0.080, 0.232, 0.0350], [0.012, 0.190, -0.057, 0.190, 0.0280], [0.015, 0.150, -0.047, 0.146, 0.0248],
+  [0.020, 0.120, -0.054, 0.108, 0.0252], [0.027, 0.098, -0.066, 0.066, 0.0270], [0.034, 0.081, -0.070, 0.028, 0.0295], [0.047, 0.068, -0.048, 0.0155, 0.0320], [0.060, 0.057, -0.010, 0.0155, 0.0340], [0.072, 0.048, 0.022, 0.0155, 0.0342], [0.080, 0.040, 0.048, 0.0155, 0.0310], [0.087, 0.033, 0.068, 0.0155, 0.0240], [0.092, 0.026, 0.082, 0.0155, 0.0140], [0.094, 0.020, 0.091, 0.0165, 0.0035],
 ];
 const FOOT_X = 0.0705;
 const bootSkin = (s, y, z) => { const toe = smooth(0.030, 0.062, z) * smooth(0.10, 0.065, y); const own = legSkin(s, y); return toe ? mixSkins([[own, 1 - toe], [[[`J_Bip_${s}_ToeBase`, 1]], toe]]) : own; };
@@ -1088,7 +1097,7 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 0.98, ankles: 0.90, waist: 0.93, bust: 0.016 });
+const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.93, bust: 0.016 });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.86, wide: 0.86 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
