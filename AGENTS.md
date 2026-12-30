@@ -17,6 +17,7 @@ pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.e
 
 - Olhe a imagem depois de mudar o que se vê. As cenas estão em `rika/scenes.blood`: `--scene fit` com `RIKA_FIT="small 0.45 film walk 3"` anda 3 s; `RIKA_LINES=arquivo` manda as linhas do companion na hora marcada; `RIKA_OUTFIT` e `RIKA_CHARACTER` escolhem roupa e personagem.
 - Ao vivo, sempre com `--test-instance`: a Rika aberta é a que está em uso. Não a feche nem mexa no `pet.json` dela.
+- Magia: uma forma nova em `rika/ice.blood` pede a versão da Carmim em `rika/blood.blood`, com outra forma e não só outra cor. Olhe as duas personagens, em fundo escuro e branco.
 - Desempenho: `blood-pet/scripts/medir.ps1`, com o PC sem jogo nem compilação. Um `rustc` ao lado muda todos os tempos.
 - Companion: `uv run pytest` em `companion/`.
 
