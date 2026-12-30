@@ -82,6 +82,10 @@ export function mixSkins(list) {
   const sum = top.reduce((s, [, w]) => s + w, 0);
   return top.map(([name, w]) => [name, w / sum]);
 }
+/** The bone that comes after another one: the engine lets it lag, so that a lock which has part of both arrives later than the rest. */
+export const lateOf = (name) => `${name}_late`;
+/** The same skin, `much` of it (0 to 1) on the bones that come later. `has`: the bones there are. */
+export const late = (skin, much, has) => mixSkins([[skin, 1 - much + 1e-6], [skin.map(([name, w]) => [has.has(lateOf(name)) ? lateOf(name) : name, w]), much]]);
 export function nearest(source, p, count) {
   const best = [];
   source.pos.forEach((q, v) => {

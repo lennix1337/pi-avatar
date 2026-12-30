@@ -80,12 +80,12 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
 /// What stands out behind a bent elbow, in metres of her file: the bone there, with what she wears on it.
 const ELBOW: f32 = 0.026
 /// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
-const CORNER: f32 = 0.8
-const CORNER_MOST: f32 = 0.58
+const CORNER: f32 = 0.7
+const CORNER_MOST: f32 = 0.40
 /// The bone shows as soon as she begins to bend it.
 const EARLY: f32 = 0.34
 /// How much narrower than the arm it is, bent.
-const POINTED: f32 = 0.5
+const POINTED: f32 = 0.32
 
 /// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
 /// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
@@ -384,4 +384,75 @@ pub fn VrmModel.figure(m: VrmModel, poses: rika.poses.PoseMap, lib: rika.motion.
     figure.half = half + rika.stream.MARGIN
     figure.top = top + rika.stream.MARGIN
     figure
+}
+
+/// `--time-rig model.vrm`: what each step of a frame costs, over twenty seconds of a walk, in thousandths of a millisecond.
+pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
+    let m = match VrmModel.load(file) {
+        .Ok(m) => move m,
+        .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
+    }
+    let out = RigFrame {}
+    let f = rika.motion.Frame {}
+    let pose = rika.Pose {}
+    let spent: [u64; 6] = [0; 6]
+    let frames: u64 = 1200
+    for name in ["idle_waist", "wave", "walk"] {
+        let .Some(i) = lib.names.lookup(name) else { continue }
+        let clip: view rika.motion.Clip = lib.clips[i]
+        pose.has = clip.has
+        for k in 0..frames {
+            let t0 = std.perf.now_ns()
+            clip.at(std.f32.rem_euclid(k.to_f32() / 60.0, clip.seconds), mut f)
+            pose.turns = f.turns
+            pose.hips = f.hips
+            let t1 = std.perf.now_ns()
+            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0)
+            let t2 = std.perf.now_ns()
+            m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
+            let t3 = std.perf.now_ns()
+            let hips = m.bones[0].node.to_u64()
+            let middle = (out.scratch.world[hips].at(), out.scratch.turns[hips])
+            let solid = m.body.stand(m, out.scratch)
+            m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, 1.0 / 60.0, rika.ZERO, .None)
+            let t4 = std.perf.now_ns()
+            m.finish_frame(mut out)
+            let t5 = std.perf.now_ns()
+            spent[0] += t1 - t0
+            spent[1] += t2 - t1
+            spent[2] += t3 - t2
+            spent[3] += t4 - t3
+            spent[4] += t5 - t4
+        }
+    }
+    let all = (frames * 3).to_f32() * 1000.0
+    let what: [str; 5] = ["clipe", "corpo sólido", "ossos", "cabelo e pano", "malha"]
+    let sum: f32 = 0.0
+    for k in 0..5u64 {
+        let us = spent[k].to_f32() / all
+        sum += us
+        std.sys.Stdio.eprintln("${what[k]}: ${std.text.fmt_f64_fixed(us.to_f64(), 1)}")
+    }
+    std.sys.Stdio.eprintln("quadro: ${std.text.fmt_f64_fixed(sum.to_f64(), 1)} µs, ${m.hair.joints.len()} molas, ${m.nodes.len()} ossos")
+    // Her hair behind: she goes 10 cm to one side in a quarter of a second and stops.
+    let still = rika.motion.Frame {}
+    let .Some(at) = lib.names.lookup("idle_waist") else { return }
+    lib.clips[at].at(1.0, mut still)
+    pose.has = lib.clips[at].has
+    pose.turns = still.turns
+    let chain: [u64] = m.hair.longest()
+    let (first, line) = ([0.0f32; 12], "")
+    for k in 0..360u64 {
+        let u = std.f32.clamp((k.to_f32() - 180.0) / 15.0, 0.0, 1.0)
+        pose.hips = still.hips.add(rika.v3(0.10 * u * u * (3.0 - 2.0 * u), 0.0, 0.0))
+        m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
+        let hips = m.bones[0].node.to_u64()
+        m.hair.step(m.nodes, out.scratch.draped, (out.scratch.world[hips].at(), out.scratch.turns[hips]), m.body.stand(m, out.scratch), mut out.hair, mut out.scratch.world, mut out.scratch.turns, 1.0 / 60.0, rika.ZERO, .None)
+        for c in 0..std.num.min<u64>(chain.len(), 12) {
+            let x = out.hair.tip(chain[c]).x
+            if k == 180 { first[c] = x }
+            if k >= 180 && (k - 180) % 3 == 0 && c + 1 == chain.len() { line.push("${std.text.fmt_f64_fixed(((x - first[c]) * 100.0).to_f64(), 1)} ") }
+        }
+    }
+    std.sys.Stdio.eprintln("ponta, em cm, a cada 50 ms: $line")
 }

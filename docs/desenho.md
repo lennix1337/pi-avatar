@@ -117,6 +117,18 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
   - **Cabelo claro** (`clear`): a ponta fica transparente onde há rosto atrás e é cabelo até o fim quando vista de lado. Cor de pele pintada na ponta vira placa quando ela cora. Sem contorno: linhas longas, da raiz à ponta, continuam por cima da pele.
   - **Cabelo escuro:** poucas fendas fundas de larguras diferentes, as outras só linha, e cada ponta em gancho para o mesmo lado.
 - Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
+- **Pontas:** cada mecha larga acaba em duas pontas desiguais: uma menor sai de um lado dela, mais curta ou mais comprida. Ela nasce em ponta e por baixo; topo quadrado aparece como remendo. Fio solto só nos lados, dois ou três, numa curva longa: fio fino no meio das costas parece arame.
+- **Luz:** quatro a seis gotas separadas, na mesma altura de frente e de lado, nunca uma faixa. Elas ficam debaixo da lâmpada e escorregam pela cabeça quando ela olha para baixo.
+- **Cabelo preto** é um cinza quente (`NIGHT` em `scripts/build-carmim.mjs`), com sombra e linha mais escuras que ele. Preto de verdade não deixa ver mecha nenhuma.
+
+#### Em movimento
+Jogo grande simula o cabelo fio a fio, e só isso custa mais de 9 ms por quadro. Aqui poucas mechas são simuladas e muitas as seguem (`blood-pet/rika/springs.blood`; no painel, `web/src/cabelo.js`):
+- **A mecha guarda a curva do desenho** (`DRAWN`): cada junta mira no lugar em que foi desenhada, e não só na junta de antes. Sem isso a ponta vai primeiro para o lado contrário.
+- **Cabeça baixa não entorta o cabelo:** ele segue para onde ela olha, não o quanto ela se inclina. O das costas deita nas costas dela.
+- **As mechas de trás se seguram** nas vizinhas (`HairBack`): perto da cabeça andam como um lençol, na ponta se abrem.
+- **Cada osso de trás tem um que chega depois** (`_late`, de 45 a 130 ms). A mecha que pesa mais nele se atrasa mais: parado o cabelo é um só, em movimento se abre em fios. Quem não conhece esses ossos vê o cabelo inteiro andar junto.
+- **Manga larga empurra o cabelo:** o motor mede a boca da manga onde ela está pendurada, e a mecha passa por fora. Só no pet; no painel ela gira pouco.
+- `--time-rig modelo.vrm` diz quanto custa cada etapa do quadro e como a ponta do cabelo responde quando ela anda 10 cm.
 
 ### Roupa
 - 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.

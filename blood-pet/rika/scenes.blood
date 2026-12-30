@@ -175,6 +175,8 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
         if (cue is .None) && kind == "dance" { cue = rika.beat.on_beat(name, i.to_f32() / 30.0) }
         s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: if kind == "pose" { name.clone() } else { "idle" }, target_expression: "neutral", walking: kind == "walk", cue })
     }
+    // `RIKA_YAW`: how far she is turned, in degrees.
+    if (try std.num.parse_f64(env("RIKA_YAW"))).ok() is .Some(turn) { s.blender.turn_to(turn.to_f32() * std.f32.PI / 180.0) }
     // `RIKA_FAMILIAR`: its small creature with her, as in `flies`, `rests` or `sleeps`.
     if env("RIKA_FAMILIAR").len() > 0 { s.familiar.show(s.pet.ice().blood, env("RIKA_FAMILIAR")) }
     let mix = s.stream.mix()

@@ -639,7 +639,7 @@ const plaits = [];
   const hang = [knot, ...[0.05, 0.11, 0.17, 0.23, 0.29, 0.35, 0.40].map((drop, i) => {
     const y = knot.at[1] - drop;
     const from = [0, y, -0.06];
-    return { out: unit([0, 0.05, -1]), at: [0, y, -0.06 - max(reachOf(from, [0, 0, -1], 0.022), 0.05) - 0.003], width: 0.0158 - 0.0009 * i };
+    return { out: unit([0, 0.05, -1]), at: [0, y, -0.06 - max(reachOf(from, [0, 0, -1], 0.022), 0.05) - 0.008], width: 0.0158 - 0.0009 * i };
   })];
   plaits.push(...plait(hang, 8, locks.hangs));
   const end = hang.at(-1);

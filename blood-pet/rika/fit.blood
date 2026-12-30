@@ -149,6 +149,7 @@ pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } 
     m.hair.keep(hers)
     c.hair.keep(brought)
     m.hair.join(c.hair, mine)
+    m.hair.find_late(m.nodes)
     m.arms_open = c.arms_open
 
     let (first_skin, first_material) = (m.skins.len(), m.materials.len())
