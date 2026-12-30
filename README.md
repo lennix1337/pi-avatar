@@ -1,6 +1,8 @@
 # pi-avatar
 
-<!-- filme -->
+[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num cristal, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+
+<sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
 
 **Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme na cama de cristal dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
 

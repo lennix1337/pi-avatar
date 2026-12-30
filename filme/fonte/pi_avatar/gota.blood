@@ -1,0 +1,167 @@
+/// As duas cenas em 3D: a gota de vidro com ela dentro, e o respingo de onde ela nasce.
+namespace bloodshot.pi_avatar
+
+pub fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Quadros de uma tomada na cena 3D: a imagem e o recorte dela.
+pub struct Cartas { pub cor: Vec<bloodshot.Map3D>, pub corte: Vec<bloodshot.Map3D> }
+
+pub struct Gota {
+    pub corpo: bloodshot.MeshId
+    pub bola: bloodshot.MeshId
+    pub painel: bloodshot.MeshId
+    pub chao: bloodshot.MeshId
+    pub halo: bloodshot.Map3D
+    pub dorme: Cartas
+    pub nasce: Cartas
+    pub coroa: Vec<bloodshot.MeshId>
+}
+
+/// Meia silhueta de uma gota: bola embaixo, ponta em cima.
+priv fn corpo() -> bloodshot.Mesh3D {
+    let p: Vec<bloodshot.Profile3D> = []
+    let n: u64 = 128
+    for i in 0..n + 1 {
+        let a = std.f32.PI * (i.to_f32() / n.to_f32())
+        let up = 0.5 * (1.0 - std.f32.cos(a))
+        let y = -std.f32.cos(a) * 0.96 + 0.78 * std.f32.pow(up, 5.0)
+        let r = 1.04 * std.f32.sin(a) * (1.0 - 0.50 * std.f32.pow(up, 3.0))
+        p.push(bloodshot.profile3d(std.f32.max(r, 0.0), y))
+    }
+    bloodshot.Mesh3D.lathe(p, 192)
+}
+
+priv fn halo(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let px: Vec<u8> = []
+    for y in 0..256 { for x in 0..256 {
+        let (a, b) = ((x.to_f32() - 127.5) / 127.5, (y.to_f32() - 127.5) / 127.5)
+        let d = std.f32.clamp(1.0 - std.f32.hypot(a, b), 0.0, 1.0)
+        let l = (std.f32.pow(d, 1.6) * 255.0).to_u8()
+        for _ in 0..3 { px.push(l) }
+        px.push(255u8)
+    } }
+    g.image(256u32, 256u32, px.view_of())?
+}
+
+priv fn le(path: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    std.sys.Fs.read(path) catch { e => fail bloodshot.err(bloodshot.ErrorKind.Io, "$path: $e") }
+}
+
+priv fn quatro(i: u64) -> str { "${if i < 1000 { "0" } else { "" }}${if i < 100 { "0" } else { "" }}${if i < 10 { "0" } else { "" }}$i" }
+
+priv fn cartas(mut g: bloodshot.Geometry3D, pasta: str, n: u64) -> Cartas needs { std.sys.Fs } fails { bloodshot.Error } {
+    let c = Cartas { cor: [], corte: [] }
+    for i in 0..n {
+        let a = g.encoded_image(le("$pasta/${quatro(i)}.png")?)?
+        let b = g.encoded_image(le("$pasta/a${quatro(i)}.png")?)?
+        c.cor.push(a.clamp())
+        c.corte.push(b.clamp())
+    }
+    c
+}
+
+pub const COROA_QUADROS: u64 = 120
+
+pub fn chave(f: u64) -> str { bloodshot.CacheKey.new("coroa", 1u32).u64(f).hex() }
+
+pub fn Gota.carrega(mut g: bloodshot.Geometry3D, tomadas: str, coroa: str) -> Gota needs { std.sys.Fs } fails { bloodshot.Error } {
+    let k = bloodshot.AssetCache.new(coroa)
+    let malhas: Vec<bloodshot.MeshId> = []
+    for f in 0..COROA_QUADROS {
+        let .Some(m) = k.mesh(chave(f))? else { break }
+        malhas.push(g.add(move m))
+    }
+    let luz = halo(mut g)?
+    Gota {
+        corpo: g.add(corpo()), bola: g.add(bloodshot.Mesh3D.sphere(1.0, 3)), painel: g.add(bloodshot.Mesh3D.panel())
+        chao: g.add(bloodshot.Mesh3D.disc(1.0, 128)), halo: luz.clamp()
+        dorme: cartas(mut g, "$tomadas/gota", 180)?, nasce: cartas(mut g, "$tomadas/nasce", 120)?
+        coroa: move malhas
+    }
+}
+
+/// Onde e como a gota aparece. `luz` é o coração, 0 a 1. `estica` acima de 1 alonga e afina.
+@derive(Copy)
+pub struct Pose { pub x: f32 = 0.0, pub y: f32 = 0.0, pub tam: f32 = 1.0, pub estica: f32 = 1.0, pub luz: f32 = 0.0, pub quadro: u64 = 60, pub gira: f32 = 0.0 }
+
+pub const OLHO: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.35, z: 9.0 }
+/// Pontos de tela por unidade, no plano da gota.
+pub const POR_UNIDADE: f32 = 148.0
+
+pub fn camera_da_gota() -> bloodshot.Camera3D { bloodshot.Camera3D.photograph(OLHO, v(0.0, 0.30, 0.0), 9.0, 0.24, 0.62, 22.0) }
+
+pub fn desenha_gota(r: Gota, mut s: bloodshot.Scene3D, p: Pose, amostras: u32) {
+    let cam = camera_da_gota()
+    s.begin(cam, bloodshot.Trace3D {
+        spp: amostras, bounces: 9u32, denoise_passes: 2u32, coverage_filter: 0.5
+        environment: v(0.0099, 0.0099, 0.0099), exposure: 1.0
+    })
+    let k = p.tam
+    let fino = 1.0 / std.f32.sqrt(p.estica)
+    let base = bloodshot.Transform3D { origin: v(p.x, p.y, 0.0) }.scaled(k, k, k)
+    let forma = base.scaled(fino, p.estica, fino)
+    let brilho = 0.80 + 0.22 * p.luz
+    s.instance(r.corpo, forma, bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), ior: 1.28, transmission: 1.0, roughness: 0.0
+        sigma_a: v(0.06, 1.15, 0.78).mul(1.0 / k), emission: v(0.150, 0.0030, 0.020).mul(brilho / k)
+    })
+    let i = std.num.min(p.quadro, r.dorme.cor.len() - 1)
+    let carta = base.compose(bloodshot.Transform3D.at(v(0.0, -0.09, 0.05)).scaled(1.62 * fino, 1.446 * fino, 1.0))
+    s.instance(r.painel, carta, bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0), base_ior: 1.0, emission: v(1.75, 1.70, 1.66).mul(0.96 + 0.08 * p.luz), emissive_map: r.dorme.cor[i], alpha_map: r.dorme.corte[i]
+    })
+    s.instance(r.painel, base.compose(bloodshot.Transform3D.at(v(0.0, -0.20, -0.55)).scaled(1.9 * fino, 2.0 * fino, 1.0)), bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0), base_ior: 1.0, emission: v(2.3, 0.16, 0.30).mul(brilho), emissive_map: r.halo, alpha_map: r.halo
+    })
+    // Um brilho duro e redondo no ombro: o reflexo de uma bola de luz. E duas bordas.
+    let onde = bloodshot.aim_highlight(v(p.x - 0.56 * k, p.y + 0.16 * k, 0.78 * k), v(-0.60, 0.40, 0.70).unit(), OLHO, 4.0)
+    s.instance(r.bola, bloodshot.Transform3D { origin: onde }.scaled(0.52, 0.80, 0.52), bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), base_ior: 1.0, emission: v(70.0, 66.0, 64.0) })
+    s.studio_light(r.painel, v(4.6, 0.6, -1.6), v(0.0, 0.0, 0.8), v(0.0, 5.0, 0.0), v(9.0, 2.2, 2.6))
+    s.studio_light(r.painel, v(-4.4, -1.0, -2.6), v(0.0, 0.0, 0.8), v(0.0, 4.0, 0.0), v(5.0, 0.8, 1.1))
+}
+
+/// `cai`: 0 no toque; antes disso, negativo, em segundos. `quadro` é o da coroa.
+@derive(Copy)
+pub struct Queda { pub alto: f32 = 0.0, pub quadro: Option<u64> = .None, pub nasce: u64 = 0, pub sobe: f32 = 0.0, pub cam: f32 = 0.0, pub luz: f32 = 0.0 }
+
+pub fn desenha_respingo(r: Gota, mut s: bloodshot.Scene3D, q: Queda, amostras: u32) {
+    let c = q.cam
+    let olho = v(-0.75 + 0.30 * c, 0.62 + 0.62 * c, 6.4 - 0.55 * c)
+    let mira = v(-0.62 * c, 0.62 + 0.50 * c, 0.0)
+    let cam = bloodshot.Camera3D.photograph(olho, mira, 6.2, 0.24, 0.50, 11.0)
+    s.begin(cam, bloodshot.Trace3D {
+        spp: amostras, bounces: 5u32, denoise_passes: 3u32, coverage_filter: 0.5
+        environment: v(0.006, 0.0045, 0.005), exposure: 1.0
+        fog: bloodshot.Fog { density: 0.055, start_m: 5.5, color: v(0.006, 0.0045, 0.005) }
+    })
+    let sangue = bloodshot.Material3D {
+        albedo: v(0.46, 0.006, 0.030), roughness: 0.16, base_ior: 1.42, clearcoat: 1.0, coat_roughness: 0.015, coat_ior: 1.52
+    }
+    // A lâmina continua para além da malha.
+    s.instance(r.chao, bloodshot.Transform3D { origin: v(0.0, 0.0, 0.0) }.scaled(40.0, 1.0, 40.0), sangue.clone())
+    if q.quadro is .Some(f) {
+        if r.coroa.len() > 0 {
+            let i = std.num.min(f, r.coroa.len() - 1)
+            s.instance(r.coroa[i], bloodshot.Transform3D.at(v(0.0, 0.0, 0.0)), sangue.clone())
+        }
+    } else {
+        s.instance(r.bola, bloodshot.Transform3D { origin: v(0.0, 0.18 + q.alto, 0.0) }.scaled(0.174, 0.180, 0.174), sangue.clone())
+    }
+    // Uma brasa atrás dela: separa o casaco preto do fundo preto e acende a parede por dentro.
+    s.instance(r.painel, bloodshot.Transform3D.at(v(0.0, 1.25, -1.35)).scaled(5.2, 4.2, 1.0), bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0), base_ior: 1.0, emission: v(0.62, 0.012, 0.050).mul(q.sobe), emissive_map: r.halo, alpha_map: r.halo
+    })
+    s.studio_light(r.painel, v(0.0, 2.6, -1.0), v(0.5, 0.0, 0.0), v(0.0, 0.0, 0.5), v(16.0, 1.2, 2.2))
+    if q.sobe > 0.0 {
+        let i = std.num.min(q.nasce, r.nasce.cor.len() - 1)
+        let alto = 2.55
+        let y = alto * 0.5 - 0.10 - (1.0 - q.sobe) * alto
+        s.instance(r.painel, bloodshot.Transform3D.at(v(0.0, y, 0.0)).scaled(alto * 0.64, alto, 1.0), bloodshot.Material3D {
+            albedo: v(1.0, 1.0, 1.0), albedo_map: r.nasce.cor[i], alpha_map: r.nasce.corte[i], base_ior: 1.0
+            print_color: v(1.0, 1.0, 1.0), print_mix: 1.0
+        })
+    }
+    s.silk(r.painel, v(-1.5, 4.4, -4.6), v(6.5, 0.0, 0.0), v(0.0, 1.6, 1.6), v(52.0, 44.0, 42.0))
+    s.silk(r.painel, v(4.4, 2.6, -1.0), v(0.9, 0.0, 1.2), v(0.0, 3.4, 0.0), v(34.0, 8.0, 10.0))
+    s.silk(r.painel, v(-4.6, 2.8, 3.4), v(1.0, 0.0, 1.2), v(-0.3, 2.4, 0.2), v(40.0, 34.0, 32.0))
+}

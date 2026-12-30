@@ -1,0 +1,171 @@
+/// O desktop dela: barra de tarefas, janelas, e a câmera que anda nele. Medidas em pontos do monitor de 2560x1440 em que o pet foi filmado.
+namespace bloodshot.pi_avatar
+
+/// Onde fica o chão dela no monitor.
+pub const CHAO: f32 = 1392.0
+pub const MONO: u8 = 21u8
+pub const CARTAZ: u8 = 20u8
+pub const MONO_FORTE: u8 = 22u8
+
+/// Centro da câmera no monitor, e pontos do filme por ponto do monitor.
+@derive(Copy)
+pub struct Cam { pub x: f32, pub y: f32, pub k: f32 }
+
+pub fn Cam.px(c: Cam, x: f32) -> f32 { 480.0 + (x - c.x) * c.k }
+pub fn Cam.py(c: Cam, y: f32) -> f32 { 270.0 + (y - c.y) * c.k }
+/// A camada que leva o que foi disposto na câmera `a` para onde a `b` o veria: o texto não muda de tamanho, só a imagem dele.
+pub fn Cam.leva(a: Cam, b: Cam) -> bloodshot.gpu.LayerTransform {
+    let s = b.k / a.k
+    bloodshot.gpu.LayerTransform { sx: s, sy: s, tx: b.px(0.0) - s * a.px(0.0), ty: b.py(0.0) - s * a.py(0.0) }
+}
+pub fn Cam.ret(c: Cam, r: ui.Rect) -> ui.Rect { ui.Rect.new(c.px(r.x), c.py(r.y), r.w * c.k, r.h * c.k) }
+pub fn Cam.ate(a: Cam, b: Cam, u: f32) -> Cam {
+    let k = a.k * std.f32.pow(b.k / a.k, u)
+    // O centro acompanha o zoom, para o alvo não passear na tela.
+    let m = if (b.k - a.k).abs() < 0.0001 { u } else { (1.0 / a.k - 1.0 / k) / (1.0 / a.k - 1.0 / b.k) }
+    Cam { x: a.x + (b.x - a.x) * m, y: a.y + (b.y - a.y) * m, k }
+}
+
+/// Uma tomada: onde o recorte dela está no monitor.
+pub struct Tomada { pub filme: bloodshot.VideoPlate, pub onde: ui.Rect, pub quadros: u64 }
+
+pub fn Tomada.mostra(t: Tomada, mut st: bloodshot.Stage, c: Cam, quadro: f32) {
+    let q = std.f32.clamp(quadro, 0.0, t.quadros.to_f32() - 1.0).to_u64()
+    st.video_clipped(t.filme, bloodshot.frame_to_ns(q, bloodshot.Fps(60u32)) + 1_000_000, c.ret(t.onde), st.canvas, 1.0, false)
+}
+
+priv fn dentro(r: ui.Rect) -> ui.Rect {
+    let (x0, y0) = (std.f32.max(r.x, -160.0), std.f32.max(r.y, -160.0))
+    let (x1, y1) = (std.f32.min(r.right(), 1120.0), std.f32.min(r.bottom(), 700.0))
+    ui.Rect.new(x0, y0, std.f32.max(x1 - x0, 0.0), std.f32.max(y1 - y0, 0.0))
+}
+
+priv fn caixa(mut w: ui.View<bloodshot.PreviewMsg>, chave: str, r: ui.Rect, cor: ui.Color, raio: f32) {
+    let d = dentro(r)
+    if d.w <= 0.2 || d.h <= 0.2 { return }
+    let _ = bloodshot.draw_panel(mut w, chave, d, bloodshot.PanelSpec { radius: if (d.w - r.w).abs() < 0.5 && (d.h - r.h).abs() < 0.5 { raio } else { 0.0 }, fill: cor })
+}
+
+/// `s` é a escala do Windows naquela tomada: a barra cresce junto com ela. `meio` é o centro dos ícones.
+pub fn barra(mut st: bloodshot.Stage, mut w: ui.View<bloodshot.PreviewMsg>, c: Cam, s: f32, meio: f32) {
+    let alto = 48.0 * s
+    caixa(mut w, "barra", c.ret(ui.Rect.new(-4000.0, CHAO, 12000.0, alto * 3.0)), bloodshot.mix_color(TINTA_CLARA, OSSO, 0.014), 0.0)
+    caixa(mut w, "fio", ui.Rect.new(-20.0, c.py(CHAO), 1000.0, std.f32.max(1.0 * s * c.k, 0.7)), bloodshot.mix_color(LINHA, OSSO, 0.12), 0.0)
+    for i in 0..7 {
+        let x = meio + (i.to_f32() - 3.0) * 44.0 * s
+        let r = c.ret(ui.Rect.new(x - 14.0 * s, CHAO + 10.0 * s, 28.0 * s, 28.0 * s))
+        if r.right() < -10.0 || r.x > 970.0 { continue }
+        let cor = if i == 3 { CARMESIM } else if i % 2 == 0 { bloodshot.mix_color(TINTA_CLARA, OSSO, 0.26) } else { bloodshot.mix_color(TINTA_CLARA, OSSO, 0.13) }
+        caixa(mut w, "app$i", r, cor, 7.0 * s * c.k)
+        if i == 3 {
+            // O dela: uma gota.
+            let (gx, gy, q) = (r.x + r.w * 0.5, r.y + r.h * 0.5, r.w * 0.5)
+            let p: Vec<ui.canvas.Pt> = [ui.canvas.Pt { x: gx, y: gy - q * 0.66 }]
+            for j in 0..17 {
+                let a = -0.52 + (std.f32.PI + 1.04) * j.to_f32() / 16.0
+                p.push(ui.canvas.Pt { x: gx + q * 0.44 * std.f32.cos(a), y: gy + q * 0.18 + q * 0.44 * std.f32.sin(a) })
+            }
+            st.fill_polygon(p.view_of(), OSSO, 1.0)
+            caixa(mut w, "vivo", ui.Rect.new(r.x + r.w * 0.28, r.bottom() + 4.0 * s * c.k, r.w * 0.44, std.f32.max(2.0 * s * c.k, 0.8)), CARMESIM, 0.0)
+        }
+    }
+    let hora = c.px(2560.0 - 96.0 * s)
+    // Some quando um ícone chega perto ou a borda corta.
+    if hora < 960.0 - 70.0 * s * c.k && hora > c.px(meio + 170.0 * s) && 13.0 * s * c.k > 5.0 { bloodshot.draw_text(mut w, mut st, "hora", "03:33", bloodshot.TextSpec { x: hora, y: c.py(CHAO + 15.0 * s), size_pt: 13.0 * s * c.k, face: MONO, ink: CINZA }) }
+}
+
+/// Coluna, cor (0 osso, 1 carmesim, 2 cinza, 3 vivo) e texto, linha por linha.
+pub const CODIGO: [(u64, u64, u8, str); 21] = [
+    (0, 0, 2u8, "/// Ela inteira, do esqueleto à conversa.")
+    (1, 0, 1u8, "pub fn"), (1, 7, 0u8, "carmim(gota: Gota) -> Maga {")
+    (2, 4, 1u8, "let"), (2, 8, 0u8, "maga = gota.cair(barra_de_tarefas)")
+    (3, 4, 1u8, "loop"), (3, 9, 0u8, "{")
+    (4, 8, 1u8, "match"), (4, 14, 0u8, "maga.sente() {")
+    (5, 12, 3u8, ".Musica"), (5, 20, 0u8, "=> maga.danca()")
+    (6, 12, 3u8, ".Bola"), (6, 20, 0u8, "=> maga.agarra()")
+    (7, 12, 3u8, ".CiCaiu"), (7, 20, 0u8, "=> maga.defende()")
+    (8, 12, 3u8, ".Sono"), (8, 20, 0u8, "=> maga.cama()")
+    (9, 8, 0u8, "}"), (10, 4, 0u8, "}"), (11, 0, 0u8, "}")
+    (12, 0, 2u8, "")
+]
+
+/// Mais escuras que as do terminal: o código passa correndo atrás dela, e texto claro correndo pisca.
+pub fn tom(q: u8) -> ui.Color { match q { 1u8 => bloodshot.mix_color(TINTA, bloodshot.mix_color(VIVO, OSSO, 0.11), 0.70), 2u8 => bloodshot.mix_color(TINTA, CINZA, 0.86), 3u8 => bloodshot.mix_color(TINTA, bloodshot.mix_color(VIVO, OSSO, 0.11), 0.70), _ => bloodshot.mix_color(TINTA, OSSO, 0.40) } }
+
+/// Moldura de janela. Devolve o canto do conteúdo, em pontos do monitor.
+pub fn janela(mut st: bloodshot.Stage, mut w: ui.View<bloodshot.PreviewMsg>, chave: str, c: Cam, r: ui.Rect, s: f32, nome: str) -> (f32, f32) {
+    let topo = 34.0 * s
+    let b = std.f32.max(1.0 * s * c.k, 0.5)
+    let t = c.ret(r)
+    caixa(mut w, "${chave}m", ui.Rect.new(t.x - b, t.y - b, t.w + 2.0 * b, t.h + 2.0 * b), LINHA, 7.0 * s * c.k)
+    caixa(mut w, "${chave}f", t, bloodshot.mix_color(TINTA, TINTA_CLARA, 0.45), 6.0 * s * c.k)
+    caixa(mut w, "${chave}t", c.ret(ui.Rect.new(r.x, r.y, r.w, topo)), TINTA_CLARA, 6.0 * s * c.k)
+    caixa(mut w, "${chave}r", c.ret(ui.Rect.new(r.x, r.y + topo, r.w, 1.0 * s)), LINHA, 0.0)
+    let tam = 13.0 * s * c.k
+    let q = c.ret(ui.Rect.new(r.x + 14.0 * s, r.y + 9.0 * s, 0.0, 0.0))
+    if tam > 4.5 && q.x > -400.0 && q.x < 940.0 && q.y > -20.0 && q.y < 540.0 { bloodshot.draw_text(mut w, mut st, "${chave}n", nome, bloodshot.TextSpec { x: q.x, y: q.y, size_pt: tam, face: MONO, ink: CINZA }) }
+    (r.x + 20.0 * s, r.y + topo + 16.0 * s)
+}
+
+/// Uma janela ao fundo, sem texto. `r` já em pontos do filme. `tipo`: 0 conversa, 1 pasta, 2 música, que bate com `pulso`.
+pub fn ao_fundo(mut w: ui.View<bloodshot.PreviewMsg>, chave: str, r: ui.Rect, tipo: u8, pulso: f32) {
+    let claro = bloodshot.mix_color(TINTA_CLARA, OSSO, 0.055)
+    let topo: f32 = 16.0
+    caixa(mut w, "${chave}m", ui.Rect.new(r.x - 0.7, r.y - 0.7, r.w + 1.4, r.h + 1.4), bloodshot.mix_color(TINTA, LINHA, 0.75), 8.0)
+    caixa(mut w, "${chave}f", r, bloodshot.mix_color(TINTA, TINTA_CLARA, 0.35), 7.0)
+    caixa(mut w, "${chave}t", ui.Rect.new(r.x, r.y, r.w, topo), TINTA_CLARA, 7.0)
+    for i in 0..3 { caixa(mut w, "${chave}b$i", ui.Rect.new(r.x + 8.0 + i.to_f32() * 10.0, r.y + 5.5, 5.0, 5.0), if i == 0 { FUNDO } else { claro }, 2.5) }
+    let (x, y, l, a) = (r.x + 14.0, r.y + topo + 13.0, r.w - 28.0, r.h - topo - 26.0)
+    if tipo == 0u8 {
+        let largo: [f32; 6] = [0.52, 0.38, 0.62, 0.30, 0.56, 0.44]
+        let passo = a / 6.0
+        for i in 0..6 {
+            let b = l * largo[i]
+            let meu = i % 2 == 1
+            caixa(mut w, "${chave}c$i", ui.Rect.new(if meu { x + l - b } else { x }, y + passo * i.to_f32(), b, passo * 0.66), if meu { bloodshot.mix_color(TINTA, FUNDO, 0.50) } else { claro }, 5.0)
+        }
+    } else if tipo == 1u8 {
+        let lado = l / 4.0
+        for i in 0..12 {
+            let q = ui.Rect.new(x + lado * (i % 4).to_f32(), y + a / 3.0 * (i / 4).to_f32(), lado * 0.66, a / 3.0 * 0.62)
+            caixa(mut w, "${chave}c$i", q, if i == 6 { FUNDO } else { claro }, 4.0)
+        }
+    } else {
+        let passo = l / 15.0
+        for i in 0..15 {
+            let f = i.to_f32()
+            let h = a * ui.clamp01(0.16 + (0.24 + 0.22 * std.f32.sin(f * 1.9 + 0.6)) + pulso * (0.26 + 0.24 * std.f32.sin(f * 2.7)))
+            caixa(mut w, "${chave}c$i", ui.Rect.new(x + passo * f, y + a - h, passo * 0.6, h), if i % 5 == 2 { CARMESIM } else { FUNDO }, 2.0)
+        }
+    }
+}
+
+/// Uma lança de cristal: `ponta` e `cabo` em pontos do filme.
+pub fn lanca(mut st: bloodshot.Stage, ponta: (f32, f32), cabo: (f32, f32), larg: f32, alfa: f32) {
+    let (dx, dy) = (ponta.0 - cabo.0, ponta.1 - cabo.1)
+    let n = std.f32.max(std.f32.hypot(dx, dy), 0.001)
+    let (px, py) = (-dy / n * larg, dx / n * larg)
+    let fora: [ui.canvas.Pt; 6] = [ui.canvas.Pt { x: cabo.0 + dx * 1.0 + px * (0.0), y: cabo.1 + dy * 1.0 + py * (0.0) }, ui.canvas.Pt { x: cabo.0 + dx * 0.62 + px * (1.0), y: cabo.1 + dy * 0.62 + py * (1.0) }, ui.canvas.Pt { x: cabo.0 + dx * 0.52 + px * (0.28), y: cabo.1 + dy * 0.52 + py * (0.28) }, ui.canvas.Pt { x: cabo.0 + dx * 0.0 + px * (0.10), y: cabo.1 + dy * 0.0 + py * (0.10) }, ui.canvas.Pt { x: cabo.0 + dx * 0.52 + px * (-0.28), y: cabo.1 + dy * 0.52 + py * (-0.28) }, ui.canvas.Pt { x: cabo.0 + dx * 0.62 + px * (-1.0), y: cabo.1 + dy * 0.62 + py * (-1.0) }]
+    let luz: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x: cabo.0 + dx * 0.97 + px * (0.0), y: cabo.1 + dy * 0.97 + py * (0.0) }, ui.canvas.Pt { x: cabo.0 + dx * 0.62 + px * (0.62), y: cabo.1 + dy * 0.62 + py * (0.62) }, ui.canvas.Pt { x: cabo.0 + dx * 0.50 + px * (0.0), y: cabo.1 + dy * 0.50 + py * (0.0) }]
+    st.fill_polygon(fora, VIVO, alfa)
+    st.fill_polygon(luz, bloodshot.mix_color(VIVO, OSSO, 0.70), alfa)
+}
+
+/// Texto de largura fixa, começando na coluna `col` da linha `lin`.
+pub fn escreve(mut st: bloodshot.Stage, mut w: ui.View<bloodshot.PreviewMsg>, chave: str, c: Cam, de: (f32, f32), s: f32, lin: f32, col: u64, texto: str, cor: ui.Color) {
+    let tam = 15.0 * s
+    let x = c.px(de.0 + col.to_f32() * tam * 0.6)
+    let y = c.py(de.1 + lin * tam * 1.55)
+    let p = tam * c.k
+    if p < 4.0 || y < -p * 1.4 || y > 540.0 || x > 960.0 || x + texto.len().to_f32() * p * 0.6 < 0.0 || texto.len() == 0 { return }
+    bloodshot.draw_text(mut w, mut st, chave, texto, bloodshot.TextSpec { x, y, size_pt: p, face: MONO, ink: cor })
+}
+
+pub fn codigo(mut st: bloodshot.Stage, mut w: ui.View<bloodshot.PreviewMsg>, c: Cam, r: ui.Rect, s: f32) {
+    let de = janela(mut st, mut w, "cod", c, r, s, "carmim.blood")
+    for i in 0..CODIGO.len() {
+        let l = CODIGO[i]
+        if de.1 + (l.0.to_f32() + 1.0) * 15.0 * s * 1.55 > r.bottom() { continue }
+        escreve(mut st, mut w, "cod$i", c, de, s, l.0.to_f32(), l.1, l.3, tom(l.2))
+    }
+}
