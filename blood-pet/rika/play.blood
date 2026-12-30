@@ -230,6 +230,17 @@ pub fn Play.has_him(p: Play) -> bool { if p.game is .Some(g) { g.scene == .His }
 
 pub fn Play.pointer(p: Play) -> (f32, f32) { (p.look.cursor.0.to_f32(), p.look.cursor.1.to_f32()) }
 
+/// His pointer goes there; where it really came to, for the edges of the screen hold it. In a film it is only pretended.
+pub fn carry_pointer(mut s: rika.live.State, to: (f32, f32)) -> (f32, f32) needs { rika.win32.Sys } {
+    let (x, y) = (std.f32.round(to.0).to_i32(), std.f32.round(to.1).to_i32())
+    let at = (x, y)
+    if s.headless { s.play.look.cursor = at } else {
+        let _ = rika.win32.carry_cursor(x, y)
+        at = rika.win32.cursor_position_px() ?? at
+    }
+    (at.0.to_f32(), at.1.to_f32())
+}
+
 /// What of hers is under his pointer: the ball, on its own way too, or the sheet in her arms.
 pub fn Play.takes(p: Play, x: i32, y: i32, scale: f32) -> bool {
     let at = (x.to_f32(), y.to_f32())

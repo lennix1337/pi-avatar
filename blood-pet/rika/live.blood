@@ -8,6 +8,8 @@ const BOARD_POSE_SEC: f32 = 15.0
 const FAST_FPS: f64 = 120.0
 /// What is left of her while he reaches for something behind.
 const GLASS: f32 = 0.3
+/// He has not touched anything for this long: he settled down to watch.
+const SETTLED_SEC: u32 = 45
 /// The eyes look every second and a half.
 const LOOKS_SEC: f32 = 2.5
 const NOTE_SEC: f32 = 8.0
@@ -25,6 +27,7 @@ pub struct TrayState {
     pub panel: bool = false
     pub big: bool = false
     pub eyes: bool = false
+    pub touches: bool = false
 }
 
 @derive(Copy, Eq)
@@ -121,6 +124,12 @@ pub struct State {
     pub watches: Option<rika.sofa.Pose>
     pub next_pc: f64
     pub drawn_away: bool
+    /// She may take his pointer and move his windows.
+    pub touches: bool
+    /// Films whose window she made large already: once each, and what he does with it after is his.
+    priv enlarged: Vec<str>
+    /// She stopped his song for a call.
+    priv silenced: bool
     /// For how long something that is no film fills the screen.
     priv covered: f32
     /// Until her frames may come slower.
@@ -212,13 +221,26 @@ pub struct Wires {
 pub enum Chore {
     Sound(u64, rika.sound.Order)
     Launch(u64, rika.launch.Launch)
+    /// Her brain asked, and waits to hear.
+    Window(u64, rika.touch.Order)
+    /// Her own idea: the film he watches, in this window.
+    Enlarge(rika.Rect)
 }
 
-pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link) needs { rika.sound.Sys, rika.launch.Sys, std.tasks.Tasks } {
+pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link) needs { rika.sound.Sys, rika.launch.Sys, rika.win32.Sys, std.tasks.Tasks } {
     while (try chores.recv()).ok() is .Some(one) {
         match one {
             .Sound(id, order) => rika.sound.run_obey(net, id, order)
             .Launch(id, what) => rika.launch.run_obey(net, id, what)
+            .Window(id, order) => {
+                // Her hand goes up first.
+                std.tasks.sleep(std.time.millis(420)) catch { _ => {} }
+                rika.companion.send(net, match rika.touch.run_obey(order, .None) { .Ok(_) => rika.protocol.did_line(id, true), .Err(why) => rika.protocol.did_not_line(id, why) })
+            }
+            .Enlarge(there) => {
+                std.tasks.sleep(std.time.millis(420)) catch { _ => {} }
+                let _ = rika.touch.run_obey(.Large, .Some(there))
+            }
         }
     }
 }
@@ -326,7 +348,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         root: start.root.clone(), next: .None, chosen_here: false, notice_until: .None, next_model: .None, wardrobe: rika.wardrobe.Wardrobe.new(start.wears),
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
-        couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
+        couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
         card: rika.card.CardData { character: start.character.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
@@ -755,10 +777,31 @@ priv fn State.tell_brain(mut s: State, w: Wires, now: f64) {
     }
     for line in lines { rika.companion.send(w.net, line) }
     let told = Told { busy, app, music, watching: rika.sofa.watching(w.sofa) }
+    s.lends_a_hand(w, told)
     if told != s.told {
         rika.companion.stand(w.net, rika.protocol.sense_line(told.busy, told.app, told.music, told.watching))
         s.told = told
     }
+}
+
+/// Small things she does for him unasked: his song stops for a call and comes back after it, and a film he settled for in a small window gets the screen.
+priv fn State.lends_a_hand(mut s: State, w: Wires, told: Told) {
+    let (calls, called) = (told.busy == "call", s.told.busy == "call")
+    if s.touches && calls && !called && told.music.len() > 0 {
+        let _ = w.chores.try_send(.Sound(0, .Pause))
+        s.silenced = true
+    } else if s.silenced && !calls {
+        let _ = w.chores.try_send(.Sound(0, .Play))
+        s.silenced = false
+    }
+    if !s.touches || told.busy.len() > 0 || s.stream.away { return }
+    let .Some(film) = told.watching else { return }
+    let still = if s.idle_and_hour is .Some(i) { i.0 >= SETTLED_SEC } else { false }
+    let small = film.rect.width * 10 < s.screen.work.width * 9 || film.rect.height * 10 < s.screen.work.height * 9
+    if !still || !small || film.game || film.full || s.enlarged.contains(film.title) { return }
+    s.enlarged.push(film.title.clone())
+    s.gesture(w.lib, "take_charge")
+    let _ = w.chores.try_send(.Enlarge(film.rect))
 }
 
 /// He watches a film that fills this screen, and she is with him.
@@ -1041,6 +1084,12 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         .Watch { sit } => rika.sofa.set_sits(w.sofa, sit)
         .Sound(id, order) => { let _ = w.chores.try_send(.Sound(id, order)) }
         .Launch(id, what) => { let _ = w.chores.try_send(.Launch(id, what.clone())) }
+        .Window(id, order) => {
+            if !s.touches { rika.companion.send(w.net, rika.protocol.did_not_line(id, "desligado")) } else {
+                s.gesture(w.lib, "take_charge")
+                let _ = w.chores.try_send(.Window(id, order))
+            }
+        }
         .Trick(id, what) => {
             rika.show.end_show(mut s, w.net, "outro pedido")
             let ball = what is .Snowball
