@@ -12,10 +12,18 @@ MEDIA = {"pausar": "pause", "tocar": "play", "proxima": "next", "próxima": "nex
 NOTHING_PLAYS = "[confused] Ué, não achei nada tocando aqui."
 NO_PET = "[confused] Não alcancei o som do seu PC agora."
 NO_BODY = "[embarrassed] Isso eu só faço solta na sua área de trabalho."
-TRICKS = {"subir": "up", "descer": "down", "soldados": "soldiers", "coluna": "pillar", "degraus": "steps", "patins": "skate", "rampa": "ramp", "espiritos": "spirits", "espíritos": "spirits", "brincar": "snowball"}
+TRICKS = {"subir": "up", "descer": "down", "soldados": "soldiers", "coluna": "pillar", "degraus": "steps", "patins": "skate", "rampa": "ramp", "espiritos": "spirits", "espíritos": "spirits", "brincar": "snowball",
+          "morcegos": "bats", "lua": "moon", "foice": "scythe", "aurora": "aurora", "boneco": "snowman", "castelo": "castle"}
 # O que o pet responde quando não dá, e o que ela diz no lugar.
 WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminui uma?", "já em cima": "[teasing] Ué, eu já estou em cima.", "já no chão": "[teasing] Mas eu já estou no chão.",
-           "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro."}
+           "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
+           "outra personagem": "[teasing] Essa magia não é minha. É da outra."}
+# O corpo dela muda a magia: o que o cérebro sabe de cada personagem, a cada fala.
+WHO = {"carmim": ("você está no corpo da Carmim, uma maga de sangue de casaco preto. A sua magia é de sangue, nunca de gelo: a coluna é um jorro, a rampa é um rio, os soldados são ghouls com asas que saem do sangue, "
+                  "os espíritos são morcegos, a bola é de sangue, a sua cama é um caixão e o seu assento, um trono. Só suas: `[magia:morcegos]` (você vira um bando de morcegos e reaparece em outro lugar), "
+                  "`[magia:lua]` (uma lua de sangue nasce atrás de você) e `[magia:foice]` (tira do ar a sua foice e dá um golpe). Com as mãos: `[gesture:ice_flower]` é um lírio vermelho, `[gesture:ice_snow]`, pétalas"),
+       "neve": ("você está no corpo da Neve, uma maga de gelo. Só suas: `[magia:aurora]` (acende uma aurora no céu atrás de você), `[magia:boneco]` (um boneco de neve se monta do seu lado e acena para ele) "
+                "e `[magia:castelo]` (um castelo de gelo cresce atrás de você)")}
 
 ERRANDS = {"abrir": "open", "mostrar": "show", "mostrar na pasta": "show", "devolver": "return"}
 NO_FILE = "[confused] Ué, não tô com arquivo nenhum. Arrasta ele até mim?"

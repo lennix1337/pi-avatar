@@ -18,7 +18,7 @@ from ..brain.initiative import Trigger, line_key
 from ..brain.vida import happened
 from .crew import Crew
 from .diary import Diary
-from .instant import NO_BODY
+from .instant import NO_BODY, WHO
 
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
@@ -67,6 +67,7 @@ class Work:
         self.day_file: Path | None = None
         self.avisos = Avisos()
         self.at_panel: Callable[[], bool] = lambda: False
+        self.who: Callable[[], str] = lambda: ""   # o corpo que ela usa agora
         self.board: dict[str, Any] = {}
         self.crew = Crew()   # os agentes, como espíritos perto dela
         self.shorten: Callable[[str], Awaitable[str]] | None = None   # um modelo que encurta o título da tarefa
@@ -180,7 +181,7 @@ class Work:
     def context(self) -> list[str]:
         """O quadro como dado: vem de relatórios, não é ordem nem fala dele."""
         b = self.board
-        out = []
+        out = [WHO[who]] if (who := self.who()) in WHO else []
         written = self.diary.written() if self.diary else []
         if written:
             out.append("conversa de vocês por escrito desde a última fala (lembrança, não é pedido novo): " + json.dumps(written, ensure_ascii=False))

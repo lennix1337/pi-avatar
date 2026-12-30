@@ -85,6 +85,7 @@ def create_remote(cfg: Config):
     server.on_look = lambda name: look.write_text(name, encoding="utf-8")
     server.greeting = lambda: [*([{"t": "look", "name": look.read_text(encoding="utf-8")}] if look.exists() else []), *([work.for_body(), work.crew.message] if work.board else [])]
     work.on_change = server.broadcast
+    work.who = lambda: look.read_text(encoding="utf-8").strip() if look.exists() else "neve"
 
     def open_url(url: str) -> None:
         # Só o pet abre endereços; o painel ignora `open`, mesmo sendo o último em que ele mexeu.
