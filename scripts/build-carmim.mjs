@@ -267,12 +267,13 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.07, high: 0.97, slant: 0.05, brow: 1.0 },
-  mouth: { narrow: 0.84, down: 7 },
+  eye: { wide: 1.08, high: 1.06, slant: 0.075, brow: 2.0 },
+  mouth: { narrow: 0.70, down: 6 },
+  short: 0.09,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[0.94], [0.92], [0.90], [0.895], [0.91], [0.955], [1]],
+  cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
   iris: {
-    wide: 1, high: 1.08, up: 0.5, size: [11.2, 12.8], pupil: 0.16,
+    wide: 1, high: 1.08, up: 0.3, size: [11.5, 13.6], pupil: 0.17,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
     // The light in her eye is a drop.
     light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
@@ -285,10 +286,10 @@ const FACE = {
   brow: { colour: "#3b2a2e", thick: 1.5, arch: 1.4, tilt: 0.6 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
   mouthLine: {
-    thick: 1.15, strokes: [[[-17.5, 14.6], [-12, 10.4], [-5.5, 8.2], [-1.6, 7.8]], [[1.6, 7.8], [5.5, 8.2], [12, 10.4], [17.5, 14.6]]],
-    lip: { colour: "#e2606a", spark: 5.6, shape: "M-12 -10.2C-7 -7.6 7 -7.6 12 -10.2C8 -4.6 4 -3.2 0 -3.2C-4 -3.2 -8 -4.6 -12 -10.2Z" },
+    thick: 1.15, strokes: [[[-14, 17.6], [-9.6, 14.4], [-4.6, 12.8], [-1.4, 12.5]], [[1.4, 12.5], [4.6, 12.8], [9.6, 14.4], [14, 17.6]]],
+    lip: { colour: "#e2606a", spark: 10.7, shape: "M-9.4 -14.3C-5.6 -12.2 5.6 -12.2 9.4 -14.3C6.4 -9.9 3.2 -8.8 0 -8.8C-3.2 -8.8 -6.4 -9.9 -9.4 -14.3Z" },
   },
-  skin: { ink: "#3c1a20", nose: 34.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
+  skin: { ink: "#3c1a20", nose: 36.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 

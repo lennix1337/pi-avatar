@@ -159,9 +159,10 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.16]],
   eye: { wide: 1.06, high: 1.06, slant: 0.085, brow: 3.0 },
-  mouth: { narrow: 0.62, down: 8 },
+  mouth: { narrow: 0.62, down: 7 },
+  short: 0.06,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.0], [0.99], [0.97], [0.95], [0.945], [0.97], [1]],
+  cheeks: [[1.06], [1.05], [1.02], [0.985], [0.965], [0.975], [1]],
   iris: {
     wide: 1, high: 1.1, up: 0.3, size: [11.2, 13.4], pupil: 0.20,
     colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
@@ -174,8 +175,8 @@ const FACE = {
   },
   brow: { colour: "#94829f", thick: 1.6, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 0.95, strokes: [[[-11.2, 12.6], [-7.6, 10.9], [-3.4, 10.1]], [[3.4, 10.1], [7.6, 10.9], [11.2, 12.6]]] },
-  skin: { ink: "#4a3238", nose: 36, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
+  mouthLine: { thick: 0.95, strokes: [[[-11.2, 15.0], [-7.6, 13.3], [-3.4, 12.5]], [[3.4, 12.5], [7.6, 13.3], [11.2, 15.0]]] },
+  skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 {

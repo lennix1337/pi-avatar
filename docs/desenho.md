@@ -45,7 +45,7 @@ Medidas de rostos de frente em *Granblue Fantasy: Relink* e *Atelier Ryza 3*, di
 
 | Medida | Referência | Aqui |
 |---|---|---|
-| Do olho ao queixo | 0,57 a 0,66 | 0,67 |
+| Do olho ao queixo | 0,57 a 0,71 | 0,66 |
 | Largura na altura da boca | 0,65 a 0,68 | 0,69 |
 | Largura da íris | 0,17 a 0,19 | 0,21 |
 | Distância entre as pupilas | 0,60 a 0,63 | 0,62 |
