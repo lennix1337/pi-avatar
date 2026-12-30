@@ -70,6 +70,9 @@ pub struct Joint {
     drawn: f32
     /// Her chest, for what hangs behind her: it lies on her back when she bends.
     lean: u32
+    /// What lies on a skirt: the two places of it that are under this one, and how far over each it was drawn. It never goes in under them.
+    under: [u32; 2]
+    over: [f32; 2]
     /// Its own side of the arm that the tube is around, in the space of that arm, and the arm.
     side: V3
     limb: u32
@@ -347,6 +350,16 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     }
                     i += 1
                 }
+                if j.under[0] != NONE {
+                    for n in 0..2u64 {
+                        if j.under[n] == NONE { continue }
+                        let cloth = st.now[j.under[n].to_u64()]
+                        let out = level(cloth.sub(hips.0)).unit_or(front)
+                        let short = j.over[n] * scale - tip.sub(cloth).dot(out)
+                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                    }
+                    tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                }
                 if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale).sub(head).unit_or(axis).scale(length)) }
                 let way = tip.sub(head).unit_or(axis)
                 let angle = std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0))
@@ -447,6 +460,14 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     // Her hair behind, lock by lock from one side of her to the other: where each begins and ends.
     let locks: Vec<(u64, u64)> = []
     let walls: Vec<(Vec<u64>, u64, u64)> = []
+    // Her head: what her hair hangs from.
+    let crown = NONE
+    for strand in 0..springs.len() {
+        let .Some(s) = springs.at_view(strand) else { break }
+        if std.text.ascii_lower_str(name_of(s, "name")) != "hairback" { continue }
+        if s.get_view("joints") is .Some(js) { if js.at_view(0) is .Some(j) { let n = num(j, "node", std.u64.MAX); if n < nodes.len() { crown = nodes[n].parent } } }
+        break
+    }
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
         let wants: Vec<u64> = []
@@ -470,6 +491,8 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         let cloth = name.starts_with("sleeve_")
         if cloth && (tubes.is_empty() || tubes[tubes.len() - 1].2 != name) { tubes.push((out.joints.len(), 0, name.clone())) }
         let behind = name == "hairback"
+        // The free ends of a sash or a bow: cloth that hangs like a lock.
+        let ribbon = name == "ribbon"
         if behind { locks.push((out.joints.len(), 0)) }
         let least: f32 = if hair || skirt { FALL } else { 0.0 }
         let .Some(js) = s.get_view("joints") else { continue }
@@ -495,6 +518,8 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 root: NONE
                 drawn: 0.0
                 lean: NONE
+                under: [NONE; 2]
+                over: [0.0; 2]
                 side: rika.ZERO
                 limb: NONE
                 mouth: cloth && link == 1
@@ -511,22 +536,23 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 first: first.to_u32()
                 last: upto.to_u32()
                 phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
-                left: if hair { 0.8 } else if skirt { 0.3 } else { 0.6 }
-                loose: if hair { 0.35 + 0.65 * tip } else { 0.7 }
+                left: if hair { 0.8 } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
+                loose: if hair || ribbon { 0.35 + 0.65 * tip } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
             })
         }
         // Whose bones are turned at rest keeps the old way: its head would not say where it looks.
-        if hair && long > 0.0 && js.len() > 1 && out.joints.len() + 1 >= js.len() {
+        if ((hair && long > 0.0) || ribbon) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
             let from = out.joints.len() - (js.len() - 1)
             let root = nodes[out.joints[from].node.to_u64()].parent
             if root != NONE && upright(nodes, root) {
                 let neck = nodes[root.to_u64()].parent
-                let chest = if behind && neck != NONE { nodes[neck.to_u64()].parent } else { NONE }
+                // What hangs from her head falls on her back.
+                let chest = if (behind || (ribbon && root == crown)) && neck != NONE { nodes[neck.to_u64()].parent } else { NONE }
                 for i in from..out.joints.len() {
                     let down = if last > 0.0 { (i - from).to_f32() / last } else { 0.0 }
-                    let own = out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down)
+                    let own = if ribbon { out.joints[i].stiffness } else { out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down) }
                     let j = out.joints[i]
                     j.root = root
                     j.lean = chest
@@ -538,6 +564,21 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     if i > from { j.bend = DRAWN_BEND }
                     j.gravity = v3(0.0, -DRAWN_WEIGHT, 0.0)
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
+                    if ribbon && root != crown {
+                        // From the middle of her, not from her hips' own place in the file: a sash goes all around.
+                        let at = rest_of(nodes, j.node, j.tail)
+                        for n in 0..2u64 {
+                            let best = 0.22f32
+                            for k in 0..from {
+                                if out.joints[k].spin == 0.0 || (n == 1 && k.to_u32() == j.under[0]) { continue }
+                                let far = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(at)
+                                if far < best { best = far; j.under[n] = k.to_u32() }
+                            }
+                            if j.under[n] == NONE { continue }
+                            let cloth = rest_of(nodes, out.joints[j.under[n].to_u64()].node, out.joints[j.under[n].to_u64()].tail)
+                            j.over[n] = std.f32.max(at.sub(cloth).dot(level(cloth).unit()), 0.0)
+                        }
+                    }
                     out.joints[i] = j
                 }
             }
@@ -610,7 +651,12 @@ pub fn Springs.keep(mut s: Springs, stay: [bool]) {
         to.push(if stay[j.node.to_u64()] { left.len().to_u32() } else { NONE })
         if stay[j.node.to_u64()] { left.push(j) }
     }
-    for j in mut left { for side in 0..2u64 { if j.beside[side] != NONE { j.beside[side] = to[j.beside[side].to_u64()] } } }
+    for j in mut left {
+        for side in 0..2u64 {
+            if j.beside[side] != NONE { j.beside[side] = to[j.beside[side].to_u64()] }
+            if j.under[side] != NONE { j.under[side] = to[j.under[side].to_u64()] }
+        }
+    }
     s.joints = left
 }
 
@@ -630,7 +676,10 @@ pub fn Springs.join(mut s: Springs, other: Springs, mine: [u32]) {
         if j.limb != NONE { j.limb = mine[j.limb.to_u64()] }
         if j.root != NONE { j.root = mine[j.root.to_u64()] }
         if j.lean != NONE { j.lean = mine[j.lean.to_u64()] }
-        for side in 0..2u64 { if j.beside[side] != NONE { j.beside[side] += joints } }
+        for side in 0..2u64 {
+            if j.beside[side] != NONE { j.beside[side] += joints }
+            if j.under[side] != NONE { j.under[side] += joints }
+        }
         j.first += walls
         j.last += walls
         s.joints.push(j)

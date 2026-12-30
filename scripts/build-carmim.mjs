@@ -3,7 +3,7 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
-import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
@@ -87,10 +87,10 @@ const strand = (names, heights, y) => {
 /** Where a line of points comes down to a height, from 0 to 1. */
 const reach = (points, y) => { let v = 0; while (v < 1 && curve(points, v)[1] > y) v += 0.004; return min(v, 1); };
 /** A chain of bones down a lock, softer towards its tip. Gives the weights of a point by its height. */
-function hang(name, points, heights, { stiffness, radius, soft = 0.45, gravity = 0.1, group = "Hair" }) {
+function hang(name, points, heights, { stiffness, radius, soft = 0.45, gravity = 0.1, group = "Hair", trails = group === "HairBack" }) {
   const names = heights.map((y, k) => bone(`Hair_${name}_${k}`, k ? `Hair_${name}_${k - 1}` : HEAD, curve(points, reach(points, y))));
   const last = names.length - 1;
-  if (group === "HairBack") for (const name of names.slice(0, -1)) bone(lateOf(name), name, bones.get(name).at);
+  if (trails) for (const name of names.slice(0, -1)) bone(lateOf(name), name, bones.get(name).at);
   springs.push({ name: group, colliderGroups: ["upper"], joints: names.map((node, k) => (k === last ? { node } : { node, hitRadius: radius, stiffness: stiffness * lerp(1, soft, k / max(1, last - 1)), gravityPower: gravity, gravityDir: [0, -1, 0], dragForce: lerp(0.40, 0.28, k / last) })) });
   return (y) => strand(names, heights, y);
 }
@@ -252,12 +252,12 @@ const CURTAIN = {
   // The long one in front of her right shoulder.
   const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
   // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
-  const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6 });
+  const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6, trails: true });
   wearLock(hair.back, "long0", LONG, { wide: 0.029, thick: 0.0078, root: 0.35, belly: 0.30, tail: 0.40, point: 1.05, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
   // It is not one ribbon: two smaller locks go with it and part from it over her chest, each to its own height.
   for (const [n, side, front, from, to, wide] of [[1, -0.0125, 0.002, 0.34, 0.86, 0.017], [2, 0.0115, 0.003, 0.46, 0.93, 0.013]]) {
     const own = steps(16, (t) => { const v = lerp(from, to, t); return add(curve(LONG, v), [side * smooth(0, 0.35, t) + side * 0.9 * smooth(0.55, 1, t), 0, front * smooth(0, 0.3, t)]); });
-    wearLock(hair.back, `long${n}`, own, { wide, thick: wide * 0.26, root: 0.05, belly: 0.40, tail: 0.45, point: 1.05, twist: 0.2 * sign(side), rows: 34, columns: 6, box: hairBox(5), skin: longSkin });
+    wearLock(hair.back, `long${n}`, own, { wide, thick: wide * 0.26, root: 0.05, belly: 0.40, tail: 0.45, point: 1.05, twist: 0.2 * sign(side), rows: 34, columns: 6, box: hairBox(5), skin: (y) => late(longSkin(y), (n === 1 ? 0.95 : 0.55) * smooth(1.32, 1.18, y), bones) });
   }
 }
 /** A teardrop, tip up. */
@@ -534,16 +534,21 @@ const sash = calm(sheet(72, WRAPS * WRAP_ROWS.length, (u, _, __, r) => {
   return { pos: p, uv: [u, 0.002 + (0.996 * turn) / WRAPS], skin: sashSkin(theta, p) };
 }, (p) => [p[0], 0, p[2] - 0.034]), 0.5, (p) => unit([p[0], 0, p[2] - 0.034]));
 /** What hangs from the knot lies on the coat, and goes with it: a band in two broad pleats, cut to a point. */
-const tail = (theta0, theta1, length, w0, w1, lift, box, slant) => sheet(12, 18, (u, v) => {
+const tail = (name, theta0, theta1, length, w0, w1, lift, box, slant) => {
+  const middle = (v) => { const d = 0.008 + v * length; const theta = lerp(theta0, theta1, v ** 0.8); return add(skirtPoint(theta, d, 0, FLARE), mul(direction(theta), 0.024 + lift + 0.014 * v)); };
+  // From the knot down it hangs more and more by itself, over the coat.
+  const own = looseEnd({ bone, springs }, name, "Lap_L", [0.10, 0.32, 0.54, 0.77, 1].map(middle), { radius: 0.022, colliders: ["legs"] });
+  return sheet(12, 18, (u, v) => {
   const x = u * 2 - 1;
   const d = 0.008 + v * length * (1 - 0.30 * v * abs(x + 0.30 * slant));
   const theta = lerp(theta0, theta1, v ** 0.8) + 0.035 * sin(v * 5) * v;
   const base = skirtPoint(theta, d, 0, FLARE);
   const across = unit([cos(theta), 0, -sin(theta)]);
   const pleat = 1 - abs(((u * 2) % 1) * 2 - 1);
-  return { pos: add(base, add(mul(across, (x / 2) * lerp(w0, w1, smooth(0, 0.8, v))), mul(direction(theta), 0.0215 + lift + 0.014 * v + 0.005 * sin(v * 7 + x) + lerp(0.005, 0.0095, v) * pleat))), uv: [lerp(box[0], box[2], 0.01 + 0.98 * u), 0.005 + 0.99 * v], skin: lapSkin(theta, d) };
-}, () => direction((theta0 + theta1) / 2));
-const tails = [tail(KNOT + 0.06, KNOT + 0.24, 0.43, 0.026, 0.080, 0.004, [0, 0, 0.5, 1], 1), tail(KNOT - 0.03, KNOT - 0.10, 0.31, 0.024, 0.066, 0.0, [0.5, 0, 1, 1], -1)];
+  return { pos: add(base, add(mul(across, (x / 2) * lerp(w0, w1, smooth(0, 0.8, v))), mul(direction(theta), 0.0215 + lift + 0.014 * v + 0.005 * sin(v * 7 + x) + lerp(0.005, 0.0095, v) * pleat))), uv: [lerp(box[0], box[2], 0.01 + 0.98 * u), 0.005 + 0.99 * v], skin: mixSkins([[lapSkin(theta, d), 1 - 0.85 * smooth(0.06, 0.45, v) + 1e-6], [own((v - 0.10) / 0.90), 0.85 * smooth(0.06, 0.45, v)]]) };
+  }, () => direction((theta0 + theta1) / 2));
+};
+const tails = [tail("Ribbon_SashA", KNOT + 0.06, KNOT + 0.24, 0.43, 0.026, 0.080, 0.004, [0, 0, 0.5, 1], 1), tail("Ribbon_SashB", KNOT - 0.03, KNOT - 0.10, 0.31, 0.024, 0.066, 0.0, [0.5, 0, 1, 1], -1)];
 
 // ---- a rose of the same cloth on the knot, with two leaves of silver
 const petals = [];

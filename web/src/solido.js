@@ -10,7 +10,11 @@ const SOLTO = 0.3, PUNHO = 75;
 /** Quantas vezes ela olha de novo depois de desviar, e em quanto tempo desvia, em segundos. */
 const OLHADAS = 4, DESVIA = 0.05;
 /** O osso atrás do cotovelo e o canto que ele faz. Os mesmos números de `rig.blood`. */
-const COTOVELO = 0.026, CANTO = 0.8, CANTO_MAX = 0.58, CEDO = 0.34, FINO = 0.5;
+const COTOVELO = 0.026, CANTO = 0.7, CANTO_MAX = 0.4, CEDO = 0.34, FINO = 0.32;
+/** Quanto a mão anda para cada parte do braço andar um, do meio do antebraço às pontas; e do meio de uma mão ao meio da mão em que ela descansa, em metros. */
+const ALAVANCA = [1.8, 1.6, 1.3, 1, 1, 1, 1], PALMAS = 0.03;
+/** Mão é chata: a grossura dela com os dedos, e até onde vai para os lados. */
+const GROSSURA = 0.026, LARGURA = 0.055;
 
 /** O quanto cada pedaço de um fio da manga dobra, em radianos: pano pende, não vira do avesso. */
 const DOBRA_MANGA = [0.62, 0.55];
@@ -26,7 +30,7 @@ const ate = (todos, parte) => { if (!todos.length) return 0; todos.sort((a, b) =
  * As mesmas regras do pet, em `body.blood` e `rig.blood`; mudou lá, mude aqui.
  */
 export function criarSolido() {
-  let vrm, corpo, desvio, mangas = [];
+  let vrm, corpo, desvio, mangas = [], porCima = 0;
   const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), cru = (nome) => vrm.humanoid.getRawBoneNode(nome);
 
   /** Mede-se de pé, de braços abertos, pela malha que veste. */
@@ -109,11 +113,20 @@ export function criarSolido() {
           return pior[0] > CEDE / 2 ? dobrar(era[i], soma(b.pulso, pior[1], pior[0] - CEDE / 2), soma(b.cotovelo, pior[1], (pior[0] - CEDE / 2) * 0.6), solto[i]) : b;
         });
         // Um braço no outro: o da frente sai mais, o de trás entra um pouco.
-        let fundo = 0, i = 0, j = 0; for (let a = 0; a < 7; a += 1) for (let b = 0; b < 7; b += 1) { const entra = grosso(a) + grosso(b) - naLinha(agora[0], a).distanceTo(naLinha(agora[1], b)); if (entra > fundo) [fundo, i, j] = [entra, a, b]; }
-        if (fundo > CEDE && !(i > 3 && j > 3)) {
-          const way = menos(naLinha(agora[0], i), naLinha(agora[1], j)), frente = gira(peito, v(0, 0, 1)), primeira = way.dot(frente) >= 0, por = soma(rumo(way, frente), frente, primeira ? 0.7 : -0.7).normalize().multiplyScalar(fundo - CEDE);
-          agora = [dobrar(era[0], soma(agora[0].pulso, por, primeira ? 0.8 : 0.2), agora[0].cotovelo, solto[0]), dobrar(era[1], soma(agora[1].pulso, por, primeira ? -0.2 : -0.8), agora[1].cotovelo, solto[1])];
+        // Mãos deitadas uma na outra: a face em comum, qual está por cima e quanto uma entra na outra. Não trocam de lugar enquanto se tocam.
+        const adiante = gira(peito, v(0, 0, 1)), faces = agora.map((b) => { const f = gira(b.giros[2], v(0, 1)); return f.dot(adiante) < 0 ? f.negate() : f; }), face = rumo(soma(faces[0], faces[1]), adiante), palma = (b) => b.pulso.clone().lerp(b.nos, 0.4);
+        const longe = palma(agora[0]).distanceTo(palma(agora[1])), deitadas = longe < 0.2 && faces.every((f) => f.dot(adiante) > 0.55); if (longe > 0.2) porCima = 0; porCima ||= menos(palma(era[0]), palma(era[1])).dot(adiante) >= 0 ? 1 : -1;
+        let funda = 0;
+        let fundo = 0, i = 0, j = 0; for (let a = 0; a < 7; a += 1) for (let b = 0; b < 7; b += 1) {
+          if (deitadas && a > 3 && b > 3) { const d = menos(naLinha(agora[0], a), naLinha(agora[1], b)), acima = d.dot(face); if (soma(d, face, -acima).length() < LARGURA) funda = max(funda, GROSSURA - acima * porCima); continue; }
+          const entra = (a > 3 && b > 3 ? PALMAS + CEDE : grosso(a) + grosso(b)) - naLinha(agora[0], a).distanceTo(naLinha(agora[1], b)); if (entra > fundo) [fundo, i, j] = [entra, a, b];
         }
+        if (fundo > CEDE) {
+          const way = menos(naLinha(agora[0], i), naLinha(agora[1], j)), frente = gira(peito, v(0, 0, 1)), primeira = way.dot(frente) >= 0, por = soma(rumo(way, frente), frente, primeira ? 0.7 : -0.7).normalize().multiplyScalar(fundo - CEDE);
+          const sai = (n, k, quanto) => dobrar(era[n], soma(agora[n].pulso, por, quanto * ALAVANCA[k]), soma(agora[n].cotovelo, por, quanto * (0.6 - k * 0.06)), solto[n]);
+          agora = [sai(0, i, primeira ? 0.8 : 0.2), sai(1, j, primeira ? -0.2 : -0.8)];
+        }
+        if (funda > 0.001) agora = agora.map((b, n) => dobrar(era[n], soma(b.pulso, face, funda * porCima * (n ? -1 : 1) * ((n ? -porCima : porCima) > 0 ? 0.85 : 0.15)), b.cotovelo, solto[n]));
       }
       const k = desvio && dt > 0 ? 1 - exp(-dt / DESVIA) : 1, tras = volta(peito); desvio ??= [0, 1].map(() => ({ mao: v(), cotovelo: v() }));
       era.forEach((b, i) => {
