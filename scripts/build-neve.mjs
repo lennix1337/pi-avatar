@@ -11,7 +11,7 @@ import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure } from "./figura.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -217,8 +217,8 @@ const along3 = (points, out, wide, { calm = 8, ...how } = {}) => {
 };
 for (const m of [1, -1]) gold.push(along3([...ARM_FRONT, ...[...ARM_BACK].reverse().slice(1)].filter((_, i) => i % 3 === 0).map(([t, y]) => [m * t, y]), 0.0010, 0.0015));
 
-/** Between the collar and the bow the cloth leaves a small drop open, edged with gold: its middle, half its height, half its width. */
-const DROP = { y: 1.2435, high: 0.0150, wide: 0.42 };
+/** Between the collar and the bow the cloth leaves a drop open, edged with gold: its middle, half its height, half its width. */
+const DROP = { y: 1.1960, high: 0.0520, wide: 0.52 };
 const dropAt = (a, more = 1) => { const c = cos(a); return [DROP.wide * more * sin(a) * (0.72 - 0.28 * c), DROP.y + DROP.high * more * c]; };
 gold.push(along3(steps(28).map((t) => dropAt(t * 2 * PI)), 0.0010, 0.0011, { closed: true, calm: 0 }));
 
@@ -565,7 +565,7 @@ const petals = [];
 const ends = (name, parent) => (side, points) => looseEnd({ bone, springs }, `${name}${side > 0 ? "L" : "R"}`, parent, points);
 const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ boxes: SMALL, ...options }); small.push(...cloth); bright.push(...cords); };
 {
-  const y = 1.216;
+  const y = 1.142;
   const skin = [[CHEST, 1]];
   const normal = unit([0, 0.34, 1]);
   const up = [0, 1, 0];
@@ -579,7 +579,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   gems.push(pendant(low, normal, up, 0.0042, 0.0165, skin, SMALL.drop));
   gold.push(gem(low, normal, up, 0.0022, 0.0022, 0.002, skin, undefined, 8, 2));
   // Buttons down the front.
-  for (const h of [1.158, 1.137, 1.117]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
+  for (const h of [1.112]) { const { pos, skin: own } = clothAt(0, h, 0.0004); gold.push(gem(pos, [0, 0, 1], up, 0.0034, 0.0034, 0.0022, own, undefined, 12, 3)); }
 
   const hips = [[HIPS, 1]];
   addBow({ centre: [0, 0.998, 0.034 - ringAt(BELT[3].ring, PI) - 0.010], normal: [0, 0, -1], up, size: 0.118, skin: hips, tails: 1.35, spread: 0.40, piped: 0.0015, rise: 0.06, hang: ends("Ribbon_Belt", HIPS) });
@@ -757,6 +757,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     <path d="M936 300q44 26 70 24M1112 300q-44 26 -70 24" stroke="#e8a592" stroke-opacity=".7" stroke-width="7" fill="none" stroke-linecap="round"/>
+    ${cleavage("#f0b09c", "#dd8d79")}
     ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
     ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
 }
@@ -986,7 +987,7 @@ const covers = ([x, y, z]) => {
   if (y > 1.258) return false;
   if (y < ARMPIT - 0.014) return true;
   const theta = abs(Math.atan2(x, z - spineZ(y)));
-  if (theta < DROP.wide * 2.2 && abs(y - DROP.y) < DROP.high * 2) return false;
+  if (theta < DROP.wide + 0.16 && abs(y - DROP.y) < DROP.high + 0.030) return false;
   return theta < armAtHeight(ARM_FRONT, y) - 0.16 || theta > armAtHeight(ARM_BACK, y) + 0.16;
 };
 const torsoTop = new Set(torso.pos.map((p) => p.join()));

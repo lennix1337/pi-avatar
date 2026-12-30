@@ -7,7 +7,7 @@ import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf,
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure } from "./figura.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -334,8 +334,8 @@ const EDGE = [[0.56, 1.272], [0.47, 1.236], [0.385, 1.18], [0.30, 1.12], [0.215,
 // Only what the opening shows of the shirt, with a margin: further round it would come through the coat when she bends.
 const shirtFront = subset(shirt.part, (tri) => tri.every((v) => abs(shirt.part.uv[v][0] - 0.5) * 2 * PI < min(0.72, along([...EDGE].reverse().map(([t, y]) => [y, t]), shirt.part.pos[v][1]) + 0.20)));
 
-/** Her shirt is open at the top, a little: how low it goes at an angle, in a V that ends at her collarbones. */
-const VEE = [0.95, 1.203, 1.266];
+/** Her shirt is open at the top: how low it goes at an angle, in a V from her collarbones to between her breasts. */
+const VEE = [0.95, 1.138, 1.266];
 const veeAt = (theta) => VEE[1] + (VEE[2] - VEE[1]) * min(1, abs(theta) / VEE[0]) ** 0.85;
 
 /** A thin round cord along points of { at, out, skin }; `wide` a number, or a function of the point's place in the line. */
@@ -413,7 +413,7 @@ for (const side of [1, -1]) silver.push(piping(steps(40, (v) => { const p = lape
 pipes.push(piping(steps(32, (t) => { const theta = lerp(-VEE[0], VEE[0], t), y = veeAt(theta), p = shirt.at(theta, y); return { at: add(p, mul(direction(theta), 0.0008)), out: direction(theta), skin: shirt.skinAt(p, theta) }; }), 0.0012, 5));
 
 // ---- the jabot: three falls of lace on the front of the shirt, each longest in the middle
-const jabot = [[1.176, 0.084, 0.030, 0.0030, 6], [1.194, 0.058, 0.025, 0.0064, 5], [1.209, 0.036, 0.019, 0.0096, 4]].map(([y, long, wide, out, folds]) => calm(sheet(folds * 8, 7, (u, v) => {
+const jabot = [[1.118, 0.070, 0.027, 0.0030, 6], [1.132, 0.050, 0.022, 0.0064, 5], [1.144, 0.032, 0.016, 0.0096, 4]].map(([y, long, wide, out, folds]) => calm(sheet(folds * 8, 7, (u, v) => {
   const x = u * 2 - 1;
   const a = u * folds * 2 * PI;
   const open = 0.0088 * v ** 1.1 * (1 - 0.3 * abs(x));
@@ -732,13 +732,13 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
   silver.push(sheet(10, 4, (u, v, c) => { const a = u * 2 * PI; const [h, w] = [[0.16, 0.02], [0.14, 0.16], [0.05, 0.20], [-0.06, 0.40], [c % 2 ? -0.10 : -0.24, c % 2 ? 0.50 : 0.66]][round(v * 4)]; return { pos: add(top, [cos(a) * w * wide, h * high, sin(a) * w * wide]), uv: [0.5, 0.5], skin }; }, (p) => add(sub(p, top), [0, 0.002, 0])));
 };
 {
-  // A stone in silver closes the collar. The vial hangs from it, on the lace.
+  // A stone in silver closes the shirt where it opens. The vial hangs from it, on the lace.
   const skin = inBone(CHEST);
-  const stone = add(shirt.at(0, 1.212), [0, 0, 0.0170]);
+  const stone = add(shirt.at(0, 1.144), [0, 0, 0.0170]);
   small.push({ ...dome(stone, unit([0, 0.12, 1]), [0, 1, 0], 0.0092, 0.0108, 0.0070, skin, SMALL.gloss) });
   silver.push(piping(steps(24, (t) => { const a = t * 2 * PI; return { at: add(stone, [cos(a) * 0.0098, sin(a) * 0.0114, 0.0004]), out: [0, 0, 1], skin }; }), 0.0018, 5));
   for (const [a, far] of [[0.35, 0.024], [PI - 0.35, 0.024], [-0.45, 0.019], [PI + 0.45, 0.019]]) silver.push(thorn(add(stone, [cos(a) * 0.010, sin(a) * 0.011, 0]), add(stone, [cos(a) * far, sin(a) * far * 1.2, -0.003]), 0.0021, [0, 0.003, 0.002], skin));
-  const p = [0, 1.158, shirt.at(0, 1.146)[2] + 0.0195];
+  const p = [0, 1.092, max(shirt.at(0, 1.080)[2], shirt.at(0, 1.110)[2]) + 0.0195];
   small.push(drop(p, unit([0, 1, -0.10]), [0, 0, 1], 0.0125, 0.042, skin, SMALL.vial, 20, 16));
   const neck = add(p, [0, 0.0205, -0.0020]);
   silver.push(sheet(12, 6, (u, v, _, r) => { const [h, w] = [[0.0062, 0], [0.0062, 0.0036], [0.0036, 0.0050], [0.0012, 0.0036], [-0.0020, 0.0044], [-0.0060, 0.0050], [-0.0085, 0.0062]][r]; const a = u * 2 * PI; return { pos: add(neck, [cos(a) * w, h, sin(a) * w]), uv: [0.5, 0.5], skin }; }, (q) => sub(q, neck)));
@@ -909,12 +909,12 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
       return [...rgb(middle > 0.35 ? "#543e40" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
-    if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68))) return [...rgb("#1d1719"), 255];
+    if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < 0.09)) return [...rgb("#1d1719"), 255];
     if (y > 0.79 && p[0] - p[2] < 16) return [...NAIL(min(l, 0.6)), 255];
     return [...fair(p.slice(0, 3)), 255];
   });
   const seam = (x) => `${line(`M${x} 990V2048`, DEEP, 13)}${line(`M${x} 990V2048`, CRIMSON, 8)}`;
-  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
+  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${cleavage("#c98289", "#b9606c")}${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
 }
 
 // ---- cloth

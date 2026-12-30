@@ -394,7 +394,9 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                 match i {
                     0 => line(mut s, w, "{\"t\":\"board\",\"state\":\"trabalhando\",\"title\":\"Corrigir a fila de e-mails do painel de vendas\",\"brief\":\"Arrumando os e-mails\",\"step\":\"Rodando os testes\",\"agents\":[],\"pending\":0,\"said\":\"\",\"panel\":\"\"}")
                     240 => line(mut s, w, "{\"t\":\"attend\",\"for\":8}")
-                    310 => line(mut s, w, "{\"t\":\"state\",\"listening\":true}")
+                    70 | 310 => line(mut s, w, "{\"t\":\"state\",\"listening\":true}")
+                    130 => line(mut s, w, "{\"t\":\"hearing\",\"text\":\"Rika, põe esse vídeo em tela cheia para mim\"}")
+                    200 => line(mut s, w, "{\"t\":\"state\"}")
                     405 => line(mut s, w, "{\"t\":\"state\",\"thinking\":true}")
                     520 => line(mut s, w, "{\"t\":\"state\"}")
                     _ => {}

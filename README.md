@@ -1,45 +1,45 @@
 # pi-avatar
 
-[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num jorro de sangue, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+[![Carmim is born from a drop of blood, walks on the taskbar, rises on a spout of blood, skates, dances, defends the code and sleeps](filme/laco.webp)](filme/filme.mp4)
 
-<sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
+<sub>Click to watch with sound. The film is also in Blood, made with [Bloodshot](https://github.com/anomalyco/bloodshot): [sources](filme/fonte/README.md).</sub>
 
-**Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme no caixão dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
+**A blood mage who lives on your taskbar.** She walks, climbs windows, chats, plays and sleeps in her coffin. She reacts to your code: red CI, a merged PR, your turn.
 
-Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 6 MB que abre em meio segundo no Windows.
+Written in [Blood](https://github.com/anomalyco/blood). No WebView and no Electron: a 6 MB program that opens in half a second on Windows.
 
-![Carmim entre quatro ghouls, sob a lua de sangue, no alto de um jorro, com a foice, virando morcegos, descendo um rio de sangue, no trono, no caixão e na poça que a segura na queda](blood-pet/docs/carmim.jpg)
+![Carmim among four ghouls, under the blood moon, on top of a spout, with her scythe, turning into bats, riding down a river of blood, on her throne, in her coffin and in the pool that catches her fall](blood-pet/docs/carmim.jpg)
 
-## Personagens
+## Characters
 
 | | |
 | --- | --- |
-| **Carmim** | A maga de sangue. Jorros, rios e ghouls no lugar do gelo. Só dela: virar morcegos, a foice e a lua de sangue. Veste as roupas da Neve na cor dela. Um morceguinho redondo a visita e dorme no ombro dela. |
-| **Neve** | A maga de gelo, com quatro roupas. Só dela: a aurora, o boneco de neve e o castelo. Quem a visita é uma raposinha de neve. |
-| **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
+| **Carmim** | The blood mage. Spouts, rivers and ghouls instead of ice. Only hers: turning into bats, the scythe and the blood moon. She wears Neve's outfits in her own color. A little round bat visits her and sleeps on her shoulder. |
+| **Neve** | The ice mage, with four outfits. Only hers: the aurora, the snowman and the castle. A little snow fox visits her. |
+| **Yours** | Any VRM: drag the file onto her, or use "Adicionar arquivo" (Add file) on the card. |
 
-![Neve sob a aurora, com o boneco de neve e diante do castelo de gelo](blood-pet/docs/neve.jpg)
+![Neve under the aurora, with the snowman and in front of the ice castle](blood-pet/docs/neve.jpg)
 
-A escolha fica no cartão, que abre com um clique nela. As magias saem sozinhas de vez em quando, ou quando você pede: "faz a lua", "chama os soldados", "vira morcego".
+You choose on the card, which opens when you click her. Her spells cast themselves now and then, or when you ask: "faz a lua" (make the moon), "chama os soldados" (call the soldiers), "vira morcego" (turn into a bat).
 
-**Pegue e jogue.** Ela balança na sua mão, voa com a velocidade do arremesso e gira conforme ele. No chão ela corre, desliza ou patina no gelo ou no sangue dela.
+**Pick her up and throw her.** She swings in your hand, flies with the speed of your throw and spins with it. On the ground she runs, slides or skates on her ice or blood.
 
-**Ela mexe no seu PC, se você deixar.** Provoque com o mouse perto dela: ela tenta pegar, e quando pega leva o ponteiro na mão por um instante. Um puxão devolve. Peça "tela cheia", "maximiza" ou "minimiza" e ela muda a janela em que você está. Sozinha, ela aumenta o vídeo que você parou para ver e pausa a música numa chamada. No menu da bandeja, "Não mexer no mouse e nas janelas" desliga tudo isso. Ela nunca clica nem escreve.
+**She plays with your PC, if you let her.** Tease her with the mouse nearby. She tries to grab it, and when she does, she carries the pointer in her hand for a moment. A tug gets it back. Ask for "tela cheia" (full screen), "maximiza" (maximize) or "minimiza" (minimize), and she changes your current window. On her own, she enlarges a video you stopped to watch and pauses the music during a call. "Não mexer no mouse e nas janelas" (Leave the mouse and windows alone), in the tray menu, turns all of this off. She never clicks or types.
 
-## O que tem aqui
+## What is here
 
-- `blood-pet/`: o pet. Como compilar, medidas e comparação no [README dele](blood-pet/README.md).
-- `companion/`: o cérebro e a voz, em Python. O contrato com o pet está em `companion/PROTOCOL.md`.
-- `models/avatar.vrm`: modelo de exemplo (licença MIT da pixiv, em `models/avatar.vrm.LICENSE.txt`).
-- `models/neve.vrm` e `models/carmim.vrm`: as personagens da casa, geradas por `scripts/build-neve.mjs` e `scripts/build-carmim.mjs` (origem e licença no `.LICENSE.txt` de cada uma). Os scripts dividem `vroid.mjs` (leitura, tinta e gravação), `medidas.mjs` (roupa medida no corpo), `pano.mjs` (costura e desenho) e `enfeites.mjs` (laço, vivo de ouro, joia e o traço das dobras). O cabelo da Neve fica em `neve/cabelo.mjs`.
-- `models/roupas/`: as roupas, cortadas na Neve e geradas por `scripts/build-roupas.mjs`. São refeitas quando `neve.vrm` muda. Servem em qualquer personagem da casa: o motor ajusta a roupa ao corpo de quem veste. Como criar outra: `companion/PROTOCOL.md`, "Uma roupa nova".
-- `models/anim/`: biblioteca de movimentos em VRMA (CC0), gerada por `scripts/build-anim.mjs`. O `index.json` diz tipo, corpo, laço, tempos de entrada e saída, emoções, peso e alcance das mãos. Com `"arms": false`, o clipe só move tronco e cabeça: os braços ficam com o movimento de baixo. Um clipe pode trazer rosto, boca, pálpebras e objetos de luz (`props.json`); `moments.json` diz que gestos cabem em cada momento (venda, tarefa pronta, algo quebrou), e o painel e o pet leem o mesmo arquivo.
-- `docs/desenho.md`: como desenhar uma personagem no traço da casa: medidas do rosto, linha, sombra, cabelo e roupa.
-- `poses.json`: poses e as 13 emoções. `shapes` são os traços do rosto do VRoid (sobrancelha, olho, boca); `expr` é a mistura das cinco expressões do VRM, para um modelo sem esses traços.
+- `blood-pet/`: the pet. Build steps, measurements and comparison are in [its README](blood-pet/README.md).
+- `companion/`: the brain and the voice, in Python. The contract with the pet is in `companion/PROTOCOL.md`.
+- `models/avatar.vrm`: sample model (MIT license from pixiv, in `models/avatar.vrm.LICENSE.txt`).
+- `models/neve.vrm` and `models/carmim.vrm`: the house characters, generated by `scripts/build-neve.mjs` and `scripts/build-carmim.mjs`. Each one's `.LICENSE.txt` gives its origin and license. The scripts share `vroid.mjs` (reading, paint and writing), `medidas.mjs` (clothes measured on the body), `pano.mjs` (sewing and drawing) and `enfeites.mjs` (bow, gold piping, jewel and the fold strokes). Neve's hair is in `neve/cabelo.mjs`.
+- `models/roupas/`: the outfits, cut on Neve and generated by `scripts/build-roupas.mjs`. They are rebuilt when `neve.vrm` changes. They fit any house character: the engine fits the clothes to the wearer's body. To make another one, see "Uma roupa nova" (A new outfit) in `companion/PROTOCOL.md`.
+- `models/anim/`: VRMA motion library (CC0), generated by `scripts/build-anim.mjs`. `index.json` gives type, body, loop, fade-in and fade-out times, emotions, weight and hand reach. With `"arms": false`, the clip moves only the torso and head: the arms keep the motion underneath. A clip can bring face, mouth, eyelids and light objects (`props.json`). `moments.json` says which gestures fit each moment (sale, task done, something broke). The panel and the pet read the same file.
+- `docs/drawing.md`: how to draw a character in the house style: face measurements, line, shadow, hair and clothes.
+- `poses.json`: poses and the 13 emotions. `shapes` are the VRoid face features (brow, eye, mouth). `expr` is the mix of the five VRM expressions, for a model without those features.
 
-## Início rápido (Windows)
+## Quick start (Windows)
 
-Precisa do Visual C++ e do Clang.
+You need Visual C++ and Clang.
 
 ```powershell
 pwsh blood-pet/scripts/preparar.ps1
@@ -47,8 +47,8 @@ pwsh blood-pet/scripts/compilar.ps1
 .\blood-pet\target\pi-avatar.exe
 ```
 
-Para ligar o humor do pet a um harness, passe `--state-file caminho\estado.json` com os campos `ciRed`, `merged`, `workers`, `waitingOperator` e `idleMinutes`.
+To tie the pet's mood to a harness, pass `--state-file path\state.json` with the fields `ciRed`, `merged`, `workers`, `waitingOperator` and `idleMinutes`.
 
-## Medido
+## Measured
 
-RTX 4070 SUPER, contra o mesmo pet em Rust: abre em 535 ms (antes 1.188), usa 130 MB (antes 144) e 5 MB de disco (antes 29). A tabela inteira e as imagens lado a lado estão no [README do pet](blood-pet/README.md).
+On an RTX 4070 SUPER, against the same pet in Rust: it opens in 535 ms (before: 1,188), uses 130 MB (before: 144) and 6 MB of disk (before: 29). The full table and the side-by-side images are in the [pet's README](blood-pet/README.md).

@@ -29,6 +29,9 @@ WINDOW = {"grande": "large", "maximizar": "large", "cheia": "full", "tela cheia"
 # O que ela sabe das próprias mãos, a cada fala.
 WINDOW_HOW = ("na janela em que ele está você mexe na hora, se ele pedir: comece com [janela:grande] (maximiza), [janela:cheia] (tela cheia), [janela:normal] (volta ao tamanho de antes) "
               "ou [janela:minimizar]; para isso não use [pc]")
+SIZE = {"pequena": "small", "pequeno": "small", "normal": "small", "grande": "big"}
+SIZE_HOW = "se ele pedir para você ficar pequena ou grande, é na hora: comece com [tamanho:pequena] ou [tamanho:grande]; grande, você fica em pé no meio da tela dele"
+SIZE_NOT = {"já pequena": "[teasing] Mas eu já estou pequena.", "já grande": "[teasing] Maior que isso eu não caibo.", "agora não": "[embarrassed] Calma, estou mudando de tamanho."}
 WINDOW_NOT = {"desligado": "[teasing] Você me proibiu de mexer nas suas janelas. Libera no meu menu?", "jogo": "[serious] Na janela do jogo eu não mexo.",
               "sem janela": "[confused] Que janela? Não tem nenhuma na frente.", "não deixou": "[sad] Essa janela não muda de tamanho."}
 ERRANDS = {"abrir": "open", "mostrar": "show", "mostrar na pasta": "show", "devolver": "return"}
@@ -91,6 +94,14 @@ class Instant:
             return "[confused] Quer grande, tela cheia, normal ou minimizada?"
         ok = await self._ask({"t": "window", "do": what}, ANSWER_S)
         return None if ok else WINDOW_NOT.get(self._why if ok is False else "", NO_BODY)
+
+    async def size(self, arg: str) -> str | None:
+        """O tamanho dela. Devolve a frase a dizer quando não dá."""
+        what = SIZE.get(arg.strip().lower())
+        if not what:
+            return "[confused] Pequena ou grande?"
+        ok = await self._ask({"t": "size", "do": what}, ANSWER_S)
+        return None if ok else SIZE_NOT.get(self._why if ok is False else "", NO_BODY)
 
     async def file(self, arg: str) -> str | None:
         """O que fazer com o arquivo que ele deixou nos braços dela. Devolve a frase a dizer quando não dá."""

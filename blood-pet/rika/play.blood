@@ -1169,7 +1169,7 @@ priv fn seen_as(x: f32) -> str {
 /// For the captures: where the ball is and what goes on.
 pub fn play_trace(s: rika.live.State) -> std.json.Value {
     let x = num(her_middle(s))
-    let .Some(g) = s.play.game else { return rika.protocol.json_read("{\"scene\":\"${s.play.chase.name()}\",\"x\":$x}") ?? .Null }
+    let .Some(g) = s.play.game else { return rika.protocol.json_read("{\"scene\":\"${s.play.chase.name()}\",\"x\":$x,\"pointer\":${pair(s.play.pointer())}}") ?? .Null }
     let plan: str = if g.plan is .Some(p) {
         let how: str = match p.how {
             .Catch => "Catch"

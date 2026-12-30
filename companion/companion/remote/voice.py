@@ -212,6 +212,13 @@ class RemoteVoice(VoiceIO):
         elif mic.early is None:
             mic.early = asyncio.get_running_loop().run_in_executor(self._ear_pool, self.speech.transcribe, said)
             self._spawn(self._judge(mic, mic.early, said))
+            self._spawn(self._so_far(mic, mic.early))
+
+    async def _so_far(self, mic: Mic, early: asyncio.Future) -> None:
+        """O que ela já entendeu, enquanto ele fala: é a prova de que ela escuta."""
+        text = await asyncio.shield(early)
+        if text and mic.segmenter.in_turn and (mic.to_her or mic.named or self._in_talk) and not self.teaching:
+            self.server.broadcast({"t": "hearing", "text": text})
 
     async def _judge(self, mic: Mic, early: asyncio.Future, said: np.ndarray) -> None:
         """Quanto esperar nesta pausa: a entonação diz se ele terminou."""

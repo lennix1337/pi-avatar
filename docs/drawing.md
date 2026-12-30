@@ -1,0 +1,166 @@
+# How to draw a character
+
+What makes an anime drawing look expensive, how the pet does each thing and where to change it. Use this before you create or change a character, an outfit or a spell.
+
+## What was missing
+
+Neve and Carmim of December 2026, next to major productions, from most to least serious:
+
+1. **No lines.** Anime is line with color inside. The file already carried the outline, and the pet did not draw it.
+2. **No cast shadows.** The bangs cast no shadow on the forehead, nor the chin on the neck, nor the bow on the chest. The pieces looked glued on.
+3. **Gradients everywhere.** A soft brush on a 3D mesh looks like plastic.
+4. **Gray shadows.** Darkening without shifting the hue leaves the skin dirty and the black dead.
+5. **Equal detail everywhere.** Fine strands and strokes of the same width become noise. It lacked one big shape, a few medium ones and some small ones.
+6. **Empty face.** Small eyes, big cheeks, a blurry nose, a wide mouth with no dark point at the corners.
+7. **Cornered silhouette.** Sleeves, bows and frills showed the polygons.
+
+## What the productions do
+
+| Practice | Where it comes from | Here |
+|---|---|---|
+| Little texture detail, two or three tones | Neople, which studied *Violet Evergarden* | flat paint; the shader's light makes the shadow |
+| A separate shadow color for face, hair and clothes, vivid and never gray | Neople | the `shade` of each material |
+| More lines on the hair and collar, instead of more texture | Neople | an outline on each lock and lines painted with a fine tip |
+| Brows and lashes visible over the bangs | Neople, *Star Rail* | the `lash` material, drawn again on top |
+| Light face, with a drawn shadow rather than one computed from the mesh | *Re:Zero*, *Guilty Gear Xrd*, *Genshin* | the face is a single tone, wherever she turns; the shadow starts at the ear and neck |
+| Drawn hair highlights that fade out of the light and at the sides | *Star Rail* | the material's `light` image |
+| Any flaw in the normals becomes a blotch | *Guilty Gear Xrd* | smooth normals, no `normal map` |
+
+The light exists twice: in the pet, in `blood-pet/rika/win/her.hlsl`; in the panel, in `web/src/luz.js`. Whoever changes one changes the other.
+
+## Rules
+
+### Line
+- It takes the color of the area it closes, much darker. Pure black only on the lashes.
+- It varies: thick on the silhouette and where cloth is heavy, thin inside, and it ends in a point.
+- Inside, it marks seams, folds and overlaps. Remove any stroke that does not explain a shape.
+
+### Light and shadow
+- Two tones with a clean edge. A third one only deep in a fold.
+- The shadow shifts hue: skin toward coral, white toward lilac or rosy cream, black toward wine or night blue, gold toward reddish brown.
+- What is in front casts a shadow on what is behind. The face is the exception: nothing casts a shadow on it. With the head raised, any blotch there reads as bone.
+- Pure white is only for the highlights of the eyes, the hair and metal.
+
+### Face
+The house style is that of the *Re:Zero* anime: a short, full face, large high eyes, a tiny nose and mouth. Copy the way of drawing, never the character.
+
+These measurements come from the front face sheet, divided by the face width at eye height. Outside them, the face turns into a doll.
+
+| Measurement | *Re:Zero* | *Relink* and *Ryza 3* |
+|---|---|---|
+| Eye to chin | 0.71 | 0.57 to 0.66 |
+| Width at mouth height | 0.74 | 0.65 to 0.68 |
+| Iris width and height | 0.16 and 0.19 | 0.17 to 0.19 wide |
+| Distance between the pupils | 0.64 | 0.60 to 0.63 |
+| From eye to nose, and to mouth | 0.39 and 0.71 of the way to the chin | |
+| Mouth width | 0.19; in a wide smile, 0.40 | 0.28 |
+
+Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid face base already almost matches the sheet: change little, and compare after each change.
+
+- The outline is a single arc, from cheek to chin, with no corner and no straight stretch. A corner at the cheek with a straight line to the chin reads as a skull.
+- Very wide round eyes and a big white highlight also turn into a doll.
+- From the eye to the top of the hair is 1.95 times the distance between the pupils. Above that, the forehead becomes a wall. `crown(...)`, in `scripts/figura.mjs`, makes this adjustment.
+- The open mouth has a closed outline, teeth on top, a dark back and a tongue below (`mouthOf`, in `scripts/rosto.mjs`). In joy it takes up a quarter of the face.
+- At the size in use, only the iris color, the lash line and the mouth line survive. The shader reinforces all three.
+- The eyes sit in the lower half of the head.
+- The iris is tall; the upper lid cuts it and the lower lid almost touches it.
+- From the iris outward: a thick lash that thickens toward the outer corner, a tip in the character's color, a thin crease above, the lash shadow on the iris and the white.
+- Inside the iris: a dark rim, a dark top, the pupil, a light crescent below, a large highlight above and a small one on the opposite side.
+- The white of the eye is never white: it is light, with a shadow on top.
+- The nose is a minimal mark. The mouth is a thin line, narrower than the distance between the pupils, with darker corners and a short shadow under the lip.
+- The chin is small, with a rounded tip.
+- The blush is wide and faint, with two or three thin strokes.
+
+### Expression
+- In sadness, the outer corner of the eye drops and the brow rises near the nose. In anger it is the opposite. The VRoid base barely does this: the shapes are in `acting`, in `scripts/rosto.mjs`.
+- The head lowers only a little: from above you see only hair.
+- The brow and the eyelid say almost everything. The mouth changes little, except in joy and fright.
+- The face has color: it blushes with shame, joy and affection; the shadow comes down from the forehead in anger and seriousness. These are the `blush` and `gloom` of each emotion in `poses.json`, painted in the face's `moods` image.
+- The color arrives more slowly than the gaze.
+
+### Body
+- Narrow shoulders, a defined waist, full hips and thighs, slim shins and ankles. The bust is full below and slopes gently from above.
+- Each character's measurements are in `figure(...)`, in `scripts/figura.mjs`: it moves body and clothes together, without touching the bones.
+
+- From the side, the forehead, the tip of the nose and the chin are almost in a straight line, with the mouth inside it. `depth` in `scripts/rosto.mjs` handles the depth. If you change only the front, a muzzle appears when she looks up.
+- Check the jaw in five views: front, three quarters, profile, head lowered and head raised.
+  - From the side, the lower edge rises in an almost straight line from the chin to below the ear.
+  - Cheeks too wide at that height become a box in three quarters. Too narrow, they become a V when she lowers her head (`cheeks` and `short` in each `build-*.mjs`).
+- Bangs: one arc. In the middle they end above the brow; at the temples they come down and become the lock beside the face, with no break. Five or six strokes in unequal groups, never a comb. The tip fades into the skin following the arc (`hem` and `fade` in `scripts/franja.mjs`).
+- Arm: relaxed, the elbow falls at the waist and the wrist near the groin. The VRoid arm already meets the rule (751 mm against 754 for the groin), but on Elsa's sheet it looks about 80% of that. `ARM` in `scripts/juntas.mjs` sits in between, at 0.87. It shortens bones, mesh and clothes together; the hand keeps its size. Measure before you change it: an arm that looks long is usually a locked or flared elbow.
+- At rest and in almost every gesture, the elbow hangs beside the body. An elbow flared at chest height looks broken (`hand` in `scripts/anim/act.mjs`).
+- The body is solid live (`blood-pet/rika/body.blood`). It measures itself from the mesh, keeps forearms and hands out of the torso and head, stops the elbow from locking and limits the wrist. `pi-avatar --check-body models/<her>.vrm` runs every gesture in less than a second and reports what fails, recorded and live.
+- A wide sleeve is cloth, not a bell. Its strands (`Sleeve_*`) go around the mouth, tied to each other; they fall and hit the arm (`springs.blood`). A bell pinned to one bone merges one sleeve into the other. The lining closes around the arm near the mouth. So with a bent arm, what is behind (the sleeve itself, a lock) does not show inside it.
+- Compare the whole outline, overlaid on the sheet, never a single width. These are half width by height below the eyes, all in pupil distances: 0.50 → 0.78; 0.62 → 0.73; 0.72 → 0.65; 0.86 → 0.49; 0.94 → 0.38; 1.02 → 0.25; 1.10 → 0.08; the chin ends at 1.14. Five percent narrower all around already looks like bone. `cheeks` in each `build-*.mjs` shapes the curve: near 1 or above, because the base model is already round.
+- The arm is not a tube and is never the same on both sides. Its sheet is in `ARM`, in `scripts/braco.mjs`: how far it measures up, down, forward and back at each height.
+  - A full shoulder that ends higher on the outside; thinner just before the elbow.
+  - A forearm thickest a palm below the elbow, higher on the thumb side; a flattened wrist, 0.7 of the thickest part.
+  - The skin takes this shape, and the sleeve states only how much room it leaves around it. Change the arm in the sheet, never in the sleeve.
+- A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_elbows` in `blood-pet/rika/rig.blood`).
+- The clips have 30 frames per second, and the screen shows more. `Clip.at` (in the panel, `Curva`) runs a curve through them; with straight lines, the speed changes in steps and she shakes.
+- Motion limits belong to the engine, measured on the model, never to the animation. The thigh rises up to the waist of the skirt she wears (`Shape.lap`). Past that, the hip goes higher and the feet stay where they are (`Shape.crouch`). An outfit change measures again.
+- Hanging from his hand, she is not a plank: the body is one pendulum, the legs are another, hinged at the hip, and the head tries to stay upright.
+- Thrown, she flies with the speed of the hand. The spin also comes from the hand (`Tumble`) and completes its turns in time for the feet to find the floor. On the floor she does not stop dead: she runs, slides or skates on her ice or blood (`landings_going`).
+- A hand that rests on the other stays on top of it, measured by the surface and not by the center (`THICK`, `BROAD`), and does not switch places while they touch. Without this, the fingers sink in.
+- The elbow is a hinge: it bends only toward the front of the arm. The clip says where the hand and elbow are. The engine rotates the arm at the shoulder until its back is at the corner (`hinged` in `blood-pet/rika/body.blood`). Without this, the bone's tip sticks out on the wrong side and the elbow looks like a sausage. `--check-body` counts the ones that bend sideways.
+- Arm bent behind the head: the hand goes to the top of the head, not to the nape. With the wrist at shoulder height, the two bones overlap and become a flipper.
+- The panel follows the same rules in `web/src/solido.js`, the clothing ones in `web/src/medida.js` and the little pets' drawing in `web/src/bichinho.js`. If you change a number in the pet, change it there too.
+- In a one-handed gesture, the other hand stays where it was: the clip does not carry that arm (`unused` in `scripts/anim/act.mjs`). Passing in front of the body, the forearm opens to the side; pointed at the viewer, it disappears behind the hand (`seen`).
+- Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the tip outward at the elbow. Every mesh goes through `jointed`, and the elbow bends only forward.
+
+### Clothes and body are separate
+- Each character carries in her file the measurements of the skin under the clothes (`asset.extras.form`): the same points of the base model, in the same order. The outfit carries the measurements of the body it was cut on.
+- When she dresses, the engine compares the two and moves each point of the cloth to where the skin is on the other body (`blood-pet/rika/fit.blood`). The outfit brings its own cloth bones; face, hair and skin belong to the wearer. What sat on the other one's head does not come.
+- For a new body, change the measurements in `figure(...)` and the arm sheet and generate the `.vrm`. The outfits work without redoing anything.
+- Ice clothes on the blood character change color on their own: blue and violet become wine (`in_blood` in `blood-pet/rika/model.blood`). White, gold and black stay.
+
+### Hair
+- First the big shape, then 5 to 9 medium locks that turn in an S, and finally a few thin loose ones.
+- A lock starts thin, fattens and ends in a point. Unequal widths, tips at different heights.
+- The inner layer is darker and more saturated.
+- Neighboring locks overlap up to the middle and separate only near the tip: the line rises from the gap and dies there.
+- No lock starts at the top of the head. The hair there is a smooth cap, cut into 5 to 7 broad pieces that touch down to the waist (`piece` in `scripts/neve/cabelo.mjs`). A lock that leaves the crown becomes a loose strip.
+- In profile, the lock beside the face sits between the eye and the ear and leaves both free.
+- The highlight is a few small ovals, in groups of two or three, in a row around the head.
+- One or two strokes per lock, from the root or the tip. The middle stays clean.
+- **Bangs:** a curtain, not loose tufts. A tuft that ends in a point looks like wet hair, a straight bar looks like a visor, and 5 or 6 broad pieces look like six strands. Use 8 to 12 locks of different widths, with tips at close heights.
+  - **Light hair** (`clear`): the tip turns transparent where there is face behind it, and is hair to the end when seen from the side. Skin color painted on the tip becomes a plate when she blushes. No outline: long lines, from root to tip, continue over the skin.
+  - **Dark hair:** a few deep slits of different widths, the others only lines, and every tip hooked to the same side.
+- A loose lock has its own bones, softer near the tip (`looseFrom` in `scripts/neve/cabelo.mjs`).
+- **Tips:** each broad lock ends in two unequal tips: a smaller one leaves one side of it, shorter or longer. It starts as a point, from underneath; a square top looks like a patch. Loose strands only at the sides, two or three, in a long curve: a thin strand in the middle of the back looks like wire.
+- **Light:** four to six separate drops, at the same height from front and side, never a band. They stay under the lamp and slide across the head when she looks down.
+- **Black hair** is a warm gray (`NIGHT` in `scripts/build-carmim.mjs`), with shadow and line darker than it. True black hides every lock.
+
+#### In motion
+A big game simulates hair strand by strand, and that alone costs more than 9 ms per frame. Here a few locks are simulated and many follow them (`blood-pet/rika/springs.blood`; in the panel, `web/src/cabelo.js`):
+- **A lock keeps the drawn curve** (`DRAWN`): each joint aims for the place where it was drawn, not only at the previous joint. Without this, the tip first goes the opposite way.
+- **A lowered head does not bend the hair:** it follows where she looks, not how much she tilts. The back hair lies on her back.
+- **The back locks hold on** to their neighbors (`HairBack`): near the head they move like a sheet, at the tips they spread.
+- **Each back bone has one that arrives later** (`_late`, by 45 to 130 ms). A lock that weighs more on it lags more: still, the hair is one mass; in motion, it splits into strands. Whoever does not know these bones sees all the hair move together.
+- **A wide sleeve pushes the hair:** the engine measures the mouth of the sleeve where it hangs, and the lock passes outside it.
+- **The end of a sash or bow** hangs like a lock: its own bones (`looseEnd` in `scripts/pano.mjs`, group `Ribbon`) and the same physics. One that lies over the skirt remembers which side of it it was drawn on (`under`) and never goes underneath.
+- `--time-rig model.vrm` tells how much each stage of the frame costs and how the hair tip responds when she moves 10 cm.
+
+### Clothes
+- 70% calm area and 30% detail, near the face, the waist and the hems.
+- Cloth has thickness: a folded hem, a lining of another color, stitching.
+- A fold starts at a point of tension (shoulder, elbow, waist) and opens from there.
+- The edge of a garment is a line of vertices, with piping as geometry (`piping` in `scripts/enfeites.mjs`). An edge cut out in paint looks jagged.
+- Metal has a dark band between two light ones. A jewel has a dark rim and top, light below and a white dot.
+- The silhouette shows no polygons at scale 1.2.
+
+## How to check
+Before you show it to the owner, pass the [judge](judge.md).
+
+0. Put the face next to one from a major production, at the same eye-to-chin height. Measuring without looking misleads, and so does looking without measuring.
+1. At 1.2, at 0.45 (the size in use) and as a silhouette only.
+2. On a light and a dark background, from the front, side and back, with the head straight, raised and lowered.
+3. Eyes closed, mouth open and each expression.
+4. At 0.45 the face must be the first thing you see.
+
+## Sources
+- [Neople: toon shading techniques](https://labs.invenglobal.com/articles/22927/natural-toon-shading-techniques-from-a-dungeon-fighter-technical-artist-at-neople)
+- [Guilty Gear Xrd, GDC 2015](https://gdcvault.com/play/1022031/GuiltyGearXrd-s-Art-Style-The), read as a summary: the PDF was offline
+- [StarRailNPRShader](https://github.com/stalomeow/StarRailNPRShader) and [URPSimpleGenshinShaders](https://github.com/NoiRC256/URPSimpleGenshinShaders), fan reconstructions. We only read the technique; no code came from them.
+
+The rules for face proportions, locks and folds are common drawing practice, with no single source.

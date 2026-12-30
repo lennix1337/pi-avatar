@@ -220,6 +220,10 @@ pub enum Incoming {
     Sound(u64, rika.sound.Order)
     /// He asked for a program or a site.
     Launch(u64, rika.launch.Launch)
+    /// Large, or her usual size.
+    Size(u64, bool)
+    /// What she has understood of him so far.
+    Hearing(str)
     /// What to do to the window he works in.
     Window(u64, rika.touch.Order)
     /// What she feels for hours, and how much: her face at rest, her way of walking and what she does when idle.
@@ -676,6 +680,12 @@ pub fn parse_line(line: str, lib: rika.motion.Library) -> Option<Incoming> needs
         "trick" => .Some(Incoming.Trick(whole(v, "id")?, rika.pet_state.Trick.read(string(v, "name")?)?))
         "file" => .Some(Incoming.File(whole(v, "id")?, rika.parcel.Errand.read(string(v, "do")?)?))
         "hush" => .Some(Incoming.Hush(std.f64.clamp(real(v, "for")?, 0.0, 90_000.0).to_f32()))
+        "size" => match string(v, "do")? {
+            "big" => .Some(Incoming.Size(whole(v, "id")?, true))
+            "small" => .Some(Incoming.Size(whole(v, "id")?, false))
+            _ => .None
+        }
+        "hearing" => .Some(Incoming.Hearing(string(v, "text")?))
         "attend" => .Some(Incoming.Attend(real(v, "for")?.to_f32()))
         "home" => .Some(Incoming.Home(flag(v, "you")?))
         "heard" => .Some(Incoming.Heard(string(v, "text")?))
