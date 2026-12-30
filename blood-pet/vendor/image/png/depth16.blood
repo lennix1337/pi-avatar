@@ -27,17 +27,14 @@ priv fn png_decode_frame_16(data: [u8], header: Header, frame: PngFrame, caps: C
     }
     if header.channels != in_color.channels() { fail .Malformed }
     if frame.palette is .Some(palette) {
-        if !png_chunk_in_bounds(palette, data) { fail .Malformed }
-        if !data[palette.payload - 4..palette.payload].eq(b"PLTE") { fail .Malformed }
+        if !png_chunk_has_tag(palette, data, b"PLTE") { fail .Malformed }
         if png_plte_entries(frame.color, frame.depth, palette.len) is .None { fail .Malformed }
     }
     let out_color = in_color
     let key: PngKey16 = .Absent
     if frame.transparency is .Some(trns) {
-        if !png_trns_len_ok(frame.color, trns.len, .None) || !png_chunk_in_bounds(trns, data) {
-            fail .Malformed
-        }
-        if !data[trns.payload - 4..trns.payload].eq(b"tRNS") { fail .Malformed }
+        if !png_trns_len_ok(frame.color, trns.len, .None)
+            || !png_chunk_has_tag(trns, data, b"tRNS") { fail .Malformed }
         match in_color {
             .Gray => {
                 key = .Gray(std.bytes.load_u16_be(data, trns.payload))

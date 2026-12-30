@@ -1,6 +1,6 @@
 # Rika em Blood
 
-O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.26. Faz o que o `rune-pet` faz, com os mesmos argumentos, os mesmos
+O pet inteiro escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27. Faz o que o `rune-pet` faz, com os mesmos argumentos, os mesmos
 modelos e o mesmo `pet.json`. Lê `../models` e `../poses.json`.
 
 - `rika/*.blood`: toda a lógica, do esqueleto à conversa.
@@ -39,6 +39,7 @@ Os dois pets completos, no mesmo PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), e
 
 - O processador varia de uma volta para outra: parada, de 1,3 a 7,0% em Rust e de 0,5 a 2,5% em Blood. Falando, há empate.
 - O uso da placa de vídeo variou mais entre voltas do que entre os programas, porque o relógio dela muda. Não dá para dizer quem ganha.
+- A tabela é da 0.0.26. A 0.0.27, em voltas alternadas com ela, deu o mesmo dentro da variação: abrir em 563 contra 557 ms, 130 contra 130 MB andando (`docs/medidas/0.0.27.jsonl`; `b26` e `b27` são as versões).
 - Roteiro em `scripts/medir.ps1`, dados em `docs/medidas/completos.jsonl`.
 
 ## Igual ao `rune-pet`
@@ -62,6 +63,6 @@ Os dois programas fizeram as mesmas cenas, com o mesmo relógio, e as imagens fo
 
 ## Limites do Blood
 
-- Pré-alfa: uma versão nova pode quebrar o código. Por isso `preparar.ps1` fixa a 0.0.26 e confere o SHA-256.
-- `vendor/image` é o pacote oficial `image` da 0.0.26, sem os testes. Baixar pacotes falha com o Git para Windows 2.56.0.windows.1
+- Pré-alfa: uma versão nova pode quebrar o código. Por isso `preparar.ps1` fixa a 0.0.27 e confere o SHA-256.
+- `vendor/image` é o pacote oficial `image` da 0.0.27, sem os testes. Baixar pacotes falha com o Git para Windows 2.56.0.windows.1
   (`unable to access 'NUL'`), corrigido na 2.56.0.windows.2.

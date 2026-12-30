@@ -18,7 +18,7 @@ priv struct PngLayout {
 @derive(Copy)
 priv struct PngPass { x0: u32, y0: u32, dx: u32, dy: u32, w: u32, h: u32 }
 
-priv const PNG_MAX_IDAT_BYTES: u64 = 268_435_456 + 1_048_576
+priv const PNG_MAX_IDAT_BYTES: u64 = PNG_MAX_RAW_BYTES + 1_048_576
 
 /// Sums payload lengths of consecutive `IDAT` chunks starting at `start`, capped at `cap` bytes
 /// and `max_extra` additional chunks (stopping at any non-`IDAT` or truncated/invalid header), so
@@ -627,10 +627,8 @@ priv fn png_collect_idat(
     spill.clear()
     // The probe counted through the first IDAT, excluding IHDR. Full decode
     // charges IHDR too, then continues with the next chunk.
-    if prior_chunks >= max_chunks || first.len > PNG_MAX_IDAT_BYTES || !png_chunk_in_bounds(first, data) {
-        fail .Malformed
-    }
-    if !data[first.payload - 4..first.payload].eq(b"IDAT") { fail .Malformed }
+    if prior_chunks >= max_chunks || first.len > PNG_MAX_IDAT_BYTES
+        || !png_chunk_has_tag(first, data, b"IDAT") { fail .Malformed }
     let chunks = prior_chunks + 1
     first.check_crc(data)?
     let idat = data[first.payload..first.payload + first.len]
@@ -684,23 +682,14 @@ priv fn png_decode_frame_into(data: [u8], header: Header, frame: PngFrame, caps:
     let color = frame.color
     let interlace = frame.interlace
     if interlace > 1 { fail Error.Malformed }
-    let valid_depth = match color {
-        0 => depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16,
-        2 | 4 | 6 => depth == 8 || depth == 16,
-        3 => depth == 1 || depth == 2 || depth == 4 || depth == 8,
-        _ => false,
-    }
-    if !valid_depth { fail Error.Unsupported }
-    let expected_channels: u8 = match color { 0 | 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 }
-    if header.channels != expected_channels { fail Error.Malformed }
+    if header.channels != png_color_channels(color, frame.depth)? { fail .Malformed }
     let channels = header.channels.to_u32()
     let sample_mask = (1u32 << depth) - 1
     let expected = png_raw_size(header.w, header.h, channels, depth, interlace)?
-    if expected > 268_435_456 { fail Error.PixelLimit { w: header.w, h: header.h } }
+    if expected > PNG_MAX_RAW_BYTES { fail .PixelLimit { w: header.w, h: header.h } }
     let palette_count: Option<u32> = .None
     if frame.palette is .Some(palette) {
-        if !png_chunk_in_bounds(palette, data) { fail Error.Malformed }
-        if !data[palette.payload - 4..palette.payload].eq(b"PLTE") { fail Error.Malformed }
+        if !png_chunk_has_tag(palette, data, b"PLTE") { fail .Malformed }
         let .Some(entries) = png_plte_entries(color, frame.depth, palette.len) else { fail Error.Malformed }
         palette_count = .Some(entries)
     } else if color == 3 {
@@ -709,8 +698,8 @@ priv fn png_decode_frame_into(data: [u8], header: Header, frame: PngFrame, caps:
     let transparent_gray: Option<u32> = .None
     let transparent_rgb: Option<[u32; 3]> = .None
     if frame.transparency is .Some(key) {
-        if !png_trns_len_ok(color, key.len, palette_count) || !png_chunk_in_bounds(key, data) { fail Error.Malformed }
-        if !data[key.payload - 4..key.payload].eq(b"tRNS") { fail Error.Malformed }
+        if !png_trns_len_ok(color, key.len, palette_count)
+            || !png_chunk_has_tag(key, data, b"tRNS") { fail .Malformed }
         let at = key.payload
         if color == 0 { transparent_gray = .Some(be16(data, at) & sample_mask) }
         if color == 2 {

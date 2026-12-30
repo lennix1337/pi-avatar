@@ -3,23 +3,43 @@ namespace image.png
 
 // -------------------- Streaming / fast zlib encoder --------------------
 
+priv const PHOTO_SEEN_SLOTS: u64 = 1024
+priv const PHOTO_SEEN_EMPTY: u32 = 0xffff_ffffu32
+priv const PHOTO_MAX_SAMPLES: u64 = 2048
+
+@inline
+@overflow(wrap)
+priv fn record_residual_word(mut seen: [u32], word: u32) -> bool {
+    let slot = (word.wrapping_mul(0x9e37_79b1u32) >> 22).to_u64()
+    let hit = seen[slot] == word
+    seen[slot] = word
+    hit
+}
+
+@inline
+@overflow(wrap)
+priv fn count_residual_repeats(mut seen: [u32], data: [u8], max_samples: u64) -> (u32, u64) {
+    if data.len() < 4 || max_samples == 0 || seen.len() < PHOTO_SEEN_SLOTS { return (0, 0) }
+    let span = data.len() - 4
+    let step = std.num.max<u64>(1, span / max_samples)
+    let count = std.num.min<u64>(max_samples, span / step + 1)
+    let matches: u32 = 0
+    for i in 0..count {
+        let word = std.bytes.load_u32_le(data, i * step) & 0x00ff_ffffu32
+        if record_residual_word(mut seen, word) { matches += 1 }
+    }
+    (matches, count)
+}
+
 /// A photo's filtered bytes are small, but long equal strings are rare.
 /// Sample three-byte repeats (DEFLATE's minimum match length) before paying
 /// for a full sliding-window search. Flat art, text and small images still
 /// use the standard compressor.
 pub fn photo_residuals(raw: [u8]) -> bool {
     if raw.len() < 256 { return false }
-    let seen = [0xffff_ffffu32; 1024]
-    let matches: u32 = 0
-    let step = std.num.max<u64>(1, (raw.len() - 4) / 2048)
-    let samples = std.num.min<u64>(2048, (raw.len() - 4) / step + 1)
-    for i in 0..samples {
-        let word = std.bytes.load_u32_le(raw, i * step) & 0x00ff_ffffu32
-        let slot = word.wrapping_mul(0x9e3779b1) >> 22
-        if seen[slot] == word { matches += 1 }
-        seen[slot] = word
-    }
-    matches * 3 < samples
+    let seen = [PHOTO_SEEN_EMPTY; 1024]
+    let (matches, samples) = count_residual_repeats(mut seen, raw, PHOTO_MAX_SAMPLES)
+    matches.to_u64() * 3 < samples
 }
 
 @derive(Copy)
@@ -249,7 +269,7 @@ priv fn canonical_10_into(mut s: HuffScratch) {
 @overflow(wrap)
 pub fn build_literal_table_fast(block: [u8], mut s: HuffScratch) -> (u64, u8) {
     let n = block.len()
-    if n > 65535u64 { return (0u64, 0u8) }
+    if n > ZLIB_BLOCK_SIZE { return (0u64, 0u8) }
     let hb = [0u16; 4096]
     let at: u64 = 0u64
     if n >= 16u64 {
@@ -532,7 +552,7 @@ priv fn emit_dynamic_body(block: [u8], words: [u32], mut out: [u8], mut w: FastW
 /// `block.len() + 14` bytes available past `w.pos`.
 @overflow(wrap)
 pub fn emit_photo_block(block: [u8], last: bool, mut s: HuffScratch, mut w: FastWriter, mut out: [u8]) {
-    if block.len() > 65535 { return }
+    if block.len() > ZLIB_BLOCK_SIZE { return }
     let scratch_ok = s.words.len() >= 257 && s.weight.len() >= 515
         && s.parent.len() >= 515 && s.length.len() >= 515
         && s.order.len() >= 257 && s.scratch.len() >= 257
@@ -551,16 +571,10 @@ pub fn emit_photo_block(block: [u8], last: bool, mut s: HuffScratch, mut w: Fast
         return
     }
     let mode = s.pair_mode
-    if min_len >= 2u8 {
-        if mode == 1u8 {
-            let ws = s.words.view_of()
-            let ps = s.pair.view_of_mut()
-            build_pair_table16(ws, mut ps)
-        } else if mode == 2u8 {
-            let ws = s.words.view_of()
-            let ps = s.pair.view_of_mut()
-            build_pair_table32(ws, mut ps)
-        }
+    if min_len >= 2u8 && (mode == 1u8 || mode == 2u8) {
+        let ws = s.words.view_of()
+        let ps = s.pair.view_of_mut()
+        if mode == 1u8 { build_pair_table16(ws, mut ps) } else { build_pair_table32(ws, mut ps) }
     }
     let words = s.words.view_of()
     // 3-bit BFINAL/BTYPE(2) + 14-bit HLIT(0)/HDIST(0)/HCLEN(15) + 9-bit zeros for CL_ORDER[0..3] (16,17,18).
@@ -603,22 +617,14 @@ pub struct ResidualSampler {
 }
 
 pub fn ResidualSampler.new() -> ResidualSampler {
-    ResidualSampler { seen: Vec.filled(1024, 0xffff_ffffu32), matches: 0, samples: 0 }
+    ResidualSampler { seen: Vec.filled(PHOTO_SEEN_SLOTS, PHOTO_SEEN_EMPTY), matches: 0, samples: 0 }
 }
 
 @overflow(wrap)
 pub fn ResidualSampler.feed(mut r: ResidualSampler, data: [u8], max_samples: u64) {
-    if data.len() < 4 || max_samples == 0 || r.seen.len() < 1024 { return }
-    let span = data.len() - 4
-    let step = std.num.max<u64>(1, span / max_samples)
-    let count = std.num.min<u64>(max_samples, span / step + 1)
     let seen = r.seen.view_of_mut()
-    for i in 0..count {
-        let word = std.bytes.load_u32_le(data, i * step) & 0x00ff_ffffu32
-        let slot = (word.wrapping_mul(0x9e3779b1u32) >> 22).to_u64()
-        if seen[slot] == word { r.matches += 1 }
-        seen[slot] = word
-    }
+    let (matches, count) = count_residual_repeats(mut seen, data, max_samples)
+    r.matches += matches
     r.samples += count.to_u32()
 }
 
@@ -658,8 +664,8 @@ pub fn short_period_dominant(raw: [u8]) -> bool {
     let n = raw.len()
     if n <= 1_024u64 { return false }
     let span = n - 12u64
-    let step = std.num.max<u64>(1u64, span / 2048u64)
-    let samples = std.num.min<u64>(2048u64, span / step + 1u64)
+    let step = std.num.max<u64>(1u64, span / PHOTO_MAX_SAMPLES)
+    let samples = std.num.min<u64>(PHOTO_MAX_SAMPLES, span / step + 1u64)
     let first_b = raw[0]
     let first8 = first_b.to_u64() * 0x0101_0101_0101_0101u64
     let hits: u32 = 0u32
@@ -693,7 +699,7 @@ pub fn compress_rows(move raw: Vec<u8>) -> Vec<u8> {
         return std.compress.deflate.deflate_zlib(raw)
     }
     let n = raw.len()
-    let blocks = (n + 65534) / 65535
+    let blocks = (n + ZLIB_BLOCK_SIZE - 1) / ZLIB_BLOCK_SIZE
     let cap = 2 + n + blocks * 6 + 24
     let out: Vec<u8> = Vec.filled(cap, 0)
     out[0] = 0x78
@@ -706,14 +712,14 @@ pub fn compress_rows(move raw: Vec<u8>) -> Vec<u8> {
         let raw_slice = raw.view_of()
         let at: u64 = 0
         while at < n {
-            let end = std.num.min<u64>(at + 65535, n)
+            let end = std.num.min<u64>(at + ZLIB_BLOCK_SIZE, n)
             let block = raw_slice[at..end]
             adler = std.compress.deflate.adler32_from(adler, block)
             emit_photo_block(block, end == n, mut scratch, mut w, mut out_slice)
             at = end
         }
         fast_align(mut w, mut out_slice)
-        std.bytes.store_u32_le_slice(mut out_slice, w.pos, adler.swap_bytes())
+        std.bytes.store_u32_be_slice(mut out_slice, w.pos, adler)
         w.pos += 4
     }
     out.truncate(w.pos)

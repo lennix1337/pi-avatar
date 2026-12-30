@@ -104,6 +104,14 @@ always appends the TGA 2.0 footer, ends every RLE and raw packet at scanline
 boundaries, discards alpha for `.Rgb`, and writes the red channel byte (no luma
 conversion) for `.Gray`.
 
+For BMP, `bmp_decode_dib(dib, caps)` decodes headerless Windows DIBs (`CF_DIB` and
+`CF_DIBV5`, without a 14-byte `BITMAPFILEHEADER`) and skips the duplicated 12-byte RGB
+mask block on Windows-synthesized `CF_DIBV5` even when trailing `GlobalSize` slack or
+profile data follows. Both `decode` and `bmp_decode_dib` accept bottom-up
+`BI_ALPHABITFIELDS` (6), and keep 32-bit `BI_RGB` opaque (255) on all header versions
+per MSDN. Bitfield alpha is returned verbatim without un-premultiplying; some clipboard
+producers write zeroed or uninitialized alpha bytes.
+
 ## Choose how the intermediate samples round
 
 `image.resize(src, w, h)` uses high-precision premultiplied Lanczos3. It delays
@@ -113,6 +121,11 @@ rounding until after both passes. `resize_with_cap` takes an additional pixel bu
 byte rounding, premultiplication and pass order. Filters: `.Nearest`, `.Box`,
 `.Bilinear`, `.Hamming`, `.Bicubic`, `.Lanczos`, `.Mks2013`, `.Mks2021`.
 Identity and nearest preserve hidden RGB; filtered pixels may lose it.
+
+`image.crop(src, rect)` copies a half-open `Rect` into a tightly packed RGBA8 image,
+preserving RGB behind zero alpha. `image.resample_region(src, rect, w, h, filter)`
+resamples only `rect` with kernel taps clamped strictly inside it, reading strided
+rows directly without allocating an intermediate copy of `rect`.
 
 ## Compare two frames
 
