@@ -7,6 +7,7 @@ namespace rika.body
 const HIPS: u64 = 0
 const FEET: [u64; 2] = [3, 7]
 const HEAD: u64 = 13
+const LEGS: [u64; 2] = [1, 5]
 const ARMS: [u64; 2] = [15, 19]
 /// The parts of her trunk, from below, each up to the next one.
 const TRUNK: [u64; 4] = [0, 9, 10, 11]
@@ -44,6 +45,8 @@ pub struct Shape {
     pub skirt: [f32; 7] = [0.0; 7]
     /// Where each bone of `BONES` is at rest, looking the way her rig does.
     pub rest: [rika.V3; 54] = [rika.ZERO; 54]
+    /// How far a thigh can rise from where it hangs, in radians: until it is as high as the waist of the skirt she wears. Without one, all the way.
+    pub lap: f32 = std.f32.PI
     pub has: bool = false
 }
 
@@ -120,6 +123,7 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     if m.turned { return out }
     m.evaluate_world_matrices(rika.poses.Pose {}, .None, 0.0, 0.0, mut s)
     let around: [Vec<f32>; 3] = [[], [], []]
+    let thigh: Vec<f32> = []
     let across: Vec<Vec<(f32, f32, f32)>> = [[], [], [], [], []]
     let places: [u64; 5] = [TRUNK[0], TRUNK[1], TRUNK[2], TRUNK[3], HEAD]
     let tips: Vec<f32> = []
@@ -137,6 +141,10 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
             if v.weights[best] < 0.5 { continue }
             let node = joint[v.joints[best].to_u64()]
             let p = rika.v3(v.position[0], v.position[1], v.position[2])
+            if node == m.bones[LEGS[0]].node {
+                let from = place(m, s, LEGS[0])
+                thigh.push(rika.v3(p.x - from.x, 0.0, p.z - from.z).length())
+            }
             for k in 0..3u64 {
                 if node != m.bones[ARMS[0] + k].node { continue }
                 let from = place(m, s, ARMS[0] + k)
@@ -158,6 +166,13 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     out.has = true
     for k in 0..3u64 { out.arm[k] = under(mut around[k], MOST) }
     out.hand = under(mut tips, 0.95)
+    if m.hair.waist(m.nodes, m.bones[HIPS].node) is .Some(w) {
+        // Over the level a thigh goes up as far as the skirt is from her hip joint; what it has around it comes with it.
+        let (room, ahead, r) = (out.rest[HIPS].y + w.0 - out.rest[LEGS[0]].y, w.1, under(mut thigh, 0.8))
+        let up: f32 = 0.0
+        while up < 1.2 && ahead * std.f32.sin(up) / std.f32.cos(up) + r / std.f32.cos(up) < room { up += 0.01 }
+        out.lap = std.f32.PI * 0.5 + up
+    }
     for k in 0..7u64 { out.skirt[k] = under(mut rings[k], 0.9) }
     for k in 0..5u64 {
         let all = across[k].clone()
@@ -311,9 +326,74 @@ priv fn hinged(a: Arm, side: u64) -> rika.Q {
     rika.Q.about(u, angle * much).mul(a.turns[0]).unit()
 }
 
+/// One leg: hip joint, knee and ankle, and how thigh, shin and foot are turned.
+@derive(Copy)
+priv struct Leg { hip: rika.V3, knee: rika.V3, ankle: rika.V3, turns: [rika.Q; 3] }
+
+priv fn Shape.leg_of(b: Shape, p: rika.Pose, side: u64) -> Leg {
+    let i = LEGS[side]
+    let at = b.rest[HIPS].add(p.hips.scale(b.rest[HIPS].y))
+    let hip = at.add(p.turns[HIPS].turn(b.rest[i].sub(b.rest[HIPS])))
+    let thigh = p.turns[HIPS].mul(p.turns[i])
+    let knee = hip.add(thigh.turn(b.rest[i + 1].sub(b.rest[i])))
+    let shin = thigh.mul(p.turns[i + 1])
+    Leg { hip, knee, ankle: knee.add(shin.turn(b.rest[i + 2].sub(b.rest[i + 1]))), turns: [thigh, shin, shin.mul(p.turns[i + 2])] }
+}
+
+/// The same leg with its hip so much higher and its foot where it was.
+priv fn Leg.raised(l: Leg, by: f32) -> Leg {
+    let hip = l.hip.add(rika.v3(0.0, by, 0.0))
+    let (a, c) = (l.knee.far(l.hip), l.ankle.far(l.knee))
+    let far = std.f32.clamp(l.ankle.far(hip), (a - c).abs() + 0.001, (a + c) * 0.999)
+    let way = l.ankle.sub(hip).unit()
+    let along = (a * a - c * c + far * far) / (2.0 * far)
+    let bent = l.knee.sub(l.hip)
+    let out = bent.sub(way.scale(bent.dot(way))).unit_or(rika.v3(0.0, 0.0, 1.0))
+    let knee = hip.add(way.scale(along)).add(out.scale(std.f32.sqrt(std.f32.max(a * a - along * along, 0.0))))
+    let thigh = rika.Q.arc(bent.unit(), knee.sub(hip).unit()).mul(l.turns[0])
+    let shin = rika.Q.arc(l.ankle.sub(l.knee).unit(), l.ankle.sub(knee).unit()).mul(l.turns[1])
+    Leg { hip, knee, ankle: l.ankle, turns: [thigh, shin, l.turns[2]] }
+}
+
+/// On her feet she goes down only as far as her clothes let her: a thigh that would come over the waist of her skirt keeps her hips up.
+priv fn Shape.crouch(b: Shape, mut p: rika.Pose) {
+    if b.lap >= std.f32.PI { return }
+    let up = p.turns[HIPS].turn(rika.v3(0.0, 1.0, 0.0))
+    let legs = [b.leg_of(p, 0), b.leg_of(p, 1)]
+    let (stands, over): ([bool; 2], bool) = ([false; 2], false)
+    for side in 0..2u64 {
+        let l = legs[side]
+        // Her weight is on that foot: it is near the ground, and she is well above it.
+        stands[side] = (l.ankle.y - b.rest[LEGS[side] + 2].y).abs() < 0.08 && l.hip.y - l.ankle.y > 0.25 * b.rest[HIPS].y
+        over = over || stands[side] && std.f32.acos(std.f32.clamp(-l.knee.sub(l.hip).unit().dot(up), -1.0, 1.0)) > b.lap
+    }
+    if !over { return }
+    let (low, high) = (0.0f32, 0.5 * b.rest[HIPS].y)
+    for _ in 0..10u32 {
+        let by = (low + high) * 0.5
+        let fits = true
+        for side in 0..2u64 {
+            if !stands[side] { continue }
+            let l = legs[side].raised(by)
+            fits = fits && std.f32.acos(std.f32.clamp(-l.knee.sub(l.hip).unit().dot(up), -1.0, 1.0)) <= b.lap
+        }
+        if fits { high = by } else { low = by }
+    }
+    p.hips.y += high / b.rest[HIPS].y
+    for side in 0..2u64 {
+        if !stands[side] { continue }
+        let l = legs[side].raised(high)
+        let i = LEGS[side]
+        p.turns[i] = p.turns[HIPS].inv().mul(l.turns[0]).unit()
+        p.turns[i + 1] = l.turns[0].inv().mul(l.turns[1]).unit()
+        p.turns[i + 2] = l.turns[1].inv().mul(l.turns[2]).unit()
+    }
+}
+
 /// Both arms where a body lets them be. `free`: how much each hand is hers to move; one that holds something stays.
 pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32) {
     if !b.has { return }
+    b.crouch(mut p)
     let c = b.core(p)
     let chest = c.turns[3]
     let was = [b.arm_of(p, c, 0), b.arm_of(p, c, 1)]
@@ -531,7 +611,7 @@ pub fn check(root: str, file: str, lib: rika.motion.Library) needs { std.sys.Hos
         .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
     }
     let b = m.body
-    std.sys.Stdio.eprintln("braço ${mm(b.arm[0])}, antebraço ${mm(b.arm[1])}, mão ${mm(b.arm[2])} de raio e ${mm(b.hand)} de comprimento")
+    std.sys.Stdio.eprintln("coxa até ${std.text.fmt_f64_fixed((b.lap * 180.0 / std.f32.PI).to_f64(), 0)}°, braço ${mm(b.arm[0])}, antebraço ${mm(b.arm[1])}, mão ${mm(b.arm[2])} de raio e ${mm(b.hand)} de comprimento")
     for x in b.trunk { std.sys.Stdio.eprintln("tronco: meia largura ${mm(x.wide)}, meia fundura ${mm(x.deep)}, altura ${mm(x.high - x.low)}") }
     let skirt: Vec<str> = []
     for x in b.skirt { skirt.push(mm(x)) }
