@@ -277,6 +277,15 @@ for (let c = 0; c < CHAINS; c++) {
     })),
   });
 }
+// Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
+// turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
+const OVER_KNEE = [0, -0.178, -0.078];
+const overKnee = {};
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
+  const crease = [x, 0.925, 0.075];
+  follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
+  overKnee[s] = bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, OVER_KNEE));
+}
 const heldAt = new Map();
 /** The skin of the corset at a place on the waist: the belt has it, and all that begins under the belt. */
 function beltSkin(p, theta) {
@@ -284,7 +293,7 @@ function beltSkin(p, theta) {
   if (!heldAt.has(key)) heldAt.set(key, skinFrom(torso, p, 8));
   return heldAt.get(key);
 }
-function skirtSkin(theta, d) {
+function skirtSkin(theta, d, lap = true) {
   const x = (((theta / (2 * PI)) * CHAINS - 0.5) % CHAINS + CHAINS) % CHAINS;
   const f = smooth(0, 1, x % 1);
   // What the belt covers stays with it.
@@ -300,10 +309,15 @@ function skirtSkin(theta, d) {
     return [[chainName(c, k), 1 - next - prev], ...(next ? [[chainName(c, k + 1), next]] : []), ...(prev ? [[chainName(c, k - 1), prev]] : [])];
   };
   const free = smooth(0.02, 0.115, d);
-  // Over her thighs most of the cloth goes with them.
-  const lap = 0.6 * smooth(0.30, 0.80, cos(theta)) * smooth(0.03, 0.13, d);
+  const swings = mixSkins([[held, 1 - free + 1e-6], [along(floor(x) % CHAINS), (1 - f) * free], [along((floor(x) + 1) % CHAINS), f * free]]);
+  const front = lap ? smooth(-0.80, 0, cos(theta)) : 0;
+  if (!front) return swings;
+  const carried = min(1, max(0, d - 0.045) / 0.16);
   const left = smooth(-0.55, 0.55, sin(theta));
-  return mixSkins([[held, 1 - free + 1e-6], [along(floor(x) % CHAINS), (1 - f) * free * (1 - lap)], [along((floor(x) + 1) % CHAINS), f * free * (1 - lap)], [[["Lap_L", left], ["Lap_R", 1 - left]], lap * free + 1e-6]]);
+  const hips = smooth(0.03, 0.07, d);
+  const sway = 0.2 * smooth(0.12, 0.22, d);
+  const over = mixSkins([[held, (1 - carried) * (1 - hips) + 1e-6], [[[HIPS, 1]], (1 - carried) * hips], [[[overKnee.L, left], [overKnee.R, 1 - left]], carried * (1 - sway)], [swings, carried * sway]]);
+  return front === 1 ? over : mixSkins([[over, front], [swings, 1 - front]]);
 }
 const fromAxis = (p) => [p[0], 0, p[2]];
 // Knife pleats of uneven width: each one rises slowly and drops sharply behind the next.
@@ -360,13 +374,33 @@ const tailPoint = (u, v, extra) => {
   const d = 0.012 + v * 0.735 * corner;
   return { theta, d, pos: skirtPoint(theta, d, 0.0022 + TAIL_GAP * smooth(BELT_COVER, 0.06, d) + extra + max(0, d - BELT_COVER) * (0.075 + 0.09 * smooth(0.3, 0.75, d) + 0.034 * cos((u - 0.5) * 2 * PI * TAIL_FOLDS))) };
 };
+// Seated, the tail lies behind her on the seat, wider than she is: its two sides stand up along these lines, behind her back.
+const FOLD = 0.42;
+const wings = [1, -1].map((side) => {
+  const s = side > 0 ? "L" : "R";
+  const on = (off, d) => skirtPoint(PI - side * off, d, 0.02 + max(0, d - BELT_COVER) * 0.12);
+  // Their own x axis lies on the line, because the pet turns a bone about that axis.
+  const line = mul(unit(sub(on(FOLD, 0.2), on(FOLD, 0.72))), side);
+  const turn = [...cross([1, 0, 0], line), 1 + line[0]].map((x, _, q) => x / hypot(...q));
+  const fold = bone(`J_Sec_${s}_SkirtSide_01`, side > 0 ? "Skirt_1_0" : "Skirt_6_0", on(FOLD, 0.2));
+  bones.get(fold).turn = turn;
+  const drops = [0.24, 0.40, 0.58, 0.76];
+  const names = drops.map((d, k) => bone(`Tail_${s}_${k}`, k ? `Tail_${s}_${k - 1}` : fold, on(0.78, d)));
+  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: k ? 0.055 : 0.02, stiffness: 1.8, gravityPower: k ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
+  return (d) => { const k = min(names.length - 2, max(0, drops.findLastIndex((at) => d >= at))); const t = min(1, max(0, (d - drops[k]) / (drops[k + 1] - drops[k]))); const next = k < names.length - 2 ? 0.5 * smooth(0.5, 1, t) : 0; const before = k ? 0.5 * (1 - smooth(0, 0.5, t)) : 0; return [[names[k], 1 - next - before], ...(next ? [[names[k + 1], next]] : []), ...(before ? [[names[k - 1], before]] : [])]; };
+});
+const tailSkin = (theta, d) => {
+  const much = smooth(FOLD - 0.13, FOLD + 0.13, abs(theta - PI)) * smooth(0.15, 0.24, d);
+  const own = skirtSkin(theta, d, false);
+  return much ? mixSkins([[own, 1 - much + 1e-6], [wings[theta < PI ? 0 : 1](d), much]]) : own;
+};
 const tailSheet = (extra, outward) => sheet(60, 16, (u, v) => {
   const { theta, d, pos } = tailPoint(u, v, extra);
-  return { pos, uv: [u, v], skin: skirtSkin(theta, d) };
+  return { pos, uv: [u, v], skin: tailSkin(theta, d) };
 }, outward);
 const tailOuter = tailSheet(0.0002, fromAxis);
 const tailInner = tailSheet(-0.0002, (p) => mul(fromAxis(p), -1));
-gold.push(piping([...steps(16).map((v) => [0, 0.04 + 0.96 * v]), ...steps(60).slice(1).map((u) => [u, 1]), ...steps(16).slice(1).map((v) => [1, 1 - 0.96 * v])].map(([u, v]) => { const p = tailPoint(u, v, 0); return { at: p.pos, out: direction(p.theta), skin: skirtSkin(p.theta, p.d) }; }), 0.0024, { around: 4 }));
+gold.push(piping([...steps(16).map((v) => [0, 0.04 + 0.96 * v]), ...steps(60).slice(1).map((u) => [u, 1]), ...steps(16).slice(1).map((v) => [1, 1 - 0.96 * v])].map(([u, v]) => { const p = tailPoint(u, v, 0); return { at: p.pos, out: direction(p.theta), skin: tailSkin(p.theta, p.d) }; }), 0.0024, { around: 4 }));
 
 // The belt is a closed band: both edges roll back into the corset, and it covers the seam of the skirts.
 const beltAt = (y) => (y < WAIST_Y ? waistRing : measure([0, y, 0.034], 0.0075));
@@ -617,7 +651,7 @@ const plaits = [];
       skin: [[HEAD, 1]],
     };
   }, () => normal);
-  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.5, spread: 0.45, piped: 0.0012, hems: [-1], depth: 0.17 }, hairGold);
+  addBow({ centre: add(origin, mul(normal, -0.002)), normal, up: [0, 1, 0.1], size: 0.050, skin: [[HEAD, 1]], tails: 1.5, spread: 0.45, piped: 0.0009, hems: [], depth: 0.17 }, hairGold);
   for (const a of [2.5, 0.7]) petals.push(petal(a, 0.036, 0.009, 0.004, 0.010, SMALL.leaf, 0.008));
   for (let i = 0; i < 6; i++) petals.push(petal((i / 6) * 2 * PI + 0.2, 0.027, 0.0118, 0.013, 0.008, SMALL.petal, 0.003, add(origin, mul(normal, 0.005))));
   for (let i = 0; i < 6; i++) petals.push(petal(((i + 0.5) / 6) * 2 * PI + 0.2, 0.018, 0.008, 0.014, 0.003, SMALL.inner, 0.002, add(origin, mul(normal, 0.006))));
@@ -661,7 +695,8 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
   let i = 0;
   recolour(image, (p, x, y) => {
     const l = shade[i++ * 4] / 255;
-    if (legs(x) && y >= 0.485) {
+    // The arm ends just above the shorts: its last row stays skin, or a line would cross her wrist.
+    if (legs(x) && y >= 0.489) {
       const u = x < 0.5 ? x / 0.24 : (1 - x) / 0.24;
       if (y < 0.553) return [...rgb("#2a2160"), 255];
       if (y > 0.592) return [...STOCKING(l), 255];
@@ -880,7 +915,7 @@ const shared = {
   collar: material("Collar", "collar", DARK),
   frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK" }),
   whiteSkirt: material("WhiteSkirt", "whiteSkirt", { ...CLOTH, twoSided: false }),
-  tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false }),
+  tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false, outline: 0 }), // its cord of gold is its line
   lining: material("BackPanelLining", "lining", { ...DARK, twoSided: false, outline: 0 }),
   belt: material("Belt", "belt", DARK),
   sleeves: material("Sleeves", "sleeves", { ...CLOTH, twoSided: false }),
@@ -897,9 +932,10 @@ const shared = {
   hairGems: material("HairPinGems", "small", JEWEL),
   hairFront: material("HairFront", "hair", HAIR),
   fringe: material("Fringe", "fringe", { ...HAIR, light: "fringeLight" }),
-  hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outlineColour: "#4c4269" }),
+  // Inside the mass of her hair the lines stay pale: from afar they would be a scribble.
+  hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outline: 0.0005, outlineColour: "#8d83ac" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),
-  hairBack: material("HairBack", "hair", HAIR),
+  hairBack: material("HairBack", "hair", { ...HAIR, outlineColour: "#7a7098" }),
 };
 // Skin that clothes always cover is left out, with a margin at the edges, so that it can never show through.
 const covers = ([x, y, z]) => {
