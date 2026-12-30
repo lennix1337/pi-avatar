@@ -214,8 +214,6 @@ const CURTAIN = {
   // Its sides swing apart from its middle, and all that lies between them follows both.
   const swing = ([x, y]) => { const side = smooth(0.012, 0.055, abs(x)); return mixSkins([[groups[1](y), 1 - side], [groups[x < 0 ? 0 : 2](y), side]]); };
   hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: swing });
-  // On the side of the parting one lock goes the other way, and its edge runs in one curve into the one beside her face.
-  hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.06, 0, 0], [-0.70, 0, 0]], ends: [[0.62, -1]], round: 0.66, sweep: (theta) => -0.05, root: 0, lift: 0.0075, at: onHead, skin: swing }));
 
   // Before each ear one broad lock that ends at her jaw, and one behind it that covers her ear.
   const JAW = 1.262;
@@ -237,6 +235,8 @@ const CURTAIN = {
     // Its front edge stays over the skin of her temple, so that its line never breaks.
     const tucked = (u, v) => slope(0.0065, 0.0070)(u, v) + 0.0060 * (1 - u) ** 2 * smooth(0.30, 0.44, v) * smooth(0.80, 0.62, v) - 0.020 * smooth(0.56, 0.84, v);
     wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.18 + 0.05 * n, half: 0.225, lean: n ? -0.34 : -0.14, y: 1.264 - 0.012 * n, sway: 0.10, turn: 0.2, curl: -0.10, flick: 0.014, lift: tucked, box: hairBox(4), skin: front });
+    // On the side of the parting one more lock goes with it, and its edge runs in one curve from the parting into it.
+    if (n) hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.06, 0, 0], [-0.70, 0, 0]], ends: [[0.50, -1]], round: 0.54, sweep: () => -0.05, root: 0, lift: 0.0075, at: onHead, skin: (p) => front(p[1]) }));
   }
   // The long one in front of her right shoulder.
   const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
