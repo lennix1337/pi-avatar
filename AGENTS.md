@@ -1,7 +1,7 @@
 # pi-avatar
 
 A Rika: um avatar VRM que vive na área de trabalho. O pet é o `blood-pet/`, escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27.
-O `rune-pet/` (Rust) é o anterior, com o mesmo comportamento: serve de referência para comparar. **Mudança de comportamento entra no `blood-pet/`.**
+O anterior, em Rust, está no histórico do Git até a #119 (`git show 15e054b:rune-pet/`).
 
 - `companion/`: cérebro e voz, em Python. O contrato com os corpos é `companion/PROTOCOL.md`; quem muda uma mensagem muda os dois lados.
 - `web/`: o painel. `models/`, `models/anim/`, `poses.json`: o que os dois corpos leem. São gerados pelos `scripts/build-*.mjs`: mude o script, não o arquivo.
@@ -17,6 +17,7 @@ pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.e
 
 - Olhe a imagem depois de mudar o que se vê. As cenas estão em `rika/scenes.blood`: `--scene fit` com `RIKA_FIT="small 0.45 film walk 3"` anda 3 s; `RIKA_LINES=arquivo` manda as linhas do companion na hora marcada; `RIKA_OUTFIT` e `RIKA_CHARACTER` escolhem roupa e personagem.
 - Ao vivo, sempre com `--test-instance`: a Rika aberta é a que está em uso. Não a feche nem mexa no `pet.json` dela.
+- Personagem, roupa, rosto ou cabelo: leia `docs/desenho.md` antes. O traço é o do anime *Re:Zero*; ponha o resultado ao lado de uma ficha dele antes de dar por pronto.
 - Magia: uma forma nova em `rika/ice.blood` pede a versão da Carmim em `rika/blood.blood`, com outra forma e não só outra cor. Olhe as duas personagens, em fundo escuro e branco.
 - Desempenho: `blood-pet/scripts/medir.ps1`, com o PC sem jogo nem compilação. Um `rustc` ao lado muda todos os tempos.
 - Companion: `uv run pytest` em `companion/`.

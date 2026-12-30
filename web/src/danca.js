@@ -1,4 +1,4 @@
-/** Quantas batidas cada dança tem do começo ao recomeço; as mesmas do pet (rune-pet/src/beat.rs). */
+/** Quantas batidas cada dança tem do começo ao recomeço; as mesmas do pet (blood-pet/rika/beat.blood). */
 const DANCAS = { dance: 8, dance_bounce: 16, dance_point: 16, dance_sway: 16, dance_wave: 12 };
 /** Batidas dançando, segundos de descanso e quanto uma batida vale sem notícia nova. */
 const BATIDAS = 64, DESCANSO = 25, VALE = 12;

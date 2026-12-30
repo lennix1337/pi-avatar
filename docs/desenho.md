@@ -43,18 +43,23 @@ A luz existe duas vezes: no pet, em `blood-pet/rika/win/her.hlsl`; no painel, em
 - O branco puro é só do brilho do olho, do cabelo e do metal.
 
 ### Rosto
-Medidas de rostos de frente em *Granblue Fantasy: Relink* e *Atelier Ryza 3*, divididas pela largura do rosto na altura dos olhos. Fora delas o rosto vira boneco.
+O traço da casa é o do anime *Re:Zero*: rosto curto e cheio, olho grande e alto, nariz e boca mínimos. Copie o modo de desenhar, nunca a personagem.
 
-| Medida | Referência | Aqui |
+Medidas da ficha de rosto de frente, divididas pela largura do rosto na altura dos olhos. Fora delas o rosto vira boneco.
+
+| Medida | *Re:Zero* | *Relink* e *Ryza 3* |
 |---|---|---|
-| Do olho ao queixo | 0,57 a 0,66 | 0,67 |
-| Largura na altura da boca | 0,65 a 0,68 | 0,69 |
-| Largura da íris | 0,17 a 0,19 | 0,21 |
-| Distância entre as pupilas | 0,60 a 0,63 | 0,62 |
-| Largura da boca | 0,28 | 0,22 |
+| Do olho ao queixo | 0,71 | 0,57 a 0,66 |
+| Largura na altura da boca | 0,74 | 0,65 a 0,68 |
+| Largura e altura da íris | 0,16 e 0,19 | 0,17 a 0,19 de largura |
+| Distância entre as pupilas | 0,64 | 0,60 a 0,63 |
+| Do olho ao nariz, e à boca | 0,39 e 0,71 do caminho até o queixo | |
+| Largura da boca | 0,19; no sorriso largo, 0,40 | 0,28 |
 
-- Do rosto para o queixo a linha é um V. Bochecha redonda e queixo largo são o erro mais comum.
-- Rosto curto, olho redondo muito aberto e brilho branco grande também viram boneco.
+Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do rosto do VRoid já é quase o da ficha: mude pouco, e compare a cada mudança.
+
+- A bochecha é cheia até a altura da boca. Dali a linha vai quase reta até um queixo pequeno.
+- Olho redondo muito aberto e brilho branco grande também viram boneco.
 - Os olhos ficam na metade de baixo da cabeça.
 - A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
 - Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
@@ -64,17 +69,30 @@ Medidas de rostos de frente em *Granblue Fantasy: Relink* e *Atelier Ryza 3*, di
 - O queixo é pequeno, com a ponta arredondada.
 - O corado é largo e fraco, com dois ou três traços finos.
 
+### Expressão
+- A sobrancelha e a pálpebra dizem quase tudo. A boca muda pouco, menos na alegria e no susto.
+- O rosto tem cor: cora com a vergonha, a alegria e o carinho; a sombra desce da testa na raiva e na seriedade. São `blush` e `gloom` de cada emoção em `poses.json`, pintados na figura `moods` do rosto.
+- A cor chega mais devagar que o olhar.
+
+### Corpo
+- Ombro estreito, cintura marcada, quadril e coxa cheios, canela e tornozelo finos. O busto é cheio embaixo e desce suave de cima.
+- As medidas de cada uma estão em `figure(...)`, em `scripts/figura.mjs`: ele move o corpo e a roupa juntos, sem mexer nos ossos.
+
 ### Cabelo
 - Primeiro a forma grande, depois 5 a 9 mechas médias que viram em S, e por fim poucas mechas finas soltas.
 - A mecha começa fina, engorda e acaba em ponta. Larguras desiguais, pontas em alturas diferentes.
 - A camada de dentro é mais escura e saturada.
-- O brilho é uma faixa que acompanha a cabeça, quebrada em cada mecha, com pontas para cima e para baixo.
-- Dois ou três traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- Mechas vizinhas se sobrepõem até o meio e só se separam perto da ponta: a linha sobe do vão e morre ali.
+- O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
+- Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
+- O último quarto da franja passa à cor da pele, e as linhas continuam por cima.
+- Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
 
 ### Roupa
 - 70% de área calma e 30% de detalhe, perto do rosto, da cintura e das barras.
 - O pano tem espessura: barra dobrada, forro de outra cor, costura.
 - A dobra nasce de um ponto de tensão (ombro, cotovelo, cintura) e abre dali.
+- A borda da roupa é uma linha de vértices, com vivo em geometria (`piping` em `scripts/enfeites.mjs`). Borda recortada na tinta serrilha.
 - Metal tem uma faixa escura entre duas claras. Joia tem borda e topo escuros, luz embaixo e um ponto branco.
 - A silhueta não mostra polígono na escala de 1,2.
 

@@ -9,7 +9,7 @@ const IRIS = [38.05, 69.75];
 const mm = ([x, y]) => [x * 1000, (y - 1.3) * 1000];
 
 /** Where a point of the sample goes: eyes of another size and slant, a small low mouth, and the line of the cheeks and chin. */
-const reshape = ({ eye, mouth, cheeks }) => ([px, py, pz]) => {
+const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   let [x, y] = mm([px, py]);
   const side = sign(x) || 1;
   if (pz > 0.03) {
@@ -21,6 +21,7 @@ const reshape = ({ eye, mouth, cheeks }) => ([px, py, pz]) => {
     x *= 1 - m * (1 - mouth.narrow);
     y -= mouth.down * smooth(38, 26, y) * smooth(-13, 9, y) * (1 - smooth(17, 32, abs(x)));
   }
+  y += short * max(0, 44 - y) * smooth(-0.012, 0.03, pz);
   x *= lerp(1, curve(cheeks, (y + 14) / 60)[0], smooth(-0.012, 0.012, pz));
   return [x / 1000, y / 1000 + 1.3, pz];
 };
