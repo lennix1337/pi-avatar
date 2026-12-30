@@ -99,6 +99,23 @@ export function looseEnd({ bone, springs }, name, parent, points, { stiffness = 
     return mixSkins([[[[names[k], 1]], 1 - before - after], [[[k ? names[k - 1] : parent, 1]], before + 1e-6], ...(after ? [[[[names[k + 1], 1]], after]] : [])]);
   };
 }
+/**
+ * A collar that stands: `count` pieces around her neck, each a bone from its foot to its edge, that her head pushes aside and that come back.
+ * `at(u, v)`: a place of it, around and up. Gives the skin there. `closed`: it goes all around.
+ */
+export function standing({ bone, springs }, chest, neck, count, at, closed) {
+  const last = closed ? count : count - 1;
+  const names = Array.from({ length: count }, (_, k) => {
+    const foot = bone(`Collar_${k}`, neck, at(k / last, 0));
+    const edge = bone(`Collar_${k}_1`, foot, at(k / last, 1));
+    springs.push({ name: "Collar", colliderGroups: ["head"], joints: [{ node: foot, hitRadius: 0.003, stiffness: 4, gravityPower: 0, gravityDir: [0, -1, 0], dragForce: 0.5 }, { node: edge }] });
+    return foot;
+  });
+  return (u, v) => {
+    const x = clamp(u) * last, k = min(floor(x), last - 1), up = smooth(0.02, 0.45, v) * lerp(0.8, 1, v);
+    return mixSkins([[[[chest, 1]], 1 - up], [[[names[k], 1]], up * (1 - x + k)], [[[names[(k + 1) % count], 1]], up * (x - k)]]);
+  };
+}
 /** The bone that comes after another one: the engine lets it lag, so that a lock which has part of both arrives later than the rest. */
 export const lateOf = (name) => `${name}_late`;
 /** The same skin, `much` of it (0 to 1) on the bones that come later. `has`: the bones there are. */
