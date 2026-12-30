@@ -182,20 +182,6 @@ export async function inpaint(image, unwanted, sigma) {
 export const linearGradient = (id, stops, dir = 'x1="0" y1="0" x2="0" y2="1"') => `<linearGradient id="${id}" ${dir}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</linearGradient>`;
 export const radialGradient = (id, stops, rest = "") => `<radialGradient id="${id}" ${rest}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</radialGradient>`;
 
-// Fine strands: thin tapered strokes along the hair.
-export function strands(random, w, h, count, colour, opacity, top = 0, bottom = h) {
-  let out = "";
-  for (let i = 0; i < count; i++) {
-    const x = random() * w;
-    const y = top + random() * (bottom - top) * 0.6;
-    const length = (bottom - top) * (0.25 + random() * 0.45);
-    const half = (0.6 + random() * 1.9) * (w / 2048);
-    const bend = (random() - 0.5) * 14;
-    out += `<path d="M${x} ${y}q${half + bend} ${length / 2} ${bend} ${length}q${-half} ${-length / 2} ${-bend} ${-length}Z" fill="${colour}" fill-opacity="${(opacity * (0.4 + random() * 0.6)).toFixed(2)}"/>`;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- materials
 export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
 /**
@@ -236,7 +222,7 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
 /**
  * Writes the file. `from`: the sample whose skeleton, expressions and colliders she has; `bones`: name -> { parent, at };
  * `shared`: the materials by name; `paint`: the pictures by name, in order; `extras`: what the pet reads about her;
- * `follows`: name -> [bone whose turn it copies, how much of it].
+ * `follows`: name -> [bone whose turn it copies, how much of it]. A mesh that stands `apart` is in the file and in no scene.
  */
 export function writeVrm(output, { name: title, version, generator, from, bones, springs, meshes, shared, paint, targetNames, extras, follows = {} }) {
   const at = (name) => bones.get(name).at;
@@ -306,7 +292,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
   const skins = [];
   const outMeshes = [];
   const meshNodes = [];
-  for (const { name, parts } of meshes) {
+  for (const { name, parts, apart } of meshes) {
     const groups = merge(parts);
     const joints = [...new Set([...groups.values()].flatMap((g) => g.skin.flat().map(([joint]) => joint)))];
     const slot = new Map(joints.map((joint, i) => [joint, i]));
@@ -324,7 +310,8 @@ export function writeVrm(output, { name: title, version, generator, from, bones,
       ...(g.targets && { targets: g.targets.map((t) => ({ POSITION: sparse(t.pos, true), NORMAL: sparse(t.nor) })) }),
     }));
     if ([...groups.values()].some((g) => g.pos.length > 65535)) throw new Error(`${name}: too many vertices for 16-bit indices`);
-    outMeshes.push({ name, primitives, ...(name === "Face" && { extras: { targetNames } }) });
+    outMeshes.push({ name, primitives, ...(name === "Face" && { extras: { targetNames } }), ...(apart && { extras: { joints } }) });
+    if (apart) continue;
     skins.push({
       joints: joints.map((joint) => names.indexOf(joint)),
       skeleton: names.indexOf("Root"),

@@ -6,7 +6,7 @@ const [CLOTH, SHADE, DEEP, PIPING] = ["#c3d2fb", "#7f8fd6", "#5a62b4", "#fbfaff"
 const PIPE = ["#221a55", "#40358a", "#8a80d8"];
 
 export default function pijama(kit) {
-  const { sharp, trunk, direction, ringAt, measure, top, sleeve, trouser, pieces, spineZ, ribbons, neckline } = kit;
+  const { sharp, trunk, direction, ringAt, measure, top, sleeve, trouser, pieces, spineZ, keepAt, neckline } = kit;
   const random = dice(11);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
@@ -134,8 +134,7 @@ export default function pijama(kit) {
     parts, bones: cap.bones, springs: cap.springs,
     wear: {
       Body: { keep: ([x, y]) => abs(x) > 0.515 || (y > 1.235 && abs(x) < 0.075) },
-      HairPins: false,
-      RibbonAndFlower: { keep: (_, v) => ribbons[v] === "plait" },
+      ...keepAt("plait"),
     },
     materials: {
       Shirt: { map: "shirt", shade: "#c3c4ee" }, ShirtBack: { map: "shirt", tint: "#a7b0dc", twoSided: false, outline: 0, shade: "#b9bbe6" }, ShirtInside: { map: "lining", twoSided: false, outline: 0, shade: "#b9bbe6" }, Collar: { map: "collar", shade: "#c9c6ea" },

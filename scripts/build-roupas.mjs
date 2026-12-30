@@ -35,13 +35,13 @@ const parentOf = [];
 base.nodes.forEach((node, i) => node.children?.forEach((c) => { parentOf[c] = i; }));
 const world = (i) => (i === undefined ? [0, 0, 0] : add(world(parentOf[i]), base.nodes[i].translation ?? [0, 0, 0]));
 const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, world(i)]] : [])));
-/** Every piece of her by the name of its material, in the order of the file. */
+/** Every piece of her by the name of its material, in the order of the file; and her chest under the clothes, which no node shows. */
 const pieces = {};
 for (const [m, mesh] of base.meshes.entries()) {
-  const joints = base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
+  const joints = mesh.extras?.joints ?? base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
   for (const primitive of mesh.primitives) {
     const [pos, nor, uv, js, ws] = ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"].map((name) => rows(primitive.attributes[name]));
-    pieces[base.materials[primitive.material].name] = {
+    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = {
       pos, nor, uv, idx: rows(primitive.indices).flat(), skin: js.map((j, v) => j.map((x, k) => [joints[x], ws[v][k]]).filter(([, w]) => w > 0)), primitive, mesh: mesh.name,
     };
   }
@@ -55,10 +55,8 @@ function islands(part) {
   for (let i = 0; i < part.idx.length; i += 3) { root[find(part.idx[i])] = find(part.idx[i + 1]); root[find(part.idx[i + 1])] = find(part.idx[i + 2]); }
   return part.pos.map((_, v) => find(v));
 }
-// The bodice is her chest pushed out a little: pulled back, it is her chest.
-const bodice = pieces.Bodice;
-const chest = { ...bodice, pos: bodice.pos.map((p, i) => sub(p, mul(bodice.nor[i], 0.0035 + 0.0025 * (1 - smooth(1.04, 1.1, p[1]))))) };
-const skin = pieces.Body;
+const chest = pieces.Chest;
+const skin = join(pieces.Body, pieces.Tights);
 const trunk = join(chest, pick(skin, ([x, y]) => abs(x) < 0.17 && y > 0.7 && y < 1.02));
 // The wall of the boot turns in at the top: only its outside follows her leg.
 const shaft = (() => {
@@ -131,21 +129,23 @@ const neckline = (keep) => {
   return { ...chest, uv: chest.uv.map(([u, v]) => [lerp(u0, u1, u) * 2, lerp(v0, v1, v) * 2 - 1]), idx: chest.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].every((k) => keep(chest.pos[all[t + k]])); }), material: "Body" };
 };
 
-/** The ribbons and flowers she already has, by where they are. */
-const RIBBONS = (() => {
-  const own = pieces.RibbonAndFlower;
+/** Her ribbons, flower, gold and gems, by where they are. */
+const placeOf = (own) => {
   const group = islands(own);
   const middle = new Map();
   own.pos.forEach((p, v) => { const m = middle.get(group[v]) ?? [0, 0, 0, 0]; middle.set(group[v], [m[0] + p[0], m[1] + p[1], m[2] + p[2], m[3] + 1]); });
-  const name = ([x, y, z, n]) => { const [cx, cy, cz] = [x / n, y / n, z / n]; return cy < 1.05 && cy > 0.8 && cz > -0.13 ? "belt" : cy < 1.3 && cz > 0 ? "chest" : cy < 1.2 && cz < -0.13 ? "plait" : cz < -0.1 ? "back" : "flower"; };
+  const name = ([x, y, z, n]) => { const [cx, cy, cz] = [x / n, y / n, z / n]; return cz < -0.13 && cy > 0.95 && cy < 1.2 && abs(cx) < 0.06 && cz < -0.17 ? "plait" : cy < 1.3 ? "dress" : cz < -0.1 ? "back" : "flower"; };
   return own.pos.map((_, v) => name(middle.get(group[v])));
-})();
+};
+const RIBBONS = Object.fromEntries(["RibbonAndFlower", "Petals", "Gold", "Gems", "HairPins", "HairPinGems"].map((name) => [name, placeOf(pieces[name])]));
+/** What stays of her ribbons, petals, gold and gems when only those at `places` do: for `wear`. */
+const keepAt = (...places) => Object.fromEntries(Object.entries(RIBBONS).map(([name, at]) => [name, { keep: (_, v) => places.includes(at[v]) }]));
 
 /** A picture of neve.vrm, by its name. */
 const picture = (name) => { const v = base.bufferViews[base.images.find((i) => i.name === name).bufferView]; return file.subarray(START + v.byteOffset, START + v.byteOffset + v.byteLength); };
 
 const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-const kit = { sharp, base, pieces, bones: baseBones, chest, trunk, upper, direction, ringAt, measure, waistRing, WAIST_Y, HIPS, skirtPoint, skirtSkin, top, sleeve, trouser, armAt, legAt, armSkin, legSkin, reachOf, crown, HEAD, spineZ, clearance, ribbons: RIBBONS, neckline, calf, skinNear: (p) => skinFrom(trunk, p), picture };
+const kit = { sharp, base, pieces, bones: baseBones, chest, trunk, upper, direction, ringAt, measure, waistRing, WAIST_Y, HIPS, skirtPoint, skirtSkin, top, sleeve, trouser, armAt, legAt, armSkin, legSkin, reachOf, crown, HEAD, spineZ, clearance, ribbons: RIBBONS, keepAt, neckline, calf, skinNear: (p) => skinFrom(trunk, p), picture };
 
 /** The holes of a picture take the mean colour around them: from afar the edges mix with them, and black would darken fur and lace. */
 async function unseen(drawn) {
@@ -198,10 +198,10 @@ async function build(name) {
   const oldMaterial = once((i) => materials.push(swapTextures(structuredClone(base.materials[i]), oldImage)) - 1);
   const newMaterial = once((key) => {
     if (!outfit.materials[key]) return oldMaterial(base.materials.findIndex((m) => m.name === key));
-    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cfc6e8", twoSided = true, outline = 0.0007, outlineColour = "#1d1645", shift = 0.05, toony = 0.7 } = outfit.materials[key];
+    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cdc5e4", twoSided = true, outline = 0.0008, outlineColour = "#4b4368", shift = 0.1, toony = 0.92, made = "cloth" } = outfit.materials[key];
     const texture = { index: newImage(map) };
     return materials.push({
-      name: key, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
+      name: key, extras: { made }, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
       pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture, metallicFactor: 0, roughnessFactor: 0.9 },
       emissiveFactor: [0, 0, 0],
       extensions: {
@@ -231,6 +231,7 @@ async function build(name) {
   const meshes = [];
   const skins = [];
   for (const [m, mesh] of base.meshes.entries()) {
+    if (mesh.name === "Chest") continue;
     const joints = base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
     const primitives = [];
     for (const primitive of mesh.primitives) {

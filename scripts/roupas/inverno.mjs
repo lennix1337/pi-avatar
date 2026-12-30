@@ -7,7 +7,7 @@ const [KNIT, KNIT_DARK, KNIT_LIGHT] = ["#c3aef0", "#8b72c9", "#e9defd"];
 const CHEST = "J_Bip_C_UpperChest";
 
 export default function inverno(kit) {
-  const { sharp, WAIST_Y, top, sleeve, skirtPoint, spineZ, ribbons, pieces, crown, HEAD, direction } = kit;
+  const { sharp, WAIST_Y, top, sleeve, skirtPoint, spineZ, ribbons, keepAt, pieces, crown, HEAD, direction } = kit;
   const random = dice(23);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
@@ -121,22 +121,26 @@ export default function inverno(kit) {
   wear(ball(add(hat.centre, mul(hat.axis, hat.rings.at(-1)[0] + 0.022)), 0.031, [[HEAD, 1]], FUR, 0.32), "Fur");
 
   const flowerOut = unit([-0.76, 0.30, 0.58]);
-  const flower = pieces.RibbonAndFlower;
-  const mine = flower.idx.filter((_, i, all) => ribbons[all[i - (i % 3)]] === "flower");
-  wear({ ...flower, idx: mine, pos: flower.pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))) }, "RibbonAndFlower");
+  // The flower she always wears sits on the wool.
+  for (const name of Object.keys(ribbons)) {
+    const own = pieces[name];
+    const mine = own.idx.filter((_, i, all) => ribbons[name][all[i - (i % 3)]] === "flower");
+    if (mine.length) wear({ ...own, idx: mine, pos: own.pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))) }, name);
+  }
 
   return {
     under: neck,
     parts, bones: bones.map(({ t, ...b }) => b), springs,
     wear: {
-      Body: [{ keep: ([x, y]) => abs(x) > 0.505 || (y > 1.235 && abs(x) < 0.075) }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.8, as: "Tights" }],
-      Shoes: true, BootShaft: true, HairPins: false,
-      RibbonAndFlower: { keep: (_, v) => ribbons[v] === "plait" },
+      ...keepAt("plait"),
+      Body: [{ keep: ([x, y]) => abs(x) > 0.505 || (y > 1.235 && abs(x) < 0.075) }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.8, as: "Stockings" }],
+      Tights: { as: "Stockings" },
+      Shoes: true, BootShaft: true, 
     },
     materials: {
       Coat: { map: "coat", shade: "#a9b0dc" }, CoatInside: { map: "lining", twoSided: false, outline: 0, shade: "#a9a6d6" }, Sleeve: { map: "sleeve", twoSided: false, shade: "#a9b0dc" },
       Belt: { map: "belt", alpha: "OPAQUE", shade: "#b0b0dc" }, Fur: { map: "trims", shade: "#cfd3f0", outline: 0, shift: 0.1, toony: 0.4 }, Trims: { map: "trims", shade: "#c0c6e8", outline: 0.0004 },
-      Scarf: { map: "scarf", shade: "#c3b5e4", outlineColour: "#4a3a80" }, ScarfEnd: { map: "scarfEnd", shade: "#c3b5e4", outlineColour: "#4a3a80" }, Hat: { map: "hat", shade: "#c9c4ea", outlineColour: "#4a3a80" }, Tights: { map: "tights", alpha: "OPAQUE", twoSided: false, shade: "#b9b4dc" },
+      Scarf: { map: "scarf", shade: "#c3b5e4", outlineColour: "#4a3a80" }, ScarfEnd: { map: "scarfEnd", shade: "#c3b5e4", outlineColour: "#4a3a80" }, Hat: { map: "hat", shade: "#c9c4ea", outlineColour: "#4a3a80" }, Stockings: { map: "tights", alpha: "OPAQUE", twoSided: false, shade: "#b9b4dc" },
     },
     paint: {
       coat: coatPaint(sharp, random, coat, HEM, FLUTES, BUTTONS), sleeve: sleevePaint(sharp, random), belt: beltPaint(sharp), trims: trimsPaint(sharp, random),

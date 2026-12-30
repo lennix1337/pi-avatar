@@ -6,7 +6,7 @@ const AURORA = [[0, "#e9fbff"], [0.16, "#b4ecf6"], [0.4, "#74cfe8"], [0.62, "#6a
 const [ICE, AQUA, TEAL, NIGHT] = ["#f3fcff", "#8fdcec", "#2f86ab", "#33277e"];
 
 export default async function festa(kit) {
-  const { sharp, chest, HIPS, waistRing, ringAt, skirtPoint, skirtSkin, sleeve, armAt, direction, calf, crown, HEAD, ribbons, picture } = kit;
+  const { sharp, chest, HIPS, waistRing, ringAt, skirtPoint, skirtSkin, sleeve, armAt, direction, calf, crown, HEAD, ribbons, keepAt, picture } = kit;
   const random = dice(41);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
@@ -106,20 +106,22 @@ export default async function festa(kit) {
 
   // ---------------------------------------------------------------- legs
   const legs = calf(0.0012);
-  wear({ ...legs, uv: legs.uv.map(([u, v]) => [u * 0.24, 0.6 + v * 0.35]) }, "Tights");
+  wear({ ...legs, uv: legs.uv.map(([u, v]) => [u * 0.24, 0.6 + v * 0.35]) }, "Stockings");
 
   return {
     parts,
     wear: {
-      Body: [{ keep: ([x, y]) => y > 1.262 && abs(x) < 0.058 }, { keep: ([x, y]) => y > 1.19 && y < 1.29 && abs(x) > 0.045 && abs(x) < 0.12, as: "Veil" }, { keep: ([x]) => abs(x) > 0.5, as: "Hands" }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.99, as: "Tights" }],
+      ...keepAt("flower", "back", "plait"),
+      Body: [{ keep: ([x, y]) => y > 1.262 && abs(x) < 0.058 }, { keep: ([x, y]) => y > 1.19 && y < 1.29 && abs(x) > 0.045 && abs(x) < 0.12, as: "Veil" }, { keep: ([x]) => abs(x) > 0.5, as: "Hands" }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.99, as: "Stockings" }],
+      Tights: { as: "Stockings" },
       Shoes: { as: "Shoes" },
-      RibbonAndFlower: [{ keep: (_, v) => ribbons[v] === "flower" }, { keep: (_, v) => ["back", "plait"].includes(ribbons[v]), as: "Ribbon" }],
+      RibbonAndFlower: [{ keep: (_, v) => ribbons.RibbonAndFlower[v] === "flower" }, { keep: (_, v) => ["back", "plait"].includes(ribbons.RibbonAndFlower[v]), as: "Ribbon" }],
     },
     materials: {
       Bodice: { map: "bodice", shade: "#c5cdf0", outlineColour: "#2a3f7a" }, Veil: { map: "veil", twoSided: false, shade: "#c5cdf0", outline: 0 }, Skirt: { map: "skirt", shade: "#bfc0ec", outlineColour: "#33277e" }, SkirtInside: { map: "lining", twoSided: false, outline: 0, shade: "#a7a6de" }, Tulle: { map: "tulle", shade: "#cfd6f4", outline: 0 },
       Petal: { map: "petal", shade: "#c3d3f2", outlineColour: "#3a6a9a", outline: 0.0005 }, Sash: { map: "sash", alpha: "OPAQUE", shade: "#c0bfe8" }, Ribbon: { map: "ribbon", shade: "#c4c9ec", outline: 0.0005 }, Crystal: { map: "crystal", shade: "#a9c8f0", outline: 0.0004, outlineColour: "#3a6a9a", shift: 0, toony: 0.9 },
       Puff: { map: "puff", twoSided: false, shade: "#c3d3f2", outlineColour: "#3a6a9a" }, Glove: { map: "glove", twoSided: false, shade: "#cbd3f0", outlineColour: "#4a5a92" }, Hands: { map: "hands", alpha: "OPAQUE", twoSided: false, shade: "#cbd3f0", outlineColour: "#4a5a92" },
-      Tights: { map: "tights", alpha: "OPAQUE", twoSided: false, shade: "#ccd0f0", outlineColour: "#4a5a92" }, Shoes: { map: "shoes", alpha: "OPAQUE", shade: "#bfc7ee" },
+      Stockings: { map: "tights", alpha: "OPAQUE", twoSided: false, shade: "#ccd0f0", outlineColour: "#4a5a92" }, Shoes: { map: "shoes", alpha: "OPAQUE", shade: "#bfc7ee" },
     },
     paint: {
       bodice: bodicePaint(sharp, random), veil: sharp(svg(16, 16, '<rect width="16" height="16" fill="#e8f3fc"/>')), skirt: skirtPaint(sharp, random, FLUTES), tulle: tullePaint(sharp, random), petal: petalPaint(sharp, random), sash: sashPaint(sharp), ribbon: ribbonPaint(sharp), crystal: crystalPaint(sharp),
