@@ -1,41 +1,41 @@
 # pi-avatar
 
-A Rika: um avatar VRM que vive na área de trabalho. O pet é o `blood-pet/`, escrito em [Blood](https://github.com/anomalyco/blood) 0.0.27.
-O anterior, em Rust, está no histórico do Git até a #119 (`git show 15e054b:rune-pet/`).
+Rika: a VRM avatar that lives on your desktop. The pet is `blood-pet/`, written in [Blood](https://github.com/anomalyco/blood) 0.0.27.
+The previous one, in Rust, stays in the Git history up to #119 (`git show 15e054b:rune-pet/`).
 
-- `companion/`: cérebro e voz, em Python. O contrato com os corpos é `companion/PROTOCOL.md`; quem muda uma mensagem muda os dois lados.
-- `web/`: o painel. `models/`, `models/anim/`, `poses.json`: o que os dois corpos leem. São gerados pelos `scripts/build-*.mjs`: mude o script, não o arquivo.
+- `companion/`: brain and voice, in Python. `companion/PROTOCOL.md` is the contract with the bodies. Whoever changes a message changes both sides.
+- `web/`: the panel. Both bodies read `models/`, `models/anim/` and `poses.json`. The `scripts/build-*.mjs` scripts generate them: change the script, not the file.
 
-## Compilar e conferir
+## Build and check
 
 ```powershell
-pwsh blood-pet/scripts/preparar.ps1               # uma vez: o Blood vai para blood-pet/.blood
-pwsh blood-pet/scripts/compilar.ps1 -SoConferir   # tipos, em segundos
+pwsh blood-pet/scripts/preparar.ps1               # once: Blood goes to blood-pet/.blood
+pwsh blood-pet/scripts/compilar.ps1 -SoConferir   # types, in seconds
 pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.exe
-.\blood-pet\target\pi-avatar.exe --snap foto.png --scene walk --scale 2   # imagem sem abrir janela
+.\blood-pet\target\pi-avatar.exe --snap foto.png --scene walk --scale 2   # image without opening a window
 ```
 
-- Olhe a imagem depois de mudar o que se vê. As cenas estão em `rika/scenes.blood`: `--scene fit` com `RIKA_FIT="small 0.45 film walk 3"` anda 3 s; `RIKA_LINES=arquivo` manda as linhas do companion na hora marcada; `RIKA_OUTFIT` e `RIKA_CHARACTER` escolhem roupa e personagem.
-- Ao vivo, sempre com `--test-instance`: a Rika aberta é a que está em uso. Não a feche nem mexa no `pet.json` dela.
-- Personagem, roupa, rosto ou cabelo: leia `docs/desenho.md` antes. O traço é o do anime *Re:Zero*; ponha o resultado ao lado de uma ficha dele e passe pelo juiz (`docs/juiz.md`) antes de mostrar ao dono.
-- Magia: uma forma nova em `rika/ice.blood` pede a versão da Carmim em `rika/blood.blood`, com outra forma e não só outra cor. Olhe as duas personagens, em fundo escuro e branco.
-- Desempenho: `blood-pet/scripts/medir.ps1`, com o PC sem jogo nem compilação. Um `rustc` ao lado muda todos os tempos.
-- Companion: `uv run pytest` em `companion/`.
+- Look at the image after you change something visible. The scenes are in `rika/scenes.blood`. `--scene fit` with `RIKA_FIT="small 0.45 film walk 3"` walks for 3 s. `RIKA_LINES=<file>` sends the companion lines at their set times. `RIKA_OUTFIT` and `RIKA_CHARACTER` choose the outfit and the character.
+- Live, always use `--test-instance`: the open Rika is the one in use. Do not close her or touch her `pet.json`.
+- Character, outfit, face or hair: read `docs/drawing.md` first. The art style is that of the *Re:Zero* anime. Put the result next to one of its character sheets. Pass the judge (`docs/judge.md`) before you show it to the owner.
+- Magic: a new shape in `rika/ice.blood` needs a Carmim version in `rika/blood.blood`. Give it another shape, not only another color. Look at both characters, on a dark and on a white background.
+- Performance: `blood-pet/scripts/medir.ps1`, with no game and no build running on the PC. A `rustc` alongside changes every timing.
+- Companion: `uv run pytest` in `companion/`.
 
-## Escrever Blood aqui
+## Writing Blood here
 
-Leia `blood-pet/.blood/share/blood/skill` e `guide/traps.md` antes da primeira edição. O que mais custou no porte:
+Read `blood-pet/.blood/share/blood/skill` and `guide/traps.md` before your first edit. These cost the most during the port:
 
-- `.None` dentro de `if`/`else` pede o tipo inteiro: `Option<T>.None`. `str` não tem `+`: use `"$a$b"` ou `.push`. Um pedaço de `str` que fica guardado precisa de `.clone()`.
-- Texto não cruza para o C: passe `[u8]`. Buffer que o C preenche é `mut out: [u8]`.
-- O que duas tarefas dividem (`Link`) é `struct` comum, nunca `linear`: `fork` recusa.
-- Dentro de `fork`, `Env` só existe com `provide { std.sys.Env.Snapshot }` em volta.
-- As tarefas dividem um número de threads igual ao de núcleos. Só espera dentro do C prende uma; canal e mutex não prendem.
-- Tudo do Windows fica em `rika/win/*.c|cpp`, atrás de um `extern service`. A lógica fica em Blood.
-- O laço (`run.blood`) descansa a partir do começo da volta, não do fim do desenho. Senão cada trabalho extra atrasa o quadro seguinte.
+- `.None` inside `if`/`else` needs the full type: `Option<T>.None`. `str` has no `+`: use `"$a$b"` or `.push`. A slice of a `str` that you store needs `.clone()`.
+- Text does not cross into C: pass `[u8]`. A buffer that C fills is `mut out: [u8]`.
+- What two tasks share (`Link`) is a plain `struct`, never `linear`: `fork` rejects it.
+- Inside `fork`, `Env` exists only with `provide { std.sys.Env.Snapshot }` around it.
+- The tasks share as many threads as there are cores. Only a wait inside C holds one; channels and mutexes do not.
+- Everything for Windows lives in `rika/win/*.c|cpp`, behind an `extern service`. The logic stays in Blood.
+- The loop (`run.blood`) times its rest from the start of the iteration, not from the end of the drawing. Otherwise each extra job delays the next frame.
 
-## Regras do dono
+## Owner's rules
 
-- Ela anda no chão da barra de tarefas e sobe nas janelas: os dois ficam.
-- Ela nunca pega o foco nem o clique dele fora do corpo dela.
-- O repositório é público: nada de nome, caminho pessoal ou conversa em código, texto ou imagem.
+- She walks on the floor of the taskbar and climbs onto windows: both stay.
+- She never takes focus, and never takes his clicks outside her body.
+- The repository is public: no names, personal paths or conversations in code, text or images.

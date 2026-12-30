@@ -1,5 +1,5 @@
 // Her arm, once for everything: what it measures along its length and to each side, as bone and muscle make it. The body takes this shape and all that is
-// worn moves with the skin under it, so a sleeve only says how far from her it stands (`docs/desenho.md`, "Braço").
+// worn moves with the skin under it, so a sleeve only says how far from her it stands (`docs/drawing.md`, "Body").
 import { clamp, lerp, smooth } from "./pano.mjs";
 
 const { PI, sin, cos, abs, max, min, hypot, atan2, sqrt } = Math;
