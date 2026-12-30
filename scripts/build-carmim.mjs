@@ -4,7 +4,7 @@
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
-import { CHAINS, HIPS, WAIST_Y, armShape, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { CHAINS, HIPS, WAIST_Y, armShape, armSkin, elbowFolds, elbowPoint, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { crown, figure } from "./figura.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
@@ -594,7 +594,7 @@ const sleeves = [["L", 1], ["R", -1]].map(([s, x0]) => sheet(48, 72, (u, v) => {
   // It leaves the coat at a steep angle, so that the seam between them is one clean line.
   const out = lerp(SLEEVE.from, SLEEVE.to, v);
   const a = u * 2 * PI + PI; // the seam runs under the arm
-  const { at } = armWay(x0, out, a, sleeveRadius(out) + armShape(a, out) + elbowFolds(a, out));
+  const { at } = armWay(x0, out, a, elbowPoint(a, out, sleeveRadius(out) + armShape(a, out)) + elbowFolds(a, out, 0.0018));
   return { pos: at, uv: [x0 > 0 ? u : 1 - u, 0.003 + 0.994 * v], skin: shoulderSkin(s, at, out) };
 }, armOut));
 // Over the shoulder two caps that end in a point, black over crimson.
