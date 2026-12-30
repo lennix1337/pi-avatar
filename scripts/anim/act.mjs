@@ -1,6 +1,6 @@
 // Pose-to-pose acting on top of a living base: hands are placed by targets, feet stay planted, and
-// every joint further from the hips arrives a little later than the one before it.
-import { BONES, FPS, Quaternion, SPINE, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, rest, sample, still, world } from "./motion.mjs";
+// every joint further from the hips arrives a little later than the one before it. `loosen` is the last pass of every clip.
+import { BONES, FPS, Quaternion, SPINE, UPPER, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, rest, sample, still, turned, vectorOf, world } from "./motion.mjs";
 
 const SIDES = ["left", "right"], sign = (side) => (side === "left" ? 1 : -1);
 /** Ankles and turn-out of the shared standing stance: weight on the left leg, right foot a little ahead. */
@@ -77,6 +77,24 @@ const SPLIT = { torso: [["spine", 0.3, 0], ["chest", 0.35, 0.04], ["upperChest",
 /** Hand target. x grows away from the midline; vectors are in the frame of the named bone. */
 export const hand = (frame, at, points, palm, pole = [0.5, -1, -0.35]) => ({ frame, at, points, palm, pole });
 const FRAME = { chest: "upperChest", head: "head", hips: "hips", orb: "orb", wall: "wall" };
+/** Where the shoulder is from the bones a hand can be placed by, at rest and on the side of that hand. */
+const SHOULDER = Object.fromEntries(["chest", "head", "hips"].map((f) => [f, () => rest().world.leftUpperArm.clone().sub(rest().world[FRAME[f]])]));
+/**
+ * How much of an arm is in its target, from keys of [t, target | 0]: it leaves softly, and what is left when the key comes is a
+ * long settle. A raise goes on past its key, so that a short one is not a jump, but never into the next change.
+ */
+function presence(keys, loop) {
+  const moves = []; let last = keys[0];
+  for (const k of loop ? [...keys.slice(1), [loop + keys[0][0], keys[0][1]]] : keys.slice(1)) { if (!k[1] !== !last[1]) moves.push([last[0], k[0], !!k[1]]); last = k; }
+  moves.forEach((m, i) => { if (m[2]) m[1] = Math.min(m[0] + (m[1] - m[0]) * 1.6, m[1] + 0.3, moves[i + 1]?.[0] ?? 1e9); });
+  return (time) => { const t = loop ? ((time - keys[0][0]) % loop + loop) % loop + keys[0][0] : time; let on = keys[0][1] ? 1 : 0; for (const [a, b, up] of moves) if (t > a) { const k = ease(1 - (1 - clamp((t - a) / (b - a))) ** 1.35); on = up ? k : 1 - k; } return on; };
+}
+/** An elbow is a hinge that carries the roll of the forearm: each goes from one to the other by itself, and it never bends sideways. */
+function elbow(from, to, k) {
+  const parts = (q) => [2 * Math.atan2(q.y, q.w), 2 * Math.atan2(q.x, q.w)], turn = ([b, t]) => new Quaternion().setFromAxisAngle(V(0, 1), b).multiply(new Quaternion().setFromAxisAngle(V(1), t)), near = (a, b) => b + 2 * Math.PI * Math.round((a - b) / (2 * Math.PI));
+  const a = parts(from), b = parts(to).map((x, i) => near(a[i], x)), left = turn(a).invert().multiply(from);
+  return turn(a.map((x, i) => x + (b[i] - x) * k)).multiply(left.slerp(new Quaternion(), k));
+}
 /** The orb of light the panel draws: where its middle rests in front of her, and its radius, in metres. */
 export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
 
@@ -91,7 +109,11 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
   for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) spin.push([bone, share, late, track(keys, period)]);
   const arms = Object.entries({ left, right }).filter(([, k]) => k).map(([side, keys]) => {
     const solid = keys.map((k, i) => [k[0], k[1] || keys.slice(i).find((x) => x[1])?.[1] || keys.slice(0, i).reverse().find((x) => x[1])[1]]), flat = (f) => track(solid.map(([t, s]) => [t, ...f(s)]), period);
-    return { side, s: sign(side), on: curve(keys.map(([t, s]) => [t, s ? 1 : 0]), period), frames: solid, at: flat((k) => k.at), turn: spun(solid.map(([t, s]) => [t, palmTurn(side, V(s.points[0] * sign(side), s.points[1], s.points[2]), V(s.palm[0] * sign(side), s.palm[1], s.palm[2]))]), period), pole: flat((k) => k.pole), roll: {} };
+    // On the way from one place to the next a hand keeps its distance from the shoulder: it swings, it does not cut across.
+    const from = (k) => (k.frame in SHOULDER ? SHOULDER[k.frame]() : V(...k.at)).toArray(), at = flat((k) => k.at), root = flat(from), far = flat((k) => [V(...k.at).distanceTo(V(...from(k)))]);
+    const swung = (t) => { const o = V(...root(t)), d = V(...at(t)).sub(o), r = far(t)[0]; return d.length() < 0.05 ? at(t) : o.addScaledVector(d.normalize(), r).toArray(); };
+    if (solid.some(([, k]) => !(k.frame in SHOULDER))) (m.held ??= {})[side] = true;
+    return { side, s: sign(side), on: presence(keys, period), frames: solid, at: swung, turn: spun(solid.map(([t, s]) => [t, palmTurn(side, V(s.points[0] * sign(side), s.points[1], s.points[2]), V(s.palm[0] * sign(side), s.palm[1], s.palm[2]))]), period), pole: flat((k) => k.pole), roll: {} };
   });
   for (let i = 0; i < n; i += 1) {
     const t = i / FPS, b = sample(base, (from + t) * FPS);
@@ -100,7 +122,9 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
     for (const [bone, share, late, line] of spin) m.q[bone][i].premultiply(deg(...line(t - late).map((v) => v * share)));
     for (const a of arms) {
       const up = clamp((a.at(t)[1] + 0.12 + (frames && a.frames[0][1].frame === "wall" ? frames(t).wall.p.y - 1.2 : 0)) / 0.45) * a.on(t) * (a.frames[0][1].frame === "hips" ? 0 : 1);
-      m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * up * 13)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
+      // It dips before it goes up and goes a little too far before it stays: the bend of the way itself, seen from a moment ahead.
+      const snap = (2 * a.on(t + 0.04) - a.on(t - 0.06) - a.on(t + 0.14)) * lean;
+      m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * (up * 13 + snap * 30))); m.q.spine[i].premultiply(deg(-snap * 14, 0, a.s * snap * 8)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
     }
     const pose = { ...m, n: 1, p: [m.p[i]], q: Object.fromEntries(BONES.map((x) => [x, [m.q[x][i]]])) };
     for (const a of arms) {
@@ -111,8 +135,10 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
         return { p: one.p.clone().lerp(two.p, f), q: one.q.clone().slerp(two.q, f) };
       };
       const fr = blendAt(((t % (period ?? 1e9)) + 1e-6)), aim = ([x, y, z]) => V(x * a.s, y, z).applyQuaternion(fr.q), late = t - 0.05;
-      grab(pose, 0, side, aim(a.at(t)).add(fr.p), aim(a.pole(t)), fr.q.clone().multiply(a.turn(late)), a.roll);
-      bones.forEach((x, j) => { const goal = pose.q[x][0].clone(); pose.q[x][0].copy(before[j]).slerp(goal, a.on(t - j * 0.035)); });
+      // From her side to the front of her a hand goes round the skirt, not through it.
+      const place = a.at(t); place[2] += 0.16 * (1 - a.on(t)) * clamp(place[2] / 0.15);
+      grab(pose, 0, side, aim(place).add(fr.p), aim(a.pole(t)), fr.q.clone().multiply(a.turn(late)), a.roll);
+      bones.forEach((x, j) => { const goal = pose.q[x][0].clone(); const k = a.on(t + 0.02 - j * 0.05); pose.q[x][0].copy(j === 1 ? elbow(before[j], goal, k) : before[j].slerp(goal, k)); });
     }
   }
   continuous(m); fingers(m, shapes);
@@ -143,9 +169,67 @@ export function restage(m, { keep = 1, hips = STANCE.hips, turn } = {}) {
   if (turn) for (const q of m.q.hips) q.premultiply(deg(...turn));
   return stand(m);
 }
-/** Brings the feet closer to the midline without changing the steps. */
-export function narrow(m, k) {
-  for (let i = 0; i < m.n; i += 1) { const w = world(m, i); for (const side of SIDES) plant(m, i, side, V(w[`${side}Foot`].p.x * k, w[`${side}Foot`].p.y, w[`${side}Foot`].p.z), w[`${side}Foot`].q); }
+/** Brings the feet closer to the midline without changing the steps; `drop` lowers the hips over them, so that no knee has to lock and then snap. */
+export function narrow(m, k, drop = 0) {
+  for (let i = 0; i < m.n; i += 1) { const w = world(m, i); m.p[i].y -= drop; for (const side of SIDES) plant(m, i, side, V(w[`${side}Foot`].p.x * k, w[`${side}Foot`].p.y, w[`${side}Foot`].p.z), w[`${side}Foot`].q); }
+  return continuous(m);
+}
+
+/** What hangs from something that moves: it goes after `goal`, a little too far, and settles. `goal(i)` is a vector in radians by frame. */
+function spring(m, goal, hertz, damping) {
+  const w = 2 * Math.PI * hertz, x = V(), v = V(), out = [], sub = 4, dt = 1 / FPS / sub;
+  for (let i = m.loop ? -2 * m.n : 0; i < m.n; i += 1) {
+    const f = ((i % m.n) + m.n) % m.n, g = goal(f);
+    for (let k = 0; k < sub; k += 1) { v.addScaledVector(V().subVectors(g, x).multiplyScalar(w * w).addScaledVector(v, -2 * damping * w), dt); x.addScaledVector(v, dt); }
+    if (i >= 0) out.push(x.clone());
+  }
+  return out;
+}
+/** Peaks of angular acceleration over `limit` degrees/s² are spread over their neighbours; everything else stays as it was made. */
+export function calm(m, bones, limit = 3000) {
+  const at = (l, i) => l[m.loop ? (i + m.n) % m.n : clamp(i, 0, m.n - 1)], unit = (180 / Math.PI) * FPS * FPS;
+  for (const b of bones) for (let round = 0; round < 12; round += 1) {
+    const q = m.q[b], step = q.map((x, i) => vectorOf(x.clone().invert().multiply(at(q, i + 1)))), over = q.map((_, i) => clamp((at(step, i - 1).distanceTo(step[i]) * unit) / limit - 1));
+    if (!m.loop) over[0] = over[m.n - 1] = 0;
+    if (!over.some((x) => x > 0)) break;
+    m.q[b] = q.map((x, i) => { const k = Math.max(over[i], 0.5 * at(over, i - 1), 0.5 * at(over, i + 1)); return (!m.loop && (i === 0 || i === m.n - 1)) || !k ? x : x.clone().slerp(at(q, i - 1).clone().slerp(at(q, i + 1), 0.5), 0.5 * k); });
+  }
+  return continuous(m);
+}
+/**
+ * The last pass of every clip, from the way her hands really go: the wrist trails behind the arm, the fingers behind the wrist,
+ * both swing past and settle; chest and head give way before a big gesture. All of it is nothing at rest and next to what a hand
+ * may be touching, so what was placed stays placed. Hips, legs and the bend of the arms are left alone.
+ */
+export function loosen(m) {
+  calm(m, UPPER.filter((b) => !isFinger(b)));
+  const at = (l, i) => l[m.loop ? ((i % m.n) + m.n) % m.n : clamp(i, 0, m.n - 1)], w = Array.from({ length: m.n }, (_, i) => world(m, i)), speed = (get) => w.map((_, i) => at(w, i + 1) && get(at(w, i + 1)).sub(get(at(w, i - 1))).multiplyScalar(FPS / 2));
+  const palm = (x, side) => V(sign(side) * 0.07).applyQuaternion(x[`${side}Hand`].q).add(x[`${side}Hand`].p), trunk = SIDES.map((side) => speed((x) => x[`${side}Hand`].p.clone().sub(x.upperChest.p).applyQuaternion(x.hips.q.clone().invert())));
+  const soft = (list, r, ahead) => list.map((_, i) => { const s = V(); let n = 0; for (let d = -2 * r; d <= 2 * r; d += 1) { const k = Math.exp(-(d * d) / (r * r)); s.addScaledVector(at(list, i + d + ahead), k); n += k; } return s.divideScalar(n); });
+  // Two hands that go up and down together weigh on her as one.
+  const push = w.map((x, i) => { const s = V(); SIDES.forEach((side, j) => s.add(x[`${side}Hand`].p.clone().sub(x.upperChest.p).applyQuaternion(x.hips.q.clone().invert()).cross(trunk[j][i]))); return s.multiplyScalar(-0.09).clampLength(0, 0.08); });
+  const chest = soft(push, 3, 3), head = soft(push, 4, -3);
+  for (const side of SIDES) {
+    if (m.held?.[side]) continue;
+    const s = sign(side), other = side === "left" ? "right" : "left", fast = speed((x) => x[`${side}Hand`].p.clone());
+    const near = w.map((x) => { const p = palm(x, side), down = clamp((x.neck.p.y - p.y) / (x.neck.p.y - x.hips.p.y)), body = x.neck.p.clone().lerp(x.hips.p, down); return Math.min(...[p.distanceTo(palm(x, other)) - 0.05, p.distanceTo(V(0, 0.05, 0.03).applyQuaternion(x.head.q).add(x.head.p)) - 0.12, p.distanceTo(body) - 0.11].map((d) => ease(d / 0.08))); }), free = soft(near.map((_, i) => V(Math.min(at(near, i - 2), at(near, i - 1), near[i], at(near, i + 1), at(near, i + 2)))), 2, 0).map((v) => v.x);
+    // Along its own axes: the wrist gives more towards the palm and the back of the hand than sideways, and never turns on itself.
+    const trail = w.map((x, i) => { const q = x[`${side}Hand`].q, v = V(s).cross(fast[i].clone().negate().applyQuaternion(q.clone().invert())).multiplyScalar(0.28); v.set(0, v.y * 0.5, v.z); return v.multiplyScalar(0.45 / Math.hypot(0.45, v.length())); });
+    const wrist = spring(m, (i) => trail[i], 3.4, 0.5), tips = spring(m, (i) => wrist[i], 4, 0.5), H = m.q[`${side}Hand`];
+    for (let i = 0; i < m.n; i += 1) {
+      const room = ease((1.35 - Math.acos(clamp(V(1).applyQuaternion(H[i]).x, -1, 1))) / 0.6); // a wrist that is bent already has nowhere to go
+      H[i].multiply(turned(wrist[i].clone().multiplyScalar(free[i] * room)));
+      const give = clamp(-s * tips[i].z * free[i], -0.12, 0.35);
+      for (const f of ["Index", "Middle", "Ring", "Little"]) [["Proximal", 0.7], ["Intermediate", 0.5], ["Distal", 0.35]].forEach(([part, k]) => m.q[`${side}${f}${part}`][i].multiply(turned(V(0, 0, -s * give * k * { Index: 0.8, Middle: 0.9, Ring: 1, Little: 1.15 }[f]))));
+    }
+  }
+  calm(m, ["leftHand", "rightHand"]);
+  for (let i = 0; i < m.n; i += 1) {
+    m.q.chest[i].premultiply(turned(chest[i])); m.q.neck[i].premultiply(turned(head[i].clone().multiplyScalar(-0.4))); m.q.head[i].premultiply(turned(head[i].clone().multiplyScalar(-0.5)));
+    // A face seen from below is drawn from the front only: the more it is turned away, the less it goes up, unless all of her is upside down.
+    const x = world(m, i), look = V(0, 0, 1).applyQuaternion(x.head.q), aside = Math.abs(Math.atan2(look.x, look.z)) * 180 / Math.PI, over = (Math.asin(look.y) * 180) / Math.PI - 19 - 50 * ease((30 - aside) / 12);
+    if (over > 0) m.q.head[i].premultiply(turned(V(-look.z, 0, look.x).normalize().multiplyScalar(((-over * Math.PI) / 180) * (1 - ease((look.y - 0.7) / 0.25))).applyQuaternion(x.neck.q.clone().invert())));
+  }
   return continuous(m);
 }
 export { SPINE, clone, Quaternion };

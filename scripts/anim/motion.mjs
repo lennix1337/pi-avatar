@@ -13,6 +13,9 @@ const RAD = Math.PI / 180;
 export const deg = (x = 0, y = 0, z = 0) => new Quaternion().setFromEuler(new Euler(x * RAD, y * RAD, z * RAD));
 /** XYZ Euler angles in degrees of a quaternion. */
 export const angles = (q) => { const e = new Euler().setFromQuaternion(q); return [e.x, e.y, e.z].map((r) => Math.round((r / RAD) * 10) / 10); };
+/** A small turn as a vector, its axis times its angle in radians, and back. */
+export const vectorOf = (q) => { const s = q.w < 0 ? -1 : 1, v = new Vector3(q.x * s, q.y * s, q.z * s), l = v.length(); return l < 1e-9 ? v : v.multiplyScalar((2 * Math.atan2(l, q.w * s)) / l); };
+export const turned = (v) => { const a = v.length(); return a < 1e-9 ? new Quaternion() : new Quaternion().setFromAxisAngle(v.clone().divideScalar(a), a); };
 export const basis = (x, y, z) => new Matrix4().makeBasis(x, y, z);
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 /** Minimum-jerk easing: starts and stops with zero speed and acceleration. */
@@ -157,9 +160,11 @@ export function continuous(m) {
 }
 export const twistOf = (q, axis) => { const d = q.x * axis.x + q.y * axis.y + q.z * axis.z, t = new Quaternion(axis.x * d, axis.y * d, axis.z * d, q.w); return t.lengthSq() < 1e-9 ? new Quaternion() : t.normalize(); };
 const X = V(1), I = new Quaternion();
-/** Moves part of the hand roll to the forearm: these bodies have no twist bones and the wrist would collapse. */
+/** Moves part of the hand roll to the forearm, and what an elbow bends sideways to the roll of the upper arm: the hand stays where it was. */
 export function untwist(m, share = 0.6) {
   for (const s of ["left", "right"]) for (let i = 0; i < m.n; i += 1) {
+    const low = m.q[`${s}LowerArm`][i], way = V(s === "left" ? 1 : -1).applyQuaternion(low), roll = new Quaternion().setFromAxisAngle(X, -Math.atan2(way.y, way.z) * ease(Math.hypot(way.y, way.z) / 0.35));
+    m.q[`${s}UpperArm`][i].multiply(roll); low.premultiply(roll.invert());
     const hand = m.q[`${s}Hand`][i], part = I.clone().slerp(twistOf(hand, X), share);
     m.q[`${s}LowerArm`][i].multiply(part); hand.premultiply(part.invert());
   }
