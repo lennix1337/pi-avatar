@@ -28,7 +28,7 @@ enum { FRAMES = 3, SLOTS = 512, OVERLAYS = 32, EVENTS = 256, SAMPLES = 4, LIGHT 
 enum { ROOT_FRAME, ROOT_LOOK, ROOT_OLD, ROOT_JOINTS, ROOT_BASE, ROOT_GLOW, ROOT_LIGHT };
 // What is drawn of her, as `her.hlsl` tells them apart.
 enum { PASS_HER, PASS_LINE, PASS_LIGHT, PASS_THROUGH };
-enum { KIND_LASH = 5 };
+enum { KIND_EYE = 4, KIND_LASH = 5 };
 #define RGBA DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
 #define DEPTH DXGI_FORMAT_D32_FLOAT
 // The tables of the root signature are open to every shader.
@@ -549,7 +549,7 @@ static void wear(Body *b, uint32_t blend, uint32_t old, uint32_t pass) {
     ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(c, ROOT_OLD, old | pass << 1, 0);
     for (uint32_t i = 0; i < b->parts; i++) {
         Part *p = &b->part[i]; if (!p->n || p->look >= b->looks || p->skin >= b->skins) continue;
-        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_LIGHT && l->airy > 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH)) continue;
+        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_LIGHT && l->airy > 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH && l->kind != KIND_EYE)) continue;
         D3D12_VERTEX_BUFFER_VIEW v = p->v; if (p->map) v.BufferLocation += (uint64_t)v.SizeInBytes * g.now;
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(c, ROOT_LOOK, ID3D12Resource_GetGPUVirtualAddress(b->mats) + p->look * 256); ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(c, ROOT_JOINTS, b->skin[p->skin]);
         ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_BASE, gpu(l->base->slot)); ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_GLOW, gpu(l->glow->slot));

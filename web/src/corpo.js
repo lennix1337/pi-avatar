@@ -148,10 +148,12 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     CARAS.forEach((nome, i) => rosto.setValue(nome, cara.expr[i] * (fala > 0.05 ? 0.55 : 0.8)));
     VOGAIS.forEach((nome, i) => rosto.setValue(nome, min(1, visemas[i] + (i === 0 ? aberta : i === 4 ? redonda : 0))));
     piscar -= dt; if (piscar < -0.16) piscar = random() < 0.16 ? 0.09 : 1.6 + random() * 4.2;
+    // Para piscar um olho só, o outro fica aberto, por mais alegre que ela esteja; e o que a alegria já fechou não fecha duas vezes.
+    const sorri = 1 - abs(esquerdo - direito), fechado = min(1, (cara.shapes.EYE_Joy ?? 0) * sorri);
     // A sobrancelha sobe na sílaba forte, menos quando o rosto está fechado.
-    const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : cara.shapes[t] * (t.startsWith('MTH') ? cede : 1);
+    const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : cara.shapes[t] * (t.startsWith('MTH') ? cede : t.startsWith('EYE_Joy') ? sorri : 1);
     const palpebra = cara.expr[0] > 0.5 || cara.shapes.EYE_Joy > 0.5 ? 0 : max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0);
-    rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo); rosto.setValue('blinkRight', direito);
+    rosto.setValue('blink', palpebra * (1 - max(esquerdo, direito))); rosto.setValue('blinkLeft', esquerdo * (1 - fechado)); rosto.setValue('blinkRight', direito * (1 - fechado));
     const geada = roupas.mover(dt, vinda.lugar === 1 && !casa.longe && !estado.speaking && !estado.thinking && !emCena.some((c) => c.papel === 'gesto'), cabeca, () => { if (quieto || !fichas.twirl) return false; movimentos.gesto('twirl'); return true; });
     vrm.update(dt); solido.mangas(); solido.cotovelos(); pintura.mover(osso('hips').getWorldPosition(nuca), cara.blush, cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); bichinho.mover(dt, Boolean(estado.speaking || estado.thinking) || emCena.some((c) => c.papel === 'gesto'), casa.longe > 0.2 || !vinda.aqui, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
     return vinda.lugar < 1 || roupas.trocando() || fala > 0 || emCena.some((c) => c.papel !== 'casa') || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;

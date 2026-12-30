@@ -820,8 +820,14 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
     }
     if open > 0.0 { e.w[MOUTH] = std.f32.max(e.w[MOUTH], clamp01(open * (1.0 - voiced))) }
     if round > 0.0 { e.w[MOUTH + 4] = std.f32.max(e.w[MOUTH + 4], clamp01(round * (1.0 - voiced))) }
-    e.w[BLINK_LEFT] = acted[2]
-    e.w[BLINK_RIGHT] = acted[3]
+    // To wink she keeps the other eye open, however glad she is; and what joy has shut already is not shut twice.
+    if featured {
+        let winks = (acted[2] - acted[3]).abs()
+        e.w[EYE_JOY] *= 1.0 - winks
+        e.w[EYE_JOY + 1] *= 1.0 - winks
+    }
+    e.w[BLINK_LEFT] = acted[2] * (1.0 - clamp01(e.w[EYE_JOY] + e.w[EYE_JOY + 1]))
+    e.w[BLINK_RIGHT] = acted[3] * (1.0 - clamp01(e.w[EYE_JOY]))
     let happy = std.f32.max(std.f32.max(0.0, e.w[HAPPY]), e.w[EYE_JOY])
     let happy_suppress: f32 = 1.0 - smoothstep(0.25, 0.65, happy)
     let blink = b.eyes_closed_blend

@@ -404,7 +404,7 @@ pub fn piece(mut w: rika.ice.Work, p: rika.ice.Piece, next: Option<rika.ice.Piec
         .Bed { cover } => coffin(mut w, p, at, tall, cover)
         .Spirits => bats(mut w, p, at)
         .Flurry => ribbons(mut w, p, at)
-        .Trail { back, older, spray } => trail(mut w, p, at, back / place.k, older, spray, p.at.0 / place.k)
+        .Trail { back, older, spray } => trail(mut w, p, go(at, 0.0, 0.0, p.deep), back / place.k, older, spray, p.at.0 / place.k)
         .Moon => moon(mut w, p, at)
         .Flock => flock(mut w, p, at)
         _ => {
@@ -912,7 +912,7 @@ fn ridge(at: rika.V3, x: f32, k: f32) -> [Skin; 5] {
 fn trail(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, back: f32, older: f32, spray: f32, x: f32) {
     w.broken = 0.0
     let ahead: f32 = if p.mirror { -1.0 } else { 1.0 }
-    let far = go(at, -(back * ahead), 0.0, 0.0)
+    let far = go(at, -(back * ahead), 0.0, p.deep_was - p.deep)
     let new = rika.ice.thaw(p, p.t)
     let old = rika.ice.thaw(p, p.t + older)
     let x2 = x - back * ahead

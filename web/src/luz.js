@@ -105,7 +105,7 @@ export function criarLuz(luz) {
       for (const o of malhas) {
         const todos = [o.material].flat(), feito = feitoDe(todos[0]);
         // Outra vez, por cima da franja e bem mais clara. O rosto se mexe nas duas: as formas são as mesmas.
-        if (feito === 'lash') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 2; pintar(outra.material, feito, { ATRAVES: '' }); o.parent.add(outra); }
+        if (feito === 'lash' || feito === 'eye') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 2; pintar(outra.material, feito, feito === 'lash' ? { ATRAVES: '' } : undefined); o.parent.add(outra); }
         for (const m of todos) pintar(m, feito);
         if (feito === 'hair' && todos[0].transparent) o.renderOrder = 1; // a franja clara: depois dos olhos, antes da sobrancelha
         o.castShadow = !todos[0].transparent && !todos[0].userData.airy; if (feito === 'face') o.customDepthMaterial = recuado;

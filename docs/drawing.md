@@ -21,7 +21,7 @@ Neve and Carmim of December 2026, next to major productions, from most to least 
 | Little texture detail, two or three tones | Neople, which studied *Violet Evergarden* | flat paint; the shader's light makes the shadow |
 | A separate shadow color for face, hair and clothes, vivid and never gray | Neople | the `shade` of each material |
 | More lines on the hair and collar, instead of more texture | Neople | an outline on each lock and lines painted with a fine tip |
-| Brows and lashes visible over the bangs | Neople, *Star Rail* | the `lash` material, drawn again on top |
+| Brows and lashes visible over the bangs | Neople, *Star Rail* | the `lash` material, drawn again on top. The iris too, but only through a clear fringe: drawn nearer than that, it shows through a closed lid |
 | Light face, with a drawn shadow rather than one computed from the mesh | *Re:Zero*, *Guilty Gear Xrd*, *Genshin* | the face is a single tone, wherever she turns; the shadow starts at the ear and neck |
 | Drawn hair highlights that fade out of the light and at the sides | *Star Rail* | the material's `light` image |
 | Any flaw in the normals becomes a blotch | *Guilty Gear Xrd* | smooth normals, no `normal map` |
