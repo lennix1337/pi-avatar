@@ -14,7 +14,7 @@ cbuffer Frame : register(b0) {
 };
 
 struct VsIn { float3 position : P; float4 color : C; float matter : M; };
-// `matter`: 0 light, 1 ice, 2 snow, -1 light that keeps its colour.
+// `matter`: 0 light, 1 ice, 2 snow, 3 blood, 4 black lacquer, 5 her moon, -1 light that keeps its colour. The colour of 3 and 4 is where the surface looks.
 struct VsOut { float4 pos : SV_Position; float4 color : C; float3 world : W; nointerpolation float matter : M; };
 
 [RootSignature(ROOT)]
@@ -86,6 +86,39 @@ float4 snow(float4 color, float3 q, float3 facet) {
     return float4(min(shade + glints(q, 46.0, 0.93) * 0.8, 1.0), color.a);
 }
 
+// Liquid, or lacquer as black as it is deep: smooth, wet, lit from the left and through its thin borders.
+float4 wet(float4 color, float3 q, float3 v, bool lacquer) {
+    float3 n = normalize(color.rgb * 2.0 - 1.0);
+    float3 flow = q * (lacquer ? 3.0 : 8.0) + float3(0.0, lacquer ? 0.0 : stand.z * 0.55, 0.0);
+    n = normalize(n + (float3(noise(flow), noise(flow + 11.0), noise(flow + 23.0)) - 0.5) * (lacquer ? 0.06 : 0.34));
+    float rim = pow(1.0 - saturate(dot(n, v)), 2.4);
+    float day = smoothstep(-0.35, 1.05, dot(n, SUN));
+    float3 c = lacquer ? lerp(float3(0.004, 0.002, 0.003), float3(0.045, 0.012, 0.016), day) : lerp(float3(0.030, 0.0, 0.003), float3(0.40, 0.003, 0.016), day * day);
+    c += (lacquer ? float3(0.50, 0.012, 0.035) : float3(0.55, 0.010, 0.030)) * rim * (0.25 + 0.75 * day);
+    float3 r = reflect(-v, n);
+    float pane = smoothstep(0.86, 0.93, dot(r, float3(-0.76, 0.33, 0.56)));
+    float sky = smoothstep(0.35, 0.95, r.y);
+    float shine = pow(max(dot(r, SUN), 0.0), 110.0) * 1.8;
+    c += shine * float3(1.0, 0.90, 0.88) + pane * float3(0.62, 0.36, 0.36) + sky * (lacquer ? float3(0.10, 0.02, 0.025) : float3(0.12, 0.014, 0.020));
+    return float4(min(c, 1.0), color.a);
+}
+
+// A full moon, red: `color.xy` is the place on its face. Seas, craters with a lit wall, and light that wraps around it.
+float4 moon(float4 color) {
+    float2 p = color.xy * 2.0 - 1.0; float d = length(p); float3 n = float3(p, sqrt(saturate(1.0 - d * d)));
+    float3 q = n * 1.9 + 4.0;
+    float sea = smoothstep(0.42, 0.62, noise(q) * 0.62 + noise(q * 2.3 + 7.0) * 0.28 + noise(q * 6.1 + 3.0) * 0.14);
+    float rough = noise(q * 9.0) * 0.5 + noise(q * 21.0) * 0.35 + noise(q * 45.0) * 0.2, pits = 0.0;
+    [unroll] for (int k = 0; k < 3; k++) {
+        float size = 3.2 + 3.4 * float(k); float2 g = n.xy * size + float(k) * 5.7, i = floor(g), f = frac(g) - 0.5;
+        float h = hash(float3(i, float(k) + 2.0)); float2 at = f - (float2(frac(h * 17.0), frac(h * 53.0)) - 0.5) * 0.5; float r = 0.10 + 0.16 * frac(h * 91.0), e = length(at);
+        pits += step(0.45, h) * (smoothstep(r, r * 0.6, e) * dot(at / r, float2(0.75, -0.65)) * 0.9 + smoothstep(r * 0.35, 0.0, abs(e - r)) * 0.32) * (1.0 - 0.25 * float(k));
+    }
+    float light = 0.42 + 0.48 * saturate(dot(n, normalize(float3(-0.5, 0.45, 0.75)))) + 0.22 * (rough - 0.5) + 0.30 * pits;
+    float3 c = lerp(float3(0.74, 0.050, 0.040), float3(0.20, 0.004, 0.010), sea) * light * 1.25 + float3(0.55, 0.055, 0.05) * pow(d, 10.0);
+    return float4(saturate(c), color.a * smoothstep(1.0, 0.985, d));
+}
+
 // The magic of a blood mage: what is cold turns to blood, as deep or as bright as it was. White stays white, and no other
 // colour is touched.
 float3 warmed(float3 c) {
@@ -106,7 +139,10 @@ float4 fs_prop(VsOut i) : SV_Target {
         float3 facet = normalize(cross(across, along) + float3(0.0, 0.0, 1e-9));
         if (dot(facet, v) < 0.0) facet = -facet;
         float3 q = i.world + float3(stand.xy, 0.0);
-        if (i.matter > 1.5) color = snow(color, q, facet); else color = ice(color, q, facet, v);
+        if (i.matter > 4.5) return float4(moon(color).rgb, 1.0) * moon(color).a;
+        else if (i.matter > 2.5) color = wet(color, q, v, i.matter > 3.5);
+        else if (i.matter > 1.5) color = snow(color, q, facet);
+        else color = ice(color, q, facet, v);
     }
     if (stand.w > 0.5 && i.matter > -0.5) color.rgb = warmed(color.rgb);
     return float4(color.rgb * color.a, color.a);

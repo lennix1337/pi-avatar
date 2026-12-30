@@ -201,7 +201,7 @@ pub fn Ice.beyond(s: Ice, place: Place, half: f32, top: f32) -> [f32; 4] {
             .Spirits => (1.15, 1.95, 0.2),
             // Long way off, what flies towards him is drawn further out still.
             .Slab { .. } => (1.0 + at.x.abs() * 0.1, 0.9 + at.y.abs() * 0.1, std.f32.min(p.tall / place.k, 0.8) + 0.15),
-            .Snow | .Shield => (2.1, 1.4, 0.7),
+            .Snow | .Shield => if s.blood { (2.7, 1.9, 0.7) } else { (2.1, 1.4, 0.7) },
             .Trail { .. } => (0.95, 0.8, 0.2),
             .Flurry => (1.05, 2.0, 0.3),
             .Moon => (1.9, 2.9, 0.3),
@@ -392,6 +392,8 @@ pub struct Work {
     ground: f32 = std.f32.MIN
     /// What she makes is blood.
     blood: bool = false
+    /// Of the blood mage: blocks and prisms are black lacquer and not crystal.
+    lacquer: bool = false
 }
 
 pub fn Work.on(mut out: Vec<rika.props.PropVertex>) -> Work {
@@ -546,6 +548,13 @@ fn Work.random(mut w: Work) -> f32 {
 /// One face of a crystal: its colour comes from where it looks. `clear`: how solid it is.
 fn Work.tri(mut w: Work, a: rika.V3, b: rika.V3, c: rika.V3, clear: f32) {
     let normal = b.sub(a).cross(c.sub(a)).unit()
+    if w.lacquer {
+        if normal.z < -0.05 { return }
+        w.matter = 4.0
+        w.put(a, b, c, rika.v3(0.5 + 0.5 * normal.x, 0.5 + 0.5 * normal.y, 0.5 + 0.5 * normal.z), 0.98)
+        w.matter = 0.0
+        return
+    }
     let light = 0.5 + 0.5 * normal.dot(SUN)
     // Seen edge on it shines, and the far side shows through the near one.
     let edge = 1.0 - normal.z.abs()
@@ -651,6 +660,7 @@ pub fn Work.glow(mut w: Work, at: rika.V3, r: f32, color: rika.V3, alpha: f32) {
 
 /// A grain of ice in flight, drawn out along `way`.
 pub fn Work.speck(mut w: Work, at: rika.V3, way: rika.V3, r: f32, alpha: f32) {
+    if w.blood { return rika.blood.bead(mut w, at, r * 0.9, way.scale(1.2), alpha) }
     let long = rika.v3(way.x + 0.0001, way.y, 0.0).unit().scale(r + way.length())
     let thin = rika.v3(-long.y, long.x, 0.0).unit().scale(r)
     let color = LIGHT.lerp(WHITE, 0.5)
@@ -664,6 +674,7 @@ pub fn Work.speck(mut w: Work, at: rika.V3, way: rika.V3, r: f32, alpha: f32) {
 pub fn Work.puff(mut w: Work, at: rika.V3, r: rika.V3, alpha: f32) { w.disc(at, r.x, r.y, 14, MIST, alpha) }
 
 pub fn Work.star(mut w: Work, at: rika.V3, r: f32, turn: f32, alpha: f32) {
+    if w.blood { return rika.blood.ember(mut w, at, r, alpha) }
     for i in 0..6u64 {
         let (s, c) = around(i, 6, turn)
         let long = rika.v3(c, s, 0.0).scale(if i % 2 == 0 { r } else { r * 0.62 })
@@ -806,6 +817,7 @@ const TWIGS: [(f32, f32); 3] = [(0.34, 0.2), (0.56, 0.24), (0.77, 0.15)]
 
 /// A flake of light that opens on the floor where she calls the ice, and a ring that runs out of it.
 fn Work.cast(mut w: Work, p: Piece, at: rika.V3, r: f32) {
+    if w.blood { return rika.blood.sigil(mut w, p, at, r) }
     let open = 1.0 - std.f32.exp(-p.t * 6.0)
     let light = smooth(p.t / 0.12) * (1.0 - smooth((p.t - 0.55) / 0.9))
     if light <= 0.01 { return }
@@ -1655,7 +1667,7 @@ fn Work.soldier(mut w: Work, p: Piece, at: rika.V3, act: Act, met: f32, lib: rik
     w.low = low
     w.high = high - low + 0.2
     w.middle = spine
-    w.figure(bones, k)
+    if w.blood { rika.blood.golem(mut w, bones, k, p.t, !(act is .Leap)) } else { w.figure(bones, k) }
     if !(act is .Leap) {
         w.cast(p, rika.v3(spine.x, at.y, spine.z), 0.6)
         w.mist(p, rika.v3(spine.x, at.y, 0.0), 0.8, 9)

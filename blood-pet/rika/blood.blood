@@ -1,14 +1,1146 @@
 namespace rika.blood
 
-// The magic of the blood mage. Every piece of `ice.blood` has its own form here, and most of them are liquid.
+// The magic of the blood mage. Every piece of `ice.blood` has a form of its own here, and most of them are liquid: what
+// `props.hlsl` shades by where the surface looks, so that it is round and wet with few triangles.
+
+const WET: f32 = 3.0
+const LACQUER: f32 = 4.0
+const MOON: f32 = 5.0
+/// Where `props.hlsl` looks from.
+const EYE: rika.V3 = rika.V3 { x: 0.0, y: 1.02, z: 3.85 }
+const RED: rika.V3 = rika.V3 { x: 0.95, y: 0.030, z: 0.065 }
+const DEEP: rika.V3 = rika.V3 { x: 0.15, y: 0.002, z: 0.012 }
+const NIGHT: rika.V3 = rika.V3 { x: 0.035, y: 0.001, z: 0.006 }
+const BONE: rika.V3 = rika.V3 { x: 0.90, y: 0.84, z: 0.76 }
+/// How flat a circle on the floor is seen.
+const FLAT: f32 = 0.40
+
+@inline(always)
+fn go(at: rika.V3, x: f32, y: f32, z: f32) -> rika.V3 { rika.v3(at.x + x, at.y + y, at.z + z) }
+
+// -------------------------------------------------------------------------------- liquid
+
+/// A place on something wet and where the surface looks there.
+@derive(Copy)
+struct Skin { at: rika.V3 = rika.V3 {}, out: rika.V3 = rika.V3 { x: 0.0, y: 0.0, z: 1.0 } }
+
+/// What breaks here runs down, some of it faster, and spreads where it meets the floor.
+fn melt(w: rika.ice.Work, s: Skin) -> Skin {
+    let b = w.broken
+    if b <= 0.0 { return s }
+    let own = rika.ice.wave(w.seed, s.at.x * 11.0 + s.at.z * 7.0 + 40.0)
+    let y = std.f32.max(s.at.y - b * b * (0.9 + 2.4 * own), std.f32.min(w.ground, s.at.y))
+    let low = 1.0 - std.f32.clamp((y - w.ground) / 0.2, 0.0, 1.0)
+    let wide = 1.0 + 0.7 * b * low
+    Skin { at: rika.v3(w.middle.x + (s.at.x - w.middle.x) * wide, y, s.at.z), out: s.out.lerp(rika.Y, 0.8 * low * b).unit_or(rika.Y) }
+}
+
+fn fade(w: rika.ice.Work) -> f32 { 1.0 - rika.ice.smooth((w.broken - 0.45) / 0.55) }
+
+/// `both`: a thin sheet, seen from its two sides.
+fn wet(mut w: rika.ice.Work, a: Skin, b: Skin, c: Skin, alpha: f32, matter: f32, both: bool) {
+    let v: [Skin; 3] = [melt(w, a), melt(w, b), melt(w, c)]
+    let sum = v[0].out.add(v[1].out).add(v[2].out)
+    let away = sum.dot(EYE.sub(v[0].at))
+    if away < 0.0 && !both { return }
+    let was = w.matter
+    w.matter = matter
+    let color: [rika.V3; 3] = [rika.V3 {}; 3]
+    for i in 0..3u64 {
+        let n = if away < 0.0 { v[i].out.neg() } else { v[i].out }
+        color[i] = rika.v3(0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5 + 0.5 * n.z)
+    }
+    let alpha = alpha * fade(w)
+    if alpha * w.alpha > 0.01 { w.blend([v[0].at, v[1].at, v[2].at], color, [alpha; 3]) }
+    w.matter = was
+}
+
+/// How a sheet of points is closed and seen.
+@derive(Copy, Eq)
+enum Sheet {
+    /// The last of each row goes on at its first, and only the outside is seen.
+    Closed
+    /// The same, seen from its inside too.
+    Open
+    /// It has two borders and two sides.
+    Leaf
+}
+
+/// A smooth surface through rows of `wide` points. `side`: 1 or -1, which way is out.
+fn cover(mut w: rika.ice.Work, p: [rika.V3], wide: u64, sheet: Sheet, side: f32, alpha: f32, matter: f32) {
+    let rows = p.len() / wide
+    let round = !(sheet is .Leaf)
+    let skin: Vec<Skin> = Vec.with_capacity(p.len())
+    for i in 0..rows {
+        for j in 0..wide {
+            let down = p[std.num.min<u64>(i + 1, rows - 1) * wide + j].sub(p[(if i == 0 { 0 } else { i - 1 }) * wide + j])
+            let next = if j + 1 < wide { j + 1 } else if round { 0 } else { j }
+            let last = if j > 0 { j - 1 } else if round { wide - 1 } else { 0 }
+            let across = p[i * wide + next].sub(p[i * wide + last])
+            // Where a row is a point, it looks on along the rows.
+            let end = down.unit_or(rika.Y)
+            let out = if across.length() < 0.00001 { if i == 0 { end.neg() } else { end } } else { down.cross(across).unit_or(rika.Z).scale(side) }
+            skin.push(Skin { at: p[i * wide + j], out })
+        }
+    }
+    let cells = if round { wide } else { wide - 1 }
+    for i in 0..rows - 1 {
+        for j in 0..cells {
+            let n = (j + 1) % wide
+            let (a, b, c, d) = (skin[i * wide + j], skin[(i + 1) * wide + j], skin[(i + 1) * wide + n], skin[i * wide + n])
+            wet(mut w, a, b, c, alpha, matter, !(sheet is .Closed))
+            wet(mut w, a, c, d, alpha, matter, !(sheet is .Closed))
+        }
+    }
+}
+
+/// Around a way through the air, as thick as `r` says at each of its points.
+fn tube(mut w: rika.ice.Work, way: [rika.V3], r: [f32], sides: u64, matter: f32) {
+    let n = way.len()
+    if n < 2 { return }
+    let p: Vec<rika.V3> = Vec.with_capacity(n * sides)
+    for i in 0..n {
+        let axis = way[std.num.min<u64>(i + 1, n - 1)].sub(way[if i == 0 { 0 } else { i - 1 }]).unit_or(rika.Y)
+        let u = axis.cross(rika.Z).unit_or(rika.X)
+        let v = axis.cross(u)
+        for j in 0..sides {
+            let (s, c) = rika.ice.around(j, sides, 0.0)
+            p.push(way[i].add(u.scale(c * r[i])).add(v.scale(s * r[i])))
+        }
+    }
+    cover(mut w, p, sides, .Closed, -1.0, 0.98, matter)
+}
+
+/// Thick at both ends and round there.
+fn limb(mut w: rika.ice.Work, a: rika.V3, b: rika.V3, ra: f32, rb: f32, matter: f32) {
+    let way = b.sub(a)
+    let axis = way.unit_or(rika.Y)
+    let from = a.sub(axis.scale(ra * 0.8))
+    let to = b.add(axis.scale(rb * 0.8))
+    tube(mut w, [from, from.lerp(a, 0.55), a.add(way.scale(0.12)), a.add(way.scale(0.5)), b.sub(way.scale(0.12)), to.lerp(b, 0.55), to], [0.0, ra * 0.82, ra, (ra + rb) * 0.47, rb, rb * 0.82, 0.0], 9, matter)
+}
+
+fn blob(mut w: rika.ice.Work, at: rika.V3, r: rika.V3, matter: f32) {
+    let p: Vec<rika.V3> = []
+    for i in 0..7u64 {
+        let (s, c) = std.f32.sin_cos(std.f32.PI * i.to_f32() / 6.0)
+        for j in 0..12u64 {
+            let (sj, cj) = rika.ice.around(j, 12, 0.0)
+            p.push(go(at, r.x * s * cj, r.y * c, r.z * s * sj))
+        }
+    }
+    cover(mut w, p, 12, .Closed, 1.0, 0.98, matter)
+}
+
+/// A drop in flight that faces him: round ahead, and drawn out behind by `way`.
+pub fn bead(mut w: rika.ice.Work, at: rika.V3, r: f32, way: rika.V3, alpha: f32) {
+    let alpha = alpha * fade(w)
+    if r < 0.0008 || alpha * w.alpha < 0.02 { return }
+    let long = std.f32.min(rika.v3(way.x, way.y, 0.0).length() / r, 5.0)
+    let ahead = rika.v3(way.x, way.y + 0.00001, 0.0).unit_or(rika.Y)
+    let side = rika.v3(-ahead.y, ahead.x, 0.0)
+    let was = w.matter
+    w.matter = WET
+    let here: (rika.V3, rika.V3) = (at, rika.Z)
+    for i in 0..=8u64 {
+        let (s, c) = rika.ice.around(i % 8, 8, 0.0)
+        let back = std.f32.max(-c, 0.0)
+        let edge = at.add(ahead.scale(c * r * (1.0 + long * back))).add(side.scale(s * r * (1.0 - 0.45 * back * std.f32.min(long, 1.0))))
+        let n = ahead.scale(c).add(side.scale(s)).scale(0.88).add(rika.Z.scale(0.34)).unit()
+        let color = rika.v3(0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5 + 0.5 * n.z)
+        if i > 0 { w.blend([at, here.0, edge], [rika.v3(0.5, 0.5, 1.0), here.1, color], [alpha; 3]) }
+        here = (edge, color)
+    }
+    w.matter = was
+}
+
+/// A drop of it that glows.
+pub fn ember(mut w: rika.ice.Work, at: rika.V3, r: f32, alpha: f32) {
+    w.glow(at, r * 1.1, RED, alpha * 0.32)
+    bead(mut w, at, r * 0.30, rika.v3(0.0, r * 0.2, 0.0), std.f32.min(alpha * 1.4, 1.0))
+}
+
+/// It hangs from `at`, thin above and heavy at its end.
+fn drip(mut w: rika.ice.Work, at: rika.V3, long: f32, r: f32, matter: f32) {
+    if long < r * 0.6 { return }
+    let heavy = std.f32.min(r, long * 0.45)
+    let way: [rika.V3; 7] = [at; 7]
+    let y: [f32; 7] = [0.0, 0.10, 0.36, 0.66, 0.84, 0.95, 1.0]
+    for i in 0..7u64 { way[i] = go(at, 0.0, -long * y[i], 0.0) }
+    tube(mut w, way, [heavy * 1.5, heavy * 0.95, heavy * 0.52, heavy * 0.60, heavy, heavy * 0.74, 0.0], 8, matter)
+}
+
+/// Again and again one lets go of a drip that ends at `at`.
+fn lets_go(mut w: rika.ice.Work, at: rika.V3, r: f32, t: f32, own: f32, far: f32) {
+    if w.broken > 0.0 { return }
+    let every = 1.3 + 1.9 * own
+    let k = std.f32.fract(t / every + own * 7.0) * every
+    let fall = 2.6 * k * k
+    if fall < far { bead(mut w, go(at, 0.0, -fall, 0.005), r * 0.62, rika.v3(0.0, -0.012 - 0.06 * k, 0.0), std.f32.min((far - fall) * 9.0, 1.0)) }
+}
+
+/// A pool on the floor, `r` wide and round at its border, that a ring runs through at `wave` of its width.
+fn pool(mut w: rika.ice.Work, at: rika.V3, r: f32, high: f32, wave: f32, strong: f32, seed: u32) {
+    if r < 0.02 { return }
+    let p: Vec<rika.V3> = []
+    for i in 0..9u64 {
+        let k = [0.0f32, 0.18, 0.36, 0.52, 0.66, 0.79, 0.90, 0.97, 1.0][i]
+        for j in 0..28u64 {
+            let (s, c) = rika.ice.around(j, 28, 0.0)
+            let turn = j.to_f32() / 28.0 * std.f32.TAU
+            let lobe = 1.0 + (0.10 * rika.sin(turn * 3.0 + rika.ice.hash(seed, 1) * 6.0) + 0.06 * rika.sin(turn * 5.0 + rika.ice.hash(seed, 2) * 6.0) + 0.03 * rika.sin(turn * 9.0)) * k * k
+            let d = (k - wave) * 7.0
+            let ripple = strong * std.f32.exp(-d * d) * rika.cos(d * 2.2)
+            p.push(go(at, c * r * k * lobe, 0.006 + high * std.f32.sqrt(std.f32.max(1.0 - rika.powi(k, 6), 0.0)) + ripple * (1.0 - k), s * r * k * lobe * FLAT))
+        }
+    }
+    cover(mut w, p, 28, .Closed, -1.0, 0.97, WET)
+}
+
+/// Thrown up in a ring: a thin wall that leans out, tall fingers, and a drop that leaves each of them.
+fn crown(mut w: rika.ice.Work, at: rika.V3, r: f32, high: f32, lean: f32, fingers: u32, seed: u32) {
+    if high < 0.015 { return }
+    let wide: u64 = 72
+    let p: Vec<rika.V3> = Vec.with_capacity(wide * 6)
+    for row in 0..6u64 {
+        let u = row.to_f32() / 5.0
+        for j in 0..wide {
+            let (s, c) = rika.ice.around(j, wide, 0.0)
+            let at_ = j.to_f32() / wide.to_f32() * fingers.to_f32()
+            let i = std.f32.floor(at_ + 0.5)
+            let near = std.f32.max(1.0 - 2.0 * (at_ - i).abs(), 0.0)
+            let own = rika.ice.hash(seed, i.to_u32() % fingers)
+            let tip = rika.ice.smooth(near)
+            let tall = high * (0.40 + 0.06 * rika.sin(at_ * 2.7) + (0.30 + 0.55 * own) * tip * tip * tip)
+            let out = r * (1.0 + lean * u * u * (0.8 + 0.4 * near) + 0.05 * rika.sin(at_ * 3.9))
+            p.push(go(at, c * out, tall * u, s * out * FLAT))
+        }
+    }
+    cover(mut w, p, wide, .Open, -1.0, 0.95, WET)
+    for i in 0..fingers {
+        let (s, c) = rika.ice.around(i.to_u64(), fingers.to_u64(), 0.0)
+        let own = rika.ice.hash(seed, i)
+        let out = r * (1.0 + lean * 1.12)
+        let tall = high * (0.74 + 0.58 * own)
+        bead(mut w, go(at, c * out, tall, s * out * FLAT), 0.017 + 0.020 * own, rika.v3(c * 0.01, 0.018, 0.0), 1.0)
+        if own > 0.4 { bead(mut w, go(at, c * out * 1.08, tall + 0.05 + 0.08 * own, s * out * FLAT), 0.010 + 0.010 * own, rika.ZERO, 1.0) }
+    }
+}
+
+/// Drops thrown from the floor at `at`, `t` seconds ago.
+fn splash(mut w: rika.ice.Work, at: rika.V3, t: f32, wide: f32, high: f32, count: u32, seed: u32) {
+    if t < 0.0 || t > 1.4 { return }
+    for i in 0..count {
+        let (a, b, c, d) = rika.ice.four(seed ^ 0x5B1A, i * 4)
+        let v = rika.v3((a - 0.5) * 2.0 * wide, high * (0.45 + 0.75 * b), 0.5 * (c - 0.3))
+        let q = go(go(at, (a - 0.5) * wide * 0.4, 0.03, 0.1 * c).add(v.scale(t)), 0.0, -2.9 * t * t, 0.0)
+        if q.y > at.y { bead(mut w, q, 0.008 + 0.024 * d * d * d, go(v, 0.0, -5.8 * t, 0.0).scale(0.016), std.f32.min((q.y - at.y) * 20.0, 1.0)) }
+    }
+}
+
+// -------------------------------------------------------------------------------- signs, petals and bats
+
+/// The sign she calls it with: two rings, a triangle that turns in them, a drop in each of its corners and marks around.
+pub fn sigil(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, r: f32) {
+    let open = 1.0 - std.f32.exp(-p.t * 6.0)
+    let light = rika.ice.smooth(p.t / 0.12) * (1.0 - rika.ice.smooth((p.t - 0.75) / 0.9))
+    if light <= 0.01 { return }
+    let was = w.matter
+    w.matter = 0.0
+    let r = r * open
+    let turn = p.t * 0.7 + (1.0 - open) * 3.0
+    let rings: [(f32, f32, f32); 4] = [(0.98, 0.020, 1.0), (0.80, 0.012, 0.8), (0.44, 0.010, 0.7), (0.5 + 1.1 * open, 0.05, 0.6 * (1.0 - open * 0.8))]
+    for i in 0..36u64 {
+        let (s, c) = rika.ice.around(i, 36, 0.0)
+        let (s2, c2) = rika.ice.around(i + 1, 36, 0.0)
+        for (far, half, strong) in rings {
+            let a = on_floor(at, s, c, r * (far - half))
+            let b = on_floor(at, s2, c2, r * (far + half))
+            w.raw(a, on_floor(at, s, c, r * (far + half)), b, RED, [strong * light; 3])
+            w.raw(a, b, on_floor(at, s2, c2, r * (far - half)), RED, [strong * light; 3])
+        }
+        w.raw(go(at, 0.0, 0.008, 0.0), on_floor(at, s, c, r * 1.1), on_floor(at, s2, c2, r * 1.1), DEEP, [0.65 * light, 0.0, 0.0])
+        // Marks between the rings, long and short.
+        if i % 2 == 0 {
+            let (s3, c3) = std.f32.sin_cos(-turn * 0.6 + i.to_f32() / 36.0 * std.f32.TAU)
+            let (s4, c4) = std.f32.sin_cos(-turn * 0.6 + (i.to_f32() + (if i % 6 == 0 { 0.7 } else { 0.25 })) / 36.0 * std.f32.TAU)
+            w.raw(on_floor(at, s3, c3, r * 0.84), on_floor(at, s3, c3, r * (if i % 4 == 0 { 0.94 } else { 0.90 })), on_floor(at, s4, c4, r * 0.88), RED, [light; 3])
+        }
+    }
+    for i in 0..3u64 {
+        let (s, c) = std.f32.sin_cos(turn + i.to_f32() / 3.0 * std.f32.TAU)
+        let (s2, c2) = std.f32.sin_cos(turn + (i + 1).to_f32() / 3.0 * std.f32.TAU)
+        let a = on_floor(at, s, c, r * 0.80)
+        let b = on_floor(at, s2, c2, r * 0.80)
+        let a2 = on_floor(at, s, c, r * 0.755)
+        let b2 = on_floor(at, s2, c2, r * 0.755)
+        w.raw(a, b, a2, RED, [0.95 * light; 3])
+        w.raw(a2, b, b2, RED, [0.95 * light; 3])
+        bead(mut w, go(a, 0.0, 0.03 + 0.05 * open, 0.0), 0.035 * r, rika.v3(0.0, -0.03 * r, 0.0), light)
+    }
+    w.matter = was
+}
+
+fn on_floor(at: rika.V3, s: f32, c: f32, r: f32) -> rika.V3 { go(at, c * r, 0.012, s * r * FLAT) }
+
+/// A petal in the air, `turn` in the picture and `roll` over its long side.
+fn petal(mut w: rika.ice.Work, at: rika.V3, r: f32, turn: f32, roll: f32, alpha: f32) {
+    let (s, c) = std.f32.sin_cos(turn)
+    let (sr, cr) = std.f32.sin_cos(roll)
+    let long = rika.v3(c, s, 0.0).scale(r)
+    let side = rika.v3(-s * cr, c * cr, sr).scale(r * 0.62)
+    let out = long.cross(side).unit_or(rika.Z)
+    let root = Skin { at: at.sub(long), out: out.add(long.unit().scale(0.5)).unit() }
+    let tip = Skin { at: at.add(long.scale(0.85)), out: out.sub(long.unit().scale(0.6)).unit() }
+    let a = Skin { at: at.add(side).add(long.scale(0.25)), out: out.sub(side.unit().scale(0.7)).unit() }
+    let b = Skin { at: at.sub(side).add(long.scale(0.25)), out: out.add(side.unit().scale(0.7)).unit() }
+    let heart = Skin { at: at.sub(out.scale(r * 0.22)), out }
+    for (x, y) in [(root, a), (a, tip), (tip, b), (b, root)] { wet(mut w, heart, x, y, alpha, WET, true) }
+}
+
+const WING: [(f32, f32); 8] = [(0.22, 0.16), (0.95, 0.62), (1.95, 0.30), (1.62, -0.22), (1.30, -0.02), (1.05, -0.46), (0.72, -0.16), (0.24, -0.34)]
+
+/// A place on something small that leans, in its own size.
+@derive(Copy)
+struct Pin { at: rika.V3, s: f32, c: f32, r: f32 }
+
+@inline(always)
+fn Pin.put(e: Pin, x: f32, y: f32, z: f32) -> rika.V3 { go(e.at, (x * e.c - y * e.s) * e.r, (x * e.s + y * e.c) * e.r, z * e.r) }
+
+/// A bat that flies toward `side`: `beat` is where its wings are, -1 to 1.
+fn bat(mut w: rika.ice.Work, at: rika.V3, r: f32, beat: f32, lean: f32, light: f32) {
+    if r < 0.003 || light < 0.02 { return }
+    let was = w.matter
+    w.matter = 0.0
+    let (sl, cl) = std.f32.sin_cos(lean)
+    let e = Pin { at, s: sl, c: cl, r }
+    let (sf, cf) = std.f32.sin_cos(beat * 0.95)
+    for side in [-1.0f32, 1.0] {
+        let q: [rika.V3; 8] = [rika.V3 {}; 8]
+        for i in 0..8u64 {
+            let (x, y) = WING[i]
+            q[i] = e.put(side * (x * cf - y * sf * 0.4), y * (0.75 + 0.25 * cf) + x * sf, -0.05)
+        }
+        // From the wrist to every place of the border: dark by the body and bright where the light comes through.
+        for i in 2..7u64 { w.blend([q[1], q[i], q[i + 1]], [DEEP.lerp(RED, 0.25), RED.lerp(DEEP, 0.15), RED.lerp(DEEP, 0.45)], [light; 3]) }
+        w.blend([q[1], q[7], q[0]], [DEEP.lerp(RED, 0.25), DEEP, NIGHT], [light; 3])
+        // The fingers of the wing.
+        for i in [2u64, 3, 5] {
+            let way = q[i].sub(q[1]).unit_or(rika.Y)
+            let thin = rika.v3(-way.y, way.x, 0.0).scale(0.045 * r)
+            w.raw(go(q[1].add(thin), 0.0, 0.0, 0.002), go(q[1].sub(thin), 0.0, 0.0, 0.002), go(q[i], 0.0, 0.0, 0.002), NIGHT, [light; 3])
+        }
+        // An ear.
+        w.blend([e.put(side * 0.06, 0.38, 0.05), e.put(side * 0.36, 0.28, 0.05), e.put(side * 0.34, 0.86, 0.05)], [NIGHT, NIGHT, RED], [light; 3])
+    }
+    bead(mut w, e.put(0.0, -0.08, 0.02), r * 0.36, rika.v3(0.0, 0.16 * r, 0.0), light)
+    bead(mut w, e.put(0.0, 0.22, 0.10), r * 0.38, rika.ZERO, light)
+    w.matter = 0.0
+    for side in [-1.0f32, 1.0] {
+        w.disc(e.put(side * 0.15, 0.25, 0.5), r * 0.13, r * 0.15, 8, BONE, light * 2.4)
+        w.disc(e.put(side * 0.13, 0.24, 0.52), r * 0.055, r * 0.085, 6, NIGHT, light * 3.0)
+        w.raw(e.put(side * 0.10, 0.03, 0.5), e.put(side * 0.04, 0.03, 0.5), e.put(side * 0.07, -0.07, 0.5), BONE, [light; 3])
+    }
+    w.matter = was
+}
+
+fn wings(t: f32, own: f32) -> f32 { rika.sin(t * (15.0 + 5.0 * own) + own * 30.0) }
+
+// -------------------------------------------------------------------------------- the pieces
 
 /// Draws it in blood. False when it has no form of its own.
 pub fn piece(mut w: rika.ice.Work, p: rika.ice.Piece, next: Option<rika.ice.Piece>, at: rika.V3, tall: f32, place: rika.ice.Place, lib: rika.motion.Library) -> bool {
-    false
+    w.ground = at.y
+    match p.shape {
+        .Pillar => pillar(mut w, p, at, tall)
+        .Step => step(mut w, p, at)
+        .Slab { slope } => { if next is .Some(n) { if rika.ice.follows_on(p, n) { slab(mut w, p, n, slope, place) } } }
+        .Snow => bath(mut w, p, at)
+        .Shield => rose(mut w, p, at)
+        .Frost => edge(mut w, p, at, place.k)
+        .Seat => throne(mut w, p, at, tall)
+        .Bed { cover } => coffin(mut w, p, at, tall, cover)
+        .Spirits => bats(mut w, p, at)
+        .Flurry => ribbons(mut w, p, at)
+        .Trail { back, older, spray } => trail(mut w, p, at, back / place.k, older, spray, p.at.0 / place.k)
+        .Moon => moon(mut w, p, at)
+        .Flock => flock(mut w, p, at)
+        _ => {
+            w.ground = std.f32.MIN
+            return false
+        }
+    }
+    true
 }
 
-/// The clouds of her gestures.
-pub fn cloud(c: rika.props.Cloud, t: f32, weight: f32, bone: (rika.V3, rika.Q, f32), mut out: Vec<rika.props.PropVertex>) {}
+/// A spout that carries her: two strands that wind up out of a pool and open under her feet.
+fn pillar(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, tall: f32) {
+    sigil(mut w, p, at, 0.95)
+    w.middle = at
+    let up = rika.ice.smooth(p.t / 0.3)
+    pool(mut w, at, 0.80 * up, 0.035, std.f32.fract(p.t * 0.9), 0.05, p.seed)
+    let sides: u64 = 20
+    let rows = std.f32.clamp(std.f32.ceil(tall / 0.085), 5.0, 60.0).to_u64()
+    let rings: Vec<rika.V3> = Vec.with_capacity((rows + 3) * sides)
+    // The mirror it opens into, under her soles.
+    for k in [0.0f32, 0.7] { for j in 0..sides { let (s, c) = rika.ice.around(j, sides, 0.0); rings.push(go(at, c * 0.31 * k, tall - 0.004 - 0.012 * k, s * 0.31 * k * 0.62 - 0.05)) } }
+    for i in 0..=rows {
+        let down = tall * i.to_f32() / rows.to_f32()
+        let lip = std.f32.exp(-down * 7.5)
+        let foot = std.f32.exp(-(tall - down) * 5.0)
+        for j in 0..sides {
+            let (s, c) = rika.ice.around(j, sides, 0.0)
+            let turn = j.to_f32() / sides.to_f32() * std.f32.TAU
+            let strand = rika.cos(turn * 2.0 + down * 5.2 + p.t * 5.5)
+            let shiver = 0.10 * rika.sin(turn * 3.0 - down * 11.0 - p.t * 9.0)
+            let r = 0.125 * (1.0 + (0.42 * strand + shiver) * (1.0 - lip) * (1.0 - 0.6 * foot)) + 0.185 * lip + 0.26 * foot * foot
+            let sway = 0.035 * rika.sin(down * 2.3 + p.t * 2.6) * std.f32.min(down, 1.0) * (1.0 - foot)
+            rings.push(go(at, c * r + sway, tall - 0.018 - down, s * r * 0.62 - 0.05))
+        }
+    }
+    cover(mut w, rings, sides, .Closed, -1.0, 0.98, WET)
+    // Its rim stands up around her, and the foot of it throws.
+    crown(mut w, go(at, 0.0, tall - 0.05, -0.05), 0.29, 0.13 + 0.03 * rika.sin(p.t * 8.0), 0.45, 11, p.seed ^ (p.t * 2.5).to_u32())
+    crown(mut w, at, 0.42, 0.20 * up + 0.05 * rika.sin(p.t * 7.0), 0.65, 13, p.seed ^ 7)
+    for i in 0..18u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xD0, i * 4)
+        let k = std.f32.fract(p.t * (0.55 + 0.4 * b) + a)
+        let (s, co) = std.f32.sin_cos(c * std.f32.TAU + k * 7.0)
+        bead(mut w, go(at, co * (0.22 + 0.12 * d), k * tall, s * 0.16), 0.009 + 0.016 * d * d, rika.v3(-s * 0.02, 0.035, 0.0), up * rika.sin(std.f32.PI * k))
+    }
+    splash(mut w, at, p.t, 1.1, 2.0, 26, p.seed)
+    splash(mut w, at, p.t - p.until - 0.25, 1.3, 1.5, 30, p.seed ^ 3)
+}
 
-/// The blades under her boots.
-pub fn skates(feet: [(rika.V3, rika.Q, f32); 2], strength: f32, mut out: Vec<rika.props.PropVertex>) {}
+/// A flat drop that holds under her foot, dripping.
+fn step(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    w.ground = std.f32.MIN
+    w.middle = at
+    let grow = rika.ice.sprout(p.t * 1.3)
+    let since = std.f32.max(p.t - 0.35, 0.0)
+    let dip = 0.045 * std.f32.exp(-since * 6.0) * rika.sin(since * 15.0)
+    let top = go(at, 0.0, -0.045 - dip, -0.02)
+    let wide = 0.27 * grow * (1.0 + 1.6 * dip)
+    blob(mut w, top, rika.v3(wide, 0.048 * grow * (1.0 - 4.0 * dip), wide * 0.6), WET)
+    for i in 0..5u32 {
+        let (a, b, c) = rika.ice.three(p.seed, 30 + i * 3)
+        let x = (i.to_f32() - 2.0) * 0.095 + 0.03 * (a - 0.5)
+        let long = (0.08 + 0.20 * b) * rika.ice.smooth((p.t - 0.1 - 0.1 * c) / 0.5)
+        let from = go(top, x * grow, -0.032 * grow, 0.03)
+        drip(mut w, from, long, 0.017 + 0.012 * c, WET)
+        lets_go(mut w, go(from, 0.0, -long, 0.0), 0.02, p.t, b, 0.8)
+    }
+    let rings = p.t - 0.34
+    if rings > 0.0 && w.broken == 0.0 {
+        sigil(mut w, rika.ice.Piece { t: rings * 1.6, ..p }, go(at, 0.0, 0.004, 0.0), 0.36)
+        crown(mut w, go(top, 0.0, 0.02, 0.0), 0.16 + 0.35 * rings, 0.14 * rika.sin(std.f32.clamp(rings * 5.0, 0.0, std.f32.PI)), 0.8, 9, p.seed)
+    }
+    splash(mut w, go(top, 0.0, -0.1, 0.0), p.t - p.until, 1.0, 0.8, 14, p.seed)
+}
+
+/// A place of the river she skates down: its section, and where the surface looks at each point.
+fn section(p: rika.ice.Piece, slope: f32, ahead: f32, place: rika.ice.Place) -> ([Skin; 14], rika.ice.Joint) {
+    let j = rika.ice.Joint.of(p, slope, ahead, place)
+    let n = p.seed.to_f32()
+    let over = p.tall / place.k
+    let low = rika.ice.smooth(over / 0.3)
+    let since = p.t - rika.ice.LEAD
+    let lap = 0.014 * rika.sin(n * 0.85 - p.t * 11.0)
+    let crest = j.size * low * (0.07 + (0.06 + 0.20 * rika.ice.wave(3, n * 0.24)) * rika.ice.sprout(since + 0.1)) + 0.6 * lap
+    let deep = std.f32.min(j.size * (0.075 + 0.05 * rika.ice.wave(6, n * 0.4)), over + 0.004)
+    // From under its front lip over the top, up the curl behind her and back underneath.
+    let line: [(f32, f32); 14] = [
+        (0.20, -deep * 0.75), (0.275, -deep * 0.35), (0.285, 0.015 * low), (0.22, 0.022 * low + lap), (0.10, 0.004 + 0.5 * lap), (-0.05, 0.0), (-0.18, 0.02 + 0.10 * crest), (-0.27, 0.50 * crest), (-0.29, 0.92 * crest),
+        (-0.245, 1.12 * crest), (-0.33, 1.16 * crest), (-0.385, 0.70 * crest), (-0.36, -0.1 * deep), (-0.12, -deep),
+    ]
+    let ring: [rika.V3; 14] = [rika.V3 {}; 14]
+    for i in 0..14u64 {
+        let (z, y) = line[i]
+        ring[i] = go(j.at, 0.0, 0.0, z * j.size).add(if y > 0.0 { j.up.scale(y) } else { rika.v3(0.0, y, 0.0) })
+    }
+    let out: [Skin; 14] = [Skin {}; 14]
+    for i in 0..14u64 {
+        let along = ring[(i + 1) % 14].sub(ring[(i + 13) % 14])
+        out[i] = Skin { at: ring[i], out: along.cross(j.way).scale(ahead).unit_or(rika.Y) }
+    }
+    (out, j)
+}
+
+/// A river in the air under her skates, its wave curling behind her and running off below.
+fn slab(mut w: rika.ice.Work, p: rika.ice.Piece, next: rika.ice.Piece, slope: f32, place: rika.ice.Place) {
+    let slope2: f32 = if next.shape is .Slab { slope } { slope } else { return }
+    let ahead: f32 = if p.mirror { -1.0 } else { 1.0 }
+    let (a, ja) = section(p, slope, ahead, place)
+    let (b, jb) = section(next, slope2, ahead, place)
+    let over = p.tall / place.k
+    w.middle = ja.at
+    w.ground = ja.at.y - over
+    // Which way is out: over the middle it is up.
+    let turn: f32 = if a[5].out.y < 0.0 { -1.0 } else { 1.0 }
+    for i in 0..14u64 {
+        a[i].out = a[i].out.scale(turn)
+        b[i].out = b[i].out.scale(turn)
+    }
+    for i in 0..14u64 {
+        let n = (i + 1) % 14
+        wet(mut w, a[i], b[i], b[n], 0.97, WET, false)
+        wet(mut w, a[i], b[n], a[n], 0.97, WET, false)
+    }
+    let (r, s, q, c) = rika.ice.four(p.seed ^ 0x51AB, 0)
+    if ja.size > 0.5 {
+        let long = std.f32.min((if c > 0.55 { 0.16 + 0.34 * q } else { 0.05 + 0.08 * q }) * rika.ice.smooth((p.t - 0.15 - 0.2 * r) / 0.6), over - 0.03)
+        let from = go(a[1].at.lerp(b[1].at, r), 0.0, -0.02, 0.0)
+        drip(mut w, from, long, 0.018 + 0.016 * s, WET)
+        if c > 0.55 { lets_go(mut w, go(from, 0.0, -long, 0.0), 0.022, p.t, s, over - long) }
+    }
+    let since = p.t - rika.ice.LEAD
+    for i in 0..9u32 {
+        let (r, s, q, c) = rika.ice.four(p.seed ^ 0x5F, i * 4)
+        let t = since - 0.05 * r
+        if t >= 0.0 && t < 0.8 {
+            let v = go(ja.up.scale(0.5 + 1.6 * s * s).add(ja.way.scale(0.5 - 0.9 * c)), 0.0, 0.0, 0.5 * (r - 0.4))
+            let at = go(go(ja.at.lerp(jb.at, r), 0.0, 0.02, 0.14 * (q - 0.4)).add(v.scale(t)), 0.0, -2.4 * t * t, 0.0)
+            if at.y > w.ground { bead(mut w, at, 0.006 + 0.017 * c * c, go(v, 0.0, -4.8 * t, 0.0).scale(0.018), 1.0 - rika.ice.smooth((t - 0.5) / 0.3)) }
+        }
+    }
+}
+
+/// She falls into it: the pool takes her, and a crown goes up around her.
+fn bath(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    let gone = w.broken
+    w.broken = 0.0
+    w.middle = at
+    let hit = p.t - 0.5
+    let open = rika.ice.smooth(p.t / 0.45) * (1.0 - rika.ice.smooth(gone))
+    let floor = go(at, 0.0, 0.0, -0.16)
+    pool(mut w, floor, 1.02 * open * (1.0 + 0.10 * rika.ice.smooth(hit * 4.0)), 0.085 * open, std.f32.max(hit, 0.0) * 0.9 % 1.2, if hit > 0.0 { 0.10 * std.f32.exp(-hit * 1.3) } else { 0.0 }, p.seed)
+    if hit > 0.0 && hit < 1.0 {
+        let up = rika.sin(std.f32.PI * std.f32.sqrt(hit))
+        crown(mut w, floor, 0.34 + 0.42 * std.f32.sqrt(hit), 0.72 * up, 0.72, 15, p.seed)
+        if hit > 0.12 { crown(mut w, floor, 0.20 + 0.40 * hit, 0.36 * rika.sin(std.f32.PI * std.f32.clamp((hit - 0.12) * 1.3, 0.0, 1.0)), 0.5, 9, p.seed ^ 9) }
+    }
+    splash(mut w, floor, hit, 1.9, 2.7, 60, p.seed)
+    // It still boils a little while she sits in it.
+    if hit > 0.8 { for i in 0..9u32 {
+        let (a, b, c) = rika.ice.three(p.seed ^ 0xB0B, i * 3)
+        let k = std.f32.fract(p.t * (0.5 + 0.4 * b) + a)
+        let (s, co) = std.f32.sin_cos(c * std.f32.TAU)
+        bead(mut w, go(floor, co * 0.78 * open, 0.07 + 0.02 * k, s * 0.78 * FLAT * open + 0.02), 0.026 * k * open, rika.ZERO, 1.0 - rika.ice.smooth((k - 0.85) / 0.15))
+    } }
+}
+
+const LEAVES: [(u64, f32, f32, f32, f32, f32); 3] = [(6, 0.42, 0.46, 0.5, 0.0, 0.20), (7, 0.66, 0.50, 0.0, 0.05, 0.42), (8, 0.92, 0.46, 0.5, 0.11, 0.72)]
+
+/// A rose that opens around her where she lands hard, low in front.
+fn rose(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    sigil(mut w, p, at, 1.25)
+    w.middle = at
+    pool(mut w, at, 0.70 * rika.ice.smooth(p.t / 0.2), 0.03, p.t % 1.0, 0.04, p.seed)
+    for (count, wide, tall, turn, late, lean) in LEAVES {
+        for i in 0..count {
+            let (s, c) = rika.ice.around(i, count, turn)
+            let (a, b) = rika.ice.two(p.seed, (i * 2 + count * 40).to_u32())
+            let grow = rika.ice.sprout(p.t - late - 0.03 * a)
+            if grow < 0.02 { continue }
+            let low: f32 = if s > 0.55 { 0.24 } else if s > 0.1 { 0.45 } else { 1.0 }
+            let long = tall * low * (0.85 + 0.35 * b) * grow
+            // A cup: rows from its root to the lip, which rolls over.
+            let leaf: [rika.V3; 35] = [rika.V3 {}; 35]
+            for row in 0..5u64 {
+                let u = row.to_f32() / 4.0
+                let half = (0.10 + 0.36 * rika.sin(std.f32.PI * (0.10 + 0.62 * u))) * (0.45 + 0.62 * wide) * std.f32.min(grow, 1.1)
+                let out = wide * 0.55 + lean * long * (0.35 * u + 0.55 * u * u * u)
+                let y = long * (u - 0.22 * u * u * u * u)
+                for col in 0..7u64 {
+                    let v = col.to_f32() / 3.0 - 1.0
+                    let cup = 0.16 * v * v * (1.0 - 0.6 * u)
+                    let r = out - cup
+                    leaf[row * 7 + col] = go(at, c * r - s * v * half, y - 0.42 * v * v * u * u * long + 0.01, (s * r + c * v * half) * FLAT)
+                }
+            }
+            cover(mut w, leaf, 7, .Leaf, 1.0, 0.97, WET)
+        }
+    }
+    splash(mut w, at, p.t, 2.2, 2.2, 40, p.seed)
+}
+
+/// It runs over the edge she sits on, all along it, and down the glass.
+fn edge(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, k: f32) {
+    let lens = rika.stream.Lens.small()
+    let far = 1.0 + rika.ice.BEHIND / lens.eye_z
+    let y = lens.eye_y + (at.y + p.tall / k - lens.eye_y) * far
+    w.ground = std.f32.MIN
+    for right in [false, true] {
+        let corner = p.ends[if right { 1 } else { 0 }]
+        let end = std.f32.max((if right { p.span.1 - p.at.0 } else { p.at.0 - p.span.0 }) / k * far, 0.0)
+        let bend = end - rika.ice.ROUND
+        let e = rika.ice.Edge { x: at.x, y, side: if right { 1.0 } else { -1.0 }, bend, corner }
+        let last = if corner { bend + rika.ice.ARC + 0.10 } else { end }
+        let spread = std.f32.min(last * rika.ice.smooth(p.t / (0.9 + 0.16 * last)) + 0.12, last)
+        // What lies on the edge itself.
+        let n = std.f32.clamp(std.f32.ceil(spread / 0.05), 2.0, 160.0).to_u64()
+        let way: Vec<rika.V3> = []
+        let r: Vec<f32> = []
+        for i in 0..=n {
+            let s = spread * i.to_f32() / n.to_f32()
+            let (base, out) = e.on(s)
+            let fat = 0.017 + 0.012 * rika.ice.wave(p.seed, s * 5.0) + 0.003 * rika.sin(s * 9.0 - p.t * 1.4)
+            way.push(base.add(out.scale(0.004)))
+            r.push(fat * (if i == n { 0.0 } else { rika.ice.smooth((spread - s) * 14.0 + 0.3) }))
+        }
+        tube(mut w, way, r, 7, WET)
+        let s: f32 = 0.035
+        let i: u32 = if right { 0 } else { 5000 }
+        while s < std.f32.min(spread, if corner { bend + rika.ice.ROUND } else { last }) - 0.02 {
+            let (a, b, c) = rika.ice.three(p.seed, i * 3)
+            let near = std.f32.clamp(1.0 - s / 1.4, 0.0, 1.0)
+            let (base, _) = e.on(s)
+            // Some run far, most only hang.
+            let most = if c > 0.70 { 0.17 + 0.20 * b } else { 0.035 + 0.07 * b }
+            let slow = 1.6 + 5.0 * a
+            let long = most * (0.6 + 0.4 * near) * rika.ice.smooth((p.t - s * 0.25 - 0.2) / slow) * (1.0 + 0.05 * rika.sin(p.t * 0.9 + b * 9.0))
+            let from = go(base, 0.0, -0.006, 0.006)
+            drip(mut w, from, long, 0.012 + 0.012 * a, WET)
+            if c > 0.84 && p.t > 3.0 && p.t < 5.8 { lets_go(mut w, go(from, 0.0, -long, 0.0), 0.02, p.t, b, 0.55 - long) }
+            s += 0.055 + 0.085 * c * (1.4 - near)
+            i += 1
+        }
+    }
+}
+
+/// `tri` of a block, a prism or a point in black lacquer from here on, or in crystal again.
+fn black(mut w: rika.ice.Work, on: bool) { w.lacquer = on }
+
+fn velvet(shade: f32) -> rika.V3 { rika.v3(0.30, 0.004, 0.016).scale(shade) }
+
+/// A candle with its flame.
+fn candle(mut w: rika.ice.Work, foot: rika.V3, long: f32, own: f32, p: rika.ice.Piece) {
+    let up = long * rika.ice.smooth((p.t - 0.25 - 0.2 * own) / 0.4)
+    if up < 0.02 { return }
+    let top = go(foot, 0.0, up, 0.0)
+    let was = w.matter
+    w.matter = -1.0
+    let half: f32 = 0.013
+    let alive = fade(w)
+    let light = rika.ice.smooth((p.t - 0.7 - 0.3 * own) / 0.3) * (if w.broken > 0.0 { 0.0 } else { 1.0 })
+    // Wax: lit on one side, and red where it has run.
+    w.blend([go(foot, -half, 0.0, 0.0), go(foot, half, 0.0, 0.0), go(top, half, 0.0, 0.0)], [BONE.scale(0.75), BONE.scale(0.30), BONE.scale(0.55)], [alive; 3])
+    w.blend([go(foot, -half, 0.0, 0.0), go(top, half, 0.0, 0.0), go(top, -half, 0.0, 0.0)], [BONE.scale(0.75), BONE.scale(0.55), BONE], [alive; 3])
+    drip(mut w, go(top, -0.004, 0.002, 0.012), up * (0.3 + 0.4 * own), 0.008, WET)
+    if light > 0.0 {
+        let blow = 0.006 * rika.sin(p.t * 7.0 + own * 20.0) + 0.003 * rika.sin(p.t * 17.0 + own * 9.0)
+        let tall = 0.055 + 0.008 * rika.sin(p.t * 11.0 + own * 5.0)
+        w.matter = -1.0
+        w.glow(go(top, 0.0, 0.03, 0.01), 0.15, rika.v3(1.0, 0.16, 0.05), 0.34 * light)
+        for (r, h, color) in [(0.014f32, 1.0f32, rika.v3(1.0, 0.13, 0.03)), (0.008, 0.66, rika.v3(1.0, 0.78, 0.45))] {
+            let heart = go(top, 0.0, 0.016, 0.014)
+            let tip = go(top, blow, tall * h, 0.014)
+            w.raw(go(heart, -r, 0.0, 0.0), go(heart, r, 0.0, 0.0), tip, color, [light; 3])
+            w.raw(go(heart, -r, 0.0, 0.0), go(heart, 0.0, -r, 0.0), go(heart, r, 0.0, 0.0), color, [light; 3])
+        }
+    }
+    w.matter = was
+}
+
+/// The sign of her house: a drop, set in what stands behind her.
+fn gem(mut w: rika.ice.Work, at: rika.V3, r: f32) { tube(mut w, [go(at, 0.0, r * 2.1, 0.0), go(at, 0.0, r * 1.3, 0.0), go(at, 0.0, r * 0.6, 0.0), at, go(at, 0.0, -r * 0.6, 0.0), go(at, 0.0, -r * 0.95, 0.0)], [0.0, r * 0.32, r * 0.72, r, r * 0.74, 0.0], 12, WET) }
+
+/// A throne: black and carved, lined with velvet, with two horns and the drop over her head.
+fn throne(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, tall: f32) {
+    w.low = at.y
+    w.high = tall + 0.8
+    w.middle = go(at, 0.0, tall * 0.6, 0.0)
+    w.grown = std.f32.min(p.t / 0.55, 1.0)
+    let turn = rika.Q.ry(if p.mirror { -rika.ice.SEAT_TURN } else { rika.ice.SEAT_TURN })
+    let q = rika.ice.Stand { at, turn, side: 1.0 }
+    black(mut w, true)
+    w.block(q, 0.0, 0.38, 0.05, tall - 0.05, -0.40, 0.05, 1.0)
+    for s in [-1.0f32, 1.0] {
+        w.block(q, 0.42 * s, 0.045, tall + 0.09, tall + 0.14, -0.40, 0.11, 1.0)
+        for z in [-0.36f32, 0.06] { w.prism(q.put(0.42 * s, 0.0, z), q.put(0.42 * s, tall + 0.10, z), 0.045, 0.026, 7, rika.X, 1.0, 1.0) }
+        // A claw at the end of the arm.
+        for f in [-0.03f32, 0.0, 0.03] { w.prism(q.put(0.42 * s + f, tall + 0.115, 0.10), q.put(0.42 * s + f * 1.4, tall + 0.05, 0.155), 0.016, 0.0, 5, rika.X, 1.0, 1.0) }
+    }
+    // Its back: a pointed arch, and what holds it.
+    let grow = rika.ice.smooth((p.t - 0.15) / 0.5)
+    let arch: [(f32, f32); 7] = [(0.38, 0.0), (0.40, 0.30), (0.38, 0.55), (0.30, 0.74), (0.18, 0.88), (0.07, 0.97), (0.0, 1.06)]
+    let outer: Vec<rika.V3> = []
+    let inner: Vec<rika.V3> = []
+    for i in 0..13u64 {
+        let (x, y) = if i < 7 { arch[i] } else { arch[12 - i] }
+        let side: f32 = if i < 7 { 1.0 } else { -1.0 }
+        outer.push(q.put(x * side, tall - 0.06 + y * grow, -0.37 - 0.10 * y))
+        inner.push(q.put(x * side * 0.86, tall - 0.06 + y * grow * 0.90, -0.355 - 0.10 * y))
+    }
+    tube(mut w, outer, [0.030; 13], 8, LACQUER)
+    let soft: [rika.V3; 54] = [rika.V3 {}; 54]
+    for row in 0..6u64 {
+        let u = row.to_f32() / 5.0
+        let i = std.f32.min(u * 6.0, 5.999)
+        let n = i.to_u64()
+        let e = inner[n].lerp(inner[n + 1], i - n.to_f32())
+        let f = inner[12 - n].lerp(inner[11 - n], i - n.to_f32())
+        for col in 0..9u64 {
+            let v = col.to_f32() / 8.0
+            let puff = 0.035 * (rika.sin(v * std.f32.PI * 4.0) * rika.sin(u * std.f32.PI * 4.0)).abs()
+            soft[row * 9 + col] = f.lerp(e, v).add(turn.turn(rika.v3(0.0, 0.0, puff)))
+        }
+    }
+    w.cloth(soft, 9, { _, _ => velvet(1.1) })
+    for s in [-1.0f32, 1.0] {
+        let way: [rika.V3; 6] = [q.put(0.34 * s, tall + 0.66 * grow, -0.45), q.put(0.44 * s, tall + 0.78 * grow, -0.46), q.put(0.52 * s, tall + 0.92 * grow, -0.46), q.put(0.52 * s, tall + 1.06 * grow, -0.45), q.put(0.46 * s, tall + 1.16 * grow, -0.44), q.put(0.38 * s, tall + 1.20 * grow, -0.43)]
+        tube(mut w, way, [0.040, 0.042, 0.036, 0.027, 0.015, 0.0], 8, LACQUER)
+    }
+    gem(mut w, q.put(0.0, tall + 0.80 * grow, -0.40), 0.045 * grow)
+    // The cushion, over the front of the seat.
+    let pad: [rika.V3; 63] = [rika.V3 {}; 63]
+    let hem: [(f32, f32); 7] = [(-0.36, 0.0), (-0.22, 0.012), (-0.08, 0.012), (0.03, 0.004), (0.075, -0.018), (0.085, -0.06), (0.080, -0.085)]
+    for i in 0..9u64 {
+        let x = i.to_f32() / 4.0 - 1.0
+        for j in 0..7u64 { pad[i * 7 + j] = q.put(0.375 * x, tall + hem[j].1 - 0.02 * rika.powi(x, 4), hem[j].0) }
+    }
+    w.cloth(pad, 7, { _, _ => velvet(1.5) })
+    black(mut w, false)
+    for i in 0..7u32 {
+        let (a, b) = rika.ice.two(p.seed, 60 + i * 2)
+        let long = (0.05 + 0.12 * a) * rika.ice.smooth((p.t - 0.8 - b) / 1.6)
+        drip(mut w, q.put(-0.33 + 0.11 * i.to_f32(), tall - 0.075, 0.075), long, 0.011 + 0.006 * b, WET)
+    }
+    candle(mut w, q.put(-0.62, 0.0, -0.20), 0.34, 0.2, p)
+    candle(mut w, q.put(0.60, 0.0, -0.24), 0.46, 0.8, p)
+    candle(mut w, q.put(0.68, 0.0, -0.08), 0.22, 0.5, p)
+    w.mist(p, at, 0.8, 9)
+}
+
+/// A coffin with its lid leaning behind it: black outside, velvet inside, candles at its ends and her blanket over her.
+fn coffin(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, tall: f32, cover_: f32) {
+    w.low = at.y
+    w.high = tall + 0.6
+    w.middle = go(at, 0.0, tall * 0.6, 0.0)
+    w.grown = std.f32.min(p.t / 0.55, 1.0)
+    let side: f32 = if p.mirror { 1.0 } else { -1.0 }
+    let q = rika.ice.Stand { at, turn: rika.ONE, side }
+    black(mut w, true)
+    // The box, on a low foot, with a rail of bone along its front.
+    w.block(q, 0.0, 0.74, 0.0, 0.05, rika.ice.BACK + 0.04, 0.05, 1.0)
+    w.block(q, 0.0, 0.79, 0.045, tall - 0.06, rika.ice.BACK - 0.02, 0.095, 1.0)
+    for x in [-0.80f32, 0.80] { w.block(q, x, 0.028, 0.03, tall + (if x > 0.0 { 0.10 } else { 0.03 }), rika.ice.BACK - 0.03, 0.105, 1.0) }
+    // The lid: its shoulders by her head.
+    let lean = rika.ice.smooth((p.t - 0.1) / 0.5)
+    let shape: [(f32, f32); 7] = [(-0.86, 0.10), (-0.80, 0.34), (-0.30, 0.50), (0.42, 0.66), (0.70, 0.62), (0.88, 0.40), (0.90, 0.10)]
+    let rim: Vec<rika.V3> = []
+    let lining: [rika.V3; 45] = [rika.V3 {}; 45]
+    for (x, y) in shape { rim.push(q.put(x, tall - 0.12 + y * lean, rika.ice.BACK - 0.05 - 0.10 * y)) }
+    tube(mut w, rim, [0.030; 7], 8, LACQUER)
+    for col in 0..15u64 {
+        let x = -0.82 + 1.68 * col.to_f32() / 14.0
+        let high = rika.ice.along([(-0.86, 0.10), (-0.80, 0.34), (-0.30, 0.50), (0.42, 0.66), (0.70, 0.62), (0.88, 0.40), (0.90, 0.10)], x)
+        for row in 0..3u64 {
+            let u = row.to_f32() / 2.0
+            lining[col * 3 + row] = q.put(x, tall - 0.12 + (0.05 + (high - 0.05) * u) * lean, rika.ice.BACK - 0.05 - 0.10 * high * u + (if col % 2 == 1 && row == 1 { 0.035 } else { 0.0 }))
+        }
+    }
+    w.cloth(lining, 3, { _, _ => velvet(0.95) })
+    gem(mut w, q.put(0.52, tall + 0.42 * lean, rika.ice.BACK - 0.02), 0.042 * lean)
+    black(mut w, false)
+    let was = w.matter
+    w.matter = -1.0
+    let alive = fade(w) * rika.ice.smooth((w.grown - 0.6) * 2.5)
+    for (y, half) in [(tall - 0.095, 0.006f32), (0.085, 0.004)] {
+        let (a, b) = (q.put(-0.77, y - half, 0.099), q.put(0.77, y + half, 0.099))
+        w.raw(a, rika.v3(b.x, a.y, a.z), b, BONE.scale(0.7), [alive; 3])
+        w.raw(a, b, rika.v3(a.x, b.y, a.z), BONE.scale(0.9), [alive; 3])
+    }
+    w.matter = was
+    // Its mattress and pillow.
+    let slab: [rika.V3; 77] = [rika.V3 {}; 77]
+    for i in 0..11u64 {
+        let x = -0.74 + 1.48 * i.to_f32() / 10.0
+        let round: f32 = if i == 0 || i == 10 { 0.02 } else { 0.0 }
+        for j in 0..7u64 { slab[i * 7 + j] = q.put(x, tall + rika.ice.HEM[j].1 - round, rika.ice.HEM[j].0) }
+    }
+    w.cloth(slab, 7, { _, _ => velvet(1.35) })
+    let pillow: [rika.V3; 81] = [rika.V3 {}; 81]
+    for i in 0..9u64 {
+        let u = i.to_f32() / 4.0 - 1.0
+        for j in 0..9u64 {
+            let v = j.to_f32() / 4.0 - 1.0
+            let full = std.f32.sqrt(std.f32.max((1.0 - rika.powi(u, 4)) * (1.0 - rika.powi(v, 4)), 0.0))
+            let ears = 1.0 + 0.06 * (u * v).abs()
+            pillow[i * 9 + j] = q.put(0.555 + 0.165 * u * ears, tall + 0.004 + 0.085 * full - 0.028 * cover_ * std.f32.exp(-(u * u + v * v) * 2.6), -0.36 + 0.27 * v * ears)
+        }
+    }
+    w.cloth(pillow, 9, { _, _ => BONE.scale(0.92) })
+    w.blanket(p, tall, rika.ice.smooth(cover_), q)
+    if cover_ > 0.6 && w.broken == 0.0 { w.dreams(p.t, q.put(0.60, tall + 0.30, 0.0), side, rika.ice.smooth((cover_ - 0.6) * 2.5)) }
+    candle(mut w, q.put(0.90, 0.0, 0.10), tall + 0.10, 0.3, p)
+    candle(mut w, q.put(0.98, 0.0, 0.0), tall - 0.08, 0.7, p)
+    candle(mut w, q.put(-0.92, 0.0, 0.08), tall - 0.04, 0.5, p)
+    for i in 0..9u32 {
+        let (a, b) = rika.ice.two(p.seed, 60 + i * 2)
+        drip(mut w, q.put(-0.70 + 0.17 * i.to_f32() + 0.05 * a, tall - 0.06, 0.098), (0.04 + 0.13 * a * b) * rika.ice.smooth((p.t - 0.8 - b) / 1.8), 0.010 + 0.006 * b, WET)
+    }
+    // One of hers sleeps under the lid.
+    if w.broken == 0.0 { bat(mut w, q.put(-0.50, tall + 0.34 * lean + 0.004 * rika.sin(p.t * 1.6), rika.ice.BACK + 0.02), 0.055 * lean, -1.25, std.f32.PI, lean) }
+    w.mist(p, at, 1.1, 11)
+}
+
+/// Those that keep her company, or carry her down.
+fn bats(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    let gone = w.broken
+    w.broken = 0.0
+    let many: u32 = if p.mirror { 4 } else { 9 }
+    let pace: f32 = if p.mirror { 0.8 } else { 1.9 }
+    for i in 0..many {
+        let (a, b, c) = rika.ice.three(p.seed ^ 0x51, i * 3)
+        let v = rika.ice.Visit { at, a, b, c, up: (i.to_f32() + 0.5 * b) / many.to_f32(), pace, gone, visits: p.mirror, back: i % 2 == 1 }
+        let here = rika.ice.smooth((p.t - 0.08 * i.to_f32()) / 0.35) * (1.0 - rika.ice.smooth((gone - 0.2) / 0.6))
+        let now = v.place(p.t)
+        let way = v.place(p.t + 0.05).sub(now)
+        bat(mut w, now, (0.050 + 0.022 * c) * here, wings(p.t, a), std.f32.clamp(-way.x * 7.0, -0.55, 0.55), std.f32.sqrt(here))
+        for n in 1..4u32 {
+            let was = v.place(p.t - 0.07 * n.to_f32())
+            bead(mut w, go(was, 0.0, -0.05 - 0.02 * n.to_f32(), -0.01), 0.010 * here / n.to_f32(), rika.v3(0.0, -0.01, 0.0), here * 0.9)
+        }
+    }
+}
+
+/// Bands that wind up around her when she leaves the desktop, or down when she comes out of them.
+fn ribbons(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    w.broken = 0.0
+    w.ground = std.f32.MIN
+    let k = std.f32.clamp(p.t / p.until, 0.0, 1.0)
+    let wound = if p.mirror { 1.0 - k } else { k }
+    for band in 0..4u32 {
+        let own = band.to_f32() / 4.0
+        let way: Vec<rika.V3> = []
+        let r: Vec<f32> = []
+        for i in 0..26u64 {
+            let u = i.to_f32() / 25.0
+            let s_ = wound * 1.5 - u * 0.55
+            let (s, c) = std.f32.sin_cos(own * std.f32.TAU + s_ * 8.5)
+            let wide = 0.75 - 0.42 * rika.ice.smooth(s_ * 1.3) + 0.35 * rika.ice.smooth((s_ - 0.85) / 0.4)
+            way.push(go(at, c * wide, 0.02 + 1.75 * rika.ice.smooth(s_), s * wide * 0.5))
+            let there = rika.ice.smooth(s_ / 0.08) * (1.0 - rika.ice.smooth((s_ - 0.95) / 0.12))
+            r.push(0.034 * rika.sin(std.f32.PI * std.f32.min(u * 1.02 + 0.03, 1.0)) * there)
+        }
+        tube(mut w, way, r, 7, WET)
+    }
+    for i in 0..7u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xF1A, i * 4)
+        let light = rika.ice.smooth((k - 0.2 * c) / 0.2) * (1.0 - rika.ice.smooth((k - 0.7) / 0.25))
+        let now = rika.ice.winding(at, a, b, c, d, wound)
+        bat(mut w, now, 0.055 * light, wings(p.t, a), 0.3 * (a - 0.5), light)
+    }
+    for i in 0..22u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xF1B, i * 4)
+        let light = rika.ice.smooth((k - 0.2 * c) / 0.2) * (1.0 - rika.ice.smooth((k - 0.75) / 0.2))
+        let now = rika.ice.winding(at, a, b, c, d, wound)
+        let was = rika.ice.winding(at, a, b, c, d, wound - 0.03)
+        bead(mut w, now, 0.008 + 0.014 * b * b, now.sub(was).scale(0.5), light)
+    }
+}
+
+/// Across what her skates leave: a ridge with soft borders, where the way it looks turns over.
+fn ridge(at: rika.V3, x: f32, k: f32) -> [Skin; 5] {
+    let h = (0.055 + 0.050 * rika.ice.wave(21, x * 9.0)) * k
+    let high = (0.012 + 0.014 * rika.ice.wave(22, x * 11.0)) * k
+    [
+        Skin { at: go(at, 0.0, 0.003, -0.02 - h * 1.5), out: rika.v3(0.0, 0.45, -0.9).unit() }, Skin { at: go(at, 0.0, high, -0.02 - h * 0.8), out: rika.v3(0.0, 1.0, -0.3).unit() }, Skin { at: go(at, 0.0, high * 1.2, -0.02), out: rika.Y },
+        Skin { at: go(at, 0.0, high, -0.02 + h * 0.8), out: rika.v3(0.0, 1.0, 0.5).unit() }, Skin { at: go(at, 0.0, 0.003, -0.02 + h * 1.5), out: rika.v3(0.0, 0.35, 0.95).unit() },
+    ]
+}
+
+/// Her skates open the floor, and it closes behind her.
+fn trail(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3, back: f32, older: f32, spray: f32, x: f32) {
+    w.broken = 0.0
+    let ahead: f32 = if p.mirror { -1.0 } else { 1.0 }
+    let far = go(at, -(back * ahead), 0.0, 0.0)
+    let new = rika.ice.thaw(p, p.t)
+    let old = rika.ice.thaw(p, p.t + older)
+    let x2 = x - back * ahead
+    let a = ridge(at, x, new)
+    let b = ridge(far, x2, old)
+    for i in 0..4u64 {
+        wet(mut w, a[i], b[i], b[i + 1], 0.95, WET, true)
+        wet(mut w, a[i], b[i + 1], a[i + 1], 0.95, WET, true)
+    }
+    // It stands up in small tongues beside her way and falls again.
+    for i in 0..2u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xF05, i * 4)
+        let k = (p.t - 0.08 * a) / (0.30 + 0.25 * b)
+        if d > 0.35 && k > 0.0 && k < 1.0 {
+            let up = rika.sin(std.f32.PI * k)
+            let root = go(far.lerp(at, b), 0.0, 0.0, if i == 0 { -0.12 } else { 0.08 })
+            let long = (0.05 + 0.13 * c * (0.4 + spray)) * up
+            tube(mut w, [root, go(root, ahead * long * 0.15, long * 0.5, 0.0), go(root, ahead * long * 0.5, long, 0.0)], [0.020 * up + 0.004, 0.011 * up, 0.0], 6, WET)
+            bead(mut w, go(root, ahead * long * 0.6, long * 1.15, 0.0), 0.009 * up, rika.ZERO, 1.0)
+        }
+    }
+    for i in 0..(4.0 + 22.0 * spray).to_u32() {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0x77, i * 4)
+        let t = p.t - 0.05 * a
+        let life = t / (0.34 + 0.40 * b)
+        if life >= 0.0 && life < 1.0 {
+            let v = rika.v3(ahead * ((1.25 * c + 0.1) * spray - 0.45 * (1.0 - spray) * c), 0.45 + (0.35 + 1.5 * spray) * d, 0.5 * (a - 0.35))
+            let q = go(go(at, -ahead * back * a, 0.012, 0.16 * (b - 0.4)).add(v.scale(t)), 0.0, -2.5 * t * t, 0.0)
+            if q.y > at.y { bead(mut w, q, 0.006 + 0.014 * a * a, go(v, 0.0, -5.0 * t, 0.0).scale(0.018), 1.0 - rika.ice.smooth((life - 0.7) / 0.3)) }
+        }
+    }
+}
+
+/// A soldier of hers: a body of blood that stands up out of it, with horns, two wings and eyes that burn.
+pub fn golem(mut w: rika.ice.Work, bones: [rika.ice.Bone; 20], smile: f32, t: f32, stands: bool) {
+    w.ground = w.low - 0.05
+    let up = rika.ice.smooth(t / 0.35)
+    let k: f32 = 0.3 + 0.7 * up
+    let hips = bones[rika.ice.HIPS]
+    let chest = bones[rika.ice.CHEST]
+    let upper = bones[rika.ice.UPPER]
+    let head = bones[rika.ice.HEAD]
+    // Broad above, narrow at the waist.
+    limb(mut w, hips.put(0.0, -0.05, 0.0), hips.put(0.0, 0.09, 0.0), 0.135 * k, 0.105 * k, WET)
+    limb(mut w, hips.put(0.0, 0.10, 0.0), upper.put(0.0, 0.03, 0.0), 0.100 * k, 0.165 * k, WET)
+    limb(mut w, upper.put(-0.12, 0.08, 0.0), upper.put(0.12, 0.08, 0.0), 0.095 * k, 0.095 * k, WET)
+    limb(mut w, upper.put(0.0, 0.10, -0.01), head.put(0.0, 0.02, 0.0), 0.075 * k, 0.055 * k, WET)
+    // No legs: it stands up out of the floor, or trails what it leapt out of.
+    let knees = bones[rika.ice.L_KNEE].at.lerp(bones[rika.ice.R_KNEE].at, 0.5)
+    let feet = bones[rika.ice.L_FOOT].at.lerp(bones[rika.ice.R_FOOT].at, 0.5)
+    let waist = hips.put(0.0, 0.04, 0.0)
+    if stands {
+        let foot = rika.v3(feet.x, w.low - 0.02, feet.z)
+        let way: Vec<rika.V3> = []
+        let r: Vec<f32> = []
+        for i in 0..11u64 {
+            let u = i.to_f32() / 10.0
+            let bend = waist.lerp(knees, u).lerp(knees.lerp(foot, u), u)
+            way.push(go(bend, 0.018 * rika.sin(u * 9.0 - t * 5.0) * u, 0.0, 0.0))
+            r.push((0.135 - 0.045 * rika.sin(std.f32.PI * std.f32.min(u * 1.25, 1.0)) + 0.012 * rika.sin(u * 14.0 + t * 6.0) + 0.24 * rika.powi(u, 5)) * k)
+        }
+        tube(mut w, way, r, 14, WET)
+        pool(mut w, foot, 0.52 * up, 0.03, std.f32.fract(t * 0.7), 0.03, w.seed)
+        crown(mut w, foot, 0.30, (0.14 + 0.03 * rika.sin(t * 6.0)) * up, 0.7, 11, w.seed)
+    } else {
+        let way: Vec<rika.V3> = []
+        let r: Vec<f32> = []
+        let end = feet.lerp(knees, -0.25)
+        for i in 0..11u64 {
+            let u = i.to_f32() / 10.0
+            way.push(go(waist.lerp(knees, u).lerp(knees.lerp(end, u), u), 0.0, 0.030 * rika.sin(u * 8.0 - t * 9.0) * u, 0.0))
+            r.push((0.135 * (1.0 - u) * (1.0 + 0.15 * rika.sin(u * 16.0 - t * 8.0)) + 0.030 * rika.sin(std.f32.PI * u)) * k)
+        }
+        tube(mut w, way, r, 12, WET)
+        for i in 0..9u32 {
+            let (a, b, c) = rika.ice.three(w.seed ^ 0x7A1, i * 3)
+            let fall = std.f32.fract(t * (0.9 + 0.5 * a) + b)
+            bead(mut w, go(waist.lerp(end, 0.35 + 0.65 * c), 0.10 * (a - 0.5), -1.3 * fall * fall, 0.0), 0.012 + 0.012 * a, rika.v3(0.0, -0.05 * fall, 0.0), 1.0 - rika.ice.smooth((fall - 0.6) / 0.4))
+        }
+    }
+    for (s, a, b, c) in rika.ice.ARMS {
+        limb(mut w, bones[a].put(0.0, 0.0, 0.0), bones[b].put(0.0, 0.0, 0.0), 0.072 * k, 0.048 * k, WET)
+        limb(mut w, bones[b].put(0.0, 0.0, 0.0), bones[c].put(0.0, 0.0, 0.0), 0.056 * k, 0.038 * k, WET)
+        let hand = bones[c]
+        limb(mut w, hand.put(0.0, 0.0, 0.0), hand.put(0.07 * s, -0.01, 0.0), 0.040 * k, 0.034 * k, WET)
+        // Claws, and the thumb when he is pleased.
+        for f in [-0.026f32, 0.0, 0.026] { tube(mut w, [hand.put(0.08 * s, -0.01, f), hand.put(0.12 * s, -0.012, f * 1.2), hand.put(0.155 * s, -0.035, f * 1.2)], [0.017 * k, 0.012 * k, 0.0], 6, WET) }
+        let thumb = 0.03 + (if s < 0.0 { 0.06 * smile } else { 0.0 })
+        tube(mut w, [hand.put(0.03 * s, 0.0, 0.02), hand.put(0.045 * s, 0.0, 0.035 + thumb * 0.5), hand.put(0.05 * s, 0.0, 0.035 + thumb)], [0.018 * k, 0.015 * k, 0.0], 6, WET)
+        // What runs off his elbow.
+        let elbow = bones[b].put(0.0, 0.0, 0.0)
+        drip(mut w, go(elbow, 0.0, -0.03, 0.0), 0.09 + 0.05 * rika.sin(t * 2.0 + s), 0.014 * k, WET)
+        // A wing: three fingers and the skin between them.
+        let root = upper.put(0.07 * s, 0.06, -0.10)
+        let spread = up * (0.9 + 0.12 * rika.sin(t * 3.0))
+        let wrist = root.add(upper.turn.turn(rika.v3(0.30 * s, 0.34, -0.16).scale(spread)))
+        let tips: [rika.V3; 5] = [
+            root.add(upper.turn.turn(rika.v3(0.80 * s, 0.30, -0.22).scale(spread))), root.add(upper.turn.turn(rika.v3(0.62 * s, 0.02, -0.20).scale(spread))), root.add(upper.turn.turn(rika.v3(0.55 * s, -0.24, -0.18).scale(spread))),
+            root.add(upper.turn.turn(rika.v3(0.34 * s, -0.16, -0.15).scale(spread))), root.add(upper.turn.turn(rika.v3(0.10 * s, -0.36, -0.06).scale(spread))),
+        ]
+        let out = upper.turn.turn(rika.v3(0.25 * s, 0.15, 1.0)).unit()
+        wet(mut w, Skin { at: root, out }, Skin { at: wrist, out }, Skin { at: tips[4], out }, 0.92, LACQUER, true)
+        for i in 0..4u64 { wet(mut w, Skin { at: wrist, out }, Skin { at: tips[i], out }, Skin { at: tips[i + 1], out }, 0.92, LACQUER, true) }
+        tube(mut w, [root, root.lerp(wrist, 0.6), wrist, wrist.lerp(tips[0], 0.5), tips[0]], [0.030 * k, 0.024 * k, 0.022 * k, 0.014 * k, 0.0], 6, WET)
+        for i in [2u64, 4] { tube(mut w, [wrist, wrist.lerp(tips[i], 0.5), tips[i]], [0.018 * k, 0.012 * k, 0.0], 5, WET) }
+    }
+    // His head: long, with horns that go back and up.
+    let face = head.turn
+    let skull: Vec<rika.V3> = []
+    for i in 0..7u64 {
+        let (y, z, r) = [(-0.055f32, 0.035f32, 0.0f32), (-0.035, 0.030, 0.050), (0.02, 0.015, 0.086), (0.09, 0.005, 0.104), (0.15, -0.005, 0.090), (0.19, -0.012, 0.050), (0.205, -0.015, 0.0)][i]
+        for j in 0..12u64 { let (s, c) = rika.ice.around(j, 12, 0.0); skull.push(head.put(c * r * k * 0.92, y, z + s * r * k)) }
+    }
+    cover(mut w, skull, 12, .Closed, 1.0, 0.98, WET)
+    for s in [-1.0f32, 1.0] {
+        tube(mut w, [head.put(0.055 * s, 0.14, 0.02), head.put(0.12 * s, 0.20, 0.0), head.put(0.15 * s, 0.28, -0.03), head.put(0.13 * s, 0.36, -0.04), head.put(0.09 * s, 0.40, -0.03)], [0.032 * k, 0.029 * k, 0.021 * k, 0.011 * k, 0.0], 7, LACQUER)
+        if face.turn(rika.Z).z > -0.1 && w.broken == 0.0 {
+            let was = w.matter
+            w.matter = -1.0
+            let eye = head.put(0.038 * s, 0.075, 0.118)
+            w.glow(eye, 0.055, RED, 0.7 * up)
+            w.raw(head.put(0.014 * s, 0.062, 0.122), head.put(0.064 * s, 0.092 + 0.006 * smile, 0.110), head.put(0.050 * s, 0.062 + 0.012 * smile, 0.118), BONE, [up; 3])
+            // A grin with teeth.
+            let x = 0.022 * s
+            w.raw(head.put(0.0, 0.014, 0.112), head.put(x * 2.0, 0.022 + 0.012 * smile, 0.100), head.put(x, 0.0 - 0.008 * smile, 0.112), BONE, [up * 0.9; 3])
+            w.matter = was
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------- only hers
+
+/// A red moon that comes up behind her, with a wisp over it and bats that cross it, and petals that come down.
+fn moon(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    let gone = w.broken
+    w.broken = 0.0
+    w.matter = -1.0
+    let up = rika.ice.smooth(p.t / 1.6)
+    let light = rika.ice.smooth(p.t / 0.8) * (1.0 - gone)
+    let r: f32 = 0.92
+    let heart = go(at, 0.32, 0.75 + 0.95 * up, -1.25)
+    // What it lights around it, and on the floor.
+    w.disc(heart, r * 1.85, r * 1.85, 36, RED, 0.34 * light)
+    w.disc(go(at, 0.0, 0.02, -0.1), 1.5, 0.16, 24, RED, 0.42 * light)
+    w.matter = MOON
+    let q: [rika.V3; 4] = [go(heart, -r, -r, 0.0), go(heart, r, -r, 0.0), go(heart, r, r, 0.0), go(heart, -r, r, 0.0)]
+    let face: [rika.V3; 4] = [rika.v3(0.0, 0.0, 0.0), rika.v3(1.0, 0.0, 0.0), rika.v3(1.0, 1.0, 0.0), rika.v3(0.0, 1.0, 0.0)]
+    w.blend([q[0], q[1], q[2]], [face[0], face[1], face[2]], [light; 3])
+    w.blend([q[0], q[2], q[3]], [face[0], face[2], face[3]], [light; 3])
+    w.matter = -1.0
+    // Wisps that pass before it.
+    for i in 0..5u32 {
+        let (a, b, c) = rika.ice.three(p.seed ^ 0xC10, i * 3)
+        let x = (std.f32.fract(a + p.t * (0.018 + 0.02 * b)) - 0.5) * 2.2
+        let there = rika.sin(std.f32.PI * (x / 2.2 + 0.5))
+        w.disc(go(heart, x * r, (c - 0.62) * 1.0 * r, 0.05 + 0.01 * i.to_f32()), 0.62, 0.060 + 0.03 * b, 16, NIGHT, 0.75 * light * there)
+    }
+    for i in 0..9u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xBA7, i * 4)
+        let k = std.f32.fract(p.t * (0.09 + 0.05 * b) + a)
+        let side: f32 = if i % 3 == 0 { -1.0 } else { 1.0 }
+        let x = side * (k * 2.0 - 1.0) * 1.25
+        let y = 0.55 * (c - 0.45) + 0.22 * rika.sin(k * 6.0 + d * 6.0) + 0.05 * rika.sin(p.t * 3.0 + d * 20.0)
+        bat(mut w, go(heart, x, y, 0.2 + 0.5 * d), 0.035 + 0.045 * d, wings(p.t, a), -0.25 * side * rika.cos(k * 6.0 + d * 6.0), light * rika.ice.smooth(k / 0.12) * rika.ice.smooth((1.0 - k) / 0.12))
+    }
+    for i in 0..16u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0x9E7, i * 4)
+        let k = std.f32.fract(p.t * (0.13 + 0.07 * b) + c)
+        let q = go(at, (a - 0.5) * 2.3 + 0.12 * rika.sin(p.t * 1.3 + d * 20.0), 2.3 * (1.0 - k), 0.5 * (d - 0.6))
+        petal(mut w, q, 0.032 + 0.020 * d, p.t * (0.8 + b) + a * 9.0, p.t * (1.7 + c) + d * 9.0, light * rika.ice.smooth(k / 0.12) * rika.ice.smooth((1.0 - k) / 0.10))
+    }
+    w.matter = 0.0
+}
+
+/// She herself, for as long as she flies: out of a burst of blood, together on the way, and apart where she is again.
+fn flock(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    let gone = w.broken
+    w.broken = 0.0
+    let since = p.t - 0.3
+    let out = rika.ice.smooth(p.t / 0.45)
+    for i in 0..42u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xF10C, i * 4)
+        // First they are her: then a cloud that turns around where she would be.
+        let hers = go(at, (a - 0.5) * 0.46, 0.10 + 1.45 * b, 0.25 * (c - 0.3))
+        let (s, co) = std.f32.sin_cos(a * std.f32.TAU + p.t * (2.2 + 2.6 * c) * (if i % 4 == 0 { -1.0 } else { 1.0 }))
+        let r = 0.26 + 0.40 * d
+        let cloud = go(at, co * r * 1.15 + 0.06 * rika.sin(p.t * 5.0 + b * 30.0), 0.85 + (b - 0.5) * 1.05 + 0.10 * rika.sin(p.t * 4.0 + a * 20.0), s * r * 0.5)
+        let now = hers.lerp(cloud, rika.ice.smooth(since / 0.5)).add(rika.v3(co, 0.45 * (b - 0.3), 0.0).scale(1.3 * gone))
+        let size = (0.055 + 0.050 * c) * out * (1.0 - rika.ice.smooth((gone - 0.35) / 0.6))
+        bat(mut w, now, size, wings(p.t * 1.15, b), 0.5 * (co * 0.5), 1.0 - rika.ice.smooth((gone - 0.5) / 0.5))
+    }
+    // Where she lets go of her shape, and where she takes it again.
+    for (t, seed) in [(since + 0.08, 1u32), (p.t - p.until + 0.12, 2)] {
+        if t < 0.0 || t > 1.2 { continue }
+        for i in 0..34u32 {
+            let (a, b, c, d) = rika.ice.four(p.seed ^ seed, i * 4)
+            let (s, co) = std.f32.sin_cos(a * std.f32.TAU)
+            let v = rika.v3(co * (0.5 + 1.2 * c), 0.6 + 0.9 * s, 0.4 * (d - 0.4))
+            let q = go(go(at, co * 0.15, 0.25 + 1.1 * b, 0.1).add(v.scale(t)), 0.0, -2.0 * t * t, 0.0)
+            bead(mut w, q, 0.010 + 0.022 * d * d, go(v, 0.0, -4.0 * t, 0.0).scale(0.02), 1.0 - rika.ice.smooth((t - 0.5) / 0.5))
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------- with her hands and feet
+
+/// The clouds of her gestures.
+pub fn cloud(c: rika.props.Cloud, t: f32, weight: f32, bone: (rika.V3, rika.Q, f32), mut out: Vec<rika.props.PropVertex>) {
+    let t: f32 = t - c.from
+    let lasts = c.until - c.from
+    let ends = rika.ice.smooth(t / 0.4) * rika.ice.smooth((lasts - t) / 0.5) * weight
+    let middle = rika.ice.on(bone, c.at.x, c.at.y, c.at.z)
+    let ahead = bone.1.turn(rika.Z)
+    let work = rika.ice.Work.on(mut out)
+    work.blood = true
+    let count = std.num.min<u32>(c.count, 90)
+    for i in 0..count {
+        let (x, y, z, w) = rika.ice.four(0xB10D, i * 4)
+        let life = std.f32.clamp(t / lasts, 0.0, 1.0)
+        let turn = x * std.f32.TAU
+        match c.kind {
+            "swirl" => {
+                let (s, co) = std.f32.sin_cos(turn + t * (1.6 + y * 1.8))
+                let r = c.size * (0.35 + 0.65 * z)
+                let at = go(middle, co * r, c.size * (w - 0.5) * 1.5, s * r)
+                if i % 3 == 0 { petal(mut work, at, 0.016 + 0.012 * w, turn + t * 2.0, t * 3.0 + y * 9.0, ends) } else { bead(mut work, at, 0.004 + 0.009 * w * w, rika.v3(-s, 0.0, 0.0).scale(0.012), ends) }
+            }
+            "dust" => {
+                let (s, co) = std.f32.sin_cos(turn)
+                let up: f32 = y * 2.0 - 1.0
+                let flat = std.f32.sqrt(1.0 - up * up)
+                let v = rika.v3(co * flat, up * 0.8 + 0.35, s * flat * 0.6).scale(c.size * (0.25 + 0.75 * z))
+                let gone = 1.0 - std.f32.exp(-t * 3.4)
+                let at = middle.add(v.scale(gone)).sub(rika.Y.scale(0.9 * t * t * (0.35 + w)))
+                bead(mut work, at, (0.005 + 0.017 * w * w * w) * (1.0 - 0.4 * life), v.scale(3.4 * (1.0 - gone)).sub(rika.Y.scale(1.8 * t)).scale(0.018), rika.ice.smooth(t / 0.05) * (1.0 - rika.ice.smooth((life - 0.45) / 0.4)) * weight)
+            }
+            "snow" => {
+                let falls = std.f32.fract(y + t * (0.13 + 0.1 * w))
+                let at = go(middle, (x * 2.0 - 1.0) * c.size + 0.06 * rika.sin(t * 1.3 + z * 20.0), 0.55 - 1.15 * falls, (z - 0.45) * 0.75)
+                if i < 48 { petal(mut work, at, 0.014 + 0.018 * w, t * (0.7 + x) + z * 9.0, t * (1.5 + y) + w * 9.0, ends * rika.ice.smooth(falls / 0.1) * rika.ice.smooth((1.0 - falls) / 0.2)) }
+            }
+            "breath" => {
+                let v = (t - x * std.f32.max(lasts - 1.3, 0.3)) / 1.25
+                if v >= 0.0 && v < 1.0 {
+                    let (s, co) = std.f32.sin_cos(z * 6.28)
+                    let at = middle.add(ahead.scale(c.size * v * (0.6 + 0.4 * y))).add(rika.v3(co, s * 0.7 + 0.25 * v, 0.0).scale(c.size * 0.3 * v * w))
+                    if i % 4 == 0 { bead(mut work, at, 0.004 + 0.006 * w, ahead.scale(0.012), rika.sin(std.f32.PI * v) * weight) } else { work.glow(at, 0.03 + 0.085 * v, if i % 2 == 0 { RED } else { DEEP }, rika.sin(std.f32.PI * std.f32.sqrt(v)) * 0.34 * weight) }
+                }
+            }
+            "spirits" => {
+                let o = rika.ice.Orbit { middle, size: c.size, turn, x, y, z, w }
+                let at = o.at(t)
+                if i < 4 { bat(mut work, at, 0.044 + 0.012 * w, wings(t, x), std.f32.clamp((at.x - o.at(t + 0.05).x) * 6.0, -0.5, 0.5), ends) } else { bead(mut work, at, 0.006 + 0.006 * w, rika.v3(0.0, -0.008, 0.0), ends) }
+            }
+            _ => break
+        }
+    }
+    work.sort()
+    work.off(mut out)
+}
+
+const CURVE: [(f32, f32, f32); 9] = [(-0.225, -0.030, -0.030), (-0.195, -0.070, -0.095), (-0.125, -0.092, -0.128), (-0.030, -0.104, -0.147), (0.070, -0.104, -0.149), (0.150, -0.100, -0.140), (0.215, -0.074, -0.112), (0.260, -0.020, -0.050), (0.262, 0.045, 0.045)]
+
+/// Under her boots: two sickles, thin at both ends, wet along their edge.
+pub fn skates(feet: [(rika.V3, rika.Q, f32); 2], strength: f32, mut out: Vec<rika.props.PropVertex>) {
+    let work = rika.ice.Work.on(mut out)
+    work.blood = true
+    work.alpha = strength
+    for f in feet {
+        for i in 0..8u64 {
+            let (z0, top0, low0) = CURVE[i]
+            let (z1, top1, low1) = CURVE[i + 1]
+            for s in [-1.0f32, 1.0] {
+                let look = f.1.turn(rika.v3(s, 0.15, 0.0)).unit()
+                wet(mut work, Skin { at: rika.ice.on(f, s * 0.013, top0, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.004, low0, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.004, low1, z1), out: look }, 1.0, LACQUER, true)
+                wet(mut work, Skin { at: rika.ice.on(f, s * 0.013, top0, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.004, low1, z1), out: look }, Skin { at: rika.ice.on(f, s * 0.013, top1, z1), out: look }, 1.0, LACQUER, true)
+                wet(mut work, Skin { at: rika.ice.on(f, s * 0.007, low0 + 0.010, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.006, low0 - 0.002, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.006, low1 - 0.002, z1), out: look }, 1.0, WET, true)
+                wet(mut work, Skin { at: rika.ice.on(f, s * 0.007, low0 + 0.010, z0), out: look }, Skin { at: rika.ice.on(f, s * 0.006, low1 - 0.002, z1), out: look }, Skin { at: rika.ice.on(f, s * 0.007, low1 + 0.010, z1), out: look }, 1.0, WET, true)
+            }
+        }
+        // It holds the boot with three claws on each side.
+        for z in [-0.075f32, 0.02, 0.11] {
+            for s in [-1.0f32, 1.0] { tube(mut work, [rika.ice.on(f, 0.02 * s, -0.112, z), rika.ice.on(f, 0.058 * s, -0.095, z), rika.ice.on(f, 0.060 * s, -0.050, z + 0.012), rika.ice.on(f, 0.046 * s, -0.018, z + 0.020)], [0.013 * f.2, 0.013 * f.2, 0.009 * f.2, 0.0], 6, WET) }
+        }
+    }
+    work.sort()
+    work.off(mut out)
+}

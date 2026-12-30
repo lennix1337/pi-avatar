@@ -14,7 +14,8 @@ pub struct PropVertex {
     pub position: [f32; 3]
     /// Linear, not multiplied by its alpha.
     pub color: [f32; 4]
-    /// 0 is light, drawn as it is; 1 is ice and 2 is snow, which `props.hlsl` shades.
+    /// 0 is light, drawn as it is; `props.hlsl` shades 1 ice, 2 snow, 3 blood and 4 lacquer. The colour of the last two is
+    /// where the surface looks, from 0 to 1.
     pub matter: f32
 }
 
