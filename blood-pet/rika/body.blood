@@ -48,8 +48,8 @@ priv fn under(mut all: Vec<f32>, share: f32) -> f32 {
 }
 
 /// How deep `p`, with `r` around it, is inside a slice whose bone is at `m`; and the way out, in the world.
-priv fn Slice.holds(s: Slice, m: rika.M4, turn: rika.Q, scale: f32, p: rika.V3, r: f32) -> (f32, rika.V3) {
-    let q = turn.inv().turn(p.sub(m.at())).scale(1.0 / scale).sub(s.middle)
+priv fn Slice.holds(s: Slice, at: rika.V3, turn: rika.Q, scale: f32, p: rika.V3, r: f32) -> (f32, rika.V3) {
+    let q = turn.inv().turn(p.sub(at)).scale(1.0 / scale).sub(s.middle)
     if q.y < s.low || q.y > s.high { return (0.0, rika.ZERO) }
     let (a, b) = (s.wide + r, s.deep + r)
     let far = std.f32.sqrt(q.x * q.x / (a * a) + q.z * q.z / (b * b))
@@ -258,7 +258,7 @@ priv fn Shape.pressed(b: Shape, c: Core, a: Arm) -> (f32, rika.V3) {
         let r = if k < 4 { b.arm[1] } else { b.arm[2] }
         for x in 0..5u64 {
             let one = if x == 4 { b.head } else { b.trunk[x] }
-            let hit = one.holds(rika.M4.of(rika.v3(1.0, 1.0, 1.0), c.turns[x], c.at[x]), c.turns[x], 1.0, p, r)
+            let hit = one.holds(c.at[x], c.turns[x], 1.0, p, r)
             if hit.0 > worst.0 { worst = hit }
         }
     }
@@ -322,6 +322,50 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32) {
     }
 }
 
+/// Her body in the world, this frame, for what hangs on her.
+@derive(Copy)
+pub struct Solid {
+    shape: Shape = Shape {}
+    at: [rika.V3; 5] = [rika.ZERO; 5]
+    turns: [rika.Q; 5] = [rika.ONE; 5]
+    arms: [[rika.V3; 4]; 2] = [[rika.ZERO; 4]; 2]
+    scale: f32 = 1.0
+    pub is_there: bool = false
+}
+
+pub fn Shape.stand(b: Shape, m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> Solid {
+    if !b.has { return Solid {} }
+    let out = Solid { shape: b, scale: m.fit.0, is_there: true }
+    let k: u64 = 0
+    for i in [TRUNK[0], TRUNK[1], TRUNK[2], TRUNK[3], HEAD] {
+        out.at[k] = place(m, s, i)
+        out.turns[k] = s.turns[m.bones[i].node.to_u64()].mul(m.bones[i].over.mul(m.bones[i].rest).inv())
+        k += 1
+    }
+    for side in 0..2u64 { out.arms[side] = joints(m, s, side, b.hand) }
+    out
+}
+
+/// Where cloth that is at `p` ends up: outside of her trunk and of both her arms.
+pub fn Solid.clears(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
+    let p = at
+    for side in 0..2u64 {
+        let j = s.arms[side]
+        for k in 0..3u64 {
+            let line = j[k + 1].sub(j[k])
+            let on = j[k].add(line.scale(std.f32.clamp(p.sub(j[k]).dot(line) / std.f32.max(line.len2(), 0.000001), 0.0, 1.0)))
+            let away = p.sub(on)
+            let room = (s.shape.arm[k] + r) * s.scale
+            if away.len2() < room * room { p = on.add(away.unit_or(rika.v3(0.0, 1.0, 0.0)).scale(room)) }
+        }
+    }
+    for x in 0..4u64 {
+        let hit = s.shape.trunk[x].holds(s.at[x], s.turns[x], s.scale, p, r)
+        if hit.0 > 0.0 { p = p.add(hit.1.scale(hit.0)) }
+    }
+    p
+}
+
 /// Plays a clip on her, ten times a second.
 pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip: rika.motion.Clip, mut s: rika.vrm.RigScratch) -> Report {
     let out = Report { name: name.clone(), seconds: clip.seconds }
@@ -350,10 +394,10 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
                 let r = (if k < 4 { b.arm[1] } else { b.arm[2] })
                 for x in 0..4u64 {
                     let node = m.bones[TRUNK[x]].node.to_u64()
-                    out.trunk.sees(b.trunk[x].holds(s.world[node], s.turns[node], scale, p, r).0, t)
+                    out.trunk.sees(b.trunk[x].holds(s.world[node].at(), s.turns[node], scale, p, r).0, t)
                 }
                 let node = m.bones[HEAD].node.to_u64()
-                out.head.sees(b.head.holds(s.world[node], s.turns[node], scale, p, r).0, t)
+                out.head.sees(b.head.holds(s.world[node].at(), s.turns[node], scale, p, r).0, t)
             }
         }
         // Two arms: every place of one from every place of the other.

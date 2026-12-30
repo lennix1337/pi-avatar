@@ -427,11 +427,6 @@ const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) =>
 function sleeve(s) {
   const x0 = s === "L" ? 1 : -1;
   const arm = arms[s];
-  bone(`Sleeve_${s}_0`, `J_Bip_${s}_LowerArm`, [x0 * 0.40, 1.216, -0.021]);
-  bone(`Sleeve_${s}_1`, `Sleeve_${s}_0`, [x0 * 0.56, 1.216, -0.021]);
-  springs.push({ name: "Sleeve", colliderGroups: [], joints: [
-    { node: `Sleeve_${s}_0`, hitRadius: 0.02, stiffness: 3, gravityPower: 0.25, gravityDir: [0, -1, 0], dragForce: 0.5 }, { node: `Sleeve_${s}_1` },
-  ] });
   // Centre, radius and mean skin of the arm at each distance from the body.
   const slice = (out) => {
     const near = arm.pos.map((p, i) => [abs(abs(p[0]) - out), i]).sort((a, b) => a[0] - b[0]).slice(0, 26).map(([, i]) => i);
@@ -451,6 +446,21 @@ function sleeve(s) {
   };
   const ROWS = 52;
   const profile = Array.from({ length: ROWS + 1 }, (_, i) => row(i / ROWS));
+  // The bell is cloth: threads around the mouth of it, each next to the other, that hang from her forearm (`springs.blood` ties them together).
+  const THREADS = 8, FALLS = [0.375, 0.455, 0.545];
+  for (let k = 0; k < THREADS; k += 1) {
+    const a = (k / THREADS) * 2 * PI;
+    FALLS.forEach((out, j) => {
+      const { middle, r } = profile[min(ROWS, round(((out - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS))];
+      bone(`Sleeve_${s}_${k}_${j}`, j ? `Sleeve_${s}_${k}_${j - 1}` : `J_Bip_${s}_LowerArm`, [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r]);
+    });
+    springs.push({ name: `Sleeve_${s}`, colliderGroups: [], joints: FALLS.map((_, j) => (j === 2 ? { node: `Sleeve_${s}_${k}_2` } : { node: `Sleeve_${s}_${k}_${j}`, hitRadius: 0.006, stiffness: j ? 0.35 : 0.8, gravityPower: 1.1, gravityDir: [0, -1, 0], dragForce: 0.32 })) });
+  }
+  /** What the threads on both sides of an angle do to a point so far out. */
+  const threads = (a, out) => {
+    const at = ((a / (2 * PI)) * THREADS + THREADS) % THREADS, k = floor(at) % THREADS, f = at - floor(at), low = smooth(0.435, 0.475, out);
+    return [[k, 1 - f], [(k + 1) % THREADS, f]].flatMap(([i, w]) => [[`Sleeve_${s}_${i}_0`, w * (1 - low)], [`Sleeve_${s}_${i}_1`, w * low]]).filter(([, w]) => w > 0.001);
+  };
   const tube = (from, inset, inward) => sheet(from ? 36 : 72, ROWS - from + (from ? 0 : 1), (u, v) => {
     // The first ring of the outer tube is the rolled edge, tucked against the arm.
     const index = from ? from + round(v * (ROWS - from)) : max(0, round(v * (ROWS + 1)) - 1);
@@ -461,9 +471,9 @@ function sleeve(s) {
     const flute = 0.0085 * open ** 1.7 * cos(a * FLUTES) + 0.0022 * smooth(SLEEVE.cuff, 0.222, out) * (1 - smooth(0.24, 0.34, out)) * cos(a * GATHERS);
     const radius = (lip ? r - 0.0075 : r + flute + smooth(0.25, 0.28, out) * (armShape(a, out) + elbowFolds(a, out, 0.0030) * smooth(0.43, 0.37, out))) - inset * lerp(1, 0.4, smooth(ROWS * 0.6, ROWS * 0.8, index)); // wide at the elbow, where it bends
     const p = [x0 * out, middle[0] + cos(a) * radius, middle[1] + sin(a) * radius];
-    const free = 0.8 * smooth(0.38, 0.47, out);
+    const free = smooth(0.37, 0.42, out);
     const own = mixSkins([[skinFrom(arm, p, 8), lerp(0.4, 0.1, loosely)], [skin, lerp(0.6, 0.9, loosely)]]);
-    return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [[[`Sleeve_${s}_0`, 1]], free]]) };
+    return { pos: p, uv: [u, 0.002 + 0.996 * (index / ROWS)], skin: mixSkins([[own, 1 - free], [threads(a, out), free]]) };
   }, (p) => mul([0, p[1] - profile[ROWS / 2].middle[0], p[2] - profile[ROWS / 2].middle[1]], inward ? -1 : 1));
   // From the hem hangs a thin veil in small waves; it moves with it.
   const last = profile[ROWS];
@@ -472,7 +482,7 @@ function sleeve(s) {
     const out = last.out - 0.0008 + 0.031 * v;
     const radius = last.r + 0.0085 * cos(a * FLUTES) - 0.0016 + 0.009 * v + 0.0042 * v * cos(a * 24);
     const p = [x0 * out, last.middle[0] + cos(a) * radius, last.middle[1] + sin(a) * radius];
-    return { pos: p, skin: mixSkins([[last.skin, 0.2], [[[`Sleeve_${s}_0`, 1]], 0.8]]) };
+    return { pos: p, skin: threads(a, out) };
   }, (p) => [0, p[1] - last.middle[0], p[2] - last.middle[1]]);
   // The band that holds the sleeve is edged with gold.
   const ringOfGold = (index, more, wide) => piping(steps(32).map((u) => { const { out, middle, r, skin } = profile[index]; const a = u * 2 * PI; const p = [x0 * out, middle[0] + cos(a) * (r + more), middle[1] + sin(a) * (r + more)]; return { at: p, out: [0, cos(a), sin(a)], skin: mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]) }; }), wide, { closed: true, around: 5 });
