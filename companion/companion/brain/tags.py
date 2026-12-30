@@ -13,8 +13,11 @@ _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 # O corpo inventado e o que ela mostra (corpo.py). Sem os dois-pontos, ou cortado no meio, também não é lido em voz alta.
 _BODY = re.compile(r"\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))", re.IGNORECASE)
-_COMMAND = re.compile(r"\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
+_COMMANDS = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir"
+_COMMAND = re.compile(rf"\[\s*({_COMMANDS})\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
+# A resposta pode acabar no meio de uma etiqueta: o pedaço não é ordem nem fala.
+_CUT = re.compile(rf"\[\s*(?:{_COMMANDS})\b[^\[\]]*\Z|\[[^\[\].!?\n]*\Z", re.IGNORECASE)
 _ALIASES = {"laughs": "laugh", "smirk": "smug", "tease": "teasing",
             "blush": "embarrassed", "shy": "embarrassed", "sleepy": "bored", "thinking": "confused",
             "lean": "lean_in", "lookaway": "look_away"}
@@ -62,7 +65,7 @@ def parse_segment(raw: str) -> Segment:
     raw = _BODY.sub(" ", raw)
     commands = [(m[1].lower(), m[2] or "") for m in _COMMAND.finditer(raw)]
     text = _TAG.sub(take, _COMMAND.sub(" ", raw))
-    text = _STRAY.sub(" ", text)
+    text = _CUT.sub(" ", _STRAY.sub(" ", text))
     text = re.sub(r"\s+", " ", text).strip()
     return Segment(text=text, emotion=emotion, gestures=gestures, lang=lang, laugh=laugh, moves=[text for name, text in body if name == "corpo"],
                    show=next((text for name, text in body if name == "mostrar"), None), commands=commands)

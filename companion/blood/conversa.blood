@@ -22,8 +22,9 @@ pub fn is_emotion(name: str) -> bool { among(EMOTIONS, name) }
 /// Uma frase falada, já sem etiquetas, com o que ela pediu.
 pub struct Segment { id: u64 = 0, text: str = "", emotion: Option<str> = .None, gestures: Vec<str> = [], lang: str = "", laugh: str = "", moves: Vec<str> = [], show: str = "", commands: Vec<(str, str)> = [] }
 
+priv const COMMANDS: str = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir"
 /// As expressões das frases e das etiquetas.
-pub struct Cuts { end: Re, tag_only: Re, alone: Re, abbreviation: Re, open_tag: Re, tag: Re, body: Re, command: Re, stray: Re }
+pub struct Cuts { end: Re, tag_only: Re, alone: Re, abbreviation: Re, open_tag: Re, tag: Re, body: Re, command: Re, stray: Re, cut: Re }
 pub fn Cuts.new() -> Cuts fails { Broken } {
     Cuts {
         end: Re.new(r"[.!?…]+[\x22')\]]*(?=\s|\[)|[!?]+[\x22')\]]*$|\n+")?
@@ -33,8 +34,9 @@ pub fn Cuts.new() -> Cuts fails { Broken } {
         open_tag: Re.new(r"\[[^\[\]]*(?:\]|$)")?
         tag: Re.new(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")?
         body: Re.new(r"(?i)\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))")?
-        command: Re.new(r"(?i)\[\s*(encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir)\s*(?::\s*([^\[\]]*?)\s*)?\]")?
+        command: Re.new(r"(?i)\[\s*(NAMES)\s*(?::\s*([^\[\]]*?)\s*)?\]".replace("NAMES", COMMANDS))?
         stray: Re.new(r"\[[^\[\]\n]{1,30}\]")?
+        cut: Re.new(r"(?i)\[\s*(?:NAMES)\b[^\[\]]*$|\[[^\[\].!?\n]*$".replace("NAMES", COMMANDS))?
     }
 }
 priv fn alias(name: str) -> str {
@@ -72,7 +74,8 @@ pub fn Cuts.segment(c: Cuts, raw: str) -> Segment {
             if out.emotion is .None { out.emotion = .Some(head) }
         } else if tail.is_empty() && is_gesture(head) { out.gestures.push(head) } else if head == "lang" && tail.len() == 2 { out.lang = tail }
     }
-    out.text = squeeze(c.stray.replace(c.tag.replace(left, " "), " "))
+    // A resposta pode acabar no meio de uma etiqueta: o pedaço não é ordem nem fala.
+    out.text = squeeze(c.cut.replace(c.stray.replace(c.tag.replace(left, " "), " "), " "))
     out
 }
 

@@ -4,6 +4,7 @@ namespace cerebro
 shareable extern service Mp3 { fn open(data: [u8], mut out: [f32], mut rate: i64) -> i64 = "rk_mp3" }
 
 priv const HOST: str = "speech.platform.bing.com"
+// Não é segredo: é o identificador público do Edge, igual para todo mundo, como está em `edge_tts/constants.py`.
 priv const KEY: str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 priv const EDGE: str = "143.0.3650.75"
 priv const SILENT_UNDER: f32 = 0.01
@@ -126,12 +127,14 @@ fn path_in(head: str) -> str {
     for line in std.text.split(head, "\r\n") { if line.starts_with("Path:") { return line[5..].clone() } }
     ""
 }
+/// O serviço conta em décimos de microssegundo. Nenhuma fala chega a dez minutos.
+fn seconds_in(d: J, key: str) -> f64 { std.num.clamp((d.num(key) ?? 0.0) / 1.0e7, 0.0, 600.0) }
 fn boundaries(body: str, mut into: Vec<Said>) {
     let Some_ = parsed(bytes_of(body)) ?? .Null
     for m in Some_.list("Metadata") { if m.text("Type") == "WordBoundary" {
         let d = m.get("Data")
         let word = d.get("text").text("Text").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-        into.push(Said { at: (d.num("Offset") ?? 0.0) / 1.0e7, long: (d.num("Duration") ?? 0.0) / 1.0e7, text: word })
+        into.push(Said { at: seconds_in(d, "Offset"), long: seconds_in(d, "Duration"), text: word })
     } }
 }
 
