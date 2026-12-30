@@ -1,13 +1,13 @@
 # Companion
 
-Cérebro de uma companheira de desktop em pt-BR: conversa por voz (ou por texto), tem personalidade, lembra do usuário, fala sozinha de vez em quando e comanda o pet (`rune-pet`) pelo protocolo de `PROTOCOL.md` (TCP `127.0.0.1:47800`, JSON por linha; o companion é o servidor).
+Cérebro de uma companheira de desktop em pt-BR: conversa por voz (ou por texto), tem personalidade, lembra do usuário, fala sozinha de vez em quando e comanda o pet (`blood-pet`) pelo protocolo de `PROTOCOL.md` (TCP `127.0.0.1:47800`, JSON por linha; o companion é o servidor).
 
 ```
 voz/texto ──► Companion (app.py) ──► Pi (--mode rpc, processo persistente, sem ferramentas)
                  │  ▲                     │ tokens em streaming
                  │  └── memória, iniciativa, persona
                  ▼
-            PetServer ──► rune-pet   (state, say, mouth, emotion, gesture, end)
+            PetServer ──► blood-pet  (state, say, mouth, emotion, gesture, end)
 ```
 
 ## Rodar
@@ -43,7 +43,7 @@ uv run --extra voice python scripts/e2e_voice.py --out docs/e2e   # conversa com
 ## Cérebro remoto
 
 `python -m companion --remote` põe cérebro e voz numa máquina sempre ligada, sem GPU, e deixa só o corpo onde ele está: o módulo
-`web/dist/rika.js` numa página, ou o `rune-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
+`web/dist/rika.js` numa página, ou o `blood-pet` no PC. A voz (Supertonic) e a escuta (Parakeet v3) rodam em CPU.
 
 - `scripts/setup-remote.sh --service` instala dependências e modelos e liga o serviço `rika`. Rode de novo depois de um merge que mude `companion/`: o serviço só lê o código ao abrir.
 - Com o microfone aberto, ela reconhece o nome pelo som (`remote/wake.py`), junto com a transcrição. Diga "Rika, aprende a minha voz" para ensinar o seu jeito de chamar: leva cerca de um minuto, "chega" pausa, "continua a aula" retoma e "esquece a minha voz" apaga. As gravações ficam só em `<perfil>/voz/jeito.npz`, nesta máquina.
