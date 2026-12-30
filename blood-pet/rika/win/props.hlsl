@@ -5,7 +5,7 @@
 
 cbuffer Frame : register(b0) {
     column_major float4x4 view_proj;
-    // Where she stands on the desktop, in metres, and the time: what grows there keeps its grain while she moves.
+    // Where she stands on the desktop, in metres, and the time: what grows there keeps its grain while she moves. w: 1 for a blood mage.
     float4 stand;
     // While she changes: how high the frost is, in metres, whether there is one, and the time.
     float4 frost;
@@ -14,7 +14,7 @@ cbuffer Frame : register(b0) {
 };
 
 struct VsIn { float3 position : P; float4 color : C; float matter : M; };
-// `matter`: 0 light, 1 ice, 2 snow.
+// `matter`: 0 light, 1 ice, 2 snow, -1 light that keeps its colour.
 struct VsOut { float4 pos : SV_Position; float4 color : C; float3 world : W; nointerpolation float matter : M; };
 
 [RootSignature(ROOT)]
@@ -86,6 +86,17 @@ float4 snow(float4 color, float3 q, float3 facet) {
     return float4(min(shade + glints(q, 46.0, 0.93) * 0.8, 1.0), color.a);
 }
 
+// The magic of a blood mage: what is cold turns to blood, as deep or as bright as it was. White stays white, and no other
+// colour is touched.
+float3 warmed(float3 c) {
+    float l = dot(c, float3(0.25, 0.55, 0.20));
+    float3 r = lerp(float3(0.05, 0.002, 0.010), float3(0.36, 0.004, 0.028), smoothstep(0.0, 0.42, l));
+    r = lerp(r, float3(0.80, 0.045, 0.10), smoothstep(0.38, 0.74, l));
+    r = lerp(r, float3(1.0, 0.24, 0.26), smoothstep(0.72, 0.90, l));
+    r = lerp(r, float3(1.0, 0.95, 0.92), smoothstep(0.88, 1.0, l));
+    return lerp(c, r, smoothstep(0.05, 0.30, c.b - c.r));
+}
+
 [RootSignature(ROOT)]
 float4 fs_prop(VsOut i) : SV_Target {
     float3 across = ddx(i.world), along = ddy(i.world);
@@ -97,5 +108,6 @@ float4 fs_prop(VsOut i) : SV_Target {
         float3 q = i.world + float3(stand.xy, 0.0);
         if (i.matter > 1.5) color = snow(color, q, facet); else color = ice(color, q, facet, v);
     }
+    if (stand.w > 0.5 && i.matter > -0.5) color.rgb = warmed(color.rgb);
     return float4(color.rgb * color.a, color.a);
 }

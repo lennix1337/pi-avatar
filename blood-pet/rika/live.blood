@@ -343,7 +343,7 @@ pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
     // The conversation owns the bubble (subtitles), and the open card says it all.
     if s.conv.is_active() || s.card_shown || s.is_big() { return .None }
     if s.active_mood() is .Some(m) { return .Some((m.bubble_text.clone(), m.detail.clone(), m.accent_rgb)) }
-    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [139u8, 92u8, 246u8])) }
+    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [78u8, 70u8, 63u8])) }
     .None
 }
 
@@ -376,7 +376,10 @@ pub fn State.draw_ice(mut s: State, lib: rika.motion.Library, bone: str -> Optio
 pub fn State.draw_crew(mut s: State, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
     if s.crew.is_empty() { return }
     s.crew.feel(bone)
+    let first = out.len()
     s.crew.draw(s.view, mut out)
+    // A spirit is known by its colour: her magic does not change it.
+    for i in first..out.len() { if out[i].matter == 0.0 { out[i].matter = -1.0 } }
 }
 
 /// How high the edge is that she sits or lies on, in metres of her world.

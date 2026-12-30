@@ -1,0 +1,181 @@
+/// A coroa de sangue, esculpida quadro a quadro como um campo de distância: parede fina, dedos que se esticam,
+/// e gotas que saem das pontas e voam sozinhas. Tudo é função do tempo; nada depende do quadro anterior.
+///   ./target/respingo <pasta> [quadros] [lado da célula, em unidades da cena] [só este quadro]
+namespace bloodshot.respingo
+
+priv const DEDOS: u64 = 13
+priv const SOLTAS: u64 = 30
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Acaso repetível, 0 a 1.
+priv fn acaso(i: u64, s: u64) -> f32 {
+    let x = (i * 131 + s * 977 + 7).wrapping_mul(0x9E3779B97F4A7C15u64)
+    let y = (x ^ (x >> 30)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    ((y ^ (y >> 27)) >> 40).to_f32() / 16777216.0
+}
+priv fn mole(u: f32) -> f32 { let x = ui.clamp01(u); x * x * (3.0 - 2.0 * x) }
+
+/// Tempo de câmera lenta: explode no toque e quase para no ar. `q` conta quadros de 60 por segundo.
+pub fn lento(q: f32) -> f32 { let t = q / 60.0; 0.50 * (1.0 - std.f32.exp(-3.1 * t)) + 0.115 * t }
+
+priv struct Dedo { a: bloodshot.V3, m: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32, conta: f32 }
+priv struct Bola { c: bloodshot.V3, r: f32 }
+
+priv struct Coroa {
+    /// Raio na base, altura, abertura na borda.
+    base: f32
+    alto: f32
+    abre: f32
+    fundo: Bola
+    dedos: Vec<Dedo>
+    bolas: Vec<Bola>
+}
+
+priv fn angulo(i: u64) -> f32 { (i.to_f32() + 0.62 * (acaso(i, 1) - 0.5)) * std.f32.TAU / DEDOS.to_f32() + 0.21 }
+
+/// Altura da borda naquele ângulo: um pouco mais alta em cada dedo.
+priv fn borda(c: Coroa, th: f32) -> f32 {
+    let n = DEDOS.to_f32()
+    c.alto * (1.0 + 0.055 * std.f32.sin(2.0 * th + 0.7) + 0.045 * std.f32.sin(5.0 * th + 2.1) + 0.035 * std.f32.cos(n * (th - 0.21)))
+}
+
+priv fn Coroa.em(q: f32) -> Coroa {
+    let t = lento(q)
+    let base = 0.26 + 0.44 * (1.0 - std.f32.exp(-t * 5.5))
+    let alto = 0.60 * (1.0 - std.f32.exp(-t * 10.0)) * (1.0 - 0.22 * t)
+    let abre = 0.10 + 0.28 * (1.0 - std.f32.exp(-t * 4.0))
+    let c = Coroa { base, alto, abre, fundo: Bola { c: v(0.0, 0.17 - 3.4 * t, 0.0), r: 0.19 }, dedos: [], bolas: [] }
+    let g: f32 = 2.4
+    for i in 0..DEDOS {
+        let th = angulo(i)
+        let (s0, c0) = std.f32.sin_cos(th)
+        let h = borda(c, th)
+        let r = base + abre
+        let pe = v(r * c0, h - 0.015, r * s0)
+        let forca = 0.55 + 0.75 * acaso(i, 2)
+        let solta = 0.235 + 0.20 * acaso(i, 3)
+        let fora = 0.42 + 0.30 * acaso(i, 4)
+        let cresce = 1.0 - std.f32.exp(-t * 7.5)
+        let volta = 1.0 - 0.45 * mole((t - solta) / 0.16)
+        let l = 0.46 * forca * cresce * volta
+        let ponta = pe.add(v(c0 * fora, 1.0, s0 * fora).unit().mul(l))
+        // A ponta dobra para fora com o peso.
+        let dobra = 0.10 * l
+        let meio = pe.lerp(ponta, 0.5).add(v(-c0 * dobra * 0.5, dobra * 0.55, -s0 * dobra * 0.5))
+        let conta = (0.034 + 0.020 * acaso(i, 5)) * cresce
+        let livre = t > solta
+        c.dedos.push(Dedo { a: pe, m: meio, b: ponta, ra: 0.036, rb: 0.0125, conta: if livre { conta * 0.62 } else { conta } })
+        if livre {
+            // Sai de onde a ponta estava, com a velocidade dela.
+            let u = t - solta
+            let l0 = 0.46 * forca * (1.0 - std.f32.exp(-solta * 7.5))
+            let de = pe.add(v(c0 * fora, 1.0, s0 * fora).unit().mul(l0 + 0.02))
+            c.bolas.push(Bola { c: de.add(v(c0 * 0.62 * fora * u, (0.72 + 0.35 * forca) * u - 0.5 * g * u * u, s0 * 0.62 * fora * u)), r: conta * 1.08 })
+            // A gotinha que fica no fio, entre as duas.
+            c.bolas.push(Bola { c: de.lerp(ponta, 0.5).add(v(c0 * 0.2 * u, 0.30 * u - 0.5 * g * u * u, s0 * 0.2 * u)), r: conta * 0.38 })
+        }
+    }
+    for i in 0..SOLTAS {
+        let nasce = 0.015 + 0.16 * acaso(i, 11)
+        if t < nasce { continue }
+        let u = t - nasce
+        let (s0, c0) = std.f32.sin_cos(std.f32.TAU * (i.to_f32() * 0.381966 + 0.08 * acaso(i, 12)))
+        let sobe = 1.25 + 1.55 * acaso(i, 13)
+        let fora = 0.55 + 1.15 * acaso(i, 14)
+        let r0 = 0.34 + 0.18 * nasce
+        c.bolas.push(Bola { c: v(c0 * (r0 + fora * u), 0.16 + sobe * u - 0.5 * g * u * u, s0 * (r0 + fora * u)), r: (0.010 + 0.024 * acaso(i, 15) * acaso(i, 16)) * mole(u / 0.03) })
+    }
+    c
+}
+
+priv fn capsula(p: bloodshot.V3, a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32) -> f32 {
+    let ab = b.sub(a)
+    let h = ui.clamp01(p.sub(a).dot(ab) / std.f32.max(ab.dot(ab), 0.000001))
+    p.distance(a.add(ab.mul(h))) - (ra + (rb - ra) * h)
+}
+
+impl bloodshot.SdfField for Coroa {
+    fn dist(c: Coroa, p: bloodshot.V3) -> f32 {
+        let r = std.f32.hypot(p.x, p.z)
+        let th = std.f32.atan2(p.z, p.x)
+        let h = borda(c, th)
+        // Parede: distância a uma curva em (raio, altura), em 7 pedaços, cada vez mais fina.
+        let d: f32 = 1000.0
+        let ar = c.base
+        let ay: f32 = -0.04
+        for i in 1..8 {
+            let k = i.to_f32() / 7.0
+            let br = c.base + c.abre * std.f32.pow(k, 1.9)
+            let by = h * k
+            let (dx, dy) = (br - ar, by - ay)
+            let u = ui.clamp01(((r - ar) * dx + (p.y - ay) * dy) / std.f32.max(dx * dx + dy * dy, 0.000001))
+            let f = (k - (1.0 - u) / 7.0)
+            let grosso = 0.030 * (1.0 - f) * (1.0 - f) + 0.0125 + 0.011 * mole((f - 0.86) / 0.14)
+            d = std.f32.min(d, std.f32.hypot(r - (ar + dx * u), p.y - (ay + dy * u)) - grosso)
+            ar = br
+            ay = by
+        }
+        for f in c.dedos {
+            if p.distance_sq(f.m) > 0.36 { continue }
+            let q = bloodshot.sdf_smin_quad(capsula(p, f.a, f.m, f.ra, (f.ra + f.rb) * 0.42), capsula(p, f.m, f.b, (f.ra + f.rb) * 0.42, f.rb), 0.02)
+            q = bloodshot.sdf_smin_quad(q, p.distance(f.b) - f.conta, 0.045)
+            d = bloodshot.sdf_smin_quad(d, q, 0.085)
+        }
+        // A lâmina em volta do pé: só para a parede nascer dela em curva.
+        let chao = std.f32.max(p.y + 0.004, r - 1.15)
+        d = bloodshot.sdf_smin_quad(d, chao, 0.13)
+        if c.fundo.c.y > -0.3 { d = bloodshot.sdf_smin_quad(d, p.distance(c.fundo.c) - c.fundo.r, 0.10) }
+        for b in c.bolas { d = bloodshot.sdf_smin_quad(d, p.distance(b.c) - b.r, 0.022) }
+        std.f32.max(d, -0.05 - p.y)
+    }
+}
+
+priv fn malha(q: f32, lado: f32) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let c = Coroa.em(q)
+    let (meia, alto) = (1.72f32, 2.30f32)
+    let n = (2.0 * meia / lado).to_u32()
+    let grade = bloodshot.SdfGrid { min: v(-meia, -0.08, -meia), max: v(meia, alto, meia), nx: n, ny: ((alto + 0.08) / lado).to_u32(), nz: n, lipschitz: 1.7, mesher: .SurfaceNets }
+    let feito = bloodshot.sdf_mesh_field(c, grade)?
+    let m = move feito.mesh
+    bloodshot.sdf_recompute_normals(mut m, c, 0.0022)
+    m
+}
+
+pub fn chave(f: u64) -> str { bloodshot.CacheKey.new("coroa", 1u32).u64(f).hex() }
+
+priv enum Saida { Feita { m: bloodshot.Mesh3D }, Falhou { motivo: str } }
+
+priv fn faz(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let dir = if args.len() > 0 { args[0].clone() } else { "../cache/coroa" }
+    let total: u64 = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 120 } else { 120 }
+    let lado: f32 = if args.len() > 2 { (std.num.parse_f64(args[2]) ?? 0.0105).to_f32() } else { 0.0105 }
+    let cofre = bloodshot.AssetCache.new(dir)
+    let i: u64 = 0
+    while i < total {
+        let lote: Vec<u64> = []
+        for k in 0..8 { if i + k < total { lote.push(i + k) } }
+        let feitas = std.tasks.par_map(lote.view_of()) { f =>
+            try { Saida.Feita { m: malha(f.to_f32(), lado)? } } catch { e => Saida.Falhou { motivo: e.detail.clone() } }
+        }
+        for k in 0..feitas.len() {
+            match feitas[k] {
+                .Feita { m } => {
+                    cofre.put_mesh(chave(i + k), m)?
+                    if k == 0 { std.sys.Stdio.eprintln("quadro $i de $total: ${m.indices.len() / 3} triângulos") }
+                }
+                .Falhou { motivo } => fail bloodshot.err(bloodshot.ErrorKind.Verify, motivo)
+            }
+        }
+        i += lote.len()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { std.tasks.PoolTasks } {
+            try { faz(std.os.args())? } catch { e => { std.sys.Stdio.eprintln("respingo: ${e.detail}"); return 1u8 } }
+        }
+    }
+    0u8
+}

@@ -1,0 +1,129 @@
+/// As cores, a pincelada e o papel de parede de pontos.
+namespace bloodshot.pi_avatar
+
+pub const TINTA: ui.Color = ui.Color.srgb(12u8, 12u8, 12u8, 1.0)
+pub const TINTA_CLARA: ui.Color = ui.Color.srgb(23u8, 20u8, 18u8, 1.0)
+pub const LINHA: ui.Color = ui.Color.srgb(52u8, 46u8, 43u8, 1.0)
+pub const CARMESIM: ui.Color = ui.Color.srgb(220u8, 31u8, 58u8, 1.0)
+pub const VIVO: ui.Color = ui.Color.srgb(255u8, 65u8, 87u8, 1.0)
+pub const FUNDO: ui.Color = ui.Color.srgb(128u8, 3u8, 31u8, 1.0)
+pub const OSSO: ui.Color = ui.Color.srgb(244u8, 241u8, 234u8, 1.0)
+pub const CINZA: ui.Color = ui.Color.srgb(138u8, 133u8, 128u8, 1.0)
+
+/// Uma pincelada de carmesim dentro do retângulo, da esquerda para a direita.
+/// 0 andamento, 1 semente, 2..4 cor (sRGB 0..1), 5 margem, 6 quanto a borda treme.
+pub const PINCEL_MSL: str = "
+inline float pv_n(float x, float s) {
+    float i = floor(x), f = x - i; f = f * f * (3.0f - 2.0f * f);
+    float a = bm_u01(bm_hash32(uint(int(i) + 4096) * 1973u + uint(s) * 9277u));
+    float b = bm_u01(bm_hash32(uint(int(i) + 4097) * 1973u + uint(s) * 9277u));
+    return mix(a, b, f);
+}
+kernel void pincel(device uchar4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x, gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+    float px = 1.0f / max(u.scale * u.zoom, 0.01f);
+    float2 lo = float2((float(gx) + 0.5f) / u.scale - u.rx, (float(gy) + 0.5f) / u.scale - u.ry);
+    float m = u.params[5], s = u.params[1], amp = u.params[6];
+    float w = u.rw_pt - 2.0f * m, h = u.rh_pt - 2.0f * m;
+    float x = lo.x - m, y = lo.y - m;
+    float cerda = floor(y / 1.7f);
+    float r1 = bm_u01(bm_hash32(uint(int(cerda) + 512) * 7919u + uint(s) * 131u));
+    float r2 = bm_u01(bm_hash32(uint(int(cerda) + 512) * 6101u + uint(s) * 977u));
+    float grosso = pv_n(y / 6.0f, s + 5.0f);
+    float ini = (grosso - 0.65f) * m * 1.05f + (r1 - 0.5f) * m * 0.5f;
+    float fim = u.params[0] * (w + m * 0.7f) - m * 0.6f + (pv_n(y / 7.0f, s + 9.0f) - 0.6f) * m * 1.3f + (r2 - 0.5f) * m * 0.7f;
+    float cima = (pv_n(x / 34.0f, s) - 0.5f) * amp * 2.0f + (pv_n(x / 5.0f, s + 1.0f) - 0.5f) * amp;
+    float baixo = h + (pv_n(x / 29.0f, s + 2.0f) - 0.5f) * amp * 2.0f + (pv_n(x / 4.0f, s + 3.0f) - 0.5f) * amp;
+    float d = min(min(x - ini, fim - x), min(y - cima, baixo - y));
+    float a = clamp(d / px + 0.5f, 0.0f, 1.0f);
+    float seco = smoothstep(0.80f, 1.0f, x / max(w, 1.0f));
+    float risco = pv_n(x / 26.0f + r1 * 40.0f, s + cerda * 3.0f + 700.0f);
+    if (risco * seco > 0.60f) a *= 1.0f - smoothstep(0.60f, 0.66f, risco * seco);
+    a *= clamp(u.alpha, 0.0f, 1.0f);
+    if (a <= 0.003f) return;
+    float3 c = float3(u.params[2], u.params[3], u.params[4]);
+    uint k = gy * u.stride + gx;
+    float4 o = float4(img[k].z, img[k].y, img[k].x, img[k].w) / 255.0f;
+    float4 n = float4(mix(o.rgb, c, a), a + o.w * (1.0f - a));
+    if (o.w < 0.004f) n = float4(c * a, a);
+    img[k] = uchar4(uchar(n.z * 255.0f + 0.5f), uchar(n.y * 255.0f + 0.5f), uchar(n.x * 255.0f + 0.5f), uchar(n.w * 255.0f + 0.5f));
+}
+"
+
+/// O papel de parede: uma gota enorme sombreada em pontos, e um clarão. Tudo em pixels de 1080p.
+/// 0,1 centro da gota; 2 raio; 3 força; 4 lado do ponto; 5,6 centro do clarão; 7 raio do clarão; 8 força do clarão; 9 varredura de pontos 0..1.
+pub const PAPEL_MSL: str = "
+inline float pp_bayer(uint2 p) {
+    float v = 0.0f; uint x = p.x, y = p.y; float f = 0.5f;
+    uint m = 0u;
+    for (uint i = 0u; i < 3u; i++) { uint a = (x >> (2u - i)) & 1u, b = (y >> (2u - i)) & 1u; m |= (((a ^ b) << 1u) | b) << (2u * i); }
+    v = (float(m) + f) / 64.0f; return v;
+}
+kernel void papel(device uchar4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x, gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+    float e = float(u.w) / 1920.0f;
+    float lado = max(floor(u.params[4] * e + 0.5f), 1.0f);
+    float2 p = float2(gx, gy);
+    float2 cel = floor(p / lado);
+    float2 c = (cel + 0.5f) * lado / e;
+    float2 q = (c - float2(u.params[0], u.params[1])) / max(u.params[2], 1.0f);
+    float luz = 0.0f;
+    // A mesma silhueta da gota em 3D; o angulo que da esta altura sai por metades.
+    float alt = -q.y;
+    if (alt > -0.96f && alt < 1.74f) {
+        float a0 = 0.0f, a1 = 3.14159265f, am = 1.5f, up = 0.0f;
+        for (int i = 0; i < 14; i++) { am = 0.5f * (a0 + a1); up = 0.5f * (1.0f - cos(am)); float y = -cos(am) * 0.96f + 0.78f * pow(up, 5.0f); if (y < alt) a0 = am; else a1 = am; }
+        float larg = 1.04f * sin(am) * (1.0f - 0.5f * pow(up, 3.0f));
+        if (abs(q.x) < larg) {
+            float nx = q.x / max(larg, 0.001f), ny = cos(am) * 0.9f;
+            float nz = sqrt(max(1.0f - nx * nx * 0.92f - ny * ny * 0.4f, 0.0f));
+            float dif = clamp(dot(normalize(float3(nx, ny, nz)), normalize(float3(-0.60f, -0.38f, 0.60f))), 0.0f, 1.0f);
+            float2 w = float2(q.x + 0.46f, (q.y + 0.10f) * 0.62f);
+            float bri = clamp(1.0f - length(w) / 0.17f, 0.0f, 1.0f);
+            luz += u.params[3] * (0.07f + 0.70f * dif * dif * dif + 1.3f * bri);
+        }
+    }
+    float g = clamp(1.0f - length(c - float2(u.params[5], u.params[6])) / max(u.params[7], 1.0f), 0.0f, 1.0f);
+    luz += u.params[8] * g * g;
+    float limiar = pp_bayer(uint2(cel) & 7u);
+    float3 fora = float3(12.0f, 12.0f, 12.0f) / 255.0f;
+    float3 cor = fora;
+    float2 dentro = fmod(p, lado);
+    bool miolo = lado < 3.0f || (dentro.x < lado - max(1.0f, floor(lado * 0.2f)) && dentro.y < lado - max(1.0f, floor(lado * 0.2f)));
+    if (luz > limiar && miolo) cor = mix(float3(0.36f, 0.012f, 0.095f), float3(0.70f, 0.07f, 0.16f), clamp(luz * 1.1f - 0.35f, 0.0f, 1.0f));
+    img[gy * u.stride + gx] = uchar4(uchar(cor.z * 255.0f + 0.5f), uchar(cor.y * 255.0f + 0.5f), uchar(cor.x * 255.0f + 0.5f), 255);
+}
+"
+
+@derive(Copy)
+pub struct Tintas { pub pincel: bloodshot.gpu.ShaderId, pub papel: bloodshot.gpu.ShaderId }
+
+@derive(Copy)
+pub struct Papel { pub x: f32 = 1300.0, pub y: f32 = 560.0, pub r: f32 = 430.0, pub gota: f32 = 0.55, pub ponto: f32 = 6.0, pub cx: f32 = 960.0, pub cy: f32 = 1100.0, pub cr: f32 = 900.0, pub clarao: f32 = 0.25 }
+
+pub fn papel(mut st: bloodshot.Stage, t: Tintas, p: Papel) {
+    let q = bloodshot.gpu.CustomParams.zero().vec4(0, p.x, p.y, p.r, p.gota).vec4(4, p.ponto, p.cx, p.cy, p.cr).set(8, p.clarao)
+    st.shader(st.canvas, t.papel.stamp(q), 0.0, 1.0)
+}
+
+@derive(Copy)
+pub struct Traco { pub semente: f32 = 1.0, pub r: f32 = 0.863, pub g: f32 = 0.122, pub b: f32 = 0.227, pub margem: f32 = 16.0, pub treme: f32 = 3.0 }
+
+/// Um fio de luz carmesim em volta do que está na camada aberta: ela não some no escuro.
+pub fn contorno(mut st: bloodshot.Stage) {
+    st.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 5.0, spread_px: 1.0, dx_px: 0.0, dy_px: 0.0, tint: ui.Color.srgb(255u8, 65u8, 87u8, 0.75) }))
+}
+
+/// `r` é o miolo pintado; a tinta passa um pouco dele.
+pub fn pincelada(mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: Tintas, r: ui.Rect, anda: f32, q: Traco) {
+    if anda <= 0.0 { return }
+    let m = q.margem
+    // Um miolo liso por baixo, da mesma cor: a conferência de contraste lê painéis, não tinta.
+    let _ = bloodshot.draw_panel(mut v, "tinta${q.semente}", ui.Rect.new(r.x + 9.0, r.y + 8.0, std.f32.max((r.w - 60.0) * ui.clamp01(anda) - 14.0, 0.0), r.h - 16.0), bloodshot.PanelSpec { fill: ui.Color.srgb((q.r * 255.0 + 0.5).to_u8(), (q.g * 255.0 + 0.5).to_u8(), (q.b * 255.0 + 0.5).to_u8(), 1.0) })
+    let p = bloodshot.gpu.CustomParams.zero().vec4(0, ui.clamp01(anda), q.semente, q.r, q.g).vec4(4, q.b, m, q.treme, 0.0)
+    st.shader(ui.Rect.new(r.x - m, r.y - m, r.w + 2.0 * m, r.h + 2.0 * m), t.pincel.stamp(p), 0.0, 1.0)
+}

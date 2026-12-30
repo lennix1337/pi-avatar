@@ -1,0 +1,576 @@
+/// Filme de abertura do pi-avatar: 22 s, 120 batidas por minuto, em laço.
+/// Uma gota cai na barra de tarefas; do respingo nasce Carmim, a maga de sangue.
+namespace bloodshot.pi_avatar
+
+/// Os números do cartão final. Só aqui.
+/// Cada pedaço entre "·" chega numa batida.
+priv const NUMEROS: str = "abre em 0,5 s · 4,9 MB · 1 programa"
+priv const NOME: str = "pı-avatar"
+priv const ESCRITA: str = "escrita em Blood"
+priv const QUEM: str = "CARMIM"
+priv const MORA: str = "mora na sua barra de tarefas"
+
+priv const BATIDAS: u64 = 44
+priv fn relogio() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(120.0) }
+
+/// Em que batida começa cada cena.
+priv const RESPINGO: u64 = 4
+priv const ESCALA_REAL: u64 = 8
+priv const SOBE: u64 = 12
+priv const PATINA: u64 = 16
+priv const AGARRA: u64 = 18
+priv const DANCA: u64 = 20
+priv const CODIGO_CAIU: u64 = 25
+priv const MERGE: u64 = 27
+priv const DORME: u64 = 29
+priv const NOME_EM: u64 = 32
+priv const VOLTA: u64 = 42
+
+pub struct Filme {
+    gota: Gota
+    tintas: Tintas
+    anda: Tomada
+    pilar: Tomada
+    patina: Tomada
+    bola: Tomada
+    danca: Tomada
+    onda: Tomada
+    quebra: Tomada
+    festa: Tomada
+    cama: Tomada
+    senta: Tomada
+    verbos: Vec<bloodshot.DisplayLine>
+    nome: bloodshot.DisplayLine
+    numero_em: Vec<f32>
+    amostras: u32
+}
+
+/// Batidas desde `n`, com fração.
+/// Quadro do filme contado da batida `n`: as fatias do obturador mostram a mesma imagem dela.
+priv fn quadro(s: bloodshot.Sample, n: u64) -> f32 { s.frame.to_f32() - n.to_f32() * 30.0 }
+priv fn desde(t: u64, n: u64) -> f32 { (bloodshot.secs(t) - n.to_f32() * 0.5) * 2.0 }
+priv fn mole(u: f32) -> f32 { let x = ui.clamp01(u); x * x * (3.0 - 2.0 * x) }
+/// Chega rápido e assenta.
+priv fn chega(u: f32) -> f32 { let x = 1.0 - ui.clamp01(u); 1.0 - x * x * x * x }
+/// O coração: tum na batida, tá logo depois.
+priv fn coracao(b: f32) -> f32 {
+    let f = b - std.f32.floor(b)
+    let um = std.f32.exp(-f * 7.0) * ui.clamp01(f * 30.0)
+    let g = f - 0.30
+    let dois = if g > 0.0 { 0.65 * std.f32.exp(-g * 8.0) * ui.clamp01(g * 30.0) } else { 0.0 }
+    ui.clamp01(um + dois)
+}
+
+/// A luz do coração: uma só onda por batida, para nunca passar de duas piscadas por segundo.
+priv fn brasa(b: f32) -> f32 {
+    let f = b - std.f32.floor(b)
+    0.5 + 0.5 * std.f32.cos(std.f32.TAU * (f - 0.22))
+}
+
+impl bloodshot.Painter for Filme {
+    fn draw(r: Filme, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let b = desde(t, 0)
+        let chao = v.style(ui.Style { bg: .None })
+        v.stack("raiz", ui.Box { style: chao, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if b < RESPINGO.to_f32() { r.cena_gota(b, mut stage) }
+            else if b < ESCALA_REAL.to_f32() { r.cena_respingo(desde(t, RESPINGO), mut stage, mut v) }
+            else if b < SOBE.to_f32() { r.cena_escala(desde(t, ESCALA_REAL), quadro(sample, ESCALA_REAL), mut stage, mut v) }
+            else if b < PATINA.to_f32() { r.cena_sobe(desde(t, SOBE), quadro(sample, SOBE), mut stage, mut v) }
+            else if b < AGARRA.to_f32() { r.cena_patina(desde(t, PATINA), quadro(sample, PATINA), mut stage, mut v) }
+            else if b < DANCA.to_f32() { r.cena_agarra(desde(t, AGARRA), quadro(sample, AGARRA), mut stage, mut v) }
+            else if b < CODIGO_CAIU.to_f32() { r.cena_danca(desde(t, DANCA), quadro(sample, DANCA), mut stage, mut v) }
+            else if b < DORME.to_f32() { r.cena_codigo(desde(t, CODIGO_CAIU), quadro(sample, CODIGO_CAIU), mut stage, mut v) }
+            else if b < NOME_EM.to_f32() { r.cena_dorme(desde(t, DORME), quadro(sample, DORME), mut stage, mut v) }
+            else { r.cena_nome(desde(t, NOME_EM), quadro(sample, NOME_EM), mut stage, mut v) }
+        }
+    }
+}
+
+priv fn lente(mut st: bloodshot.Stage, brilho: f32) {
+    st.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.06, bloom_threshold: 1.5, bloom_intensity: brilho, bloom_radius_px: 30.0, star_intensity: 0.0, vignette: 0.10 })
+}
+
+// ── 3D ─────────────────────────────────────────────────────────────────────────────────────────
+
+/// A primeira imagem. A última do filme é ela de novo.
+priv fn pose_inicial(b: f32) -> Pose { Pose { luz: brasa(b), tam: 1.0 + 0.010 * coracao(b), quadro: (60.0 + b * 30.0).to_u64() } }
+
+priv fn Filme.cena_gota(r: Filme, b: f32, mut st: bloodshot.Stage) {
+    let p = pose_inicial(b)
+    // Na batida 3 ela estica e solta; some para baixo antes da 4.
+    let solta = b - 2.75
+    if solta > 0.0 {
+        p.estica = 1.0 + 0.10 * mole(solta / 0.35) + 0.16 * ui.clamp01((solta - 0.35) * 1.4)
+        let q = std.f32.max(solta - 0.30, 0.0)
+        p.y = 0.05 * mole(solta / 0.3) - 5.6 * q * q
+    }
+    desenha_gota(r.gota, mut st.scene3d, p, r.amostras)
+    lente(mut st, 0.05)
+}
+
+priv fn Filme.cena_respingo(r: Filme, b: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    // A coroa já vem em câmera lenta: um quadro dela por quadro do filme.
+    let f = b * 30.0
+    let q = Queda {
+        quadro: .Some((f + 1.0).to_u64()), nasce: std.f32.max(f - 6.0, 0.0).to_u64()
+        sobe: chega((b - 0.20) / 1.9), cam: chega(b / 4.6)
+    }
+    desenha_respingo(r.gota, mut st.scene3d, q, r.amostras)
+    lente(mut st, 0.012)
+    r.verbo(mut st, mut v, 10, 74.0, 84.0, b - 2.0, 61.0)
+}
+
+// ── Palavras ───────────────────────────────────────────────────────────────────────────────────
+
+/// Um verbo sobre uma pincelada. `x`, `y`: canto do miolo da pincelada.
+priv fn Filme.verbo(r: Filme, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, qual: u64, x: f32, y: f32, b: f32, semente: f32) {
+    if b < 0.0 { return }
+    let l = r.verbos[qual]
+    let (larg, alto) = (l.width_pt + 66.0, l.cap_pt + 34.0)
+    let e = 1.0 + 0.05 * std.f32.exp(-b * 9.0)
+    let pose = bloodshot.gpu.LayerTransform { anchor_x: x + larg * 0.5, anchor_y: y + alto * 0.5, rotate_deg: -2.0, sx: e, sy: e }
+    st.layer_begin(v, pose)
+    pincelada(mut st, mut v, r.tintas, ui.Rect.new(x, y, larg, alto), chega(b / 0.42), Traco { semente, margem: 22.0, treme: 3.4 })
+    st.layer_begin(v, pose)
+    let at = bloodshot.DisplaySpot { x: x + 22.0, y: y + 17.0 + l.cap_pt, align: 0.0, ink: TINTA }
+    l.draw_with(mut st, at) { i, _n =>
+        let u = chega((b - 0.04 - i.to_f32() * 0.035) / 0.34)
+        bloodshot.GlyphPose { dy: (1.0 - u) * 26.0, alpha: ui.clamp01(u * 1.8), skew_x: (1.0 - u) * 0.25 }
+    }
+    st.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 13.0, scale_y_px: 13.0, seed: (semente * 7.0).to_u32(), octaves: 2u32 }, 3.4, 3.4, bloodshot.gpu.BlurEdge.Transparent))
+    st.layer_end(v)
+}
+
+// ── O desktop ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn Filme.cena_escala(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let longe = Cam { x: 1060.0, y: 1040.0, k: 0.70 }
+    let perto = Cam { x: 1195.0, y: 1256.0, k: 1.46 }
+    let u = mole((b - 1.35) / 2.65)
+    let c = longe.ate(perto, u)
+    papel(mut st, r.tintas, Papel { x: 1330.0 + 500.0 * u, y: 520.0 - 260.0 * u, r: 330.0 * c.k / 0.7, gota: 0.90, cx: 2.0 * c.px(1100.0), cy: 1080.0, cr: 1000.0, clarao: 0.30 })
+    let fundo = longe.leva(Cam { x: 1060.0 + (c.x - 1060.0) * 0.6, y: 1040.0 + (c.y - 1040.0) * 0.6, k: 0.70 * std.f32.pow(c.k / 0.70, 0.7) })
+    st.layer_begin(v, fundo)
+    st.bleed_begin(v)
+    ao_fundo(mut v, "f0", ui.Rect.new(590.0, 60.0, 310.0, 236.0), 0u8, 0.0)
+    ao_fundo(mut v, "f1", ui.Rect.new(338.0, 176.0, 220.0, 158.0), 1u8, 0.0)
+    st.bleed_end(v)
+    st.layer_begin(v, longe.leva(c))
+    st.bleed_begin(v)
+    codigo(mut st, mut v, longe, ui.Rect.new(420.0, 800.0, 560.0, 400.0), 1.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    barra(mut st, mut v, c, 1.0, 1280.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    r.anda.mostra(mut st, c, qd)
+    contorno(mut st)
+    st.layer_end(v)
+    // "mora na sua barra de tarefas"
+    let some = 1.0 - mole((b - 2.1) / 0.6)
+    if some > 0.0 {
+        let l = r.verbos[7]
+        let x: f32 = 76.0
+        let y: f32 = 44.0
+        let pose = bloodshot.gpu.LayerTransform { anchor_x: x, anchor_y: y, rotate_deg: -1.0, tx: -60.0 * (1.0 - some), opacity: some * some }
+        st.layer_begin(v, pose)
+        pincelada(mut st, mut v, r.tintas, ui.Rect.new(x, y, l.width_pt + 66.0, l.cap_pt + 26.0), chega(b / 0.6), Traco { semente: 31.0, margem: 14.0, treme: 2.2 })
+        st.layer_begin(v, pose)
+        l.draw_with(mut st, bloodshot.DisplaySpot { x: x + 15.0, y: y + 13.0 + l.cap_pt, align: 0.0, ink: TINTA }) { i, _n =>
+            bloodshot.GlyphPose { alpha: ui.clamp01((b - 0.22 - i.to_f32() * 0.014) * 9.0) }
+        }
+        st.layer_end(v)
+    }
+}
+
+priv fn Filme.cena_sobe(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let u = mole((b - 0.30) / 2.2)
+    let c = Cam { x: 880.0 + 40.0 * u, y: 1150.0 - 520.0 * u, k: 0.86 }
+    papel(mut st, r.tintas, Papel { x: 420.0, y: 760.0 + 260.0 * u, r: 420.0, gota: 0.75, cx: 2.0 * c.px(945.0), cy: 2.0 * c.py(1392.0), cr: 950.0, clarao: 0.42 })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    ao_fundo(mut v, "f0", ui.Rect.new(40.0, 150.0 + 210.0 * u, 330.0, 230.0), 0u8, 0.0)
+    ao_fundo(mut v, "f1", ui.Rect.new(640.0, 40.0 + 180.0 * u, 280.0, 190.0), 1u8, 0.0)
+    codigo(mut st, mut v, c, ui.Rect.new(900.0, 600.0, 900.0, 500.0), 1.45)
+    barra(mut st, mut v, c, 2.0, 1180.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    r.pilar.mostra(mut st, c, qd)
+    contorno(mut st)
+    st.layer_end(v)
+    r.verbo(mut st, mut v, 0, 74.0, 70.0, b, 3.0)
+}
+
+priv fn Filme.cena_patina(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    // Ela vai de 1000 a 2500 no monitor; a câmera sai atrasada e chega junto.
+    let c = Cam { x: 1240.0 + 680.0 * mole(b / 1.95), y: 1145.0, k: 0.61 }
+    papel(mut st, r.tintas, Papel { x: 1650.0 - 700.0 * mole(b / 1.9), y: 470.0, r: 420.0, gota: 0.80, cx: 960.0, cy: 2.0 * c.py(1392.0), cr: 1100.0, clarao: 0.32 })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    let anda = mole(b / 1.95)
+    ao_fundo(mut v, "f0", ui.Rect.new(610.0 - 210.0 * anda, 60.0, 330.0, 240.0), 0u8, 0.0)
+    ao_fundo(mut v, "f2", ui.Rect.new(980.0 - 230.0 * anda, 150.0, 260.0, 180.0), 1u8, 0.0)
+    codigo(mut st, mut v, c, ui.Rect.new(560.0, 640.0, 900.0, 500.0), 1.45)
+    barra(mut st, mut v, c, 3.0, 1280.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    r.patina.mostra(mut st, c, qd)
+    contorno(mut st)
+    st.layer_end(v)
+    r.verbo(mut st, mut v, 1, 74.0, 64.0, b, 11.0)
+}
+
+priv fn Filme.cena_agarra(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let u = mole(b / 0.9)
+    let c = Cam { x: 850.0, y: 690.0 + 445.0 * u, k: 0.72 + 0.10 * u }
+    papel(mut st, r.tintas, Papel { x: 520.0, y: 520.0 - 60.0 * u, r: 430.0, gota: 0.75, cx: 2.0 * c.px(1000.0), cy: 2.0 * c.py(1392.0), cr: 900.0, clarao: 0.36 })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    ao_fundo(mut v, "f0", ui.Rect.new(56.0, 250.0 - 60.0 * u, 300.0, 220.0), 1u8, 0.0)
+    ao_fundo(mut v, "f1", ui.Rect.new(690.0, 150.0 - 60.0 * u, 300.0, 250.0), 0u8, 0.0)
+    barra(mut st, mut v, c, 2.0, 1130.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    r.bola.mostra(mut st, c, qd)
+    contorno(mut st)
+    st.layer_end(v)
+    // A seta que acabou de jogar.
+    let foge = 1.0 - ui.clamp01((b - 0.35) / 0.45)
+    if foge > 0.0 {
+        st.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: foge })
+        seta(mut st, c.px(1090.0) + 14.0 + 30.0 * b, c.py(700.0) - 26.0 * b, 1.5)
+        st.layer_end(v)
+    }
+    r.verbo(mut st, mut v, 2, 74.0, 70.0, b, 19.0)
+}
+
+priv fn seta(mut st: bloodshot.Stage, x: f32, y: f32, k: f32) {
+    let fora: [ui.canvas.Pt; 3] = [ui.canvas.Pt { x, y }, ui.canvas.Pt { x: x + 12.4 * k, y: y + 12.6 * k }, ui.canvas.Pt { x, y: y + 17.4 * k }]
+    let cabo: [ui.canvas.Pt; 4] = [ui.canvas.Pt { x: x + 3.4 * k, y: y + 11.0 * k }, ui.canvas.Pt { x: x + 6.6 * k, y: y + 9.8 * k }, ui.canvas.Pt { x: x + 10.2 * k, y: y + 18.6 * k }, ui.canvas.Pt { x: x + 7.0 * k, y: y + 19.9 * k }]
+    st.fill_polygon(fora, OSSO, 1.0)
+    st.fill_polygon(cabo, OSSO, 1.0)
+}
+
+priv fn Filme.cena_danca(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let bq = qd / 30.0
+    // Sobe em quatro quadros, no meio deles a batida.
+    let na = bq + 0.067 - std.f32.floor(bq + 0.067)
+    let soco = std.f32.exp(-na * 4.6) * mole(na / 0.134) * 1.25
+    // Duas batidas inteira, três de perto: corta na batida.
+    let perto = bq >= 2.0
+    let c = if perto { Cam { x: 1130.0, y: 850.0, k: 0.72 + 0.028 * soco } } else { Cam { x: 1130.0, y: 1000.0, k: 0.545 + 0.022 * soco } }
+    papel(mut st, r.tintas, Papel { x: 960.0, y: 560.0, r: 470.0 + 34.0 * soco, gota: 0.55 + 0.45 * soco, ponto: 6.0, cx: 960.0, cy: 1080.0, cr: 1000.0 + 160.0 * soco, clarao: 0.26 + 0.26 * soco })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    ao_fundo(mut v, "f0", if perto { ui.Rect.new(40.0, 220.0, 420.0, 290.0) } else { ui.Rect.new(56.0, 214.0, 330.0, 226.0) }, 2u8, soco)
+    ao_fundo(mut v, "f1", if perto { ui.Rect.new(760.0, 40.0, 330.0, 260.0) } else { ui.Rect.new(700.0, 90.0, 280.0, 210.0) }, 0u8, 0.0)
+    barra(mut st, mut v, c, 2.6, 1250.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    if perto { r.onda.mostra(mut st, c, qd - 60.0) } else { r.danca.mostra(mut st, c, qd) }
+    contorno(mut st)
+    st.layer_end(v)
+    r.verbo(mut st, mut v, 3, 66.0, 74.0, b, 27.0)
+}
+
+priv const FALHA_1: str = "✗ testes  2 falhas"
+priv const FALHA_2: str = "✗ CI vermelho"
+
+/// Uma linha do terminal que se desfaz, letra por letra, `t` batidas depois do golpe.
+priv fn parte(mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, chave: str, c: Cam, de: (f32, f32), s: f32, lin: f32, texto: str, t: f32) {
+    if t <= 0.0 { escreve(mut st, mut v, chave, c, de, s, lin, 0, texto, VIVO); return }
+    let some = 1.0 - ui.clamp01(t / 0.62)
+    if some <= 0.02 { return }
+    let i: u64 = 0
+    let at: u64 = 0
+    for ch in texto.chars() {
+        let f = i.to_f32()
+        let (a, b) = (std.f32.sin(f * 12.9 + lin), std.f32.sin(f * 7.3 + 2.0 * lin))
+        let n: u64 = if ch < 0x80u32 { 1 } else if ch < 0x800u32 { 2 } else { 3 }
+        let letra = texto[at..at + n]
+        at += n
+        if ch != 0x20u32 { escreve(mut st, mut v, "$chave.$i", c, (de.0 + a * 150.0 * t, de.1 + (b * 110.0 - 90.0) * t + 330.0 * t * t), s, lin, i, letra, ui.Color { a: some * 0.84, ..VIVO }) }
+        i += 1
+    }
+}
+
+/// As sete lanças que ela segura no ar, medidas na tomada: ponta e cabo, em pontos do monitor.
+priv const LANCAS: [(f32, f32, f32, f32); 7] = [(1017.0, 871.0, 1121.0, 899.0), (1056.0, 773.0, 1199.0, 888.0), (1150.0, 728.0, 1194.0, 812.0), (1242.0, 696.0, 1248.0, 780.0), (1337.0, 711.0, 1309.0, 800.0), (1439.0, 737.0, 1326.0, 870.0), (1494.0, 827.0, 1398.0, 874.0)]
+
+/// Na segunda batida elas viram para o terminal e cravam nas linhas vermelhas.
+priv fn lancas(mut st: bloodshot.Stage, c: Cam, de: (f32, f32), s: f32, b: f32) {
+    if b < 1.0 { return }
+    for i in 0..LANCAS.len() {
+        let l = LANCAS[i]
+        let f = i.to_f32()
+        // A da direita sai primeiro.
+        let parte = 1.04 + 0.045 * (6.0 - f)
+        let u = ui.clamp01((b - parte) / 0.24)
+        let voo = u * u * (1.6 - 0.6 * u)
+        let linha = if i % 2 == 0 { 1.3 } else { 2.4 }
+        let alvo = (de.0 + 24.0 + 62.0 * f, de.1 + (linha + 0.32) * 15.0 * s * 1.55)
+        let meio = ((l.0 + l.2) * 0.5, (l.1 + l.3) * 0.5)
+        let comp = 118.0
+        // Vira para o alvo enquanto espera.
+        let (ax, ay) = ((l.0 - l.2), (l.1 - l.3))
+        let na = std.f32.hypot(ax, ay)
+        let (bx, by) = (alvo.0 - meio.0, alvo.1 - meio.1)
+        let nb = std.f32.hypot(bx, by)
+        let g = mole((b - 1.0) / 0.16)
+        let (mx, my) = (ax / na * (1.0 - g) + bx / nb * g, ay / na * (1.0 - g) + by / nb * g + 0.0001)
+        let nm = std.f32.max(std.f32.hypot(mx, my), 0.01)
+        let (tx, ty) = (mx / nm, my / nm)
+        let ponta = (meio.0 + tx * comp * 0.5 + (alvo.0 - meio.0 - tx * comp * 0.5) * voo, meio.1 + ty * comp * 0.5 + (alvo.1 - meio.1 - ty * comp * 0.5) * voo)
+        let estica = 1.0 + 0.9 * std.f32.sin(std.f32.PI * u) 
+        lanca(mut st, (c.px(ponta.0), c.py(ponta.1)), (c.px(ponta.0 - tx * comp * estica), c.py(ponta.1 - ty * comp * estica)), 6.4, 1.0)
+        // Lascas no golpe.
+        let q = b - parte - 0.24
+        if q > 0.0 && q < 0.5 {
+            for k in 0..5 {
+                let an = f * 1.7 + k.to_f32() * 1.257
+                let r = 90.0 * (1.0 - std.f32.exp(-q * 7.0))
+                let (sx, sy) = (c.px(alvo.0 + r * std.f32.cos(an)), c.py(alvo.1 + r * std.f32.sin(an) + 120.0 * q * q))
+                lanca(mut st, (sx + 5.0 * std.f32.cos(an), sy + 5.0 * std.f32.sin(an)), (sx - 4.0 * std.f32.cos(an), sy - 4.0 * std.f32.sin(an)), 1.9, 1.0 - q * 2.0)
+            }
+        }
+    }
+}
+
+priv fn Filme.cena_codigo(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let b2 = b - 2.0
+    let foi = b2 >= 0.0
+    let treme = if foi { 9.0 * std.f32.exp(-b2 * 5.0) * std.f32.sin(b2 * 44.0) } else { 0.0 }
+    // Nas duas tomadas ela está em lugares diferentes do monitor; na tela, no mesmo.
+    let lado: f32 = if foi { -235.0 } else { 0.0 }
+    let c = Cam { x: 1620.0 + lado + treme, y: 1010.0, k: 0.62 }
+    papel(mut st, r.tintas, Papel { x: 1420.0, y: 500.0, r: 430.0, gota: if foi { 1.0 } else { 0.45 }, cx: 620.0, cy: 2.0 * c.py(1392.0), cr: 900.0, clarao: if foi { 0.46 } else { 0.20 } })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    let s = 2.0
+    let w = ui.Rect.new(1600.0 + lado, 830.0, 720.0, 350.0)
+    ao_fundo(mut v, "f0", ui.Rect.new(30.0, 60.0, 250.0, 300.0), 0u8, 0.0)
+    let de = janela(mut st, mut v, "term", c, w, s, "terminal")
+    escreve(mut st, mut v, "l0", c, de, s, 0.0, 0, "$ gh pr checks 128", CINZA)
+    if !foi {
+        if b > 0.04 { parte(mut st, mut v, "l1", c, de, s, 1.3, FALHA_1, b - 1.30) }
+        if b > 0.30 { parte(mut st, mut v, "l2", c, de, s, 2.4, FALHA_2, b - 1.42) }
+    } else {
+        escreve(mut st, mut v, "l1", c, de, s, 1.3, 0, "✓ testes  312 ok", OSSO)
+        if b2 > 0.22 { escreve(mut st, mut v, "l2", c, de, s, 2.4, 0, "✓ CI passou", OSSO) }
+        if b2 > 0.44 { escreve(mut st, mut v, "l3", c, de, s, 3.5, 0, "✓ PR mergeado", VIVO) }
+    }
+    barra(mut st, mut v, c, 2.4, 1290.0 + lado)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    if foi { r.festa.mostra(mut st, c, qd - 60.0) } else { r.quebra.mostra(mut st, c, qd) }
+    contorno(mut st)
+    if !foi { st.layer_begin(v, bloodshot.gpu.LayerTransform.identity()); lancas(mut st, c, de, s, b) }
+    st.layer_end(v)
+    if foi { r.verbo(mut st, mut v, 5, 452.0, 36.0, b2, 43.0) } else { r.verbo(mut st, mut v, 4, 492.0, 36.0, b, 37.0) }
+}
+
+priv fn Filme.cena_dorme(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let k = 0.92 + 0.015 * b
+    let c = Cam { x: 480.0 / k + 2.0, y: 1176.0, k }
+    papel(mut st, r.tintas, Papel { x: 1480.0, y: 420.0, r: 380.0, gota: 0.60, cx: 2.0 * c.px(290.0), cy: 2.0 * c.py(1392.0), cr: 900.0, clarao: 0.30 })
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    st.bleed_begin(v)
+    ao_fundo(mut v, "f0", ui.Rect.new(560.0 - 6.0 * b, 250.0, 330.0, 210.0), 1u8, 0.0)
+    barra(mut st, mut v, c, 2.0, 9000.0)
+    st.bleed_end(v)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    r.cama.mostra(mut st, c, qd)
+    contorno(mut st)
+    st.layer_end(v)
+    r.verbo(mut st, mut v, 6, 590.0, 100.0, b - 0.12, 53.0)
+    let apaga = mole((b - 2.45) / 0.5)
+    if apaga > 0.0 {
+        st.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: apaga })
+        let _ = bloodshot.draw_panel(mut v, "noite", ui.Rect.new(-10.0, -10.0, 980.0, 560.0), bloodshot.PanelSpec { fill: TINTA })
+        st.layer_end(v)
+    }
+}
+
+// ── O nome ─────────────────────────────────────────────────────────────────────────────────────
+
+priv fn Filme.cena_nome(r: Filme, b: f32, qd: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let l = r.nome
+    let x0 = 480.0 - l.width_pt * 0.5
+    let base: f32 = 322.0
+    // O pingo do i: em cima da haste do segundo sinal.
+    // O traço ganha espaço dos dois lados: é o banco dela.
+    let folga: f32 = 37.0
+    let pingo = (x0 + l.cluster_mid_x(1) - folga, base - l.cap_pt - 6.0)
+    let fim = desde_volta(b)
+    let u = mole(fim / 2.0)
+    // De pingo a gota inteira: o tamanho cresce sempre na mesma proporção.
+    let t0 = 0.150
+    let nasce = chega((b - 0.30) / 0.5)
+    let tam = t0 * std.f32.pow(1.0 / t0, u * u * (3.0 - 2.0 * u))
+    let m = (tam - t0) / (1.0 - t0)
+    // Pequena, ela pulsa forte; inteira, como na primeira imagem.
+    tam = tam * (1.0 + (0.13 * (1.0 - m) * (1.0 - m) + 0.010) * coracao(b))
+    let vai_zoom = t0 * std.f32.pow(1.0 / t0, u * u * (3.0 - 2.0 * u)) / t0
+    let casa = ((pingo.0 - 480.0) / POR_UNIDADE, 0.30 - (pingo.1 - 270.0) / POR_UNIDADE)
+    let cai = (1.0 - nasce) * 2.2
+    let volta = b >= 10.0
+    let p = Pose { x: casa.0 * (1.0 - m), y: casa.1 * (1.0 - m) + cai, tam, luz: brasa(b), quadro: if volta { std.f32.max((b - 10.0) * 30.0, 0.0).to_u64() } else { 0 } }
+    if b > 0.12 { desenha_gota(r.gota, mut st.scene3d, p, r.amostras) } else { desenha_gota(r.gota, mut st.scene3d, Pose { y: 40.0 }, 8u32) }
+    lente(mut st, 0.05)
+
+    let zoom = vai_zoom
+    let vai = 1.0 - ui.clamp01(fim / 0.5)
+    if vai <= 0.0 { return }
+    let sai = bloodshot.gpu.LayerTransform { anchor_x: pingo.0, anchor_y: pingo.1, sx: zoom, sy: zoom, tx: (480.0 - pingo.0) * m, ty: (281.0 - pingo.1) * m, opacity: vai }
+
+    // No mergulho, tudo sai pela borda de propósito.
+    st.bleed_begin(v)
+    // Pincelada do nome.
+    let s1 = 1.0 + 0.035 * std.f32.exp(-b * 8.0)
+    st.layer_begin(v, sai)
+    pincelada(mut st, mut v, r.tintas, ui.Rect.new(x0 - 34.0 - folga, base - l.cap_pt * 0.80, l.width_pt + 76.0 + 2.0 * folga, l.cap_pt * 0.92 + 12.0), chega(b / 0.55), Traco { semente: 71.0, margem: 30.0, treme: 5.0 })
+    st.layer_begin(v, sai)
+    l.draw_with(mut st, bloodshot.DisplaySpot { x: 480.0, y: base, ink: OSSO, scale: s1 }) { i, _n =>
+        let q = chega((b - 0.05 - i.to_f32() * 0.030) / 0.36)
+        bloodshot.GlyphPose { dy: (1.0 - q) * 60.0, alpha: ui.clamp01(q * 2.0), skew_x: (1.0 - q) * 0.2, dx: if i < 2 { -folga } else if i > 2 { folga } else { 0.0 }, sx: if i == 2 { 2.3 } else { 1.0 } }
+    }
+    st.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 15.0, scale_y_px: 15.0, seed: 5u32, octaves: 2u32 }, 3.6, 3.6, bloodshot.gpu.BlurEdge.Transparent))
+    st.layer_end(v)
+
+    // Ela, sentada em cima do nome.
+    let aqui = chega((b - 1.0) / 0.6)
+    if aqui > 0.0 {
+        let e: f32 = 0.56
+        let assento = base - 88.0
+        st.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: sai.opacity * ui.clamp01(aqui * 2.0), ty: sai.ty - (1.0 - aqui) * 40.0, ..sai })
+        r.senta.mostra(mut st, Cam { x: 1262.0 - (x0 + l.cluster_mid_x(2) - 480.0) / (e * 0.5), y: 1092.0 - (assento - 270.0) / (e * 0.5), k: e * 0.5 }, qd)
+        st.layer_end(v)
+    }
+
+    let l2 = r.verbos[8]
+    let b2 = b - 2.0
+    if b2 > 0.0 {
+        let (w, h) = (l2.width_pt + 66.0, l2.cap_pt + 26.0)
+        let (x, y) = (480.0 - w * 0.5, base + 34.0)
+        st.layer_begin(v, sai)
+        pincelada(mut st, mut v, r.tintas, ui.Rect.new(x, y, w, h), chega(b2 / 0.5), Traco { semente: 83.0, r: 0.957, g: 0.945, b: 0.918, margem: 18.0, treme: 3.0 })
+        st.layer_begin(v, sai)
+        l2.draw_with(mut st, bloodshot.DisplaySpot { x: x + 20.0, y: y + 13.0 + l2.cap_pt, align: 0.0, ink: TINTA }) { i, _n =>
+            bloodshot.GlyphPose { alpha: ui.clamp01((b2 - 0.08 - i.to_f32() * 0.02) * 9.0) }
+        }
+        st.layer_end(v)
+    }
+    let l3 = r.verbos[9]
+    let b3 = b - 4.0
+    if b3 > 0.0 {
+        st.layer_begin(v, sai)
+        l3.draw_with(mut st, bloodshot.DisplaySpot { x: 480.0, y: base + 134.0, ink: OSSO }) { i, _n =>
+            bloodshot.GlyphPose { alpha: ui.clamp01((b3 - r.numero_em[i]) * 7.0), dy: 10.0 * (1.0 - chega((b3 - r.numero_em[i]) / 0.3)) }
+        }
+        st.layer_end(v)
+    }
+}
+
+priv fn desde_volta(b: f32) -> f32 { std.f32.max(b - (VOLTA - NOME_EM).to_f32(), 0.0) }
+
+// ── Montagem ───────────────────────────────────────────────────────────────────────────────────
+
+/// As fontes de vídeo ficam abertas até o fim do comando.
+priv fn abre(mut abertas: Vec<bloodshot.VideoSource>, pasta: str, nome: str, onde: ui.Rect, quadros: u64) -> Tomada needs { bloodshot.Host } fails { bloodshot.Error } {
+    let fonte = bloodshot.VideoSource.open("$pasta/$nome.mov")?
+    let filme = fonte.plate()
+    abertas.push_linear(move fonte)
+    Tomada { filme, onde, quadros }
+}
+
+priv fn por_batida(texto: str) -> Vec<f32> {
+    let em: Vec<f32> = []
+    let batida: f32 = 0.0
+    let n: f32 = 0.0
+    for c in texto.chars() {
+        if c == 0xB7u32 { batida += 1.0; n = 0.0 }
+        em.push(batida + n * 0.022)
+        n += 1.0
+    }
+    em
+}
+
+priv fn cartaz(texto: str, tam: f32, face: u8, entre: f32) -> bloodshot.DisplayLine needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    bloodshot.DisplayLine.shape(texto, bloodshot.DisplayFace { slot: face, size_pt: tam, tracking_em: entre, hang_leading: false })?
+}
+
+priv fn monta(mut abertas: Vec<bloodshot.VideoSource>, pasta: str, amostras: u32, som: Option<str>) -> bloodshot.Scene<Filme> needs { std.sys.Fs, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    let letras = "$pasta/fonte/fontes"
+    if !bloodshot.register_font_file("$letras/Anton-Regular.ttf", CARTAZ) || !bloodshot.register_font_file("$letras/JetBrainsMono-Regular.ttf", MONO) || !bloodshot.register_font_file("$letras/JetBrainsMono-ExtraBold.ttf", MONO_FORTE) {
+        fail bloodshot.err(bloodshot.ErrorKind.Io, "faltam as letras em $letras")
+    }
+    let g = bloodshot.Geometry3D {}
+    let banco = bloodshot.gpu.ShaderTable {}
+    let tintas = Tintas {
+        pincel: banco.add(bloodshot.gpu.CustomShaderSpec { id: 0u32, name: "pincel", entry: "pincel", msl: PINCEL_MSL })?
+        papel: banco.add(bloodshot.gpu.CustomShaderSpec { id: 0u32, name: "papel", entry: "papel", msl: PAPEL_MSL })?
+    }
+    let tom = "$pasta/tomadas"
+    let verbos: Vec<bloodshot.DisplayLine> = []
+    for w in ["SOBE", "PATINA", "AGARRA", "DANÇA", "DEFENDE", "COMEMORA", "DORME"] { verbos.push(cartaz(w, 92.0, CARTAZ, 0.012)?) }
+    verbos.push(cartaz(MORA, 27.0, MONO_FORTE, -0.03)?)
+    verbos.push(cartaz(ESCRITA, 34.0, MONO_FORTE, -0.03)?)
+    verbos.push(cartaz(NUMEROS, 20.0, MONO_FORTE, -0.01)?)
+    verbos.push(cartaz(QUEM, 92.0, CARTAZ, 0.012)?)
+    let filme = Filme {
+        gota: Gota.carrega(mut g, tom, "$pasta/cache/coroa")?
+        tintas
+        anda: abre(mut abertas, tom, "anda", ui.Rect.new(951.0, 1122.0, 380.0, 300.0), 120)?
+        pilar: abre(mut abertas, tom, "pilar", ui.Rect.new(621.0, 250.0, 650.0, 1260.0), 120)?
+        patina: abre(mut abertas, tom, "patina", ui.Rect.new(701.0, 696.0, 2300.0, 800.0), 60)?
+        bola: abre(mut abertas, tom, "bola", ui.Rect.new(701.0, 335.0, 650.0, 1170.0), 60)?
+        danca: abre(mut abertas, tom, "danca", ui.Rect.new(881.0, 428.0, 760.0, 1060.0), 60)?
+        onda: abre(mut abertas, tom, "onda", ui.Rect.new(761.0, 368.0, 1000.0, 1120.0), 90)?
+        quebra: abre(mut abertas, tom, "quebra", ui.Rect.new(501.0, 345.0, 1500.0, 1200.0), 60)?
+        festa: abre(mut abertas, tom, "festa", ui.Rect.new(401.0, 245.0, 1100.0, 1300.0), 60)?
+        cama: abre(mut abertas, tom, "cama", ui.Rect.new(1.0, 890.0, 750.0, 620.0), 90)?
+        senta: abre(mut abertas, tom, "senta", ui.Rect.new(1061.0, 876.0, 420.0, 640.0), 360)?
+        verbos: move verbos
+        nome: cartaz(NOME, 192.0, CARTAZ, 0.004)?
+        numero_em: por_batida(NUMEROS)
+        amostras
+    }
+    let bt = relogio()
+    let seq = bloodshot.Seq.new()
+    for (n, nome) in [(0u64, "Gota"), (RESPINGO, "Respingo"), (ESCALA_REAL, "Escala"), (SOBE, "Sobe"), (PATINA, "Patina"), (AGARRA, "Agarra"), (DANCA, "Danca"), (CODIGO_CAIU, "Codigo"), (MERGE, "Merge"), (DORME, "Dorme"), (NOME_EM, "Nome"), (VOLTA, "Volta")] {
+        seq.seek(bt.beat_ns(n))
+        let _ = seq.beat(nome)
+    }
+    seq.seek(bt.beat_ns(BATIDAS))
+    let cortes: Vec<u64> = [bt.beat_ns(n) for n in [RESPINGO, ESCALA_REAL, SOBE, PATINA, AGARRA, DANCA, DANCA + 2, CODIGO_CAIU, MERGE, DORME, NOME_EM]]
+    let audio: Vec<bloodshot.AudioClip> = match som {
+        .Some(wav) => {
+            bloodshot.write_wav_i16(wav, trilha())?
+            [bloodshot.AudioClip.single(wav)]
+        }
+        .None => []
+    }
+    bloodshot.Scene<Filme> {
+        title: "pi-avatar", duration_ns: bt.beat_ns(BATIDAS), rig: move filme, geometry: move g, shaders: move banco
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio, cuts: cortes, auto_glide: true
+        whips: [bloodshot.Span { start_ns: bt.beat_ns(VOLTA), end_ns: bt.beat_ns(BATIDAS) }]
+        fonts: [bloodshot.FontSpec { slot: CARTAZ, spec: "$letras/Anton-Regular.ttf" }, bloodshot.FontSpec { slot: MONO, spec: "$letras/JetBrainsMono-Regular.ttf" }, bloodshot.FontSpec { slot: MONO_FORTE, spec: "$letras/JetBrainsMono-ExtraBold.ttf" }]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let amostras = params.integer(bloodshot.IntParam { name: "amostras", domain: .Look, initial: 40, min: 1, max: 512, help: "Raios por ponto nas cenas 3D" })?
+            let .Some(opts) = params.finish()? else { return 0u8 }
+            let som: Option<str> = if opts.uses_audio() { .Some("target/pi_avatar.wav") } else { .None }
+            let abertas = Vec.new_linear<bloodshot.VideoSource>()
+            defer { Vec.drain_with(move abertas) { move f => bloodshot.VideoSource.close(move f) } }
+            bloodshot.run_scene_cli(monta(mut abertas, "..", amostras.to_u32(), som)?, opts)
+        } catch { e => { std.sys.Stdio.eprintln("pi-avatar: ${e.detail}"); 1u8 } }
+    }
+}

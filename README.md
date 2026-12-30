@@ -1,11 +1,32 @@
 # pi-avatar
 
-Pet de mesa nativo para Windows, escrito em [Blood](https://github.com/anomalyco/blood): um avatar 3D VRM que anda pela barra de tarefas, sobe nas janelas, conversa, brinca e reage ao seu harness de agentes (CI vermelho, PR mesclado, sua vez). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo.
+[![Carmim nasce de uma gota de sangue, anda na barra de tarefas, sobe num cristal, patina, dança, defende o código e dorme](filme/laco.webp)](filme/filme.mp4)
+
+<sub>Clique para ver com som. O filme também é em Blood, feito com o [Bloodshot](https://github.com/anomalyco/bloodshot): [fontes](filme/fonte/README.md).</sub>
+
+**Uma maga de sangue que mora na sua barra de tarefas.** Ela anda, sobe nas janelas, conversa, brinca, dorme na cama de cristal dela e reage ao seu código: CI vermelho, PR mesclado, sua vez.
+
+Escrita em [Blood](https://github.com/anomalyco/blood). Sem WebView e sem Electron: um programa de 5 MB que abre em meio segundo no Windows.
+
+![Carmim conversa, sobe num pilar de cristal, mostra o cartão, brinca, guarda um arquivo, assiste a um filme, dorme e patina](blood-pet/docs/carmim.jpg)
+
+## Personagens
+
+| | |
+| --- | --- |
+| **Carmim** | A maga de sangue. O gelo dela é cristal de sangue. |
+| **Neve** | A maga de gelo, com quatro roupas. |
+| **A sua** | Qualquer VRM: arraste o arquivo até ela, ou use "Adicionar arquivo" no cartão. |
+
+A escolha fica no cartão, que abre com um clique nela.
+
+## O que tem aqui
 
 - `blood-pet/`: o pet. Como compilar, medidas e comparação no [README dele](blood-pet/README.md).
 - `rune-pet/`: o pet anterior, em Rust, com o mesmo comportamento. Fica como referência.
 - `companion/`: o cérebro e a voz, em Python. O contrato com o pet está em `companion/PROTOCOL.md`.
 - `models/avatar.vrm`: modelo de exemplo (licença MIT da pixiv, em `models/avatar.vrm.LICENSE.txt`).
+- `models/neve.vrm` e `models/carmim.vrm`: as personagens da casa, geradas por `scripts/build-neve.mjs` e `scripts/build-carmim.mjs` (origem e licença no `.LICENSE.txt` de cada uma). Os scripts dividem `vroid.mjs` (leitura, tinta e gravação), `medidas.mjs` (roupa medida no corpo) e `pano.mjs` (costura e desenho).
 - `models/roupas/`: as roupas da Neve, geradas por `scripts/build-roupas.mjs`. São refeitas quando `neve.vrm` muda. Como criar outra: `companion/PROTOCOL.md`, "Uma roupa nova".
 - `models/anim/`: biblioteca de movimentos em VRMA (CC0), gerada por `scripts/build-anim.mjs`. O `index.json` diz tipo, corpo, laço, tempos de entrada e saída, emoções, peso e alcance das mãos. Com `"arms": false`, o clipe só move tronco e cabeça: os braços ficam com o movimento de baixo. Um clipe pode trazer rosto, boca, pálpebras e objetos de luz (`props.json`); `moments.json` diz que gestos cabem em cada momento (venda, tarefa pronta, algo quebrou), e o painel e o pet leem o mesmo arquivo.
 - `poses.json`: poses e as 13 emoções. `shapes` são os traços do rosto do VRoid (sobrancelha, olho, boca); `expr` é a mistura das cinco expressões do VRM, para um modelo sem esses traços.
@@ -24,6 +45,4 @@ Para ligar o humor do pet a um harness, passe `--state-file caminho\estado.json`
 
 ## Medido
 
-RTX 4070 SUPER, contra o mesmo pet em Rust: abre em 535 ms (antes 1.188), usa 130 MB (antes 144) e 5 MB de disco (antes 29). A tabela inteira está no [README do pet](blood-pet/README.md).
-
-![brincadeiras e roupas](blood-pet/docs/brincar.jpg)
+RTX 4070 SUPER, contra o mesmo pet em Rust: abre em 535 ms (antes 1.188), usa 130 MB (antes 144) e 5 MB de disco (antes 29). A tabela inteira e as imagens lado a lado estão no [README do pet](blood-pet/README.md).

@@ -27,7 +27,7 @@ extern service Paint {
 }
 
 @derive(Copy, Eq)
-pub struct TextStyle { pub size: f32 = 12.0, pub weight: f32 = 400.0 }
+pub struct TextStyle { pub size: f32 = 12.0, pub weight: f32 = 400.0, pub mono: bool = false }
 
 @derive(Copy, Eq)
 pub enum Align { Start, Center, End }
@@ -137,6 +137,7 @@ pub fn El.flex_wrap(move e: El) -> El { El { wraps: true, ..e } }
 pub fn El.items_center(move e: El) -> El { El { items: .Center, ..e } }
 pub fn El.center(move e: El) -> El { El { items: .Center, justify: .Center, ..e } }
 pub fn El.justify_end(move e: El) -> El { El { justify: .End, ..e } }
+/// Below 0: the edge of a brush, that rough.
 pub fn El.radius(move e: El, round: f32) -> El { El { round, ..e } }
 pub fn El.filled(move e: El, fill: rika.Color) -> El { El { fill, ..e } }
 pub fn El.over(move e: El, hover: rika.Color) -> El { El { hover, ..e } }
@@ -159,7 +160,7 @@ fn measure(mut e: El, room: f32) -> (f32, f32) needs { Paint } {
     match e.kind {
         .Text => {
             let out: [f32; 3] = [0.0; 3]
-            let _ = Paint.measure(std.bytes.of_str(e.words), e.font.size, e.font.weight, inner, if e.wrap { 1 } else { 0 }, e.lines, mut out)
+            let _ = Paint.measure(std.bytes.of_str(e.words), e.font.size, if e.font.mono { e.font.weight + 1000.0 } else { e.font.weight }, inner, if e.wrap { 1 } else { 0 }, e.lines, mut out)
             w = std.f32.min(out[0], inner)
             h = out[1]
         }
@@ -402,7 +403,7 @@ pub fn draw(marks: Vec<Mark>, dx: f32, dy: f32) needs { Paint } {
         match m {
             .Box { x, y, w, h, round, fill, edge, line } => { let _ = Paint.box(x + dx, y + dy, w, h, round, four(fill), edge, four(line)) }
             .Shade { x, y, w, h, round, fall, blur, ink } => { let _ = Paint.shadow(x + dx, y + dy, w, h, round, fall, blur, four(ink)) }
-            .Words { x, y, w, words, font, wrap, lines, ink } => { let _ = Paint.text(x + dx, y + dy, w, std.bytes.of_str(words), font.size, font.weight, if wrap { 1 } else { 0 }, lines, 0, four(ink)) }
+            .Words { x, y, w, words, font, wrap, lines, ink } => { let _ = Paint.text(x + dx, y + dy, w, std.bytes.of_str(words), font.size, if font.mono { font.weight + 1000.0 } else { font.weight }, if wrap { 1 } else { 0 }, lines, 0, four(ink)) }
             .Icon { x, y, size, icon, ink } => strokes(x + dx, y + dy, size / 16.0, icon, ink)
             .Clip { x, y, w, h } => { let _ = Paint.clip(x + dx, y + dy, w, h) }
             .Unclip => { let _ = Paint.unclip() }

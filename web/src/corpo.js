@@ -20,7 +20,7 @@ const { sin, exp, random, abs, PI, min, max } = Math;
 const TRACOS = [...new Set(Object.values(poses.emotions).flatMap((e) => Object.keys(e.shapes ?? {})))];
 const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, head: [0, 0, 0], chest_pitch: 0 };
 /** Saia larga: quanto abrir os braços caídos, em radianos, para as mãos não entrarem no tecido. */
-const ABRE_BRACOS = { Neve: 0.2 };
+const ABRE_BRACOS = { Neve: 0.2, Carmim: 0.1 };
 /** Onde a mão dele faz carinho: centro acima da base da cabeça e raio, em metros. */
 const CAFUNE = { acima: 0.1, raio: 0.15 };
 /** Com ele por perto, o repouso também roda a 60 quadros por segundo; depois disso, a 30. */

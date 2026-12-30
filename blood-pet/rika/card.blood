@@ -23,22 +23,12 @@ pub enum Ask {
     Close
 }
 
-// Linear light; the web panel's palette.
-pub const BACK: rika.Color = rika.Color { r: 0.0030, g: 0.0116, b: 0.0222, a: 1.0 } // #0a1c29
-const PANE: rika.Color = rika.Color { r: 0.0056, g: 0.0296, b: 0.0561, a: 1.0 } // #113043
-const LINE: rika.Color = rika.Color { r: 0.0086, g: 0.0369, b: 0.0685, a: 1.0 } // #17364a
-const INK: rika.Color = rika.Color { r: 0.7605, g: 0.8963, b: 0.9560, a: 1.0 } // #e2f3fa
-const MUTED: rika.Color = rika.Color { r: 0.2747, g: 0.4342, b: 0.5271, a: 1.0 } // #8fb0c0
-const ACCENT: rika.Color = rika.Color { r: 0.1746, g: 0.7379, b: 1.0000, a: 1.0 } // #74dfff
-pub const AMBER: rika.Color = rika.Color { r: 1.0000, g: 0.4735, b: 0.0953, a: 1.0 } // #ffb757
-const GOOD: rika.Color = rika.Color { r: 0.1529, g: 0.6867, b: 0.3613, a: 1.0 } // #6dd7a2
-const BAD: rika.Color = rika.Color { r: 1.0000, g: 0.1912, b: 0.1746, a: 1.0 } // #ff7974
-
-const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 600.0 }
+const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 700.0, mono: true }
+const LABEL: rika.ui.TextStyle = rika.ui.TextStyle { size: 10.5, weight: 700.0, mono: true }
 const BODY: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 400.0 }
 const NAME: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 600.0 }
 const SMALL: rika.ui.TextStyle = rika.ui.TextStyle { size: 11.5, weight: 500.0 }
-const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 15.0, weight: 650.0 }
+const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 16.0, weight: 700.0, mono: true }
 
 @derive(Eq)
 pub struct CardData {
@@ -148,33 +138,38 @@ priv fn send(mut s: CardState, net: rika.companion.Link) {
 }
 
 priv fn button(press: str, image: rika.ui.Icon, on: bool) -> rika.ui.El {
-    rika.ui.row().size(32.0, 32.0).center().radius(8.0).filled(if on { AMBER } else { LINE }).over(if on { AMBER } else { PANE }).on_press(press)
-        .child(rika.ui.icon(image, 16.0).color(if on { BACK } else { ACCENT }))
+    rika.ui.row().size(32.0, 32.0).center().radius(if on { -rika.theme.BRUSH } else { 2.0 }).filled(if on { rika.theme.BLOOD } else { rika.theme.LINE }).over(if on { rika.theme.BLOOD } else { rika.theme.PANE }).on_press(press)
+        .child(rika.ui.icon(image, 16.0).color(if on { rika.theme.BACK } else { rika.theme.ACCENT }))
 }
 
 /// A tinted block with a few lines of text.
-priv fn block() -> rika.ui.El { rika.ui.col().w_full().padding(10.0).apart(3.0).radius(10.0).filled(PANE) }
+priv fn block() -> rika.ui.El { rika.ui.col().w_full().padding(10.0).apart(3.0).radius(3.0).filled(rika.theme.PANE) }
 
-priv fn heading(words: str) -> rika.ui.El { rika.ui.text(words).style(SMALL).color(MUTED).pt(2.0) }
+priv fn heading(words: str) -> rika.ui.El { rika.ui.text(words).style(LABEL).color(rika.theme.MUTED).pt(2.0) }
+
+/// Words on a stroke of blood.
+priv fn stroke(words: str, style: rika.ui.TextStyle) -> rika.ui.El {
+    rika.ui.row().px(7.0).py(2.0).radius(-rika.theme.BRUSH).filled(rika.theme.BLOOD).child(rika.ui.text(words).style(style).color(rika.theme.BACK))
+}
 
 priv fn small_button(press: str, label: str, ink: rika.Color) -> rika.ui.El {
-    rika.ui.row().px(10.0).py(5.0).most_w(CARD_WIDTH - 80.0).radius(7.0).filled(LINE).over(BACK).on_press(press)
+    rika.ui.row().px(10.0).py(5.0).most_w(CARD_WIDTH - 80.0).radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press(press)
         .child(rika.ui.text(label).style(NAME).color(ink).wrapped(3))
 }
 
 priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El {
     let open = if s.open is .Some(id) { id == todo.id } else { false }
-    let item = rika.ui.col().w_full().radius(10.0).filled(PANE).border(1.0, AMBER.alpha(if open { 0.55 } else { 0.25 }))
+    let item = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).border(1.0, rika.theme.WARN.alpha(if open { 0.55 } else { 0.25 }))
     item = item.child(
-        rika.ui.row().w_full().px(10.0).py(8.0).apart(6.0).radius(10.0).over(LINE).on_press("todo:$i")
-            .child(rika.ui.text(todo.what).style(NAME).color(INK).grows().wrapped(if open { 8 } else { 2 }))
-            .child(rika.ui.icon(if open { .Up } else { .Down }, 16.0).color(MUTED)))
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(6.0).radius(3.0).over(rika.theme.LINE).on_press("todo:$i")
+            .child(rika.ui.text(todo.what).style(NAME).color(rika.theme.INK).grows().wrapped(if open { 8 } else { 2 }))
+            .child(rika.ui.icon(if open { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     let decided = false
     for a in s.acts {
         if a.0 != todo.id { continue }
         let (words, ink) = match a.1 {
-            .Sending => ("Enviando", MUTED),
-            .Done { ok, text } => (text.clone(), if ok { GOOD } else { AMBER }),
+            .Sending => ("Enviando", rika.theme.MUTED),
+            .Done { ok, text } => (text.clone(), if ok { rika.theme.GOOD } else { rika.theme.WARN }),
         }
         decided = match a.1 { .Sending => true, .Done { ok, .. } => ok }
         item = item.child(rika.ui.text(words).style(BODY).color(ink).wrapped(0).px(10.0).pb(8.0))
@@ -183,54 +178,54 @@ priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El 
     if !open || decided { return item }
 
     let more = rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0)
-    if todo.next.len() > 0 { more = more.child(rika.ui.text(todo.next).style(BODY).color(MUTED).wrapped(8)) }
+    if todo.next.len() > 0 { more = more.child(rika.ui.text(todo.next).style(BODY).color(rika.theme.MUTED).wrapped(8)) }
     if todo.choices.len() > 0 {
         let choices = rika.ui.row().w_full().flex_wrap().apart(6.0)
-        for k in 0..todo.choices.len() { choices = choices.child(small_button("choice:$i:$k", todo.choices[k], ACCENT)) }
+        for k in 0..todo.choices.len() { choices = choices.child(small_button("choice:$i:$k", todo.choices[k], rika.theme.ACCENT)) }
         more = more.child(choices)
     }
-    let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(INK)
+    let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
     field.hint = "Outra resposta, Enter envia"
-    field.hint_ink = MUTED
-    field.caret_ink = ACCENT
-    more = more.child(rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(8.0).filled(BACK).child(field))
+    field.hint_ink = rika.theme.MUTED
+    field.caret_ink = rika.theme.ACCENT
+    more = more.child(rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).child(field))
     more = more.child(
         rika.ui.row().w_full().apart(6.0).pt(2.0)
-            .child(small_button("feito:$i", "Já fiz", GOOD))
+            .child(small_button("feito:$i", "Já fiz", rika.theme.GOOD))
             .child(rika.ui.el().grows())
-            .child(small_button("retirar:$i", "Retirar", MUTED)))
+            .child(small_button("retirar:$i", "Retirar", rika.theme.MUTED)))
     item.child(more)
 }
 
 priv fn tone(name: str) -> rika.Color {
-    match name { "good" => GOOD, "warn" => AMBER, "bad" => BAD, _ => INK }
+    match name { "good" => rika.theme.GOOD, "warn" => rika.theme.WARN, "bad" => rika.theme.BAD, _ => rika.theme.INK }
 }
 
 /// What his web panel shows, in the same order. A section the board does not bring is not there.
 priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
     let out: Vec<rika.ui.El> = []
     if board.hands is .Some(hands) {
-        let now = block().border(1.0, AMBER)
+        let now = block().border(1.0, rika.theme.WARN)
             .child(rika.ui.row().w_full().items_center().apart(8.0)
-                .child(rika.ui.text("Mexendo no seu PC").style(NAME).color(AMBER).grows())
-                .child(small_button("halt", "Parar", AMBER)))
-            .child(rika.ui.text(hands.task).style(NAME).color(INK).wrapped(2))
-        if hands.step.len() > 0 { now = now.child(rika.ui.text(hands.step).style(BODY).color(MUTED).wrapped(2)) }
-        out.push(now.child(rika.ui.text("Esc duas vezes também para.").style(SMALL).color(MUTED)))
+                .child(rika.ui.text("Mexendo no seu PC").style(NAME).color(rika.theme.WARN).grows())
+                .child(small_button("halt", "Parar", rika.theme.WARN)))
+            .child(rika.ui.text(hands.task).style(NAME).color(rika.theme.INK).wrapped(2))
+        if hands.step.len() > 0 { now = now.child(rika.ui.text(hands.step).style(BODY).color(rika.theme.MUTED).wrapped(2)) }
+        out.push(now.child(rika.ui.text("Esc duas vezes também para.").style(SMALL).color(rika.theme.MUTED)))
     }
     if board.title.len() > 0 {
-        let now = block().child(rika.ui.text(board.title).style(NAME).color(INK).wrapped(2))
-        if board.step.len() > 0 { now = now.child(rika.ui.text(board.step).style(BODY).color(MUTED).wrapped(2)) }
+        let now = block().child(rika.ui.text(board.title).style(NAME).color(rika.theme.INK).wrapped(2))
+        if board.step.len() > 0 { now = now.child(rika.ui.text(board.step).style(BODY).color(rika.theme.MUTED).wrapped(2)) }
         out.push(now)
     }
     if board.todo.len() > 0 {
-        let list = rika.ui.col().w_full().apart(6.0).child(heading("Precisa de você"))
+        let list = rika.ui.col().w_full().apart(6.0).child(heading("PRECISA DE VOCÊ"))
         for i in 0..board.todo.len() { list = list.child(todo_item(s, i, board.todo[i])) }
         out.push(list)
     } else if board.pending > 0 {
         let waiting = if board.pending == 1 { "1 coisa espera você" } else { "${board.pending} coisas esperam você" }
-        out.push(rika.ui.row().w_full().px(10.0).py(7.0).radius(10.0).border(1.0, AMBER.alpha(0.5)).over(PANE).on_press("panel")
-            .child(rika.ui.text(waiting).style(NAME).color(AMBER)))
+        out.push(rika.ui.row().w_full().px(10.0).py(7.0).radius(3.0).border(1.0, rika.theme.WARN.alpha(0.5)).over(rika.theme.PANE).on_press("panel")
+            .child(rika.ui.text(waiting).style(NAME).color(rika.theme.WARN)))
     }
     if board.agents.len() > 0 {
         let team = block()
@@ -238,11 +233,11 @@ priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
             let a: view rika.protocol.Agent = board.agents[i]
             team = team.child(
                 rika.ui.row().w_full().apart(8.0)
-                    .child(rika.ui.text(a.name).style(NAME).color(ACCENT).most_w(110.0).truncate())
-                    .child(rika.ui.text(if a.task.len() == 0 { a.step.clone() } else { a.task.clone() }).style(BODY).color(INK).truncate().grows()))
+                    .child(rika.ui.text(a.name).style(NAME).color(rika.theme.ACCENT).most_w(110.0).truncate())
+                    .child(rika.ui.text(if a.task.len() == 0 { a.step.clone() } else { a.task.clone() }).style(BODY).color(rika.theme.INK).truncate().grows()))
         }
-        if board.agents.len() > AGENTS_SHOWN { team = team.child(rika.ui.text("e mais ${board.agents.len() - AGENTS_SHOWN}").style(BODY).color(MUTED)) }
-        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Equipe")).child(team))
+        if board.agents.len() > AGENTS_SHOWN { team = team.child(rika.ui.text("e mais ${board.agents.len() - AGENTS_SHOWN}").style(BODY).color(rika.theme.MUTED)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("EQUIPE")).child(team))
     }
     if board.today.figures.len() > 0 || board.today.note.len() > 0 {
         let today = block()
@@ -250,33 +245,33 @@ priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
             let figures = rika.ui.row().w_full().flex_wrap().gaps(8.0, 18.0)
             for f in board.today.figures {
                 let value = if f.value.as_str() is .Some(v) { v.clone() } else { rika.protocol.json_text(f.value) }
-                figures = figures.child(rika.ui.col().child(rika.ui.text(value).style(FIGURE).color(tone(f.tone))).child(rika.ui.text(f.label).style(SMALL).color(MUTED)))
+                figures = figures.child(rika.ui.col().child(rika.ui.text(value).style(FIGURE).color(tone(f.tone))).child(rika.ui.text(f.label).style(SMALL).color(rika.theme.MUTED)))
             }
             today = today.child(figures)
         }
-        if board.today.note.len() > 0 { today = today.child(rika.ui.text(board.today.note).style(BODY).color(MUTED).wrapped(3)) }
-        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Hoje")).child(today))
+        if board.today.note.len() > 0 { today = today.child(rika.ui.text(board.today.note).style(BODY).color(rika.theme.MUTED).wrapped(3)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("HOJE")).child(today))
     }
     if board.quota.len() > 0 {
         let bars = block().apart(6.0)
         for q in board.quota {
             let used = std.f32.clamp(q.used, 0.0, 100.0)
-            let ink = if used >= 90.0 { BAD } else if used >= 75.0 { AMBER } else { ACCENT }
+            let ink = if used >= 90.0 { rika.theme.BAD } else if used >= 75.0 { rika.theme.WARN } else { rika.theme.INK }
             bars = bars.child(
                 rika.ui.row().w_full().items_center().apart(8.0)
-                    .child(rika.ui.text(q.name).style(BODY).color(INK).truncate().wide(110.0))
-                    .child(rika.ui.row().grows().high(6.0).radius(3.0).filled(LINE).child(rika.ui.el().w_frac(used / 100.0).high(6.0).radius(3.0).filled(ink)))
-                    .child(rika.ui.row().wide(36.0).justify_end().child(rika.ui.text("${std.f32.round_ties_even(q.used).to_i32()}%").style(SMALL).color(MUTED))))
+                    .child(rika.ui.text(q.name).style(BODY).color(rika.theme.INK).truncate().wide(110.0))
+                    .child(rika.ui.row().grows().high(6.0).radius(1.0).filled(rika.theme.LINE).child(rika.ui.el().w_frac(used / 100.0).high(6.0).radius(1.0).filled(ink)))
+                    .child(rika.ui.row().wide(36.0).justify_end().child(rika.ui.text("${std.f32.round_ties_even(q.used).to_i32()}%").style(SMALL).color(rika.theme.MUTED))))
         }
-        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Cota")).child(bars))
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("COTA")).child(bars))
     }
     if board.links.len() > 0 {
         let links = rika.ui.row().w_full().flex_wrap().apart(6.0)
-        for i in 0..board.links.len() { links = links.child(small_button("link:$i", board.links[i].name, ACCENT)) }
-        out.push(rika.ui.col().w_full().apart(6.0).child(heading("Telas")).child(links))
+        for i in 0..board.links.len() { links = links.child(small_button("link:$i", board.links[i].name, rika.theme.ACCENT)) }
+        out.push(rika.ui.col().w_full().apart(6.0).child(heading("TELAS")).child(links))
     }
-    if s.data.said.len() > 0 { out.push(rika.ui.text(s.data.said).style(BODY).color(INK).wrapped(4)) }
-    if s.data.heard is .Some(heard) { out.push(rika.ui.text("Você: $heard").style(BODY).color(MUTED).wrapped(2)) }
+    if s.data.said.len() > 0 { out.push(rika.ui.text(s.data.said).style(BODY).color(rika.theme.INK).wrapped(4)) }
+    if s.data.heard is .Some(heard) { out.push(rika.ui.text("Você: $heard").style(BODY).color(rika.theme.MUTED).wrapped(2)) }
     out
 }
 
@@ -284,41 +279,41 @@ priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
 priv fn character_section(s: CardState) -> rika.ui.El {
     let name = ""
     for c in s.data.characters { if c.stem == s.data.character { name = c.name.clone() } }
-    let section = rika.ui.col().w_full().radius(10.0).filled(PANE).child(
-        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(10.0).over(LINE).on_press("choose")
-            .child(rika.ui.text("Personagem").style(BODY).color(MUTED))
-            .child(rika.ui.text(name).style(NAME).color(INK).truncate().grows())
-            .child(rika.ui.icon(if s.choosing { .Up } else { .Down }, 16.0).color(MUTED)))
+    let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose")
+            .child(rika.ui.text("Personagem").style(BODY).color(rika.theme.MUTED))
+            .child(rika.ui.text(name).style(NAME).color(rika.theme.INK).truncate().grows())
+            .child(rika.ui.icon(if s.choosing { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing { return section }
     let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
-    for c in s.data.characters { list = list.child(small_button("who:${c.stem}", c.name, if c.stem == s.data.character { AMBER } else { ACCENT })) }
-    list = list.child(small_button("who-add", "Adicionar arquivo .vrm…", INK)).child(small_button("who-folder", "Abrir pasta", INK))
+    for c in s.data.characters { list = list.child(small_button("who:${c.stem}", c.name, if c.stem == s.data.character { rika.theme.WARN } else { rika.theme.ACCENT })) }
+    list = list.child(small_button("who-add", "Adicionar arquivo .vrm…", rika.theme.INK)).child(small_button("who-folder", "Abrir pasta", rika.theme.INK))
     section.child(list)
 }
 
 priv fn view_of(s: CardState) -> rika.ui.El {
     let nothing = rika.protocol.Board {}
     let board = if s.data.board is .Some(b) { b.clone() } else { nothing }
-    let (status, light) = if !s.data.connected { ("sem conexão", MUTED) } else {
+    let (status, light) = if !s.data.connected { ("sem conexão", rika.theme.MUTED) } else {
         match board.state {
-            .Trabalhando => ("trabalhando", ACCENT),
-            .Esperando => ("esperando você", AMBER),
-            .SemSinal => ("sem sinal", AMBER),
-            .Livre => ("livre", MUTED),
+            .Trabalhando => ("trabalhando", rika.theme.ACCENT),
+            .Esperando => ("esperando você", rika.theme.WARN),
+            .SemSinal => ("sem sinal", rika.theme.WARN),
+            .Livre => ("livre", rika.theme.MUTED),
         }
     }
     let header = rika.ui.row().w_full().items_center().apart(8.0)
-        .child(rika.ui.el().size(8.0, 8.0).radius(4.0).filled(light))
-        .child(rika.ui.text("Rika").style(TITLE).color(INK))
-        .child(rika.ui.text(status).style(BODY).color(MUTED).grows())
+        .child(stroke("RIKA", TITLE))
+        .child(rika.ui.el().size(7.0, 7.0).radius(3.5).filled(light))
+        .child(rika.ui.text(status).style(BODY).color(rika.theme.MUTED).grows())
         .child(button("mode", if s.data.big { .Small } else { .Big }, false))
     if board.panel.len() > 0 { header = header.child(button("panel", .Panel, false)) }
 
-    let card = rika.ui.col().w_full().most_h(CARD_HEIGHT - 2.0 * MARGIN).gives().padding(14.0).apart(10.0).radius(16.0).filled(BACK).border(1.0, LINE)
+    let card = rika.ui.col().w_full().most_h(CARD_HEIGHT - 2.0 * MARGIN).gives().padding(14.0).apart(10.0).radius(4.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
         .shadow(3.0, 10.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
         .on_press("card")
         .child(header)
-    if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(AMBER).wrapped(3)) }
+    if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(rika.theme.WARN).wrapped(3)) }
     if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
     let all = sections(s, board)
     if all.len() > 0 {
@@ -326,16 +321,16 @@ priv fn view_of(s: CardState) -> rika.ui.El {
         for one in move all { inside = inside.child(one) }
         card = card.child(rika.ui.col().w_full().scrolls("sections").child(inside))
     }
-    if s.data.mic is .Failed { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(AMBER)) }
-    if s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(AMBER)) }
+    if s.data.mic is .Failed { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.WARN)) }
+    if s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(rika.theme.WARN)) }
 
     let on = s.data.mic is .On
-    let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(INK)
+    let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
     field.hint = if on { "Ouvindo você" } else { "Escreva para a Rika" }
-    field.hint_ink = MUTED
-    field.caret_ink = ACCENT
+    field.hint_ink = rika.theme.MUTED
+    field.caret_ink = rika.theme.ACCENT
     card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
-        .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(8.0).filled(PANE).child(field))
+        .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.PANE).child(field))
         .child(button("mic", .Mic, on)))
     rika.ui.col().w_full().h_full().padding(MARGIN).justify_end().child(card)
 }
