@@ -551,14 +551,14 @@ priv fn vert_general_vec(ring: [u8], pitch: u64, mask: u64, weights: [i32], win:
 priv fn vert_row_dispatch(ring: [u8], pitch: u64, mask: u64, plan: view FilterPlan, y: u32, mut dst: [u8], unpremul: bool) {
     let win = plan.windows[y.to_u64()]
     let weights = plan.weights.view_of()
-    let s = win.start; let c = win.count; let off = win.offset.to_u64()
+    let s = win.start; let c = win.count; let off = win.offset.to_u64(); let n = dst.len()
     if c == 1 && weights[off] == 4194304 {
         let o0 = ring_off(s, pitch, mask)
-        let _ = std.slice.copy_bytes(mut dst, ring[o0..o0 + pitch])
+        let _ = std.slice.copy_bytes(mut dst, ring[o0..o0 + n])
     } else if (plan.mode == .Down2 || plan.mode == .Down3) && plan.int_sym && y >= plan.int_lo && y < plan.int_hi {
         if c == 2 && weights[off] == 2_097_152 {
             let o0 = ring_off(s, pitch, mask); let o1 = ring_off(s + 1, pitch, mask)
-            vert_box2_vec(ring[o0..o0 + pitch], ring[o1..o1 + pitch], mut dst)
+            vert_box2_vec(ring[o0..o0 + n], ring[o1..o1 + n], mut dst)
         } else if c == 4 || c == 8 || c == 12 {
             let o0 = ring_off(s, pitch, mask)
             let o_a = [o0; 6]; let o_b = [o0; 6]; let ws = [0i32; 6]
@@ -603,7 +603,7 @@ priv fn can_vert_up2_pair(plan: view FilterPlan, y: u32) -> bool {
 }
 
 priv fn vert_up2_pair_dispatch(
-    ring: [u8], pitch: u64, mask: u64, plan: view FilterPlan, y: u32,
+    ring: [u8], pitch: u64, n: u64, mask: u64, plan: view FilterPlan, y: u32,
     mut dst: [u8], d0_off: u64, d1_off: u64,
 ) {
     let win = plan.windows[y.to_u64()]
@@ -611,18 +611,25 @@ priv fn vert_up2_pair_dispatch(
     let s = win.start; let off = win.offset.to_u64()
     if plan.int_count == 2 {
         let o0 = ring_off(s, pitch, mask); let o1 = ring_off(s + 1, pitch, mask)
-        vert_up2_2_vec(ring[o0..o0 + pitch], ring[o1..o1 + pitch], weights[off], weights[off + 1], mut dst, d0_off, d1_off, pitch)
+        vert_up2_2_vec(
+            ring[o0..o0 + n], ring[o1..o1 + n], weights[off], weights[off + 1],
+            mut dst, d0_off, d1_off, n,
+        )
     } else if plan.int_count == 4 {
         let o0 = ring_off(s, pitch, mask); let o1 = ring_off(s + 1, pitch, mask)
         let o2 = ring_off(s + 2, pitch, mask); let o3 = ring_off(s + 3, pitch, mask)
-        vert_up2_4_vec(ring[o0..o0 + pitch], ring[o1..o1 + pitch], ring[o2..o2 + pitch], ring[o3..o3 + pitch], weights[off], weights[off + 1], weights[off + 2], weights[off + 3], mut dst, d0_off, d1_off, pitch)
+        vert_up2_4_vec(
+            ring[o0..o0 + n], ring[o1..o1 + n], ring[o2..o2 + n], ring[o3..o3 + n],
+            weights[off], weights[off + 1], weights[off + 2], weights[off + 3],
+            mut dst, d0_off, d1_off, n,
+        )
     } else {
         vert_up2_6_vec(
             ring,
             ring_off(s, pitch, mask), ring_off(s + 1, pitch, mask), ring_off(s + 2, pitch, mask),
             ring_off(s + 3, pitch, mask), ring_off(s + 4, pitch, mask), ring_off(s + 5, pitch, mask),
             weights[off], weights[off + 1], weights[off + 2], weights[off + 3], weights[off + 4], weights[off + 5],
-            mut dst, d0_off, d1_off, pitch,
+            mut dst, d0_off, d1_off, n,
         )
     }
 }

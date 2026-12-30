@@ -155,6 +155,21 @@ priv fn png_chunk_in_bounds(chunk: PngChunk, data: [u8]) -> bool {
         && data.len - chunk.payload - chunk.len >= 4
 }
 
+priv fn png_chunk_has_tag(chunk: PngChunk, data: [u8], tag: [u8; 4]) -> bool {
+    png_chunk_in_bounds(chunk, data) && data[chunk.payload - 4..chunk.payload].eq(tag)
+}
+
+priv fn png_color_channels(color: u8, depth: u8) -> u8 fails { Error } {
+    let valid = match color {
+        0 => depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16,
+        2 | 4 | 6 => depth == 8 || depth == 16,
+        3 => depth == 1 || depth == 2 || depth == 4 || depth == 8,
+        _ => false,
+    }
+    if !valid { fail .Unsupported }
+    match color { 0 | 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => fail .Unsupported }
+}
+
 pub fn png_chunk(data: [u8], at: u64) -> PngChunk fails { Error } {
     require(data, at, 8)?
     let len = be32(data, at).to_u64()
@@ -182,14 +197,7 @@ priv fn png_ihdr(data: [u8], caps: Caps) -> (Header, u8, u8, u8) fails { Error }
     let color = data[25]
     let interlace = data[28]
     if data[26] != 0 || data[27] != 0 || interlace > 1 { fail Error.Malformed }
-    let valid_depth = match color {
-        0 => depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16,
-        2 | 4 | 6 => depth == 8 || depth == 16,
-        3 => depth == 1 || depth == 2 || depth == 4 || depth == 8,
-        _ => false,
-    }
-    if !valid_depth { fail Error.Unsupported }
-    let channels: u8 = match color { 0 | 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 }
+    let channels = png_color_channels(color, depth)?
     (new_header(.Png, w, h, channels, color == 4 || color == 6, caps)?, depth, color, interlace)
 }
 
@@ -300,44 +308,153 @@ priv fn gif_skip_subblocks(data: [u8], mut at: u64, caps: Caps, mut blocks: u64)
     }
 }
 
-priv fn bmp_header(data: [u8], caps: Caps) -> Header fails { Error } {
-    require(data, 0, 26)?
-    let dib = le32(data, 14)
-    let pixel_offset = le32(data, 10)
+@derive(Copy)
+priv struct BmpLayout {
+    priv header: Header,
+    priv dib: u32,
+    priv bits: u32,
+    priv compression: u32,
+    priv alpha_mask: u32,
+    priv top_down: bool,
+    priv metadata_end: u64,
+    priv pixel_offset: u64,
+}
+
+priv fn bmp_parse_layout(
+    data: [u8],
+    dib_off: u64,
+    explicit_offset: Option<u64>,
+    caps: Caps,
+) -> BmpLayout fails { Error } {
+    require(data, dib_off, 12)?
+    let dib = le32(data, dib_off)
     if dib == 12 {
-        if pixel_offset < 26 || pixel_offset.to_u64() > data.len { fail Error.Malformed }
-        let w = le16(data, 18)
-        let h = le16(data, 20)
-        if le16(data, 22) != 1 { fail Error.Malformed }
-        let bits = le16(data, 24)
-        if bits != 1 && bits != 4 && bits != 8 && bits != 24 { fail Error.Unsupported }
-        return new_header(.Bmp, w, h, if bits == 24 { 3 } else { 1 }, false, caps)?
+        let metadata_end = dib_off + 12
+        if explicit_offset is .Some(po) && (po < metadata_end || po > data.len()) {
+            fail .Malformed
+        }
+        let w = le16(data, dib_off + 4)
+        let h = le16(data, dib_off + 6)
+        if le16(data, dib_off + 8) != 1 { fail .Malformed }
+        let bits = le16(data, dib_off + 10)
+        if bits != 1 && bits != 4 && bits != 8 && bits != 24 { fail .Unsupported }
+        let pixel_offset = match explicit_offset {
+            .Some(po) => po,
+            .None => {
+                let pal = if bits <= 8 { (1u64 << bits.to_u64()) * 3 } else { 0 }
+                require(data, metadata_end, pal)?
+                metadata_end + pal
+            },
+        }
+        let header = new_header(.Bmp, w, h, if bits == 24 { 3 } else { 1 }, false, caps)?
+        return BmpLayout {
+            header, dib, bits, compression: 0, alpha_mask: 0,
+            top_down: false, metadata_end, pixel_offset,
+        }
     }
     if dib != 40 && dib != 52 && dib != 56 && dib != 108 && dib != 124 {
-        fail Error.Unsupported
+        fail .Unsupported
     }
-    require(data, 0, 14 + dib.to_u64())?
-    let compression = le32(data, 30)
-    let header_bytes = if dib == 40 && compression == 3 { 66 } else { 14 + dib }
-    require(data, 0, header_bytes.to_u64())?
-    if pixel_offset < header_bytes || pixel_offset.to_u64() > data.len { fail Error.Malformed }
-    let raw_w = le32(data, 18)
-    let raw_h = le32(data, 22)
-    if raw_w == 0 || raw_w > 0x7fffffff || raw_h == 0 || raw_h == 0x80000000 { fail Error.Malformed }
+    require(data, dib_off, dib.to_u64())?
+    let compression = le32(data, dib_off + 16)
+    let is_bitfields = compression == 3 || compression == 6
+    let extra_masks: u64 = if dib == 40 && compression == 3 {
+        12
+    } else if dib == 40 && compression == 6 {
+        16
+    } else {
+        0
+    }
+    let metadata_end = dib_off + dib.to_u64() + extra_masks
+    require(data, dib_off, dib.to_u64() + extra_masks)?
+    if explicit_offset is .Some(po) && (po < metadata_end || po > data.len()) {
+        fail .Malformed
+    }
+    let raw_w = le32(data, dib_off + 4)
+    let raw_h = le32(data, dib_off + 8)
+    if raw_w == 0 || raw_w > 0x7fffffff || raw_h == 0 || raw_h == 0x80000000 { fail .Malformed }
     let w = raw_w
-    let h = if raw_h > 0x7fffffff { (~raw_h) + 1 } else { raw_h }
-    if le16(data, 26) != 1 { fail Error.Malformed }
-    let bits = le16(data, 28)
+    let top_down = raw_h > 0x7fffffff
+    let h = if top_down { (~raw_h) + 1 } else { raw_h }
+    if le16(data, dib_off + 12) != 1 { fail .Malformed }
+    let bits = le16(data, dib_off + 14)
     if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 && bits != 24 && bits != 32 {
-        fail Error.Unsupported
+        fail .Unsupported
     }
-    if compression > 3 { fail Error.Unsupported }
-    if (compression == 1 && bits != 8) || (compression == 2 && bits != 4) { fail Error.Unsupported }
-    if compression == 3 && bits != 16 && bits != 32 { fail Error.Unsupported }
-    if raw_h > 0x7fffffff && compression != 0 && compression != 3 { fail Error.Malformed }
-    let alpha = compression == 3 && dib >= 56 && (bits == 16 || bits == 32) && le32(data, 66) != 0
+    if compression > 3 && compression != 6 { fail .Unsupported }
+    if compression == 6 && dib == 52 { fail .Unsupported }
+    if (compression == 1 && bits != 8) || (compression == 2 && bits != 4) { fail .Unsupported }
+    if is_bitfields && bits != 16 && bits != 32 { fail .Unsupported }
+    if top_down && compression != 0 && compression != 3 { fail .Malformed }
+    // Per MSDN, the high byte of 32-bit BI_RGB is unused even on V4/V5 headers;
+    // only BI_BITFIELDS (dib >= 56) and BI_ALPHABITFIELDS carry an alpha mask.
+    let has_alpha_slot = (compression == 6 && (dib == 40 || dib >= 56))
+        || (compression == 3 && dib >= 56)
+    let alpha_mask = if has_alpha_slot && (bits == 16 || bits == 32) {
+        le32(data, dib_off + 52)
+    } else {
+        0
+    }
+    let alpha = alpha_mask != 0
     let channels: u8 = if bits >= 16 { if alpha { 4 } else { 3 } } else { 1 }
-    new_header(.Bmp, w, h, channels, alpha, caps)?
+    let header = new_header(.Bmp, w, h, channels, alpha, caps)?
+    let pixel_offset = match explicit_offset {
+        .Some(po) => po,
+        .None => {
+            let colors_used = le32(data, dib_off + 32)
+            let entries: u64 = if bits <= 8 {
+                let maximum = 1u32 << bits
+                let n = if colors_used == 0 { maximum } else { colors_used }
+                if n > maximum { fail .Malformed }
+                n.to_u64()
+            } else {
+                colors_used.to_u64()
+            }
+            let pal_bytes = entries * 4
+            require(data, metadata_end, pal_bytes)?
+            let po = metadata_end + pal_bytes
+            // Windows-synthesized CF_DIBV5 may repeat the 12-byte RGB masks after the 124-byte
+            // header when converting from CF_DIB or CF_BITMAP.
+            if dib == 124 && compression == 3 && colors_used == 0 {
+                let stride = bmp_row_stride(w, bits)
+                // Stop before an in-bounds trailing MBED/LINK profile so profile bytes cannot
+                // trigger a false-positive 12-byte skip when leading pixels match the RGB masks.
+                let cs = le32(data, dib_off + 56)
+                let p_off = le32(data, dib_off + 112).to_u64()
+                let p_sz = le32(data, dib_off + 116).to_u64()
+                let avail = data.len() - dib_off
+                let has_prof = (cs == 0x4d42_4544 || cs == 0x4c49_4e4b) && p_sz > 0
+                let end = if has_prof && p_off >= po - dib_off && p_off <= avail
+                    && p_sz <= avail - p_off
+                {
+                    dib_off + p_off
+                } else {
+                    data.len()
+                }
+                let rem = end - po
+                if h.to_u64() <= rem / stride {
+                    let px_bytes = stride * h.to_u64()
+                    // Allow >= 12 spare bytes so GlobalSize rounding slack or a trailing
+                    // embedded V5 color profile does not prevent skipping the duplicate masks.
+                    if rem - px_bytes >= 12
+                        && std.bytes.eq(data[po..po + 12], data[dib_off + 40..dib_off + 52])
+                    {
+                        po += 12
+                    }
+                }
+            }
+            po
+        },
+    }
+    BmpLayout {
+        header, dib, bits, compression, alpha_mask, top_down, metadata_end, pixel_offset,
+    }
+}
+
+priv fn bmp_header(data: [u8], caps: Caps) -> Header fails { Error } {
+    require(data, 0, 26)?
+    let pixel_offset = le32(data, 10).to_u64()
+    bmp_parse_layout(data, 14, .Some(pixel_offset), caps)?.header
 }
 
 priv fn webp_source(data: [u8], caps: Caps) -> Source fails { Error } {

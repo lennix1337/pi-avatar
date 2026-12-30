@@ -1,7 +1,7 @@
 ﻿# Baixa o Blood na versão deste programa para `blood-pet/.blood`. Não mexe no PATH nem no registro.
 $ErrorActionPreference = 'Stop'
-$versao = '0.0.26'
-$sha = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
+$versao = '0.0.27'
+$sha = '38552892462cdf22eb3e1cf50a91ad9946105e298c2b87b2864ae0acc6eb0051'
 $dir = Join-Path (Split-Path $PSScriptRoot) '.blood'
 if (Test-Path "$dir\$versao.ok") { "Blood $versao em $dir"; exit }
 $zip = Join-Path ([IO.Path]::GetTempPath()) "blood-$versao.zip"

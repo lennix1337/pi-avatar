@@ -31,11 +31,12 @@ priv fn ppm_number(data: [u8], mut cursor: PpmCursor) -> u32 fails { Error } {
     while cursor.at < data.len() {
         let c = data[cursor.at]
         if ppm_space(c) || c == '#' { break }
-        if !std.text.is_ascii_digit(c) || cursor.at - start >= 10 { fail Error.Malformed }
+        if !std.text.is_ascii_digit(c) { fail Error.Malformed }
         n = n * 10 + (c - '0').to_u64()
+        if n > 0xffffffff { fail Error.Malformed }
         cursor.at += 1
     }
-    if cursor.at == start || n > 0xffffffff { fail Error.Malformed }
+    if cursor.at == start { fail Error.Malformed }
     n.to_u32()
 }
 

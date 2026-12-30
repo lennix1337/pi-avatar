@@ -20,17 +20,18 @@ pub fn next_candidate_size(previous: CandidateSize) -> CandidateSize {
 }
 
 priv fn has_transparency(source: view Image) -> bool {
-    let columns = if source.w < 64 { source.w } else { 64 }
-    let rows = if source.h < 64 { source.h } else { 64 }
-    let transparent: u32 = 0
-    for row in 0..rows {
-        let y = ((2 * row.to_u64() + 1) * source.h.to_u64() / (2 * rows.to_u64())).to_u32()
-        for column in 0..columns {
-            let x = ((2 * column.to_u64() + 1) * source.w.to_u64() / (2 * columns.to_u64())).to_u32()
-            if source.pixels[(y.to_u64() * source.w.to_u64() + x.to_u64()) * 4 + 3] < 250 { transparent += 1 }
+    let total = source.pixels.len() / 4
+    let limit = total / 20
+    let transparent: u64 = 0
+    for i in 0..total {
+        if source.pixels[i * 4 + 3] < 250 {
+            transparent += 1
+            if transparent > limit { return true }
+        } else if total - 1 - i <= limit - transparent {
+            return false
         }
     }
-    transparent * 100 > columns * rows * 5
+    false
 }
 
 priv fn jpeg_under_limit(source: view Image, qualities: [u32], budget: u64) -> Option<Vec<u8>> fails { Error } {
