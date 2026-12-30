@@ -376,7 +376,10 @@ pub fn State.draw_ice(mut s: State, lib: rika.motion.Library, bone: str -> Optio
 pub fn State.draw_crew(mut s: State, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
     if s.crew.is_empty() { return }
     s.crew.feel(bone)
+    let first = out.len()
     s.crew.draw(s.view, mut out)
+    // A spirit is known by its colour: her magic does not change it.
+    for i in first..out.len() { if out[i].matter == 0.0 { out[i].matter = -1.0 } }
 }
 
 /// How high the edge is that she sits or lies on, in metres of her world.

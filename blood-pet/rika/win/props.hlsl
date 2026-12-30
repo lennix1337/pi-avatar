@@ -14,7 +14,7 @@ cbuffer Frame : register(b0) {
 };
 
 struct VsIn { float3 position : P; float4 color : C; float matter : M; };
-// `matter`: 0 light, 1 ice, 2 snow.
+// `matter`: 0 light, 1 ice, 2 snow, -1 light that keeps its colour.
 struct VsOut { float4 pos : SV_Position; float4 color : C; float3 world : W; nointerpolation float matter : M; };
 
 [RootSignature(ROOT)]
@@ -108,6 +108,6 @@ float4 fs_prop(VsOut i) : SV_Target {
         float3 q = i.world + float3(stand.xy, 0.0);
         if (i.matter > 1.5) color = snow(color, q, facet); else color = ice(color, q, facet, v);
     }
-    if (stand.w > 0.5) color.rgb = warmed(color.rgb);
+    if (stand.w > 0.5 && i.matter > -0.5) color.rgb = warmed(color.rgb);
     return float4(color.rgb * color.a, color.a);
 }
