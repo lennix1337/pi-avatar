@@ -516,13 +516,13 @@ int32_t rk_props(const void *v, size_t n) { uint64_t at; if (!n) return 1; uint8
 
 /// As `Shot` in `renderer.blood`.
 typedef struct {
-    float camera[16], strip_camera[16], far_camera[16], light[16], stand[4], frost[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before;
+    float camera[16], strip_camera[16], far_camera[16], light[16], stand[4], frost[4], mood[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before;
 } Shot;
 typedef struct { float view_proj[16], stand[4], frost[4], window[4], light[16], pixel[4]; } FrameU;
 static void frame(const Shot *s, const float *camera, float a, float b, float c, float d) {
     uint64_t at; FrameU *u = (FrameU *)room(sizeof *u, &at); if (!u) return;
     memcpy(u->view_proj, camera, 64); memcpy(u->stand, s->stand, 16); memcpy(u->frost, s->frost, 16); u->window[0] = a; u->window[1] = b; u->window[2] = c; u->window[3] = d;
-    memcpy(u->light, s->light, 64); u->pixel[0] = 1 / max(s->region[3], 1.0f);
+    memcpy(u->light, s->light, 64); u->pixel[0] = 1 / max(s->region[3], 1.0f); u->pixel[1] = s->mood[0]; u->pixel[2] = s->mood[1];
     ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(g.cl, ROOT_FRAME, at);
 }
 static void look_at(float x, float y, float w, float h) {
