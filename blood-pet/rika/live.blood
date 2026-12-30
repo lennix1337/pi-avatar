@@ -409,7 +409,7 @@ pub fn State.draw_crew(mut s: State, bone: str -> Option<(rika.V3, rika.Q, f32)>
     if s.crew.is_empty() && !s.familiar.is_here() { return }
     let first = out.len()
     if s.familiar.is_here() {
-        s.familiar.feel(bone)
+        s.familiar.feel(s.view.mix, bone)
         s.familiar.draw(s.view, mut out)
     }
     if !s.crew.is_empty() {
@@ -568,7 +568,7 @@ const HEAD_JOINT: f32 = 1.42
 /// The canvas goes with the frame that draws her there: `last_canvas` tells the loop what it has shown.
 pub fn State.place(mut s: State) {
     let ice = if s.has_ice() { s.pet.ice().beyond(s.ice_place(), s.view.half, s.view.top) } else { [0.0f32; 4] }
-    let crew = if s.familiar.is_here() && s.view.mix == 0.0 { [0.35f32, 0.35, 0.1, 0.0] } else { s.crew.beyond() }
+    let crew = if s.familiar.is_here() && s.view.mix == 0.0 { [0.45f32, 0.45, 0.15, 0.0] } else { s.crew.beyond() }
     let swing = s.blender.swings()
     // It passes nearer to him than she stands, and there it is larger.
     for i in 0..3u64 { swing[i] *= 1.28 }

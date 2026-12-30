@@ -107,9 +107,16 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - A hand that rests on the other stays on top of it, measured by the surface and not by the center (`THICK`, `BROAD`), and does not switch places while they touch. Without this, the fingers sink in.
 - The elbow is a hinge: it bends only toward the front of the arm. The clip says where the hand and elbow are. The engine rotates the arm at the shoulder until its back is at the corner (`hinged` in `blood-pet/rika/body.blood`). Without this, the bone's tip sticks out on the wrong side and the elbow looks like a sausage. `--check-body` counts the ones that bend sideways.
 - Arm bent behind the head: the hand goes to the top of the head, not to the nape. With the wrist at shoulder height, the two bones overlap and become a flipper.
-- The panel follows the same rules in `web/src/solido.js`, the clothing ones in `web/src/medida.js` and the little pets' drawing in `web/src/bichinho.js`. If you change a number in the pet, change it there too.
+- The panel follows the same rules in `web/src/solido.js`, the clothing ones in `web/src/medida.js` and the movement of the small creatures in `web/src/bichinho.js` and `web/src/bichopose.js`. If you change a number in the pet, change it there too.
 - In a one-handed gesture, the other hand stays where it was: the clip does not carry that arm (`unused` in `scripts/anim/act.mjs`). Passing in front of the body, the forearm opens to the side; pointed at the viewer, it disappears behind the hand (`seen`).
 - Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the tip outward at the elbow. Every mesh goes through `jointed`, and the elbow bends only forward.
+
+### Small creatures
+- They are drawn by the same light, line and shade as she is, from models of their own (`scripts/build-familiars.mjs`). A flat drawing beside her looks like a sticker.
+- The head is about half of the height, with the eyes low in it and far apart. At the size in use only the ears, the eyes, the light belly or mask, and the tail or wings are left: each needs a tone of its own.
+- Fur is a few large tufts that end in a point, on cheeks, ears, chest and tail. Their shading leans to that of the shape below, or each one looks like a scale.
+- The bumps of the face are drawn and not shaded, as on her.
+- A pale mask with a skin tone makes a monkey of a bat; mauve does not.
 
 ### Clothes and body are separate
 - Each character carries in her file the measurements of the skin under the clothes (`asset.extras.form`): the same points of the base model, in the same order. The outfit carries the measurements of the body it was cut on.
