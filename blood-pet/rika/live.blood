@@ -545,7 +545,8 @@ pub fn State.place(mut s: State) {
     // Turned about his hand, what is far from it goes far to the side.
     let hung = s.pet.snapshot()
     let grip = hung.hand.1 / s.view.k + s.view.lens.floor
-    let wide = std.f32.sin(std.f32.max(hung.swing.abs(), (hung.swing + hung.trail).abs())) * std.f32.max(s.view.top - grip, grip)
+    let far = std.f32.max(hung.swing.abs(), (hung.swing + hung.trail).abs())
+    let wide = (if far > 1.57 { 1.0 } else { std.f32.sin(far) }) * std.f32.max(s.view.top - grip, grip)
     s.stream.reach_beyond([
         std.f32.max(std.f32.max(std.f32.max(ice[0], crew[0]), swing[0] - s.view.half), wide), std.f32.max(std.f32.max(std.f32.max(ice[1], crew[1]), swing[1] - s.view.half), wide),
         std.f32.max(std.f32.max(ice[2], crew[2]), if swing[2] > 0.0 { HEAD_JOINT + swing[2] - s.view.top } else { 0.0 }), std.f32.max(ice[3], crew[3]),
@@ -1122,7 +1123,7 @@ pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika
             bends.turns[0] = rika.Q.rz(late * 0.35).mul(bends.turns[0])
             bends.turns[9] = rika.Q.rz(-late * 0.35).mul(bends.turns[9])
             for thigh in [1u64, 5] { bends.turns[thigh] = rika.Q.rz(late * 0.65).mul(bends.turns[thigh]) }
-            for up in [12u64, 13] { bends.turns[up] = rika.Q.rz(-pose.tilt * 0.3).mul(bends.turns[up]) }
+            for up in [12u64, 13] { bends.turns[up] = rika.Q.rz(-std.f32.sin(pose.tilt) * 0.3).mul(bends.turns[up]) }
             pose.clip = .Some(bends)
         }
     }

@@ -311,7 +311,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             if was_drag && s.is_big() {
                 s.stream.drop()
                 rika.companion.send_poke(w.net, .Drop)
-                s.moments.dropped()
+                if !s.pet.is_thrown() { s.moments.dropped() }
             } else if was_drag {
                 let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
                 s.scale = scale
@@ -320,7 +320,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 s.pet.sync_window_candidates(s.cached_candidates)
                 s.pet.end_drag_with_candidates(s.cached_candidates)
                 rika.companion.send_poke(w.net, .Drop)
-                s.moments.dropped()
+                if !s.pet.is_thrown() { s.moments.dropped() }
             } else if e.data == 0 {
                 if s.crew.tap() is .Some(id) { rika.companion.send(w.net, rika.protocol.crewtap_line(id)) } else if e.clicks == 1 {
                     let .Some(p) = press else { return }

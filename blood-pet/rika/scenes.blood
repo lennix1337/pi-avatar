@@ -311,7 +311,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         else if what.starts_with("quiet ") { s.pet.tire() }
                         else if what.starts_with("over ") { rika.parcel.sees_file(mut s, what == "over 1") }
                         else if what.starts_with("hand ") {}
-                        // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`.
+                        // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`.
                         else if what.starts_with("click ") { s.touch(w.lib, if what == "click head" { "poke_head" } else if what == "click feet" { "poke_feet" } else { "poke" }) }
                         else if what == "double" { s.touch(w.lib, "poke_double") }
                         else if what == "grab" { s.drag_active = true; s.pet.start_drag(x, y - 150.0) }
@@ -319,6 +319,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                             let p: Vec<str> = [v.clone() for v in what.split(" ")]
                             s.pet.move_drag(x + rika.live.number(p, 1, 0).to_f32(), y - 150.0 + rika.live.number(p, 2, 0).to_f32())
                         }
+                        else if what.starts_with("comes down ") { s.pet.comes_down = what[11..what.len()].clone() }
                         else if what == "drop" { s.drag_active = false; s.pet.end_drag_with_candidates([]) }
                         else if what == "busy typing" { s.typed_at = now.to_f64() }
                         else if what.starts_with("busy ") { s.told.busy = if what == "busy call" { "call" } else { "full" } }
