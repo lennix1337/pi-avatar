@@ -10,8 +10,8 @@ const TIP = [0.012, 0.007];
 const BLUNT = 0.013;
 
 /**
- * The arms of the VRoid samples are a fifth too long for the way she is drawn: hanging, her elbow has to be at her waist and her wrist where her legs
- * begin. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
+ * The arms of the VRoid samples follow the textbook: hanging, the wrist is where the legs begin. She is drawn with shorter ones, about 0.8 of that on the
+ * sheets she is measured against; this is half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
  */
 const ARM = 0.9, [SHOULDER, WRIST] = [0.081, 0.546];
 const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
