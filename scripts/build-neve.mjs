@@ -7,6 +7,7 @@
 // front hair and the fair skin. The outfit, plait, hair ornaments and ears are made here, and every texture is repainted.
 import { add, clamp, cross, dot, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, strands as drawStrands, subset, writeVrm } from "./vroid.mjs";
+import { figure } from "./figura.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -156,25 +157,25 @@ const FACE_PARTS = [0.5, 0, 1, 1];
 const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
 const FACE = {
-  blend: [["Fcl_MTH_Fun", 0.26], ["Fcl_BRW_Fun", 0.3]],
-  eye: { wide: 1.12, high: 1.10, slant: 0.05, up: 0, apart: -1.6, brow: 4.5, crease: 5.2 },
-  mouth: 0.66, jaw: { high: 0.92, narrow: 0.23, tip: 1.2 },
+  blend: [["Fcl_MTH_Fun", 0.16]],
+  eye: { wide: 1.06, high: 1.06, slant: 0.085, brow: 3.0 },
+  mouth: { narrow: 0.62, down: 8 },
+  // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
+  cheeks: [[1.0], [0.99], [0.97], [0.95], [0.945], [0.97], [1]],
   iris: {
-    wide: 1.06, high: 1.30, up: 2.4, pupil: [0.24, 0.36],
-    colours: { night: "#170a3a", rim: "#22104f", dark: "#3f1f9a", body: "#6d3fe0", light: "#a97bff", glow: "#f0b8ff", spark: "#ffe9ff", ray: "#d9b8ff", second: "#8fd8ff" },
-    light: (rx, ry) => `<ellipse cx="${-rx * 0.36}" cy="${-ry * 0.42}" rx="2.6" ry="2.3" transform="rotate(-24 ${-rx * 0.36} ${-ry * 0.42})" fill="#fff"/><circle cx="${rx * 0.46}" cy="${ry * 0.36}" r="1.15" fill="#fff"/><circle cx="${rx * 0.22}" cy="${-ry * 0.60}" r=".7" fill="#fff" fill-opacity=".9"/>`,
+    wide: 1, high: 1.1, up: 0.3, size: [11.2, 13.4], pupil: 0.20,
+    colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
+    light: (rx, ry) => `<ellipse cx="${-rx * 0.62}" cy="${-ry * 0.50}" rx="2.9" ry="3.0" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.6 -.5l-.7 1.9l-2.5 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#1a1138", tip: "#6a4bb8", sheen: "#6d56a8", low: "#4a3878", thick: 3.7, wing: [6.6, 2.6], lowFrom: 0.40,
-    tufts: [[0.72, 2.2, 1.4, 0.026], [0.88, 3.0, 2.8, 0.030]], below: [[0.62, 1.7, 0.4], [0.76, 2.2, 1.0], [0.89, 2.4, 1.7]],
+    colour: "#35293a", thick: 3.0, wing: [5.6, 0.2], outer: 0.70, points: [0.36, 0.46],
+    hairs: [[0.05, 3.4, -2.6, 0.95], [0.16, 3.6, -2.6, 0.95], [0.30, 2.2, -1.4, 0.7], [0.93, 1.8, 3.4, 0.9]],
+    above: [[[30.5, 84.6], [33.6, 86.3], [37.0, 86.7]], [[43.5, 86.4], [45.2, 88.2], [45.8, 89.8]]],
   },
-  brow: { colour: "#6b609e", light: "#a9a0d0", thick: 1.9, arch: 2.4, tilt: -2.2 },
-  white: { colour: "#f7f4fc", shade: "#c6bce2", corner: "#eaa0b0" },
-  mouthLine: { wide: 13, y: 19.4, smile: 1.3 },
-  skin: {
-    line: "#b5625a", mouth: "#7a2f3c", lip: "#f08a92", lid: "#e99a9c", lidMuch: 0.22, nose: 43.0,
-    blush: { colour: "#ff7d90", much: 0.36, at: [44, 44.5], size: [15, 7.5], marks: [-3.4, 0, 3.4], line: "#f2667c" },
-  },
+  brow: { colour: "#94829f", thick: 1.6, arch: 2.4, tilt: -2.2 },
+  white: { colour: "#fbf9fc", shade: "#d3c8dd" },
+  mouthLine: { thick: 0.95, strokes: [[[-11.2, 12.6], [-7.6, 10.9], [-3.4, 10.1]], [[3.4, 10.1], [7.6, 10.9], [11.2, 12.6]]] },
+  skin: { ink: "#4a3238", nose: 36, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 {
@@ -828,7 +829,7 @@ paint.belt = await png(sharp(svg(1024, 128, `<defs>${linearGradient("g", [[0, "#
 const textures = Object.keys(paint);
 const texture = (name) => ({ index: textures.indexOf(name) });
 const material = materials(texture);
-const SKIN = { shade: "#fad6d3", outlineColour: "#7a4034", shift: 0.15, twoSided: false };
+const SKIN = { shade: "#efcfcb", outlineColour: "#4a3238", shift: 0.15, twoSided: false };
 const CLOTH = { outline: 0.0007, outlineColour: "#1d1645", shift: 0.05, toony: 0.7, shade: "#cfc6e8" };
 const HAIR = { shade: "#cbc4e6", outline: 0.0005, outlineColour: "#4a4378", shift: -0.05, toony: 0.5 };
 const shared = {
@@ -837,7 +838,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { ...SKIN, outline: 0.0008, outlineMap: "faceOutline" }),
+  face: material("Face", "face", { ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   bodice: material("Bodice", "bodice", CLOTH),
   frillSkirt: material("FrillSkirt", "frillSkirt", CLOTH),
@@ -887,4 +888,6 @@ const meshes = [
   { name: "Hair", parts: [...frontHair.map((p) => ({ ...crop(p, HAIR_A), material: LILAC_LOCKS.has(p) ? "hairLilac" : "hairFront" })), ...wear(plaits, "plait"), ...wear(pins, "pins"), ...wear(backHair.map((p) => crop(p, HAIR_B)), "hairBack")] },
 ];
 
+const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.90, waist: 0.95, bust: 0.010 });
+for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames });

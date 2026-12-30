@@ -6,6 +6,7 @@
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, lerp, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, svg, unit } from "./pano.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
+import { figure } from "./figura.mjs";
 import { paintFace, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -236,27 +237,29 @@ const FACE_PARTS = [0.5, 0, 1, 1];
 const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
-  blend: [["Fcl_MTH_Fun", 0.22], ["Fcl_BRW_Angry", 0.10], ["Fcl_BRW_Fun", 0.10], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.13, high: 0.98, slant: 0.13, up: 0, apart: -1.6, brow: 5.0, crease: 5.4 },
-  mouth: 0.72, jaw: { high: 0.95, narrow: 0.25, tip: 0.8 },
+  blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
+  eye: { wide: 1.07, high: 0.97, slant: 0.05, brow: 1.0 },
+  mouth: { narrow: 0.84, down: 7 },
+  // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
+  cheeks: [[0.94], [0.92], [0.90], [0.895], [0.91], [0.955], [1]],
   iris: {
-    wide: 1.02, high: 1.22, up: 2.6, pupil: [0.22, 0.44],
-    colours: { night: "#1f0209", rim: "#2a030c", dark: "#6e0718", body: "#b80f2a", light: "#f0344c", glow: "#ff8f7d", spark: "#ffd2b8", ray: "#ff9f97", second: "#ff8fa6" },
+    wide: 1, high: 1.08, up: 0.5, size: [11.2, 12.8], pupil: 0.16,
+    colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
     // The light in her eye is a drop.
-    light: (rx, ry) => `${[[-0.32, -0.40, 2.1, 14], [0.42, 0.42, 0.9, 14]].map(([x, y, r, turn]) => `<path transform="translate(${rx * x} ${ry * y}) rotate(${turn}) scale(${r})" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/>`).join("")}<circle cx="${rx * 0.30}" cy="${-ry * 0.56}" r=".7" fill="#ffd9dc"/>`,
+    light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#17090d", tip: "#8f0d26", sheen: "#7a2233", low: "#3a141b", thick: 4.0, wing: [8.0, 5.4], lowFrom: 0.42,
-    tufts: [[0.74, 2.6, 1.8, 0.026], [0.90, 3.6, 3.2, 0.030]], below: [[0.66, 1.8, 0.7], [0.80, 2.4, 1.3], [0.92, 2.6, 2.0]],
+    colour: "#1d1013", thick: 3.3, wing: [5.6, -2.2], outer: 0.74, points: [0.30, 0.38, 0.46],
+    hairs: [[0.06, 3.0, -2.8, 1.0], [0.20, 4.2, -2.4, 1.0], [0.38, 4.6, -0.8, 1.0], [0.58, 4.8, 1.6, 1.0], [0.78, 3.8, 3.4, 1.05], [0.93, 1.8, 4.2, 1.0]],
+    above: [[[27.5, 84.0], [33.5, 86.6], [41.0, 87.2], [47.5, 86.4]]],
   },
-  brow: { colour: "#1d1114", light: "#5a3c42", thick: 2.0, arch: 1.7, tilt: 2.4 },
-  white: { colour: "#f5eef0", shade: "#cdb4c1", corner: "#e08a90" },
-  mouthLine: { wide: 14.5, y: 19.0, smile: 1.5 },
-  skin: {
-    line: "#a04a50", mouth: "#5e1a26", lip: "#d2283f", lid: "#c4566a", lidMuch: 0.24, nose: 42.6,
-    blush: { colour: "#f0606e", much: 0.26, at: [44, 45], size: [15, 7], marks: [-3.2, 0, 3.2], line: "#e0505f" },
-    more: `<circle cx="52.5" cy="-50.5" r="0.62" fill="#4a1a22"/>`,
+  brow: { colour: "#3b2a2e", thick: 1.5, arch: 1.4, tilt: 0.6 },
+  white: { colour: "#fbf7f7", shade: "#d9c4c8" },
+  mouthLine: {
+    thick: 1.15, strokes: [[[-17.5, 14.6], [-12, 10.4], [-5.5, 8.2], [-1.6, 7.8]], [[1.6, 7.8], [5.5, 8.2], [12, 10.4], [17.5, 14.6]]],
+    lip: { colour: "#e2606a", spark: 5.6, shape: "M-12 -10.2C-7 -7.6 7 -7.6 12 -10.2C8 -4.6 4 -3.2 0 -3.2C-4 -3.2 -8 -4.6 -12 -10.2Z" },
   },
+  skin: { ink: "#3c1a20", nose: 34.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 
@@ -755,7 +758,7 @@ const strokes = (w, h, count, along = true) => Array.from({ length: count }, () 
 // ---------------------------------------------------------------- materials
 const textures = Object.keys(paint);
 const material = materials((name) => ({ index: textures.indexOf(name) }));
-const SKIN = { shade: "#f0c3c6", outlineColour: "#5a2530", shift: 0.15, twoSided: false };
+const SKIN = { shade: "#ebc6c6", outlineColour: "#3c1a20", shift: 0.15, twoSided: false };
 // The outline of the ink is a dark crimson: a line on white, a rim on black.
 const CLOTH = { outline: 0.0007, outlineColour: "#43121d", shift: 0.05, toony: 0.7, shade: "#a89ca1" };
 const RED = { ...CLOTH, shade: "#b9808c", outline: 0 };
@@ -767,7 +770,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { ...SKIN, outline: 0.0008, outlineMap: "faceOutline" }),
+  face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
   coat: material("Coat", "coat", { ...CLOTH, outline: 0 }),
@@ -820,6 +823,8 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(small.filter((p) => p.skin[0][0][0] === HEAD), "small"),
   ] },
 ];
+const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 0.98, ankles: 0.90, waist: 0.93, bust: 0.016 });
+for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 writeVrm(output, {
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt.
