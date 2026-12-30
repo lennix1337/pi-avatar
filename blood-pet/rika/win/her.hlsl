@@ -1,7 +1,8 @@
 // Her, what she takes off while she changes, and the way down to her place on the canvas.
-#define ROOT "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), RootConstants(num32BitConstants=1, b2), SRV(t0), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), " \
+#define ROOT "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), RootConstants(num32BitConstants=1, b2), SRV(t0), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), DescriptorTable(SRV(t3)), " \
   "StaticSampler(s0, filter=FILTER_ANISOTROPIC, maxAnisotropy=8, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_WRAP), " \
-  "StaticSampler(s1, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP)"
+  "StaticSampler(s1, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP), " \
+  "StaticSampler(s2, filter=FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, comparisonFunc=COMPARISON_LESS_EQUAL, borderColor=STATIC_BORDER_COLOR_OPAQUE_WHITE, addressU=TEXTURE_ADDRESS_BORDER, addressV=TEXTURE_ADDRESS_BORDER)"
 
 cbuffer Frame : register(b0) {
     column_major float4x4 view_proj;
@@ -11,17 +12,44 @@ cbuffer Frame : register(b0) {
     float4 frost;
     // xy: the part of the source in use; z: opacity; w: half a pixel in source texels.
     float4 window;
+    // From the world to what the light sees of her.
+    column_major float4x4 light;
+    // x: one over how many pixels tall she is on the canvas.
+    float4 pixel;
 };
 
-cbuffer Look : register(b1) { float4 base_color; float4 shade_color; float4 emissive; float shading_toony; float shading_shift; uint has_emissive_tex; float alpha_cutoff; };
-// 0 what she wears, 1 what she is taking off.
-cbuffer Which : register(b2) { uint old; };
+cbuffer Look : register(b1) { float4 base_color; float4 shade_color; float4 emissive; float shading_toony; float shading_shift; uint has_emissive_tex; float alpha_cutoff;
+    // Her drawn line: its colour, and how wide it is in metres.
+    float4 ink;
+    // What it is made of: one of the KIND_ below.
+    uint kind; float3 spare; };
+#define KIND_CLOTH 0u
+#define KIND_SKIN 1u
+#define KIND_FACE 2u
+#define KIND_HAIR 3u
+#define KIND_EYE 4u
+#define KIND_LASH 5u
+#define KIND_METAL 6u
+// `old`: 0 what she wears, 1 what she is taking off. The rest says what is being drawn of her.
+cbuffer Which : register(b2) { uint which; };
+#define old (which & 1u)
+#define PASS (which >> 1)
+#define PASS_LINE 1u
+#define PASS_LIGHT 2u
+#define PASS_THROUGH 3u
 struct Joint { column_major float4x4 m; };
 StructuredBuffer<Joint> joints : register(t0);
 Texture2D<float4> base_tex : register(t1);
 Texture2D<float4> emissive_tex : register(t2);
 SamplerState wrap8 : register(s0);
+Texture2D<float> light_map : register(t3);
 SamplerState clamp1 : register(s1);
+SamplerComparisonState nearer : register(s2);
+
+// To the camera, which is far enough for one direction to do.
+float3 pixel_eye() { return -normalize(view_proj[3].xyz); }
+// To where her light comes from.
+float3 key_way() { return -normalize(light[2].xyz); }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
 struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; };
@@ -31,8 +59,19 @@ VsOut vs_main(VsIn v) {
     float4x4 m = joints[v.joints.x].m * v.weights.x + joints[v.joints.y].m * v.weights.y + joints[v.joints.z].m * v.weights.z + joints[v.joints.w].m * v.weights.w;
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
-    o.pos = mul(view_proj, world);
     o.normal = normalize(mul((float3x3)m, v.normal));
+    if (PASS == PASS_LIGHT) {
+        // Her face stands back: it shades her neck, and her nose does not shade her cheek.
+        if (kind == KIND_FACE) world.xyz -= key_way() * 0.026;
+        o.pos = mul(light, world);
+        o.uv = v.uv; o.at = world.xyz;
+        return o;
+    }
+    // Small as she may be, the line keeps most of a pixel.
+    if (PASS == PASS_LINE) world.xyz += o.normal * max(ink.w, 1.1 * pixel.x * dot(view_proj[3], world) / length(view_proj[1].xyz));
+    o.pos = mul(view_proj, world);
+    // Her brows and lashes come forward through the hair that falls over them, and through nothing thicker.
+    if (PASS == PASS_THROUGH) { float4 near = mul(view_proj, float4(world.xyz + pixel_eye() * 0.035, 1)); o.pos.z = near.z / near.w * o.pos.w; }
     o.uv = v.uv;
     o.at = world.xyz;
     return o;
@@ -80,6 +119,18 @@ float4 climb(float3 at) {
     return float4(c, saturate(ice * 0.94 + edge));
 }
 
+// How much of the light reaches a point: 0 behind something of hers, 1 in the open.
+float reached(float3 at, float3 n, float away) {
+    float4 p = mul(light, float4(at + n * away + key_way() * 0.002, 1));
+    float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    float size, h; light_map.GetDimensions(size, h);
+    float sum = 0;
+    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) sum += light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) / size, p.z);
+    return smoothstep(0.30, 0.70, sum / 9.0);
+}
+
+// As it is painted for a drawing: a light tone and a shade tone with a clean edge between them, never grey, what stands
+// before the light throws its own shade, and a thread of light on the side it comes from.
 float4 shade(VsOut i, bool front) {
     float3 n = normalize(i.normal);
     if (!front) n = -n;
@@ -88,14 +139,31 @@ float4 shade(VsOut i, bool front) {
     float alpha = s.a * base_color.a;
     if (alpha < alpha_cutoff) discard;
     float3 lit = s.rgb * base_color.rgb;
-    float3 dark = lit * shade_color.rgb;
-    // Studio lighting: key + fill + ambient.
-    float feather = max(0.001, 1.0 - shading_toony);
-    float key = smoothstep(-shading_shift - feather, -shading_shift + feather, dot(n, normalize(float3(1.2, 2.2, 2.0))));
-    float fill = saturate(dot(n, normalize(float3(-1.5, 1.2, 1.0))) * 0.5 + 0.5);
-    // MToon-style blend between shade and lit with gentle key/fill/ambient illumination
-    float3 c = lerp(dark, lit, key) * (float3(0.78, 0.78, 0.80) + 0.24 * key + float3(0.08, 0.10, 0.13) * fill);
-    if (has_emissive_tex) c += glow * emissive.rgb;
+    float3 eye = pixel_eye();
+    float facing = saturate(dot(n, eye));
+    float key = 1.0;
+    float3 c = lit;
+    if (kind != KIND_EYE && kind != KIND_LASH) {
+        float ndl = dot(n, key_way());
+        float feather = max(0.012, 0.16 * (1.0 - shading_toony));
+        float turned = smoothstep(-feather, feather, ndl + shading_shift);
+        key = min(turned, reached(i.at, n, kind == KIND_FACE ? 0.0015 : 0.004));
+        float3 dark = lit * shade_color.rgb;
+        // Where the edge runs over skin the blood shows through it.
+        if (kind == KIND_SKIN || kind == KIND_FACE) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
+        // A second, deeper tone far from the light, where nothing comes back from around her.
+        dark *= lerp(0.86, 1.0, smoothstep(-0.62, -0.50, ndl + 0.35 * n.y));
+        c = lerp(dark, lit, key);
+        if (kind == KIND_HAIR) c += glow * emissive.rgb * (0.18 + 0.82 * key) * smoothstep(0.25, 0.75, facing);
+        if (kind == KIND_METAL) {
+            // Metal is a band of dark between two of light.
+            float m = dot(reflect(-eye, n), normalize(float3(0.25, 0.85, 0.45)));
+            c = c * lerp(0.62, 1.0, smoothstep(-0.25, 0.05, m)) + lit * 0.9 * smoothstep(0.80, 0.88, m) * (0.3 + 0.7 * key);
+        }
+        float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
+        c += (lit * 0.55 + 0.10) * edge * (kind == KIND_FACE ? 0.25 : 0.6) * (0.35 + 0.65 * key);
+    }
+    if (has_emissive_tex && kind != KIND_HAIR) c += glow * emissive.rgb;
     if (frost.y > 0.0) {
         float4 ice = climb(i.at);
         c = lerp(c, ice.rgb * (0.82 + 0.2 * key), ice.a);
@@ -106,7 +174,19 @@ float4 shade(VsOut i, bool front) {
 float4 fs_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target { return float4(shade(i, front).rgb, 1); }
 // BLEND materials (iris, eye highlight), premultiplied for the transparent window.
 [RootSignature(ROOT)]
-float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); return float4(c.rgb * c.a, c.a); }
+float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); if (PASS == PASS_THROUGH) c.a *= 0.42; return float4(c.rgb * c.a, c.a); }
+// Her line has the colour of what it closes, much deeper.
+[RootSignature(ROOT)]
+float4 fs_line(VsOut i) : SV_Target {
+    float4 s = base_tex.Sample(wrap8, i.uv);
+    if (s.a * base_color.a < alpha_cutoff) discard;
+    float3 c = lerp(ink.rgb, s.rgb * base_color.rgb * shade_color.rgb * 0.30, 0.35);
+    if (frost.y > 0.0) { float4 ice = climb(i.at); c = lerp(c, ice.rgb, ice.a); }
+    return float4(c, 1);
+}
+// What the light sees of her: only where she is.
+[RootSignature(ROOT)]
+void fs_light(VsOut i) { if (base_tex.Sample(wrap8, i.uv).a * base_color.a < alpha_cutoff) discard; }
 
 // High-quality 4-tap supersample downsample blit from 2x offscreen target into the final window target.
 struct Blit { float4 pos : SV_Position; float2 uv : UV; };

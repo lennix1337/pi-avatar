@@ -198,16 +198,21 @@ export function strands(random, w, h, count, colour, opacity, top = 0, bottom = 
 
 // ---------------------------------------------------------------- materials
 export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-/** `texture` gives the place of a picture in the file by its name. */
-export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
+/**
+ * `texture` gives the place of a picture in the file by its name. `made`: cloth, skin, face, hair, eye, lash or metal, for the light of the pet.
+ * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
+ */
+export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, light, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
   return {
     name,
+    ...(made && { extras: { made } }),
+    ...(light && { emissiveTexture: texture(light) }),
     alphaMode: alpha,
     ...(alpha === "MASK" && { alphaCutoff: 0.5 }),
     doubleSided: twoSided,
     pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture(map), metallicFactor: 0, roughnessFactor: 0.9 },
     ...(normal && { normalTexture: { ...texture(normal), scale: 1 } }),
-    emissiveFactor: [0, 0, 0],
+    emissiveFactor: light ? [1, 1, 1] : [0, 0, 0],
     extensions: {
       KHR_materials_unlit: {},
       VRMC_materials_mtoon: {

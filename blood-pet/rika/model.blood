@@ -79,6 +79,11 @@ pub struct Material {
     pub has_emissive_tex: u32
     /// 0 unless the material is `MASK`.
     pub alpha_cutoff: f32
+    /// Her drawn line: its colour, and how wide it is in metres.
+    pub ink: [f32; 4]
+    /// What it is made of, as `her.hlsl` numbers it.
+    pub kind: u32
+    pub spare: [f32; 3]
 }
 
 @derive(Copy)
@@ -470,8 +475,22 @@ priv fn texture(v: std.json.Value, key: str) -> Option<u64> {
     if rika.list(v, key, "index") is .Some(i) { i.as_u64() } else { .None }
 }
 
+/// What a material is made of. Her builders name it by hand in `extras`; the name of the material says it of the models that came before.
+priv fn kind_of(m: std.json.Value) -> u32 {
+    let made = if rika.list(m, "extras", "made") is .Some(v) { v.as_str() ?? "" } else { "" }
+    let name = rika.name_of(m, "name")
+    if made == "cloth" { return 0 }
+    if made == "skin" || name == "Body" { return 1 }
+    if made == "face" || name == "Face" { return 2 }
+    if made == "hair" || name.starts_with("Hair") && !name.starts_with("HairPin") || name == "Plait" { return 3 }
+    if made == "eye" || name == "Iris" || name == "EyeHighlight" || name == "FaceParts" { return 4 }
+    if made == "lash" || name == "LashAndBrow" { return 5 }
+    if made == "metal" { return 6 }
+    0
+}
+
 priv fn material(m: std.json.Value) -> VrmMaterial {
-    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0 }
+    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0, ink: [0.0; 4], kind: kind_of(m), spare: [0.0; 3] }
     let base: Option<u64> = .None
     if m.get_view("pbrMetallicRoughness") is .Some(p) {
         if p.get_view("baseColorFactor") is .Some(c) { if c.len() == 4 { u.base_color = [rika.item(c, 0), rika.item(c, 1), rika.item(c, 2), rika.item(c, 3)] } }
@@ -486,6 +505,10 @@ priv fn material(m: std.json.Value) -> VrmMaterial {
         u.shade_color = [s.x, s.y, s.z, 1.0]
         u.shading_toony = rika.real(t, "shadingToonyFactor", 0.9)
         u.shading_shift = rika.real(t, "shadingShiftFactor", -0.05)
+        if rika.name_of(t, "outlineWidthMode") == "worldCoordinates" {
+            let c = rika.vec3(t, "outlineColorFactor", rika.ZERO)
+            u.ink = [c.x, c.y, c.z, rika.real(t, "outlineWidthFactor", 0.0)]
+        }
     }
     let mode = rika.name_of(m, "alphaMode")
     if mode == "MASK" { u.alpha_cutoff = rika.real(m, "alphaCutoff", 0.5) }
