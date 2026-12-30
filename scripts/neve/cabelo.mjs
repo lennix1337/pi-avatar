@@ -225,18 +225,18 @@ export function hair({ bone, springs, lie }) {
     front.push(lock({ line: fall([[0.103, 1.36, 0.032], [0.106, 1.30, 0.044], [0.122, 1.225, 0.062], [0.138, 1.150, 0.086], [0.126, 1.080, 0.112], [0.138, m > 0 ? 1.045 : 1.02, 0.120]]), wide: 0.0048, full: 0.5, root: 0.2, taper: 1, rows: 24, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.022), thick: 0.003, band: false, loose: looseFrom(0.04, 5, { stiffness: 0.55, radius: 0.012 }) }));
   }
 
-  // ---- the fringe: a long lock between her eyes, others that part to the sides
+  // ---- the fringe: a long lock between her eyes, others that part to the sides and end above them: she often bends her head, and her eyes must show then too
   {
     const face = (x, y, lift = 0) => [x, y, SKULL[2] + FRONT * sqrt(max(0.05, 1 - (x / 0.112) ** 2)) + lift - 0.10 * max(0, 1.40 - y)];
     const FRINGE = [["A_J_Sec_Hair1_01", 1.430], ["A_J_Sec_Hair2_01", 1.385], ["A_J_Sec_Hair2_01_end", 1.330]];
     const skin = chain(FRINGE.map(([n]) => n), FRINGE.map(([, y]) => face(0, y)), { hitRadius: 0.0107, stiffness: 1.1, gravityPower: 0, gravityDir: [0, -1, 0], dragForce: 0.4 });
     // `x0`: where it crosses the hairline; then points of the fall; half width; lift.
     const bangs = [
-      { x0: -0.010, fall: [[-0.015, 1.424], [-0.011, 1.396], [0.003, 1.368]], wide: 0.0235, lift: 0.0062 },
-      { x0: 0.020, fall: [[0.023, 1.426], [0.024, 1.408], [0.016, 1.392]], wide: 0.0200, lift: 0.0050 },
-      { x0: -0.040, fall: [[-0.043, 1.424], [-0.040, 1.404], [-0.028, 1.386]], wide: 0.0215, lift: 0.0050 },
-      { x0: 0.050, fall: [[0.055, 1.424], [0.058, 1.400], [0.048, 1.379]], wide: 0.0230, lift: 0.0056 },
-      { x0: -0.066, fall: [[-0.072, 1.422], [-0.073, 1.400], [-0.064, 1.381]], wide: 0.0205, lift: 0.0056 },
+      { x0: -0.010, fall: [[-0.015, 1.424], [-0.011, 1.401], [0.002, 1.376]], wide: 0.0235, lift: 0.0062 },
+      { x0: 0.020, fall: [[0.023, 1.426], [0.024, 1.413], [0.017, 1.400]], wide: 0.0200, lift: 0.0050 },
+      { x0: -0.040, fall: [[-0.043, 1.424], [-0.041, 1.411], [-0.031, 1.398]], wide: 0.0215, lift: 0.0050 },
+      { x0: 0.050, fall: [[0.055, 1.424], [0.060, 1.409], [0.053, 1.394]], wide: 0.0230, lift: 0.0056 },
+      { x0: -0.066, fall: [[-0.072, 1.422], [-0.075, 1.408], [-0.069, 1.394]], wide: 0.0205, lift: 0.0056 },
       { x0: 0.076, fall: [[0.085, 1.418], [0.090, 1.385], [0.086, 1.350], [0.075, 1.320]], wide: 0.0190, lift: 0.0046 },
       { x0: -0.084, fall: [[-0.090, 1.415], [-0.093, 1.380], [-0.087, 1.340], [-0.075, 1.306]], wide: 0.0190, lift: 0.0046 },
     ];
