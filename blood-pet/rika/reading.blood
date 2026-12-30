@@ -1,0 +1,94 @@
+/// What Windows itself knows of his screen, with no model and nothing sent: the words on it and what is playing.
+namespace rika.reading
+
+@derive(Eq)
+pub struct Playing {
+    pub title: str = ""
+    pub artist: str = ""
+    /// The program that plays it, as Windows names it.
+    pub from: str = ""
+}
+
+pub fn Playing.is_music(p: Playing) -> bool {
+    p.from.contains("spotify") || p.from.contains("music") || p.artist.ends_with("- Topic") || p.artist.ends_with("VEVO") || lower(p.title).contains("official")
+}
+
+/// `str::to_lowercase`: one letter becomes two, all the others one.
+pub fn lower(s: str) -> str { if s.contains("İ") { std.text.lower(s.replace("İ", "i\u{307}")) } else { std.text.lower(s) } }
+
+/// Up to `n` letters of it: `chars().take(n)`.
+pub fn first(s: str, n: u64) -> str {
+    let left = n
+    for (i, _) in s.char_indices() {
+        if left == 0 { return s[0..i].clone() }
+        left -= 1
+    }
+    s.clone()
+}
+
+/// What Windows left ready, taken from the C side, which forgets it.
+priv fn taken(size: i64) -> Vec<u8> needs { Sys } {
+    if size <= 0 { return [] }
+    let out: Vec<u8> = Vec.filled(size.to_u64(), 0)
+    Sys.take(mut out)
+    out
+}
+
+priv struct Reader { bytes: Vec<u8>, at: u64 }
+priv fn Reader.number(mut r: Reader) -> i32 {
+    let v = std.bytes.load_u32_le(r.bytes, r.at)
+    r.at += 4
+    v.to_i32()
+}
+priv fn Reader.text(mut r: Reader) -> str {
+    let n = r.number().to_u64()
+    let s = std.text.from_utf8_lossy(r.bytes.view_of()[r.at..r.at + n])
+    r.at += n
+    s
+}
+
+/// What plays right now, in any program.
+pub fn playing() -> Option<Playing> needs { Sys } {
+    let bytes = taken(Sys.playing())
+    if bytes.is_empty() { return .None }
+    let r = Reader { bytes, at: 0 }
+    let title = r.text()
+    let artist = r.text()
+    .Some(Playing { title, artist, from: lower(r.text()) })
+}
+
+/// The lines of text in a picture of red, green and blue.
+pub fn words(rgb: [u8], size: (i32, i32)) -> Vec<str> needs { Sys } {
+    let out: Vec<str> = []
+    let r = Reader { bytes: taken(Sys.read(rgb, size.0, size.1, false)), at: 0 }
+    while r.at < r.bytes.len() { out.push(r.text()) }
+    out
+}
+
+/// The same, each word with where it is in the picture.
+pub fn places(rgb: [u8], size: (i32, i32)) -> Vec<Vec<(str, rika.Rect)>> needs { Sys } {
+    let out: Vec<Vec<(str, rika.Rect)>> = []
+    let r = Reader { bytes: taken(Sys.read(rgb, size.0, size.1, true)), at: 0 }
+    while r.at < r.bytes.len() {
+        let line: Vec<(str, rika.Rect)> = []
+        for _ in 0..r.number() {
+            let x = r.number()
+            let y = r.number()
+            let width = r.number()
+            let height = r.number()
+            line.push((r.text(), rika.Rect { x, y, width, height }))
+        }
+        out.push(move line)
+    }
+    out
+}
+
+shareable extern service Sys {
+    /// Title, artist and program of what plays, each as its size and its letters; how many bytes wait for `take`.
+    fn playing() -> i64 = "rk_eyes_playing"
+    /// The text in a picture. Without `each`: every line as its size and its letters. With it: every line as how many words
+    /// it has, and each word as x, y, width, height, size and letters. How many bytes wait for `take`.
+    fn read(rgb: [u8], width: i32, height: i32, each: bool) -> i64 = "rk_eyes_read"
+    /// What the last of the two left on this thread, which is then forgotten.
+    fn take(mut out: [u8]) = "rk_eyes_take"
+}

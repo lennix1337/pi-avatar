@@ -1,0 +1,479 @@
+/// Her voice and his microphone, each on its own thread so a slow or missing device never costs
+/// a frame. The output stream exists only while she talks and the input stream only while he
+/// left the microphone open.
+namespace rika.audio
+
+/// `win/audio.cpp`. The samples of the sentence that plays are there, for the thread of the speaker to take.
+shareable extern service Sys {
+    fn has_output() -> i32 = "rk_audio_has_output"
+    fn silence(on: i32) = "rk_audio_silence"
+    fn error(mut out: [u8]) -> u32 = "rk_audio_error"
+    fn out_open(rate: u32) -> i32 = "rk_audio_out_open"
+    fn out_close() = "rk_audio_out_close"
+    fn out_broken() -> i32 = "rk_audio_out_broken"
+    fn voice(pcm: [i16], rate: u32) = "rk_audio_voice"
+    fn voice_more(pcm: [i16]) = "rk_audio_voice_more"
+    fn voice_end() = "rk_audio_voice_end"
+    fn voice_time() -> i64 = "rk_audio_voice_time"
+    fn in_open() -> i32 = "rk_audio_in_open"
+    fn in_close() = "rk_audio_in_close"
+    fn in_broken() -> i32 = "rk_audio_in_broken"
+    fn in_wait(ms: u32) = "rk_audio_in_wait"
+    fn in_wake() = "rk_audio_in_wake"
+    fn in_take(mut out: [i16]) -> u32 = "rk_audio_in_take"
+    fn in_list(mut out: [u8]) -> u32 = "rk_audio_in_list"
+}
+
+const MS: u64 = 1_000_000
+const TICK: u64 = 10 * MS
+/// The stream outlives the last sentence by this much, so the next one starts without a gap.
+const LINGER: u64 = 1500 * MS
+/// About ten minutes of queued voice; what exceeds it is dropped.
+const MAX_QUEUED_SAMPLES: u64 = 16 * 1024 * 1024
+const MIC_RATE: u32 = 16_000
+/// A headset that was off when the microphone should open is tried again this often.
+const MIC_RETRY: u64 = 5000 * MS
+/// How often an open microphone is asked whether it is still there.
+const MIC_LOOK: u64 = 500 * MS
+
+/// The sentence in the speaker, but for its samples.
+struct Playing {
+    rate: u32
+    fps: f32
+    mouth: Vec<[f32; 5]>
+    seconds: f32
+    samples: u64
+}
+
+enum Command {
+    Play(rika.protocol.Sentence)
+    Stop
+}
+
+@derive(Copy, Eq)
+pub enum Mic { Off, On, Failed }
+
+/// What the threads share. `live` forks `run_player` and `run_mic`; everyone else borrows it.
+pub struct Link {
+    priv commands: std.sync.Channel<Command>
+    priv now: std.sync.Mutex<Option<Playing>>
+    priv wanted: std.sync.Channel<bool>
+    /// Since when he holds the talk key, and whether the microphone was already open: then it stays open after.
+    priv held: std.sync.Mutex<Option<(u64, bool)>>
+    priv mic: std.sync.Atomic<u32>
+    priv muted: std.sync.Atomic<bool>
+    /// Chunks of sound the microphone gave, and the loudest of them.
+    priv heard: std.sync.Atomic<u32>
+    priv loudest: std.sync.Atomic<u32>
+    /// How far over the noise of the room the last chunk was, in thousandths; and when one last held any sound, or when the
+    /// microphone was opened.
+    priv level: std.sync.Atomic<u32>
+    priv sounded: std.sync.Atomic<u64>
+}
+
+pub fn Link.new() -> Link {
+    Link {
+        commands: std.sync.Channel.new(0)
+        now: std.sync.Mutex.new(Option<Playing>.None)
+        wanted: std.sync.Channel.new(0)
+        held: std.sync.Mutex.new(Option<(u64, bool)>.None)
+        mic: std.sync.Atomic.new(0)
+        muted: std.sync.Atomic.new(false)
+        heard: std.sync.Atomic.new(0)
+        loudest: std.sync.Atomic.new(0)
+        level: std.sync.Atomic.new(0)
+        sounded: std.sync.Atomic.new(std.perf.now_ns())
+    }
+}
+
+/// Both threads leave within a second.
+pub fn Link.stop(l: Link) needs { Sys } {
+    std.sync.Channel.close(l.commands)
+    std.sync.Channel.close(l.wanted)
+    Sys.in_wake()
+}
+
+/// After both threads left.
+pub fn Link.release(move l: Link) {
+    let Link { commands, now, wanted, held, mic: _, muted: _, heard: _, loudest: _, level: _, sounded: _ } = l
+    std.sync.Channel.release(move commands)
+    std.sync.Channel.release(move wanted)
+    let _ = std.sync.Mutex.into_inner(move now)
+    let _ = std.sync.Mutex.into_inner(move held)
+}
+
+pub fn play(l: Link, move sentence: rika.protocol.Sentence) { let _ = l.commands.try_send(.Play(sentence)) }
+
+/// Cuts the voice and forgets the queue.
+pub fn stop(l: Link) needs { Sys } {
+    silent_now(l)
+    let _ = l.commands.try_send(.Stop)
+}
+
+priv fn silent_now(l: Link) needs { Sys } {
+    l.now.with { mut now =>
+        now = .None
+        Sys.voice_end()
+    }
+}
+
+/// A new frame takes about this long to reach the screen, so the mouth is drawn a little ahead.
+const LEAD_SEC: f32 = 0.020
+
+/// The mouth `t` seconds into a track, between its two nearest frames.
+pub fn shape(track: [[f32; 5]], fps: f32, t: f32) -> rika.protocol.Visemes {
+    let at: f32 = std.f32.max(t * fps, 0.0)
+    let i = at.to_u64()
+    let a: [f32; 5] = if i < track.len() { track[i] } else { [0.0; 5] }
+    let b: [f32; 5] = if i < track.len() && i + 1 < track.len() { track[i + 1] } else { [0.0; 5] }
+    let k: f32 = at - std.f32.trunc(at)
+    rika.protocol.Visemes { aa: a[0] + (b[0] - a[0]) * k, ih: a[1] + (b[1] - a[1]) * k, ou: a[2] + (b[2] - a[2]) * k, ee: a[3] + (b[3] - a[3]) * k, oh: a[4] + (b[4] - a[4]) * k }
+}
+
+/// The mouth for the sound coming out of the speaker right now.
+pub fn mouth(l: Link) -> Option<rika.protocol.Visemes> needs { Sys } {
+    l.now.with { mut now =>
+        if now is .Some(p) { Option.Some(shape(p.mouth, p.fps, seconds(Sys.voice_time()) + LEAD_SEC)) } else { Option<rika.protocol.Visemes>.None }
+    }
+}
+
+priv fn seconds(ns: i64) -> f32 { (ns.to_f64() / 1_000_000_000.0).to_f32() }
+
+/// Whether this body plays sound: not muted, and there is a device.
+pub fn audible(l: Link) -> bool needs { Sys } { !muted(l) && Sys.has_output() != 0 }
+
+pub fn muted(l: Link) -> bool { l.muted.load(.Relaxed) }
+
+pub fn set_muted(l: Link, net: rika.companion.Link, muted: bool) needs { Sys } {
+    l.muted.store(muted, .Relaxed)
+    Sys.silence(if muted { 1 } else { 0 })
+    rika.companion.send(net, rika.protocol.hello_line(audible(l)))
+}
+
+/// Adds the piece to the sound playing now. Gives it back when it has to be played on its own.
+priv fn join(l: Link, move piece: rika.protocol.Sentence) -> Option<rika.protocol.Sentence> needs { Sys } {
+    let joined = l.now.with { mut now =>
+        if now is .Some(s) && s.rate == piece.rate && s.fps == piece.fps && s.samples > 0 && !piece.pcm.is_empty() {
+            let was = std.mem.replace(mut now, .None)
+            if was is .Some(old) {
+                let frames = std.f32.round(old.seconds * old.fps).to_u64()
+                let all: Vec<[f32; 5]> = old.mouth.clone()
+                all.truncate(frames)
+                while all.len() < frames { all.push([0.0; 5]) }
+                for m in piece.mouth { all.push(m) }
+                let samples = old.samples + piece.pcm.len()
+                Sys.voice_more(piece.pcm)
+                now = .Some(Playing { rate: old.rate, fps: old.fps, mouth: all, seconds: samples.to_f32() / old.rate.to_f32(), samples })
+            }
+            true
+        } else { false }
+    }
+    if joined { .None } else { .Some(piece) }
+}
+
+priv fn plays(l: Link) -> bool { l.now.with { mut now => now is .Some(_) } }
+
+/// Her voice: until `Link.stop`.
+pub fn run_player(l: Link) needs { Sys, std.sys.Stdio } {
+    // The rate of the open stream.
+    let output: Option<u32> = .None
+    let queue: std.VecDeque<rika.protocol.Sentence> = std.VecDeque.new()
+    loop {
+        let quiet = queue.is_empty() && !plays(l)
+        let command = if !quiet { l.commands.recv_timeout(TICK) } else if output is .Some(_) { l.commands.recv_timeout(LINGER) } else { next(l) }
+        match move command {
+            .Ok(.Play(s)) => {
+                // A voice made while it plays comes in pieces: joined to the one playing, there is no gap between them.
+                let rest = if queue.is_empty() { join(l, move s) } else { Option.Some(s) }
+                let .Some(piece) = rest else { continue }
+                let queued: u64 = piece.pcm.len()
+                for i in 0..queue.len() { if queue.get(i) is .Some(q) { queued += q.pcm.len() } }
+                if queued <= MAX_QUEUED_SAMPLES { queue.push_back(move piece) }
+            }
+            .Ok(.Stop) => {
+                queue.clear()
+                silent_now(l)
+                // Closing the stream drops what Windows had already buffered.
+                close(mut output)
+            }
+            .Err(.Timeout) => if quiet { close(mut output) }
+            .Err(.Closed) => break
+        }
+        let busy = l.now.with { mut now =>
+            let over = if now is .Some(p) { seconds(Sys.voice_time()) >= p.seconds } else { false }
+            if over {
+                now = .None
+                Sys.voice_end()
+            }
+            now is .Some(_)
+        }
+        if busy { continue }
+        let .Some(sentence) = queue.pop_front() else { continue }
+        // Without a device the sentence still runs on the plain clock, so the mouth moves.
+        let usable = output is .Some(rate) && rate == sentence.rate && Sys.out_broken() == 0
+        if !sentence.pcm.is_empty() && !usable {
+            close(mut output)
+            if Sys.out_open(sentence.rate) != 0 {
+                std.sys.Stdio.eprintln("saída de áudio aberta, ${sentence.rate} Hz")
+                output = .Some(sentence.rate)
+            } else { std.sys.Stdio.eprintln("sem saída de áudio: ${reason()}") }
+        }
+        let samples = sentence.pcm.len()
+        l.now.with { mut now =>
+            Sys.voice(sentence.pcm, sentence.rate)
+            now = .Some(Playing { rate: sentence.rate, fps: sentence.fps, mouth: std.mem.replace(mut sentence.mouth, []), seconds: sentence.seconds, samples })
+        }
+    }
+    silent_now(l)
+    close(mut output)
+}
+
+priv fn next(l: Link) -> Result<Command, std.sync.RecvTimeoutError> {
+    try { Result<Command, std.sync.RecvTimeoutError>.Ok(l.commands.recv()?) } catch { std.sync.ChannelClosed { .. } => Result<Command, std.sync.RecvTimeoutError>.Err(.Closed) }
+}
+
+priv fn close(mut output: Option<u32>) needs { Sys } {
+    if output is .Some(_) { Sys.out_close() }
+    output = .None
+}
+
+priv fn reason() -> str needs { Sys } {
+    let buf: [u8; 1024] = [0; 1024]
+    let n = Sys.error(mut buf).to_u64()
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+// ------------------------------------------------------------------------------- microphone
+
+pub fn mic(l: Link) -> Mic {
+    match l.mic.load(.Relaxed) {
+        0 => .Off
+        1 => .On
+        _ => .Failed
+    }
+}
+
+priv fn set_mic(l: Link, mic: Mic) {
+    l.mic.store(match mic {
+        .Off => 0
+        .On => 1
+        .Failed => 2
+    }, .Relaxed)
+}
+
+/// Opens or closes the microphone. The indicator lights before the device opens.
+pub fn open_mic(l: Link, on: bool) needs { Sys } {
+    set_mic(l, if on { .On } else { .Off })
+    l.level.store(0, .Relaxed)
+    sounded(l)
+    let _ = l.wanted.try_send(on)
+    Sys.in_wake()
+}
+
+/// His choice, by the button, the tray or a tap of the talk key: it also holds the next time she starts.
+pub fn toggle_mic(l: Link) needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let on = mic(l) == .Off
+    open_mic(l, on)
+    rika.config.save_mic(on)
+}
+
+/// Shorter than this, the talk key is a tap that opens or closes the microphone.
+const TAP: u64 = 250 * MS
+
+pub fn talk_down(l: Link) needs { Sys } {
+    let open = mic(l) != .Off
+    l.held.with { mut held => held = .Some((std.perf.now_ns(), open)) }
+    if !open { open_mic(l, true) }
+}
+
+pub fn talk_up(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let was = l.held.with { mut held =>
+        let was = held
+        held = .None
+        was
+    }
+    let .Some(h) = was else { return }
+    if std.perf.now_ns() - h.0 < TAP {
+        open_mic(l, !h.1)
+        rika.config.save_mic(!h.1)
+    } else if h.1 {
+        // What he said while holding the key ends here, and is for her.
+        rika.companion.send(net, rika.protocol.mic_off_line())
+    } else {
+        open_mic(l, false)
+    }
+}
+
+/// He left the microphone open and since the last call it gave nothing, not even the noise of a room: the headset is off or
+/// muted, or no device opens.
+pub fn deaf(l: Link) -> bool {
+    let loudest = l.loudest.swap(0, .Relaxed)
+    match mic(l) {
+        .Off => false
+        .Failed => true
+        .On => loudest == 0
+    }
+}
+
+priv fn sounded(l: Link) { l.sounded.store(std.perf.now_ns(), .Relaxed) }
+
+/// How loud he is now, from 0 to 1, over the noise of his room.
+pub fn level(l: Link) -> f32 { l.level.load(.Relaxed).to_f32() / 1000.0 }
+
+/// Open for a while, and not even noise comes out of it.
+pub fn silent(l: Link) -> bool {
+    let last = l.sounded.load(.Relaxed)
+    let now = std.perf.now_ns()
+    now > last && now - last > 4000 * MS
+}
+
+/// Which microphone she would use and whether sound comes out of it, in a file: three seconds, only how loud they were.
+pub fn time_mic() needs { Sys, std.sys.Env, std.sys.Fs } {
+    let buf: Vec<u8> = Vec.filled(16384, 0)
+    let n = Sys.in_list(mut buf).to_u64()
+    let out = std.text.from_utf8_lossy(buf.view_of()[0..n])
+    let l = Link.new()
+    if Sys.in_open() != 0 {
+        let gate = Gate {}
+        let block: [i16; 1024] = [0; 1024]
+        let began = std.perf.now_ns()
+        while std.perf.now_ns() - began < 3000 * MS {
+            Sys.in_wait(100)
+            loop {
+                let n = Sys.in_take(mut block).to_u64()
+                if n == 0 { break }
+                let _ = gate.pass(l, block[0..n], false)
+            }
+        }
+        out.push("abriu, quebrou: ${Sys.in_broken() != 0}, trechos: ${l.heard.load(.Relaxed)}, volume maior: ${l.loudest.load(.Relaxed)}\n")
+        Sys.in_close()
+    } else { out.push("não abriu: ${reason()}\n") }
+    Link.release(move l)
+    let _ = std.sys.write_text(std.path.join(temp_dir(), "rika-microfone.txt"), out) catch { _ => {} }
+}
+
+/// `std::env::temp_dir()`
+pub fn temp_dir() -> str needs { std.sys.Env } { std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? std.sys.Env.var("USERPROFILE") ?? "." }
+
+/// His microphone: until `Link.stop`.
+pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
+    let open = false
+    let on = false
+    let gate = Gate {}
+    // Until it is known whether the key is a tap or a hold, the sound waits here.
+    let waiting: Vec<Vec<i16>> = []
+    let looked: u64 = 0
+    loop {
+        if open {
+            Sys.in_wait(100)
+            forward(l, net, mut gate, mut waiting)
+            match l.wanted.try_recv() {
+                .Ok(asked) => { on = asked }
+                .Err(.Closed) => break
+                .Err(.Empty) => {
+                    let now = std.perf.now_ns()
+                    if now - looked < MIC_LOOK { continue }
+                    looked = now
+                    if Sys.in_broken() == 0 { continue }
+                    // The device went away: follow the new default one.
+                    Sys.in_close()
+                    open = false
+                    on = true
+                }
+            }
+        } else if on {
+            match l.wanted.recv_timeout(MIC_RETRY) {
+                .Ok(asked) => { on = asked }
+                .Err(.Timeout) => {}
+                .Err(.Closed) => break
+            }
+        } else {
+            let asked = try { Option.Some(l.wanted.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<bool>.None }
+            let .Some(a) = asked else { break }
+            on = a
+        }
+        if on && !open {
+            if Sys.in_open() != 0 {
+                open = true
+                looked = std.perf.now_ns()
+                gate = Gate {}
+                waiting = []
+                sounded(l)
+                set_mic(l, .On)
+            } else {
+                if mic(l) != .Failed {
+                    std.sys.Stdio.eprintln("sem microfone: ${reason()}")
+                    rika.companion.send(net, rika.protocol.mic_off_line())
+                }
+                set_mic(l, .Failed)
+            }
+        } else if !on && open {
+            Sys.in_close()
+            open = false
+            rika.companion.send(net, rika.protocol.mic_off_line())
+        }
+    }
+    if open { Sys.in_close() }
+}
+
+/// One `mic` line per 40 ms.
+priv fn forward(l: Link, net: rika.companion.Link, mut gate: Gate, mut waiting: Vec<Vec<i16>>) needs { Sys } {
+    let block: [i16; 1024] = [0; 1024]
+    loop {
+        let n = Sys.in_take(mut block).to_u64()
+        if n == 0 { return }
+        waiting.push(block[0..n].to_vec())
+        let since = l.held.with { mut held => if held is .Some(h) { Option.Some(h.0) } else { Option<u64>.None } }
+        if since is .Some(t) && std.perf.now_ns() - t < TAP { continue }
+        for chunk in waiting {
+            for sound in gate.pass(l, chunk, since is .Some(_)) { rika.companion.send(net, rika.protocol.mic_line(MIC_RATE, sound, since is .Some(_))) }
+        }
+        waiting.clear()
+    }
+}
+
+const BEFORE: u64 = 12 // 480 ms
+const AFTER: u32 = 50 // 2 s: longer than the 1.6 s she waits when he stops in the middle of an idea
+const FAINT: f32 = 40.0
+
+/// Keeps silence on this PC: only sound goes out, with the moment before it and the pause that ends a sentence.
+/// The companion still decides what is speech; this only spares the network while the microphone is open all day.
+struct Gate {
+    before: Vec<Vec<i16>> = []
+    /// Loudness of the room, following quiet at once and noise slowly.
+    room: f32 = 0.0
+    /// Chunks still to send after the last sound.
+    left: u32 = 0
+}
+
+/// What goes out now that this chunk came.
+priv fn Gate.pass(mut g: Gate, l: Link, chunk: [i16], always: bool) -> Vec<Vec<i16>> {
+    let sum: f32 = 0.0
+    for s in chunk {
+        let v = s.to_f32()
+        sum += v * v
+    }
+    let level: f32 = std.f32.sqrt(sum / chunk.len().to_f32())
+    let _ = l.heard.fetch_add(1, .Relaxed)
+    // Only this thread raises it; `deaf` takes it to zero.
+    let whole = level.to_u32()
+    loop {
+        let most = l.loudest.load(.Relaxed)
+        if whole <= most { break }
+        let (_, done) = l.loudest.compare_exchange(most, whole, .Relaxed, .Relaxed)
+        if done { break }
+    }
+    if level >= 1.0 { sounded(l) }
+    g.room = if level < g.room { level } else { std.f32.min(g.room * 1.004 + 0.02, level) }
+    let loud = level > std.f32.max(g.room * 2.0, FAINT)
+    let over: f32 = if loud { std.f32.log2(level / std.f32.max(g.room, FAINT * 0.5)) / 6.0 } else { 0.0 }
+    l.level.store((std.f32.clamp(over, 0.0, 1.0) * 1000.0).to_u32(), .Relaxed)
+    if always || loud { g.left = AFTER }
+    g.before.push(chunk.to_vec())
+    if g.left > 0 {
+        g.left -= 1
+        return std.mem.replace(mut g.before, [])
+    }
+    if g.before.len() > BEFORE { let _ = try g.before.remove(0) }
+    []
+}

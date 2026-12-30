@@ -1,0 +1,299 @@
+namespace rika.props
+
+// What she holds and the little signs around her, drawn as light: `models/anim/props.json`.
+//
+// A shape is a list of flat strokes, `["fill", colour, alpha, points]` or `["line", colour, alpha,
+// width, closed, points]`. A clip says which shapes it brings, on which bone and when.
+
+/// The glow around a line reaches this many half widths.
+const HALO: f32 = 2.4
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct PropVertex {
+    pub position: [f32; 3]
+    /// Linear, not multiplied by its alpha.
+    pub color: [f32; 4]
+    /// 0 is light, drawn as it is; 1 is ice and 2 is snow, which `props.hlsl` shades.
+    pub matter: f32
+}
+
+pub struct Shapes { priv all: Map<str, Vec<PropVertex>> }
+
+/// `[time, ...values]`, eased from one to the next. A line of fewer than five values has zeros behind them.
+pub struct Keys { pub all: Vec<[f32; 6]> = [] }
+
+pub fn at_time(keys: Keys, t: f32) -> [f32; 6] {
+    let n = keys.all.len()
+    if n == 0 { return [0.0; 6] }
+    let i = n - 1
+    while i > 0 && !(keys.all[i][0] <= t) { i -= 1 }
+    let a = keys.all[i]
+    let b = keys.all[if i + 1 < n { i + 1 } else { i }]
+    if t <= keys.all[0][0] || a[0] == b[0] { return a }
+    let k = rika.ramp((t - a[0]) / (b[0] - a[0]))
+    let out: [f32; 6] = [0.0; 6]
+    for c in 0..6u64 { out[c] = a[c] + (b[c] - a[c]) * k }
+    out
+}
+
+pub struct Prop {
+    pub shape: str
+    pub bone: str
+    /// `[time, x, y, z, size, strength]`, in metres on the bone's own axes.
+    pub keys: Keys
+    /// Without one it is flat to the camera.
+    pub turn: Option<rika.Q> = .None
+    /// Degrees a second, about its own axis.
+    pub spin: f32 = 0.0
+    /// Drawn over her even when it is behind.
+    pub over: bool = false
+}
+
+/// A cloud of light that a clip brings: ice dust, snow, breath.
+pub struct Cloud {
+    pub kind: str
+    pub bone: str
+    pub at: rika.V3
+    pub from: f32
+    pub until: f32
+    pub count: u32
+    pub size: f32
+}
+
+/// One prop this frame.
+pub struct Shown {
+    pub prop: Prop
+    pub t: f32
+    pub weight: f32
+}
+
+const RADIANS: f32 = std.f32.PI / 180.0
+
+/// A list of exactly `wide` numbers.
+priv fn numbers(v: std.json.Value, wide: u64) -> Option<[f32; 6]> {
+    if !v.is_array() || v.len() != wide { return .None }
+    let out: [f32; 6] = [0.0; 6]
+    for i in 0..wide {
+        let .Some(x) = v.at_view(i) else { return .None }
+        let .Some(x) = x.as_f64() else { return .None }
+        out[i] = x.to_f32()
+    }
+    .Some(out)
+}
+
+/// Every line has to have `wide` numbers (3 for a mouth, eyes or a root, 6 for a prop); nothing when one has not.
+pub fn read_keys(v: std.json.Value, wide: u64) -> Option<Keys> {
+    if !v.is_array() { return .None }
+    let out = Keys {}
+    for i in 0..v.len() {
+        let .Some(line) = v.at_view(i) else { return .None }
+        let .Some(line) = numbers(line, wide) else { return .None }
+        out.all.push(line)
+    }
+    .Some(out)
+}
+
+priv fn text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+priv fn number(v: std.json.Value, key: str) -> Option<f32> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    let .Some(x) = x.as_f64() else { return .None }
+    .Some(x.to_f32())
+}
+
+/// Nothing when a field is missing or is not what it should be.
+pub fn Prop.read(v: std.json.Value) -> Option<Prop> {
+    let .Some(shape) = text(v, "shape") else { return .None }
+    let .Some(bone) = text(v, "bone") else { return .None }
+    let .Some(keys) = v.get_view("keys") else { return .None }
+    let .Some(keys) = read_keys(keys, 6) else { return .None }
+    let turn: Option<rika.Q> = .None
+    if v.get_view("turn") is .Some(x) {
+        if x.is_array() && x.len() == 3 {
+            let a: [f32; 3] = [0.0; 3]
+            for i in 0..3u64 { if x.at_view(i) is .Some(d) { a[i] = (d.as_f64() ?? 0.0).to_f32() * RADIANS } }
+            turn = .Some(rika.Q.xyz(a[0], a[1], a[2]))
+        }
+    }
+    let spin: f32 = 0.0
+    if v.get_view("spin") is .Some(_) {
+        let .Some(x) = number(v, "spin") else { return .None }
+        spin = x
+    }
+    let over = false
+    if v.get_view("over") is .Some(x) {
+        let .Some(x) = x.as_bool() else { return .None }
+        over = x
+    }
+    .Some(Prop { shape, bone, keys, turn, spin, over })
+}
+
+pub fn Cloud.read(v: std.json.Value) -> Option<Cloud> {
+    let .Some(kind) = text(v, "kind") else { return .None }
+    let .Some(bone) = text(v, "bone") else { return .None }
+    let .Some(at) = v.get_view("at") else { return .None }
+    let .Some(at) = numbers(at, 3) else { return .None }
+    let .Some(from) = number(v, "from") else { return .None }
+    let .Some(until) = number(v, "until") else { return .None }
+    let .Some(count) = v.get_view("count") else { return .None }
+    let .Some(count) = count.as_u64() else { return .None }
+    if count > std.u32.MAX { return .None }
+    let .Some(size) = number(v, "size") else { return .None }
+    .Some(Cloud { kind, bone, at: rika.v3(at[0], at[1], at[2]), from, until, count: count.to_u32(), size })
+}
+
+pub fn Shapes.empty() -> Shapes { Shapes { all: Map.new() } }
+
+pub fn Shapes.load(dir: str) -> Shapes needs { std.sys.Fs, std.sys.Stdio } {
+    let out = Shapes.empty()
+    let bytes = std.sys.Fs.read(std.path.join(dir, "props.json")) catch { _ => return out }
+    let doc = std.json.Value.parse_bytes(bytes) catch {
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("props.json: not JSON")
+            return out
+        }
+    }
+    if !doc.is_object() {
+        std.sys.Stdio.eprintln("props.json: not a list of shapes by name")
+        return out
+    }
+    match doc {
+        .Object { keys, values } => for i in 0..keys.len() {
+            if !values.get(i).is_array() {
+                std.sys.Stdio.eprintln("props.json: ${keys.get(i)} is not a list of strokes")
+                return Shapes.empty()
+            }
+            out.all.insert(keys.get(i).clone(), mesh(values.get(i)))
+        },
+        _ => {}
+    }
+    out
+}
+
+/// Adds the triangles of one prop, in the world. `bone`: place, turn and size of its bone.
+pub fn Shapes.draw(s: Shapes, shown: Shown, bone: (rika.V3, rika.Q, f32), mut out: Vec<PropVertex>) {
+    let key = at_time(shown.prop.keys, shown.t)
+    let size = key[4]
+    let strength = key[5] * shown.weight
+    if !(strength > 0.01 && size > 0.01) { return }
+    let .Some(mesh) = s.all.get_view_str(shown.prop.shape) else { return }
+    let (place, turn, scale) = bone
+    let middle = place.add(turn.turn(rika.v3(key[1], key[2], key[3])).scale(scale))
+    // The camera looks straight ahead: flat to it is flat to the world.
+    let own = if shown.prop.turn is .Some(q) { turn.mul(q) } else { rika.ONE }
+    let own = own.mul(rika.Q.rz(shown.prop.spin * shown.t * RADIANS))
+    for v in mesh {
+        let at = middle.add(own.turn(rika.v3(v.position[0], v.position[1], v.position[2])).scale(size).scale(scale))
+        out.push(PropVertex { position: [at.x, at.y, at.z], color: [v.color[0], v.color[1], v.color[2], v.color[3] * strength], matter: v.matter })
+    }
+}
+
+/// A colour of the screen, `#rrggbb`, as linear light; white when it cannot be read.
+pub fn linear(hex: str) -> [f32; 3] {
+    let n: u64 = 0
+    let digits: u64 = 0
+    let bad = false
+    let start: u64 = 0
+    while start < hex.len() && hex.byte(start) == '#' { start += 1 }
+    if start + 1 < hex.len() && hex.byte(start) == '+' { start += 1 }
+    for i in start..hex.len() {
+        let c = hex.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 99 }
+        if d == 99 {
+            bad = true
+            break
+        }
+        n = n * 16 + d.to_u64()
+        digits += 1
+        if n > std.u32.MAX {
+            bad = true
+            break
+        }
+    }
+    if bad || digits == 0 { n = 0xFFFFFF }
+    [light(n >> 16), light(n >> 8), light(n)]
+}
+priv fn light(n: u64) -> f32 {
+    let c: f32 = (n & 0xFF).to_f32() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+priv fn real_at(stroke: std.json.Value, i: u64) -> f32 {
+    if stroke.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+}
+
+/// Across a line: the glow of one side, the line, the glow of the other; from and to, and how strong at each.
+const BANDS: [(f32, f32, f32, f32); 3] = [(-HALO, -1.0, 0.0, 0.3), (-1.0, 1.0, 1.0, 1.0), (1.0, HALO, 0.3, 0.0)]
+
+/// A stroke being built: its colour and how far it is before the ones under it.
+@derive(Copy)
+struct Ink { rgb: [f32; 3], alpha: f32, z: f32 }
+
+priv fn dab(ink: Ink, at: rika.V2, fade: f32, mut out: Vec<PropVertex>) {
+    out.push(PropVertex { position: [at.x, at.y, ink.z], color: [ink.rgb[0], ink.rgb[1], ink.rgb[2], ink.alpha * fade], matter: 0.0 })
+}
+
+/// The point `i` of a line, `k` half widths to its left.
+priv fn beside(points: [rika.V2], closed: bool, half: f32, i: u64, k: f32) -> rika.V2 {
+    let n = points.len()
+    let a = if closed { points[(i + n - 1) % n] } else { points[if i == 0 { 0 } else { i - 1 }] }
+    let b = if closed { points[(i + 1) % n] } else { points[std.num.min<u64>(i + 1, n - 1)] }
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let d = std.f32.max(std.f32.hypot(dx, dy), 0.000001)
+    rika.v2(points[i].x - dy / d * k * half, points[i].y + dx / d * k * half)
+}
+
+priv fn points_of(stroke: std.json.Value) -> Vec<rika.V2> {
+    let out: Vec<rika.V2> = []
+    if !stroke.is_array() || stroke.len() == 0 { return out }
+    let .Some(last) = stroke.at_view(stroke.len() - 1) else { return out }
+    if !last.is_array() { return out }
+    for i in 0..last.len() {
+        let .Some(p) = last.at_view(i) else { return [] }
+        let .Some(p) = numbers(p, 2) else { return [] }
+        out.push(rika.v2(p[0], p[1]))
+    }
+    out
+}
+
+priv fn mesh(strokes: std.json.Value) -> Vec<PropVertex> {
+    let out: Vec<PropVertex> = []
+    for order in 0..strokes.len() {
+        let .Some(stroke) = strokes.at_view(order) else { break }
+        let points = points_of(stroke)
+        let n = points.len()
+        if n < 2 { continue }
+        let hex = if stroke.at_view(1) is .Some(x) { x.as_str() ?? "" } else { "" }
+        let ink = Ink { rgb: linear(hex), alpha: real_at(stroke, 2), z: order.to_f32() * 0.0006 }
+        let kind = if stroke.at_view(0) is .Some(x) { x.as_str() ?? "" } else { "" }
+        if kind == "fill" {
+            let middle = rika.V2 {}
+            for p in points { middle = middle.add(p) }
+            middle = rika.v2(middle.x / n.to_f32(), middle.y / n.to_f32())
+            for i in 0..n {
+                dab(ink, middle, 1.0, mut out)
+                dab(ink, points[i], 1.0, mut out)
+                dab(ink, points[(i + 1) % n], 1.0, mut out)
+            }
+            continue
+        }
+        let half = real_at(stroke, 3) * 0.5
+        let closed = if stroke.at_view(4) is .Some(x) { x.as_bool() ?? false } else { false }
+        for i in 0..(if closed { n } else { n - 1 }) {
+            let j = (i + 1) % n
+            for (from, to, a, b) in BANDS {
+                dab(ink, beside(points, closed, half, i, from), a, mut out)
+                dab(ink, beside(points, closed, half, i, to), b, mut out)
+                dab(ink, beside(points, closed, half, j, from), a, mut out)
+                dab(ink, beside(points, closed, half, i, to), b, mut out)
+                dab(ink, beside(points, closed, half, j, to), b, mut out)
+                dab(ink, beside(points, closed, half, j, from), a, mut out)
+            }
+        }
+    }
+    out
+}

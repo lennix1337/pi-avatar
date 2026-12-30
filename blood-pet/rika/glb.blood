@@ -1,0 +1,171 @@
+namespace rika
+
+pub struct Broken { pub why: str }
+
+/// A binary glTF: its document and its bytes, header and all, with the files it points at after them.
+pub struct Glb {
+    pub doc: std.json.Value
+    pub bin: Vec<u8>
+    /// Where each buffer of the document begins in `bin`.
+    pub starts: Vec<u64>
+    /// Where the file of her body begins in `bin`, when this one is only clothes over it.
+    pub body: Option<u64>
+    /// A VRM 0.x file: it faces -Z.
+    pub turned: bool
+}
+
+/// More than any file has: what a number of the document may not reach.
+const FAR: u64 = 0x100_0000_0000
+
+@inline(always)
+@overflow(wrap)
+priv fn word(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24
+}
+@inline(always)
+priv fn float(b: [u8], at: u64) -> f32 { std.f32.from_bits(word(b, at)) }
+@inline(always)
+priv fn short(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 }
+
+/// The files it points at are beside it. An outfit keeps her face and hair in the file of her own body.
+pub fn Glb.open(path: str) -> Glb needs { std.sys.Fs } fails { Broken } {
+    let bin = std.sys.Fs.read(path) catch { e => fail Broken { why: "failed to read VRM $path: $e" } }
+    if bin.len() < 20 || word(bin, 0) != 0x46546c67 { fail Broken { why: "o arquivo não é um VRM" } }
+    let long = word(bin, 12).to_u64()
+    if word(bin, 16) != 0x4e4f534a || 20 + long > bin.len() { fail Broken { why: "o arquivo está cortado" } }
+    let doc = std.json.Value.parse_bytes(bin[20..20 + long]) catch { e => fail Broken { why: "formato que ainda não leio: failed to parse glTF JSON: $e" } }
+    let turned = rika.vrm0.upgrade(mut doc)
+    let header = 20 + long
+    if header + 8 > bin.len() || word(bin, header + 4) != 0x004e4942 { fail Broken { why: "o arquivo está cortado" } }
+    let end = header + 8 + word(bin, header).to_u64()
+    if end > bin.len() { fail Broken { why: "o arquivo está cortado" } }
+    bin.truncate(end)
+    let g = Glb { doc, bin, starts: [header + 8], body: .None, turned }
+    if g.doc.get_view("buffers") is .Some(all) {
+        for i in 1..std.num.max<u64>(all.len(), 1) {
+            let .Some(other) = all.at_view(i) else { break }
+            let name = name_of(other, "uri")
+            if name.is_empty() { fail Broken { why: "falta uma parte do arquivo" } }
+            let dir = std.path.parent(path) ?? ""
+            let part = std.sys.Fs.read(std.path.join(dir, name)) catch { std.sys.IoError { kind, .. } => fail Broken { why: "não li $name: $kind" } }
+            if part.len() != num(other, "byteLength", FAR) { fail Broken { why: "$name mudou depois que esta roupa foi feita" } }
+            while g.bin.len() % 4 != 0 { g.bin.push(0) }
+            g.starts.push(g.bin.len())
+            g.bin.append_copy(part)
+        }
+        if g.starts.len() > 1 { g.body = .Some(g.starts[1]) }
+    }
+    g
+}
+
+pub fn num(v: std.json.Value, key: str, other: u64) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? other } else { other }
+}
+pub fn real(v: std.json.Value, key: str, other: f32) -> f32 {
+    if v.get_view(key) is .Some(x) { (x.as_f64() ?? other.to_f64()).to_f32() } else { other }
+}
+pub fn count(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.len() } else { 0 }
+}
+pub fn item(v: std.json.Value, i: u64) -> f32 {
+    if v.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+}
+pub fn vec3(v: std.json.Value, key: str, other: V3) -> V3 {
+    if v.get_view(key) is .Some(x) { if x.len() == 3 { v3(item(x, 0), item(x, 1), item(x, 2)) } else { other } } else { other }
+}
+pub fn turn4(v: std.json.Value, key: str) -> Q {
+    if v.get_view(key) is .Some(x) { if x.len() == 4 { Q { x: item(x, 0), y: item(x, 1), z: item(x, 2), w: item(x, 3) }.unit() } else { ONE } } else { ONE }
+}
+pub fn name_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+/// The part of a part.
+pub fn list(v: std.json.Value, a: str, b: str) -> Option<view std.json.Value> from { v } {
+    if v.get_view(a) is .Some(x) { return x.get_view(b) }
+    .None
+}
+/// One of a list at the top of the document.
+pub fn Glb.one(g: Glb, of: str, i: u64) -> Option<view std.json.Value> from { g } {
+    if g.doc.get_view(of) is .Some(all) { return all.at_view(i) }
+    .None
+}
+
+/// Where an accessor's numbers are.
+@derive(Copy)
+pub struct Reach { pub at: u64, pub step: u64, pub n: u64, pub kind: u64 }
+
+/// Where a piece of the file is, how long it is and how far apart its entries are.
+pub fn Glb.view(g: Glb, i: u64) -> Option<(u64, u64, u64)> {
+    let .Some(v) = g.one("bufferViews", i) else { return .None }
+    let buffer = num(v, "buffer", 0)
+    let start = if buffer < g.starts.len() { g.starts[buffer] } else { FAR }
+    .Some((start + std.num.min(num(v, "byteOffset", 0), FAR), std.num.min(num(v, "byteLength", FAR), FAR), std.num.min(num(v, "byteStride", 0), FAR)))
+}
+/// The bytes of a piece, when they are all there.
+pub fn Glb.piece(g: Glb, i: u64) -> Option<(u64, u64)> {
+    let .Some(v) = g.view(i) else { return .None }
+    if v.0 + v.1 > g.bin.len() { .None } else { .Some((v.0, v.1)) }
+}
+
+/// Every number of it is in the file: a malformed file can point anywhere.
+priv fn Glb.held(g: Glb, r: Reach, wide: u64) -> Reach fails { Broken } {
+    let size = g.bin.len()
+    if r.n > 0 && (r.n > size || r.step > size || r.at + (r.n - 1) * r.step + wide > size) { fail Broken { why: "o arquivo está quebrado" } }
+    r
+}
+
+/// `width`: how many numbers each entry has. `whole`: what they are, when they have to be whole; the rest are 32-bit floats.
+pub fn Glb.reach(g: Glb, i: u64, width: u64, whole: str) -> Reach fails { Broken } {
+    let .Some(a) = g.one("accessors", i) else { fail Broken { why: "formato que ainda não leio: missing accessor $i" } }
+    let which = num(a, "bufferView", std.u64.MAX)
+    if which == std.u64.MAX { fail Broken { why: "formato que ainda não leio: accessor $i has no bufferView" } }
+    let .Some(v) = g.view(which) else { fail Broken { why: "formato que ainda não leio: missing bufferView $which" } }
+    let at = v.0 + std.num.min(num(a, "byteOffset", 0), FAR)
+    if at > g.bin.len() { fail Broken { why: "formato que ainda não leio: accessor $i out of bounds" } }
+    let kind = if whole.is_empty() { 5126u64 } else { num(a, "componentType", 0) }
+    let size: u64 = match kind {
+        5121 => 1
+        5123 => 2
+        5125 if width == 1 => 4
+        5126 if whole.is_empty() => 4
+        _ => fail Broken { why: "formato que ainda não leio: unsupported $whole componentType $kind" }
+    }
+    let n = num(a, "count", std.u64.MAX)
+    if n == std.u64.MAX { fail Broken { why: "formato que ainda não leio: failed to parse glTF JSON: missing field `count`" } }
+    g.held(Reach { at, step: if v.2 == 0 { size * width } else { v.2 }, n, kind }, size * width)?
+}
+
+/// The same for the few vertices that a sparse accessor changes: which they are and by how much.
+pub fn Glb.sparse(g: Glb, s: std.json.Value) -> (Reach, Reach) fails { Broken } {
+    let n = num(s, "count", 0)
+    let .Some(i) = s.get_view("indices") else { fail Broken { why: "formato que ainda não leio: missing sparse indices bufferView" } }
+    let .Some(v) = s.get_view("values") else { fail Broken { why: "formato que ainda não leio: missing sparse values bufferView" } }
+    let .Some(a) = g.piece(num(i, "bufferView", std.u64.MAX)) else { fail Broken { why: "formato que ainda não leio: missing sparse indices bufferView" } }
+    let .Some(b) = g.piece(num(v, "bufferView", std.u64.MAX)) else { fail Broken { why: "formato que ainda não leio: missing sparse values bufferView" } }
+    let kind = num(i, "componentType", 0)
+    let size: u64 = match kind {
+        5121 => 1
+        5123 => 2
+        5125 => 4
+        _ => fail Broken { why: "formato que ainda não leio: unsupported sparse index componentType $kind" }
+    }
+    let which = g.held(Reach { at: a.0 + std.num.min(num(i, "byteOffset", 0), FAR), step: size, n, kind }, size)?
+    (which, g.held(Reach { at: b.0 + std.num.min(num(v, "byteOffset", 0), FAR), step: 12, n, kind: 5126 }, 12)?)
+}
+
+@inline(always)
+pub fn Glb.f(g: Glb, r: Reach, i: u64, c: u64) -> f32 { float(g.bin, r.at + i * r.step + c * 4) }
+@inline(always)
+pub fn Glb.v(g: Glb, r: Reach, i: u64) -> [f32; 3] { [g.f(r, i, 0), g.f(r, i, 1), g.f(r, i, 2)] }
+@inline(always)
+pub fn Glb.u(g: Glb, r: Reach, i: u64, c: u64) -> u32 {
+    let at = r.at + i * r.step
+    if r.kind == 5125 { word(g.bin, at + c * 4) } else if r.kind == 5123 { short(g.bin, at + c * 2) } else { g.bin[at + c].to_u32() }
+}
+
+/// Where the picture of a texture is.
+pub fn Glb.picture(g: Glb, texture: u64) -> Option<(u64, u64)> {
+    let .Some(t) = g.one("textures", texture) else { return .None }
+    let .Some(i) = g.one("images", num(t, "source", std.u64.MAX)) else { return .None }
+    g.piece(num(i, "bufferView", std.u64.MAX))
+}

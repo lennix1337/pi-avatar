@@ -1,0 +1,379 @@
+/// Onto a window, off it and down to the floor: which clips of `models/anim/pet`, in which order, and how far each
+/// one takes her. All lengths are in hip heights, up is positive.
+namespace rika.stunt
+
+/// A leap to start a climb is at least this high, and so many rounds are enough for anybody to watch.
+const FIRST_LEAP: f32 = 0.34
+const ROUNDS: f32 = 7.0
+/// From her middle to the side of the window she holds on to.
+pub const HOLD: f32 = 0.188
+/// A side that begins higher than this over her floor is out of reach.
+pub const GAP: f32 = 2.2
+
+@derive(Copy)
+priv struct Beat {
+    /// Its place in `Moves`.
+    clip: u64
+    /// Where in the clip it begins and ends; past one round for a cycle.
+    from: f32
+    to: f32
+    /// Clip seconds in one second.
+    pace: f32
+    /// For a clip that is made to fit: ahead and up.
+    size: Option<[f32; 2]>
+    mirror: bool
+}
+
+/// Ahead and up at `t`. A clip that was made going straight up still has to take her aside when its size says so.
+priv fn Beat.at(b: Beat, moves: rika.gait.Moves, t: f32) -> [f32; 2] {
+    let way = moves.all[b.clip].root(t)
+    if b.size.is_none() || moves.all[b.clip].reach().abs() > 0.001 { return way }
+    let k = std.f32.clamp((t - b.from) / std.f32.max(b.to - b.from, 0.001), 0.0, 1.0)
+    [k * k * (3.0 - 2.0 * k), way[1]]
+}
+
+/// A row of clips, one after the other.
+pub struct Stunt {
+    priv beats: Vec<Beat>
+    /// The one she is in.
+    priv now: u64
+    priv t: f32
+    priv mirror: bool
+}
+
+pub fn Stunt.new(mirror: bool) -> Stunt { Stunt { beats: [], now: 0, t: 0.0, mirror } }
+
+pub fn Stunt.add(mut s: Stunt, moves: rika.gait.Moves, name: str, rounds: f32, size: Option<[f32; 2]>, pace: f32) {
+    // A clip that is not there is left out: she goes on with the next one.
+    let .Some(clip) = moves.find(name) else { return }
+    if s.beats.is_empty() { s.t = 0.0 }
+    s.beats.push(Beat { clip, from: 0.0, to: moves.all[clip].seconds * rounds, pace, size, mirror: s.mirror })
+}
+
+pub fn Stunt.then(mut s: Stunt, moves: rika.gait.Moves, name: str) { s.add(moves, name, 1.0, .None, 1.0) }
+
+/// From this moment of the last clip on.
+pub fn Stunt.from(mut s: Stunt, t: f32) {
+    let n = s.beats.len()
+    if n == 0 { return }
+    s.beats[n - 1].from = std.f32.min(t, s.beats[n - 1].to)
+    if n == 1 { s.t = s.beats[0].from }
+}
+
+/// Through the air to a place this far ahead and up: the higher, the longer it takes.
+priv fn Stunt.leap(mut s: Stunt, moves: rika.gait.Moves, name: str, ahead: f32, up: f32) {
+    s.add(moves, name, 1.0, .Some([ahead, up]), 1.0 / std.f32.clamp(std.f32.sqrt(std.f32.max(up.abs(), 0.1) / 0.7), 0.8, 1.8))
+}
+
+/// Down on the edge of the window, from the moment she touches it.
+priv fn Stunt.perch(mut s: Stunt, moves: rika.gait.Moves) {
+    s.then(moves, "perch_land")
+    s.from(moves.lead("perch_land"))
+}
+
+/// The other way round from the rest.
+priv fn Stunt.flipped(mut s: Stunt, mirror: bool) {
+    let n = s.beats.len()
+    if n > 0 { s.beats[n - 1].mirror = mirror }
+}
+
+/// In so many seconds.
+priv fn Stunt.within(mut s: Stunt, seconds: f32) {
+    let n = s.beats.len()
+    if n > 0 { s.beats[n - 1].pace = (s.beats[n - 1].to - s.beats[n - 1].from) / seconds }
+}
+
+/// Seconds from now to its end.
+pub fn Stunt.lasts(s: Stunt) -> f32 {
+    let sum: f32 = 0.0
+    for i in s.now..s.beats.len() { sum += (s.beats[i].to - s.beats[i].from) / s.beats[i].pace }
+    sum
+}
+
+pub fn Stunt.cue(s: Stunt, moves: rika.gait.Moves) -> Option<rika.gait.Cue> {
+    if s.now >= s.beats.len() { return .None }
+    let b = s.beats[s.now]
+    .Some(rika.gait.Cue { clip: moves.names[b.clip].clone(), t: s.t, mirror: b.mirror, whole: true })
+}
+
+/// The clip under way is this one.
+pub fn Stunt.is_at(s: Stunt, moves: rika.gait.Moves, name: str) -> bool { s.now < s.beats.len() && moves.names[s.beats[s.now].clip] == name }
+
+/// The window moved before her last leap: it goes to where the window is now. False when no leap is left, and what
+/// she holds on to takes her along.
+pub fn Stunt.aim(mut s: Stunt, by: [f32; 2]) -> bool {
+    let i = s.beats.len()
+    while i > s.now + 1 {
+        i -= 1
+        if s.beats[i].size is .Some(size) {
+            s.beats[i].size = .Some([size[0] + by[0], size[1] + by[1]])
+            return true
+        }
+    }
+    false
+}
+
+/// How far it took her in `dt`: across the screen and up; and whether there is more.
+pub fn Stunt.step(mut s: Stunt, moves: rika.gait.Moves, dt: f32) -> ([f32; 2], bool) {
+    let moved: [f32; 2] = [0.0, 0.0]
+    let left: f32 = dt
+    while s.now < s.beats.len() {
+        let beat = s.beats[s.now]
+        let now = std.f32.min(left * beat.pace, beat.to - s.t)
+        let a = beat.at(moves, s.t)
+        let b = beat.at(moves, s.t + now)
+        for i in 0..2u64 {
+            let size: f32 = if beat.size is .Some(z) { z[i] } else if i == 0 && beat.mirror { -1.0 } else { 1.0 }
+            moved[i] += (b[i] - a[i]) * size
+        }
+        s.t += now
+        left -= now / beat.pace
+        if s.t < beat.to - 0.00001 { return (moved, true) }
+        s.now += 1
+        s.t = if s.now < s.beats.len() { s.beats[s.now].from } else { 0.0 }
+    }
+    (moved, false)
+}
+
+priv fn weight(all: [(str, f32)], i: u64, last: str) -> f32 { if all.len() > 1 && all[i].0 == last { 0.0 } else { all[i].1 } }
+
+/// One of `all` by weight, and seldom the last one again.
+pub fn choose(all: [(str, f32)], last: str, dice: f32) -> str {
+    let sum: f32 = 0.0
+    for i in 0..all.len() { sum += weight(all, i, last) }
+    let at: f32 = dice * sum
+    for i in 0..all.len() {
+        let w = weight(all, i, last)
+        at -= w
+        if w > 0.0 && at <= 0.0 { return all[i].0.clone() }
+    }
+    all[0].0.clone()
+}
+
+/// High enough to climb a side.
+pub fn has_side(moves: rika.gait.Moves, rise: f32) -> bool {
+    if moves.get("side_over") is .Some(m) { rise - m.rise() > FIRST_LEAP } else { false }
+}
+
+/// The ways up to a seat this much higher than where she sits on the floor's own level, from under it.
+pub fn climbs(rise: f32) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    if rise < 0.75 { out.push(("hop", 3.0)) }
+    if rise >= 0.1 && rise < 2.0 { out.push(("twirl", 2.0)) }
+    out
+}
+
+/// Up to a window: `ahead` and `rise` from where she stands to where she will sit, or `ahead` to the side she climbs, which
+/// begins `gap` over her floor.
+pub fn climb(moves: rika.gait.Moves, how: str, ahead: f32, rise: f32, gap: f32, mirror: bool) -> Stunt {
+    let stunt = Stunt.new(mirror)
+    if how == "hop" || how == "twirl" {
+        stunt.then(moves, if how == "hop" { "climb_perch" } else { "climb_gather" })
+        stunt.leap(moves, if how == "hop" { "climb_hop" } else { "climb_twirl" }, ahead, rise)
+        stunt.perch(moves)
+        return stunt
+    }
+    let round: f32 = std.f32.max(if moves.get("side_wall") is .Some(m) { m.rise() } else { 1.0 }, 0.1)
+    let over: f32 = if moves.get("side_over") is .Some(m) { m.rise() } else { 0.0 }
+    let up: f32 = rise - over
+    let rounds = std.f32.clamp(std.f32.floor((up - std.f32.max(FIRST_LEAP, gap)) / round), 0.0, ROUNDS)
+    let pace: f32 = 1.0 + 0.05 * rounds
+    stunt.then(moves, "side_ready")
+    stunt.leap(moves, "side_leap", ahead, up - rounds * round)
+    let before: f32 = if how == "slip" { std.f32.ceil(rounds * 0.6) } else { rounds }
+    if before > 0.0 { stunt.add(moves, "side_wall", before, .None, pace) }
+    if how == "slip" {
+        stunt.add(moves, "side_slip", 1.0, .None, 1.0)
+        if rounds > before { stunt.add(moves, "side_wall", rounds - before, .None, pace) }
+    }
+    stunt.then(moves, "side_over")
+    stunt
+}
+
+/// Off the desktop: gathered, unless she sits, and up with a turn. And when her feet leave it.
+pub fn depart(moves: rika.gait.Moves, seated: bool, mirror: bool) -> (Stunt, f32) {
+    let stunt = Stunt.new(mirror)
+    if !seated { stunt.add(moves, "climb_gather", 1.0, .None, 1.7) }
+    let up = stunt.lasts()
+    stunt.leap(moves, "climb_twirl", 0.0, 2.2)
+    (stunt, up)
+}
+
+/// Why she is in the air.
+@derive(Copy, Eq)
+pub enum Cause {
+    /// She pushed herself off.
+    Hop
+    /// The window went away.
+    Gone
+    /// He let go of her.
+    Dropped
+}
+
+/// How she falls `drop` hip heights.
+pub fn falls(drop: f32, cause: Cause) -> Vec<(str, f32)> {
+    if drop < 0.7 { return [("air_drop", 1.0)] }
+    if cause is .Hop {
+        if drop < 3.6 { return [("air_drop", 3.0), ("air_glide", 2.0)] }
+        return [("air_flip", 4.0), ("air_glide", 3.0), ("air_drop", 1.0)]
+    }
+    if drop < 2.0 { return [("air_drop", 2.0), ("air_flail", 1.0)] }
+    [("air_flail", 4.0), ("air_back", 1.5)]
+}
+
+/// How she comes down from that.
+pub fn landings(air: str, drop: f32) -> Vec<(str, f32)> {
+    match air {
+        "air_glide" => [("land_soft", 1.0)]
+        "air_flip" => [("land_hero", 3.0), ("land_crouch", 1.0)]
+        "air_back" => [("land_sit", 1.0)]
+        "air_flail" => [("land_sit", 2.0), ("land_crouch", 2.0), ("land_stumble", 1.0)]
+        _ => if drop < 1.2 { [("land_soft", 1.0)] } else { [("land_crouch", 3.0), ("land_soft", 1.0), ("land_stumble", 1.0)] }
+    }
+}
+
+/// Everything from the moment her feet touch: `dice` says whether she tidies herself or looks back up.
+pub fn land(moves: rika.gait.Moves, how: str, cause: Cause, mirror: bool, dice: f32) -> Stunt {
+    let stunt = Stunt.new(mirror)
+    stunt.then(moves, how)
+    stunt.from(moves.lead(how))
+    if how == "land_sit" { stunt.then(moves, "rise_sit") }
+    let hard = how == "land_sit" || how == "land_stumble"
+    if (hard || how == "land_crouch") && dice < 0.45 {
+        stunt.then(moves, "dust_off")
+    } else if (cause is .Gone && dice < 0.8) || (hard && cause is .Dropped && dice < 0.75) {
+        stunt.then(moves, "look_up")
+    }
+    stunt
+}
+
+// -------------------------------------------------------------------------------- with ice
+
+/// The last leap, from the ice to the edge she sits on.
+const LAST: f32 = 0.92
+/// A soldier's back, bent over on the floor.
+const BACK: f32 = 0.96
+
+/// The ways up with ice.
+pub fn ice_climbs(rise: f32) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    if rise > 1.5 { out.push(("pillar", 2.0)) }
+    if rise >= 1.4 && rise < 7.0 { out.push(("steps", 2.0)) }
+    if rise > LAST + BACK + 0.7 { out.push(("soldiers", 4.0)) }
+    out
+}
+
+/// A stunt and the ice that goes with it, whose places are in hip heights from where she begins, up positive.
+pub fn ice_climb(moves: rika.gait.Moves, how: str, ahead: f32, rise: f32, mirror: bool) -> (Stunt, Vec<rika.ice.Piece>) {
+    let up: f32 = rise - LAST
+    let ice: Vec<rika.ice.Piece> = []
+    let stunt = Stunt.new(mirror)
+    stunt.then(moves, "ice_call")
+    // It answers while her hand is still going up.
+    let called = stunt.lasts()
+    if how == "pillar" {
+        stunt.add(moves, "ice_rise", 1.0, .Some([0.0, up]), 1.0)
+        stunt.within(std.f32.clamp(up / 2.4, 1.3, 3.6))
+        ice.push(rika.ice.Piece.new(.Pillar, (0.0, 0.0), called - 0.12, stunt.lasts() - called + 0.12 + 1.0).follows(.Rise))
+        stunt.leap(moves, "climb_twirl", ahead, rise - up)
+        stunt.perch(moves)
+        return (stunt, ice)
+    }
+    let soldiers = how == "soldiers"
+    let first: f32 = if soldiers { BACK } else { std.f32.min(up / std.f32.ceil(up / 0.66), up) }
+    let more: f32 = if soldiers { std.f32.clamp(std.f32.ceil((up - first) / 1.2), 1.0, 6.0) } else { std.f32.min(std.f32.ceil(up / 0.66), 10.0) - 1.0 }
+    let each: f32 = if more > 0.0 { (up - first) / more } else { 0.0 }
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for i in 0..=more.to_u64() {
+        let side: f32 = if (i % 2 == 0) == mirror { -1.0 } else { 1.0 }
+        let goal_x: f32 = ahead * (i + 1).to_f32() / (more + 1.0) + side * (if soldiers { 0.3 } else { 0.26 })
+        let goal_y: f32 = y + (if i == 0 { first } else { each })
+        stunt.add(moves, "ice_hop", 1.0, .Some([goal_x - x, goal_y - y]), 1.0)
+        stunt.flipped((i % 2 == 1) != mirror)
+        stunt.within(0.5 + 0.12 * std.f32.min(goal_y - y, 1.4))
+        x = goal_x
+        y = goal_y
+        // Her foot comes down on it at the end of this hop.
+        let touch = stunt.lasts()
+        if !soldiers {
+            ice.push(rika.ice.Piece.new(.Step, (x, y), touch - 0.34, 0.34 + 0.75))
+        } else if i == 0 {
+            ice.push(rika.ice.Piece.new(.Soldier { act: .Step, met: 0.75 }, (x, 0.0), touch - 0.75, 0.75 + 1.5).mirrored(side > 0.0))
+        } else {
+            // He is light and dust again before he reaches the floor.
+            let lasts: f32 = std.f32.clamp(std.f32.sqrt(0.49 + 12.0 * std.f32.max(y * 0.92 - 0.75, 0.1)) - 0.7, 1.5, 6.6) / 6.0
+            ice.push(rika.ice.Piece.new(.Soldier { act: .Leap, met: 0.6 }, (x, y), touch - 0.6, 0.6 + lasts).mirrored(side > 0.0))
+        }
+    }
+    stunt.leap(moves, "climb_twirl", ahead - x, rise - y)
+    stunt.perch(moves)
+    (stunt, ice)
+}
+
+/// Help on the way down.
+@derive(Copy, Eq)
+pub enum Help {
+    /// Two soldiers catch her.
+    Caught
+    Snow
+    Shield
+    Spirits
+    Ramp
+}
+
+pub fn Help.name(h: Help) -> str {
+    match h {
+        .Caught => "Caught"
+        .Snow => "Snow"
+        .Shield => "Shield"
+        .Spirits => "Spirits"
+        .Ramp => "Ramp"
+    }
+}
+
+pub fn ice_falls(drop: f32, cause: Cause, hard: bool, room: f32) -> Vec<(Help, f32)> {
+    let out: Vec<(Help, f32)> = []
+    if cause is .Hop && drop > 1.4 && room > ramp_ahead(drop) + ramp_run(drop) + 0.3 { out.push((.Ramp, 4.0)) }
+    if drop > 1.4 { out.push((.Spirits, 1.5)) }
+    if !(cause is .Hop) && drop > 1.6 {
+        out.push((.Caught, 3.0))
+        out.push((.Snow, 2.0))
+    }
+    if !(cause is .Hop) && (hard || drop > 4.0) { out.push((.Shield, if hard { 6.0 } else { 2.0 })) }
+    out
+}
+
+priv fn ramp_ahead(drop: f32) -> f32 { std.f32.clamp(drop * 1.5, 2.2, 7.0) }
+
+/// How far she still slides on the floor: at the speed the ramp gives her.
+priv fn ramp_run(drop: f32) -> f32 { ramp_ahead(drop) * 0.3 }
+
+/// Off the edge and down a ramp that grows ahead of her skates.
+pub fn ramp(moves: rika.gait.Moves, drop: f32, mirror: bool) -> (Stunt, Vec<rika.ice.Piece>) {
+    let side: f32 = if mirror { -1.0 } else { 1.0 }
+    let ahead = ramp_ahead(drop)
+    let stunt = Stunt.new(mirror)
+    stunt.then(moves, "off_hop")
+    let begin = stunt.lasts()
+    let off: f32 = if moves.get("off_hop") is .Some(m) { m.rise() } else { 0.0 }
+    let seconds = std.f32.clamp(0.8 + 0.24 * drop, 1.2, 2.6)
+    stunt.add(moves, "ice_slide", 1.0, .Some([side * ahead, drop + off]), 1.0)
+    stunt.within(seconds)
+    // The brake begins at the speed the slide ends with: 1.6 of its length a second, and it halves on the way.
+    let brake: f32 = 1.0 * ramp_run(drop) / (0.8 * ahead / seconds)
+    stunt.add(moves, "ice_brake", 1.0, .Some([side * ramp_run(drop), 0.0]), 1.0)
+    stunt.within(brake * 1.3)
+    let count = std.f32.min(std.f32.ceil(std.f32.hypot(ahead, drop) / 0.15), 60.0).to_u64()
+    let ice: Vec<rika.ice.Piece> = []
+    for i in 0..=count {
+        let u: f32 = i.to_f32() / count.to_f32()
+        // When she is there, and the ground under her.
+        let t: f32 = begin + seconds * std.f32.pow(u, 1.0 / 1.6)
+        let y: f32 = off - (drop + off) * (1.0 - std.f32.pow(1.0 - u, 1.6))
+        let slope: f32 = -(drop + off) * 1.6 * std.f32.pow(1.0 - u, 0.6) / ahead
+        let place = rika.ice.Piece.new(.Slab { slope: std.f32.atan(slope) }, (side * ahead * u, y), t - rika.ice.LEAD, rika.ice.LEAD + 0.6).mirrored(mirror)
+        ice.push(rika.ice.Piece { tall: std.f32.max(drop + y, 0.0), seed: i.to_u32(), ..place })
+    }
+    (stunt, ice)
+}

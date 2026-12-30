@@ -1,0 +1,798 @@
+/// Companion protocol (`companion/PROTOCOL.md`): one JSON object per line.
+///
+/// Parsing is lenient on purpose: unknown fields are ignored and an invalid line yields `.None`,
+/// so one bad message never drops the connection or the frames around it.
+namespace rika.protocol
+
+/// Longest line the pet will look at; anything larger is dropped unparsed.
+pub const MAX_LINE_BYTES: u64 = 4 * 1024 * 1024
+/// Only `audio` needs a long line; the rest waits in the UI inbox, so it stays small.
+const MAX_MESSAGE_BYTES: u64 = 64 * 1024
+/// What `hello` says this body is.
+const VERSION: str = "0.1.0"
+
+@derive(Copy, Eq)
+pub struct Visemes {
+    pub aa: f32 = 0.0
+    pub ih: f32 = 0.0
+    pub ou: f32 = 0.0
+    pub ee: f32 = 0.0
+    pub oh: f32 = 0.0
+}
+
+pub fn Visemes.to_array(v: Visemes) -> [f32; 5] { [v.aa, v.ih, v.ou, v.ee, v.oh] }
+
+@derive(Copy, Eq, Hash)
+pub enum EmotionKind {
+    Neutral
+    Happy
+    Angry
+    Sad
+    Relaxed
+    Surprised
+    Smug
+    Teasing
+    Embarrassed
+    Bored
+    Excited
+    Confused
+    /// Firm and caring: something broke or cannot wait.
+    Serious
+}
+
+pub fn EmotionKind.from_name(name: str) -> Option<EmotionKind> {
+    match std.text.ascii_lower_str(trimmed(name)) {
+        "neutral" => .Some(.Neutral)
+        "happy" => .Some(.Happy)
+        "angry" => .Some(.Angry)
+        "sad" => .Some(.Sad)
+        "relaxed" => .Some(.Relaxed)
+        "surprised" => .Some(.Surprised)
+        "smug" => .Some(.Smug)
+        "teasing" => .Some(.Teasing)
+        "embarrassed" => .Some(.Embarrassed)
+        "bored" => .Some(.Bored)
+        "excited" => .Some(.Excited)
+        "confused" => .Some(.Confused)
+        "serious" => .Some(.Serious)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub enum GestureKind {
+    Wave
+    Cheer
+    Nod
+    Shake
+    Tilt
+    Laugh
+    Shrug
+    LeanIn
+    LookAway
+    /// Any other that has a clip, by its place in the library.
+    Clip(u64)
+}
+
+pub fn GestureKind.from_name(name: str, lib: rika.motion.Library) -> Option<GestureKind> {
+    let low = std.text.ascii_lower_str(trimmed(name))
+    match low {
+        "wave" => .Some(.Wave)
+        "cheer" => .Some(.Cheer)
+        "nod" => .Some(.Nod)
+        "shake" => .Some(.Shake)
+        "tilt" => .Some(.Tilt)
+        "laugh" => .Some(.Laugh)
+        "shrug" => .Some(.Shrug)
+        "lean_in" => .Some(.LeanIn)
+        "look_away" => .Some(.LookAway)
+        _ => if lib.gesture(low) is .Some(at) { Option.Some(GestureKind.Clip(at)) } else { Option<GestureKind>.None }
+    }
+}
+
+/// The emotion a lasting mood rests in.
+priv fn resting(mood: str) -> Option<EmotionKind> {
+    match mood {
+        "calma" => .Some(.Neutral)
+        "alegre" => .Some(.Happy)
+        "empolgada" => .Some(.Excited)
+        "carinhosa" | "sonolenta" => .Some(.Relaxed)
+        "manhosa" => .Some(.Embarrassed)
+        "chateada" => .Some(.Sad)
+        "brava" => .Some(.Angry)
+        _ => .None
+    }
+}
+
+/// One sentence of her voice. Empty `pcm`: another body is talking and only the mouth moves.
+pub struct Sentence {
+    pub rate: u32
+    pub pcm: Vec<i16>
+    pub fps: f32
+    pub mouth: Vec<[f32; 5]>
+    pub seconds: f32
+}
+
+@derive(Copy, Eq)
+pub enum BoardState {
+    Trabalhando
+    Esperando
+    Livre
+    SemSinal
+}
+
+@derive(Eq)
+pub struct Agent {
+    pub name: str = ""
+    pub task: str = ""
+    pub step: str = ""
+}
+
+/// What she is doing right now.
+@derive(Eq)
+pub struct Board {
+    pub state: BoardState = .Livre
+    pub title: str = ""
+    pub step: str = ""
+    /// The job in two to four words, when the brain has them.
+    pub brief: str = ""
+    pub agents: Vec<Agent> = []
+    pub pending: u32 = 0
+    pub said: str = ""
+    pub panel: str = ""
+    pub todo: Vec<Todo> = []
+    pub today: Today = Today {}
+    pub quota: Vec<Quota> = []
+    pub links: Vec<Link> = []
+    /// Present while she operates his PC.
+    pub hands: Option<Hands> = .None
+    /// What does not work now, and what was finished in the last day. Absent from an older companion.
+    pub down: Option<Vec<str>> = .None
+    /// Each as JSON text.
+    pub finished: Option<Vec<str>> = .None
+}
+
+@derive(Eq)
+pub struct Hands {
+    pub task: str = ""
+    pub step: str = ""
+}
+
+/// Something that waits for him. `id` and `key` are JSON text and go back as they came.
+@derive(Eq)
+pub struct Todo {
+    pub id: str = "null"
+    pub key: str = "null"
+    pub what: str = ""
+    pub next: str = ""
+    pub choices: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct Today {
+    pub figures: Vec<Figure> = []
+    pub note: str = ""
+}
+
+@derive(Eq)
+pub struct Figure {
+    pub label: str = ""
+    /// A number or a text ready to show.
+    pub value: std.json.Value = .Null
+    pub tone: str = ""
+}
+
+@derive(Eq)
+pub struct Quota {
+    pub name: str = ""
+    pub used: f32 = 0.0
+}
+
+@derive(Eq)
+pub struct Link {
+    pub name: str = ""
+    pub url: str = ""
+}
+
+pub enum Incoming {
+    State { listening: bool, thinking: bool, speaking: bool }
+    Say { id: str, text: str, emotion: Option<EmotionKind> }
+    Mouth(Visemes)
+    Emotion { kind: EmotionKind, intensity: f32 }
+    Gesture(GestureKind)
+    /// A movement she made up.
+    Move(rika.free.Move)
+    /// She goes to something on his screen and shows it.
+    Show { id: u64, to: rika.target.Target, how: rika.show.How }
+    End { id: str }
+    Audio(Sentence)
+    Stop
+    Board(Board)
+    /// Who works for him now, as the spirits around her.
+    Crew(Vec<rika.crew.Member>)
+    Heard(str)
+    Open(str)
+    /// The brain asks to see what is in front of him.
+    Glance(u64, bool)
+    /// Whether he wants her beside a film that fills the screen.
+    Watch { sit: bool }
+    /// He asked for something of the sound of this PC.
+    Sound(u64, rika.sound.Order)
+    /// He asked for a program or a site.
+    Launch(u64, rika.launch.Launch)
+    /// What she feels for hours, and how much: her face at rest, her way of walking and what she does when idle.
+    Mood(EmotionKind, f32)
+    /// He asked for one of her tricks.
+    Trick(u64, rika.pet_state.Trick)
+    /// What he wants done with the file in her arms.
+    File(u64, rika.parcel.Errand)
+    /// For so many seconds he wants quiet: no games.
+    Hush(f32)
+    /// She is in this body, or in another one: never in two places.
+    Home { here: bool }
+    /// For so many seconds he can speak without calling her; below zero, always.
+    Attend(f32)
+    /// Take the shape of this character, if it is here.
+    Look(str)
+    /// What she wears, by its name in `models/roupas/index.json`.
+    Outfit(str)
+    /// `id` is JSON text, to compare with `Todo.id`.
+    Acted { id: str, ok: bool, text: str }
+    /// The connection dropped (never on the wire).
+    Lost
+}
+
+// -------------------------------------------------------------------------------- JSON
+
+/// White space as Unicode has it.
+pub fn is_space(c: u32) -> bool {
+    c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// Without the white space around it.
+pub fn trimmed(s: str) -> str {
+    let from: u64 = s.len()
+    let to: u64 = 0
+    for (i, c) in s.char_indices() {
+        if is_space(c) { continue }
+        if from == s.len() { from = i }
+        to = i + std.text.scalar_len(s.byte(i))
+    }
+    if from >= to { "" } else { s[from..to].clone() }
+}
+
+/// In small letters. `İ` becomes two characters, as in the full table of Unicode.
+pub fn lowered(s: str) -> str { std.text.lower(s.replace("İ", "i\u{307}")) }
+
+/// The pieces between white space, none of them empty.
+pub fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for (i, c) in s.char_indices() {
+        if !is_space(c) { continue }
+        if i > from { out.push(s[from..i].clone()) }
+        from = i + std.text.scalar_len(s.byte(i))
+    }
+    if s.len() > from { out.push(s[from..].clone()) }
+    out
+}
+
+/// Whether every number in it has a value.
+priv fn finite(v: std.json.Value) -> bool {
+    match v {
+        .Number(n) => {
+            let far = n.text.len() > 300 || n.text.contains("e") || n.text.contains("E")
+            !far || v.as_f64() is .Some(_)
+        }
+        .List(items) => {
+            for i in 0..items.len() { if !finite(items.get(i)) { return false } }
+            true
+        }
+        .Object { values, .. } => {
+            for i in 0..values.len() { if !finite(values.get(i)) { return false } }
+            true
+        }
+        _ => true
+    }
+}
+
+/// The whole text as one JSON value, or `.None`.
+pub fn json_read(text: str) -> Option<std.json.Value> {
+    try {
+        let v = std.json.Doc.parse_with(trimmed(text), std.json.ParseOptions { max_depth: 127, surrogates: .Reject })?.to_value()
+        if finite(v) { Option.Some(v) } else { Option<std.json.Value>.None }
+    } catch { _ => .None }
+}
+
+/// A number with a fraction as it goes on the wire: `0.5`, `3.0`, `1e+16`; `null` when it has no value.
+pub fn json_f64(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "null" }
+    if x == 0.0 { return if std.f64.to_bits(x) == 0 { "0.0" } else { "-0.0" } }
+    // Its shortest digits and the place of the first one.
+    let digits = ""
+    let exp: i64 = 0
+    let seen_point = false
+    let whole: i64 = 0
+    let lead: i64 = 0
+    let short = std.json.encode(x)
+    let i: u64 = 0
+    while i < short.len() {
+        let c = short.byte(i)
+        if c == 'e' || c == 'E' {
+            let rest = short[i + 1..]
+            exp = std.num.parse_i64(if rest.starts_with("+") { rest[1..] } else { rest }) ?? 0
+            break
+        }
+        if c == '.' { seen_point = true }
+        if c >= '0' && c <= '9' {
+            if c == '0' && digits.is_empty() {
+                if seen_point { lead += 1 }
+            } else {
+                digits.push_byte(c)
+                if !seen_point { whole += 1 }
+            }
+        }
+        i += 1
+    }
+    while digits.ends_with("0") { digits = digits[..digits.len() - 1].clone() }
+    let n = digits.len().to_i64()
+    let first: i64 = exp + (if whole > 0 { whole - 1 } else { -1 - lead })
+    let out = if x < 0.0 { "-" } else { "" }
+    if first >= -5 && first <= 15 {
+        if first < 0 {
+            out.push("0.")
+            for _ in 0..(-1 - first).to_u64() { out.push("0") }
+            out.push(digits)
+        } else if n - 1 <= first {
+            out.push(digits)
+            for _ in 0..(first + 1 - n).to_u64() { out.push("0") }
+            out.push(".0")
+        } else {
+            let cut = (first + 1).to_u64()
+            out.push(digits[..cut])
+            out.push(".")
+            out.push(digits[cut..])
+        }
+        return out
+    }
+    out.push(digits[..1])
+    if n > 1 {
+        out.push(".")
+        out.push(digits[1..])
+    }
+    out.push(if first < 0 { "e-" } else { "e+" })
+    out.push_i64(first.abs())
+    out
+}
+
+pub fn json_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2)
+    std.json.push_str(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+/// The one text of a value: keys in order, the last of two equal ones, numbers in one form.
+pub fn json_text(v: std.json.Value) -> str {
+    match v {
+        .Null => "null"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Str(s) => json_str(s)
+        .Number(n) => {
+            if n.text != "-0" && (v.as_u64() is .Some(_) || v.as_i64() is .Some(_)) { n.text.clone() } else { json_f64(v.as_f64() ?? 0.0) }
+        }
+        .List(items) => {
+            let out = "["
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                out.push(json_text(items.get(i)))
+            }
+            out.push("]")
+            out
+        }
+        .Object { keys, .. } => {
+            let names: Vec<str> = []
+            for i in 0..keys.len() { if !names.contains(keys.get(i)) { names.push(keys.get(i).clone()) } }
+            names.sort()
+            let out = "{"
+            for i in 0..names.len() {
+                if i > 0 { out.push(",") }
+                out.push(json_str(names[i]))
+                out.push(":")
+                if v.get_view(names[i]) is .Some(it) { out.push(json_text(it)) }
+            }
+            out.push("}")
+            out
+        }
+    }
+}
+
+priv fn flag(v: std.json.Value, key: str) -> Option<bool> {
+    match v.get_view(key) {
+        .None => .Some(false)
+        .Some(b) => if b.is_null() { Option.Some(false) } else { b.as_bool() }
+    }
+}
+
+priv fn unit(v: std.json.Value, key: str, default: f32) -> Option<f32> {
+    match v.get_view(key) {
+        .None => .Some(default)
+        .Some(n) => if n.is_null() { Option.Some(default) } else if n.as_f64() is .Some(x) { Option.Some(std.f32.clamp(x.to_f32(), 0.0, 1.0)) } else { Option<f32>.None }
+    }
+}
+
+priv fn string(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(s) { s.as_str() } else { .None }
+}
+
+priv fn whole(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(n) { n.as_u64() } else { .None }
+}
+
+priv fn real(v: std.json.Value, key: str) -> Option<f64> {
+    if v.get_view(key) is .Some(n) { n.as_f64() } else { .None }
+}
+
+/// As a field of its own type is read: whole numbers go straight to `f32`.
+pub fn single(v: std.json.Value) -> Option<f32> {
+    if v.as_u64() is .Some(n) { return .Some(n.to_f32()) }
+    if v.as_f64() is .Some(x) { return .Some(x.to_f32()) }
+    .None
+}
+
+// -------------------------------------------------------------------------------- the board
+
+/// A field of a record of `n` fields: by name, or by place when the record came as a list.
+pub fn part(v: std.json.Value, key: str, i: u64) -> Option<view std.json.Value> {
+    if v.is_array() { v.at_view(i) } else { v.get_view(key) }
+}
+
+pub fn is_record(v: std.json.Value, n: u64) -> bool { v.is_object() || (v.is_array() && v.len() <= n) }
+
+/// A text that has to be one when it is there.
+priv fn words(v: std.json.Value, key: str, i: u64) -> Option<str> {
+    if part(v, key, i) is .Some(s) { s.as_str() } else { .Some("") }
+}
+
+/// An optional field that came null or malformed is as if it had not come.
+priv fn lenient_words(v: std.json.Value, key: str, i: u64) -> str { words(v, key, i) ?? "" }
+
+priv fn list<T>(v: std.json.Value, read: std.json.Value -> Option<T>) -> Option<Vec<T>> {
+    if !v.is_array() { return .None }
+    let out: Vec<T> = []
+    for i in 0..v.len() {
+        let .Some(it) = v.at_view(i) else { break }
+        let .Some(one) = read(it) else { return .None }
+        out.push(one)
+    }
+    .Some(out)
+}
+
+priv fn Agent.read(v: std.json.Value) -> Option<Agent> {
+    if !is_record(v, 3) { return .None }
+    .Some(Agent { name: words(v, "name", 0)?, task: words(v, "task", 1)?, step: words(v, "step", 2)? })
+}
+
+priv fn Hands.read(v: std.json.Value) -> Option<Hands> {
+    if !is_record(v, 2) { return .None }
+    .Some(Hands { task: words(v, "task", 0)?, step: words(v, "step", 1)? })
+}
+
+priv fn Todo.read(v: std.json.Value) -> Option<Todo> {
+    if !is_record(v, 5) { return .None }
+    let what = words(v, "what", 2)?
+    .Some(Todo {
+        id: if part(v, "id", 0) is .Some(id) { json_text(id) } else { "null" }
+        key: if part(v, "key", 1) is .Some(key) { json_text(key) } else { "null" }
+        what
+        next: lenient_words(v, "next", 3)
+        choices: if part(v, "choices", 4) is .Some(all) { list(all, { s => s.as_str() }) ?? [] } else { [] }
+    })
+}
+
+priv fn Figure.read(v: std.json.Value) -> Option<Figure> {
+    if !is_record(v, 3) { return .None }
+    let f = Figure { label: words(v, "label", 0)?, tone: lenient_words(v, "tone", 2) }
+    if part(v, "value", 1) is .Some(it) { f.value = it.to_owned() }
+    .Some(f)
+}
+
+priv fn Today.read(v: std.json.Value) -> Option<Today> {
+    if !is_record(v, 2) { return .None }
+    let figures: Vec<Figure> = []
+    if part(v, "figures", 0) is .Some(all) { figures = list(all, { f => Figure.read(f) })? }
+    .Some(Today { figures, note: lenient_words(v, "note", 1) })
+}
+
+priv fn Quota.read(v: std.json.Value) -> Option<Quota> {
+    if !is_record(v, 2) { return .None }
+    .Some(Quota { name: words(v, "name", 0)?, used: if part(v, "used", 1) is .Some(n) { single(n)? } else { 0.0 } })
+}
+
+priv fn Link.read(v: std.json.Value) -> Option<Link> {
+    if !is_record(v, 2) { return .None }
+    .Some(Link { name: words(v, "name", 0)?, url: words(v, "url", 1)? })
+}
+
+priv fn board_state(v: std.json.Value) -> Option<BoardState> {
+    let name = match v {
+        .Str(s) => s.clone()
+        .Object { keys, values } => if keys.len() == 1 && values.get(0).is_null() { keys.get(0).clone() } else { return .None }
+        _ => return .None
+    }
+    match name {
+        "trabalhando" => .Some(.Trabalhando)
+        "esperando" => .Some(.Esperando)
+        "livre" => .Some(.Livre)
+        "sem-sinal" => .Some(.SemSinal)
+        _ => .None
+    }
+}
+
+priv fn Board.read(v: std.json.Value) -> Option<Board> {
+    let b = Board {}
+    if v.get_view("state") is .Some(s) { b.state = board_state(s)? }
+    b.title = words(v, "title", 0)?
+    b.step = words(v, "step", 0)?
+    b.brief = words(v, "brief", 0)?
+    b.said = words(v, "said", 0)?
+    b.panel = words(v, "panel", 0)?
+    if v.get_view("agents") is .Some(all) { b.agents = list(all, { a => Agent.read(a) })? }
+    if v.get_view("pending") is .Some(n) {
+        let count = n.as_u64()?
+        if count > std.u32.MAX.to_u64() { return .None }
+        b.pending = count.to_u32()
+    }
+    if v.get_view("todo") is .Some(all) { b.todo = list(all, { t => Todo.read(t) }) ?? [] }
+    if v.get_view("today") is .Some(t) { b.today = Today.read(t) ?? Today {} }
+    if v.get_view("quota") is .Some(all) { b.quota = list(all, { q => Quota.read(q) }) ?? [] }
+    if v.get_view("links") is .Some(all) { b.links = list(all, { l => Link.read(l) }) ?? [] }
+    if v.get_view("hands") is .Some(h) { b.hands = Hands.read(h) }
+    if v.get_view("down") is .Some(all) { b.down = list(all, { d => d.as_str() }) }
+    if v.get_view("finished") is .Some(all) { b.finished = list(all, { f => Option.Some(json_text(f)) }) }
+    .Some(b)
+}
+
+// -------------------------------------------------------------------------------- what comes
+
+priv fn shape(v: std.json.Value) -> Option<[f32; 5]> {
+    if !v.is_array() || v.len() != 5 { return .None }
+    let out: [f32; 5] = [0.0; 5]
+    for i in 0..5u64 {
+        let .Some(it) = v.at_view(i) else { return .None }
+        out[i] = single(it)?
+    }
+    .Some(out)
+}
+
+priv fn sentence(v: std.json.Value) -> Option<Sentence> {
+    let .Some(text) = v.get_view("pcm") else { return .None }
+    let .Some(coded) = text.as_str_view() else { return .None }
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(coded), .Standard)? } catch { _ => return .None }
+    let mouth: Vec<[f32; 5]> = []
+    if v.get_view("mouth") is .Some(m) { if !m.is_null() { mouth = list(m, { s => shape(s) })? } }
+    let rate = whole(v, "rate")?
+    if rate < 8_000 || rate > 192_000 { return .None }
+    let n = bytes.len() / 2
+    let pcm: Vec<i16> = Vec.with_capacity(n)
+    for i in 0..n { pcm.push((bytes[i * 2].to_u16() | (bytes[i * 2 + 1].to_u16() << 8)).to_i16()) }
+    let seconds: f32 = 0.0
+    if pcm.is_empty() {
+        let s = real(v, "seconds")?
+        if !(s >= 0.0 && s <= 600.0) { return .None }
+        seconds = s.to_f32()
+    } else {
+        seconds = pcm.len().to_f32() / rate.to_f32()
+    }
+    let fps = real(v, "fps") ?? 30.0
+    .Some(Sentence { rate: rate.to_u32(), pcm, fps: if fps > 0.0 { fps.to_f32() } else { 30.0 }, mouth, seconds })
+}
+
+priv fn show_of(v: std.json.Value) -> Option<Incoming> {
+    let id = whole(v, "id")?
+    let .Some(at) = v.get_view("to") else { return .None }
+    let to = rika.target.Target.read(at)?
+    let how = rika.show.How.read(string(v, "how") ?? "point")?
+    .Some(Incoming.Show { id, to, how })
+}
+
+priv fn order_of(v: std.json.Value) -> Option<rika.sound.Order> {
+    let value: Option<i32> = .None
+    if v.get_view("value") is .Some(n) { if n.as_i64() is .Some(x) { value = .Some(std.num.clamp<i64>(x, -100, 100).to_i32()) } }
+    match string(v, "do")? {
+        "pause" => .Some(.Pause)
+        "play" => .Some(.Play)
+        "next" => .Some(.Next)
+        "previous" => .Some(.Previous)
+        "mute" => .Some(rika.sound.Order.Mute(value? != 0))
+        "by" => .Some(rika.sound.Order.By(value?))
+        "to" => .Some(rika.sound.Order.To(value?))
+        _ => .None
+    }
+}
+
+/// Parses one protocol line. `.None` means "drop it": malformed JSON, an unknown `t`, or a
+/// field of the wrong type.
+pub fn parse_line(line: str, lib: rika.motion.Library) -> Option<Incoming> needs { std.sys.Stdio } {
+    if line.len() > MAX_LINE_BYTES { return .None }
+    let v = json_read(line)?
+    let kind = string(v, "t")?
+    if line.len() > MAX_MESSAGE_BYTES && kind != "audio" { return .None }
+    match kind {
+        "state" => .Some(Incoming.State { listening: flag(v, "listening")?, thinking: flag(v, "thinking")?, speaking: flag(v, "speaking")? })
+        "say" => .Some(Incoming.Say {
+            id: string(v, "id") ?? ""
+            text: string(v, "text")?
+            emotion: if string(v, "emotion") is .Some(e) { EmotionKind.from_name(e) } else { Option<EmotionKind>.None }
+        })
+        "mouth" => .Some(Incoming.Mouth(Visemes { aa: unit(v, "aa", 0.0)?, ih: unit(v, "ih", 0.0)?, ou: unit(v, "ou", 0.0)?, ee: unit(v, "ee", 0.0)?, oh: unit(v, "oh", 0.0)? }))
+        "emotion" => .Some(Incoming.Emotion { kind: EmotionKind.from_name(string(v, "name")?)?, intensity: unit(v, "intensity", 1.0)? })
+        "gesture" => .Some(Incoming.Gesture(GestureKind.from_name(string(v, "name")?, lib)?))
+        "move" => match rika.free.Move.read(v) {
+            .Ok(way) => .Some(Incoming.Move(way))
+            .Err(why) => {
+                std.sys.Stdio.eprintln("move ignorado: $why")
+                .None
+            }
+        }
+        "show" => {
+            let it = show_of(v)
+            if it is .None { std.sys.Stdio.eprintln("show ignorado: fora do formato") }
+            it
+        }
+        "end" => .Some(Incoming.End(string(v, "id") ?? ""))
+        "audio" => .Some(Incoming.Audio(sentence(v)?))
+        "stop" => .Some(Incoming.Stop)
+        "board" => .Some(Incoming.Board(Board.read(v)?))
+        "crew" => {
+            let .Some(all) = v.get_view("spirits") else { return .None }
+            if !all.is_array() { return .None }
+            let who: Vec<rika.crew.Member> = []
+            for i in 0..std.num.min<u64>(all.len(), 64) {
+                if all.at_view(i) is .Some(it) { if rika.crew.Member.read(it) is .Some(m) { who.push(m) } }
+            }
+            .Some(Incoming.Crew(who))
+        }
+        "look" => .Some(Incoming.Look(string(v, "name")?))
+        "outfit" => .Some(Incoming.Outfit(string(v, "name")?))
+        "open" => .Some(Incoming.Open(string(v, "url")?))
+        "acted" => {
+            let .Some(id) = v.get_view("id") else { return .None }
+            .Some(Incoming.Acted { id: json_text(id), ok: flag(v, "ok")?, text: string(v, "text") ?? "" })
+        }
+        "glance" => .Some(Incoming.Glance(whole(v, "id")?, flag(v, "film")?))
+        "watch" => .Some(Incoming.Watch(flag(v, "sit")?))
+        "sound" => {
+            let order = order_of(v)?
+            .Some(Incoming.Sound(whole(v, "id")?, order))
+        }
+        "launch" => {
+            let what = if string(v, "site") is .Some(s) { rika.launch.Launch.Site(s) } else { rika.launch.Launch.Program(string(v, "program")?) }
+            .Some(Incoming.Launch(whole(v, "id")?, what))
+        }
+        "mood" => .Some(Incoming.Mood(resting(string(v, "name")?)?, unit(v, "level", 0.5)?))
+        "trick" => .Some(Incoming.Trick(whole(v, "id")?, rika.pet_state.Trick.read(string(v, "name")?)?))
+        "file" => .Some(Incoming.File(whole(v, "id")?, rika.parcel.Errand.read(string(v, "do")?)?))
+        "hush" => .Some(Incoming.Hush(std.f64.clamp(real(v, "for")?, 0.0, 90_000.0).to_f32()))
+        "attend" => .Some(Incoming.Attend(real(v, "for")?.to_f32()))
+        "home" => .Some(Incoming.Home(flag(v, "you")?))
+        "heard" => .Some(Incoming.Heard(string(v, "text")?))
+        _ => .None
+    }
+}
+
+// -------------------------------------------------------------------------------- what goes
+
+@derive(Copy, Eq)
+pub enum PokeKind {
+    Pat
+    Double
+    Drag
+    Drop
+}
+
+priv fn PokeKind.name(k: PokeKind) -> str {
+    match k {
+        .Pat => "pat"
+        .Double => "double"
+        .Drag => "drag"
+        .Drop => "drop"
+    }
+}
+
+/// What he is busy with, in which program, the song that plays and what they watch.
+pub fn sense_line(busy: str, app: str, music: str, watch: Option<rika.sofa.Watching>) -> str {
+    let line = "{\"app\":${json_str(app)},\"busy\":${json_str(busy)},\"music\":${json_str(music)},\"t\":\"sense\""
+    if watch is .Some(w) {
+        let kind = if w.game { "game" } else { "video" }
+        line.push(",\"watch\":{\"full\":${w.full},\"hidden\":${w.hidden},\"kind\":\"$kind\",\"title\":${json_str(w.title)}}")
+    }
+    line.push("}\n")
+    line
+}
+
+/// Something happened in what they watch. `talk`: somebody seems to be talking in it.
+pub fn moment_line(kind: str, strength: f32, talk: bool) -> str {
+    let near: f32 = std.f32.round(strength * 100.0) / 100.0
+    "{\"event\":\"moment\",\"kind\":${json_str(kind)},\"strength\":${json_f64(near.to_f64())},\"t\":\"sense\",\"talk\":$talk}\n"
+}
+
+/// Nobody talks in it now: what she has to say of the last moment fits here.
+pub fn lull_line() -> str { "{\"t\":\"sense\",\"event\":\"lull\"}\n" }
+
+/// The window in front of him changed.
+pub fn scene_line() -> str { "{\"event\":\"scene\",\"t\":\"sense\"}\n" }
+
+/// What she was asked to look at; empty when it was not for her eyes.
+pub fn glance_line(id: u64, g: rika.eyes.Glance) -> str {
+    let line = "{\"app\":${json_str(g.app)},\"game\":${g.game},\"hidden\":${g.hidden},\"id\":$id"
+    if g.jpeg is .Some(jpeg) {
+        line.push(",\"jpeg\":\"")
+        line.push(std.enc.base64_str(jpeg, .Standard))
+        line.push("\"")
+    }
+    line.push(",\"people\":${g.people},\"t\":\"glance\",\"text\":${json_str(g.text)},\"title\":${json_str(g.title)}}\n")
+    line
+}
+
+/// Whether what he asked of this PC was done.
+pub fn did_line(id: u64, ok: bool) -> str { "{\"id\":$id,\"ok\":$ok,\"t\":\"did\"}\n" }
+
+/// Why it was not, in a word or two.
+pub fn did_not_line(id: u64, why: str) -> str { "{\"id\":$id,\"ok\":false,\"t\":\"did\",\"why\":${json_str(why)}}\n" }
+
+/// The beat of what plays here, for her other body to dance to; no period when the music is over.
+pub fn beat_line(period: f32, ago: f32) -> str { "{\"ago\":${json_f64(ago.to_f64())},\"period\":${json_f64(period.to_f64())},\"t\":\"beat\"}\n" }
+
+/// She already reacted on her own: words for it, if she feels like it.
+pub fn reflex_line(r: rika.reflex.Reflex) -> str {
+    "{\"artist\":${json_str(r.artist)},\"event\":\"reflex\",\"kind\":${json_str(r.kind)},\"t\":\"sense\",\"title\":${json_str(r.title)}}\n"
+}
+
+/// A game is over, or a file changed hands. `kind`: what sort of file, and never more of it than that.
+pub fn played_line(what: str, result: str, count: u32, kind: Option<str>) -> str {
+    let line = "{\"count\":$count"
+    if kind is .Some(k) { line.push(",\"kind\":${json_str(k)}") }
+    line.push(",\"result\":${json_str(result)},\"t\":\"played\",\"what\":${json_str(what)}}\n")
+    line
+}
+
+/// Something about his day or his PC that she may speak of.
+pub fn notice_line(event: str, minutes: u32, detail: str) -> str {
+    "{\"detail\":${json_str(detail)},\"event\":${json_str(event)},\"minutes\":$minutes,\"t\":\"sense\"}\n"
+}
+
+pub fn hello_line(audio: bool) -> str { "{\"audio\":$audio,\"body\":\"pet\",\"t\":\"hello\",\"version\":\"$VERSION\"}\n" }
+
+/// `to_her`: he holds the talk key, so it is for her even without her name.
+pub fn mic_line(rate: u32, pcm: [i16], to_her: bool) -> str {
+    let bytes = std.bytes.Bytes.with_capacity(pcm.len() * 2)
+    for s in pcm { bytes.push_u16_le(s.to_u16()) }
+    let line = "{\"pcm\":\""
+    line.push(std.enc.base64_str(bytes, .Standard))
+    line.push("\",\"rate\":$rate,\"t\":\"mic\"")
+    if to_her { line.push(",\"to_her\":true") }
+    line.push("}\n")
+    line
+}
+
+pub fn halt_line() -> str { "{\"t\":\"halt\"}\n" }
+
+pub fn mic_off_line() -> str { "{\"t\":\"mic_off\"}\n" }
+
+/// He decided something from `board.todo`. `text` only goes with `responder`.
+pub fn act_line(todo: Todo, action: str, text: Option<str>) -> str {
+    let line = "{\"action\":${json_str(action)},\"id\":${todo.id},\"key\":${todo.key},\"t\":\"act\""
+    if text is .Some(t) { line.push(",\"text\":${json_str(t)}") }
+    line.push("}\n")
+    line
+}
+
+/// He chose a character here.
+pub fn look_line(name: str) -> str { "{\"name\":${json_str(name)},\"t\":\"look\"}\n" }
+
+pub fn text_line(text: str) -> str { "{\"t\":\"text\",\"text\":${json_str(text)}}\n" }
+
+/// He touched one of the crew.
+pub fn crewtap_line(id: str) -> str { "{\"id\":${json_str(id)},\"t\":\"crewtap\"}\n" }
+
+pub fn poke_line(kind: PokeKind) -> str { "{\"kind\":\"${kind.name()}\",\"t\":\"poke\"}\n" }

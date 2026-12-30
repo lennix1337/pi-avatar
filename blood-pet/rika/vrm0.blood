@@ -1,0 +1,240 @@
+/// VRM 0.x files (most of what people have) read as VRM 1.0: the extension block is rewritten in
+/// the glTF JSON and the loader goes on as usual. The geometry stays as it is; these models face
+/// the other way, so the rig is turned when it is posed. Same rules as `scripts/vrm0-to-vrm1.mjs`.
+namespace rika.vrm0
+
+priv fn preset(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "neutral" => "neutral"
+        "joy" => "happy"
+        "angry" => "angry"
+        "sorrow" => "sad"
+        "fun" => "relaxed"
+        // VRM 0 has no preset for it: only the name tells.
+        "surprised" => "surprised"
+        "a" => "aa"
+        "i" => "ih"
+        "u" => "ou"
+        "e" => "ee"
+        "o" => "oh"
+        "blink" => "blink"
+        _ => ""
+    }
+}
+
+priv fn linear(c: f64) -> f64 { if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) } }
+
+priv fn n(x: f64) -> std.json.Value { std.json.Value.from_f64(x) }
+priv fn whole(x: u64) -> std.json.Value { std.json.Value.from_u64(x) }
+priv fn words(s: str) -> std.json.Value { std.json.Value.Str(s.clone()) }
+priv fn row(xs: [f64]) -> std.json.Value {
+    let all: Vec<std.json.Value> = []
+    for x in xs { all.push(n(x)) }
+    array(move all)
+}
+priv fn array(move all: Vec<std.json.Value>) -> std.json.Value { std.json.Value.List(move all.items) }
+priv fn object(keys: [str], move values: Vec<std.json.Value>) -> std.json.Value {
+    let names: Vec<str> = []
+    for k in keys { names.push(k.clone()) }
+    std.json.Value.Object { keys: move names.items, values: move values.items }
+}
+priv fn number(v: std.json.Value, key: str, fallback: f64) -> f64 {
+    if v.get_view(key) is .Some(x) { x.as_f64() ?? fallback } else { fallback }
+}
+/// What is there, or `null`.
+priv fn copy(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+}
+
+priv fn rgb(v: Option<view std.json.Value>, fallback: [f64; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3u64 {
+        let c = fallback[i]
+        if v is .Some(all) { if all.at_view(i) is .Some(x) { c = x.as_f64() ?? c } }
+        out[i] = linear(c)
+    }
+    out
+}
+
+/// VRM 0 vectors are in Unity's space, with Z opposite to glTF's.
+priv fn from_unity(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(p) = v.get_view(key) else { return row([0.0, 0.0, -0.0]) }
+    row([number(p, "x", 0.0), number(p, "y", 0.0), -number(p, "z", 0.0)])
+}
+
+/// A list two steps down, or an empty one.
+priv fn at(v: std.json.Value, a: str, b: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if rika.list(v, a, b) is .Some(all) { if all is .List(items) { for i in 0..items.len() { out.push(items[i].clone()) } } }
+    out
+}
+
+/// Rewrites a VRM 0.x document as 1.0. False when it is not one.
+pub fn upgrade(mut gltf: std.json.Value) -> bool {
+    let vrm = std.json.Value.Null
+    if rika.list(gltf, "extensions", "VRM") is .Some(x) { vrm = x.to_owned() } else { return false }
+
+    let bone_names: Vec<str> = []
+    let bone_nodes: Vec<std.json.Value> = []
+    for b in at(vrm, "humanoid", "humanBones") {
+        let name = rika.name_of(b, "bone")
+        if name.is_empty() || b.get_view("node").is_none() { continue }
+        bone_names.push(name.replace("ThumbProximal", "ThumbMetacarpal").replace("ThumbIntermediate", "ThumbProximal"))
+        bone_nodes.push(object(["node"], [copy(b, "node")]))
+    }
+
+    // The mesh and the first child of each node.
+    let meshes: Vec<Option<u64>> = []
+    let children: Vec<Option<u64>> = []
+    if gltf.get_view("nodes") is .Some(nodes) {
+        for i in 0..nodes.len() {
+            let .Some(node) = nodes.at_view(i) else { break }
+            meshes.push(if node.get_view("mesh") is .Some(m) { m.as_u64() } else { Option<u64>.None })
+            let child: Option<u64> = .None
+            if node.get_view("children") is .Some(kids) { if kids.at_view(0) is .Some(k) { child = k.as_u64() } }
+            children.push(child)
+        }
+    }
+
+    let preset_names: Vec<str> = []
+    let presets: Vec<std.json.Value> = []
+    for group in at(vrm, "blendShapeMaster", "blendShapeGroups") {
+        let name = preset(rika.name_of(group, "presetName"))
+        if name.is_empty() { name = preset(rika.name_of(group, "name")) }
+        if name.is_empty() { continue }
+        let binds: Vec<std.json.Value> = []
+        if group.get_view("binds") is .Some(all) {
+            for i in 0..all.len() {
+                let .Some(b) = all.at_view(i) else { break }
+                let mesh = rika.num(b, "mesh", std.u64.MAX)
+                let node = std.u64.MAX
+                for k in 0..meshes.len() { if node == std.u64.MAX && meshes[k] is .Some(m) && m == mesh { node = k } }
+                if node == std.u64.MAX || b.get_view("index").is_none() || b.get_view("weight").is_none() { continue }
+                binds.push(object(["node", "index", "weight"], [whole(node), copy(b, "index"), n(number(b, "weight", 0.0) / 100.0)]))
+            }
+        }
+        let is = object(["morphTargetBinds"], [array(move binds)])
+        // The last one of a name wins.
+        let had = preset_names.index_of(name) ?? std.u64.MAX
+        if had < presets.len() { presets[had] = is } else {
+            preset_names.push(name)
+            presets.push(is)
+        }
+    }
+
+    let colliders: Vec<std.json.Value> = []
+    let groups: Vec<std.json.Value> = []
+    for g in at(vrm, "secondaryAnimation", "colliderGroups") {
+        let mine: Vec<std.json.Value> = []
+        if g.get_view("colliders") is .Some(all) {
+            for i in 0..all.len() {
+                let .Some(c) = all.at_view(i) else { break }
+                mine.push(whole(colliders.len()))
+                let sphere = object(["offset", "radius"], [from_unity(c, "offset"), copy(c, "radius")])
+                colliders.push(object(["node", "shape"], [copy(g, "node"), object(["sphere"], [sphere])]))
+            }
+        }
+        groups.push(object(["colliders"], [array(move mine)]))
+    }
+    let springs: Vec<std.json.Value> = []
+    for group in at(vrm, "secondaryAnimation", "boneGroups") {
+        let .Some(roots) = group.get_view("bones") else { continue }
+        for i in 0..roots.len() {
+            let .Some(r) = roots.at_view(i) else { break }
+            let .Some(root) = r.as_u64() else { continue }
+            // Down the first child: branches keep still.
+            let chain: Vec<u64> = [root]
+            loop {
+                let last = chain[chain.len() - 1]
+                if last >= children.len() { break }
+                let .Some(next) = children[last] else { break }
+                if chain.contains(next) { break }
+                chain.push(next)
+            }
+            let joints: Vec<std.json.Value> = []
+            for node in chain {
+                joints.push(object(["node", "hitRadius", "stiffness", "gravityPower", "gravityDir", "dragForce"], [
+                    whole(node), n(number(group, "hitRadius", 0.0)), n(number(group, "stiffiness", 1.0)), n(number(group, "gravityPower", 0.0)), from_unity(group, "gravityDir"), n(number(group, "dragForce", 0.5)),
+                ]))
+            }
+            let near = copy(group, "colliderGroups")
+            springs.push(object(["name", "joints", "colliderGroups"], [copy(group, "comment"), array(move joints), if near.is_array() { near } else { array([]) }]))
+        }
+    }
+
+    let looks = at_top(vrm, "materialProperties")
+    let materials = at_top(gltf, "materials")
+    for i in 0..std.num.min(looks.len(), materials.len()) {
+        if rika.name_of(looks[i], "shader") != "VRM/MToon" { continue }
+        if !materials[i].is_object() { continue }
+        materials[i] = material(looks[i], materials[i])
+    }
+
+    let title: std.json.Value = std.json.Value.Null
+    if rika.list(vrm, "meta", "title") is .Some(t) { title = t.to_owned() }
+    let extensions = object(["VRMC_vrm", "VRMC_springBone"], [
+        object(["meta", "humanoid", "expressions"], [
+            object(["name"], [move title]),
+            object(["humanBones"], [object(bone_names, move bone_nodes)]),
+            object(["preset"], [object(preset_names, move presets)]),
+        ]),
+        object(["colliders", "colliderGroups", "springs"], [array(move colliders), array(move groups), array(move springs)]),
+    ])
+    gltf = with(gltf, ["extensions", "materials"], [move extensions, array(move materials)])
+    true
+}
+
+priv fn at_top(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(all) { if all is .List(items) { for i in 0..items.len() { out.push(items[i].clone()) } } }
+    out
+}
+
+/// The same object with these in place of what it had by those names.
+priv fn with(v: std.json.Value, keys: [str], move values: Vec<std.json.Value>) -> std.json.Value {
+    let names: Vec<str> = []
+    let all: Vec<std.json.Value> = []
+    if v is .Object { keys: old, values: had } {
+        for i in 0..old.len() {
+            let mine = false
+            for k in keys { if k == old[i] { mine = true } }
+            if mine { continue }
+            names.push(old[i].clone())
+            all.push(had[i].clone())
+        }
+    }
+    for k in keys { names.push(k.clone()) }
+    all.append_move(move values)
+    object(names, move all)
+}
+
+priv fn material(m: std.json.Value, was: std.json.Value) -> std.json.Value {
+    let f = copy(m, "floatProperties")
+    let v = copy(m, "vectorProperties")
+    let t = copy(m, "textureProperties")
+    let on = copy(m, "keywordMap")
+    // MToon 0.x to 1.0 shading range, as UniVRM and three-vrm do.
+    let shift = number(f, "_ShadeShift", 0.0)
+    let toony = number(f, "_ShadeToony", 0.9)
+    toony = toony + (1.0 - toony) * (0.5 + 0.5 * shift)
+    let alpha = if set(on, "_ALPHABLEND_ON") { "BLEND" } else if set(on, "_ALPHATEST_ON") { "MASK" } else { "OPAQUE" }
+    let c = rgb(v.get_view("_Color"), [1.0, 1.0, 1.0])
+    let opacity: f64 = 1.0
+    if v.get_view("_Color") is .Some(whole_color) { if whole_color.at_view(3) is .Some(a) { opacity = a.as_f64() ?? 1.0 } }
+    let glow = rgb(v.get_view("_EmissionColor"), [0.0, 0.0, 0.0])
+    let shade = rgb(v.get_view("_ShadeColor"), [0.97, 0.81, 0.86])
+    let mtoon = object(["shadeColorFactor", "shadingShiftFactor", "shadingToonyFactor"], [row(shade), n(-shift - (1.0 - toony)), n(toony)])
+    with(was, ["alphaMode", "alphaCutoff", "pbrMetallicRoughness", "emissiveFactor", "emissiveTexture", "extensions"], [
+        words(alpha),
+        n(number(f, "_Cutoff", 0.5)),
+        object(["baseColorFactor", "baseColorTexture"], [row([c[0], c[1], c[2], opacity]), texture(t, "_MainTex")]),
+        row(glow),
+        texture(t, "_EmissionMap"),
+        object(["VRMC_materials_mtoon"], [mtoon]),
+    ])
+}
+
+priv fn set(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+priv fn texture(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(t) { object(["index"], [t.to_owned()]) } else { std.json.Value.Null }
+}

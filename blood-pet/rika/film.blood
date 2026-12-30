@@ -1,0 +1,250 @@
+/// What a film or a game does, felt and not understood: a cut, a burst of movement, a flash, a bang, a sudden silence. It
+/// takes pictures of 40 by 24 points and the loudness of the sound, and gives back a moment and how strong it was.
+namespace rika.film
+
+/// Of the small picture, and the seconds between two of them.
+pub const SMALL: (i32, i32) = (40, 24)
+pub const EVERY: f64 = 0.2
+const WIDE: u64 = 40
+const HIGH: u64 = 24
+/// Measures of loudness in a second.
+const RATE: f32 = 100.0
+/// She needs this long to know how loud and how restless this film is.
+const LEARNS: f64 = 8.0
+/// Two moments never come closer than this, and what it takes for one grows after each and falls back in so long.
+const APART: f64 = 6.0
+const CALMS: f64 = 8.0
+const ENOUGH: f32 = 0.55
+const AGAIN: f32 = 0.3
+/// A mean difference like this between two pictures, almost everywhere at once, is a cut.
+const CUT: f32 = 22.0
+/// So little light in the middle and for so long, while the sound goes on, is a film that Windows does not show.
+const BLACK: f32 = 1.5
+const HIDDEN: f64 = 12.0
+/// Speech goes up and down with its syllables: over this much of it, somebody talks.
+const TALK: f32 = 0.0
+const TALK_SPAN: u64 = 160
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Loud, all of a sudden.
+    Bang
+    /// Much moves or it cuts fast.
+    Burst
+    Flash
+    /// The light went out.
+    Dark
+    /// The sound went away.
+    Hush
+}
+
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Bang => "bang"
+        .Burst => "burst"
+        .Flash => "flash"
+        .Dark => "dark"
+        .Hush => "hush"
+    }
+}
+
+@derive(Copy)
+pub struct Moment {
+    pub kind: Kind
+    /// From 0 to 1.
+    pub strength: f32
+}
+
+/// The usual value of something and how far it strays from it, over about a minute.
+@derive(Copy)
+priv struct Usual { mean: f32 = 0.0, away: f32 = 0.0, n: f32 = 0.0 }
+
+priv fn Usual.learn(mut u: Usual, x: f32, span: f32) {
+    u.n = std.f32.min(u.n + 1.0, span)
+    u.mean += (x - u.mean) / u.n
+    u.away += ((x - u.mean).abs() - u.away) / u.n
+}
+
+/// How much the voices went up and down in one measure, and how much of the sound they were.
+@derive(Copy)
+priv struct Flutter { by: f32, part: f32 }
+
+pub struct Film {
+    priv began: Option<f64>
+    // The sound, in natural logarithms: 1 is about 9 dB.
+    priv fast: f32
+    priv slow: f32
+    priv peak: f32
+    priv usual_sound: Usual
+    priv voice: std.VecDeque<f32>
+    /// Of the last measures.
+    priv flutter: std.VecDeque<Flutter>
+    priv sum_by: f32
+    priv sum_part: f32
+    priv jump: f32
+    priv loud_at: Option<f64>
+    priv hush: f32
+    // The picture.
+    priv last: Vec<u8>
+    priv lights: std.VecDeque<f32>
+    priv moves: f32
+    priv usual_moves: Usual
+    priv cuts: std.VecDeque<f64>
+    priv flash: f32
+    priv dark: f32
+    priv lit_at: Option<f64>
+    priv sounded_at: Option<f64>
+    priv told: Option<f64>
+}
+
+pub fn Film.default() -> Film {
+    Film {
+        began: .None, fast: 0.0, slow: 0.0, peak: 0.0, usual_sound: Usual {}, voice: std.VecDeque.new(), flutter: std.VecDeque.new(), sum_by: 0.0, sum_part: 0.0,
+        jump: 0.0, loud_at: .None, hush: 0.0, last: [], lights: std.VecDeque.new(), moves: 0.0, usual_moves: Usual {}, cuts: std.VecDeque.new(), flash: 0.0, dark: 0.0,
+        lit_at: .None, sounded_at: .None, told: .None,
+    }
+}
+
+/// Loudness of everything and of the band of voices, a hundred times a second.
+pub fn Film.hears(mut f: Film, now: f64, levels: [[f32; 2]]) {
+    for i in 0..levels.len() {
+        let all: f32 = levels[i][0]
+        let voice: f32 = levels[i][1]
+        let at: f64 = now - (levels.len() - i).to_f64() / RATE.to_f64()
+        let before = f.fast
+        f.fast += (all - f.fast) * 0.12
+        // It gets used to loud slowly and to quiet sooner.
+        f.slow += (f.fast - f.slow) * (if f.fast > f.slow { 0.006 } else { 0.012 })
+        let usual = f.usual_sound
+        f.usual_sound.learn(f.fast, 60.0 * RATE)
+        // As loud as the loudest of the last minutes, from much less.
+        f.peak = std.f32.max(f.peak - 0.000_08, f.fast)
+        let high = std.f32.clamp(1.0 - (f.peak - f.fast) / 1.1, 0.0, 1.0)
+        let jump = std.f32.max(f.fast - f.slow - 0.4, 0.0) * high
+        f.jump = std.f32.max(f.jump * 0.985, jump)
+        if f.fast > 1.0 { f.sounded_at = .Some(at) }
+        if f.fast > usual.mean + 0.4 * usual.away { f.loud_at = .Some(at) }
+        let was_loud = if f.loud_at is .Some(t) { at - t < 0.9 } else { false }
+        let fell = before - all > 0.0 && f.slow - f.fast > 1.8 && was_loud
+        f.hush = std.f32.max(f.hush * 0.985, if fell { 1.0 } else { 0.0 })
+
+        let smooth: f32 = if f.voice.back() is .Some(v) { v + (voice - v) * 0.33 } else { voice }
+        f.voice.push_back(smooth)
+        let was: f32 = if f.voice.len() > 8 { f.voice.pop_front() ?? smooth } else { smooth }
+        let new = Flutter { by: (smooth - was).abs(), part: voice - all }
+        f.flutter.push_back(new)
+        f.sum_by += new.by
+        f.sum_part += new.part
+        if f.flutter.len() > TALK_SPAN {
+            if f.flutter.pop_front() is .Some(old) {
+                f.sum_by -= old.by
+                f.sum_part -= old.part
+            }
+        }
+    }
+}
+
+priv fn Film.back(f: Film, n: u64) -> Option<f32> {
+    if f.lights.len() < n { return .None }
+    if f.lights.get(f.lights.len() - n) is .Some(v) { Option.Some(v) } else { Option<f32>.None }
+}
+
+/// The small picture, red, green and blue.
+pub fn Film.sees(mut f: Film, now: f64, rgb: [u8]) {
+    if f.began.is_none() { f.began = .Some(now) }
+    let light: f32 = 0.0
+    for i in 0..rgb.len() { light += rgb[i].to_f32() }
+    light = light / std.num.max<u64>(rgb.len(), 1).to_f32()
+    // Around a film in a window there is still the page.
+    let middle: f32 = 0.0
+    for y in HIGH / 4..HIGH * 3 / 4 {
+        let from = (y * WIDE + WIDE / 4) * 3
+        let to = (y * WIDE + WIDE * 3 / 4) * 3
+        if to <= rgb.len() { for i in from..to { middle += rgb[i].to_f32() } }
+    }
+    if middle > BLACK * (WIDE * HIGH * 3 / 4).to_f32() { f.lit_at = .Some(now) }
+    if f.last.len() == rgb.len() {
+        let n = rgb.len() / 3
+        let sum: f32 = 0.0
+        let far: u64 = 0
+        for p in 0..n {
+            let apart: f32 = 0.0
+            for c in 0..3u64 {
+                let a = rgb[p * 3 + c]
+                let b = f.last[p * 3 + c]
+                apart += (if a > b { a - b } else { b - a }).to_f32()
+            }
+            apart = apart / 3.0
+            sum += apart
+            if apart > 12.0 { far += 1 }
+        }
+        let mean = sum / n.to_f32()
+        let changed = far.to_f32() / n.to_f32()
+        // After a cut the next picture is still again; what goes on changing is movement.
+        let cut = mean > CUT && changed > 0.55 && mean > 2.5 * f.moves
+        if cut {
+            f.cuts.push_back(now)
+        } else {
+            f.moves += (std.f32.min(mean, 60.0) - f.moves) * 0.3
+            f.usual_moves.learn(f.moves, 60.0 / EVERY.to_f32())
+        }
+        let one: f32 = f.back(1) ?? light
+        let three: f32 = f.back(3) ?? light
+        // Brighter than just before by much, or gone from a lit picture to nothing.
+        f.flash = std.f32.max(f.flash * 0.6, std.f32.clamp((light - std.f32.max(one, three) - 38.0) / 45.0, 0.0, 1.0))
+        let lit = if f.back(8) is .Some(l) { l > 3.0 * std.f32.max(light, 6.0) } else { false }
+        f.dark = std.f32.max(f.dark * 0.6, if light < 24.0 && lit { 1.0 } else { 0.0 })
+    }
+    while !f.cuts.is_empty() && now - (f.cuts.get(0) ?? now) > 3.0 { let _ = f.cuts.pop_front() }
+    f.lights.push_back(light)
+    if f.lights.len() > 10 { let _ = f.lights.pop_front() }
+    f.last.clear()
+    f.last.push_bytes(rgb)
+}
+
+/// How much each sign weighs now, in the order of `Kind`.
+priv fn Film.signs(f: Film) -> [f32; 5] {
+    let m = f.usual_moves
+    let restless = std.f32.max((f.moves - m.mean) / (m.away + 2.0) - 0.8, 0.0) * 0.5 * std.f32.min(f.moves / 10.0, 1.0)
+    let cuts = f.cuts.len()
+    let hasty: f32 = if cuts <= 2 { 0.0 } else if cuts == 3 { 0.3 } else { 0.5 }
+    [std.f32.min(f.jump, 1.4), std.f32.min(restless, 1.0) + hasty, 0.7 * f.flash, 0.8 * f.dark, 0.6 * f.hush]
+}
+const KINDS: [Kind; 5] = [Kind.Bang, Kind.Burst, Kind.Flash, Kind.Dark, Kind.Hush]
+
+/// Whether something just happened. What the picture and the sound do together counts together.
+pub fn Film.moment(mut f: Film, now: f64) -> Option<Moment> {
+    let .Some(began) = f.began else { return .None }
+    if now - began < LEARNS { return .None }
+    let signs = f.signs()
+    let score: f32 = signs[0] + signs[1] + signs[2] + signs[3] + signs[4]
+    let since: f64 = if f.told is .Some(t) { now - t } else { std.f64.MAX }
+    let bar = ENOUGH + AGAIN * std.f64.exp(-(since - APART) / CALMS).to_f32()
+    if since < APART || score < bar { return .None }
+    f.told = .Some(now)
+    let best: u64 = 0
+    for i in 1..5u64 { if signs[i] >= signs[best] { best = i } }
+    .Some(Moment { kind: KINDS[best], strength: std.f32.clamp(score / 2.2, 0.0, 1.0) })
+}
+
+/// Somebody seems to be talking in it.
+pub fn Film.talks(f: Film) -> bool {
+    let n = std.num.max<u64>(f.flutter.len(), 1).to_f32()
+    f.flutter.len() == TALK_SPAN && 3.0 * f.sum_by / n + f.sum_part / n > TALK
+}
+
+/// The film is there and its picture is not: Windows keeps it from everybody.
+pub fn Film.hidden(f: Film, now: f64) -> bool {
+    let dark = if f.lit_at is .Some(t) { now - t > HIDDEN } else if f.began is .Some(t) { now - t > HIDDEN } else { false }
+    dark && (if f.sounded_at is .Some(t) { now - t < 3.0 } else { false })
+}
+
+/// What the PC plays, from Windows. Each `ear` is used by one thread at a time.
+shareable extern service Sys {
+    /// Opens the output device to hear what it plays; 0 when there is none or its sound is not in 32 bit numbers.
+    fn ear_open(mut rate: u32, mut channels: u32) -> u64 = "rk_film_ear_open"
+    /// The samples that came since the last time, as many as fit; how many, 0 for none, or -1 when the device is gone.
+    /// `age`: nanoseconds since the last of them was played.
+    fn ear_pull(ear: u64, mut out: [f32], mut age: i64) -> i64 = "rk_film_ear_pull"
+    fn ear_close(ear: u64) = "rk_film_ear_close"
+}

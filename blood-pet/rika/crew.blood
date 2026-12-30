@@ -1,0 +1,935 @@
+namespace rika.crew
+
+// The others who work for him, as small spirits of light around her: `crew` in `companion/PROTOCOL.md`.
+//
+// Each keeps its colour, what it wears on its head and its way of moving, so that he learns who is who. They live in
+// metres of her world, but the air they fly in is the desktop's: when she goes, they come after her. With nobody at
+// work nothing here is stepped or drawn.
+
+/// The rest are told by a number.
+const SHOWN: u64 = 6
+/// Their size, in metres.
+const BODY: f32 = 0.05
+/// How much of it is left in the big mode, where a metre is much larger.
+const IN_BIG: f32 = 0.36
+/// When, in `crew_hand`, the light leaves her hands, and how much later the next one does.
+const GIVEN: f32 = 1.3
+const NEXT: f32 = 0.25
+/// She has so long to be free to hand the work over, or to be there for a farewell; after that they go on without her.
+const PATIENCE: f32 = 3.5
+/// Its farewell, in step with `crew_light`: a loop, to her hands, the light to her heart, and off.
+const LOOPS: f32 = 1.5
+const GIVES: f32 = 3.0
+const OFF: f32 = 4.1
+const LEAVES: f32 = 0.9
+/// While she strokes one: `crew_pat`.
+const PAT: f32 = 3.0
+/// They are never further behind than this.
+const LAG: f32 = 0.55
+/// How long the wake of one is, in seconds.
+const WAKE: f32 = 0.34
+const WHITE: rika.V3 = rika.V3 { x: 1.0, y: 1.0, z: 1.0 }
+
+@derive(Copy, Eq)
+pub enum State {
+    Working
+    /// It waits for him.
+    Waiting
+    /// It has just finished.
+    Done
+    Sleeping
+}
+
+@derive(Eq)
+pub struct Member {
+    pub id: str
+    pub name: str
+    pub color: [f32; 3]
+    /// What it wears and how it moves.
+    pub look: u8
+    pub state: State
+    pub task: str
+}
+
+priv fn text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+
+pub fn Member.read(v: std.json.Value) -> Option<Member> {
+    let .Some(state) = text(v, "state") else { return .None }
+    let state: State = if state == "working" { .Working } else if state == "waiting" { .Waiting } else if state == "done" { .Done } else if state == "sleeping" { .Sleeping } else { return .None }
+    let .Some(id) = text(v, "id") else { return .None }
+    let sum: u64 = 0
+    for i in 0..id.len() { sum += id.byte(i).to_u64() }
+    let look = (if v.get_view("look") is .Some(x) { x.as_u64() ?? sum } else { sum }) % 10
+    let .Some(name) = text(v, "name") else { return .None }
+    let .Some(color) = text(v, "color") else { return .None }
+    .Some(Member { id, name, color: rika.props.linear(color), look: look.to_u8(), state, task: text(v, "task") ?? "" })
+}
+
+priv fn shade(c: f32) -> u8 { std.f32.round((if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }) * 255.0).to_u8() }
+
+/// In the screen's own numbers, for the words about it.
+priv fn Member.accent(m: Member) -> [u8; 3] { [shade(m.color[0]), shade(m.color[1]), shade(m.color[2])] }
+
+priv fn Member.words(m: Member) -> str {
+    match m.state {
+        .Sleeping => "${m.name}: descansando",
+        .Done => "${m.name}: terminou",
+        .Waiting => "${m.name} espera você: ${m.task}",
+        .Working => "${m.name}: ${m.task}",
+    }
+}
+
+@derive(Copy)
+pub enum Coming {
+    /// She should hand it over; so long is left for that.
+    Asked { left: f32 }
+    /// Out of her hands.
+    Handed
+    /// Out of a spark, by itself.
+    Alone
+}
+
+pub struct Spirit {
+    who: Member
+    coming: Coming
+    seat: u64
+    own: f32
+    /// Its age; before 0 it is still in her hands.
+    t: f32
+    /// In this state.
+    since: f32
+    /// On its way out.
+    gone: Option<f32>
+    at: rika.V3
+    speed: rika.V3
+    wake: [rika.V3; 2]
+    /// He touched it: it is glad.
+    glad: f32
+    /// Done, it circles so long still for her to look.
+    calls: f32
+    /// How long it has had its light for her.
+    lit: f32
+}
+
+/// Where hers are that a spirit goes to.
+@derive(Copy)
+pub struct Bones {
+    head: rika.V3
+    head_turn: rika.Q
+    heart: rika.V3
+    shoulders: [rika.V3; 2]
+    hands: rika.V3
+    palm: rika.V3
+}
+
+@derive(Copy)
+pub enum Pointed {
+    One { i: u64 }
+    Rest
+}
+
+/// What the crew needs to know of a frame.
+pub struct Around {
+    pub view: rika.stream.View
+    /// How high the edge she sits on is over her floor, in metres.
+    pub edge: Option<f32>
+    /// He works right there: they keep close to her.
+    pub close: bool
+    /// Her hands are free.
+    pub free: bool
+    /// She only stands or sits there, with nothing of ice to lean on.
+    pub idle: bool
+}
+
+pub struct Crew {
+    spirits: Vec<Spirit> = []
+    /// How many are not shown.
+    more: u64 = 0
+    /// Somebody told who is at work: from now on, who comes has just begun.
+    known: bool = false
+    bones: Option<Bones> = .None
+    stand: Option<(rika.V2, f32)> = .None
+    pointed: Option<Pointed> = .None
+    /// Until she strokes one of them; and which, and since when.
+    until_pat: f32 = 0.0
+    patted: Option<(u64, f32)> = .None
+    /// They need more room than she does, for so long still.
+    roaming: f32 = 0.0
+    clock: f32 = 0.0
+}
+
+pub fn Crew.new() -> Crew { Crew {} }
+pub fn Crew.is_empty(c: Crew) -> bool { c.spirits.len() == 0 }
+
+/// That one is here and stays.
+priv fn Crew.place_of(c: Crew, id: str) -> Option<u64> {
+    for i in 0..c.spirits.len() { if c.spirits[i].gone.is_none() && c.spirits[i].who.id == id { return .Some(i) } }
+    .None
+}
+
+/// Who is at work now. True when she has something to do about it.
+pub fn Crew.tell(mut c: Crew, move all: Vec<Member>) -> bool {
+    let first = !c.known
+    c.known = true
+    let chosen: Vec<u64> = []
+    for i in 0..all.len() { if !(all[i].state is .Done) || c.place_of(all[i].id).is_some() { chosen.push(i) } }
+    let total = chosen.len()
+    chosen.sort_by_key { i =>
+        let rank: u64 = match all[i].state { .Waiting => 0, .Done => 2, .Working => 4, .Sleeping => 6 }
+        if c.place_of(all[i].id).is_some() { rank } else { rank + 1 }
+    }
+    chosen.truncate(SHOWN)
+    c.more = total - chosen.len()
+    let news = false
+    if c.spirits.len() == 0 { c.until_pat = 40.0 }
+    for i in 0..c.spirits.len() {
+        if c.spirits[i].gone.is_some() { continue }
+        let stays = false
+        for n in chosen { if all[n].id == c.spirits[i].who.id { stays = true } }
+        if !stays { c.spirits[i].gone = .Some(0.0) }
+    }
+    for n in chosen {
+        let m = all[n].clone()
+        let state = m.state
+        if c.place_of(m.id) is .Some(i) {
+            if c.spirits[i].who.state != state {
+                c.spirits[i].since = 0.0
+                c.spirits[i].calls = if state is .Done { PATIENCE } else { 0.0 }
+                c.spirits[i].lit = 0.0
+                if state is .Done { news = true }
+            }
+            c.spirits[i].who = move m
+            continue
+        }
+        let begins = !first && state is .Working
+        if begins { news = true }
+        let seat: u64 = 0
+        while c.takes(seat) { seat += 1 }
+        let own = rika.ice.hash(mixed(m.id), 5)
+        // The ones already at work when she hears of them come in turns.
+        let t: f32 = -0.2 * c.spirits.len().to_f32()
+        let nowhere = rika.v3(std.f32.NAN, std.f32.NAN, std.f32.NAN)
+        c.spirits.push(Spirit { who: move m, coming: if begins { .Asked(PATIENCE) } else { .Alone }, seat, own, t, since: 0.0, gone: .None, at: nowhere, speed: rika.V3 {}, wake: [nowhere; 2], glad: 0.0, calls: 0.0, lit: 0.0 })
+    }
+    news
+}
+
+priv fn Crew.takes(c: Crew, seat: u64) -> bool {
+    for s in c.spirits { if s.seat == seat && s.gone.is_none() { return true } }
+    false
+}
+
+@overflow(wrap)
+priv fn mixed(id: str) -> u32 {
+    let h: u32 = 7
+    for i in 0..id.len() { h = h * 31 + id.byte(i).to_u32() }
+    h
+}
+
+/// Nobody tells any more.
+pub fn Crew.lost(mut c: Crew) {
+    for s in mut c.spirits { if s.gone.is_none() { s.gone = .Some(0.0) } }
+    c.known = false
+    c.more = 0
+}
+
+/// Where she has her head, her shoulders and her hands in this frame.
+pub fn Crew.feel(mut c: Crew, bone: str -> Option<(rika.V3, rika.Q, f32)>) {
+    let .Some(head) = bone("head") else { return }
+    let .Some(chest) = bone("upperChest") else { return }
+    let .Some(right) = bone("rightHand") else { return }
+    let .Some(left) = bone("leftHand") else { return }
+    let .Some(l) = bone("leftUpperArm") else { return }
+    let .Some(r) = bone("rightUpperArm") else { return }
+    c.bones = .Some(Bones {
+        head: head.0
+        head_turn: head.1
+        heart: chest.0.add(chest.1.turn(rika.v3(0.0, 0.02, 0.15)))
+        // Out from under her hair.
+        shoulders: [l.0.add(chest.1.turn(rika.v3(0.035, 0.02, 0.085))), r.0.add(chest.1.turn(rika.v3(-0.035, 0.02, 0.085)))]
+        hands: left.0.add(right.0).scale(0.5).add(rika.v3(0.0, 0.03, 0.03))
+        palm: right.0.add(right.1.turn(rika.v3(-0.06, -0.035, 0.0)).scale(right.2))
+    })
+}
+
+/// One frame of them. Says which gesture she should make for it.
+pub fn Crew.step(mut c: Crew, dt: f32, a: Around) -> Option<str> {
+    if c.spirits.len() == 0 {
+        c.pointed = .None
+        c.stand = .None
+        c.roaming = 0.0
+        return .None
+    }
+    let dt = std.f32.min(dt, 0.05)
+    c.clock = (c.clock + dt) % 3600.0
+    c.roaming = std.f32.max(c.roaming - dt, 0.0)
+    // The air stays where it is while she goes.
+    let stand = rika.v2(a.view.canvas.x.to_f32() + a.view.stand.0, a.view.canvas.y.to_f32() + a.view.stand.1)
+    let k = a.view.k
+    let went = rika.V3 {}
+    if c.stand is .Some(b) { if b.1 == k { went = rika.v3((stand.x - b.0.x) / k, -((stand.y - b.0.y) / k), 0.0) } }
+    c.stand = .Some((stand, k))
+    let gesture: Option<str> = .None
+    if a.free && c.asks() {
+        gesture = .Some("crew_hand")
+        let turn: f32 = 0.0
+        for s in mut c.spirits {
+            if s.coming is .Asked(_) {
+                s.coming = .Handed
+                s.t = -GIVEN - turn
+                turn += NEXT
+            }
+        }
+    } else if a.free && c.calls() {
+        gesture = .Some("crew_light")
+        for s in mut c.spirits {
+            if s.calls > 0.0 {
+                s.since = 0.0
+                s.calls = 0.0
+            }
+        }
+    } else if c.patted.is_none() {
+        c.until_pat -= dt
+        if c.until_pat < 0.0 && a.free && a.idle {
+            for i in 0..c.spirits.len() {
+                let one = c.spirits[i].who.state is .Working && c.spirits[i].gone.is_none() && c.spirits[i].t > 8.0 && c.spirits[i].at.x < 0.0
+                if !one { continue }
+                gesture = .Some("crew_pat")
+                c.patted = .Some((i, 0.0))
+                c.until_pat = 90.0 + 120.0 * rika.ice.hash(c.clock.to_u32(), 3)
+                break
+            }
+        }
+    }
+    if c.patted is .Some(p) {
+        let t = p.1 + dt
+        c.patted = if t < PAT && p.0 < c.spirits.len() && c.spirits[p.0].gone.is_none() { .Some((p.0, t)) } else { .None }
+    }
+    let asleep: u64 = 0
+    for i in 0..c.spirits.len() {
+        let rank = asleep
+        if c.spirits[i].who.state is .Sleeping { asleep += 1 }
+        let (goal, pull) = c.goal(i, rank, a)
+        let pointed = c.points_at(i) && !(c.spirits[i].who.state is .Done)
+        let bones = c.bones
+        if !c.spirits[i].fly(dt, went, goal, pull, pointed, bones) { continue }
+        let at = c.spirits[i].at
+        if at.x.abs() + 0.15 > a.view.half || at.y < a.view.lens.floor - 0.15 { c.roaming = 1.5 }
+    }
+    for i in 0..c.spirits.len() {
+        if (c.spirits[i].gone ?? 0.0) > LEAVES {
+            let _ = c.spirits.try_remove(i)
+            // The places in the list moved.
+            c.pointed = .None
+            c.patted = .None
+            break
+        }
+    }
+    gesture
+}
+
+priv fn Crew.asks(c: Crew) -> bool {
+    for s in c.spirits { if s.coming is .Asked(_) { return true } }
+    false
+}
+priv fn Crew.calls(c: Crew) -> bool {
+    for s in c.spirits { if s.calls > 0.0 && s.gone.is_none() { return true } }
+    false
+}
+priv fn Crew.points_at(c: Crew, i: u64) -> bool { if c.pointed is .Some(.One(n)) { n == i } else { false } }
+
+/// Never over her face: this wide and this tall around it.
+const FACE: rika.V2 = rika.V2 { x: 0.23, y: 0.27 }
+
+/// One frame of one of them. False while it is not in the air yet.
+priv fn Spirit.fly(mut s: Spirit, dt: f32, went: rika.V3, goal: rika.V3, pull: f32, pointed: bool, bones: Option<Bones>) -> bool {
+    if s.coming is .Asked(left) {
+        let left: f32 = left - dt
+        if left > 0.0 { s.coming = .Asked(left) } else {
+            s.coming = .Alone
+            s.t = 0.0
+        }
+        return false
+    }
+    s.t += dt
+    s.since += dt
+    s.lit += dt
+    if s.calls > 0.0 {
+        s.calls -= dt
+        s.since = s.since % LOOPS
+    }
+    s.glad = std.f32.max(s.glad - dt, 0.0)
+    if s.who.state is .Done && s.since > OFF && s.gone.is_none() { s.gone = .Some(0.0) }
+    if s.gone is .Some(g) { s.gone = .Some(g + dt) }
+    if s.t < 0.0 || s.at.x.is_nan() || s.at.y.is_nan() || s.at.z.is_nan() {
+        let from = goal
+        if s.coming is .Handed { if bones is .Some(b) { from = b.hands.add(rika.v3(0.0, 0.03, 0.0)) } }
+        s.at = from
+        s.speed = rika.v3(0.0, 0.5, 0.2)
+        s.wake = [from; 2]
+        if s.t < 0.0 { return false }
+    }
+    s.at = s.at.sub(went)
+    s.wake[0] = s.wake[0].sub(went)
+    s.wake[1] = s.wake[1].sub(went)
+    if pull <= 0.0 {
+        // It sleeps on her: where she is, it is.
+        let near = 1.0 - std.f32.exp(-dt * (3.0 + 9.0 * rika.ice.smooth(s.since / 2.0)))
+        s.at = if s.at.far(goal) < 0.03 && s.since > 2.0 { goal } else { s.at.lerp(goal, near) }
+        s.speed = rika.V3 {}
+    } else if pointed {
+        // It waits for his hand.
+        s.speed = s.speed.scale(std.f32.exp(-dt * 9.0))
+    } else {
+        s.speed = s.speed.add(goal.sub(s.at).scale(pull).scale(pull).sub(s.speed.scale(1.55 * pull)).scale(dt))
+    }
+    s.at = s.at.add(s.speed.scale(dt))
+    let behind = s.at.sub(goal)
+    if behind.length() > LAG { s.at = goal.add(behind.unit().scale(LAG)) }
+    if pull > 0.0 {
+        if bones is .Some(b) {
+            let face = b.head.add(b.head_turn.turn(rika.v3(0.0, 0.07, 0.0)))
+            let off = rika.v2((s.at.x - face.x) / FACE.x, (s.at.y - face.y) / FACE.y)
+            if off.length() < 1.0 && s.at.z > -0.05 {
+                let out = off.unit_or(rika.v2(1.0, 0.0))
+                s.at.x = face.x + out.x * FACE.x
+                s.at.y = face.y + out.y * FACE.y
+            }
+        }
+    }
+    let follow = 1.0 - std.f32.exp(-dt * 2.0 / WAKE)
+    s.wake[0] = s.wake[0].lerp(s.at, follow)
+    s.wake[1] = s.wake[1].lerp(s.wake[0], follow)
+    true
+}
+
+/// Where that one wants to be, and how much it does; no pull at all is to rest on her.
+priv fn Crew.goal(c: Crew, i: u64, rank: u64, a: Around) -> (rika.V3, f32) {
+    let s: view Spirit = c.spirits[i]
+    let big = a.view.mix
+    let seat = seat_of(s.seat, a)
+    let side: f32 = if seat.x < 0.0 { -1.0 } else { 1.0 }
+    let eager = 4.0 + 2.5 * s.own
+    if s.gone.is_some() { return (seat.add(rika.v3(side * 0.12, 0.42, -0.1)), 3.4) }
+    if c.patted is .Some(p) {
+        if p.0 == i {
+            if c.bones is .Some(b) {
+                let under = rika.ice.smooth((p.1 - 0.3) / 0.5) * rika.ice.smooth((PAT - 0.3 - p.1) / 0.4)
+                return (seat.lerp(b.palm.sub(rika.v3(0.0, BODY * 1.25, 0.0)), under), 4.0 + 8.0 * under)
+            }
+        }
+    }
+    match s.who.state {
+        .Done => {
+            let .Some(b) = c.bones else { return (seat, eager) }
+            if s.since < LOOPS {
+                let (sin, cos) = std.f32.sin_cos(std.f32.TAU * 2.0 * s.since / LOOPS)
+                (seat.add(rika.v3(side * 0.13 * sin, 0.13 - 0.13 * cos, 0.08)), 15.0)
+            } else if s.since < GIVES {
+                // Over her hands when they are up, else before her heart.
+                let to = if b.hands.y > b.heart.y - 0.25 { b.hands.add(rika.v3(0.0, 0.07, 0.0)) } else { b.heart.add(rika.v3(0.0, 0.0, 0.06)) }
+                (to.add(rika.v3(side * 0.03, 0.0, 0.03)), 5.5)
+            } else {
+                (b.heart.add(rika.v3(side * 0.13, 0.0, 0.08)), 6.0)
+            }
+        }
+        .Waiting => {
+            let up = 0.025 * rika.sin(c.clock * 1.7 + s.own * 9.0)
+            let to = if big > 0.5 { rika.v3(side * 0.34, 1.16, 0.3) } else { rika.v3(side * (0.33 + 0.02 * s.seat.to_f32()), 0.98 + 0.05 * (s.seat / 2).to_f32(), 0.42) }
+            (to.add(rika.v3(0.0, up, 0.0)), eager)
+        }
+        .Sleeping => {
+            let breath = rika.v3(0.0, 0.004 * rika.sin(c.clock * 1.3 + s.own * 9.0), 0.0)
+            let .Some(b) = c.bones else { return (seat, eager) }
+            let size = size_of(a.view.mix)
+            let on = if rank < 2 { b.shoulders[rank].add(rika.v3(0.0, size, 0.0)) } else if rank == 2 { b.head.add(b.head_turn.turn(rika.v3(0.045, 0.19 + size, 0.02))) } else {
+                // By her side, on what she sits or stands on.
+                let along = (0.34 + 0.13 * ((rank - 3) / 2).to_f32()) * (if rank % 2 == 0 { 1.0 } else { -1.0 })
+                rika.v3(along, (a.edge ?? a.view.lens.floor + 0.1) + size * 1.1, 0.12)
+            }
+            (on.add(breath), if rank < 3 { 0.0 } else { 3.5 })
+        }
+        .Working => (seat.add(way(s, big).scale(1.0 - 0.45 * big)), eager),
+    }
+}
+
+const SMALL: [rika.V3; 6] = [rika.V3 { x: -0.50, y: 1.10, z: 0.12 }, rika.V3 { x: 0.52, y: 0.98, z: 0.14 }, rika.V3 { x: 0.60, y: 0.62, z: 0.10 }, rika.V3 { x: -0.60, y: 0.70, z: 0.08 }, rika.V3 { x: -0.44, y: 0.36, z: 0.18 }, rika.V3 { x: 0.45, y: 0.30, z: 0.2 }]
+const BIG: [rika.V3; 6] = [rika.V3 { x: -0.36, y: 1.43, z: 0.05 }, rika.V3 { x: 0.37, y: 1.36, z: 0.05 }, rika.V3 { x: 0.41, y: 1.22, z: 0.1 }, rika.V3 { x: -0.41, y: 1.28, z: 0.1 }, rika.V3 { x: -0.37, y: 1.13, z: 0.14 }, rika.V3 { x: 0.36, y: 1.09, z: 0.14 }]
+
+/// Places around her that leave her face, her hands and what is over her head alone.
+priv fn seat_of(i: u64, a: Around) -> rika.V3 {
+    let at = SMALL[i % SHOWN]
+    if a.edge is .Some(edge) {
+        // Sitting, she is lower, and below the edge is his window.
+        at.y = edge + 0.14 + (at.y - 0.3) * 0.72
+    }
+    if a.close { at.x *= 0.8 }
+    at.lerp(BIG[i % SHOWN], a.view.mix)
+}
+
+priv fn size_of(mix: f32) -> f32 { BODY * (1.0 + (IN_BIG - 1.0) * mix) }
+
+/// Where those are that are only told by a number.
+priv fn rest(view: rika.stream.View) -> rika.V3 { rika.v3(-0.66, 0.42, 0.0).lerp(rika.v3(-0.44, 1.0, 0.0), view.mix) }
+
+/// The cursor, in metres of the plane she stands in.
+pub fn Crew.point(mut c: Crew, cursor: Option<rika.V2>, view: rika.stream.View) {
+    c.pointed = .None
+    let .Some(cursor) = cursor else { return }
+    let reach = size_of(view.mix) * 1.7
+    let nearest: f32 = 1.0
+    for i in 0..c.spirits.len() {
+        if !(c.spirits[i].t > 0.0) || c.spirits[i].gone.is_some() { continue }
+        let d = cursor.sub(flat(c.spirits[i].at, view)).length() / reach
+        if d < nearest {
+            nearest = d
+            c.pointed = .Some(.One(i))
+        }
+    }
+    if c.pointed.is_none() && c.more > 0 && cursor.sub(flat(rest(view), view)).length() / reach < 1.0 { c.pointed = .Some(.Rest) }
+}
+
+/// She should stop for one of them.
+pub fn Crew.wants_her(c: Crew) -> bool {
+    for s in c.spirits { if s.coming is .Asked(_) || s.calls > 0.0 { return true } }
+    false
+}
+
+pub fn Crew.is_pointed(c: Crew) -> bool { c.pointed.is_some() }
+
+/// For the captures, where nobody points.
+pub fn Crew.pretend_point(mut c: Crew, name: str) {
+    c.pointed = .None
+    for i in 0..c.spirits.len() {
+        if c.spirits[i].who.name == name {
+            c.pointed = .Some(.One(i))
+            return
+        }
+    }
+}
+
+/// He touched the one he points at: its id.
+pub fn Crew.tap(mut c: Crew) -> Option<str> {
+    let .Some(.One(i)) = c.pointed else { return .None }
+    if i >= c.spirits.len() { return .None }
+    c.spirits[i].glad = 1.2
+    .Some(c.spirits[i].who.id.clone())
+}
+
+/// The one he points at, in one line, with its colour.
+pub fn Crew.label(c: Crew) -> Option<(str, [u8; 3])> {
+    match c.pointed {
+        .Some(.One(i)) => if i < c.spirits.len() { .Some((c.spirits[i].who.words(), c.spirits[i].who.accent())) } else { .None },
+        .Some(.Rest) => .Some(("e mais ${c.more}", [130, 170, 215])),
+        .None => .None,
+    }
+}
+
+/// The one she looks at now: who comes out of her hands, says goodbye or is stroked.
+pub fn Crew.catches_her_eye(c: Crew, view: rika.stream.View) -> Option<rika.V2> {
+    let one = c.spirits.len()
+    if c.patted is .Some(p) { one = p.0 }
+    if one >= c.spirits.len() {
+        for i in 0..c.spirits.len() {
+            let s: view Spirit = c.spirits[i]
+            if (s.who.state is .Done && s.since < OFF + 0.4) || (s.coming is .Handed && s.t >= 0.0 && s.t < 1.8) {
+                one = i
+                break
+            }
+        }
+    }
+    if one >= c.spirits.len() { return .None }
+    let p = flat(c.spirits[one].at, view)
+    if p.x.is_finite() && p.y.is_finite() { .Some(p) } else { .None }
+}
+
+/// They fly where she would not be drawn.
+pub fn Crew.roams(c: Crew) -> bool { c.roaming > 0.0 }
+
+/// Metres they take beyond her: left, right, up and down.
+pub fn Crew.beyond(c: Crew) -> [f32; 4] { if c.roams() { [0.45, 0.45, 0.0, 0.45] } else { [0.0; 4] } }
+
+pub fn Crew.draw(c: Crew, view: rika.stream.View, mut out: Vec<rika.props.PropVertex>) {
+    let work = rika.ice.Work.on(mut out)
+    // The furthest first: each round finds the one that comes after the last. Each is built from its back to its front,
+    // and they are in order among themselves.
+    let last: Option<u64> = .None
+    loop {
+        let next: Option<u64> = .None
+        for i in 0..c.spirits.len() {
+            let at = c.spirits[i].at
+            if at.x.is_nan() || at.y.is_nan() || at.z.is_nan() { continue }
+            let key = rika.ice.rank(at.z) << 32 | i
+            if last is .Some(l) { if key <= l { continue } }
+            if next is .Some(n) { if key >= n { continue } }
+            next = .Some(key)
+        }
+        let .Some(n) = next else { break }
+        c.one(n & 0xFFFF_FFFF, view, mut work)
+        last = next
+    }
+    if c.more > 0 {
+        let size = size_of(view.mix)
+        for i in 0..std.num.min<u64>(c.more, 4) {
+            let (s, co) = std.f32.sin_cos(c.clock * (0.5 + 0.12 * i.to_f32()) + i.to_f32() * 1.7)
+            let at = rest(view).add(rika.v3(co * size * 0.9, s * size * 0.7, 0.0))
+            work.glow(at, size * 0.8, rika.ice.LIGHT, 0.6)
+            work.glow(at, size * 0.3, WHITE, 0.95)
+        }
+    }
+    work.off(mut out)
+}
+
+@inline(always)
+priv fn color_of(s: Spirit) -> rika.V3 { rika.v3(s.who.color[0], s.who.color[1], s.who.color[2]) }
+
+priv fn Crew.one(c: Crew, i: u64, view: rika.stream.View, mut work: rika.ice.Work) {
+    let s: view Spirit = c.spirits[i]
+    let color = color_of(s)
+    let size = size_of(view.mix)
+    let state = s.who.state
+    let t = s.t
+    if t < 0.0 {
+        // The light that she makes for it.
+        if s.coming is .Handed {
+            let k = rika.ice.smooth((t + 0.85) / 0.7)
+            work.glow(s.at, size * 2.4 * k, color.lerp(rika.ice.LIGHT, 0.3), 0.75 * k)
+            work.glow(s.at, size * 0.8 * k, WHITE, k)
+            work.star(s.at, size * 1.7 * k, t, k)
+        }
+        return
+    }
+    let away = s.gone ?? 0.0
+    let here = rika.ice.smooth(t / 0.35) * (1.0 - rika.ice.smooth((away - 0.45) / 0.3))
+    let asleep = state is .Sleeping && s.since > 1.2
+    let pointed = c.points_at(i)
+    let stroked: f32 = 0.0
+    if c.patted is .Some(p) { if p.0 == i { stroked = rika.ice.smooth((p.1 - 0.7) / 0.3) * rika.ice.smooth((PAT - 0.5 - p.1) / 0.3) } }
+    let pulse: f32 = if state is .Waiting { 1.18 + 0.09 * rika.sin(c.clock * 2.6) } else if asleep { 0.88 + 0.03 * rika.sin(c.clock * 1.3 + s.own * 9.0) } else { 1.0 }
+    let r = size * here * (pulse + (if pointed { 0.18 } else { 0.0 }))
+    let light = std.f32.sqrt(here) * (if asleep { 0.8 } else { 1.0 })
+    // Darker at its rim: it has to be seen over a white page, too.
+    let soul = rika.ice.Soul { color: color.scale(0.72), deep: 0.42, own: s.own, ears: s.who.look == 8, happy: s.glad > 0.0 || stroked > 0.3 || state is .Done, asleep }
+    // It looks at what it does, at him when it wants him, and at her else.
+    let tool = tool_of(s, size)
+    let look = if pointed || state is .Waiting { s.at } else if state is .Working && c.busy(s) > 0.5 { tool } else if c.bones is .Some(b) { b.head } else { s.at }
+    if state is .Waiting {
+        let ring = std.f32.fract(c.clock * 0.42 + s.own)
+        circle(mut work, rika.v3(s.at.x, s.at.y, s.at.z - 0.004), size * (1.6 + 2.2 * ring), size * 0.12, color, 0.75 * (1.0 - ring) * rika.ice.smooth(ring / 0.15) * here)
+    }
+    let a = s.at
+    let b = s.wake[0]
+    let d = s.wake[1]
+    let tail: f32 = if asleep { 0.05 } else { WAKE * here }
+    let drop = work.spirit({ then =>
+        let u = std.f32.clamp((t - then) / WAKE, 0.0, 1.0)
+        a.lerp(b, u).lerp(b.lerp(d, u), u)
+    }, t, soul, r, tail, look, light)
+    wears(mut work, drop, s, asleep, light)
+    if state is .Working && s.gone.is_none() && stroked == 0.0 { c.works(mut work, s, tool, size, here * c.busy(s) * rika.ice.smooth((t - 0.8) / 0.5)) }
+    if state is .Done && s.gone.is_none() { c.gives(mut work, s, size) }
+    let spark = std.f32.max(std.f32.max(1.0 - (t - 0.12).abs() / 0.28, 1.0 - (away - 0.55).abs() / 0.3), 0.0)
+    if spark > 0.0 {
+        work.star(rika.v3(s.at.x, s.at.y, s.at.z + 0.01), size * 3.2 * spark, s.own, spark)
+        work.glow(s.at, size * 2.6 * spark, color.lerp(rika.ice.LIGHT, 0.4), 0.6 * spark)
+    }
+}
+
+/// The small light it brings, and that goes into her heart.
+priv fn Crew.gives(c: Crew, mut work: rika.ice.Work, s: Spirit, size: f32) {
+    let .Some(b) = c.bones else { return }
+    let into = rika.ice.smooth((s.since - GIVES) / 0.55)
+    let at = s.at.add(rika.v3(0.0, size * 1.5, 0.02)).lerp(b.heart, into)
+    let k = rika.ice.smooth(s.lit / 0.4) * (1.0 - rika.ice.smooth((s.since - GIVES - 0.5) / 0.3))
+    work.glow(at, size * 1.5 * k, rika.v3(1.0, 0.72, 0.28), 0.8 * k)
+    work.star(at, size * 1.25 * k, s.since * 0.8, k)
+    let warm = 1.0 - ((s.since - GIVES - 0.65) / 0.45).abs()
+    if warm > 0.0 { work.glow(b.heart, 0.15 * std.f32.sqrt(warm), rika.v3(1.0, 0.78, 0.42), 0.5 * warm) }
+}
+
+/// Whether it is at its work now, or takes a breath from it.
+priv fn Crew.busy(c: Crew, s: Spirit) -> f32 {
+    let turn = std.f32.fract(c.clock / (9.0 + 4.0 * s.own) + s.own * 7.0)
+    rika.ice.smooth(turn / 0.05) * rika.ice.smooth((0.78 - turn) / 0.05)
+}
+
+/// Where the thing it works on floats.
+priv fn tool_of(s: Spirit, size: f32) -> rika.V3 {
+    let side: f32 = if s.at.x < 0.0 { -1.0 } else { 1.0 }
+    // Outside, so that nothing comes nearer to her than itself.
+    s.at.add(rika.v3(side * size * 1.95, -size * 0.35, 0.01))
+}
+
+/// A page of light that leans a little.
+@derive(Copy)
+struct Leaf { at: rika.V3, s: f32, c: f32, size: f32 }
+
+@inline(always)
+priv fn Leaf.put(l: Leaf, x: f32, y: f32) -> rika.V3 { l.at.add(rika.v3(x * l.c - y * l.s, x * l.s + y * l.c, 0.0).scale(l.size)) }
+
+const GEM: [(f32, f32, f32); 5] = [(0.0, 0.62, 0.75), (0.42, 0.1, 0.4), (0.26, -0.5, 0.15), (-0.26, -0.5, 0.3), (-0.42, 0.1, 0.6)]
+
+priv fn Crew.works(c: Crew, mut work: rika.ice.Work, s: Spirit, at: rika.V3, size: f32, k: f32) {
+    if k <= 0.01 { return }
+    let color = color_of(s)
+    let t = c.clock + s.own * 20.0
+    let dark = color.scale(0.35)
+    let page: [f32; 3] = [0.95 * k; 3]
+    match s.who.look % 3 {
+        0 => {
+            // A page of light, written line by line.
+            let (sin, cos) = std.f32.sin_cos(0.12 * rika.sin(t * 0.9) - 0.1)
+            let l = Leaf { at, s: sin, c: cos, size }
+            let low = l.put(-0.7, -0.9)
+            let high = l.put(0.7, 0.9)
+            work.glow(rika.v3(at.x, at.y, at.z - 0.002), size * 1.7, color.lerp(rika.ice.LIGHT, 0.4), 0.35 * k)
+            work.raw(low, l.put(0.7, -0.9), high, WHITE, page)
+            work.raw(low, high, l.put(-0.7, 0.9), WHITE, page)
+            let written = std.f32.fract(t * 0.55) * 4.6
+            for line in 0..4u64 {
+                let far = std.f32.clamp(written - line.to_f32(), 0.0, 1.0) * (if line == 3 { 0.6 } else { 1.0 })
+                if far > 0.02 {
+                    let y = 0.58 - 0.38 * line.to_f32()
+                    let ink = Leaf { at: rika.v3(at.x, at.y, at.z + 0.001), ..l }
+                    let a = ink.put(-0.5, y - 0.07)
+                    let b = ink.put(-0.5 + far, y + 0.07)
+                    work.raw(a, ink.put(-0.5 + far, y - 0.07), b, dark, [0.85 * k; 3])
+                    work.raw(a, b, ink.put(-0.5, y + 0.07), dark, [0.85 * k; 3])
+                }
+            }
+        }
+        1 => {
+            // Something it forges: a crystal, and sparks at every blow.
+            let blow = std.f32.fract(t * 1.5)
+            let hit = std.f32.max(1.0 - blow / 0.35, 0.0)
+            work.glow(rika.v3(at.x, at.y - size * 0.3, at.z - 0.002), size * (1.3 + 0.7 * hit), color.lerp(rika.ice.LIGHT, 0.3), (0.35 + 0.35 * hit) * k)
+            let heart = rika.v3(at.x, at.y - size * 0.38, at.z)
+            for i in 0..5u64 {
+                let (x, y, shade) = GEM[i]
+                let (x2, y2, _) = GEM[(i + 1) % 5]
+                let a = at.add(rika.v3(x, y - 0.3 - 0.1 * hit, 0.0).scale(size).scale(1.1))
+                let b = at.add(rika.v3(x2, y2 - 0.3 - 0.1 * hit, 0.0).scale(size).scale(1.1))
+                work.raw(heart, a, b, color.lerp(WHITE, shade), page)
+            }
+            for i in 0..4u32 {
+                let (sin, cos) = std.f32.sin_cos(0.5 + 0.75 * i.to_f32() + 0.3 * rika.ice.hash((t * 1.5).to_u32(), i))
+                let far = size * (0.5 + 1.8 * std.f32.sqrt(blow))
+                work.star(at.add(rika.v3(cos * far, sin * far - 0.6 * size * blow * blow, 0.002)), size * 0.42 * (1.0 - blow), t, (1.0 - blow) * k)
+            }
+        }
+        _ => {
+            // A rune that turns, and lights up mark by mark.
+            circle(mut work, at, size * 0.86, size * 0.13, color, 0.95 * k)
+            work.glow(rika.v3(at.x, at.y, at.z - 0.002), size * 1.6, color.lerp(rika.ice.LIGHT, 0.4), 0.4 * k)
+            for i in 0..3u64 {
+                let (s0, c0) = rika.ice.around(i, 3, t * 0.12)
+                let (s1, c1) = rika.ice.around(i + 1, 3, t * 0.12)
+                bar(mut work, at.add(rika.v3(c0, s0, 0.0).scale(size).scale(0.8)), at.add(rika.v3(c1, s1, 0.0).scale(size).scale(0.8)), size * 0.07, color.lerp(WHITE, 0.35), 0.95 * k)
+                let lit = std.f32.max(1.0 - (std.f32.rem_euclid(t * 0.9, 3.0) - i.to_f32() - 0.5).abs() * 1.4, 0.0)
+                work.star(at.add(rika.v3(c0, s0, 0.002).scale(size).scale(0.86)), size * 0.5 * lit, 0.0, lit * k)
+            }
+        }
+    }
+}
+
+/// What he sees of a point that is nearer to him than she is: where it falls on the plane she stands in.
+priv fn flat(at: rika.V3, view: rika.stream.View) -> rika.V2 {
+    let nearer = view.lens.eye_z / (view.lens.eye_z - at.z)
+    rika.v2(at.x * nearer, view.lens.eye_y + (at.y - view.lens.eye_y) * nearer)
+}
+
+/// How each of them passes the time in the air, in metres from its place.
+priv fn way(s: Spirit, mix: f32) -> rika.V3 {
+    let t = s.t + s.own * 40.0
+    let own = s.own * 6.28
+    let (x, y): (f32, f32) = match s.who.look {
+        // Hops like a rabbit.
+        0 => {
+            let hop = std.f32.fract(t * 0.8)
+            (0.045 * rika.sin(t * 0.8 * std.f32.PI), 0.075 * (4.0 * hop * (1.0 - hop)) - 0.03)
+        }
+        // Heavy and content: it bobs.
+        1 => (0.015 * rika.sin(t * 0.6), 0.04 * rika.sin(t * 1.15)),
+        // Twinkles from here to there and stops.
+        2 => {
+            let (s, c) = std.f32.sin_cos(rika.ice.dart(t * 0.9, own) * 1.2)
+            (0.075 * c, 0.05 * s)
+        }
+        // Swings like a bell.
+        3 => {
+            let (s, c) = std.f32.sin_cos(0.75 * rika.sin(t * 1.25))
+            (0.095 * s, 0.09 * (1.0 - c) - 0.02)
+        }
+        // Charges, and backs off slowly.
+        4 => {
+            let u = std.f32.fract(t * 0.33)
+            (0.1 * (rika.ice.smooth(u / 0.14) - rika.ice.smooth((u - 0.3) / 0.6)) - 0.04, 0.02 * rika.sin(t * 5.0))
+        }
+        // A leaf on the wind.
+        5 => (0.085 * rika.sin(t * 0.7), 0.03 * rika.sin(t * 1.4) + 0.022 * rika.sin(t * 0.47)),
+        // Around and around, evenly.
+        6 => {
+            let (s, c) = std.f32.sin_cos(t * 0.75)
+            (0.06 * c, 0.06 * s)
+        }
+        // Flickers like a flame.
+        7 => (0.02 * rika.sin(t * 3.1) + 0.016 * rika.sin(t * 7.3), 0.045 * rika.sin(t * 1.9) + 0.014 * rika.sin(t * 6.1)),
+        // Struts to one side and the other.
+        8 => {
+            let u = std.f32.fract(t * 0.22)
+            (0.075 * (rika.ice.smooth(u / 0.25) - rika.ice.smooth((u - 0.5) / 0.25)) - 0.037, 0.016 * rika.sin(t * 6.0).abs())
+        }
+        // In eights, all the time.
+        _ => {
+            let a = t * 1.1
+            (0.09 * rika.sin(a), 0.05 * rika.sin(2.0 * a))
+        }
+    }
+    rika.v3(x, y, 0.04 * rika.sin(t * 0.5 + own)).scale(1.0 - 0.3 * mix)
+}
+
+priv fn circle(mut work: rika.ice.Work, at: rika.V3, r: f32, w: f32, color: rika.V3, alpha: f32) {
+    let near = r - w * 0.5
+    let far = r + w * 0.5
+    for i in 0..18u64 {
+        let (s, c) = rika.ice.around(i, 18, 0.0)
+        let (s2, c2) = rika.ice.around(i + 1, 18, 0.0)
+        let a = at.add(rika.v3(c, s, 0.0).scale(near))
+        let q = at.add(rika.v3(c2, s2, 0.0).scale(far))
+        work.raw(a, at.add(rika.v3(c, s, 0.0).scale(far)), q, color, [alpha; 3])
+        work.raw(a, q, at.add(rika.v3(c2, s2, 0.0).scale(near)), color, [alpha; 3])
+    }
+}
+
+priv fn bar(mut work: rika.ice.Work, a: rika.V3, b: rika.V3, half: f32, color: rika.V3, alpha: f32) {
+    let along = rika.v3(b.x - a.x, b.y - a.y, 0.0).unit()
+    let side = rika.v3(-along.y, along.x, 0.0).scale(half)
+    work.raw(a.sub(side), b.sub(side), b.add(side), color, [alpha; 3])
+    work.raw(a.sub(side), b.add(side), a.add(side), color, [alpha; 3])
+}
+
+/// What it wears is built of: the drop it sits on, its colour, a paler one, and how strong.
+@derive(Copy)
+struct Wear { drop: rika.ice.Drop, color: rika.V3, pale: rika.V3, alpha: f32 }
+
+@inline(always)
+priv fn Wear.put(w: Wear, x: f32, y: f32) -> rika.V3 { w.drop.put(x, y, 0.001) }
+
+/// From a to b, `wide` in its middle, pale inside.
+priv fn petal(mut work: rika.ice.Work, w: Wear, ax: f32, ay: f32, bx: f32, by: f32, wide: f32, inside: bool) {
+    let dx = bx - ax
+    let dy = by - ay
+    let d = std.f32.max(std.f32.hypot(dx, dy), 0.001)
+    let nx = -dy / d
+    let ny = dx / d
+    let rim: [rika.V3; 7] = [rika.V3 {}; 7]
+    for i in 0..7u64 {
+        let (u, v) = RIM[i]
+        rim[i] = w.put(ax + dx * u + nx * v * wide, ay + dy * u + ny * v * wide)
+    }
+    let middle = w.put(ax + dx * 0.45, ay + dy * 0.45)
+    for i in 0..7u64 { work.blend([middle, rim[i], rim[(i + 1) % 7]], [if inside { w.pale } else { w.color }, w.color, w.color], [w.alpha; 3]) }
+}
+const RIM: [(f32, f32); 7] = [(0.0, 0.35), (0.35, 1.0), (0.75, 0.8), (1.0, 0.0), (0.75, -0.8), (0.35, -1.0), (0.0, -0.35)]
+
+/// A round thing on its head.
+priv fn knob(mut work: rika.ice.Work, w: Wear, x: f32, y: f32, r: f32, sides: u64, inside: rika.V3, rim: rika.V3) {
+    for i in 0..sides {
+        let (s, c) = rika.ice.around(i, sides, 0.0)
+        let (s2, c2) = rika.ice.around(i + 1, sides, 0.0)
+        work.blend([w.put(x, y), w.put(x + r * c, y + r * s), w.put(x + r * c2, y + r * s2)], [inside, rim, rim], [w.alpha; 3])
+    }
+}
+
+/// A lick of a flame, from side to side.
+priv fn lick(t: f32, n: f32) -> f32 { 0.16 * rika.sin(t * (5.0 + n) + n * 2.0) }
+
+/// What tells it from the others from afar: on its head.
+priv fn wears(mut work: rika.ice.Work, drop: rika.ice.Drop, s: Spirit, asleep: bool, light: f32) {
+    if light <= 0.01 { return }
+    let color = color_of(s).scale(0.8)
+    let t = s.t + s.own * 20.0
+    let deep = color.scale(0.8)
+    let pale = color.lerp(rika.ice.LIGHT, 0.6)
+    let alpha = 0.95 * light
+    let w = Wear { drop, color, pale, alpha }
+    // Its ears and its leaves fall a little when it sleeps.
+    let droop: f32 = if asleep { 0.55 } else { 0.0 }
+    match s.who.look {
+        0 => for x in [-1.0f32, 1.0] {
+            let sway = 0.12 * rika.sin(t * 2.3 + x)
+            petal(mut work, w, x * 0.3, 0.75, x * (0.55 + droop) + sway, 2.15 - droop * 0.9, 0.24, true)
+        },
+        1 => for x in [-1.0f32, 1.0] { knob(mut work, w, x * 0.7, 0.85, 0.4, 10, pale, color) },
+        2 => {
+            let turn = t * 0.35
+            let middle = w.put(0.0, 1.55)
+            for i in 0..5u64 {
+                let (s, c) = rika.ice.around(i, 5, turn)
+                let (s2, c2) = rika.ice.around(i, 5, turn + 0.5)
+                let (s3, c3) = rika.ice.around(i, 5, turn - 0.5)
+                let tip = w.put(0.62 * c, 1.55 + 0.62 * s)
+                work.blend([middle, w.put(0.27 * c2, 1.55 + 0.27 * s2), tip], [pale, color, color], [alpha; 3])
+                work.blend([middle, tip, w.put(0.27 * c3, 1.55 + 0.27 * s3)], [pale, color, color], [alpha; 3])
+            }
+        }
+        3 => {
+            // A pointed cap that hangs to one side, with a ball at its end.
+            let ex = 0.95 + 0.1 * rika.sin(t * 1.9)
+            let ey = 1.45 - 0.3 * droop
+            let b = w.put(0.8, 0.62)
+            let d = w.put(0.35, 1.6)
+            work.blend([w.put(-0.8, 0.62), b, d], [deep, deep, color], [alpha; 3])
+            work.blend([b, w.put(ex, ey), d], [deep, color, color], [alpha; 3])
+            let low = w.put(-0.88, 0.5)
+            let high = w.put(0.8, 0.8)
+            work.raw(low, w.put(0.88, 0.5), high, rika.ice.LIGHT, [alpha; 3])
+            work.raw(low, high, w.put(-0.8, 0.8), rika.ice.LIGHT, [alpha; 3])
+            for i in 0..8u64 {
+                let (s, c) = rika.ice.around(i, 8, 0.0)
+                let (s2, c2) = rika.ice.around(i + 1, 8, 0.0)
+                work.raw(w.put(ex, ey), w.put(ex + 0.24 * c, ey + 0.24 * s), w.put(ex + 0.24 * c2, ey + 0.24 * s2), rika.ice.LIGHT, [alpha; 3])
+            }
+        }
+        4 => for x in [-1.0f32, 1.0] {
+            petal(mut work, w, x * 0.45, 0.7, x * 1.05, 1.15, 0.2, false)
+            petal(mut work, w, x * 0.95, 1.05, x * 0.8, 1.85, 0.17, true)
+        },
+        5 => {
+            let sway = 0.1 * rika.sin(t * 1.7)
+            petal(mut work, w, 0.0, 0.9, sway, 1.5, 0.08, false)
+            petal(mut work, w, sway * 0.9, 1.4, -0.85 + sway, 1.95 - droop, 0.27, true)
+            petal(mut work, w, sway * 0.9, 1.4, 0.75 + sway, 2.05 - droop, 0.23, true)
+        }
+        6 => {
+            let y = 1.5 + 0.06 * rika.sin(t * 1.6)
+            for i in 0..16u64 {
+                let (s, c) = rika.ice.around(i, 16, 0.0)
+                let (s2, c2) = rika.ice.around(i + 1, 16, 0.0)
+                // Inner and outer edge of the ring.
+                let a = w.put(c * (0.72 - 0.13), y + s * (0.24 - 0.13 * 0.7))
+                let b = w.put(c2 * (0.72 + 0.13), y + s2 * (0.24 + 0.13 * 0.7))
+                work.blend([a, w.put(c * (0.72 + 0.13), y + s * (0.24 + 0.13 * 0.7)), b], [pale, color, color], [alpha; 3])
+                work.blend([a, b, w.put(c2 * (0.72 - 0.13), y + s2 * (0.24 - 0.13 * 0.7))], [pale, color, pale], [alpha; 3])
+            }
+        }
+        7 => {
+            petal(mut work, w, -0.42, 0.7, -0.6 + 0.3 * lick(t, 1.0), 1.5 + lick(t, 2.0) - droop * 0.5, 0.26, false)
+            petal(mut work, w, 0.42, 0.7, 0.62 + 0.3 * lick(t, 3.0), 1.45 + lick(t, 0.5) - droop * 0.5, 0.26, false)
+            petal(mut work, w, 0.0, 0.7, 0.4 * lick(t, 1.5), 2.05 + lick(t, 2.5) - droop, 0.36, true)
+        }
+        8 => {
+            // Its own ears, and a bow by one of them.
+            for x in [-1.0f32, 1.0] { petal(mut work, w, 0.62, 1.0, 0.62 + x * 0.62, 1.22, 0.27, true) }
+        }
+        _ => for x in [-1.0f32, 1.0] {
+            let ex = x * 0.75 + 0.1 * rika.sin(t * 3.0 + x * 2.0)
+            let ey = 1.75 - droop * 0.7
+            petal(mut work, w, x * 0.3, 0.85, ex, ey, 0.07, false)
+            knob(mut work, w, ex, ey, 0.23, 8, WHITE, color)
+        },
+    }
+}

@@ -1,0 +1,234 @@
+/// Delightful touches: subtle cursor-tracking head gaze and interactive head-pat sparkle burst.
+namespace rika.delight
+
+@derive(Copy)
+pub struct Sparkle {
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub age: f32
+    pub lifetime: f32
+    pub size: f32
+    pub warm: bool
+}
+
+pub struct DelightController {
+    pub head_yaw: f32 = 0.0
+    pub head_pitch: f32 = 0.0
+    pub neck_yaw: f32 = 0.0
+    pub neck_pitch: f32 = 0.0
+    /// pitch, yaw (normalized VRM bones)
+    pub eyes: [f32; 2] = [0.0; 2]
+    pub chest_yaw: f32 = 0.0
+    pub cursor_proximity: f32 = 0.0
+    pub petting_intensity: f32 = 0.0
+    pub happy_boost_sec: f32 = 0.0
+    pub sparkles: Vec<Sparkle> = []
+    priv last_pat_x: Option<f32> = .None
+    priv last_pet_pos: Option<(f32, f32)> = .None
+    priv last_pat_dir: i8 = 0
+    priv pat_flips: u8 = 0
+    priv pat_window_sec: f32 = 0.0
+    priv pat_cooldown_sec: f32 = 0.0
+    priv tap_cooldown_sec: f32 = 0.0
+    priv pet_travel_dip: f32 = 0.0
+    priv pet_idle_sec: f32 = 0.0
+}
+
+pub fn DelightController.new() -> DelightController { DelightController {} }
+
+/// `x` less `by`, never below zero.
+priv fn less(x: f32, by: f32) -> f32 { std.f32.max(x - by, 0.0) }
+
+/// Updates cursor-tracking gaze (head + neck + subtle chest), slow-stroke petting ("carinho")
+/// and head-pat oscillation detection, and floating sparkles.
+/// `cursor_rel_px` is cursor position relative to the window's top-left in logical points.
+pub fn DelightController.update(mut d: DelightController, dt_sec: f32, cursor_rel_px: Option<(f32, f32)>, head_center_px: (f32, f32), allow_gaze: bool) -> bool {
+    let dt = std.f32.clamp(dt_sec, 0.0, 0.2)
+
+    if d.happy_boost_sec > 0.0 { d.happy_boost_sec = less(d.happy_boost_sec, dt) }
+    if d.pat_cooldown_sec > 0.0 { d.pat_cooldown_sec = less(d.pat_cooldown_sec, dt) }
+
+    d.tap_cooldown_sec = less(d.tap_cooldown_sec, dt)
+
+    // Advance floating sparkle particles
+    for i in 0..d.sparkles.len() {
+        let sp = d.sparkles[i]
+        sp.age += dt
+        sp.x += sp.vx * dt + rika.sin(sp.age * 5.0) * 8.0 * dt
+        sp.y += sp.vy * dt
+        d.sparkles[i] = sp
+    }
+    d.sparkles.retain { sp => sp.age < sp.lifetime }
+
+    // Compute damped gaze target toward nearby cursor (split across head, neck, subtle chest)
+    let target_yaw: f32 = 0.0
+    let target_pitch: f32 = 0.0
+    let target_prox: f32 = 0.0
+    if allow_gaze && cursor_rel_px is .Some(at) {
+        let dx: f32 = at.0 - head_center_px.0
+        let dy: f32 = at.1 - head_center_px.1
+        let dist = std.f32.hypot(dx, dy)
+        if dist <= 420.0 {
+            let edge = std.f32.clamp((420.0 - dist) / 220.0, 0.0, 1.0)
+            let falloff: f32 = edge * edge * (3.0 - 2.0 * edge)
+            target_prox = std.f32.clamp(1.0 - dist / 240.0, 0.0, 1.0)
+            target_yaw = std.f32.clamp(dx / 240.0, -1.0, 1.0) * 0.42 * falloff
+            target_pitch = std.f32.clamp(dy / 240.0, -1.0, 1.0) * 0.24 * falloff
+        }
+    }
+
+    let lerp = std.f32.min(dt * 7.5, 1.0)
+    let target_head_yaw: f32 = target_yaw * 0.68
+    let target_head_pitch: f32 = target_pitch * 0.68 - d.petting_intensity * 0.07
+    let target_neck_yaw: f32 = target_yaw * 0.32
+    let target_neck_pitch: f32 = target_pitch * 0.32
+    let target_chest_yaw: f32 = target_yaw * 0.16 * target_prox
+
+    d.head_yaw += (target_head_yaw - d.head_yaw) * lerp
+    d.head_pitch += (target_head_pitch - d.head_pitch) * lerp
+    d.neck_yaw += (target_neck_yaw - d.neck_yaw) * std.f32.min(dt * 6.0, 1.0)
+    d.neck_pitch += (target_neck_pitch - d.neck_pitch) * std.f32.min(dt * 6.0, 1.0)
+    // The eyes acquire the target first, and recenter as the head catches up.
+    let eyes_alpha: f32 = 1.0 - std.f32.exp(-dt * 22.0)
+    let eye_target: [f32; 2] = [
+        std.f32.clamp(target_pitch - d.head_pitch - d.neck_pitch, -0.10, 0.10),
+        std.f32.clamp(target_yaw - d.head_yaw - d.neck_yaw, -0.14, 0.14),
+    ]
+    for i in 0..2u64 { d.eyes[i] = d.eyes[i] + (eye_target[i] - d.eyes[i]) * eyes_alpha }
+    d.chest_yaw += (target_chest_yaw - d.chest_yaw) * std.f32.min(dt * 4.5, 1.0)
+    d.cursor_proximity += (target_prox - d.cursor_proximity) * std.f32.min(dt * 5.0, 1.0)
+
+    // Detect gentle slow-stroke petting ("carinho") and head-pat oscillations over head region.
+    // Fast accidental cursor swipes (> 480 DIP/s) are ignored.
+    let pat_triggered = false
+    let inside_head = false
+    if allow_gaze && cursor_rel_px is .Some(at) {
+        let cx: f32 = at.0
+        let cy: f32 = at.1
+        let dx: f32 = cx - head_center_px.0
+        let dy: f32 = cy - head_center_px.1
+        if dx.abs() <= 48.0 && dy.abs() <= 42.0 {
+            inside_head = true
+            pat_triggered = d.over_head(dt, cx, cy, head_center_px)
+        }
+    }
+
+    if !inside_head {
+        d.last_pat_x = .None
+        d.last_pet_pos = .None
+        d.last_pat_dir = 0
+        d.pat_flips = 0
+        d.pat_window_sec = 0.0
+        d.pet_idle_sec = 0.0
+        d.pet_travel_dip = less(d.pet_travel_dip, dt * 50.0)
+        d.petting_intensity = less(d.petting_intensity, dt * 2.8)
+    }
+
+    pat_triggered
+}
+
+/// The pointer is on her head; true when that became a caress.
+priv fn DelightController.over_head(mut d: DelightController, dt: f32, cx: f32, cy: f32, head_center_px: (f32, f32)) -> bool {
+    d.pat_window_sec += dt
+    if d.pat_window_sec > 2.0 {
+        d.pat_window_sec = 0.0
+        d.pat_flips = 0
+        d.last_pat_dir = 0
+    }
+
+    let gentle_motion = false
+    let fast_swipe = false
+    if d.last_pet_pos is .Some(last) {
+        let step_dist = std.f32.hypot(cx - last.0, cy - last.1)
+        let speed: f32 = if dt > 0.0001 { step_dist / dt } else { 0.0 }
+        if speed > 480.0 {
+            fast_swipe = true
+            d.pet_travel_dip = 0.0
+            d.pat_flips = 0
+            d.last_pat_dir = 0
+            d.petting_intensity = less(d.petting_intensity, dt * 4.0)
+        } else if speed >= 10.0 && speed <= 360.0 {
+            gentle_motion = true
+            d.pet_idle_sec = 0.0
+            d.pet_travel_dip += step_dist
+            d.petting_intensity = std.f32.min(d.petting_intensity + dt * 2.2, 1.0)
+        }
+    }
+    d.last_pet_pos = .Some((cx, cy))
+
+    if !fast_swipe {
+        if d.last_pat_x is .Some(prev_x) {
+            let delta: f32 = cx - prev_x
+            if delta.abs() >= 6.0 {
+                let dir: i8 = if delta > 0.0 { 1 } else { -1 }
+                if d.last_pat_dir != 0 && dir != d.last_pat_dir && d.pat_flips < 255 { d.pat_flips += 1 }
+                d.last_pat_dir = dir
+                d.last_pat_x = .Some(cx)
+            }
+        } else {
+            d.last_pat_x = .Some(cx)
+        }
+    }
+
+    if !gentle_motion {
+        d.pet_idle_sec += dt
+        if d.pet_idle_sec > 0.35 {
+            d.petting_intensity = less(d.petting_intensity, dt * 2.2)
+            d.pet_travel_dip = less(d.pet_travel_dip, dt * 40.0)
+        }
+    }
+
+    if d.pat_cooldown_sec <= 0.0 && !fast_swipe && (d.pet_travel_dip >= 80.0 || d.pat_flips >= 3) {
+        d.pat_flips = 0
+        d.pet_travel_dip = 0.0
+        d.pat_window_sec = 0.0
+        d.last_pat_dir = 0
+        d.pat_cooldown_sec = 2.0
+        d.trigger_pat_burst(head_center_px.0, head_center_px.1 - 24.0)
+        return true
+    }
+    false
+}
+
+/// Where a sparkle starts, how it goes, how big it is and whether it is warm.
+@derive(Copy)
+priv struct Spark { ox: f32, oy: f32, vx: f32, vy: f32, size: f32, warm: bool }
+
+const TAP: [Spark; 3] = [
+    Spark { ox: -14.0, oy: -6.0, vx: -12.0, vy: -32.0, size: 6.5, warm: true },
+    Spark { ox: 0.0, oy: -14.0, vx: 0.0, vy: -38.0, size: 7.5, warm: false },
+    Spark { ox: 14.0, oy: -6.0, vx: 12.0, vy: -32.0, size: 6.5, warm: true },
+]
+
+const PAT: [Spark; 6] = [
+    Spark { ox: -24.0, oy: -4.0, vx: -10.0, vy: -34.0, size: 7.0, warm: true },
+    Spark { ox: -10.0, oy: -12.0, vx: -4.0, vy: -42.0, size: 8.5, warm: false },
+    Spark { ox: 6.0, oy: -14.0, vx: 5.0, vy: -40.0, size: 7.5, warm: true },
+    Spark { ox: 22.0, oy: -6.0, vx: 12.0, vy: -32.0, size: 6.5, warm: false },
+    Spark { ox: -16.0, oy: 4.0, vx: -14.0, vy: -28.0, size: 6.0, warm: false },
+    Spark { ox: 15.0, oy: 2.0, vx: 14.0, vy: -30.0, size: 7.0, warm: true },
+]
+
+priv fn DelightController.sparkle(mut d: DelightController, s: Spark, x: f32, y: f32, spread: f32, lifetime: f32) {
+    d.sparkles.push(Sparkle { x: x + s.ox * spread, y: y + s.oy, vx: s.vx * spread, vy: s.vy, age: 0.0, lifetime, size: s.size, warm: s.warm })
+}
+
+pub fn DelightController.trigger_click_sparkles(mut d: DelightController, origin_x: f32, origin_y: f32, zone: rika.hit_mask.ClickZone) {
+    if d.tap_cooldown_sec > 0.0 { return }
+    d.tap_cooldown_sec = 0.18
+    let (spread, lifetime): (f32, f32) = match zone {
+        .Head => (0.70, 1.05)
+        .Body => (1.0, 1.05)
+        // Let the state machine's surprised expression show rather than overriding it.
+        .Feet => (1.25, 0.55)
+    }
+    if zone != .Feet { d.happy_boost_sec = std.f32.max(d.happy_boost_sec, 1.0) }
+    for s in TAP { d.sparkle(s, origin_x, origin_y, spread, lifetime) }
+}
+
+pub fn DelightController.trigger_pat_burst(mut d: DelightController, origin_x: f32, origin_y: f32) {
+    d.happy_boost_sec = 1.9
+    for s in PAT { d.sparkle(s, origin_x, origin_y, 1.0, 1.45) }
+}

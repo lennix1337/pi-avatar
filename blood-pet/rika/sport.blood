@@ -1,0 +1,139 @@
+/// Her legs when she plays: a dash after the ball and a leap for it, both quicker than any walk of hers. Her hands stay
+/// free for `free.blood` to put them where the ball comes.
+namespace rika.sport
+
+/// Points a second, and how fast she gets there and stops.
+const FASTEST: f32 = 440.0
+const HASTE: f32 = 3000.0
+/// She bends her knees this long before her feet leave the floor.
+pub const BEND_SEC: f32 = 0.13
+/// And gives way this long when they are back.
+const LAND_SEC: f32 = 0.5
+
+@derive(Copy)
+pub enum Sport {
+    /// To this place, `v` pixels a second now; `t` is the moment of the running clip that goes with the ground covered.
+    Dash { to: f32, v: f32, t: f32 }
+    Leap { t: f32, up: f32, across: f32 }
+    Land { t: f32 }
+}
+
+/// How long a dash of so many points takes.
+pub fn dash_sec(points: f32) -> f32 {
+    let ramp: f32 = FASTEST * FASTEST / HASTE
+    if points < ramp { 2.0 * std.f32.sqrt(points / HASTE) } else { points / FASTEST + FASTEST / HASTE }
+}
+
+/// How long she rises to get this many points up.
+pub fn rise_sec(points: f32) -> f32 { std.f32.sqrt(2.0 * std.f32.max(points, 0.0) / rika.pet_state.GRAVITY_DIP) }
+
+namespace rika.pet_state
+
+/// On her feet on the floor and free to play.
+pub fn PetStateMachine.is_ready(s: PetStateMachine) -> bool {
+    s.surface is .Taskbar && !s.paused && !s.dragging && s.behavior is .Auto && s.sport.is_none() && s.stunt.is_none()
+        && s.mode is .Idle | .Walk | .Wave | .Cheer | .React | .Stretch
+}
+
+pub fn PetStateMachine.is_seated(s: PetStateMachine) -> bool { s.surface is .Window && !s.airborne() }
+
+pub fn PetStateMachine.is_sporting(s: PetStateMachine) -> bool { s.sport.is_some() }
+
+/// Stops what she does by herself, to stand here.
+pub fn PetStateMachine.stand_still(mut s: PetStateMachine) {
+    s.notify_user_activity()
+    if s.sport.is_none() && !(s.mode is .Idle) && s.is_ready() { s.enter_mode(.Idle, 2.5) }
+}
+
+/// Quick feet, until her middle is at `x`.
+pub fn PetStateMachine.dash(mut s: PetStateMachine, x: f32) {
+    let to = std.f32.clamp(x - s.avatar_w() * 0.5, s.min_x(), s.max_x())
+    if s.sport is .Some(.Dash { v, t, .. }) {
+        s.sport = .Some(.Dash { to, v, t })
+    } else if s.is_ready() && (to - s.x).abs() > 6.0 * s.scale.to_f32() {
+        s.enter_mode(.Walk, 99_999.0)
+        s.sport = .Some(.Dash { to, v: 0.0, t: 0.0 })
+    }
+}
+
+/// Up by so many pixels, and across by so many until she is up there.
+pub fn PetStateMachine.leap(mut s: PetStateMachine, rise: f32, across: f32) {
+    if !(s.sport is .Some(.Dash { .. })) && !s.is_ready() { return }
+    let scale: f32 = s.scale.to_f32()
+    let sec = std.f32.max(rika.sport.rise_sec(rise / scale), 0.05)
+    s.enter_mode(.Fall, 99_999.0)
+    s.expression = "happy"
+    s.sport = .Some(.Leap { t: 0.0, up: sec * GRAVITY_DIP * scale, across: across / sec })
+}
+
+/// These clips, one after the other, where she stands.
+pub fn PetStateMachine.act_out(mut s: PetStateMachine, clips: [str], mirror: bool) {
+    if !s.is_ready() && !(s.sport is .Some(.Dash { .. })) { return }
+    // As from a fall: it keeps what lies on the floor over it.
+    s.enter_mode(.Land, 99_999.0)
+    let stunt = rika.stunt.Stunt.new(mirror)
+    for clip in clips { stunt.then(s.moves, clip) }
+    s.stunt = .Some(stunt)
+}
+
+/// Down from her window, to play on the floor.
+pub fn PetStateMachine.come_down(mut s: PetStateMachine) {
+    if s.is_seated() && s.state_elapsed > BREATH_SEC { s.begin_fall(.Hop) }
+}
+
+pub fn PetStateMachine.step_sport(mut s: PetStateMachine, dt: f32) {
+    let .Some(now) = s.sport else { return }
+    let scale: f32 = s.scale.to_f32()
+    match now {
+        .Dash { to, v, t } => {
+            let left: f32 = to - s.x
+            let haste: f32 = rika.sport.HASTE * scale
+            let wanted: f32 = std.f32.min(std.f32.sqrt(2.0 * haste * left.abs()), rika.sport.FASTEST * scale) * std.f32.copysign(1.0, left)
+            let speed: f32 = v + std.f32.clamp(wanted - v, -haste * dt, haste * dt)
+            let step: f32 = if (speed * dt).abs() > left.abs() { left } else { speed * dt }
+            s.x = std.f32.clamp(s.x + step, s.min_x(), s.max_x())
+            s.facing = if speed < 0.0 { -1 } else { 1 }
+            let seconds: f32 = 0.6
+            let reach: f32 = 1.4
+            if s.moves.get("walk_run") is .Some(m) {
+                seconds = m.seconds
+                reach = std.f32.max(m.reach(), 0.1)
+            }
+            if (to - s.x).abs() < 1.0 {
+                s.enter_mode(.Idle, 2.5)
+                return
+            }
+            s.sport = .Some(.Dash { to, v: speed, t: t + std.f32.max(step.abs() / (reach * s.hips_px()) * seconds, dt * 0.35) })
+        }
+        .Leap { t, up, across } => {
+            let before = std.f32.max(t - rika.sport.BEND_SEC, 0.0)
+            let later: f32 = t + dt
+            let air = std.f32.max(later - rika.sport.BEND_SEC, 0.0)
+            let high: f32 = up * air - 0.5 * GRAVITY_DIP * scale * air * air
+            s.y = std.f32.min(s.taskbar_y() - high, s.taskbar_y())
+            s.x = std.f32.clamp(s.x + across * (air - before), s.min_x(), s.max_x())
+            if air > 0.0 && high <= 0.0 {
+                s.y = s.taskbar_y()
+                s.enter_mode(.Land, 99_999.0)
+                s.sport = .Some(.Land { t: s.moves.lead("land_soft") })
+            } else {
+                s.sport = .Some(.Leap { t: later, up, across })
+            }
+        }
+        .Land { t } => {
+            if t + dt > rika.sport.LAND_SEC { s.enter_mode(.Idle, 2.5) } else { s.sport = .Some(.Land { t: t + dt }) }
+        }
+    }
+}
+
+pub fn PetStateMachine.sport_cue(s: PetStateMachine, sport: rika.sport.Sport) -> Option<rika.gait.Cue> {
+    match sport {
+        .Dash { t, .. } => s.cue_of("walk_run", t, s.facing < 0, false)
+        .Leap { t, up, .. } => {
+            if t < rika.sport.BEND_SEC { return s.cue_of("climb_gather", 0.38 + 0.35 * t / rika.sport.BEND_SEC, false, false) }
+            let whole: f32 = 2.0 * up / (GRAVITY_DIP * s.scale.to_f32())
+            s.cue_of("climb_hop", 0.433 * std.f32.clamp((t - rika.sport.BEND_SEC) / std.f32.max(whole, 0.1), 0.0, 1.0), false, false)
+        }
+        .Land { t } => s.cue_of("land_soft", t, false, false)
+    }
+}

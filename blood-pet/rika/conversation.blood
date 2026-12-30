@@ -1,0 +1,855 @@
+/// Conversation layer: turns companion messages into the pet's expressive state.
+///
+/// Everything here is plain data in, plain data out (no GPU, no window, no clock): the app feeds
+/// [[rika.protocol.Incoming]] messages and frame deltas, and reads a [[ConvFrame]] (additive bone offsets,
+/// expression weights, mouth) plus the subtitle to draw. That keeps every behaviour testable.
+///
+/// Angle conventions follow the rest of the rig: positive head/chest pitch looks/leans down,
+/// negative looks/leans up or back; eyes are `[pitch, yaw]`.
+namespace rika.conversation
+
+// ---------------------------------------------------------------------------------- bones
+
+/// Bones the conversation layer may move; the blender adds these offsets on top of its pose.
+pub const CONV_BONES: [str; 15] = [
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "leftShoulder",
+    "rightShoulder",
+    "leftUpperArm",
+    "leftLowerArm",
+    "leftHand",
+    "rightUpperArm",
+    "rightLowerArm",
+    "rightHand",
+    "leftEye",
+    "rightEye",
+]
+pub const HIPS: u64 = 0
+pub const SPINE: u64 = 1
+pub const CHEST: u64 = 2
+pub const NECK: u64 = 3
+pub const HEAD: u64 = 4
+const L_SHOULDER: u64 = 5
+const R_SHOULDER: u64 = 6
+const L_UPPER: u64 = 7
+const L_LOWER: u64 = 8
+const L_HAND: u64 = 9
+const R_UPPER: u64 = 10
+const R_LOWER: u64 = 11
+const R_HAND: u64 = 12
+const L_EYE: u64 = 13
+const R_EYE: u64 = 14
+
+/// `turn[i]` belongs to `CONV_BONES[i]`.
+@derive(Copy, Eq)
+pub struct Offsets { pub turn: [[f32; 3]; 15] = [[0.0; 3]; 15] }
+
+pub fn Offsets.default() -> Offsets { Offsets {} }
+
+pub fn Offsets.add(mut o: Offsets, bone: u64, delta: [f32; 3]) {
+    for k in 0..3u64 { o.turn[bone][k] = o.turn[bone][k] + delta[k] }
+}
+
+priv fn Offsets.add_scaled(mut o: Offsets, other: Offsets, w: f32) {
+    for bone in 0..15u64 { o.add(bone, [other.turn[bone][0] * w, other.turn[bone][1] * w, other.turn[bone][2] * w]) }
+}
+
+pub fn Offsets.scaled(o: Offsets, k: f32) -> Offsets {
+    let out = o
+    for bone in 0..15u64 { for i in 0..3u64 { out.turn[bone][i] = o.turn[bone][i] * k } }
+    out
+}
+
+pub fn Offsets.eyes(mut o: Offsets, pitch: f32, yaw: f32) {
+    o.add(L_EYE, [pitch, yaw, 0.0])
+    o.add(R_EYE, [pitch, yaw, 0.0])
+}
+
+pub fn Offsets.shoulders(mut o: Offsets, lift: f32) {
+    o.add(L_SHOULDER, [0.0, 0.0, lift])
+    o.add(R_SHOULDER, [0.0, 0.0, -lift])
+}
+
+priv fn from_pose_delta(poses: rika.poses.PoseMap, name: str) -> Offsets {
+    let out = Offsets {}
+    let .Some(pose) = poses.get(name) else { return out }
+    let .Some(idle) = poses.get("idle") else { return out }
+    for i in 0..15u64 {
+        let bone = rika.bone(CONV_BONES[i])
+        let a = pose.get(bone) ?? [0.0; 3]
+        let b = idle.get(bone) ?? [0.0; 3]
+        for k in 0..3u64 { out.turn[i][k] = a[k] - b[k] }
+    }
+    out
+}
+
+/// What the conversation asks of the rig this frame.
+@derive(Copy)
+pub struct ConvFrame {
+    pub active: bool = false
+    /// Her face still has something of what she said, also after `active`.
+    pub feels: bool = false
+    pub speaking: bool = false
+    pub offsets: Offsets = Offsets {}
+    /// Additive weights for `happy, angry, sad, relaxed, surprised`.
+    pub expr: [f32; 5] = [0.0; 5]
+    /// The part of `expr` that is not the emotion: brows that rise with the voice, a gesture's smile.
+    pub accent: [f32; 5] = [0.0; 5]
+    /// The emotion in the face's own features, in the order of `FEATURES`.
+    pub features: [f32; 21] = [0.0; 21]
+    /// Eyelid floor in 0..1 (half-lidded looks); blends with the automatic blink by `max`.
+    pub lids: f32 = 0.0
+    /// Smoothed `aa, ih, ou, ee, oh`.
+    pub mouth: [f32; 5] = [0.0; 5]
+    pub emotion: rika.protocol.EmotionKind = .Neutral
+    pub listening: bool = false
+    pub thinking: bool = false
+    /// The newest gesture that a clip plays, and how many there have been.
+    pub gesture: Option<(rika.protocol.GestureKind, u32)> = .None
+}
+
+// ------------------------------------------------------------------------------- visemes
+
+/// After this long without a `mouth` message the target is forced to closed.
+pub const MOUTH_STALE_SEC: f32 = 0.150
+/// Just enough to hide the frame steps: open in about 25 ms, shut in about 45.
+const ATTACK_TAU: f32 = 0.010
+const RELEASE_TAU: f32 = 0.020
+
+@derive(Copy)
+pub struct VisemeSmoother {
+    priv target: [f32; 5] = [0.0; 5]
+    priv current: [f32; 5] = [0.0; 5]
+    priv since_update: f32 = 0.0
+}
+
+pub fn VisemeSmoother.set_target(mut v: VisemeSmoother, target: [f32; 5]) {
+    for i in 0..5u64 { v.target[i] = std.f32.clamp(target[i], 0.0, 1.0) }
+    v.since_update = 0.0
+}
+
+pub fn VisemeSmoother.step(mut v: VisemeSmoother, dt: f32) {
+    v.since_update += dt
+    let stale = v.since_update > MOUTH_STALE_SEC
+    for i in 0..5u64 {
+        let goal: f32 = if stale { 0.0 } else { v.target[i] }
+        let cur: f32 = v.current[i]
+        let tau: f32 = if goal > cur { ATTACK_TAU } else { RELEASE_TAU }
+        cur += (goal - cur) * (1.0 - std.f32.exp(-dt / tau))
+        v.current[i] = if cur < 0.001 { 0.0 } else { cur }
+    }
+}
+
+pub fn VisemeSmoother.current(v: VisemeSmoother) -> [f32; 5] { v.current }
+
+pub fn VisemeSmoother.energy(v: VisemeSmoother) -> f32 { std.f32.min(sum(v.current), 1.2) }
+
+priv fn sum(x: [f32; 5]) -> f32 { x[0] + x[1] + x[2] + x[3] + x[4] }
+
+/// How much of the mouth shape survives under the other expressions. VRM marks `happy`, `sad`
+/// and `surprised` as "blend" mouth overrides, which would shut the mouth at full weight; a
+/// talking face keeps at least 60% of the shape so lip sync stays readable.
+pub fn mouth_attenuation(happy: f32, sad: f32, surprised: f32) -> f32 {
+    1.0 - 0.38 * std.f32.clamp(std.f32.max(std.f32.max(happy, sad), surprised), 0.0, 1.0)
+}
+
+// ------------------------------------------------------------------------------ emotions
+
+/// One [[EmotionProfile]] for each emotion that has it.
+pub struct EmotionProfiles {
+    pub kinds: Vec<rika.protocol.EmotionKind> = []
+    pub all: Vec<EmotionProfile> = []
+}
+
+pub fn EmotionProfiles.default() -> EmotionProfiles { EmotionProfiles {} }
+
+pub fn EmotionProfiles.get(p: EmotionProfiles, kind: rika.protocol.EmotionKind) -> Option<EmotionProfile> {
+    for i in 0..p.kinds.len() { if p.kinds[i] == kind { return .Some(p.all[i]) } }
+    .None
+}
+
+pub fn EmotionProfiles.set(mut p: EmotionProfiles, kind: rika.protocol.EmotionKind, profile: EmotionProfile) {
+    for i in 0..p.kinds.len() {
+        if p.kinds[i] == kind {
+            p.all[i] = profile
+            return
+        }
+    }
+    p.kinds.push(kind)
+    p.all.push(profile)
+}
+
+/// Brows, eyes and mouths that VRoid faces have apart from the five VRM expressions.
+pub const FEATURES: [str; 21] = [
+    "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised",
+    "EYE_Angry", "EYE_Fun", "EYE_Joy", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Spread",
+    "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Small", "MTH_Close", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised",
+]
+
+priv fn floats(v: std.json.Value, key: str, mut out: [f32]) -> bool {
+    let .Some(list) = v.get_view(key) else { return true }
+    if !list.is_array() || list.len() != out.len() { return false }
+    for i in 0..out.len() {
+        let .Some(it) = list.at_view(i) else { return false }
+        let .Some(x) = rika.protocol.single(it) else { return false }
+        out[i] = x
+    }
+    true
+}
+
+priv fn float(v: std.json.Value, key: str, mut out: f32) -> bool {
+    let .Some(it) = v.get_view(key) else { return true }
+    let .Some(x) = rika.protocol.single(it) else { return false }
+    out = x
+    true
+}
+
+/// By name in the file; a name this build does not know is left out.
+priv fn features(v: std.json.Value, mut out: [f32; 21]) -> bool {
+    let .Some(named) = v.get_view("shapes") else { return true }
+    let .Object { values, .. } = named else { return false }
+    for i in 0..values.len() { if rika.protocol.single(values.get(i)) is .None { return false } }
+    for i in 0..21u64 {
+        if named.get_view(FEATURES[i]) is .Some(it) { out[i] = rika.protocol.single(it) ?? 0.0 }
+    }
+    true
+}
+
+/// The emotions of `poses.json`. One this build does not know is left out, so that a newer file still works.
+/// `.Err` names the first that is not as it should be.
+pub fn emotion_profiles(v: std.json.Value) -> Result<EmotionProfiles, str> {
+    let .Object { keys, .. } = v else { return .Err("emotions") }
+    let out = EmotionProfiles {}
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        let .Some(kind) = rika.protocol.EmotionKind.from_name(name) else { continue }
+        let .Some(raw) = v.get_view(name) else { continue }
+        let .Some(profile) = EmotionProfile.read(raw) else { return .Err("emotions.$name") }
+        out.set(kind, profile)
+    }
+    .Ok(out)
+}
+
+@derive(Copy, Eq)
+pub struct EmotionProfile {
+    /// `happy, angry, sad, relaxed, surprised`, for a face that has only these.
+    pub expr: [f32; 5] = [0.0; 5]
+    pub features: [f32; 21] = [0.0; 21]
+    pub lids: f32 = 0.0
+    /// Head `[pitch, yaw, roll]`.
+    pub head: [f32; 3] = [0.0; 3]
+    pub chest_pitch: f32 = 0.0
+    pub shoulder_lift: f32 = 0.0
+}
+
+pub fn EmotionProfile.read(v: std.json.Value) -> Option<EmotionProfile> {
+    if !v.is_object() { return .None }
+    let p = EmotionProfile {}
+    let whole = floats(v, "expr", mut p.expr) && features(v, mut p.features) && float(v, "lids", mut p.lids) && floats(v, "head", mut p.head)
+        && float(v, "chest_pitch", mut p.chest_pitch) && float(v, "shoulder_lift", mut p.shoulder_lift)
+    if whole { .Some(p) } else { .None }
+}
+
+/// What stays on her face for a while after the words: never a feature that at half strength looks broken.
+priv fn EmotionProfile.trace(p: EmotionProfile, k: f32) -> EmotionProfile {
+    let out = p.scaled(k)
+    for i in 0..21u64 {
+        let name = FEATURES[i]
+        if name == "EYE_Joy" || name == "EYE_Joy_L" || name == "EYE_Spread" || name == "MTH_Surprised" { out.features[i] = 0.0 }
+    }
+    out
+}
+
+priv fn EmotionProfile.scaled(p: EmotionProfile, k: f32) -> EmotionProfile {
+    let out = p
+    for i in 0..5u64 { out.expr[i] = p.expr[i] * k }
+    for i in 0..21u64 { out.features[i] = p.features[i] * k }
+    for i in 0..3u64 { out.head[i] = p.head[i] * k }
+    out.lids = p.lids * k
+    out.chest_pitch = p.chest_pitch * k
+    out.shoulder_lift = p.shoulder_lift * k
+    out
+}
+
+pub fn EmotionProfile.approach(mut p: EmotionProfile, goal: EmotionProfile, alpha: f32) {
+    for i in 0..5u64 { p.expr[i] = rika.mix(p.expr[i], goal.expr[i], alpha) }
+    for i in 0..21u64 { p.features[i] = rika.mix(p.features[i], goal.features[i], alpha) }
+    for i in 0..3u64 { p.head[i] = rika.mix(p.head[i], goal.head[i], alpha) }
+    p.lids = rika.mix(p.lids, goal.lids, alpha)
+    p.chest_pitch = rika.mix(p.chest_pitch, goal.chest_pitch, alpha)
+    p.shoulder_lift = rika.mix(p.shoulder_lift, goal.shoulder_lift, alpha)
+}
+
+// --------------------------------------------------------------------------- subtitles
+
+pub const SUBTITLE_FONT_PT: f32 = 11.5
+/// Inner text width of the bubble in points.
+pub const SUBTITLE_WIDTH_PT: f32 = 168.0
+pub const SUBTITLE_MAX_LINES: u64 = 3
+/// The subtitle stays fully visible this long after `end`, then fades.
+pub const SUBTITLE_HOLD_SEC: f32 = 1.5
+pub const SUBTITLE_FADE_SEC: f32 = 0.35
+const SUBTITLE_FADE_IN_SEC: f32 = 0.12
+/// Reading pace used to scroll long text while the voice is still going.
+const SUBTITLE_CHARS_PER_SEC: f32 = 16.0
+
+/// Approximate advance of `c` in ems for the UI font; deliberately a little wide so a line that
+/// fits here never wraps again inside the renderer.
+pub fn glyph_em(c: u32) -> f32 {
+    match c {
+        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '!' | '\'' | '|' | 'I' => 0.32
+        ' ' | 't' | 'f' | 'r' | '(' | ')' | '-' | '"' => 0.40
+        'm' | 'w' | 'M' | 'W' | '@' => 0.92
+        _ => {
+            if c >= 'A' && c <= 'Z' { 0.68 }
+            else if c < 128 { 0.58 }
+            else if c < 0x2E80 && std.text.is_alphabetic(std.text.Char(c)) { 0.60 }
+            else { 1.10 }
+        }
+    }
+}
+
+pub fn text_width_pt(s: str) -> f32 {
+    let ems: f32 = 0.0
+    for c in s.chars() { ems += glyph_em(c) }
+    ems * SUBTITLE_FONT_PT
+}
+
+/// Word-wraps `text` to `max_width_pt`. Existing newlines are kept; a word wider than a whole
+/// line is broken between characters. Never loses or reorders a character other than the
+/// whitespace used as break points.
+pub fn wrap_text(text: str, max_width_pt: f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    for paragraph in text.split("\n") {
+        let line = ""
+        for word in rika.protocol.words_of(paragraph) {
+            let wide = text_width_pt(word)
+            if wide > max_width_pt {
+                if !line.is_empty() { lines.push(std.mem.take(mut line)) }
+                for c in word.chars() {
+                    let one = std.text.from_scalar(c)
+                    if !line.is_empty() && text_width_pt(line) + text_width_pt(one) > max_width_pt { lines.push(std.mem.take(mut line)) }
+                    line.push(one)
+                }
+                continue
+            }
+            if line.is_empty() {
+                line.push(word)
+            } else if text_width_pt(line) + text_width_pt(" ") + wide <= max_width_pt {
+                line.push(" ")
+                line.push(word)
+            } else {
+                lines.push(std.mem.take(mut line))
+                line.push(word)
+            }
+        }
+        if !line.is_empty() { lines.push(line) }
+    }
+    lines
+}
+
+@derive(Eq)
+pub struct SubtitleView {
+    pub lines: Vec<str>
+    /// More text above the visible lines.
+    pub more_above: bool
+    pub opacity: f32
+    /// These are his words, not hers.
+    pub his: bool
+}
+
+priv struct Subtitle {
+    lines: Vec<str>
+    age: f32
+    ended_age: Option<f32>
+}
+
+/// Opacity of a subtitle `age` seconds after it appeared, `ended_age` seconds after its `end`.
+pub fn subtitle_opacity(age: f32, ended_age: Option<f32>) -> f32 {
+    let fade_in = rika.ramp(age / SUBTITLE_FADE_IN_SEC)
+    let fade_out: f32 = if ended_age is .Some(e) { 1.0 - rika.ramp((e - SUBTITLE_HOLD_SEC) / SUBTITLE_FADE_SEC) } else { 1.0 }
+    fade_in * fade_out
+}
+
+/// The slice of `lines` to show: all of them when they fit, otherwise the window ending at the
+/// line being spoken (estimated from `age`), and the last lines once the speech has ended.
+pub fn visible_window(lines: [str], shown: u64, age: f32, ended: bool) -> (u64, u64) {
+    if lines.len() <= shown { return (0, lines.len()) }
+    let end = lines.len()
+    if !ended {
+        let spoken = (age * SUBTITLE_CHARS_PER_SEC).to_u64()
+        let acc: u64 = 0
+        for i in 0..lines.len() {
+            acc += lines[i].char_count() + 1
+            if acc > spoken {
+                end = i + 1
+                break
+            }
+        }
+        end = std.num.max<u64>(end, shown)
+    }
+    (end - shown, end)
+}
+
+// -------------------------------------------------------------------------- conversation
+
+@derive(Copy)
+priv struct ActiveGesture {
+    kind: rika.protocol.GestureKind
+    age: f32
+}
+
+priv fn gesture_duration(kind: rika.protocol.GestureKind) -> f32 {
+    match kind {
+        .Wave => 2.4
+        .Cheer => 2.0
+        .Nod => 0.9
+        .Shake => 1.1
+        .Tilt => 1.8
+        .Laugh => 2.0
+        .Shrug => 1.5
+        .LeanIn => 2.2
+        .LookAway => 2.0
+        .Clip(_) => 0.0
+    }
+}
+
+const MAX_GESTURES: u64 = 4
+/// Without any message for this long, a "speaking" conversation is considered over (a companion
+/// that died mid-sentence must not leave a subtitle on screen).
+const SILENCE_TIMEOUT_SEC: f32 = 20.0
+/// How much of the lasting mood shows on her face at rest: always, and by its strength.
+const REST_FACE: (f32, f32) = (0.18, 0.3)
+/// So long after a line she still stands and walks by what it said.
+const LINGERS_SEC: f32 = 45.0
+/// How long a bare `emotion` message (no speech) is held before returning to neutral.
+const EMOTION_HOLD_SEC: f32 = 6.0
+/// How much of an emotion stays after it was said, and in how long that is lost.
+const TRACE: f32 = 0.5
+const TRACE_SEC: f32 = 11.0
+const NOD_SEC: f32 = 0.52
+/// How long his own words stay on the balloon.
+const HEARD_SEC: f32 = 4.0
+
+/// How much her body goes with her voice in each emotion.
+priv fn liveliness(kind: rika.protocol.EmotionKind) -> f32 {
+    match kind {
+        .Excited => 1.6
+        .Happy => 1.25
+        .Teasing | .Surprised => 1.2
+        .Angry => 1.15
+        .Smug | .Confused => 0.9
+        .Neutral => 0.8
+        .Embarrassed => 0.7
+        .Relaxed => 0.6
+        .Bored => 0.45
+        .Sad => 0.4
+        .Serious => 0.35
+    }
+}
+
+priv fn hold_env(age: f32, dur: f32, fade_in: f32, fade_out: f32) -> f32 { rika.ramp(age / fade_in) * rika.ramp((dur - age) / fade_out) }
+
+pub struct Conversation {
+    priv listening: bool = false
+    /// She hears a voice that is for her, before the brain says so.
+    pub hears: bool = false
+    priv thinking: bool = false
+    priv speaking: bool = false
+    priv w_listen: f32 = 0.0
+    priv w_think: f32 = 0.0
+    priv w_speak: f32 = 0.0
+    priv emotion: rika.protocol.EmotionKind = .Neutral
+    priv intensity: f32 = 1.0
+    priv emotion_ttl: f32 = 0.0
+    /// The mood of these hours, under what she says, and how much of it.
+    priv rest: rika.protocol.EmotionKind = .Neutral
+    priv rest_level: f32 = 0.0
+    priv lively: f32 = 0.8
+    /// Since she nodded that she heard him.
+    priv nod: f32 = std.f32.INFINITY
+    priv mix: EmotionProfile = EmotionProfile {}
+    priv visemes: VisemeSmoother = VisemeSmoother {}
+    priv energy_slow: f32 = 0.0
+    priv energy_fast: f32 = 0.0
+    priv accent: f32 = 0.0
+    priv brow: f32 = 0.0
+    priv gestures: Vec<ActiveGesture> = []
+    /// Gestures played by a clip, and for how long: only the face is made here.
+    priv clips: Vec<(rika.protocol.GestureKind, f32)> = []
+    priv clip_gesture: Option<(rika.protocol.GestureKind, u32)> = .None
+    priv subtitle: Option<Subtitle> = .None
+    priv heard: Option<Subtitle> = .None
+    /// Room for the subtitle: width of a line and how many show at once.
+    priv line_width: f32 = SUBTITLE_WIDTH_PT
+    priv shown_lines: u64 = SUBTITLE_MAX_LINES
+    priv silence: f32 = 0.0
+    priv clock: f32 = 0.0
+    priv saccade: [f32; 2] = [0.0; 2]
+    priv saccade_goal: [f32; 2] = [0.0; 2]
+    priv next_saccade: f32 = 0.8
+    priv rng: u32 = 0x9E37_79B9
+    priv wave_delta: Offsets = Offsets {}
+    priv cheer_delta: Offsets = Offsets {}
+    priv emotions: EmotionProfiles
+}
+
+pub fn Conversation.new(poses: rika.poses.PoseMap, move emotions: EmotionProfiles) -> Conversation {
+    Conversation { emotions, wave_delta: from_pose_delta(poses, "wave"), cheer_delta: from_pose_delta(poses, "cheer") }
+}
+
+pub fn Conversation.set_clips(mut c: Conversation, move clips: Vec<(rika.protocol.GestureKind, f32)>) { c.clips = clips }
+
+priv fn Conversation.has_clip(c: Conversation, kind: rika.protocol.GestureKind) -> bool {
+    for i in 0..c.clips.len() { if c.clips[i].0 == kind { return true } }
+    false
+}
+
+priv fn Conversation.duration(c: Conversation, kind: rika.protocol.GestureKind) -> f32 {
+    for i in 0..c.clips.len() { if c.clips[i].0 == kind { return c.clips[i].1 } }
+    gesture_duration(kind)
+}
+
+priv fn Conversation.rand01(mut c: Conversation) -> f32 {
+    c.rng = c.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    (c.rng >> 8).to_f32() / 16_777_216.0
+}
+
+priv fn subtitle_of(text: str, width: f32, ended_age: Option<f32>) -> Option<Subtitle> {
+    let lines = wrap_text(text, width)
+    if lines.is_empty() { .None } else { .Some(Subtitle { lines, age: 0.0, ended_age }) }
+}
+
+pub fn Conversation.handle(mut c: Conversation, move msg: rika.protocol.Incoming) {
+    c.silence = 0.0
+    match msg {
+        .State { listening, thinking, speaking } => {
+            c.listening = listening
+            c.thinking = thinking
+            c.speaking = speaking
+        }
+        .Say { text, emotion, .. } => {
+            c.speaking = true
+            c.thinking = false
+            c.listening = false
+            if emotion is .Some(e) { c.set_emotion(e, 1.0) }
+            c.emotion_ttl = std.f32.INFINITY
+            c.heard = .None
+            c.subtitle = subtitle_of(text, c.line_width, .None)
+        }
+        .Mouth(v) => c.visemes.set_target(v.to_array())
+        .Mood(kind, level) => {
+            c.rest = kind
+            c.rest_level = REST_FACE.0 + REST_FACE.1 * level
+        }
+        .Emotion { kind, intensity } => {
+            c.set_emotion(kind, intensity)
+            if !c.speaking { c.emotion_ttl = EMOTION_HOLD_SEC }
+        }
+        .Gesture(kind) => {
+            if c.gestures.len() >= MAX_GESTURES { let _ = c.gestures.remove(0) catch { _ => ActiveGesture { kind, age: 0.0 } } }
+            c.gestures.push(ActiveGesture { kind, age: 0.0 })
+            if c.has_clip(kind) { c.clip_gesture = .Some((kind, if c.clip_gesture is .Some(g) { g.1 + 1 } else { 1 })) }
+        }
+        .End(_) => c.end_speech()
+        // Her body does that now; no gesture goes with it.
+        .Move(_) => c.gestures.clear()
+        .Stop => c.visemes.set_target([0.0; 5])
+        .Heard(text) => {
+            c.nod = 0.0
+            c.heard = subtitle_of(text, c.line_width, .Some(SUBTITLE_HOLD_SEC - HEARD_SEC))
+        }
+        .Audio(_) | .Trick(_, _) | .File(_, _) | .Hush(_) | .Board(_) | .Crew(_) | .Acted { .. } | .Open(_) | .Look(_) | .Outfit(_) | .Home { .. } | .Attend(_) | .Glance(_, _) | .Watch { .. } | .Sound(_, _) | .Launch(_, _) | .Show { .. } | .Lost => {}
+    }
+}
+
+priv fn Conversation.end_speech(mut c: Conversation) {
+    c.speaking = false
+    c.visemes.set_target([0.0; 5])
+    if c.subtitle is .Some(s) { if s.ended_age is .None { c.subtitle = .Some(Subtitle { lines: s.lines.clone(), age: s.age, ended_age: .Some(0.0) }) } }
+    c.emotion_ttl = SUBTITLE_HOLD_SEC + SUBTITLE_FADE_SEC + 1.0
+}
+
+priv fn Conversation.set_emotion(mut c: Conversation, kind: rika.protocol.EmotionKind, intensity: f32) {
+    c.emotion = kind
+    c.intensity = std.f32.clamp(intensity, 0.0, 1.0)
+}
+
+/// What moves her now: what she just said, then the mood of these hours.
+priv fn Conversation.feeling(c: Conversation) -> rika.protocol.EmotionKind {
+    let said = c.emotion_ttl > 0.0 || (c.emotion_ttl > -LINGERS_SEC && c.emotion != .Neutral)
+    if said { c.emotion } else { c.rest }
+}
+
+/// She goes on with it elsewhere: only what she is doing now, listening or speaking, still holds here.
+pub fn Conversation.leave(mut c: Conversation) {
+    c.subtitle = .None
+    c.heard = .None
+    c.gestures.clear()
+    c.emotion_ttl = 0.0
+}
+
+priv fn shows(x: [f32; 5]) -> bool { x[0] > 0.01 || x[1] > 0.01 || x[2] > 0.01 || x[3] > 0.01 || x[4] > 0.01 }
+
+/// The conversation owns the avatar (harness moods yield, the pet stays in place).
+pub fn Conversation.is_active(c: Conversation) -> bool {
+    c.listening || c.thinking || c.speaking || c.subtitle.is_some() || c.heard.is_some() || !c.gestures.is_empty() || c.emotion_ttl > 0.0
+        || c.w_listen + c.w_think + c.w_speak > 0.01 || (c.emotion_ttl > -1.0 && shows(c.mix.expr))
+}
+
+/// Applies to the next line she says.
+pub fn Conversation.set_subtitle_room(mut c: Conversation, line_width: f32, shown_lines: u64) {
+    c.line_width = line_width
+    c.shown_lines = shown_lines
+}
+
+/// How loud the mouth is right now, for the body to follow.
+pub fn Conversation.loudness(c: Conversation) -> f32 { c.energy_fast }
+
+pub fn Conversation.emotions(c: Conversation) -> view EmotionProfiles from { c } { c.emotions }
+
+pub fn Conversation.listening(c: Conversation) -> bool { c.listening }
+
+pub fn Conversation.thinking(c: Conversation) -> bool { c.thinking }
+
+pub fn Conversation.speaking(c: Conversation) -> bool { c.speaking }
+
+priv fn Subtitle.seen(s: Subtitle, shown: u64, his: bool) -> SubtitleView {
+    let (a, b) = visible_window(s.lines, shown, s.age, s.ended_age.is_some())
+    SubtitleView { lines: s.lines.slice(a, b), more_above: a > 0, opacity: subtitle_opacity(s.age, s.ended_age), his }
+}
+
+pub fn Conversation.subtitle_view(c: Conversation) -> Option<SubtitleView> {
+    if c.subtitle is .Some(s) { return .Some(s.seen(c.shown_lines, false)) }
+    if c.heard is .Some(s) { return .Some(s.seen(c.shown_lines, true)) }
+    .None
+}
+
+priv fn ease(dt: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(-dt * rate) }
+
+priv fn one(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+/// A subtitle this much later; true when nothing of it is left.
+priv fn Subtitle.pass(mut s: Subtitle, dt: f32) -> bool {
+    s.age += dt
+    if s.ended_age is .Some(e) { s.ended_age = .Some(e + dt) }
+    subtitle_opacity(s.age, s.ended_age) <= 0.0 && s.ended_age.is_some()
+}
+
+priv fn pass(mut slot: Option<Subtitle>, dt: f32) {
+    let .Some(s) = std.mem.replace(mut slot, Option<Subtitle>.None) else { return }
+    if !s.pass(dt) { slot = .Some(s) }
+}
+
+pub fn Conversation.step(mut c: Conversation, dt_sec: f32) {
+    let dt = std.f32.clamp(dt_sec, 0.0, 0.1)
+    c.clock += dt
+    c.silence += dt
+    if c.speaking && c.silence > SILENCE_TIMEOUT_SEC {
+        c.end_speech()
+        c.silence = 0.0
+    }
+
+    let a = ease(dt, 6.0)
+    c.w_listen += (one(c.listening || c.hears) - c.w_listen) * a
+    c.w_think += (one(c.thinking) - c.w_think) * a
+    c.w_speak += (one(c.speaking) - c.w_speak) * a
+
+    c.emotion_ttl -= dt
+    let said = c.emotions.get(c.emotion) ?? EmotionProfile {}
+    let goal = EmotionProfile {}
+    if c.emotion_ttl > 0.0 {
+        goal = said.scaled(c.intensity)
+    } else {
+        let left: f32 = TRACE * std.f32.exp(c.emotion_ttl / TRACE_SEC)
+        goal = if left > 0.02 && c.emotion != .Neutral { said.trace(c.intensity * left) } else { (c.emotions.get(c.rest) ?? EmotionProfile {}).trace(c.rest_level) }
+    }
+    c.lively += (liveliness(c.feeling()) - c.lively) * ease(dt, 3.0)
+    c.nod += dt
+    c.mix.approach(goal, ease(dt, 7.0))
+
+    c.visemes.step(dt)
+    let energy = c.visemes.energy()
+    c.energy_fast += (energy - c.energy_fast) * ease(dt, 22.0)
+    c.energy_slow += (energy - c.energy_slow) * ease(dt, 3.0)
+    c.accent = std.f32.clamp(c.energy_fast - c.energy_slow, -0.6, 0.6)
+    c.brow += (std.f32.max(c.accent, 0.0) - c.brow) * ease(dt, 12.0)
+
+    c.next_saccade -= dt
+    if c.next_saccade <= 0.0 {
+        c.next_saccade = 0.9 + c.rand01() * 2.0
+        let up = (c.rand01() - 0.5) * 0.05
+        let aside = (c.rand01() - 0.5) * 0.10
+        c.saccade_goal = [up, aside]
+    }
+    let follow = ease(dt, 14.0)
+    for i in 0..2u64 { c.saccade[i] = c.saccade[i] + (c.saccade_goal[i] - c.saccade[i]) * follow }
+
+    let left: u64 = 0
+    for i in 0..c.gestures.len() {
+        let g = c.gestures[i]
+        g.age += dt
+        if g.age < c.duration(g.kind) {
+            c.gestures[left] = g
+            left += 1
+        }
+    }
+    c.gestures.truncate(left)
+
+    pass(mut c.subtitle, dt)
+    pass(mut c.heard, dt)
+}
+
+pub fn Conversation.frame(c: Conversation) -> ConvFrame {
+    let o = Offsets {}
+    let t = c.clock
+    let m = c.mix
+    let ws = c.w_speak
+    let wl = c.w_listen
+    let wt = c.w_think
+
+    // Held emotional posture.
+    o.add(HEAD, m.head)
+    o.add(CHEST, [m.chest_pitch, 0.0, 0.0])
+    o.shoulders(m.shoulder_lift)
+
+    // The clips listen and think with the whole body; only a touch of this stays.
+    let own: f32 = if c.clips.is_empty() { 1.0 } else { 0.3 }
+
+    // Listening: attentive, leaning in a little, head slightly tilted and lifted.
+    let lean = wl * own
+    o.add(HEAD, [-0.03 * lean, 0.0, 0.05 * lean + 0.012 * lean * rika.sin(t * 1.1)])
+    o.add(CHEST, [0.07 * lean, 0.0, 0.0])
+    o.add(SPINE, [0.02 * lean, 0.0, 0.0])
+
+    // Thinking: eyes up and to one side, head following a little; the side drifts slowly.
+    let side: f32 = 0.55 + 0.45 * rika.sin(t * 0.8)
+    o.eyes(-0.09 * wt, 0.13 * wt * side)
+    let turn = wt * own
+    o.add(HEAD, [-0.07 * turn, 0.15 * turn * side, -0.06 * turn])
+    o.add(NECK, [0.0, 0.05 * turn * side, 0.0])
+
+    let p: f32 = c.nod / NOD_SEC
+    if p < 1.8 {
+        let down: f32 = 0.13 * (if p < 1.0 { rika.sin(p * std.f32.PI) } else { 0.4 * rika.sin((p - 1.0) / 0.8 * std.f32.PI) })
+        o.add(HEAD, [down, 0.0, 0.0])
+        o.add(NECK, [down * 0.4, 0.0, 0.0])
+    }
+
+    // Speaking: head bobs on syllable energy, the trunk sways with it, eyes wander, small hand talk.
+    let lively = ws * c.lively
+    let bob: f32 = c.accent * 0.14 * lively
+    o.add(HEAD, [bob, 0.04 * lively * rika.sin(t * 0.9) + 0.015 * lively * rika.sin(t * 2.3), 0.03 * lively * rika.sin(t * 1.7) + 0.02 * lively * rika.sin(t * 0.63)])
+    o.add(CHEST, [0.0, 0.028 * lively * rika.sin(t * 0.9 - 0.5), 0.016 * lively * rika.sin(t * 1.7 - 0.5)])
+    o.add(NECK, [bob * 0.5, 0.0, 0.0])
+    o.add(CHEST, [c.accent * 0.025 * ws, 0.0, 0.0])
+    o.shoulders(c.energy_fast * 0.02 * ws)
+    o.eyes(c.saccade[0] * ws, c.saccade[1] * ws)
+    let talk = rika.sin(t * 1.9)
+    o.add(L_HAND, [0.0, 0.0, 0.05 * talk * ws * c.energy_fast])
+    o.add(R_HAND, [0.0, 0.0, -0.06 * talk * ws * c.energy_fast])
+    o.add(L_UPPER, [0.04 * c.accent * ws, 0.0, 0.0])
+    o.add(R_UPPER, [0.04 * c.accent * ws, 0.0, 0.0])
+
+    let expr = m.expr
+    expr[4] = expr[4] + 0.10 * wl + 0.12 * c.brow * ws // brows rise: attentive, emphasis
+    expr[3] = expr[3] + 0.12 * wt
+
+    let mouth = c.visemes.current()
+    for i in 0..c.gestures.len() {
+        let g = c.gestures[i]
+        if c.has_clip(g.kind) {
+            let unused = Offsets {}
+            c.gesture_into(g, mut unused, mut expr, mut mouth)
+        } else {
+            c.gesture_into(g, mut o, mut expr, mut mouth)
+        }
+    }
+    let accent: [f32; 5] = [0.0; 5]
+    for i in 0..5u64 {
+        expr[i] = std.f32.clamp(expr[i], 0.0, 1.0)
+        mouth[i] = std.f32.clamp(mouth[i], 0.0, 1.0)
+        accent[i] = std.f32.max(expr[i] - m.expr[i], 0.0)
+    }
+
+    ConvFrame { active: c.is_active(), feels: shows(m.expr), speaking: c.speaking, offsets: o, expr, accent, features: m.features, lids: std.f32.clamp(m.lids, 0.0, 1.0), mouth, emotion: c.feeling(), listening: c.listening, thinking: c.thinking, gesture: c.clip_gesture }
+}
+
+priv fn Conversation.gesture_into(c: Conversation, g: ActiveGesture, mut o: Offsets, mut expr: [f32; 5], mut mouth: [f32; 5]) {
+    let dur = c.duration(g.kind)
+    let age = g.age
+    match g.kind {
+        .Wave => {
+            let e = hold_env(age, dur, 0.35, 0.45)
+            o.add_scaled(c.wave_delta, e)
+            let w: f32 = rika.sin(age * 6.8) * e
+            o.add(R_UPPER, [0.0, 0.0, w * 0.08])
+            o.add(R_LOWER, [0.0, w * 0.16, w * 0.24])
+            o.add(R_HAND, [0.0, 0.0, w * 0.18])
+            expr[0] = expr[0] + 0.3 * e
+        }
+        .Cheer => {
+            let e = hold_env(age, dur, 0.3, 0.45)
+            o.add_scaled(c.cheer_delta, e)
+            let bounce = rika.sin(age * 9.0)
+            o.add(L_UPPER, [0.0, 0.0, bounce * 0.08 * e])
+            o.add(R_UPPER, [0.0, 0.0, -bounce * 0.08 * e])
+            o.add(CHEST, [-bounce.abs() * 0.035 * e, 0.0, 0.0])
+            expr[0] = expr[0] + 0.55 * e
+        }
+        .Nod => {
+            let e = hold_env(age, dur, 0.10, 0.25)
+            o.add(HEAD, [0.19 * rika.sin(age * 13.5) * e, 0.0, 0.0])
+            o.add(NECK, [0.06 * rika.sin(age * 13.5) * e, 0.0, 0.0])
+        }
+        .Shake => {
+            let e = hold_env(age, dur, 0.10, 0.3)
+            o.add(HEAD, [0.0, 0.27 * rika.sin(age * 15.0) * e, 0.02 * e])
+            o.add(NECK, [0.0, 0.08 * rika.sin(age * 15.0) * e, 0.0])
+        }
+        .Tilt => {
+            let e = hold_env(age, dur, 0.28, 0.5)
+            o.add(HEAD, [0.0, 0.05 * e, 0.27 * e])
+            o.add(NECK, [0.0, 0.0, 0.07 * e])
+            expr[4] = expr[4] + 0.08 * e
+        }
+        .Laugh => {
+            let e = hold_env(age, dur, 0.2, 0.5)
+            let b = rika.sin(age * 17.0)
+            o.add(HEAD, [-0.12 * e + 0.04 * b * e, 0.0, 0.03 * b * e])
+            o.add(CHEST, [-0.04 * e - 0.03 * b.abs() * e, 0.0, 0.0])
+            o.shoulders(0.09 * b.abs() * e)
+            expr[0] = expr[0] + 0.6 * e
+            mouth[0] = mouth[0] + 0.35 * (0.5 + 0.5 * b) * e
+        }
+        .Shrug => {
+            let e = hold_env(age, dur, 0.28, 0.5)
+            o.shoulders(0.15 * e)
+            o.add(HEAD, [0.0, 0.0, 0.12 * e])
+            o.add(L_UPPER, [0.0, 0.0, 0.18 * e])
+            o.add(R_UPPER, [0.0, 0.0, -0.18 * e])
+            o.add(L_LOWER, [0.0, -0.25 * e, 0.0])
+            o.add(R_LOWER, [0.0, 0.25 * e, 0.0])
+            expr[2] = expr[2] + 0.10 * e
+        }
+        .LeanIn => {
+            let e = hold_env(age, dur, 0.4, 0.6)
+            o.add(CHEST, [0.13 * e, 0.0, 0.0])
+            o.add(SPINE, [0.06 * e, 0.0, 0.0])
+            o.add(HIPS, [0.03 * e, 0.0, 0.0])
+            o.add(HEAD, [-0.05 * e, 0.0, 0.0])
+            expr[4] = expr[4] + 0.12 * e
+        }
+        .LookAway => {
+            let e = hold_env(age, dur, 0.25, 0.5)
+            o.add(HEAD, [0.03 * e, 0.30 * e, -0.04 * e])
+            o.add(NECK, [0.0, 0.10 * e, 0.0])
+            o.eyes(0.02 * e, 0.12 * e)
+        }
+        .Clip(_) => {}
+    }
+}

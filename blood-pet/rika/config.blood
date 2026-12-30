@@ -1,0 +1,139 @@
+/// `%APPDATA%/pi-avatar/pet.json`: where the companion is and how she shows. Fields this version
+/// does not know stay in the file.
+///
+/// Some of it is asked from forked tasks, and only `std.sys.Env.Snapshot` can be read there: `main` provides it.
+namespace rika.config
+
+priv fn path() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("APPDATA") is .Some(dir) { .Some("$dir\\pi-avatar/pet.json") } else { .None }
+}
+
+/// `.None` when the file is there but is not a JSON object: it must not be overwritten.
+priv fn read() -> Option<std.json.Value> needs { std.sys.Env, std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path()?)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => "{}"
+        _ => return .None
+    }
+    let v = rika.protocol.json_read(text)?
+    if v.is_object() { .Some(v) } else { .None }
+}
+
+priv fn words(key: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let file = read()?
+    if file.get_view(key) is .Some(v) { v.as_str() } else { .None }
+}
+
+priv fn flag(key: str) -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
+    let file = read()?
+    if file.get_view(key) is .Some(v) { v.as_bool() } else { .None }
+}
+
+pub fn companion() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("companion") }
+
+/// The key he holds to talk to her from anywhere.
+pub fn talk_key() -> str needs { std.sys.Env, std.sys.Fs } { words("talk_key") ?? "Ctrl+Alt+R" }
+
+/// He left the microphone open: it opens again with her.
+pub fn mic_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("mic") ?? false }
+
+pub fn save_mic(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic", if open { "true" } else { "false" })]) }
+
+/// She may look at his screen.
+pub fn eyes_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("eyes") ?? true }
+
+pub fn save_eyes(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("eyes", if open { "true" } else { "false" })]) }
+
+/// One change at a time, whichever thread asks: the file of the lock stays in the folder for temporary ones.
+priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let dir = std.sys.Env.var("TEMP") ?? "."
+    let how = std.sys.OpenHow.ReadWriteCreate
+    try {
+        let lock = std.sys.Fs.open("$dir\\pi-avatar-pet.lock", how)?
+        defer std.sys.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        edit(edits)
+    } catch { _ => edit(edits) }
+}
+
+/// Changes the file, keeping everything else in it. The values are JSON text.
+priv fn edit(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(at) = path() else { return }
+    let .Some(file) = read() else { return }
+    let .Object { keys, .. } = file else { return }
+    let names: Vec<str> = []
+    for i in 0..keys.len() { if !names.contains(keys.get(i)) { names.push(keys.get(i).clone()) } }
+    for e in edits { if !names.contains(e.0) { names.push(e.0.clone()) } }
+    names.sort()
+    let text = "{"
+    for i in 0..names.len() {
+        if i > 0 { text.push(",") }
+        text.push("${rika.protocol.json_str(names[i])}:")
+        let new = false
+        for e in edits {
+            if e.0 == names[i] {
+                text.push(e.1)
+                new = true
+            }
+        }
+        if !new { if file.get_view(names[i]) is .Some(v) { text.push(rika.protocol.json_text(v)) } }
+    }
+    text.push("}")
+    let draft = "${at[..at.len() - 5]}.json.tmp"
+    let folder = at[..at.len() - 9]
+    std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+    try {
+        std.sys.write_text(draft, std.json.format_pretty(text)?)?
+        std.sys.Fs.rename(draft, at)?
+    } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("não gravei $at: ${kind.message()}")
+        _ => std.sys.Stdio.eprintln("não gravei $at")
+    }
+}
+
+/// The chosen character, by file name without `.vrm`.
+pub fn character() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("character") }
+
+pub fn save_character(stem: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("character", rika.protocol.json_str(stem))]) }
+
+/// The outfit she wore last, so that she starts in it.
+pub fn outfit() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("outfit") }
+
+/// Away from the thread that draws (to be forked): a slow disk held her still for a third of a second.
+pub fn save_outfit(name: str, headless: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !headless { change([("outfit", rika.protocol.json_str(name))]) }
+}
+
+/// The big mode: on or off, height as a fraction of the screen, and where he left her feet line
+/// (bottom centre of the frame, desktop pixels).
+@derive(Copy, Eq)
+pub struct Stage {
+    pub big: bool = false
+    pub size: f32 = 0.45
+    pub at: Option<(i32, i32)> = .None
+}
+
+pub const SIZES: (f32, f32) = (0.30, 0.80)
+
+pub fn Stage.default() -> Stage { Stage {} }
+
+priv fn pixel(file: std.json.Value, key: str) -> Option<i32> {
+    let .Some(v) = file.get_view(key) else { return .None }
+    let n = v.as_i64()?
+    if n < std.i32.MIN.to_i64() || n > std.i32.MAX.to_i64() { .None } else { .Some(n.to_i32()) }
+}
+
+pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = read() else { return Stage {} }
+    let s = Stage {}
+    if file.get_view("size") is .Some(v) { if v.as_f64() is .Some(x) { s.size = x.to_f32() } }
+    s.size = std.f32.clamp(s.size, SIZES.0, SIZES.1)
+    if file.get_view("mode") is .Some(v) { if v.as_str_view() is .Some(mode) { s.big = mode == "grande" } }
+    if pixel(file, "x") is .Some(x) { if pixel(file, "y") is .Some(y) { s.at = .Some((x, y)) } }
+    s
+}
+
+pub fn Stage.save(s: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let mode = if s.big { "\"grande\"" } else { "\"pequeno\"" }
+    let size = rika.protocol.json_f64(std.f64.round(s.size.to_f64() * 1000.0) / 1000.0)
+    if s.at is .Some(at) { change([("mode", mode), ("size", size), ("x", "${at.0}"), ("y", "${at.1}")]) } else { change([("mode", mode), ("size", size)]) }
+}

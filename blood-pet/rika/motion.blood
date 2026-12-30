@@ -1,0 +1,695 @@
+/// Recorded motion: `models/anim/index.json` and its `.vrma` files (`VRMC_vrm_animation` 1.0).
+///
+/// Every frame each bone has one source: the still pose, the body clip, the talking clip or the
+/// gesture. When a bone's source changes, what it was doing (angle and speed) fades into the new
+/// one with a soft start and a soft end, so any change can be interrupted at any moment without a jump.
+namespace rika.motion
+
+const UPPER: u64 = 9
+/// What she held fades in this time when a gesture ends or is cut short.
+const FADE_SEC: f32 = 0.22
+/// Between two idle variations, in seconds.
+const VARIATION_LEAST: f32 = 8.0
+const VARIATION_MOST: f32 = 20.0
+
+/// The bone on the other side of her.
+const OTHER: [u64; 54] = [
+    0, 5, 6, 7, 8, 1, 2, 3, 4, 9, 10, 11, 12, 13, 18, 19, 20, 21, 14, 15, 16, 17,
+    37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 53, 52,
+]
+
+/// Seen in a mirror: left and right change places.
+priv fn Frame.mirror(mut f: Frame) {
+    let was = f.turns
+    for i in 0..N {
+        let q = was[OTHER[i]]
+        f.turns[i] = rika.Q { x: q.x, y: -q.y, z: -q.z, w: q.w }
+    }
+    f.hips = rika.v3(-f.hips.x, f.hips.y, f.hips.z)
+}
+
+/// See `Motion.acting`.
+pub struct Acting {
+    pub face: Option<rika.protocol.EmotionKind> = .None
+    pub features: [f32; 4] = [0.0; 4]
+    pub props: Vec<rika.props.Shown> = []
+    /// Each with its moment and its strength.
+    pub clouds: Vec<(rika.props.Cloud, f32, f32)> = []
+}
+
+/// What a clip or a movement brings with it at `t`.
+pub fn Acting.brings(mut a: Acting, props: [rika.props.Prop], fx: [rika.props.Cloud], t: f32, weight: f32) {
+    for c in fx { if c.from <= t && t < c.until { a.clouds.push((c.clone(), t, weight)) } }
+    for p in props { a.props.push(rika.props.Shown { prop: p.clone(), t, weight }) }
+}
+
+priv fn none() -> (f32, f32) { (0.0, 0.0) }
+
+/// All the clips, by name.
+pub struct Library {
+    pub clips: Vec<Clip> = []
+    pub names: Map<str, u64> = Map.new()
+    /// The ones that take her somewhere: walks, for now.
+    pub ways: rika.gait.Moves = rika.gait.Moves {}
+    /// How far the hands go in those, above the head joint and sideways.
+    pub moves_reach: (f32, f32) = none()
+}
+
+priv fn index_of(path: str, called: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    let v = std.json.Value.parse_bytes(bytes) catch { _ => {
+        std.sys.Stdio.eprintln("$called: não é um JSON")
+        return .None
+    } }
+    if !v.is_object() {
+        std.sys.Stdio.eprintln("$called: não é um objeto")
+        return .None
+    }
+    .Some(v)
+}
+
+/// The members of an object, in the order of their names; the last of two with one name is the one that counts.
+priv fn in_order(v: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    if v is .Object { keys, .. } { for i in 0..keys.len() { if !names.contains(keys[i]) { names.push(keys[i].clone()) } } }
+    names.sort()
+    names
+}
+
+/// Reads the clips once, at the start. A file that cannot be read is left out: its still pose stays.
+pub fn load(root: str) -> Library needs { std.sys.Fs, std.sys.Stdio } {
+    let out = Library {}
+    let dir = std.path.join(root, "models/anim")
+    if index_of(std.path.join(dir, "index.json"), "index.json") is .Some(index) {
+        for name in in_order(index) {
+            let .Some(entry) = index.get_view(name) else { continue }
+            let kind = rika.name_of(entry, "kind")
+            if kind == "orb" { continue }
+            let file = std.path.join(dir, "$name.vrma")
+            try {
+                let clip = Clip.read(File.open(file)?, entry, kind, false)?
+                out.add(name, move clip)
+            } catch {
+                rika.Broken { why } => std.sys.Stdio.eprintln("$file: $why")
+            }
+        }
+        out.load_moves(std.path.join(dir, "pet"))
+    }
+    out
+}
+
+priv fn Library.add(mut l: Library, name: str, move clip: Clip) {
+    l.names.insert(name.clone(), l.clips.len())
+    l.clips.push(clip)
+}
+
+priv fn Library.load_moves(mut l: Library, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(index) = index_of(std.path.join(dir, "index.json"), "pet/index.json") else { return }
+    for name in in_order(index) {
+        let .Some(entry) = index.get_view(name) else { continue }
+        let file = std.path.join(dir, "$name.vrma")
+        try {
+            let way = rika.gait.Move.read(entry)?
+            let clip = Clip.read(File.open(file)?, entry, "move", true)?
+            l.moves_reach = (std.f32.max(l.moves_reach.0, clip.reach[0]), std.f32.max(l.moves_reach.1, clip.reach[1]))
+            l.add(name, move clip)
+            l.ways.insert(name, move way)
+        } catch {
+            rika.Broken { why } => std.sys.Stdio.eprintln("$file: $why")
+        }
+    }
+}
+
+@inline
+priv fn Library.named(l: Library, name: str) -> Option<u64> { l.names.lookup(name) }
+
+/// The first frame of a clip: its turns, in the order of `BONES`, and its hips.
+pub fn Library.turns(l: Library, name: str) -> Option<([rika.Q; 54], rika.V3)> {
+    let .Some(i) = l.named(name) else { return .None }
+    let f = Frame {}
+    l.clips[i].at(0.0, mut f)
+    .Some((f.turns, f.hips))
+}
+
+pub fn Library.is_empty(l: Library) -> bool { l.clips.is_empty() }
+
+/// Gestures the clips take over, with how long each lasts.
+pub fn Library.gestures(l: Library) -> Vec<(rika.protocol.GestureKind, f32)> {
+    let out: Vec<(rika.protocol.GestureKind, f32)> = []
+    l.names.for_each { name, i =>
+        if l.clips[i].kind is .Gesture { if rika.protocol.GestureKind.from_name(name, l) is .Some(kind) { out.push((kind, l.clips[i].seconds)) } }
+    }
+    out
+}
+
+pub fn Library.gesture(l: Library, name: str) -> Option<u64> {
+    let .Some(i) = l.named(name) else { return .None }
+    if l.clips[i].kind is .Gesture { .Some(i) } else { .None }
+}
+
+/// How far the props go, and the hands of the moves, above the head joint and sideways: the rest is measured with the body.
+pub fn Library.props_reach(l: Library) -> (f32, f32) {
+    let up = l.moves_reach.0
+    let aside = l.moves_reach.1
+    for c in l.clips {
+        if c.props.is_empty() { continue }
+        up = std.f32.max(up, c.reach[0])
+        aside = std.f32.max(aside, c.reach[1])
+    }
+    (up, aside)
+}
+
+/// The clip for a pose of the pet.
+priv fn Library.pose(l: Library, name: str) -> Option<u64> {
+    match name {
+        "sit" => l.named("sit_idle")
+        "sleep_sit" => l.named("sleep")
+        "stretch" => l.named("idle_stretch")
+        "react" => l.named("shy")
+        _ => l.named(name)
+    }
+}
+
+/// Where the hands get, left and right, on a body of unit proportions.
+priv fn hands(q: [rika.Q], hips: rika.V3) -> [rika.V3; 2] {
+    let trunk = q[0].mul(q[9]).mul(q[10]).mul(q[11])
+    let out: [rika.V3; 2] = [rika.ZERO, rika.ZERO]
+    for i in 0..2u64 {
+        let side: f32 = if i == 0 { 1.0 } else { -1.0 }
+        let arm: u64 = if i == 0 { 15 } else { 19 }
+        let upper = trunk.mul(q[arm - 1]).mul(q[arm])
+        let lower = upper.mul(q[arm + 1])
+        out[i] = hips.add(trunk.turn(rika.v3(side * 0.12, 0.5, 0.0))).add(upper.turn(rika.v3(side * 0.27, 0.0, 0.0))).add(lower.turn(rika.v3(side * 0.45, 0.0, 0.0)))
+    }
+    out
+}
+
+/// The widest and highest moments of every clip, to know how much room she needs.
+pub fn Library.extremes(l: Library) -> Vec<rika.Pose> {
+    let out: Vec<rika.Pose> = []
+    for clip in l.clips {
+        if clip.goes { continue }
+        // Reach of the hands on a body of unit proportions is enough to pick the moments.
+        let best: [f32; 3] = [-std.f32.INFINITY, -std.f32.INFINITY, -std.f32.INFINITY]
+        let at: [u64; 3] = [0, 0, 0]
+        let f: u64 = 0
+        while f < clip.count {
+            let h = hands(clip.frames[f * N..f * N + N], clip.hips[f])
+            let keys: [f32; 3] = [h[0].x, -h[1].x, std.f32.max(h[0].y, h[1].y)]
+            for k in 0..3u64 {
+                if keys[k] >= best[k] {
+                    best[k] = keys[k]
+                    at[k] = f
+                }
+            }
+            f += 3
+        }
+        for k in 0..3u64 {
+            let p = rika.Pose {}
+            p.has = clip.has
+            for i in 0..N { if clip.has[i] { p.turns[i] = clip.frames[at[k] * N + i] } }
+            p.hips = clip.hips[at[k]]
+            out.push(p)
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------------------ the player
+
+/// What she should be doing this frame.
+pub struct Wish {
+    pub pose: str = ""
+    /// She sits between two arms of ice.
+    pub narrow: bool = false
+    /// The clip, and the moment of it, that go with where she is.
+    pub cue: Option<rika.gait.Cue> = .None
+    pub mood: rika.protocol.EmotionKind = .Neutral
+    pub talking: bool = false
+    pub listening: bool = false
+    pub thinking: bool = false
+    /// What the work is like: a gesture when it changes, then a way of standing.
+    pub work: Option<rika.harness.HarnessMood> = .None
+    /// The newest gesture, and how many there have been.
+    pub gesture: Option<(rika.protocol.GestureKind, u32)> = .None
+}
+
+@derive(Copy)
+priv struct Playing {
+    clip: u64
+    t: f32
+    /// When it gives way.
+    until: f32
+    /// Tells two runs of one clip apart.
+    run: u32
+    mirror: bool
+}
+
+@derive(Copy, Eq)
+priv enum Plan {
+    Nothing
+    Named(u64)
+    /// Led by the pet: the clip, and whether it is mirrored.
+    Led { clip: u64, mirror: bool }
+    /// Standing, with this as what she comes back to.
+    Idle(Option<u64>)
+}
+
+@derive(Copy)
+priv struct Talk { mood: rika.protocol.EmotionKind, now: Playing }
+
+@derive(Copy)
+priv struct Leaving { now: Playing, left: f32 }
+
+pub struct Motion {
+    priv plan: Plan = .Nothing
+    priv body: Option<Playing> = .None
+    priv talk: Option<Talk> = .None
+    priv gesture: Option<Playing> = .None
+    /// The gesture that just gave way, while what she held fades.
+    priv leaving: Option<Leaving> = .None
+    priv gestures_seen: u32 = 0
+    priv next_variation: f32 = 3.0
+    priv work: Option<rika.harness.HarnessMood> = .None
+    priv runs: u32 = 0
+    priv seed: u32
+
+    priv out: Frame = Frame {}
+    /// Speed of each bone as shown, in radians a second.
+    priv speed: [rika.V3; 54] = [rika.ZERO; 54]
+    priv hips_speed: rika.V3 = rika.ZERO
+    priv left: [Rest; 54] = [Rest {}; 54]
+    priv hips_left: Rest = Rest {}
+    priv source: [u32; 54] = [0; 54]
+    priv started: bool = false
+    /// How much of her is a clip, for the made-up sway to step back.
+    pub amount: f32 = 0.0
+    /// How much her face follows a clip and not him.
+    pub elsewhere: f32 = 0.0
+}
+
+pub fn turn_vector(q: rika.Q) -> rika.V3 {
+    let p = if q.w < 0.0 { q.neg() } else { q }
+    p.to_scaled()
+}
+
+/// What is left of a bone's previous source: how far and how fast it was from the new one.
+@derive(Copy)
+pub struct Rest {
+    pub from: rika.V3 = rika.ZERO
+    pub speed: rika.V3 = rika.ZERO
+    pub age: f32 = 0.0
+    pub lasts: f32 = 0.0
+}
+
+pub fn Rest.step(mut r: Rest, dt: f32) -> rika.V3 {
+    r.age += dt
+    if r.age >= r.lasts { return rika.ZERO }
+    let u: f32 = r.age / r.lasts
+    let done: f32 = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    r.from.scale(1.0 - done).add(r.speed.scale(r.age * rika.powi(1.0 - u, 3)))
+}
+
+/// `headless`: a capture, that comes out the same each time; else she has another order each time she comes up.
+pub fn Motion.new(headless: bool) -> Motion {
+    Motion { seed: if headless { 0x5EED } else { (std.perf.now_ns() % 1_000_000_000).to_u32() } }
+}
+
+@overflow(wrap)
+priv fn Motion.rand(mut m: Motion) -> f32 {
+    m.seed = m.seed * 1_664_525 + 1_013_904_223
+    (m.seed >> 8).to_f32() / 16777216.0
+}
+
+priv fn Motion.play(mut m: Motion, lib: Library, clip: u64) -> Playing {
+    m.runs += 1
+    let c: view Clip = lib.clips[clip]
+    let until: f32 = if c.looped { c.seconds } else { std.f32.max(c.seconds - c.fade_out, c.seconds * 0.5) }
+    Playing { clip, t: 0.0, until, run: m.runs, mirror: false }
+}
+
+/// By weight, and not the one that just played when there is another.
+priv fn Motion.pick(mut m: Motion, lib: Library, last: Option<u64>, fits: Clip -> bool) -> Option<u64> {
+    let n = lib.clips.len()
+    let fresh = false
+    let all: f32 = 0.0
+    let others: f32 = 0.0
+    for i in 0..n {
+        let c: view Clip = lib.clips[i]
+        if !(c.weight > 0.0 && fits(c)) { continue }
+        all += c.weight
+        if !same(last, i) {
+            fresh = true
+            others += c.weight
+        }
+    }
+    let at: f32 = m.rand() * (if fresh { others } else { all })
+    let end: Option<u64> = .None
+    for i in 0..n {
+        let c: view Clip = lib.clips[i]
+        if !(c.weight > 0.0 && fits(c)) || (fresh && same(last, i)) { continue }
+        at -= c.weight
+        if at <= 0.0 { return .Some(i) }
+        end = .Some(i)
+    }
+    end
+}
+
+@inline
+priv fn same(a: Option<u64>, b: u64) -> bool { if a is .Some(x) { x == b } else { false } }
+
+/// The idle she always comes back to.
+priv fn Library.home(l: Library) -> Option<u64> {
+    if l.named("idle") is .Some(i) { if l.clips[i].kind is .Idle && l.clips[i].looped { return .Some(i) } }
+    let best: Option<u64> = .None
+    let most: f32 = -std.f32.INFINITY
+    for i in 0..l.clips.len() {
+        let c: view Clip = l.clips[i]
+        if c.kind is .Idle && c.looped && c.weight >= most {
+            most = c.weight
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+priv fn Clip.suits(c: Clip, mood: rika.protocol.EmotionKind) -> bool { c.emotions.is_empty() || c.emotions.contains(mood) }
+
+/// The clip of a gesture: `GestureKind.from_name` backwards.
+priv fn Library.of_gesture(l: Library, kind: rika.protocol.GestureKind) -> Option<u64> {
+    match kind {
+        .Wave => l.gesture("wave")
+        .Cheer => l.gesture("cheer")
+        .Nod => l.gesture("nod")
+        .Shake => l.gesture("shake")
+        .Tilt => l.gesture("tilt")
+        .Laugh => l.gesture("laugh")
+        .Shrug => l.gesture("shrug")
+        .LeanIn => l.gesture("lean_in")
+        .LookAway => l.gesture("look_away")
+        .Clip(i) => if i < l.clips.len() && l.clips[i].kind is .Gesture { .Some(i) } else { .None }
+    }
+}
+
+priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
+    let home: Option<u64> = if wish.listening { lib.named("listen") } else if wish.thinking { lib.named("think") } else { .None }
+    if home is .None { home = lib.home() }
+    let plan: Plan = .Nothing
+    let led = false
+    if wish.cue is .Some(cue) {
+        if lib.named(cue.clip) is .Some(i) {
+            plan = .Led { clip: i, mirror: cue.mirror }
+            led = true
+        }
+    }
+    if !led {
+        if wish.pose == "idle" || wish.pose == "sleep" || wish.work is .Some(_) {
+            // The clip that sleeps needs a seat; standing, she nods off where she is.
+            plan = .Idle(home)
+        } else if lib.pose(wish.pose) is .Some(i) { plan = .Named(i) }
+    }
+    if m.body is .Some(p) { m.body = .Some(Playing { t: p.t + dt, ..p }) }
+    if m.talk is .Some(k) { m.talk = .Some(Talk { mood: k.mood, now: Playing { t: k.now.t + dt, ..k.now } }) }
+    if m.gesture is .Some(p) { m.gesture = .Some(Playing { t: p.t + dt, ..p }) }
+    // A gesture the pet began is played to its end, unless she has to move.
+    let unfinished = if m.body is .Some(b) { b.t < b.until && lib.clips[b.clip].kind is .Gesture } else { false }
+    if plan != m.plan {
+        let waits = unfinished && plan is .Idle(_) && m.plan is .Named(_)
+        m.plan = plan
+        if !waits {
+            m.body = match plan {
+                .Nothing => .None
+                .Named(i) => .Some(m.play(lib, i))
+                .Led { clip, mirror } => .Some(Playing { until: std.f32.MAX, mirror, ..m.play(lib, clip) })
+                .Idle(home) => if home is .Some(i) { .Some(m.play(lib, i)) } else { .None }
+            }
+        }
+    }
+    if led {
+        // Her body follows the ground, not the clock.
+        if wish.cue is .Some(cue) { if m.body is .Some(p) { m.body = .Some(Playing { t: cue.t, ..p }) } }
+    }
+    let over = if m.body is .Some(b) { b.t >= b.until } else { false }
+    match plan {
+        .Named(i) => if over {
+            if same(lib.named("sit_idle"), i) {
+                // Seated for a while, she changes how she sits.
+                let last: Option<u64> = if m.body is .Some(b) { .Some(b.clip) } else { .None }
+                let clip = m.pick(lib, last, { c => c.kind is .Rest && c.looped && !(wish.narrow && c.wide) && c.suits(wish.mood) }) ?? i
+                let rounds: f32 = 2.0 + 2.0 * m.rand()
+                let playing = m.play(lib, clip)
+                m.body = .Some(Playing { until: playing.until * std.f32.floor(rounds), ..playing })
+            } else if !lib.clips[i].looped {
+                // Held longer than the clip lasts: she goes back to standing.
+                m.body = if home is .Some(h) { .Some(m.play(lib, h)) } else { .None }
+            }
+        }
+        .Idle(_) => {
+            let at_home = if m.body is .Some(b) { same(home, b.clip) } else { true }
+            if !at_home && over {
+                m.body = if home is .Some(h) { .Some(m.play(lib, h)) } else { .None }
+                m.next_variation = VARIATION_LEAST + m.rand() * (VARIATION_MOST - VARIATION_LEAST)
+            } else if at_home && m.gesture is .None && !(wish.talking || wish.listening || wish.thinking) { m.vary(lib, dt, wish, home) }
+        }
+        _ => {}
+    }
+    m.speak(lib, wish)
+    m.gesticulate(lib, wish)
+}
+
+/// Every now and then she does something else than standing.
+priv fn Motion.vary(mut m: Motion, lib: Library, dt: f32, wish: Wish, home: Option<u64>) {
+    let asleep = wish.pose == "sleep" || wish.work is .Some(.Sleep)
+    if !asleep { m.next_variation -= dt }
+    if m.next_variation > 0.0 { return }
+    m.next_variation = VARIATION_LEAST
+    let mood: rika.protocol.EmotionKind = match wish.work {
+        .Some(.Celebrate) => .Happy
+        .Some(.Worried) => .Confused
+        _ => wish.mood
+    }
+    // At work she stops to think as often as not.
+    let ponder = wish.work is .Some(.Working) | .Some(.Worried) && m.rand() < 0.5
+    let clip: Option<u64> = if ponder { lib.named("think") } else { .None }
+    if clip is .None { clip = m.pick(lib, home, { c => c.kind is .Idle && c.suits(mood) }) }
+    if clip is .Some(i) { if !same(home, i) { m.body = .Some(m.play(lib, i)) } }
+}
+
+priv fn Motion.speak(mut m: Motion, lib: Library, wish: Wish) {
+    if !wish.talking {
+        m.talk = .None
+        return
+    }
+    let mood = wish.mood
+    let last: Option<u64> = .None
+    if m.talk is .Some(k) {
+        if k.mood == mood && k.now.t < k.now.until { return }
+        last = .Some(k.now.clip)
+    }
+    let own = false
+    for c in lib.clips { if c.kind is .Talk && c.emotions.contains(mood) { own = true } }
+    let clip = if own {
+        m.pick(lib, last, { c => c.kind is .Talk && c.emotions.contains(mood) })
+    } else {
+        m.pick(lib, last, { c => c.kind is .Talk && c.suits(.Neutral) })
+    }
+    // One loop alone goes on as it is.
+    if m.talk is .Some(k) {
+        if clip == last {
+            m.talk = .Some(Talk { mood, now: Playing { until: k.now.until + 7.0, ..k.now } })
+            return
+        }
+    }
+    let .Some(i) = clip else {
+        m.talk = .None
+        return
+    }
+    // From anywhere in its loop, and for a while of its own.
+    let t: f32 = m.rand() * lib.clips[i].seconds
+    let until: f32 = t + 7.0 + 7.0 * m.rand()
+    m.talk = .Some(Talk { mood, now: Playing { t, until, ..m.play(lib, i) } })
+}
+
+priv fn Motion.gesticulate(mut m: Motion, lib: Library, wish: Wish) {
+    if m.gesture is .Some(g) { if g.t >= g.until { m.gesture = .None } }
+    if wish.work != m.work {
+        m.work = wish.work
+        let gesture: Option<u64> = match wish.work {
+            .Some(.Celebrate) => lib.named("cheer")
+            .Some(.Wave) => lib.named("wave")
+            .Some(.Worried) => lib.named("look_away")
+            _ => .None
+        }
+        if gesture is .Some(i) { m.gesture = .Some(m.play(lib, i)) }
+    }
+    if wish.gesture is .Some(g) {
+        if g.1 != m.gestures_seen {
+            m.gestures_seen = g.1
+            m.gesture = if lib.of_gesture(g.0) is .Some(i) { .Some(m.play(lib, i)) } else { .None }
+        }
+    }
+}
+
+@inline
+priv fn eased(rate: f32) -> f32 { 1.0 - std.f32.exp(-rate) }
+
+pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose, wish: Wish) {
+    if lib.is_empty() { return }
+    let before = m.gesture
+    m.choose(lib, dt, wish)
+    if before is .Some(gone) {
+        let on = if m.gesture is .Some(g) { g.run == gone.run } else { false }
+        if !on { m.leaving = .Some(Leaving { now: gone, left: FADE_SEC }) }
+    }
+    if m.leaving is .Some(l) {
+        m.leaving = if l.left - dt > 0.0 { .Some(Leaving { now: Playing { t: l.now.t + dt, ..l.now }, left: l.left - dt }) } else { .None }
+    }
+
+    let goal = Frame {}
+    for i in 0..N {
+        if still.has[i] {
+            let r = still.turn[i]
+            goal.turns[i] = rika.Q.xyz(r[0], r[1], r[2])
+        }
+    }
+    let next = goal
+    let source: [u32; 54] = [0; 54]
+    let fade: [f32; 54] = [0.3; 54]
+    let grounded = m.plan is .Idle(_) && m.body is .Some(_)
+    // On the edge of a window the pet itself says how high she sits.
+    let seated = wish.pose == "sit" || wish.pose == "sleep_sit"
+    let whole = if wish.cue is .Some(cue) { cue.whole } else { false }
+    let free = !(m.plan is .Led { .. } && whole)
+    let now = Frame {}
+    let later = Frame {}
+    for layer in 0..3u64 {
+        let playing: Option<Playing> = if layer == 0 { m.body } else if !free { .None } else if layer == 1 { if m.talk is .Some(k) { .Some(k.now) } else { .None } } else { m.gesture }
+        let .Some(p) = playing else { continue }
+        let clip: view Clip = lib.clips[p.clip]
+        clip.at(p.t, mut now)
+        clip.at(p.t + dt, mut later)
+        if p.mirror {
+            now.mirror()
+            later.mirror()
+        }
+        let from: u64 = if clip.upper || (layer > 0 && !grounded) { UPPER } else { 0 }
+        for i in from..N {
+            if !clip.has[i] { continue }
+            goal.turns[i] = now.turns[i]
+            next.turns[i] = later.turns[i]
+            source[i] = p.run
+            fade[i] = clip.fade_in
+        }
+        if from == 0 {
+            goal.hips = if seated { rika.ZERO } else { now.hips }
+            next.hips = if seated { rika.ZERO } else { later.hips }
+        }
+    }
+
+    if !m.started {
+        m.started = true
+        m.source = source
+        m.out = goal
+    }
+    let per_sec: f32 = 1.0 / std.f32.max(dt, 0.001)
+    let changed: [bool; 54] = [false; 54]
+    // One time for all the bones that change, longer when the arms have far to go.
+    let lasts: f32 = 0.15
+    for i in 0..N {
+        if source[i] == m.source[i] { continue }
+        changed[i] = true
+        // The bone goes on from the angle and speed it has, whatever it was doing.
+        // Both seen one frame ago, when it had not changed yet.
+        let ahead = next.turns[i].mul(goal.turns[i].inv())
+        let speed = turn_vector(ahead).scale(per_sec)
+        let from = turn_vector(m.out.turns[i].mul(ahead.inv().mul(goal.turns[i]).inv()))
+        m.left[i] = Rest { from, speed: m.speed[i].sub(speed).at_most(8.0) }
+        lasts = std.f32.max(std.f32.max(lasts, fade[i]), from.length() * 0.2)
+    }
+    m.source = source
+    if changed[0] {
+        let ahead = next.hips.sub(goal.hips)
+        let speed = m.hips_speed.sub(ahead.scale(per_sec)).at_most(1.0)
+        m.hips_left = Rest { from: m.out.hips.sub(goal.hips.sub(ahead)), speed, age: 0.0, lasts }
+    }
+    for i in 0..N {
+        if changed[i] { m.left[i].lasts = lasts }
+        let turn = rika.Q.scaled(m.left[i].step(dt)).mul(goal.turns[i]).unit()
+        m.speed[i] = turn_vector(turn.mul(m.out.turns[i].inv())).scale(per_sec)
+        m.out.turns[i] = turn
+    }
+    let hips = goal.hips.add(m.hips_left.step(dt))
+    m.hips_speed = hips.sub(m.out.hips).scale(per_sec)
+    m.out.hips = hips
+    let clip: f32 = if m.source[UPPER] != 0 { 1.0 } else { 0.0 }
+    let away = false
+    if m.body is .Some(p) { if lib.clips[p.clip].looks_elsewhere { away = true } }
+    if m.gesture is .Some(p) { if lib.clips[p.clip].looks_elsewhere { away = true } }
+    m.elsewhere += ((if away { 1.0 } else { 0.0 }) - m.elsewhere) * eased(dt * 5.0)
+    m.amount += (clip - m.amount) * eased(dt * 6.0)
+}
+
+/// What the clips ask of her face and hands beyond the bones: the mood, `[open, round, left lid, right lid]` and what she holds.
+pub fn Motion.acting(m: Motion, lib: Library, mut out: Acting) {
+    out.face = .None
+    out.features = [0.0; 4]
+    out.props.clear()
+    out.clouds.clear()
+    for layer in 0..3u64 {
+        let playing: Option<Playing> = if layer == 0 { m.body } else if layer == 1 { m.gesture } else if m.leaving is .Some(l) { .Some(l.now) } else { .None }
+        let .Some(p) = playing else { continue }
+        let clip: view Clip = lib.clips[p.clip]
+        let weight: f32 = std.f32.clamp(p.t / std.f32.max(clip.fade_in, 0.1), 0.0, 1.0)
+        if layer == 2 { if m.leaving is .Some(l) { weight = l.left / FADE_SEC } } else if clip.face is .Some(face) { out.face = .Some(face) }
+        let t: f32 = if clip.looped { std.f32.rem_euclid(p.t, clip.seconds) } else { p.t }
+        let mouth = rika.props.at_time(clip.mouth, t)
+        let eyes = rika.props.at_time(clip.eyes, t)
+        out.features[0] = std.f32.max(out.features[0], mouth[1] * weight)
+        out.features[1] = std.f32.max(out.features[1], mouth[2] * weight)
+        out.features[2] = std.f32.max(out.features[2], eyes[1] * weight)
+        out.features[3] = std.f32.max(out.features[3], eyes[2] * weight)
+        out.brings(clip.props, clip.fx, t, weight)
+    }
+}
+
+/// Something else takes its place.
+pub fn Motion.drop_gesture(mut m: Motion) {
+    if m.gesture is .Some(gone) {
+        m.leaving = .Some(Leaving { now: gone, left: FADE_SEC })
+        m.gesture = .None
+    }
+}
+
+/// She does something of her own over the clips: they keep to the plain one until it is over, and a while after.
+pub fn Motion.keep_plain(mut m: Motion) { m.next_variation = std.f32.max(m.next_variation, 4.0) }
+
+/// Clips are there and none of them is a gesture right now.
+pub fn Motion.at_ease(m: Motion, lib: Library) -> bool {
+    if lib.is_empty() { return false }
+    if m.gesture is .Some(p) { if lib.clips[p.clip].kind is .Gesture { return false } }
+    if m.body is .Some(p) { if lib.clips[p.clip].kind is .Gesture { return false } }
+    true
+}
+
+/// She is doing more than standing.
+pub fn Motion.busy(m: Motion) -> bool {
+    if m.gesture is .Some(_) || m.talk is .Some(_) { return true }
+    if m.body is .Some(b) { if m.plan is .Idle(home) { return !same(home, b.clip) } }
+    false
+}
+
+/// The rig this frame, with `added` (small turns of the live layers) on top.
+pub fn Motion.pose(m: Motion, lib: Library, added: rika.poses.Pose) -> Option<rika.Pose> {
+    if lib.is_empty() { return .None }
+    let out = rika.Pose {}
+    for i in 0..N {
+        out.has[i] = true
+        out.turns[i] = m.out.turns[i]
+        if added.has[i] {
+            let r = added.turn[i]
+            out.turns[i] = rika.Q.xyz(r[0], r[1], r[2]).mul(m.out.turns[i])
+        }
+    }
+    out.hips = m.out.hips
+    .Some(out)
+}

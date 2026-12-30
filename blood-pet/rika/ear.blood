@@ -1,0 +1,186 @@
+namespace rika.ear
+
+// Whether she hears him, where he can see it: a mark by her head while the microphone is open, and in the place of her
+// speech what she makes of it: call me, go on, I hear you, I am thinking.
+
+const INK: rika.Color = rika.Color { r: 0.09, g: 0.11, b: 0.15, a: 1.0 }
+const PAPER: rika.Color = rika.Color { r: 0.99, g: 0.99, b: 1.0, a: 0.96 }
+/// His colour in the subtitles too.
+const HIS: rika.Color = rika.Color { r: 0.0044, g: 0.3763, b: 0.5841, a: 1.0 }
+const BRIGHT: rika.Color = rika.Color { r: 0.1746, g: 0.7379, b: 1.0, a: 1.0 }
+const WRONG: rika.Color = rika.Color { r: 1.0, g: 0.13, b: 0.10, a: 1.0 }
+
+const BARS: u64 = 7
+const BAR_SEC: f32 = 0.055
+/// How long a passing word stays, and the least time between two hints that she has to be called.
+const WORD_SEC: f32 = 2.6
+const HINT_SEC: f32 = 600.0
+/// Speech this long without her name earns the hint.
+const UNCALLED_SEC: f32 = 1.6
+
+@derive(Copy, Eq)
+pub enum Hearing {
+    /// The microphone is closed.
+    Closed
+    /// It is open and nothing comes out of it, or it does not open.
+    Silent
+    /// She only answers to her name now.
+    Waiting
+    /// He can go on without her name.
+    Open
+    /// It is him, and it is for her.
+    Hears
+}
+
+/// What the brain said and what the microphone gives, for one frame.
+@derive(Copy)
+pub struct Now {
+    pub mic: rika.audio.Mic = .Off
+    /// From 0 to 1; and whether nothing at all comes out of it.
+    pub level: f32 = 0.0
+    pub silent: bool = false
+    pub listening: bool = false
+    pub thinking: bool = false
+    pub speaking: bool = false
+}
+
+pub struct Ear {
+    pub state: Hearing = .Closed
+    /// Seconds he can still go on without her name; `None` when she never needs it.
+    open: Option<f32> = .None
+    /// The newest last.
+    levels: [f32; 7] = [0.0; 7]
+    since_bar: f32 = 0.0
+    level: f32 = 0.0
+    word: Option<(str, f32)> = .None
+    uncalled: f32 = 0.0
+    next_hint: f32 = 0.0
+    thinking: f32 = 0.0
+    shown: f32 = 0.0
+    clock: f32 = 0.0
+}
+
+/// Until the brain says otherwise, she has to be called.
+pub fn Ear.new() -> Ear { Ear { open: .Some(0.0) } }
+
+/// From the brain: for how long he needs not call her. Below zero, for ever.
+pub fn Ear.attend(mut e: Ear, seconds: f32) { e.open = if seconds >= 0.0 { .Some(seconds) } else { .None } }
+
+pub fn Ear.step(mut e: Ear, dt: f32, now: Now) {
+    e.clock += dt
+    if e.open is .Some(left) { e.open = .Some(std.f32.max(left - dt, 0.0)) }
+    e.next_hint = std.f32.max(e.next_hint - dt, 0.0)
+    let word_left = if e.word is .Some(w) { w.1 - dt } else { 0.0f32 }
+    if word_left > 0.0 { if e.word is .Some(w) { e.word = .Some((w.0.clone(), word_left)) } } else { e.word = .None }
+    let level = if now.mic is .On { now.level } else { 0.0f32 }
+    e.level += (level - e.level) * (1.0 - std.f32.exp(-dt * if level > e.level { 30.0f32 } else { 9.0f32 }))
+    e.since_bar += dt
+    if e.since_bar >= BAR_SEC {
+        e.since_bar = 0.0
+        for i in 1..BARS { e.levels[i - 1] = e.levels[i] }
+        e.levels[BARS - 1] = e.level
+    }
+    let free = if e.open is .Some(left) { left > 0.0 } else { true }
+    let state: Hearing = match now.mic {
+        .Off => .Closed,
+        .Failed => .Silent,
+        .On => if now.silent { .Silent }
+            // At once, before the brain knows: her answer to a voice must not wait for the network.
+            else if now.listening || free && level > 0.12 && !now.speaking { .Hears }
+            else if (e.state is .Hears) && e.level > 0.05 && free { .Hears }
+            else if free { .Open } else { .Waiting },
+    }
+    if state != e.state {
+        match state {
+            .Closed => e.say("Microfone fechado")
+            .Silent => e.say("Seu microfone está sem som")
+            .Waiting => { if e.state is .Closed | .Silent { e.say("Me chame: Rika") } }
+            .Open | .Hears => { e.word = .None }
+        }
+        e.state = state
+    }
+    e.uncalled = if (state is .Waiting) && level > 0.12 { e.uncalled + dt } else { std.f32.max(e.uncalled - dt * 0.5, 0.0) }
+    if e.uncalled > UNCALLED_SEC && e.next_hint == 0.0 {
+        e.uncalled = 0.0
+        e.next_hint = HINT_SEC
+        e.say("Me chame: Rika")
+    }
+    e.thinking = if now.thinking && !now.speaking { e.thinking + dt } else { 0.0 }
+    let goal = if e.words().len() > 0 { 1.0f32 } else { 0.0f32 }
+    e.shown += (goal - e.shown) * (1.0 - std.f32.exp(-dt * 14.0))
+}
+
+priv fn Ear.say(mut e: Ear, words: str) { e.word = .Some((words.clone(), WORD_SEC)) }
+
+/// She turns to him before the brain says so.
+pub fn Ear.hears(e: Ear) -> bool { e.state is .Hears }
+
+/// Something of it moves: the frames have to go on.
+pub fn Ear.moves(e: Ear) -> bool {
+    (e.word is .Some(_)) || e.level > 0.01 || e.thinking > 0.0 || e.hears() || (e.state is .Open) && (e.open is .Some(_))
+}
+
+/// Empty when there is nothing to say.
+priv fn Ear.words(e: Ear) -> str {
+    if e.state is .Hears { return "Ouvindo você" }
+    if e.thinking > 0.15 { return "Pensando" }
+    if (e.state is .Open) && (e.open is .Some(_)) && (e.word is .None) { return "Pode falar" }
+    if e.word is .Some(w) { w.0.clone() } else { "" }
+}
+
+/// In the colours: this window does not draw a see-through group.
+priv fn seen(c: rika.Color, k: f32) -> rika.Color { c.alpha(c.a * k) }
+
+/// In the place of her speech, `k` times its small size.
+pub fn Ear.bubble(e: Ear, k: f32) -> Option<rika.ui.El> {
+    let words = e.words()
+    if words.len() == 0 { return .None }
+    let (hears, thinks, a) = (e.hears(), words == "Pensando", e.shown)
+    let ink = if words == "Seu microfone está sem som" { WRONG } else { HIS }
+    let pill = rika.ui.row().center().apart(7.0 * k).px(10.0 * k).py(5.0 * k).radius(13.0 * k).filled(seen(PAPER, a)).border(1.2 * k, seen(ink, 0.8 * a))
+        .shadow(2.0, 8.0, seen(rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 }, a))
+    if hears || (e.state is .Open) && !thinks {
+        let bars = rika.ui.row().items_center().apart(2.0 * k).high(14.0 * k)
+        for i in 0..BARS {
+            // The newest in the middle, going outwards.
+            let far = if i > BARS / 2 { i - BARS / 2 } else { BARS / 2 - i }
+            let v = e.levels[BARS - 1 - far] * (1.0 - 0.13 * far.to_f32())
+            bars = bars.child(rika.ui.el().size(2.6 * k, (3.0 + 11.0 * v) * k).radius(1.3 * k).filled(seen(HIS, a)))
+        }
+        pill = pill.child(bars)
+    } else if thinks {
+        let dots = rika.ui.row().items_center().apart(3.0 * k).high(14.0 * k)
+        for i in 0..3 {
+            let up = std.f32.max(rika.sin(e.clock * 5.5 - i.to_f32() * 0.9), 0.0)
+            dots = dots.child(rika.ui.el().size(4.4 * k, 4.4 * k).radius(2.2 * k).filled(seen(HIS, (0.35 + 0.65 * up) * a)))
+        }
+        pill = pill.child(dots)
+    }
+    let says = rika.ui.col().items_center().apart(2.0 * k).child(rika.ui.text(words).style(rika.ui.TextStyle { size: 11.5 * k, weight: 600.0 }).color(seen(INK, a)))
+    if (e.state is .Open) && !thinks {
+        if e.open is .Some(left) {
+            // What is left of the time to go on.
+            says = says.child(rika.ui.el().size(52.0 * k, 2.0 * k).radius(k).filled(seen(HIS, 0.18 * a))
+                .child(rika.ui.el().size(52.0 * k * std.f32.min(left / 8.0, 1.0), 2.0 * k).radius(k).filled(seen(HIS, a))))
+        }
+    }
+    .Some(pill.child(says))
+}
+
+/// By her head, all the time the microphone is open.
+pub fn Ear.mark(e: Ear, k: f32) -> Option<rika.ui.El> {
+    let size = 22.0 * k
+    let (fill, ink, edge) = match e.state {
+        .Closed => return .None,
+        .Silent => (rika.card.BACK, WRONG, WRONG),
+        .Waiting => (rika.card.BACK.alpha(0.75), BRIGHT.alpha(0.65), BRIGHT.alpha(0.25 + 0.5 * e.level)),
+        .Open => (rika.card.BACK, BRIGHT, BRIGHT),
+        .Hears => (BRIGHT, rika.card.BACK, BRIGHT),
+    }
+    let which: rika.ui.Icon = if e.state is .Silent { .MicCut } else { .Mic }
+    let halo = size + if e.hears() { (5.0 + 13.0 * e.level) * k } else { 0.0 }
+    .Some(round(44.0 * k).child(round(halo).filled(BRIGHT.alpha(if e.hears() { 0.28 } else { 0.0 }))
+        .child(round(size).filled(fill).border(1.3 * k, edge).child(rika.ui.icon(which, 13.0 * k).color(ink)))))
+}
+
+priv fn round(d: f32) -> rika.ui.El { rika.ui.row().size(d, d).center().radius(d * 0.5) }

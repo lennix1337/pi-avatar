@@ -1,0 +1,335 @@
+namespace rika
+
+/// The same formulas as `glam`, on plain `f32`.
+@repr(C)
+@derive(Copy)
+pub struct V3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+@repr(C)
+@derive(Copy)
+pub struct Q { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+/// Columns.
+@repr(C)
+@derive(Copy)
+pub struct M4 {
+    pub x: simd<f32, 4>
+    pub y: simd<f32, 4>
+    pub z: simd<f32, 4>
+    pub w: simd<f32, 4>
+}
+
+@inline(always)
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+@inline(always)
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline(always)
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline(always)
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+@inline(always)
+pub fn V3.times(a: V3, b: V3) -> V3 { v3(a.x * b.x, a.y * b.y, a.z * b.z) }
+@inline(always)
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline(always)
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - b.y * a.z, a.z * b.x - b.z * a.x, a.x * b.y - b.x * a.y) }
+@inline(always)
+pub fn V3.len2(a: V3) -> f32 { a.dot(a) }
+@inline(always)
+pub fn V3.length(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+
+/// `a` at length one, or `other` when it has none.
+@inline(always)
+pub fn V3.unit_or(a: V3, other: V3) -> V3 {
+    let k: f32 = 1.0 / a.length()
+    if k > 0.0 && std.f32.is_finite(k) { a.scale(k) } else { other }
+}
+@inline(always)
+pub fn V3.unit(a: V3) -> V3 { a.unit_or(V3 {}) }
+
+@inline(always)
+pub fn V3.perpendicular(a: V3) -> V3 {
+    let sign: f32 = std.f32.copysign(1.0, a.z)
+    let k: f32 = -1.0 / (sign + a.z)
+    let b: f32 = a.x * a.y * k
+    v3(b, sign + a.y * a.y * k, -a.y)
+}
+
+pub const ONE: Q = Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+@inline(always)
+pub fn Q.mul(a: Q, b: Q) -> Q {
+    Q {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+@inline(always)
+pub fn Q.inv(q: Q) -> Q { Q { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+@inline(always)
+pub fn Q.dot(a: Q, b: Q) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w }
+@inline(always)
+pub fn Q.unit(q: Q) -> Q {
+    let k: f32 = 1.0 / std.f32.sqrt(q.dot(q))
+    Q { x: q.x * k, y: q.y * k, z: q.z * k, w: q.w * k }
+}
+@inline(always)
+pub fn Q.turn(q: Q, v: V3) -> V3 {
+    let b = v3(q.x, q.y, q.z)
+    let b2 = b.dot(b)
+    v.scale(q.w * q.w - b2).add(b.scale(v.dot(b) * 2.0)).add(b.cross(v).scale(q.w * 2.0))
+}
+@inline(always)
+pub fn Q.about(axis: V3, angle: f32) -> Q {
+    let (s, c) = std.f32.sin_cos(angle * 0.5)
+    Q { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+
+/// The shortest turn from one direction to another, both of length one.
+@inline(always)
+pub fn Q.arc(from: V3, to: V3) -> Q {
+    let d = from.dot(to)
+    if d > 0.9999998 { return ONE }
+    if d < -0.9999998 { return Q.about(from.perpendicular(), std.f32.PI) }
+    let c = from.cross(to)
+    Q { x: c.x, y: c.y, z: c.z, w: 1.0 + d }.unit()
+}
+
+/// Straight between two turns, the short way.
+@inline(always)
+pub fn Q.lerp(a: Q, b: Q, t: f32) -> Q {
+    let k: f32 = if a.dot(b) < 0.0 { -t } else { t }
+    let s: f32 = 1.0 - t
+    Q { x: a.x * s + b.x * k, y: a.y * s + b.y * k, z: a.z * s + b.z * k, w: a.w * s + b.w * k }.unit()
+}
+
+pub fn Q.slerp(a: Q, b: Q, t: f32) -> Q {
+    let d = a.dot(b)
+    let far = if d < 0.0 { Q { x: -b.x, y: -b.y, z: -b.z, w: -b.w } } else { b }
+    let near: f32 = d.abs()
+    if near > 0.9999999 { return a.lerp(far, t) }
+    let angle = std.f32.acos(near)
+    let (s1, _) = std.f32.sin_cos(angle * (1.0 - t))
+    let (s2, _) = std.f32.sin_cos(angle * t)
+    let (s0, _) = std.f32.sin_cos(angle)
+    let k: f32 = 1.0 / s0
+    Q { x: (a.x * s1 + far.x * s2) * k, y: (a.y * s1 + far.y * s2) * k, z: (a.z * s1 + far.z * s2) * k, w: (a.w * s1 + far.w * s2) * k }
+}
+
+@inline(always)
+priv fn lanes(x: f32, y: f32, z: f32, w: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([x, y, z, w]) }
+
+pub fn M4.one() -> M4 { M4 { x: lanes(1.0, 0.0, 0.0, 0.0), y: lanes(0.0, 1.0, 0.0, 0.0), z: lanes(0.0, 0.0, 1.0, 0.0), w: lanes(0.0, 0.0, 0.0, 1.0) } }
+
+@inline(always)
+pub fn M4.of(scale: V3, q: Q, at: V3) -> M4 {
+    let x2: f32 = q.x + q.x
+    let y2: f32 = q.y + q.y
+    let z2: f32 = q.z + q.z
+    let xx = q.x * x2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yy = q.y * y2
+    let yz = q.y * z2
+    let zz = q.z * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    M4 {
+        x: lanes((1.0 - (yy + zz)) * scale.x, (xy + wz) * scale.x, (xz - wy) * scale.x, 0.0)
+        y: lanes((xy - wz) * scale.y, (1.0 - (xx + zz)) * scale.y, (yz + wx) * scale.y, 0.0)
+        z: lanes((xz + wy) * scale.z, (yz - wx) * scale.z, (1.0 - (xx + yy)) * scale.z, 0.0)
+        w: lanes(at.x, at.y, at.z, 1.0)
+    }
+}
+
+@inline(always)
+priv fn M4.column(m: M4, v: simd<f32, 4>) -> simd<f32, 4> {
+    let a = std.simd.f32x4.to_array(v)
+    m.x * std.simd.f32x4.splat(a[0]) + m.y * std.simd.f32x4.splat(a[1]) + m.z * std.simd.f32x4.splat(a[2]) + m.w * std.simd.f32x4.splat(a[3])
+}
+@inline(always)
+pub fn M4.mul(a: M4, b: M4) -> M4 { M4 { x: a.column(b.x), y: a.column(b.y), z: a.column(b.z), w: a.column(b.w) } }
+@inline(always)
+pub fn M4.point(m: M4, p: V3) -> V3 {
+    let r = std.simd.f32x4.to_array(m.x * std.simd.f32x4.splat(p.x) + m.y * std.simd.f32x4.splat(p.y) + m.z * std.simd.f32x4.splat(p.z) + m.w)
+    v3(r[0], r[1], r[2])
+}
+@inline(always)
+pub fn M4.at(m: M4) -> V3 {
+    let r = std.simd.f32x4.to_array(m.w)
+    v3(r[0], r[1], r[2])
+}
+@inline(always)
+pub fn M4.stretch(m: M4) -> f32 {
+    let r = std.simd.f32x4.to_array(m.x)
+    std.f32.sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
+}
+@inline(always)
+pub fn M4.from(c: [f32]) -> M4 {
+    M4 { x: lanes(c[0], c[1], c[2], c[3]), y: lanes(c[4], c[5], c[6], c[7]), z: lanes(c[8], c[9], c[10], c[11]), w: lanes(c[12], c[13], c[14], c[15]) }
+}
+@inline(always)
+pub fn M4.write(m: M4, mut out: [f32], at: u64) {
+    std.simd.f32x4.store_slice(m.x, mut out, at)
+    std.simd.f32x4.store_slice(m.y, mut out, at + 4)
+    std.simd.f32x4.store_slice(m.z, mut out, at + 8)
+    std.simd.f32x4.store_slice(m.w, mut out, at + 12)
+}
+
+// ---------------------------------------------------------------------------- what the port needs besides
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct V2 { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+@inline(always)
+pub fn v2(x: f32, y: f32) -> V2 { V2 { x, y } }
+@inline(always)
+pub fn V2.add(a: V2, b: V2) -> V2 { v2(a.x + b.x, a.y + b.y) }
+@inline(always)
+pub fn V2.sub(a: V2, b: V2) -> V2 { v2(a.x - b.x, a.y - b.y) }
+@inline(always)
+pub fn V2.scale(a: V2, k: f32) -> V2 { v2(a.x * k, a.y * k) }
+@inline(always)
+pub fn V2.dot(a: V2, b: V2) -> f32 { a.x * b.x + a.y * b.y }
+@inline(always)
+pub fn V2.len2(a: V2) -> f32 { a.dot(a) }
+@inline(always)
+pub fn V2.length(a: V2) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V2.unit_or(a: V2, other: V2) -> V2 {
+    let k: f32 = 1.0 / a.length()
+    if k > 0.0 && std.f32.is_finite(k) { a.scale(k) } else { other }
+}
+pub fn V2.at_most(a: V2, most: f32) -> V2 {
+    let l = a.length()
+    if l > most { a.scale(most / l) } else { a }
+}
+@inline(always)
+pub fn V2.extend(a: V2, z: f32) -> V3 { v3(a.x, a.y, z) }
+
+pub const X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const Y: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const Z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+pub const ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+
+@inline(always)
+pub fn V3.neg(a: V3) -> V3 { v3(-a.x, -a.y, -a.z) }
+@inline(always)
+pub fn V3.lerp(a: V3, b: V3, t: f32) -> V3 { v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) }
+@inline(always)
+pub fn V3.flat(a: V3) -> V2 { v2(a.x, a.y) }
+@inline(always)
+pub fn V3.far(a: V3, b: V3) -> f32 { a.sub(b).length() }
+pub fn V3.at_most(a: V3, most: f32) -> V3 {
+    let l = a.length()
+    if l > most { a.scale(most / l) } else { a }
+}
+
+@inline(always)
+pub fn Q.neg(q: Q) -> Q { Q { x: -q.x, y: -q.y, z: -q.z, w: -q.w } }
+@inline(always)
+pub fn Q.rx(a: f32) -> Q { Q.about(X, a) }
+@inline(always)
+pub fn Q.ry(a: f32) -> Q { Q.about(Y, a) }
+@inline(always)
+pub fn Q.rz(a: f32) -> Q { Q.about(Z, a) }
+/// `from_euler(EulerRot::XYZ, x, y, z)`.
+pub fn Q.xyz(x: f32, y: f32, z: f32) -> Q { Q.rx(x).mul(Q.ry(y)).mul(Q.rz(z)) }
+/// `from_scaled_axis`.
+pub fn Q.scaled(v: V3) -> Q {
+    let l = v.length()
+    if l == 0.0 { ONE } else { Q.about(v.scale(1.0 / l), l) }
+}
+/// `to_scaled_axis`.
+pub fn Q.to_scaled(q: Q) -> V3 {
+    let v = v3(q.x, q.y, q.z)
+    let l = v.length()
+    if l < 0.00000001 { return ZERO }
+    let angle: f32 = 2.0 * std.f32.atan2(l, q.w)
+    v.scale((if angle > std.f32.PI { angle - 2.0 * std.f32.PI } else { angle }) / l)
+}
+/// From three axes that are square to each other and of length one: `from_mat3(from_cols(x, y, z))`.
+pub fn Q.axes(x: V3, y: V3, z: V3) -> Q {
+    if z.z <= 0.0 {
+        let d: f32 = y.y - x.x
+        let o: f32 = 1.0 - z.z
+        if d <= 0.0 {
+            let f = o - d
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: f * k, y: (x.y + y.x) * k, z: (x.z + z.x) * k, w: (y.z - z.y) * k }
+        } else {
+            let f = o + d
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (x.y + y.x) * k, y: f * k, z: (y.z + z.y) * k, w: (z.x - x.z) * k }
+        }
+    } else {
+        let s: f32 = y.y + x.x
+        let o: f32 = 1.0 + z.z
+        if s <= 0.0 {
+            let f = o - s
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (x.z + z.x) * k, y: (y.z + z.y) * k, z: f * k, w: (x.y - y.x) * k }
+        } else {
+            let f = o + s
+            let k: f32 = 0.5 / std.f32.sqrt(f)
+            Q { x: (y.z - z.y) * k, y: (z.x - x.z) * k, z: (x.y - y.x) * k, w: f * k }
+        }
+    }
+}
+
+@inline(always)
+pub fn sin(x: f32) -> f32 {
+    let (s, _) = std.f32.sin_cos(x)
+    s
+}
+@inline(always)
+pub fn cos(x: f32) -> f32 {
+    let (_, c) = std.f32.sin_cos(x)
+    c
+}
+@inline(always)
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+/// `x * x * (3 - 2x)`, held between 0 and 1: `smooth_ramp`.
+@inline(always)
+pub fn ramp(t: f32) -> f32 {
+    let x = std.f32.clamp(t, 0.0, 1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+/// `f32::powi` for the small whole powers the pet uses.
+pub fn powi(x: f32, n: u32) -> f32 {
+    let r: f32 = 1.0
+    for _ in 0..n { r *= x }
+    r
+}
+
+/// Whole pixels of the desktop: `pet_state::Rect`.
+@derive(Copy, Eq)
+pub struct Rect { pub x: i32 = 0, pub y: i32 = 0, pub width: i32 = 0, pub height: i32 = 0 }
+priv fn past(a: i32, b: i32) -> i32 { std.num.clamp(a.to_i64() + b.to_i64(), -2147483648, 2147483647).to_i32() }
+pub fn Rect.right(r: Rect) -> i32 { past(r.x, r.width) }
+pub fn Rect.bottom(r: Rect) -> i32 { past(r.y, r.height) }
+
+/// Linear light, not premultiplied: `rune::Color`.
+@derive(Copy, Eq)
+pub struct Color { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 1.0 }
+pub fn Color.alpha(c: Color, a: f32) -> Color { Color { r: c.r, g: c.g, b: c.b, a } }
+
+/// The names of a face that can be weighted, in the order of `Face`: `renderer::MORPH_NAMES`.
+pub const FACES: [str; 34] = [
+    "happy", "angry", "sad", "relaxed", "surprised", "blink", "blinkLeft", "blinkRight", "aa", "ih", "ou", "ee", "oh",
+    "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised", "EYE_Angry", "EYE_Fun", "EYE_Joy", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Spread", "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Small", "MTH_Close", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised",
+]
+/// `HashMap<&'static str, f32>` of expressions.
+@derive(Copy)
+pub struct Face { pub w: [f32; 34] = [0.0; 34] }
+
+/// A point through it before the divide: `m * (at, 1)`.
+pub fn M4.clip_of(m: M4, at: V3) -> (f32, f32, f32, f32) {
+    let c: [f32; 16] = [0.0; 16]
+    m.write(mut c, 0)
+    (c[0] * at.x + c[4] * at.y + c[8] * at.z + c[12], c[1] * at.x + c[5] * at.y + c[9] * at.z + c[13], c[2] * at.x + c[6] * at.y + c[10] * at.z + c[14], c[3] * at.x + c[7] * at.y + c[11] * at.z + c[15])
+}

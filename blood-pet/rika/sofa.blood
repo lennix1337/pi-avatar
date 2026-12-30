@@ -1,0 +1,479 @@
+/// She watches with him. While a film plays in front of him, or a game, she sits down and looks at it; this feels what
+/// happens in it (`film.blood`), makes her flinch at once and tells the brain, which looks only then. Nothing of it runs at
+/// any other time, and only numbers leave it: the few small pictures it holds go out when the brain asks to see.
+namespace rika.sofa
+
+/// He settles down to it, and is gone from it: paused, or with another window in front.
+const SETTLES: f64 = 8.0
+const PAUSED: f64 = 45.0
+const LEFT: f64 = 10.0
+/// In a game she looks less often: his frames come first.
+const EVERY_IN_GAME: f64 = 0.4
+/// The picture she holds, four of them, one a second: what just happened. Four by four of its points are one of `film`.
+pub const SHOT: (i32, i32) = (160, 96)
+pub const SHOTS: u64 = 4
+/// What is taken from the screen for it: single points, sixteen for each of its own.
+const GLIMPSE: (i32, i32) = (640, 384)
+/// He scrolls, seeks or types: what moves is him, not the film.
+const HIS_HAND: u32 = 2
+/// So long after a moment a quieter one still helps her to speak.
+const WAITS: f64 = 6.0
+/// She takes half a second of nobody talking for the end of what they said.
+const PAUSE: f64 = 0.5
+/// From the side of the screen to the middle of her seat, in points, and how close the pointer may come before the other
+/// side is better.
+const ASIDE: f32 = 116.0
+
+/// What they watch.
+@derive(Eq)
+pub struct Watching {
+    pub game: bool
+    pub title: str
+    pub rect: rika.Rect
+    /// It fills the screen.
+    pub full: bool
+    /// Windows gives no picture of it.
+    pub hidden: bool
+}
+
+priv struct Now {
+    watching: Option<Watching> = .None
+    /// It goes on now; paused, nothing is felt.
+    runs: bool = false
+    /// Counts the times it began: a new one takes the place of the last.
+    turn: u32 = 0
+    shots: Vec<Vec<u8>> = []
+    /// Where she is herself, so that she does not move the film.
+    her: rika.Rect = rika.Rect {}
+}
+
+@derive(Copy)
+priv struct Turn { n: u32, game: bool }
+
+/// What the eyes, the one who feels the film and her body share.
+pub struct Link {
+    priv now: std.sync.Mutex<Now>
+    priv call: std.sync.Atomic<bool>
+    /// Whether he wants her there while it fills the screen.
+    priv sits: std.sync.Atomic<bool>
+    /// Each time it begins, for `run`.
+    priv turns: std.sync.Channel<Turn>
+    priv quit: std.sync.WaitFlag
+}
+
+pub fn Link.new() -> Link {
+    Link { now: std.sync.Mutex.new(Now {}), call: std.sync.Atomic.new(false), sits: std.sync.Atomic.new(true), turns: std.sync.Channel.new(0), quit: std.sync.WaitFlag.new() }
+}
+pub fn Link.stop(l: Link) {
+    l.quit.notify_all()
+    std.sync.Channel.close(l.turns)
+}
+pub fn Link.release(move l: Link) {
+    let Link { now, call, sits, turns, quit } = move l
+    let _ = std.sync.Mutex.into_inner(move now)
+    let _ = std.sync.Atomic.into_inner(move call)
+    let _ = std.sync.Atomic.into_inner(move sits)
+    std.sync.Channel.release(move turns)
+    std.sync.WaitFlag.close(move quit)
+}
+
+pub fn set_call(l: Link, call: bool) { l.call.store(call, .Relaxed) }
+
+/// He wants her beside a film that fills the screen, or not.
+pub fn set_sits(l: Link, sits: bool) { l.sits.store(sits, .Relaxed) }
+
+pub fn watching(l: Link) -> Option<Watching> { l.now.with { mut n => n.watching.clone() } }
+
+/// What her body needs of it, every frame.
+@derive(Copy, Eq)
+pub struct Scene {
+    pub game: bool
+    pub rect: rika.Rect
+    pub full: bool
+    /// He wants her there while it fills the screen.
+    pub wanted: bool = true
+}
+
+/// She has a place in it. Over a game that fills the screen nothing is ever drawn.
+pub fn Scene.sits(s: Scene) -> bool { !s.full || (!s.game && s.wanted) }
+
+pub fn scene(l: Link) -> Option<Scene> {
+    let wanted = l.sits.load(.Relaxed)
+    l.now.with { mut n => if n.watching is .Some(w) { Option.Some(Scene { game: w.game, rect: w.rect, full: w.full, wanted }) } else { Option<Scene>.None } }
+}
+
+/// For the captures.
+pub fn pretend(l: Link, scene: Scene) { l.now.with { mut n => n.watching = .Some(Watching { game: scene.game, title: "", rect: scene.rect, full: scene.full, hidden: false }) } }
+
+/// The last seconds, the oldest first.
+pub fn shots(l: Link) -> Vec<Vec<u8>> { l.now.with { mut n => n.shots.clone() } }
+
+/// Where she is on the desktop, for the film to be felt without her.
+pub fn stands(l: Link, her: rika.Rect) { l.now.with { mut n => n.her = her } }
+
+// ------------------------------------------------------------------------------ whether they do
+
+/// From what the eyes know already: the window in front and what plays.
+pub struct Judge {
+    priv since: Option<f64> = .None
+    priv last: f64 = 0.0
+    priv front: str = ""
+}
+
+pub fn Judge.default() -> Judge { Judge {} }
+
+const WORK: [str; 20] = ["reunião", "reuniao", "meeting", "google meet", "meet.google", "zoom", "webinar", "webinário", "daily", "stand-up", "standup", "loom", "videochamada", "call com", "gravação da", "treinamento", "training", "aula ", "curso", "tutorial"]
+const PLAYERS: [str; 8] = ["vlc", "mpv", "mpc-hc", "mpc-be", "potplayer", "kodi", "plex", "stremio"]
+
+/// Work, a lesson or a meeting is not a film, whatever plays it.
+priv fn work(title: str) -> bool {
+    let low = rika.reading.lower(title)
+    for i in 0..WORK.len() { if low.contains(WORK[i]) { return true } }
+    false
+}
+
+priv struct Seen { game: bool, title: str }
+
+/// What he watches in that window, when he does.
+priv fn film_in(front: rika.win32.FrontWindow, playing: Option<rika.reading.Playing>, full: bool) -> Option<Seen> {
+    if front.game { return .Some(Seen { game: true, title: front.title.clone() }) }
+    if work(front.title) || rika.eyes.people(front.title, front.program) { return .None }
+    if playing is .Some(p) {
+        if !p.is_music() && !work(p.title) {
+            // The tab that plays may not be the one he looks at.
+            let head = rika.protocol.trimmed(rika.reading.first(rika.reading.lower(p.title), 16))
+            return if full || rika.reading.lower(front.title).contains(head) { .Some(Seen { game: false, title: p.title.clone() }) } else { .None }
+        }
+    }
+    if !full { return .None }
+    let program = rika.reading.lower(front.program)
+    for i in 0..PLAYERS.len() { if program.contains(PLAYERS[i]) { return .Some(Seen { game: false, title: front.title.clone() }) } }
+    .None
+}
+
+pub fn Judge.looks(mut j: Judge, l: Link, now: f64, front: Option<rika.win32.FrontWindow>, playing: Option<rika.reading.Playing>) needs { rika.win32.Sys } {
+    let call = l.call.load(.Relaxed)
+    if front is .Some(w) {
+        let full = if rika.win32.point_monitor(w.rect.x + w.rect.width / 2, w.rect.y + w.rect.height / 2) is .Some(m) { m.1 == w.rect } else { false }
+        if !call {
+            if film_in(w, playing, full) is .Some(seen) {
+                j.front = w.title.clone()
+                j.last = now
+                if j.since.is_none() { j.since = .Some(now) }
+                if now - (j.since ?? now) < SETTLES { return }
+                let title = rika.reading.first(rika.reflex.scrub(seen.title), 100)
+                let game = seen.game
+                let rect = w.rect
+                let turn: Option<u32> = l.now.with { mut n =>
+                    let hidden = if n.watching is .Some(old) { old.hidden && old.title == title } else { false }
+                    n.watching = .Some(Watching { game, title: title.clone(), rect, full, hidden })
+                    if n.runs { Option<u32>.None } else {
+                        n.runs = true
+                        n.turn = n.turn.wrapping_add(1)
+                        n.shots.clear()
+                        Option.Some(n.turn)
+                    }
+                }
+                if turn is .Some(n) { let _ = l.turns.try_send(Turn { n, game }) }
+                return
+            }
+        }
+    }
+    let same = if front is .Some(w) { w.title == j.front } else { false }
+    if call || now - j.last > (if same { PAUSED } else { LEFT }) { j.ends(l) }
+    l.now.with { mut n => n.runs = false }
+}
+
+pub fn Judge.ends(mut j: Judge, l: Link) {
+    if j.since.is_none() { return }
+    j.since = .None
+    l.now.with { mut n =>
+        n.watching = .None
+        n.runs = false
+        n.shots.clear()
+    }
+}
+
+// ------------------------------------------------------------------------------ what happens in it
+
+/// Feels each film or game that begins, until `Link.stop`.
+pub fn run(l: Link, net: rika.companion.Link, voice: rika.audio.Link, lib: rika.motion.Library) needs { rika.film.Sys, rika.win32.Sys, rika.audio.Sys, std.sys.Stdio } {
+    while true {
+        match l.turns.recv_timeout(60_000_000_000) {
+            .Ok(turn) => follow(l, turn, net, voice, lib)
+            .Err(.Timeout) => {}
+            .Err(.Closed) => { return }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Place { rect: rika.Rect, her: rika.Rect }
+
+/// Feels it for as long as it goes on.
+priv fn follow(l: Link, turn: Turn, net: rika.companion.Link, voice: rika.audio.Link, lib: rika.motion.Library) needs { rika.film.Sys, rika.win32.Sys, rika.audio.Sys, std.sys.Stdio } {
+    let began = std.perf.now_ns()
+    let film = rika.film.Film.default()
+    let ear = rika.beat.Ear.new()
+    let opened: Option<u64> = .None
+    let shot_at: f64 = 0.0
+    let waits: Option<f64> = .None
+    let quiet_since: Option<f64> = .None
+    let every = ((if turn.game { EVERY_IN_GAME } else { rika.film.EVERY }) * 1_000_000_000.0).to_u64()
+    while !l.quit.wait_timeout(every) {
+        let place: Option<Place> = l.now.with { mut n =>
+            if n.turn == turn.n && n.runs && n.watching is .Some(w) { Option.Some(Place { rect: w.rect, her: n.her }) } else { Option<Place>.None }
+        }
+        let .Some(at) = place else { break }
+        let now = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+        if ear.broken() && (if opened is .Some(t) { std.perf.now_ns() - t > 10_000_000_000 } else { true }) {
+            let _ = ear.open()
+            opened = .Some(std.perf.now_ns())
+        }
+        let levels = ear.levels()
+        // Her own voice is in the same sound.
+        let hers = rika.audio.mouth(voice).is_some()
+        if !hers { film.hears(now, levels) }
+        if rika.win32.glimpse(at.rect, GLIMPSE) is .Some(rgb) {
+            let shot = shrink(rgb, GLIMPSE)
+            let small = shrink(shot, SHOT)
+            without(mut small, at.her, at.rect)
+            film.sees(now, small)
+            if now - shot_at >= 1.0 {
+                shot_at = now
+                l.now.with { mut n =>
+                    n.shots.push(shot.clone())
+                    if n.shots.len() > SHOTS { let _ = try n.shots.remove(0) }
+                }
+            }
+        }
+        let hidden = film.hidden(now)
+        l.now.with { mut n => if n.watching is .Some(w) { n.watching = .Some(Watching { game: w.game, title: w.title.clone(), rect: w.rect, full: w.full, hidden }) } }
+        let his_hand = !turn.game && (if rika.win32.local_idle_and_hour() is .Some(i) { i.0 < HIS_HAND } else { false })
+        if !hers {
+            if film.moment(now) is .Some(m) {
+                if !his_hand {
+                    for line in flinch(m, turn.n.wrapping_add(now.to_u32())) {
+                        if rika.protocol.parse_line(line, lib) is .Some(msg) { rika.companion.receive(net, msg.clone()) }
+                    }
+                    rika.companion.send(net, rika.protocol.moment_line(m.kind.name(), m.strength, film.talks()))
+                    waits = .Some(now + WAITS)
+                }
+            }
+        }
+        // Nobody talks in it for a moment: her words fit here.
+        if film.talks() || hers { quiet_since = .None } else if quiet_since.is_none() { quiet_since = .Some(now) }
+        if waits is .Some(until) { if now > until { waits = .None } }
+        if waits.is_some() && (if quiet_since is .Some(t) { now - t >= PAUSE } else { false }) {
+            waits = .None
+            rika.companion.send(net, rika.protocol.lull_line())
+        }
+    }
+    ear.close()
+}
+
+/// Four by four points into one.
+priv fn shrink(rgb: [u8], size: (i32, i32)) -> Vec<u8> {
+    let w = size.0.to_u64() / 4
+    let h = size.1.to_u64() / 4
+    let row = w * 12
+    let out: Vec<u8> = Vec.with_capacity(w * h * 3)
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..3u64 {
+                let sum: u32 = 0
+                for dy in 0..4u64 {
+                    let at = (y * 4 + dy) * row
+                    if at + row <= rgb.len() { for dx in 0..4u64 { sum += rgb[at + x * 12 + dx * 3 + c].to_u32() } }
+                }
+                out.push((sum / 16).to_u8())
+            }
+        }
+    }
+    out
+}
+
+/// Where she is in the picture is always the same grey.
+priv fn without(mut small: Vec<u8>, her: rika.Rect, film: rika.Rect) {
+    let w = rika.film.SMALL.0
+    let h = rika.film.SMALL.1
+    let left = cell(her.x, film.x, film.width, w)
+    let right = cell(her.right(), film.x, film.width, w)
+    let top = cell(her.y, film.y, film.height, h)
+    let bottom = cell(her.bottom(), film.y, film.height, h)
+    for y in std.num.max(top, 0)..=std.num.min(bottom, h - 1) {
+        for x in std.num.max(left, 0)..=std.num.min(right, w - 1) {
+            let i = ((y * w + x) * 3).to_u64()
+            for c in 0..3u64 { small[i + c] = 96 }
+        }
+    }
+}
+
+/// In which of `n` parts of `size` pixels from `from` it is.
+priv fn cell(v: i32, from: i32, size: i32, n: i32) -> i32 {
+    let a = (v - from).to_i64() * n.to_i64()
+    let b = std.num.max(size, 1).to_i64()
+    let q = a / b
+    (if a % b < 0 { q - 1 } else { q }).to_i32()
+}
+
+/// What her body does before she knows what it was.
+priv fn flinch(m: rika.film.Moment, dice: u32) -> Vec<str> {
+    let strong = m.strength > 0.45
+    let gestures: Vec<str> = if m.kind == .Bang && m.strength > 0.7 { ["cover_ears", "gasp", "hide_face"] }
+        else if (m.kind == .Bang || m.kind == .Flash) && strong { ["surprised", "gasp"] }
+        else if m.kind == .Burst && strong { ["nervous", "gasp", "lean_in"] }
+        else if (m.kind == .Dark || m.kind == .Hush) && strong { ["gasp", "nervous"] }
+        else { [] }
+    let line = "{\"t\":\"emotion\",\"name\":\"surprised\",\"intensity\":"
+    std.text.push_f32_ties_even(mut line, 0.35 + 0.6 * m.strength, 2)
+    line.push("}")
+    let out: Vec<str> = [move line]
+    if !gestures.is_empty() { out.push("{\"t\":\"gesture\",\"name\":\"${gestures[dice.to_u64() % gestures.len()]}\"}") }
+    out
+}
+
+/// A film from two files, felt as if it played here: raw pictures as large as a shot, five a second, and sound of two
+/// channels, 48 000 a second, in 32 bit numbers. Says when each moment was, and how long all of it took.
+pub fn time(pictures: str, sound: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let none: Vec<u8> = []
+    let rgb = std.sys.Fs.read(pictures) catch { _ => none.clone() }
+    let raw = std.sys.Fs.read(sound) catch { _ => none.clone() }
+    if rgb.is_empty() || raw.is_empty() {
+        std.sys.Stdio.eprintln("não li os arquivos")
+        return
+    }
+    let samples: Vec<f32> = Vec.with_capacity(raw.len() / 4)
+    for i in 0..raw.len() / 4 { samples.push(std.f32.from_bits(std.bytes.load_u32_le(raw, i * 4))) }
+    let film = rika.film.Film.default()
+    let meter = rika.beat.Meter.new(48_000, 2)
+    let began = std.perf.now_ns()
+    let out = ""
+    let each = (48_000.0 * rika.film.EVERY).to_u64() * 2
+    let size = (SHOT.0 * SHOT.1 * 3).to_u64()
+    for i in 0..rgb.len() / size {
+        let now = (i + 1).to_f64() * rika.film.EVERY
+        let onsets: Vec<f32> = []
+        let levels: Vec<[f32; 2]> = []
+        let to = std.num.min<u64>((i + 1) * each, samples.len())
+        if i * each < to { meter.push(samples.view_of()[i * each..to], mut onsets, mut levels) }
+        film.hears(now, levels)
+        film.sees(now, shrink(rgb.view_of()[i * size..(i + 1) * size], SHOT))
+        if film.moment(now) is .Some(m) {
+            std.text.push_f64_ties_even(mut out, now, 1)
+            out.push(" ${m.kind.name()} ")
+            std.text.push_f32_ties_even(mut out, m.strength, 2)
+            out.push(if film.talks() { " 1\n" } else { " 0\n" })
+        }
+    }
+    out.push("# ")
+    std.text.push_f64(mut out, (std.perf.now_ns() - began).to_f64() / 1_000_000.0 / (rgb.len().to_f64() / size.to_f64() * rika.film.EVERY), 2)
+    out.push(" ms de conta por segundo de filme\n")
+    let _ = std.sys.write_text(std.path.join(rika.eyes.temp(), "rika-filme.txt"), out) catch { _ => {} }
+}
+
+// ------------------------------------------------------------------------------ how she sits there
+
+/// How she is turned to it.
+@derive(Copy)
+pub struct Pose {
+    pub turn: f32 = 0.0
+    pub head: [f32; 2] = [0.0; 2]
+    pub neck: [f32; 2] = [0.0; 2]
+    pub eyes: [f32; 2] = [0.0; 2]
+}
+
+/// Her body while they watch: which side she sits on and where she looks.
+@derive(Copy)
+pub struct Couch {
+    priv right: Option<bool> = .None
+    priv clock: f32 = 0.0
+    /// Where on the picture her eyes are, from its middle; and until when.
+    priv spot: [f32; 2] = [0.0; 2]
+    priv next: f32 = 0.0
+    /// Seconds left of a look at him, and until the next one.
+    priv at_him: f32 = 0.0
+    priv next_him: f32 = 0.0
+    priv pose: Pose = Pose {}
+    /// How much of it there is, from 0 to 1.
+    priv amount: f32 = 0.0
+    priv seed: u32 = 0
+}
+
+pub fn Couch.default() -> Couch { Couch {} }
+
+priv fn Couch.rand(mut c: Couch) -> f32 {
+    c.seed = c.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    (c.seed >> 8).to_f32() / 16_777_216.0
+}
+
+/// The middle of her seat on her floor, on the side she is nearer to; not where he has the pointer.
+pub fn Couch.seat(mut c: Couch, scene: Option<Scene>, screen: rika.stream.Screen, x: f32, cursor: Option<(i32, i32)>) -> Option<f32> {
+    if !(if scene is .Some(s) { s.sits() } else { false }) {
+        c.right = .None
+        return .None
+    }
+    let work = screen.work
+    let aside = ASIDE * screen.scale.to_f32()
+    let left_end = work.x.to_f32() + aside
+    let right_end = work.right().to_f32() - aside
+    if c.right.is_none() {
+        let near = (right_end - x).abs() < (left_end - x).abs()
+        let end: f32 = if near { right_end } else { left_end }
+        let taken = if cursor is .Some(at) { (at.0.to_f32() - end).abs() < 1.6 * aside && at.1 > work.bottom() - (2.6 * aside).to_i32() } else { false }
+        c.right = .Some(near != taken)
+    }
+    .Some(if c.right ?? false { right_end } else { left_end })
+}
+
+/// For the captures: on the right end of the screen.
+pub fn Couch.pretend_right(mut c: Couch) { c.right = .Some(true) }
+
+priv fn ease(dt: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(-dt * rate) }
+
+/// Turned to the picture, her eyes going about in it, and now and then to him. `head` is where hers is on the desktop;
+/// `with_him`: they talk; `seated`: on her own seat, which is turned already.
+pub fn Couch.step(mut c: Couch, dt: f32, scene: Option<Scene>, head: (f32, f32), scale: f32, with_him: bool, seated: bool) -> Option<Pose> {
+    c.clock += dt
+    c.amount = std.f32.clamp(c.amount + (if scene.is_some() { dt } else { -dt }) / 0.7, 0.0, 1.0)
+    if c.amount == 0.0 {
+        c.pose = Pose {}
+        return .None
+    }
+    c.next -= dt
+    if c.next <= 0.0 {
+        c.next = 0.7 + 2.6 * c.rand()
+        let side = 0.5 * (c.rand() - 0.5)
+        let up = 0.4 * (c.rand() - 0.5)
+        c.spot = [side, up]
+    }
+    c.at_him = std.f32.max(c.at_him - dt, 0.0)
+    c.next_him -= dt
+    if c.next_him <= 0.0 {
+        c.next_him = 22.0 + 30.0 * c.rand()
+        c.at_him = if c.clock > 4.0 { 1.4 } else { 0.0 }
+    }
+    let goal = Pose {}
+    if scene is .Some(s) {
+        let r = s.rect
+        let to_x = r.x.to_f32() + (0.5 + c.spot[0]) * r.width.to_f32() - head.0
+        let to_y = r.y.to_f32() + (0.45 + c.spot[1]) * r.height.to_f32() - head.1
+        // It is as far from her as the sofa from a television: near the middle of the screen she sees it over her shoulder.
+        let side = std.f32.clamp(to_x / (420.0 * scale), -1.0, 1.0)
+        let up = std.f32.clamp(to_y / (620.0 * scale), -1.0, 0.6)
+        let him = with_him || c.at_him > 0.0
+        let look: f32 = if him { 0.12 } else { 1.0 }
+        goal.turn = if seated { std.f32.copysign(rika.ice.SEAT_TURN, side) } else { 0.42 * side * (if him { 0.5 } else { 1.0 }) }
+        let back: f32 = if him && seated { goal.turn } else { 0.0 }
+        goal.head = [0.24 * up * look, 0.28 * side * look - 0.55 * back]
+        goal.neck = [0.10 * up * look, 0.14 * side * look - 0.35 * back]
+        goal.eyes = [0.07 * up * look + 0.05 * c.spot[1], 0.10 * side * look + 0.10 * c.spot[0]]
+    }
+    c.pose.turn += (goal.turn - c.pose.turn) * ease(dt, 3.0)
+    for i in 0..2u64 {
+        c.pose.head[i] += (goal.head[i] - c.pose.head[i]) * ease(dt, 3.6)
+        c.pose.neck[i] += (goal.neck[i] - c.pose.neck[i]) * ease(dt, 3.0)
+        c.pose.eyes[i] += (goal.eyes[i] - c.pose.eyes[i]) * ease(dt, 16.0)
+    }
+    .Some(c.pose)
+}

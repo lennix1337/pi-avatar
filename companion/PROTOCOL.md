@@ -1,6 +1,6 @@
 # Protocolo companion ↔ corpos
 
-O `companion/` (processo Python: cérebro, voz e servidor) fala com o pet (`rune-pet`, Rust) por TCP em `127.0.0.1:47800` (configurável), uma mensagem JSON por linha (UTF-8, `\n`). O companion é o servidor; o pet conecta ao iniciar e tenta de novo a cada 2 s quando a conexão cai. Sem companion, o pet funciona como hoje.
+O `companion/` (processo Python: cérebro, voz e servidor) fala com o pet (`blood-pet`) por TCP em `127.0.0.1:47800` (configurável), uma mensagem JSON por linha (UTF-8, `\n`). O companion é o servidor; o pet conecta ao iniciar e tenta de novo a cada 2 s quando a conexão cai. Sem companion, o pet funciona como hoje.
 
 Campos desconhecidos são ignorados pelos dois lados; mensagem inválida é descartada sem derrubar a conexão.
 

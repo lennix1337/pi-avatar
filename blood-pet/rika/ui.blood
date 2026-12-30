@@ -1,0 +1,526 @@
+namespace rika.ui
+
+/// `win/paint.cpp`: letters and boxes into a picture, and the window of the card.
+extern service Paint {
+    fn measure(text: [u8], size: f32, weight: f32, room: f32, wrap: u32, lines: u32, @ptr mut out: [f32]) -> i32 = "rk_paint_measure"
+    fn begin(w: i32, h: i32, scale: f32) -> i32 = "rk_paint_begin"
+    fn box(x: f32, y: f32, w: f32, h: f32, r: f32, @ptr fill: [f32], edge: f32, @ptr line: [f32]) -> i32 = "rk_paint_box"
+    fn shadow(x: f32, y: f32, w: f32, h: f32, r: f32, down: f32, blur: f32, @ptr ink: [f32]) -> i32 = "rk_paint_shadow"
+    fn text(x: f32, y: f32, w: f32, text: [u8], size: f32, weight: f32, wrap: u32, lines: u32, align: u32, @ptr ink: [f32]) -> i32 = "rk_paint_text"
+    fn line(points: [f32], width: f32, @ptr ink: [f32]) -> i32 = "rk_paint_line"
+    fn clip(x: f32, y: f32, w: f32, h: f32) -> i32 = "rk_paint_clip"
+    fn unclip() -> i32 = "rk_paint_unclip"
+    fn end(mut out: [u8]) -> i32 = "rk_paint_end"
+    fn png(path: [u8], w: i32, h: i32, pixels: [u8]) -> i32 = "rk_paint_png"
+    fn icon(mut out: [u8]) -> i32 = "rk_paint_icon"
+    fn folder(path: [u8]) -> i32 = "rk_paint_folder"
+    fn self_path(mut out: [u8]) -> i32 = "rk_paint_self"
+    fn caret(text: [u8], at: u64, size: f32, weight: f32) -> f32 = "rk_paint_caret"
+    fn place(text: [u8], x: f32, size: f32, weight: f32) -> u64 = "rk_paint_place"
+    fn card_show(x: i32, y: i32, keys: u32) -> i32 = "rk_card_show"
+    fn card_move(x: i32, y: i32) -> i32 = "rk_card_move"
+    fn card_hide() -> i32 = "rk_card_hide"
+    fn card_cursor(which: i32) -> i32 = "rk_card_cursor"
+    fn card_events(mut out: [i32]) -> i32 = "rk_card_events"
+    fn card_paste(mut out: [u8]) -> i64 = "rk_card_paste"
+    fn card_copy(text: [u8]) -> i32 = "rk_card_copy"
+}
+
+@derive(Copy, Eq)
+pub struct TextStyle { pub size: f32 = 12.0, pub weight: f32 = 400.0 }
+
+@derive(Copy, Eq)
+pub enum Align { Start, Center, End }
+
+/// The strokes of the marks, in a square of 16.
+@derive(Copy, Eq)
+pub enum Icon { None, Mic, MicCut, Panel, Big, Small, Down, Up }
+
+@derive(Copy, Eq)
+pub enum Kind { Box, Text, Icon, Input }
+
+/// A piece of the interface: a box with others in it, in a row or in a column, or words, or a mark. Lengths in points;
+/// below zero, as much as what is in it takes.
+pub struct El {
+    pub kind: Kind = .Box
+    pub row: bool = false
+    /// Out of the row: at this place of its parent.
+    pub at: Option<(f32, f32)> = .None
+    pub w: f32 = -1.0
+    pub h: f32 = -1.0
+    /// Of what the parent has: 1 is all of it.
+    pub w_part: f32 = 0.0
+    pub h_part: f32 = 0.0
+    pub max_w: f32 = 1000000.0
+    pub max_h: f32 = 1000000.0
+    pub grow: f32 = 0.0
+    /// It gives way when there is no room, down to nothing.
+    pub shrink: bool = false
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+    pub gap: f32 = 0.0
+    /// Between the lines of a row that wraps.
+    pub line_gap: f32 = 0.0
+    pub wraps: bool = false
+    pub items: Align = .Start
+    pub justify: Align = .Start
+    pub round: f32 = 0.0
+    pub fill: rika.Color = NOTHING
+    pub hover: rika.Color = NOTHING
+    pub edge: f32 = 0.0
+    pub line: rika.Color = NOTHING
+    pub fall: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub shade: rika.Color = NOTHING
+    pub opacity: f32 = 1.0
+    pub words: str = ""
+    pub font: TextStyle = TextStyle {}
+    pub ink: rika.Color = NOTHING
+    pub wrap: bool = false
+    pub lines: u32 = 0
+    pub icon: Icon = .None
+    /// What a press on it says.
+    pub press: str = ""
+    pub scroll: str = ""
+    /// An input: where he types, the other end of what is marked, whether the keys come here, and what it says when empty.
+    pub caret: u64 = 0
+    pub from: u64 = 0
+    pub focused: bool = false
+    pub shows_caret: bool = false
+    pub hint: str = ""
+    pub hint_ink: rika.Color = NOTHING
+    pub caret_ink: rika.Color = NOTHING
+    pub kids: Vec<El> = []
+    /// What it measured the last time, and in which room.
+    priv seen_room: f32 = -1.0
+    priv seen_w: f32 = 0.0
+    priv seen_h: f32 = 0.0
+}
+
+pub const NOTHING: rika.Color = rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+pub fn el() -> El { El {} }
+pub fn col() -> El { El {} }
+pub fn row() -> El { El { row: true } }
+pub fn text(words: str) -> El { El { kind: .Text, words: words.clone() } }
+/// The field of `t`. `id` is what a press on it says.
+pub fn input(t: TextEdit, id: str, focused: bool, shows_caret: bool) -> El {
+    El { kind: .Input, words: t.text.clone(), caret: t.caret, from: t.from, press: id.clone(), focused, shows_caret }
+}
+pub fn icon(which: Icon, size: f32) -> El { El { kind: .Icon, icon: which, w: size, h: size } }
+
+pub fn El.child(move e: El, move kid: El) -> El {
+    e.kids.push(move kid)
+    e
+}
+pub fn El.absolute(move e: El, x: f32, y: f32) -> El { El { at: .Some((x, y)), ..e } }
+pub fn El.size(move e: El, w: f32, h: f32) -> El { El { w, h, ..e } }
+pub fn El.wide(move e: El, w: f32) -> El { El { w, ..e } }
+pub fn El.high(move e: El, h: f32) -> El { El { h, ..e } }
+pub fn El.w_full(move e: El) -> El { El { w_part: 1.0, ..e } }
+pub fn El.h_full(move e: El) -> El { El { h_part: 1.0, ..e } }
+pub fn El.w_frac(move e: El, part: f32) -> El { El { w_part: part, ..e } }
+pub fn El.most_w(move e: El, max_w: f32) -> El { El { max_w, ..e } }
+pub fn El.most_h(move e: El, max_h: f32) -> El { El { max_h, ..e } }
+pub fn El.grows(move e: El) -> El { El { grow: 1.0, shrink: true, ..e } }
+pub fn El.gives(move e: El) -> El { El { shrink: true, ..e } }
+pub fn El.padding(move e: El, p: f32) -> El { El { left: p, right: p, top: p, bottom: p, ..e } }
+pub fn El.px(move e: El, p: f32) -> El { El { left: p, right: p, ..e } }
+pub fn El.py(move e: El, p: f32) -> El { El { top: p, bottom: p, ..e } }
+pub fn El.pt(move e: El, p: f32) -> El { El { top: p, ..e } }
+pub fn El.pb(move e: El, p: f32) -> El { El { bottom: p, ..e } }
+pub fn El.apart(move e: El, gap: f32) -> El { El { gap, line_gap: gap, ..e } }
+pub fn El.gaps(move e: El, line_gap: f32, gap: f32) -> El { El { gap, line_gap, ..e } }
+pub fn El.flex_wrap(move e: El) -> El { El { wraps: true, ..e } }
+pub fn El.items_center(move e: El) -> El { El { items: .Center, ..e } }
+pub fn El.center(move e: El) -> El { El { items: .Center, justify: .Center, ..e } }
+pub fn El.justify_end(move e: El) -> El { El { justify: .End, ..e } }
+pub fn El.radius(move e: El, round: f32) -> El { El { round, ..e } }
+pub fn El.filled(move e: El, fill: rika.Color) -> El { El { fill, ..e } }
+pub fn El.over(move e: El, hover: rika.Color) -> El { El { hover, ..e } }
+pub fn El.border(move e: El, edge: f32, line: rika.Color) -> El { El { edge, line, ..e } }
+pub fn El.shadow(move e: El, fall: f32, blur: f32, shade: rika.Color) -> El { El { fall, blur, shade, ..e } }
+pub fn El.seen_as(move e: El, opacity: f32) -> El { El { opacity, ..e } }
+pub fn El.style(move e: El, font: TextStyle) -> El { El { font, ..e } }
+pub fn El.color(move e: El, ink: rika.Color) -> El { El { ink, ..e } }
+pub fn El.wrapped(move e: El, lines: u32) -> El { El { wrap: true, lines, ..e } }
+pub fn El.truncate(move e: El) -> El { El { lines: 1, shrink: true, ..e } }
+pub fn El.on_press(move e: El, press: str) -> El { El { press: press.clone(), ..e } }
+pub fn El.scrolls(move e: El, scroll: str) -> El { El { scroll: scroll.clone(), shrink: true, ..e } }
+
+/// The size it takes in a room so wide.
+fn measure(mut e: El, room: f32) -> (f32, f32) needs { Paint } {
+    if e.seen_room == room { return (e.seen_w, e.seen_h) }
+    let most = std.f32.min(if e.w >= 0.0 { e.w } else { room }, e.max_w)
+    let inner = std.f32.max(most - e.left - e.right, 0.0)
+    let (w, h) = (0.0f32, 0.0f32)
+    match e.kind {
+        .Text => {
+            let out: [f32; 3] = [0.0; 3]
+            let _ = Paint.measure(std.bytes.of_str(e.words), e.font.size, e.font.weight, inner, if e.wrap { 1 } else { 0 }, e.lines, mut out)
+            w = std.f32.min(out[0], inner)
+            h = out[1]
+        }
+        .Icon => {}
+        .Input => { h = e.font.size * 1.25 }
+        .Box => {
+            if e.wraps {
+                let (x, high) = (0.0f32, 0.0f32)
+                for kid in mut e.kids {
+                    let (kw, kh) = measure(mut kid, inner)
+                    if x > 0.0 && x + e.gap + kw > inner + 0.01 {
+                        h += high + e.line_gap
+                        x = 0.0
+            high = 0.0
+                    }
+                    x += kw + if x > 0.0 { e.gap } else { 0.0 }
+                    w = std.f32.max(w, x)
+                    high = std.f32.max(high, kh)
+                }
+                h += high
+            } else if e.row {
+                // First what has its own size, then what takes the rest, so that words know where to break.
+                let (used, first) = (0.0f32, true)
+                for kid in e.kids { if kid.at is .None { if first { first = false } else { used += e.gap } } }
+                for kid in mut e.kids {
+                    if kid.at is .Some(_) || kid.grow > 0.0 { continue }
+                    let (kw, kh) = measure(mut kid, std.f32.max(inner - used, 0.0))
+                    used += kw
+                    h = std.f32.max(h, kh)
+                }
+                for kid in mut e.kids {
+                    if kid.at is .Some(_) || kid.grow == 0.0 { continue }
+                    let (kw, kh) = measure(mut kid, std.f32.max(inner - used, 0.0))
+                    used += kw
+                    h = std.f32.max(h, kh)
+                }
+                w = used
+            } else {
+                let first = true
+                for kid in mut e.kids {
+                    if kid.at is .Some(_) { continue }
+                    let (kw, kh) = measure(mut kid, inner)
+                    w = std.f32.max(w, kw)
+                    h += kh + if first { 0.0 } else { e.gap }
+                    first = false
+                }
+            }
+        }
+    }
+    w = if e.w >= 0.0 { e.w } else if e.w_part > 0.0 { room * e.w_part } else { w + e.left + e.right }
+    h = if e.h >= 0.0 { e.h } else { h + e.top + e.bottom }
+    e.seen_room = room
+    e.seen_w = std.f32.min(w, e.max_w)
+    e.seen_h = std.f32.min(h, e.max_h)
+    (e.seen_w, e.seen_h)
+}
+
+/// One thing to draw, where it goes.
+@derive(Eq)
+pub enum Mark {
+    Box { x: f32, y: f32, w: f32, h: f32, round: f32, fill: rika.Color, edge: f32, line: rika.Color }
+    Shade { x: f32, y: f32, w: f32, h: f32, round: f32, fall: f32, blur: f32, ink: rika.Color }
+    Words { x: f32, y: f32, w: f32, words: str, font: TextStyle, wrap: bool, lines: u32, ink: rika.Color }
+    Icon { x: f32, y: f32, size: f32, icon: Icon, ink: rika.Color }
+    Clip { x: f32, y: f32, w: f32, h: f32 }
+    Unclip
+}
+
+/// Where a press or the wheel does something.
+pub struct Spot { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub press: str = "", pub scroll: str = "", pub over: f32 = 0.0, pub input: bool = false }
+pub fn Spot.has(s: Spot, x: f32, y: f32) -> bool { x >= s.x && y >= s.y && x < s.x + s.w && y < s.y + s.h }
+
+pub struct Page { pub marks: Vec<Mark> = [], pub spots: Vec<Spot> = [], pub mouse: Option<(f32, f32)> = .None }
+
+priv fn dim(c: rika.Color, k: f32) -> rika.Color { rika.Color { r: c.r, g: c.g, b: c.b, a: c.a * k } }
+
+/// Lays it out in a room of that size at that place. `scrolled` is how far down the one scroll of the page is.
+pub fn lay(mut p: Page, mut e: El, x: f32, y: f32, w: f32, h: f32, scrolled: f32) needs { Paint } { put(mut p, mut e, x, y, w, h, 1.0, scrolled) }
+
+fn put(mut p: Page, mut e: El, x: f32, y: f32, w: f32, h: f32, seen: f32, scrolled: f32) needs { Paint } {
+    let k = seen * e.opacity
+    if k <= 0.0 { return }
+    if e.shade.a > 0.0 { p.marks.push(.Shade { x, y, w, h, round: e.round, fall: e.fall, blur: e.blur, ink: dim(e.shade, k) }) }
+    let fill = e.fill
+    if e.hover.a > 0.0 { if p.mouse is .Some(m) { if m.0 >= x && m.1 >= y && m.0 < x + w && m.1 < y + h { fill = e.hover } } }
+    if fill.a > 0.0 || e.edge > 0.0 { p.marks.push(.Box { x, y, w, h, round: e.round, fill: dim(fill, k), edge: e.edge, line: dim(e.line, k) }) }
+    if e.press.len() > 0 { p.spots.push(Spot { x, y, w, h, press: e.press.clone(), input: e.kind is .Input }) }
+    let (ix, iy, iw, ih) = (x + e.left, y + e.top, std.f32.max(w - e.left - e.right, 0.0), std.f32.max(h - e.top - e.bottom, 0.0))
+    match e.kind {
+        .Text => { p.marks.push(.Words { x: ix, y: iy, w: iw + 0.5, words: e.words.clone(), font: e.font, wrap: e.wrap, lines: e.lines, ink: dim(e.ink, k) }) }
+        .Icon => { p.marks.push(.Icon { x, y, size: w, icon: e.icon, ink: dim(e.ink, k) }) }
+        .Input => {
+            let hand = e.font.size * 1.25
+            let at = Paint.caret(std.bytes.of_str(e.words), e.caret, e.font.size, e.font.weight)
+            // Long words move under it so that where he types is always in sight.
+            let away = std.f32.max(at - iw + 2.0, 0.0)
+            p.spots[p.spots.len() - 1].over = ix - away
+            p.marks.push(.Clip { x: ix - 1.0, y: iy, w: iw + 1.0, h: ih })
+            if e.words.len() == 0 && e.hint.len() > 0 { p.marks.push(.Words { x: ix, y: iy, w: iw, words: e.hint.clone(), font: e.font, wrap: false, lines: 1, ink: dim(e.hint_ink, k) }) }
+            if e.focused && e.caret != e.from {
+                let other = Paint.caret(std.bytes.of_str(e.words), e.from, e.font.size, e.font.weight)
+                p.marks.push(.Box { x: ix - away + std.f32.min(at, other), y: iy, w: std.f32.abs(at - other), h: hand, round: 2.0, fill: dim(e.caret_ink, k * 0.3), edge: 0.0, line: NOTHING })
+            }
+            if e.words.len() > 0 { p.marks.push(.Words { x: ix - away, y: iy, w: 1000000.0, words: e.words.clone(), font: e.font, wrap: false, lines: 0, ink: dim(e.ink, k) }) }
+            if e.focused && e.shows_caret { p.marks.push(.Box { x: ix - away + at - 0.75, y: iy, w: 1.5, h: hand, round: 0.75, fill: dim(e.caret_ink, k), edge: 0.0, line: NOTHING }) }
+            p.marks.push(.Unclip)
+        }
+        .Box => {
+            for kid in mut e.kids {
+                if kid.at is .Some(at) {
+                    let (kw, kh) = measure(mut kid, w)
+                    put(mut p, mut kid, x + at.0, y + at.1, kw, if kid.h_part > 0.0 { h * kid.h_part } else { kh }, k, scrolled)
+                }
+            }
+            if e.wraps { flow(mut p, mut e, ix, iy, iw, k, scrolled) } else if e.row { across(mut p, mut e, ix, iy, iw, ih, k, scrolled) } else { down(mut p, mut e, ix, iy, iw, ih, k, scrolled) }
+        }
+    }
+}
+
+priv fn flow(mut p: Page, mut e: El, ix: f32, iy: f32, iw: f32, k: f32, scrolled: f32) needs { Paint } {
+    let (x, y, high) = (0.0f32, 0.0f32, 0.0f32)
+    for kid in mut e.kids {
+        let (kw, kh) = measure(mut kid, iw)
+        if x > 0.0 && x + e.gap + kw > iw + 0.01 {
+            y += high + e.line_gap
+            x = 0.0
+            high = 0.0
+        }
+        if x > 0.0 { x += e.gap }
+        put(mut p, mut kid, ix + x, iy + y, kw, kh, k, scrolled)
+        x += kw
+        high = std.f32.max(high, kh)
+    }
+}
+
+priv fn across(mut p: Page, mut e: El, ix: f32, iy: f32, iw: f32, ih: f32, k: f32, scrolled: f32) needs { Paint } {
+    let (used, first, grow) = (0.0f32, true, 0.0f32)
+    for kid in e.kids {
+        if kid.at is .Some(_) { continue }
+        if first { first = false } else { used += e.gap }
+        grow += kid.grow
+    }
+    let size: Vec<(f32, f32)> = []
+    let fixed = used
+    for kid in mut e.kids {
+        if kid.at is .Some(_) || kid.grow > 0.0 { size.push((0.0, 0.0)) } else {
+            let (kw, kh) = measure(mut kid, std.f32.max(iw - fixed, 0.0))
+            size.push((kw, kh))
+            fixed += kw
+        }
+    }
+    let rest = std.f32.max(iw - fixed, 0.0)
+    let i: u64 = 0
+    for kid in mut e.kids {
+        if (kid.at is .None) && kid.grow > 0.0 {
+            let (_, kh) = measure(mut kid, rest * kid.grow / grow)
+            size[i] = (rest * kid.grow / grow, kh)
+        }
+        i += 1
+    }
+    let spare = if grow > 0.0 { 0.0f32 } else { rest }
+    let x = ix + match e.justify { .Start => 0.0f32, .Center => spare * 0.5, .End => spare }
+    i = 0
+    for kid in mut e.kids {
+        let (kw, kh) = size[i]
+        i += 1
+        if kid.at is .Some(_) { continue }
+        let high = if kid.h_part > 0.0 { ih * kid.h_part } else { kh }
+        put(mut p, mut kid, x, iy + match e.items { .Start => 0.0f32, .Center => (ih - high) * 0.5, .End => ih - high }, kw, high, k, scrolled)
+        x += kw + e.gap
+    }
+}
+
+priv fn down(mut p: Page, mut e: El, ix: f32, iy: f32, iw: f32, ih: f32, k: f32, scrolled: f32) needs { Paint } {
+    let (used, first, grow, gives) = (0.0f32, true, 0.0f32, 0.0f32)
+    for kid in mut e.kids {
+        if kid.at is .Some(_) { continue }
+        if first { first = false } else { used += e.gap }
+        let (_, kh) = measure(mut kid, iw)
+        used += kh
+        grow += kid.grow
+        if kid.shrink { gives += kh }
+    }
+    let spare = ih - used
+    let y = iy + if spare > 0.0 && grow == 0.0 { match e.justify { .Start => 0.0f32, .Center => spare * 0.5, .End => spare } } else { 0.0f32 }
+    if e.scroll.len() > 0 {
+        p.spots.push(Spot { x: ix, y: iy, w: iw, h: ih, scroll: e.scroll.clone(), over: std.f32.max(-spare, 0.0) })
+        p.marks.push(.Clip { x: ix, y: iy, w: iw, h: ih })
+        y = iy - std.f32.clamp(scrolled, 0.0, std.f32.max(-spare, 0.0))
+    }
+    let first_spot = p.spots.len()
+    for kid in mut e.kids {
+        if kid.at is .Some(_) { continue }
+        let (kw, kh) = measure(mut kid, iw)
+        // Boxes fill the width as in any column; words and what is centred keep their own.
+        let wide = if kid.w >= 0.0 || !(e.items is .Start) { kw } else if kid.w_part > 0.0 { iw * kid.w_part } else if kid.kind is .Text { iw } else { std.f32.min(iw, kid.max_w) }
+        if e.scroll.len() == 0 {
+            if spare < 0.0 && kid.shrink && gives > 0.0 { kh = std.f32.max(kh + spare * kh / gives, 0.0) }
+            if spare > 0.0 && kid.grow > 0.0 { kh += spare * kid.grow / grow }
+        }
+        put(mut p, mut kid, ix + match e.items { .Start => 0.0f32, .Center => (iw - wide) * 0.5, .End => iw - wide }, y, wide, kh, k, scrolled)
+        y += kh + e.gap
+    }
+    if e.scroll.len() > 0 {
+        p.marks.push(.Unclip)
+        // What is scrolled out of sight cannot be pressed.
+        for i in first_spot..p.spots.len() {
+            let (top, end) = (std.f32.max(p.spots[i].y, iy), std.f32.min(p.spots[i].y + p.spots[i].h, iy + ih))
+            p.spots[i].y = top
+            p.spots[i].h = std.f32.max(end - top, 0.0)
+        }
+    }
+}
+
+/// The rectangle that all of it covers, in points: left, top, right, bottom.
+pub fn bounds(marks: Vec<Mark>) -> (f32, f32, f32, f32) {
+    let (l, t, r, b) = (1000000.0f32, 1000000.0f32, -1000000.0f32, -1000000.0f32)
+    for m in marks {
+        let (x, y, w, h) = match m {
+            .Box { x, y, w, h, .. } => (x, y, w, h),
+            .Shade { x, y, w, h, fall, blur, .. } => (x - blur * 1.5, y + fall - blur * 1.5, w + blur * 3.0, h + blur * 3.0),
+            .Words { x, y, w, font, .. } => (x - 1.0, y - 1.0, w + 2.0, font.size * 1.25 + 2.0),
+            .Icon { x, y, size, .. } => (x, y, size, size),
+            _ => (0.0f32, 0.0f32, -1.0f32, -1.0f32),
+        }
+        if w < 0.0 { continue }
+        l = std.f32.min(l, x)
+        t = std.f32.min(t, y)
+        r = std.f32.max(r, x + w)
+        b = std.f32.max(b, y + h)
+    }
+    (l, t, r, b)
+}
+
+priv fn four(c: rika.Color) -> [f32; 4] { [c.r, c.g, c.b, c.a] }
+
+/// Draws it all on the page that was begun, `dx, dy` points away.
+pub fn draw(marks: Vec<Mark>, dx: f32, dy: f32) needs { Paint } {
+    for m in marks {
+        match m {
+            .Box { x, y, w, h, round, fill, edge, line } => { let _ = Paint.box(x + dx, y + dy, w, h, round, four(fill), edge, four(line)) }
+            .Shade { x, y, w, h, round, fall, blur, ink } => { let _ = Paint.shadow(x + dx, y + dy, w, h, round, fall, blur, four(ink)) }
+            .Words { x, y, w, words, font, wrap, lines, ink } => { let _ = Paint.text(x + dx, y + dy, w, std.bytes.of_str(words), font.size, font.weight, if wrap { 1 } else { 0 }, lines, 0, four(ink)) }
+            .Icon { x, y, size, icon, ink } => strokes(x + dx, y + dy, size / 16.0, icon, ink)
+            .Clip { x, y, w, h } => { let _ = Paint.clip(x + dx, y + dy, w, h) }
+            .Unclip => { let _ = Paint.unclip() }
+        }
+    }
+}
+
+priv fn stroke(x: f32, y: f32, k: f32, width: f32, ink: rika.Color, points: [f32]) needs { Paint } {
+    let at: Vec<f32> = []
+    for i in 0..points.len() { at.push(points[i] * k + if i % 2 == 0 { x } else { y }) }
+    let _ = Paint.line(at, width * k, four(ink))
+}
+
+priv fn strokes(x: f32, y: f32, k: f32, icon: Icon, ink: rika.Color) needs { Paint } {
+    match icon {
+        .None => {}
+        .Mic | .MicCut => {
+            let cut = icon is .MicCut
+            let width = if cut { 1.6f32 } else { 1.4f32 }
+            let _ = Paint.box(x + 5.75 * k, y + 1.5 * k, 4.5 * k, 8.0 * k, 2.25 * k, four(ink), 0.0, four(ink))
+            let bow: Vec<f32> = []
+            for i in 0..13 {
+                let (s, c) = std.f32.sin_cos(std.f32.PI * i.to_f32() / 12.0)
+                bow.push(8.0 - 4.75 * c)
+                bow.push(7.5 + 4.75 * s)
+            }
+            stroke(x, y, k, width, ink, bow)
+            stroke(x, y, k, width, ink, [8.0, 12.25, 8.0, 14.5])
+            if cut { stroke(x, y, k, width, ink, [2.0, 2.0, 14.0, 14.0]) }
+        }
+        .Panel => {
+            stroke(x, y, k, 1.4, ink, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5])
+            stroke(x, y, k, 1.4, ink, [13.5, 2.5, 7.5, 8.5])
+            stroke(x, y, k, 1.4, ink, [12.0, 9.5, 12.0, 13.5, 2.5, 13.5, 2.5, 4.0, 6.5, 4.0])
+        }
+        .Big => {
+            stroke(x, y, k, 1.4, ink, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5])
+            stroke(x, y, k, 1.4, ink, [13.5, 2.5, 9.5, 6.5])
+            stroke(x, y, k, 1.4, ink, [6.5, 13.5, 2.5, 13.5, 2.5, 9.5])
+            stroke(x, y, k, 1.4, ink, [2.5, 13.5, 6.5, 9.5])
+        }
+        .Small => {
+            stroke(x, y, k, 1.4, ink, [13.5, 6.5, 9.5, 6.5, 9.5, 2.5])
+            stroke(x, y, k, 1.4, ink, [9.5, 6.5, 13.5, 2.5])
+            stroke(x, y, k, 1.4, ink, [2.5, 9.5, 6.5, 9.5, 6.5, 13.5])
+            stroke(x, y, k, 1.4, ink, [6.5, 9.5, 2.5, 13.5])
+        }
+        .Down => stroke(x, y, k, 1.5, ink, [4.0, 6.5, 8.0, 10.5, 12.0, 6.5])
+        .Up => stroke(x, y, k, 1.5, ink, [4.0, 9.5, 8.0, 5.5, 12.0, 9.5])
+    }
+}
+
+/// What he types in one line.
+pub struct TextEdit {
+    pub text: str = ""
+    /// Where he types, and the other end of what is marked, in bytes.
+    pub caret: u64 = 0
+    pub from: u64 = 0
+}
+
+pub fn TextEdit.clear(mut t: TextEdit) { t = TextEdit {} }
+priv fn before(s: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let i = at - 1
+    while i > 0 && (s.byte(i) & 0xC0) == 0x80 { i -= 1 }
+    i
+}
+priv fn after(s: str, at: u64) -> u64 {
+    if at >= s.len() { return s.len() }
+    let i = at + 1
+    while i < s.len() && (s.byte(i) & 0xC0) == 0x80 { i += 1 }
+    i
+}
+priv fn word(s: str, at: u64, back: bool) -> u64 {
+    let i = at
+    if back {
+        while i > 0 && s.byte(i - 1) == ' ' { i -= 1 }
+        while i > 0 && s.byte(i - 1) != ' ' { i -= 1 }
+    } else {
+        while i < s.len() && s.byte(i) == ' ' { i += 1 }
+        while i < s.len() && s.byte(i) != ' ' { i += 1 }
+    }
+    i
+}
+pub fn TextEdit.insert(mut t: TextEdit, words: str) {
+    let (a, b) = (std.num.min(t.caret, t.from), std.num.max(t.caret, t.from))
+    t.text = "${t.text[0..a]}$words${t.text[b..t.text.len()]}"
+    t.caret = a + words.len()
+    t.from = t.caret
+}
+/// A key of Windows by its number. Whether it was for this field.
+pub fn TextEdit.key(mut t: TextEdit, key: i32, shift: bool, ctrl: bool) -> bool needs { Paint } {
+    let marked = t.caret != t.from
+    let to = t.caret
+    match key {
+        8 => { if !marked { t.from = if ctrl { word(t.text, t.caret, true) } else { before(t.text, t.caret) } }; t.insert(""); return true }
+        46 => { if !marked { t.from = if ctrl { word(t.text, t.caret, false) } else { after(t.text, t.caret) } }; t.insert(""); return true }
+        37 => { to = if ctrl { word(t.text, t.caret, true) } else if marked && !shift { std.num.min(t.caret, t.from) } else { before(t.text, t.caret) } }
+        39 => { to = if ctrl { word(t.text, t.caret, false) } else if marked && !shift { std.num.max(t.caret, t.from) } else { after(t.text, t.caret) } }
+        36 => { to = 0 }
+        35 => { to = t.text.len() }
+        65 if ctrl => { t.from = 0; t.caret = t.text.len(); return true }
+        67 | 88 if ctrl => {
+            let (a, b) = (std.num.min(t.caret, t.from), std.num.max(t.caret, t.from))
+            if a < b { let _ = Paint.card_copy(std.bytes.of_str(t.text[a..b])) }
+            if key == 88 { t.insert("") }
+            return true
+        }
+        86 if ctrl => {
+            let got: Vec<u8> = Vec.filled(8192, 0u8)
+            let n = Paint.card_paste(mut got[0..8192]).to_u64()
+            for i in 0..n { if got[i] == '\n' || got[i] == '\r' || got[i] == '\t' { got[i] = ' ' } }
+            t.insert(std.text.from_utf8_lossy(got[0..n]))
+            return true
+        }
+        _ => return false
+    }
+    t.caret = to
+    if !shift { t.from = to }
+    true
+}

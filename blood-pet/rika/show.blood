@@ -1,0 +1,183 @@
+/// `show` of `companion/PROTOCOL.md`: she goes to something on his screen and shows it, once, and goes on with her life.
+/// Nothing is clicked, and she stands where she covers neither the thing nor what he types.
+namespace rika.show
+
+/// To find it, and to get there.
+const FIND_SEC: f32 = 8.0
+const GO_SEC: f32 = 25.0
+/// She sets off again this many times when she stopped in a bad place.
+const TRIES: u32 = 4
+/// The answer leaves when her hand is there.
+const THERE_SEC: f32 = 0.6
+
+@derive(Copy, Eq)
+pub enum How {
+    Point
+    Touch
+    Peek
+    Look
+}
+
+pub fn How.read(name: str) -> Option<How> {
+    match name {
+        "point" => .Some(.Point)
+        "touch" => .Some(.Touch)
+        "peek" => .Some(.Peek)
+        "look" => .Some(.Look)
+        _ => .None
+    }
+}
+
+/// The other hand rests on her waist; to peek, the near one is on the edge she looks over.
+const WAIST: str = r#"{"frame":"hips","wrist":[0.17,0.085,0.03],"points":[-0.35,-0.55,0.75],"palm":[-0.9,-0.1,-0.3],"pole":[1,0.1,-0.35]}"#
+const EDGE: str = r#"{"frame":"chest","wrist":[0.17,-0.02,0.24],"points":[-0.2,0.35,0.9],"palm":[0,-1,0.3],"pole":[0.9,-0.8,-0.2],"fingers":{"Index":[30,42,24],"Middle":[32,44,26],"Ring":[34,46,28],"Little":[36,48,28],"Thumb":[10,10,8],"spread":3}}"#
+
+/// What she does there, before she is turned to it. `side` is the hand on the side of the thing.
+priv fn How.act(how: How, side: u64) -> rika.free.Move {
+    let near = if side == 0 { "left" } else { "right" }
+    let far = if side == 0 { "right" } else { "left" }
+    let keys: str = match how {
+        .Point => "{\"at\":0.55,\"torso\":[3,0,0],\"$far\":$WAIST}"
+        .Touch => "{\"at\":0.6,\"torso\":[5,0,0],\"hips\":[0,-1,0]}"
+        .Peek => "{\"at\":0.6,\"torso\":[20,0,0],\"look\":[-12,0,0],\"hips\":[0,-13,-4],\"$near\":$EDGE,\"$far\":$EDGE},{\"at\":1.5,\"torso\":[13,0,0],\"look\":[-6,0,0],\"hips\":[0,-7,-2]},{\"at\":2.1,\"torso\":[20,0,0],\"look\":[-12,0,0],\"hips\":[0,-13,-4]}"
+        .Look => "{\"at\":0.6,\"torso\":[7,0,0],\"look\":[0,0,5],\"hips\":[0,-1,0]}"
+    }
+    let hand: Option<u64> = if how is .Point | .Touch { .Some(side) } else { .None }
+    rika.free.Move.shows(rika.moves.own("{\"seconds\":3.6,\"in\":0.45,\"out\":0.55,\"keys\":[$keys]}"), hand, how == .Touch)
+}
+
+@derive(Copy)
+priv enum Stage {
+    Find
+    /// On her way, for the so many-th time.
+    Go(u32)
+    /// True when the answer left.
+    There(bool)
+}
+
+pub struct Show {
+    priv id: u64
+    priv how: How
+    priv hunt: rika.target.Hunt
+    priv stage: Stage
+    /// Seconds in this stage.
+    priv t: f32
+}
+
+pub fn show(mut s: rika.live.State, net: rika.companion.Link, hunts: rika.target.Link, id: u64, move to: rika.target.Target, how: How) {
+    end_show(mut s, net, "outro pedido")
+    s.show = .Some(Show { id, how, hunt: rika.target.Hunt.new(move to, hunts), stage: .Find, t: 0.0 })
+}
+
+/// It ends here, whatever she was at, and she goes on from there.
+pub fn end_show(mut s: rika.live.State, net: rika.companion.Link, why: str) {
+    let .Some(show) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
+    if !(show.stage is .There(true)) { rika.companion.send(net, rika.protocol.did_not_line(show.id, why)) }
+    if show.stage is .There(_) { s.blender.free.end() }
+}
+
+/// The middle of a place of the desktop, in the world of her body.
+priv fn in_her_world(s: rika.live.State, at: rika.Rect) -> rika.V3 {
+    let v: view rika.stream.View = s.view
+    let x: f32 = at.x.to_f32() + at.width.to_f32() * 0.5
+    let y: f32 = at.y.to_f32() + at.height.to_f32() * 0.5
+    rika.v3((x - v.canvas.x.to_f32() - v.stand.0) / v.k, v.lens.floor + (v.canvas.y.to_f32() + v.stand.1 - y) / v.k, 0.0)
+}
+
+/// Its middle, or to touch it the side she is on.
+priv fn shown(s: rika.live.State, thing: rika.Rect, how: How) -> rika.V3 {
+    if how != .Touch { return in_her_world(s, thing) }
+    let inside = std.num.min<i32>(thing.width / 2, (6.0 * s.scale).to_i32())
+    let x = std.num.clamp<i32>(s.pet.anchor().0.to_i32(), thing.x + inside, std.num.max<i32>(thing.right() - inside, thing.x + inside))
+    in_her_world(s, rika.Rect { x, width: 0, ..thing })
+}
+
+/// A movement of her brain's own making; when it points at something, that is looked for meanwhile.
+pub fn play(mut s: rika.live.State, net: rika.companion.Link, hunts: rika.target.Link, move way: rika.free.Move) {
+    end_show(mut s, net, "outro movimento")
+    let to: Option<rika.target.Target> = if way.aim is .Some(a) { a.to.clone() } else { .None }
+    s.aim = if move to is .Some(t) { .Some(rika.target.Hunt.new(move t, hunts)) } else { .None }
+    let _ = s.blender.play(move way)
+}
+
+/// Keeps the hand of the movement in scene on what it points at.
+pub fn step_aim(mut s: rika.live.State, hunts: rika.target.Link, dt: f32) needs { rika.win32.Sys } {
+    if s.show.is_some() || s.aim.is_none() { return }
+    if !s.blender.free.is_playing() {
+        s.aim = .None
+        return
+    }
+    let .Some(hunt) = std.mem.replace(mut s.aim, Option<rika.target.Hunt>.None) else { return }
+    let at: Option<rika.V3> = if hunt.look(s.screen.bounds, hunts) is .At(rect) { .Some(in_her_world(s, rect)) } else { .None }
+    s.aim = .Some(hunt)
+    s.blender.free.aim_at(at, dt)
+}
+
+pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, hunts: rika.target.Link, dt: f32) needs { rika.win32.Sys } {
+    let .Some(show) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
+    show.t += dt
+    let id = show.id
+    let how = show.how
+    let stage = show.stage
+    let t = show.t
+    let sight = show.hunt.look(s.screen.bounds, hunts)
+    s.show = .Some(show)
+    if s.drag_active || s.pet.snapshot().dragging || s.elsewhere || s.stream.away || s.pet.is_paused() || s.manners.in_the_way {
+        return end_show(mut s, net, "interrompida")
+    }
+    let thing: rika.Rect = match sight {
+        .At(rect) => rect
+        .Looking => {
+            if t < FIND_SEC { return }
+            return end_show(mut s, net, "não achei")
+        }
+        .Nowhere => return end_show(mut s, net, "não achei")
+    }
+    let next: Stage = match stage {
+        .Find => .Go(0)
+        .Go(tries) => match go_to(mut s, lib, thing, how, tries, t) {
+            .Going(more) => .Go(if more { tries + 1 } else { tries })
+            .Nowhere => return end_show(mut s, net, "não consegui chegar perto")
+            .There => {
+                let at = shown(s, thing, how)
+                let _ = s.blender.play(how.act(if at.x < 0.0 { 1 } else { 0 }))
+                s.blender.free.aim_at(.Some(at), dt)
+                .There(false)
+            }
+        }
+        .There(answered) => {
+            if !answered && t >= THERE_SEC { rika.companion.send(net, rika.protocol.did_line(id, true)) }
+            if !s.blender.free.is_playing() {
+                // Something else took its place, or it is over.
+                if t < THERE_SEC { return end_show(mut s, net, "interrompida") }
+                s.show = .None
+                return
+            }
+            let at = shown(s, thing, how)
+            s.blender.free.aim_at(.Some(at), dt)
+            .There(t >= THERE_SEC)
+        }
+    }
+    let .Some(now) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
+    let on = match now.stage {
+        .Find => false
+        .Go(_) => next is .Go(_)
+        .There(_) => next is .There(_)
+    }
+    now.stage = next
+    if !on { now.t = 0.0 }
+    s.show = .Some(now)
+}
+
+priv fn go_to(mut s: rika.live.State, lib: rika.motion.Library, thing: rika.Rect, how: How, tries: u32, t: f32) -> rika.pet_state.Way {
+    let switching = s.stream.switching()
+    // Large, she shows it from where he put her.
+    if switching { return .Going(false) }
+    if s.stream.stage.big { return .There }
+    if s.pet.is_stepping_aside() || !s.pet.can_move() { return if t < GO_SEC { .Going(false) } else { .Nowhere } }
+    approach(mut s.pet, s.sense, s.scale.to_f32(), thing, how == .Touch, tries < TRIES)
+}
+
+priv fn approach(mut pet: rika.pet_state.PetStateMachine, sense: rika.sense.Sense, scale: f32, thing: rika.Rect, touch: bool, again: bool) -> rika.pet_state.Way {
+    pet.approach(thing, touch, { body => !sense.covers(body, scale) }, again)
+}

@@ -1,0 +1,45 @@
+namespace rika
+
+/// Everything that touches this PC.
+pub bundle All = {
+    rika.Host, rika.ui.Paint, rika.win32.Sys, rika.audio.Sys, rika.keys.Sys, rika.reading.Sys, rika.film.Sys, rika.tray.Sys, rika.launch.Sys, rika.sound.Sys, rika.target.Sys, rika.parcel.Sys,
+}
+
+fn has(args: Vec<str>, what: str) -> bool { args.contains(what) }
+
+pub fn main() {
+    // The tasks may read the environment only as it was at the start.
+    provide { std.sys.Host, std.tasks.PoolTasks, All } { provide { std.sys.Env.Snapshot } { start() } }
+}
+
+fn start() needs { std.sys.Host, std.tasks.Tasks, All } {
+    let args = std.os.args()
+    rika.win32.ensure_dpi_awareness()
+    if has(args, "--time-eyes") { rika.eyes.time(); return }
+    if has(args, "--time-mic") { rika.audio.time_mic(); return }
+    if has(args, "--time-sound") { rika.sound.time(); return }
+    if has(args, "--time-launch") { rika.launch.time(args); return }
+    if has(args, "--time-beat") { rika.beat.time(); return }
+    if args.len() == 3 && args[0] == "--time-find" { rika.target.time(args[1], args[2]); return }
+    if args.len() == 3 && args[0] == "--time-film" { rika.sofa.time(args[1], args[2]); return }
+
+    let c = rika.run.read_cli(args)
+    if c.scene.starts_with("card") { rika.capture.card(c); return }
+    let headless = c.snap is .Some(_)
+    if !headless {
+        if !rika.win32.only_one(if c.test_instance { "rika-pet-teste" } else { "rika-pet" }) { return }
+        rika.win32.keep_errors()
+    }
+    let root = rika.run.find_avatar_root()
+    let poses = match rika.poses.load_pose_library("$root/poses.json") {
+        .Ok(p) => p,
+        .Err(why) => { std.sys.Stdio.eprintln("poses.json: $why"); return }
+    }
+    let wires = rika.run.wires(rika.motion.load(root), headless)
+    if headless { rika.capture.her(c, root, poses, wires) } else {
+        let timer = rika.win32.TimerResolutionGuard.acquire_1ms()
+        rika.run.with_tasks(c, root, poses, wires)
+        timer.release()
+    }
+    rika.run.release(move wires)
+}

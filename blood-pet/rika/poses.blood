@@ -1,0 +1,801 @@
+/// Pure humanoid VRM pose interpolation, idle breathing,
+/// live pose secondary motion, auto-blink, and jump-free crossfading `PoseBlender`.
+namespace rika.poses
+
+const HIPS: u64 = 0
+const L_THIGH: u64 = 1
+const L_SHIN: u64 = 2
+const L_FOOT: u64 = 3
+const R_THIGH: u64 = 5
+const R_SHIN: u64 = 6
+const R_FOOT: u64 = 7
+const SPINE: u64 = 9
+const CHEST: u64 = 10
+const NECK: u64 = 12
+const HEAD: u64 = 13
+const L_SHOULDER: u64 = 14
+const L_UPPER: u64 = 15
+const L_LOWER: u64 = 16
+const L_HAND: u64 = 17
+const R_SHOULDER: u64 = 18
+const R_UPPER: u64 = 19
+const R_LOWER: u64 = 20
+const R_HAND: u64 = 21
+const L_EYE: u64 = 52
+const R_EYE: u64 = 53
+
+/// Small turns in radians, for the bones of `rika.BONES` that have one.
+@derive(Copy)
+pub struct Pose {
+    pub turn: [[f32; 3]; 54] = [[0.0; 3]; 54]
+    pub has: [bool; 54] = [false; 54]
+}
+@inline
+pub fn Pose.get(p: Pose, bone: u64) -> Option<[f32; 3]> { if bone < rika.N && p.has[bone] { .Some(p.turn[bone]) } else { .None } }
+@inline
+pub fn Pose.set(mut p: Pose, bone: u64, r: [f32; 3]) {
+    if bone < rika.N {
+        p.turn[bone] = r
+        p.has[bone] = true
+    }
+}
+
+pub struct PoseMap { pub names: Vec<str> = [], pub all: Vec<Pose> = [] }
+pub fn PoseMap.get(m: PoseMap, name: str) -> Option<view Pose> from { m } {
+    for i in 0..m.names.len() { if m.names[i] == name { return .Some(m.all[i]) } }
+    .None
+}
+
+pub struct PoseLibrary {
+    pub emotions: rika.conversation.EmotionProfiles
+    pub poses: PoseMap
+}
+
+pub struct EvaluatedPose {
+    pub pose: Pose
+    /// Replaces `pose` when there are clips.
+    pub clip: Option<rika.Pose>
+    pub root_yaw: f32
+    pub root_bob_y: f32
+    /// The whole of her turned about the point he holds her by, in metres of the world.
+    pub tilt: f32
+    pub pivot: rika.V2
+    /// How high the ground or the bed is that she lies on: her skirt and hair lie on it too.
+    pub floor: Option<f32>
+    pub expressions: rika.Face
+    /// What she holds and the signs around her.
+    pub props: Vec<rika.props.Shown>
+    pub clouds: Vec<(rika.props.Cloud, f32, f32)>
+}
+
+pub const EXPRESSION_NAMES: [str; 5] = ["happy", "angry", "sad", "relaxed", "surprised"]
+
+// Places in `rika.FACES`: the five expressions come first, then the lids, then the mouths of `VISEME_NAMES`, and from
+// `FEATURE` on the features of `rika.conversation.FEATURES`, in the same order.
+const HAPPY: u64 = 0
+const ANGRY: u64 = 1
+const SAD: u64 = 2
+const EASY: u64 = 3
+const SURPRISED: u64 = 4
+const BLINK: u64 = 5
+const BLINK_LEFT: u64 = 6
+const BLINK_RIGHT: u64 = 7
+const MOUTH: u64 = 8
+const FEATURE: u64 = 13
+/// The first feature that is a mouth.
+const FEATURE_MOUTH: u64 = 12
+const EYE_JOY: u64 = FEATURE + 7
+
+pub fn clamp01(t: f32) -> f32 { std.f32.clamp(t, 0.0, 1.0) }
+
+pub fn ease_in_out_cubic(t: f32) -> f32 {
+    let x = clamp01(t)
+    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - rika.powi(-2.0 * x + 2.0, 3) / 2.0 }
+}
+
+pub fn load_pose_library(path: str) -> Result<PoseLibrary, str> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read(path) catch { _ => return .Err("failed to read poses file $path") }
+    let doc = std.json.Value.parse_bytes(raw) catch { _ => return .Err("failed to parse poses JSON $path: not JSON") }
+    let .Object { keys, values } = doc else { return .Err("failed to parse poses JSON $path: not an object") }
+    let out = PoseLibrary { emotions: rika.conversation.EmotionProfiles.default(), poses: PoseMap {} }
+    for i in 0..keys.len() {
+        if keys[i] == "emotions" {
+            match move rika.conversation.emotion_profiles(values[i]) {
+                .Ok(all) => { out.emotions = all }
+                .Err(why) => return .Err("failed to parse poses JSON $path: $why")
+            }
+            continue
+        }
+        let .Object { keys: bones, values: turns } = values[i] else { return .Err("failed to parse poses JSON $path: ${keys[i]}") }
+        let pose = Pose {}
+        for b in 0..bones.len() {
+            let r: [f32; 3] = [0.0; 3]
+            if !rika.wire.row(turns[b], mut r) { return .Err("failed to parse poses JSON $path: ${keys[i]}.${bones[b]}") }
+            pose.set(rika.bone(bones[b]), r)
+        }
+        out.poses.insert(keys[i], pose)
+    }
+    .Ok(out)
+}
+
+/// In the order of the names.
+pub fn PoseMap.insert(mut m: PoseMap, name: str, pose: Pose) {
+    for i in 0..m.names.len() {
+        if m.names[i] == name {
+            m.all[i] = pose
+            return
+        }
+    }
+    m.names.push(name.clone())
+    m.all.push(pose)
+    let i = m.names.len() - 1
+    while i > 0 && m.names[i] < m.names[i - 1] {
+        let before = m.all[i - 1]
+        m.all[i - 1] = m.all[i]
+        m.all[i] = before
+        let called = m.names[i - 1].clone()
+        m.names[i - 1] = m.names[i].clone()
+        m.names[i] = called
+        i -= 1
+    }
+}
+
+/// A pose by its name, the plain one when she has not got it.
+priv fn PoseMap.or_idle(m: PoseMap, name: str) -> Pose {
+    if m.get(name) is .Some(p) { return p.to_owned() }
+    if m.get("idle") is .Some(p) { return p.to_owned() }
+    Pose {}
+}
+
+pub fn interpolate_pose(from_pose: Pose, to_pose: Pose, t: f32) -> Pose { blend(from_pose, to_pose, ease_in_out_cubic(t)) }
+
+priv fn blend(a: Pose, b: Pose, alpha: f32) -> Pose {
+    let out = Pose {}
+    for i in 0..rika.N {
+        if !a.has[i] && !b.has[i] { continue }
+        out.has[i] = true
+        for c in 0..3u64 { out.turn[i][c] = a.turn[i][c] + (b.turn[i][c] - a.turn[i][c]) * alpha }
+    }
+    out
+}
+
+pub fn compute_idle_breathing(time_sec: f32) -> Pose {
+    let breath = rika.sin(time_sec * 1.55)
+    let sway = rika.sin(time_sec * 0.65)
+    let out = Pose {}
+    out.set(HIPS, [0.0, sway * 0.012, sway * 0.008])
+    out.set(SPINE, [breath * 0.015, -sway * 0.008, -sway * 0.005])
+    out.set(CHEST, [breath * 0.022, 0.0, sway * 0.006])
+    out.set(HEAD, [-breath * 0.012, sway * 0.016, sway * 0.008])
+    out.set(L_UPPER, [0.0, 0.0, -breath * 0.022])
+    out.set(R_UPPER, [0.0, 0.0, breath * 0.022])
+    out
+}
+
+/// Live secondary motion `(bone_offsets, root_bob_y)` for every pose so nothing feels static or stiff.
+pub fn compute_pose_secondary_motion_full(pose_name: str, time_sec: f32, carry_sway: f32) -> (Pose, f32) {
+    let out = Pose {}
+    let bob_y: f32 = 0.0
+    match pose_name {
+        "idle" => {
+            let shift = rika.sin(time_sec * 0.85)
+            let relax = rika.sin(time_sec * 1.35 + 0.7)
+            out.set(L_LOWER, [0.0, -relax * 0.04, -shift * 0.02])
+            out.set(R_LOWER, [0.0, relax * 0.04, shift * 0.02])
+            out.set(L_HAND, [0.0, 0.0, relax * 0.04])
+            out.set(R_HAND, [0.0, 0.0, -relax * 0.04])
+        }
+        "wave" => {
+            let w = rika.sin(time_sec * 6.8)
+            out.set(R_UPPER, [0.0, 0.0, w * 0.08])
+            out.set(R_LOWER, [0.0, w * 0.16, w * 0.24])
+            out.set(R_HAND, [0.0, 0.0, w * 0.18])
+            out.set(HEAD, [0.0, 0.0, -w * 0.04])
+            bob_y = 0.008 * w.abs()
+        }
+        "cheer" => {
+            let bounce = rika.sin(time_sec * 5.2)
+            out.set(L_UPPER, [0.0, 0.0, bounce * 0.08])
+            out.set(R_UPPER, [0.0, 0.0, -bounce * 0.08])
+            out.set(CHEST, [-bounce.abs() * 0.035, 0.0, 0.0])
+            out.set(HEAD, [-bounce.abs() * 0.03, 0.0, bounce * 0.035])
+            bob_y = 0.016 * bounce.abs()
+        }
+        "sit" => {
+            // Gentle relaxed dangling leg swing while perched on a window top edge.
+            let swing = rika.sin(time_sec * 2.1)
+            let sway = rika.sin(time_sec * 0.9)
+            out.set(L_SHIN, [swing * 0.14, 0.0, 0.0])
+            out.set(R_SHIN, [-swing * 0.14, 0.0, 0.0])
+            out.set(L_FOOT, [0.12 + swing * 0.06, 0.0, 0.0])
+            out.set(R_FOOT, [0.12 - swing * 0.06, 0.0, 0.0])
+            out.set(SPINE, [0.0, sway * 0.02, sway * 0.015])
+        }
+        "think" => {
+            let nod = rika.sin(time_sec * 1.6)
+            out.set(HEAD, [nod * 0.04, 0.0, -nod * 0.02])
+            out.set(R_HAND, [nod * 0.05, 0.0, 0.0])
+        }
+        "point" => {
+            let pulse = rika.sin(time_sec * 3.4)
+            out.set(R_UPPER, [pulse * 0.04, 0.0, 0.0])
+            out.set(HEAD, [0.0, pulse * 0.02, 0.0])
+        }
+        "carry" => {
+            let sway = std.f32.clamp(carry_sway, -1.0, 1.0)
+            let kick = rika.sin(time_sec * 6.2)
+            out.set(HIPS, [0.0, 0.0, -sway * 0.16])
+            out.set(SPINE, [0.0, 0.0, sway * 0.08])
+            out.set(HEAD, [0.0, -sway * 0.08, -sway * 0.08])
+            out.set(L_UPPER, [0.0, 0.0, kick * 0.07 - sway * 0.10])
+            out.set(R_UPPER, [0.0, 0.0, -kick * 0.07 - sway * 0.10])
+            out.set(L_THIGH, [kick * 0.14, 0.0, -sway * 0.24])
+            out.set(R_THIGH, [-kick * 0.14, 0.0, -sway * 0.24])
+            out.set(L_SHIN, [kick * 0.16, 0.0, 0.0])
+            out.set(R_SHIN, [-kick * 0.16, 0.0, 0.0])
+        }
+        "fall" => {
+            let flail = rika.sin(time_sec * 11.0)
+            out.set(L_UPPER, [flail * 0.12, 0.0, flail * 0.14])
+            out.set(R_UPPER, [-flail * 0.12, 0.0, flail * 0.14])
+            out.set(L_THIGH, [flail * 0.16, 0.0, 0.0])
+            out.set(R_THIGH, [-flail * 0.16, 0.0, 0.0])
+            out.set(L_SHIN, [-flail * 0.12, 0.0, 0.0])
+            out.set(R_SHIN, [flail * 0.12, 0.0, 0.0])
+        }
+        "land" => {
+            // Soft crouch hip drop so bent knees keep shoes planted on the floor.
+            let settle = rika.sin(time_sec * 5.0)
+            out.set(L_UPPER, [0.0, 0.0, -settle * 0.03])
+            out.set(R_UPPER, [0.0, 0.0, settle * 0.03])
+            bob_y = -0.055
+        }
+        "jump" => {
+            let tuck = rika.sin(time_sec * 7.5)
+            out.set(L_UPPER, [tuck * 0.06, 0.0, 0.0])
+            out.set(R_UPPER, [-tuck * 0.06, 0.0, 0.0])
+            bob_y = 0.015
+        }
+        "stretch" => {
+            let s = rika.sin(time_sec * 1.45)
+            let reach: f32 = 0.5 + 0.5 * s
+            out.set(SPINE, [-reach * 0.06, 0.0, s * 0.03])
+            out.set(CHEST, [-reach * 0.08, 0.0, -s * 0.03])
+            out.set(L_UPPER, [-reach * 0.08, 0.0, reach * 0.10])
+            out.set(R_UPPER, [-reach * 0.08, 0.0, -reach * 0.10])
+            out.set(HEAD, [-reach * 0.06, 0.0, s * 0.05])
+            bob_y = 0.008 * reach
+        }
+        "sleep" | "sleep_sit" => {
+            let slow_breath = rika.sin(time_sec * 0.95)
+            let nod = rika.sin(time_sec * 0.45)
+            out.set(SPINE, [slow_breath * 0.025, 0.0, 0.0])
+            out.set(CHEST, [slow_breath * 0.035, 0.0, 0.0])
+            out.set(HEAD, [nod * 0.06 + slow_breath * 0.02, 0.0, nod * 0.03])
+            if pose_name == "sleep_sit" {
+                out.set(L_SHIN, [slow_breath * 0.03, 0.0, 0.0])
+                out.set(R_SHIN, [-slow_breath * 0.03, 0.0, 0.0])
+            }
+        }
+        "react" => {
+            let hop = rika.sin(time_sec * 6.5)
+            out.set(HEAD, [-hop.abs() * 0.04, 0.0, hop * 0.07])
+            out.set(L_LOWER, [0.0, -hop * 0.10, 0.0])
+            out.set(R_LOWER, [0.0, hop * 0.10, 0.0])
+            bob_y = 0.022 * hop.abs()
+        }
+        _ => {}
+    }
+    (out, bob_y)
+}
+
+pub struct BlenderInput {
+    pub dt_sec: f32 = 0.0
+    pub target_pose: str = ""
+    /// She sits between two arms of ice.
+    pub narrow: bool = false
+    pub target_expression: str = ""
+    pub walking: bool = false
+    /// See `PetSnapshot::cue`.
+    pub cue: Option<rika.gait.Cue> = .None
+    pub facing: i8 = 0
+    /// All of her turned this much more, in radians.
+    pub turn: f32 = 0.0
+    pub eyes_closed: bool = false
+    pub carry_sway: f32 = 0.0
+    pub head_yaw: f32 = 0.0
+    pub head_pitch: f32 = 0.0
+    pub neck_yaw: f32 = 0.0
+    pub neck_pitch: f32 = 0.0
+    pub chest_yaw: f32 = 0.0
+    pub eyes: [f32; 2] = [0.0; 2]
+    pub cursor_attention: bool = false
+    pub petting_intensity: f32 = 0.0
+    pub harness_mood: Option<rika.harness.HarnessMood> = .None
+    pub ambient_drowsiness: f32 = 0.0
+}
+
+priv fn max_pose_angular_delta(a: Pose, b: Pose) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..rika.N {
+        if !a.has[i] && !b.has[i] { continue }
+        for c in 0..3u64 { most = std.f32.max(most, (b.turn[i][c] - a.turn[i][c]).abs()) }
+    }
+    most
+}
+
+priv fn pose_transition_duration_ms(from: str, to: str, max_angle_rad: f32) -> f32 {
+    if from == to { return 0.0 }
+    let base: f32 = match to {
+        "fall" | "land" => 220.0
+        "carry" | "react" => 220.0
+        "wave" | "jump" => 260.0
+        "sleep" | "sleep_sit" | "stretch" => 480.0
+        "sit" => 380.0
+        _ => match from {
+            "fall" | "land" | "react" => 260.0
+            "sleep" | "sleep_sit" | "stretch" => 440.0
+            _ => 340.0
+        }
+    }
+    // Scale duration up when large limb swings occur so no single frame ever jumps
+    // (ease_in_out_cubic peaks at 3x average velocity at t=0.5).
+    std.f32.min(std.f32.max(base, max_angle_rad * 195.0), 580.0)
+}
+
+/// Pure, jump-free pose/expression/secondary-motion crossfader.
+pub struct PoseBlender {
+    /// See `poses`.
+    pub all: PoseMap
+    priv pose_from_name: str
+    priv pose_name: str
+    priv pose_from: Pose
+    priv pose_to: Pose
+    priv pose_current: Pose
+    priv pose_elapsed_ms: f32 = 0.0
+    priv pose_duration_ms: f32 = 0.0
+
+    priv expr_name: str
+    /// In the order of `EXPRESSION_NAMES`.
+    priv expr_from: [f32; 5]
+    priv expr_to: [f32; 5]
+    priv expr_weights: [f32; 5]
+    priv expr_elapsed_ms: f32 = 0.0
+    priv expr_duration_ms: f32 = 0.0
+
+    priv walk_blend: f32 = 0.0
+    priv facing_current: f32
+    priv eyes_closed_blend: f32 = 0.0
+    priv carry_sway_current: f32 = 0.0
+    priv head_yaw: f32 = 0.0
+    priv head_pitch: f32 = 0.0
+    priv neck_yaw: f32 = 0.0
+    priv neck_pitch: f32 = 0.0
+    priv chest_yaw: f32 = 0.0
+    priv eyes: [f32; 2] = [0.0; 2]
+    priv petting_intensity: f32 = 0.0
+    pub life: rika.animation.AnimationLife = rika.animation.AnimationLife.new()
+    priv drowsiness: f32 = 0.0
+    priv total_time_sec: f32 = 0.0
+    priv conv: rika.conversation.ConvFrame = rika.conversation.ConvFrame {}
+    priv stream: Option<rika.conversation.Offsets> = .None
+    priv motion: rika.motion.Motion
+    /// Asleep on her feet: her head hangs, over the standing clip.
+    priv droop: f32 = 0.0
+    /// Her smile keeps the eyes open.
+    priv soft_smile: f32 = 0.0
+    priv faces: rika.conversation.EmotionProfiles = rika.conversation.EmotionProfiles.default()
+    /// The face the clip in scene is made with, and how much it covers her own.
+    priv clip_face: rika.conversation.EmotionProfile = rika.conversation.EmotionProfile {}
+    priv clip_face_weight: f32 = 0.0
+    priv acting: rika.motion.Acting = rika.motion.Acting {}
+    /// What she makes up, over the clips.
+    pub free: rika.free.Free = rika.free.Free.new()
+    priv gestures_seen: u32 = 0
+    /// The face on screen has the features of `FEATURES`; without them emotions use the five VRM expressions.
+    /// Whoever shows a model sets it from `has_features`.
+    pub face_has_features: bool = false
+}
+
+/// The weight of one expression of `EXPRESSION_NAMES`, alone.
+priv fn only(name: str) -> [f32; 5] {
+    let out: [f32; 5] = [0.0; 5]
+    for i in 0..5u64 { if EXPRESSION_NAMES[i] == name { out[i] = 1.0 } }
+    out
+}
+
+/// `headless`: a capture, that comes out the same each time.
+pub fn PoseBlender.new(lib: rika.motion.Library, move poses: PoseMap, initial_pose: str, initial_expr: str, initial_facing: i8, headless: bool) -> PoseBlender {
+    let base = poses.or_idle(initial_pose)
+    let weights = only(initial_expr)
+    let motion = rika.motion.Motion.new(headless)
+    // From the first frame on she is in a clip.
+    motion.step(lib, 0.0, base, rika.motion.Wish { pose: initial_pose.clone() })
+    PoseBlender {
+        all: poses
+        pose_from_name: initial_pose.clone()
+        pose_name: initial_pose.clone()
+        pose_from: base
+        pose_to: base
+        pose_current: base
+        expr_name: initial_expr.clone()
+        expr_from: weights
+        expr_to: weights
+        expr_weights: weights
+        facing_current: rika.pet_state.facing_to_yaw_rad(initial_facing)
+        motion
+    }
+}
+
+/// Body language of the big mode, on top of everything else.
+pub fn PoseBlender.set_stream(mut b: PoseBlender, offsets: Option<rika.conversation.Offsets>) { b.stream = offsets }
+
+pub fn PoseBlender.set_faces(mut b: PoseBlender, move faces: rika.conversation.EmotionProfiles) { b.faces = faces }
+
+/// Standing with nothing going on: she may do something of her own.
+pub fn PoseBlender.at_ease(b: PoseBlender, lib: rika.motion.Library) -> bool { !b.free.is_playing() && b.motion.at_ease(lib) }
+
+pub fn PoseBlender.busy(b: PoseBlender) -> bool { b.free.is_moving() || b.motion.busy() }
+
+/// In place of whatever gesture is in scene. Gives the number of the run, for `Free.plays`.
+pub fn PoseBlender.play(mut b: PoseBlender, move way: rika.free.Move) -> u64 {
+    b.motion.drop_gesture()
+    b.free.play(move way)
+}
+
+/// The same, with her eyes still on what they were on.
+pub fn PoseBlender.play_on(mut b: PoseBlender, move way: rika.free.Move) -> u64 {
+    b.motion.drop_gesture()
+    b.free.play_on(move way)
+}
+
+/// Conversation layer for the next evaluation: additive bone offsets, expression weights,
+/// an eyelid floor and lip-sync weights. The default frame changes nothing.
+pub fn PoseBlender.set_conversation(mut b: PoseBlender, move frame: rika.conversation.ConvFrame) { b.conv = frame }
+
+pub fn PoseBlender.set_pose_target(mut b: PoseBlender, name: str, duration_ms: f32) {
+    b.pose_from_name = b.pose_name.clone()
+    b.pose_name = name.clone()
+    b.pose_from = b.pose_current
+    b.pose_to = b.all.or_idle(name)
+    b.pose_elapsed_ms = 0.0
+    b.pose_duration_ms = std.f32.max(duration_ms, 0.0)
+    if duration_ms <= 0.0 {
+        b.pose_from_name = name.clone()
+        b.pose_current = b.pose_to
+    }
+}
+
+pub fn PoseBlender.set_expr_target(mut b: PoseBlender, name: str, duration_ms: f32) {
+    b.expr_name = name.clone()
+    b.expr_from = b.expr_weights
+    b.expr_to = only(name)
+    b.expr_elapsed_ms = 0.0
+    b.expr_duration_ms = std.f32.max(duration_ms, 0.0)
+    if duration_ms <= 0.0 { b.expr_weights = b.expr_to }
+}
+
+pub fn PoseBlender.apply_preview(mut b: PoseBlender, pose_name: str, expr_name: str, eyes_closed: bool) {
+    b.set_pose_target(pose_name, 0.0)
+    b.set_expr_target(expr_name, 0.0)
+    b.walk_blend = 0.0
+    b.facing_current = 0.0
+    b.eyes_closed_blend = if eyes_closed { 1.0 } else { 0.0 }
+    b.carry_sway_current = 0.0
+    b.head_yaw = 0.0
+    b.head_pitch = 0.0
+    b.neck_yaw = 0.0
+    b.neck_pitch = 0.0
+    b.chest_yaw = 0.0
+    b.eyes = [0.0, 0.0]
+    b.petting_intensity = 0.0
+    b.total_time_sec = 1.2
+}
+
+/// How much of the way to its goal a value goes in this frame.
+@inline
+priv fn toward(rate: f32) -> f32 { 1.0 - std.f32.exp(-rate) }
+
+@inline
+priv fn unit(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: BlenderInput) {
+    let dt_sec = std.f32.clamp(input.dt_sec, 0.0, 0.1)
+    let dt_ms: f32 = dt_sec * 1000.0
+    b.total_time_sec += dt_sec
+
+    if input.target_pose != b.pose_name {
+        let max_angle = max_pose_angular_delta(b.pose_current, b.all.or_idle(input.target_pose))
+        let dur = pose_transition_duration_ms(b.pose_name, input.target_pose, max_angle)
+        b.set_pose_target(input.target_pose, dur)
+    }
+    if input.target_expression != b.expr_name { b.set_expr_target(input.target_expression, 220.0) }
+
+    if b.pose_duration_ms > 0.0 && b.pose_elapsed_ms < b.pose_duration_ms {
+        b.pose_elapsed_ms = std.f32.min(b.pose_elapsed_ms + dt_ms, b.pose_duration_ms)
+        if b.pose_elapsed_ms >= b.pose_duration_ms {
+            b.pose_from_name = b.pose_name.clone()
+            b.pose_current = b.pose_to
+        } else { b.pose_current = interpolate_pose(b.pose_from, b.pose_to, b.pose_elapsed_ms / b.pose_duration_ms) }
+    }
+
+    if b.expr_duration_ms > 0.0 && b.expr_elapsed_ms < b.expr_duration_ms {
+        b.expr_elapsed_ms = std.f32.min(b.expr_elapsed_ms + dt_ms, b.expr_duration_ms)
+        let alpha = ease_in_out_cubic(b.expr_elapsed_ms / b.expr_duration_ms)
+        for i in 0..5u64 { b.expr_weights[i] = b.expr_from[i] + (b.expr_to[i] - b.expr_from[i]) * alpha }
+    }
+
+    b.walk_blend += (unit(input.walking) - b.walk_blend) * toward(dt_sec * 6.0)
+
+    // A clip that takes her somewhere already faces the way she goes.
+    let led = input.cue is .Some(_)
+    let target_yaw: f32 = if led { 0.0 } else { rika.pet_state.facing_to_yaw_rad(input.facing) + input.turn }
+    let yaw_lerp = std.f32.min(dt_sec * 8.0, 1.0)
+    b.facing_current += (target_yaw - b.facing_current) * yaw_lerp
+
+    let eyes_target = unit(input.eyes_closed)
+    let eyes_step: f32 = 5.5 * dt_sec
+    let eyes_delta: f32 = eyes_target - b.eyes_closed_blend
+    if eyes_delta.abs() <= eyes_step { b.eyes_closed_blend = eyes_target } else { b.eyes_closed_blend += std.f32.signum(eyes_delta) * eyes_step }
+
+    if b.free.is_playing() { b.motion.keep_plain() }
+    b.motion.step(lib, dt_sec, b.pose_current, rika.motion.Wish {
+        pose: input.target_pose.clone()
+        narrow: input.narrow
+        cue: input.cue.clone()
+        mood: b.conv.emotion
+        talking: b.conv.speaking
+        listening: b.conv.listening
+        thinking: b.conv.thinking
+        work: input.harness_mood
+        gesture: b.conv.gesture
+    })
+
+    // A newer gesture takes its place, and so does what needs all of her: a climb, a fall, his hand.
+    let count: u32 = if b.conv.gesture is .Some(g) { g.1 } else { 0 }
+    let whole = if input.cue is .Some(cue) { cue.whole } else { false }
+    if b.gestures_seen != count || whole { b.free.end() }
+    b.gestures_seen = count
+    let seat = input.target_pose == "sit" || input.target_pose == "sleep_sit" || input.target_pose == "sleep_bed"
+    b.free.step(dt_sec, !led && !seat)
+
+    b.motion.acting(lib, mut b.acting)
+    b.free.acting(mut b.acting)
+    let faced = false
+    if b.acting.face is .Some(kind) {
+        if b.faces.get(kind) is .Some(face) {
+            faced = true
+            // From her own face it starts as it is; from another one it goes over.
+            let alpha: f32 = if b.clip_face_weight < 0.05 { 1.0 } else { toward(dt_sec * 9.0) }
+            b.clip_face.approach(face, alpha)
+        }
+    }
+    b.clip_face_weight += (unit(faced) - b.clip_face_weight) * toward(dt_sec * 8.0)
+
+    let droop = unit(input.eyes_closed && input.target_pose != "sleep_sit" && input.target_pose != "sleep_bed")
+    b.droop += (droop - b.droop) * toward(dt_sec * 1.8)
+
+    let soft = unit(b.motion.at_ease(lib) && input.petting_intensity < 0.1)
+    b.soft_smile += (soft - b.soft_smile) * toward(dt_sec * 7.0)
+
+    let sway_lerp = std.f32.min(dt_sec * 10.0, 1.0)
+    b.carry_sway_current += (std.f32.clamp(input.carry_sway, -1.0, 1.0) - b.carry_sway_current) * sway_lerp
+
+    // Smooth gating as well as tracking: starting a walk or closing the eyes must
+    // not drop the last live head/neck offsets in one frame.
+    let gaze_alpha = toward(dt_sec * 18.0)
+    b.head_yaw += (input.head_yaw - b.head_yaw) * gaze_alpha
+    b.head_pitch += (input.head_pitch - b.head_pitch) * gaze_alpha
+    b.neck_yaw += (input.neck_yaw - b.neck_yaw) * gaze_alpha
+    b.neck_pitch += (input.neck_pitch - b.neck_pitch) * gaze_alpha
+    b.chest_yaw += (input.chest_yaw - b.chest_yaw) * gaze_alpha
+    b.petting_intensity += (clamp01(input.petting_intensity) - b.petting_intensity) * gaze_alpha
+    let eye_alpha = toward(dt_sec * 32.0)
+    for i in 0..2u64 { b.eyes[i] += (input.eyes[i] - b.eyes[i]) * eye_alpha }
+    b.life.step_landing(dt_sec, input.target_pose == "land" && !led)
+    let idle = input.target_pose == "idle" && !input.walking && !input.cursor_attention && input.harness_mood is .None && !b.conv.speaking
+    let suspend_blink = input.eyes_closed
+    b.life.step(dt_sec, idle, input.harness_mood, suspend_blink)
+    let drowsiness: f32 = if idle && !input.eyes_closed && input.petting_intensity < 0.1 { clamp01(input.ambient_drowsiness) } else { 0.0 }
+    let rate: f32 = if drowsiness > b.drowsiness { 3.0 } else { 7.0 }
+    b.drowsiness += (drowsiness - b.drowsiness) * toward(dt_sec * rate)
+}
+
+/// Where each of `rika.conversation.CONV_BONES` is in `rika.BONES`.
+const CONV: [u64; 15] = [HIPS, SPINE, CHEST, NECK, HEAD, L_SHOULDER, R_SHOULDER, L_UPPER, L_LOWER, L_HAND, R_UPPER, R_LOWER, R_HAND, L_EYE, R_EYE]
+
+/// The small movement of the still poses, while one gives way to the other.
+priv fn PoseBlender.secondary(b: PoseBlender) -> (Pose, f32) {
+    let (to_sec, to_bob) = compute_pose_secondary_motion_full(b.pose_name, b.total_time_sec, b.carry_sway_current)
+    if !(b.pose_duration_ms > 0.0 && b.pose_elapsed_ms < b.pose_duration_ms) { return (to_sec, to_bob) }
+    let pose_alpha = ease_in_out_cubic(b.pose_elapsed_ms / b.pose_duration_ms)
+    if pose_alpha >= 0.999 || b.pose_from_name == b.pose_name { return (to_sec, to_bob) }
+    let (from_sec, from_bob) = compute_pose_secondary_motion_full(b.pose_from_name, b.total_time_sec, b.carry_sway_current)
+    (blend(from_sec, to_sec, pose_alpha), from_bob + (to_bob - from_bob) * pose_alpha)
+}
+
+/// `mut`: the free movement keeps what it did to each bone, to leave from there.
+pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced_preview: bool) -> EvaluatedPose {
+    let live = !forced_preview
+    let breathing = compute_idle_breathing(b.total_time_sec)
+    let secondary = Pose {}
+    let sec_bob_y: f32 = 0.0
+    if live {
+        let (sec, bob) = b.secondary()
+        secondary = sec
+        sec_bob_y = bob
+    }
+
+    let walk_weight: f32 = if forced_preview { unit(b.walk_blend > 0.0) } else { ease_in_out_cubic(b.walk_blend) }
+    // A clip brings its own breath and small movements; the made-up ones step back.
+    let clip: f32 = if live { b.motion.amount } else { 0.0 }
+    let elsewhere: f32 = if live { b.motion.elsewhere } else { 0.0 }
+    let breath_weight: f32 = (1.0 - walk_weight * 0.65) * (1.0 - clip)
+    let sec_weight: f32 = 1.0 - walk_weight
+    let made_up: f32 = sec_weight * (1.0 - clip)
+
+    let named: [bool; 54] = [false; 54]
+    for i in 0..rika.N { named[i] = b.pose_current.has[i] || breathing.has[i] || secondary.has[i] }
+    for i in [HEAD, NECK, CHEST, L_THIGH, R_THIGH, L_SHIN, R_SHIN, L_FOOT, R_FOOT] { named[i] = true }
+
+    let talks = live && b.conv.active
+    let feels = live && (b.conv.active || b.conv.feels)
+    let talk = Pose {}
+    if talks {
+        for i in 0..15u64 {
+            let r = b.conv.offsets.turn[i]
+            talk.turn[CONV[i]] = r
+            if r[0].abs() > 0.00001 || r[1].abs() > 0.00001 || r[2].abs() > 0.00001 { named[CONV[i]] = true }
+        }
+    }
+    let stream = Pose {}
+    if live {
+        if b.stream is .Some(o) {
+            for i in 0..15u64 {
+                stream.turn[CONV[i]] = o.turn[i]
+                named[CONV[i]] = true
+            }
+        }
+        if b.eyes[0].abs() > 0.0001 || b.eyes[1].abs() > 0.0001 || b.life.offset(L_EYE)[1].abs() > 0.0001 {
+            named[L_EYE] = true
+            named[R_EYE] = true
+        }
+        if b.life.offset(L_SHOULDER)[2].abs() > 0.0001 {
+            named[L_SHOULDER] = true
+            named[R_SHOULDER] = true
+        }
+    }
+
+    let petting_roll: f32 = if b.petting_intensity > 0.001 && live { rika.sin(b.total_time_sec * 4.2) * 0.09 * b.petting_intensity } else { 0.0 }
+
+    let combined = Pose {}
+    let added = Pose {}
+    for bone in 0..rika.N {
+        if !named[bone] { continue }
+        let gaze: [f32; 3] = [0.0; 3]
+        let accent: [f32; 3] = [0.0; 3]
+        if live {
+            match bone {
+                HEAD => { gaze = [b.head_pitch + b.drowsiness * 0.11, b.head_yaw, petting_roll] }
+                NECK => { gaze = [b.neck_pitch, b.neck_yaw, 0.0] }
+                CHEST => { gaze = [0.0, b.chest_yaw, 0.0] }
+                L_EYE | R_EYE => { gaze = [b.eyes[0], b.eyes[1], 0.0] }
+                _ => {}
+            }
+            accent = b.life.offset(bone)
+        }
+        let trunk = bone == HIPS || bone == SPINE || bone == CHEST
+        let sway: f32 = if trunk { 1.0 - 0.6 * clip } else { 1.0 }
+        let extra: [f32; 3] = [0.0; 3]
+        for c in 0..3u64 {
+            extra[c] = breathing.turn[bone][c] * breath_weight + secondary.turn[bone][c] * made_up
+                + gaze[c] * (1.0 - 0.8 * elsewhere) + accent[c] * sec_weight * (1.0 - 0.6 * clip)
+                + talk.turn[bone][c] * sec_weight + stream.turn[bone][c] * sway
+        }
+        match bone {
+            HEAD => {
+                extra[0] += 0.20 * b.droop * clip
+                extra[2] += 0.10 * b.droop * clip
+            }
+            NECK => { extra[0] += 0.14 * b.droop * clip }
+            SPINE | CHEST => { extra[0] += 0.06 * b.droop * clip }
+            _ => {}
+        }
+        let base = b.pose_current.turn[bone]
+        combined.set(bone, [base[0] + extra[0], base[1] + extra[1], base[2] + extra[2]])
+        added.set(bone, extra)
+    }
+
+    let moved: Option<rika.Pose> = .None
+    if live {
+        if b.motion.pose(lib, added) is .Some(shown) {
+            let done = shown
+            b.free.apply(mut done)
+            moved = .Some(done)
+        }
+    }
+    let out = EvaluatedPose {
+        pose: combined
+        clip: moved
+        root_yaw: b.facing_current
+        root_bob_y: sec_bob_y * made_up
+        tilt: 0.0
+        pivot: rika.v2(0.0, 0.0)
+        floor: .None
+        expressions: b.face(live, talks, feels)
+        props: []
+        clouds: []
+    }
+    if live {
+        out.props = b.acting.props.clone()
+        out.clouds = b.acting.clouds.clone()
+    }
+    out
+}
+
+/// The weights of her face this frame.
+priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -> rika.Face {
+    let e = rika.Face {}
+    for i in 0..5u64 { e.w[i] = b.expr_weights[i] }
+    if live {
+        let mood = b.life.mood_face()
+        let softness = std.f32.max(mood[1], b.drowsiness * 0.35)
+        e.w[ANGRY] = std.f32.min(e.w[ANGRY] + mood[0], 1.0)
+        e.w[EASY] = std.f32.min(e.w[EASY] + softness, 1.0)
+    }
+    let featured = b.face_has_features
+    let clip: f32 = if live { b.clip_face_weight } else { 0.0 }
+    let own: f32 = 1.0 - clip
+    for i in 0..5u64 {
+        let said: f32 = if !feels { 0.0 } else if featured { b.conv.accent[i] } else { b.conv.expr[i] }
+        let made: f32 = if featured { 0.0 } else { b.clip_face.expr[i] * clip }
+        e.w[i] = std.f32.min((e.w[i] + said) * own + made, 1.0)
+    }
+    let acted: [f32; 4] = if live { b.acting.features } else { [0.0, 0.0, 0.0, 0.0] }
+    let open = acted[0]
+    let round = acted[1]
+    let voiced: f32 = 0.0
+    if live { for i in 0..5u64 { voiced += b.conv.mouth[i] } }
+    if featured {
+        // The mouth of the emotion makes room for the voice.
+        let room: f32 = 1.0 - 0.8 * std.f32.min(voiced * 1.4 + open + round, 1.0)
+        for i in 0..21u64 {
+            let mine: f32 = if feels { b.conv.features[i] * own } else { 0.0 }
+            let weight: f32 = mine + b.clip_face.features[i] * clip
+            e.w[FEATURE + i] = if i >= FEATURE_MOUTH { weight * room } else { weight }
+        }
+    }
+    let soft: f32 = if !live { 0.0 } else if talks && b.conv.speaking { 1.0 } else { b.soft_smile }
+    if soft > 0.0 {
+        // Her full smile shuts her eyes: it is for a gesture or a caress. Else most of it goes to the soft one.
+        let joy = e.w[HAPPY]
+        e.w[HAPPY] = joy * (1.0 - 0.8 * soft)
+        e.w[EASY] = std.f32.min(e.w[EASY] + joy * 0.6 * soft, 1.0)
+    }
+    if talks {
+        let keep = rika.conversation.mouth_attenuation(e.w[HAPPY], e.w[SAD], e.w[SURPRISED])
+        for i in 0..5u64 { e.w[MOUTH + i] = clamp01(b.conv.mouth[i] * keep) }
+    }
+    if open > 0.0 { e.w[MOUTH] = std.f32.max(e.w[MOUTH], clamp01(open * (1.0 - voiced))) }
+    if round > 0.0 { e.w[MOUTH + 4] = std.f32.max(e.w[MOUTH + 4], clamp01(round * (1.0 - voiced))) }
+    e.w[BLINK_LEFT] = acted[2]
+    e.w[BLINK_RIGHT] = acted[3]
+    let happy = std.f32.max(std.f32.max(0.0, e.w[HAPPY]), e.w[EYE_JOY])
+    let happy_suppress: f32 = 1.0 - smoothstep(0.25, 0.65, happy)
+    let blink = b.eyes_closed_blend
+    let said_lids: f32 = 0.0
+    if live {
+        blink = std.f32.max(blink, b.life.blink() * happy_suppress)
+        blink = std.f32.max(blink, std.f32.clamp(b.petting_intensity * 0.65, 0.0, 0.72))
+        blink = std.f32.max(blink, b.drowsiness * 0.22)
+        said_lids = b.conv.lids
+    }
+    blink = std.f32.max(blink, said_lids * own + b.clip_face.lids * clip)
+    e.w[BLINK] = clamp01(blink) * (1.0 - std.f32.max(acted[2], acted[3]))
+    e
+}
+
+priv fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = clamp01((x - edge0) / (edge1 - edge0))
+    t * t * (3.0 - 2.0 * t)
+}

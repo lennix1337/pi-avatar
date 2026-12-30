@@ -1,0 +1,239 @@
+/// Her icon in the notification area with a flat menu, the window to choose a file and the links she opens.
+///
+/// A primary click gives `TrayEvent.Activate`; a secondary click opens the menu, whose picks give `TrayEvent.Menu`. The icon
+/// has a thread of its own, so it answers while her window is closed or busy, and comes back when Explorer restarts.
+namespace rika.tray
+
+/// `win/tray.c`
+shareable extern service Sys {
+    fn open(w: u32, h: u32, rgba: [u8]) -> u32 = "rk_tray_open"
+    fn close() = "rk_tray_close"
+    fn tip(text: [u8]) = "rk_tray_tip"
+    fn item(id: [u8], label: [u8], enabled: i32) = "rk_tray_item"
+    fn menu() = "rk_tray_menu"
+    fn event(mut out: [u8]) -> i32 = "rk_tray_event"
+    fn ask_file(owner: u64, title: [u8], filter: [u8], pattern: [u8]) -> i32 = "rk_tray_ask_file"
+    fn answered() -> i32 = "rk_tray_answered"
+    fn file(mut out: [u8], mut error: u32) -> i32 = "rk_tray_file"
+    fn open_url(url: [u8]) -> i32 = "rk_tray_open_url"
+}
+
+pub enum TrayItem {
+    /// `id` (up to 64 bytes) comes back in `TrayEvent.Menu` when it is picked.
+    Action { id: str, label: str, enabled: bool }
+    Separator
+}
+
+pub fn TrayItem.action(id: str, label: str) -> TrayItem { .Action { id: id.clone(), label: label.clone(), enabled: true } }
+
+pub fn TrayItem.enabled(item: TrayItem, enabled: bool) -> TrayItem {
+    match item {
+        .Action { id, label, .. } => .Action { id: id.clone(), label: label.clone(), enabled }
+        .Separator => .Separator
+    }
+}
+
+@derive(Eq)
+pub enum TrayEvent {
+    /// The icon's primary click.
+    Activate
+    /// A menu item's `id`.
+    Menu(str)
+}
+
+/// The one icon of this process.
+pub struct Tray { priv there: bool }
+
+/// The icon as straight (not premultiplied) RGBA rows, `width * height * 4` bytes. Why not, when there is none.
+pub fn Tray.new(tooltip: str, width: u32, height: u32, rgba: [u8], menu: Vec<TrayItem>) -> Option<Tray> needs { Sys, std.sys.Stdio } {
+    if width.to_u64() * height.to_u64() * 4 != rgba.len() {
+        std.sys.Stdio.eprintln("tray icon size doesn't match its pixels")
+        return .None
+    }
+    Sys.tip(literal(tooltip))
+    send_menu(menu)
+    let error = Sys.open(width, height, rgba)
+    if error != 0 {
+        std.sys.Stdio.eprintln("tray failed: Win32 error $error")
+        return .None
+    }
+    .Some(Tray { there: true })
+}
+
+pub fn Tray.set_menu(t: Tray, menu: Vec<TrayItem>) needs { Sys } { if t.there { send_menu(menu) } }
+
+/// The next thing he did with the icon; asked by the main thread in every turn, until there is none.
+pub fn Tray.event(t: Tray) -> Option<TrayEvent> needs { Sys } {
+    if !t.there { return .None }
+    let buf: [u8; 64] = [0; 64]
+    let n = Sys.event(mut buf)
+    if n < 0 { return .None }
+    if n == 0 { return .Some(.Activate) }
+    .Some(.Menu(std.text.from_utf8_lossy(buf[0..n.to_u64()])))
+}
+
+/// Takes the icon away.
+pub fn Tray.close(move t: Tray) needs { Sys } {
+    let Tray { there } = move t
+    if there { Sys.close() }
+}
+
+priv fn send_menu(menu: Vec<TrayItem>) needs { Sys } {
+    for item in menu {
+        match item {
+            .Action { id, label, enabled } => Sys.item(id, menu_label(label), if enabled { 1 } else { 0 })
+            .Separator => Sys.item("", "", 0)
+        }
+    }
+    Sys.menu()
+}
+
+/// Windows would end it at a zero.
+priv fn literal(text: str) -> str { text.replace("\0", "") }
+
+/// The label as it is written: `&` would underline the next letter, and a tab would begin a column of shortcuts.
+priv fn menu_label(label: str) -> str { literal(label).replace("&", "&&").replace("\t", " ") }
+
+// ------------------------------------------------------------------------------- the window to choose a file
+
+/// Shows the window to choose a file, over `owner` (0 for none), without waiting. `extension` without its dot. Why not, when
+/// it cannot show.
+pub fn open_file(owner: u64, title: str, filter: str, extension: str) -> Result<(), str> needs { Sys } {
+    match Sys.ask_file(owner, title, filter, "*.${extension}") {
+        1 => .Ok(())
+        0 => .Err("a file dialog is already open")
+        _ => .Err("no thread for the file dialog")
+    }
+}
+
+/// The answer, once: the file, `.Ok(.None)` when he gave up, or why the window could not show. `.None` while there is none.
+pub fn picked() -> Option<Result<Option<str>, str>> needs { Sys } {
+    if Sys.answered() == 0 { return .None }
+    let buf: Vec<u8> = Vec.filled(65536, 0)
+    let error: u32 = 0
+    let n = Sys.file(mut buf, mut error)
+    if n == -1 { return .None }
+    if n == 0 { return .Some(.Ok(.None)) }
+    if n > 0 { return .Some(.Ok(.Some(std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])))) }
+    .Some(.Err("Win32 error $error"))
+}
+
+// ------------------------------------------------------------------------------- links
+
+const MAX_LEN: u64 = 8192
+
+/// Only `http:`, `https:` and `mailto:` links open; anything else is refused before anything runs. Does not wait for the
+/// browser. Why not, when it is refused.
+pub fn open_url(url: str) -> Result<(), str> needs { Sys } {
+    match check(url) {
+        .Ok(link) => if Sys.open_url(link) != 0 { .Ok(()) } else { .Err("couldn't open the link: no thread for it") }
+        .Err(why) => .Err(why.clone())
+    }
+}
+
+const INVALID: str = "not a valid link"
+
+/// The link to open, trimmed and with a lowercase scheme, or why it can't be.
+priv fn check(raw: str) -> Result<str, str> {
+    let url = raw.trim()
+    if url.is_empty() { return .Err("empty link") }
+    if url.len() > MAX_LEN || has_bad_char(url) || bad_percent(url) { return .Err(INVALID) }
+    let .Some(colon) = place(url, ':') else { return .Err(INVALID) }
+    let written: str = url[0..colon].clone()
+    let scheme = std.text.ascii_lower_str(written)
+    let rest: str = url[colon + 1..].clone()
+    if scheme.is_empty() || !std.text.is_ascii_alpha(scheme.byte(0)) { return .Err(INVALID) }
+    for i in 0..scheme.len() {
+        let c = scheme.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return .Err(INVALID) }
+    }
+    match scheme {
+        "http" | "https" => {
+            if !rest.starts_with("//") { return .Err(INVALID) }
+            let after = rest[2..]
+            let end = after.len()
+            for i in 0..after.len() {
+                let c = after.byte(i)
+                if c == '/' || c == '?' || c == '#' {
+                    end = i
+                    break
+                }
+            }
+            let tail = after[end..]
+            if tail.contains("[") || tail.contains("]") || !valid_authority(after[0..end]) { return .Err(INVALID) }
+        }
+        "mailto" => if rest.is_empty() || rest.starts_with("//") || rest.contains("[") || rest.contains("]") { return .Err(INVALID) }
+        _ => return .Err("links with the $scheme: scheme can't be opened")
+    }
+    .Ok("${scheme}:${rest}")
+}
+
+priv fn place(s: str, c: u8) -> Option<u64> {
+    for i in 0..s.len() { if s.byte(i) == c { return .Some(i) } }
+    .None
+}
+
+priv fn last_place(s: str, c: u8) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..s.len() { if s.byte(i) == c { at = .Some(i) } }
+    at
+}
+
+priv fn has_bad_char(url: str) -> bool {
+    for c in url.chars() {
+        if c < 0x20 || (c >= 0x7f && c < 0xa0) || std.text.is_whitespace(c) { return true }
+        if c == '\\' || c == '"' || c == '<' || c == '>' || c == '`' || c == '^' || c == '{' || c == '|' || c == '}' { return true }
+    }
+    false
+}
+
+priv fn is_hex(c: u8) -> bool { std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn bad_percent(s: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '%' {
+            i += 1
+            continue
+        }
+        if i + 2 >= s.len() || !is_hex(s.byte(i + 1)) || !is_hex(s.byte(i + 2)) || (s.byte(i + 1) == '0' && s.byte(i + 2) == '0') { return true }
+        i += 3
+    }
+    false
+}
+
+priv fn valid_port(port: str) -> bool {
+    if port.is_empty() { return false }
+    let n: u64 = 0
+    for i in 0..port.len() {
+        // As a number is read: a plus before it is one, alone it is not.
+        if i == 0 && port.byte(0) == '+' && port.len() > 1 { continue }
+        if !std.text.is_ascii_digit(port.byte(i)) { return false }
+        n = n * 10 + (port.byte(i) - '0').to_u64()
+        if n > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_authority(authority: str) -> bool {
+    let .Some(at) = last_place(authority, '@') else { return valid_host(authority) }
+    let user = authority[0..at]
+    if user.is_empty() || user.contains("[") || user.contains("]") || user.contains("@") { return false }
+    valid_host(authority[at + 1..])
+}
+
+/// The name or the number of a machine, and its port.
+priv fn valid_host(host_port: str) -> bool {
+    if host_port.starts_with("[") {
+        let .Some(end) = place(host_port, ']') else { return false }
+        let ipv6: view str = host_port[1..end]
+        if ipv6.len() < 2 || !ipv6.contains(":") || ipv6.starts_with(".") || ipv6.contains("..") { return false }
+        for i in 0..ipv6.len() { if !is_hex(ipv6.byte(i)) && ipv6.byte(i) != ':' && ipv6.byte(i) != '.' { return false } }
+        return host_port.len() == end + 1 || (host_port.byte(end + 1) == ':' && valid_port(host_port[end + 2..]))
+    }
+    if host_port.contains("[") || host_port.contains("]") { return false }
+    let colon = place(host_port, ':')
+    let host = host_port[0..colon ?? host_port.len()]
+    if host.is_empty() || host.starts_with(".") || host.contains("..") || host.contains("%") { return false }
+    if colon is .Some(c) { valid_port(host_port[c + 1..]) } else { true }
+}

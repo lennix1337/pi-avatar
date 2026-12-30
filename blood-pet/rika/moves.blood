@@ -1,0 +1,374 @@
+/// What her body does in a game, in the words of `move`: `companion/PROTOCOL.md`, "Corpo livre". `side` is the hand, left 0.
+namespace rika.moves
+
+/// Fingers of a hand that has something round in it, that waits for it, and that plays the cat.
+const CUP: str = r#"{"Index":[24,26,14],"Middle":[26,28,16],"Ring":[28,30,18],"Little":[30,32,18],"Thumb":[6,14,12,26],"spread":9}"#
+const OPEN: str = r#"{"Index":[4,10,6],"Middle":[6,12,8],"Ring":[8,14,8],"Little":[10,14,8],"Thumb":[-6,2,4,6],"spread":15}"#
+const CLAW: str = r#"{"Index":[8,58,40],"Middle":[10,60,42],"Ring":[12,60,42],"Little":[14,58,40],"Thumb":[10,24,20,20],"spread":10}"#
+const FIST: str = r#"{"Index":[70,85,50],"Middle":[74,88,52],"Ring":[76,88,52],"Little":[78,86,50],"Thumb":[26,30,28,14],"spread":0}"#
+
+priv struct Hand { frame: str, wrist: [f32; 3], points: [f32; 3], palm: [f32; 3], fingers: str }
+
+/// What a key says of a hand: nothing, that it is given back, or where it goes.
+priv enum Say {
+    Still
+    Back
+    To(Hand)
+}
+
+priv struct Key {
+    at: f32
+    torso: Option<[f32; 3]> = .None
+    look: Option<[f32; 3]> = .None
+    hips: Option<[f32; 3]> = .None
+    left: Say = .Still
+    right: Say = .Still
+}
+
+/// `near` for the hand of this side, `far` for the other.
+priv fn with(move k: Key, side: u64, move near: Say, move far: Say) -> Key {
+    if side == 0 {
+        k.left = near
+        k.right = far
+    } else {
+        k.left = far
+        k.right = near
+    }
+    k
+}
+
+priv struct Whole { seconds: f32, fades: (f32, f32), looped: bool = false, face: str = "", eyes: str = "" }
+
+priv fn hand(frame: str, wrist: [f32; 3], points: [f32; 3], palm: [f32; 3], fingers: str) -> Say {
+    .To(Hand { frame: frame.clone(), wrist, points, palm, fingers: fingers.clone() })
+}
+
+priv fn put(mut out: str, name: str, v: [f32; 3]) {
+    out.push("\"$name\":[${v[0]},${v[1]},${v[2]}]")
+}
+
+priv fn put_hand(mut out: str, name: str, say: Say) {
+    match say {
+        .Still => {}
+        .Back => out.push(",\"$name\":null")
+        .To(h) => {
+            out.push(",\"$name\":{\"frame\":\"${h.frame}\",")
+            put(mut out, "wrist", h.wrist)
+            out.push(",")
+            put(mut out, "points", h.points)
+            out.push(",")
+            put(mut out, "palm", h.palm)
+            out.push(",\"fingers\":${h.fingers}}")
+        }
+    }
+}
+
+/// The words of a movement, as the brain would send them.
+priv fn words(how: Whole, keys: Vec<Key>) -> str {
+    let out = "{\"seconds\":${how.seconds},\"in\":${how.fades.0},\"out\":${how.fades.1},\"loop\":${how.looped},\"keys\":["
+    for i in 0..keys.len() {
+        let k: view Key = keys[i]
+        out.push(if i > 0 { ",{\"at\":${k.at}" } else { "{\"at\":${k.at}" })
+        if k.torso is .Some(v) {
+            out.push(",")
+            put(mut out, "torso", v)
+        }
+        if k.look is .Some(v) {
+            out.push(",")
+            put(mut out, "look", v)
+        }
+        if k.hips is .Some(v) {
+            out.push(",")
+            put(mut out, "hips", v)
+        }
+        put_hand(mut out, "left", k.left)
+        put_hand(mut out, "right", k.right)
+        out.push("}")
+    }
+    out.push("]")
+    if !how.face.is_empty() { out.push(",\"face\":\"${how.face}\"") }
+    if !how.eyes.is_empty() { out.push(",\"eyes\":${how.eyes}") }
+    out.push("}")
+    out
+}
+
+/// A movement of her own, in the words of `move`.
+pub fn own(text: str) -> rika.free.Move {
+    let said = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    match move rika.free.Move.read(said) {
+        .Ok(way) => way
+        .Err(why) => {
+            assert why == "her own movement"
+            own(text)
+        }
+    }
+}
+
+priv fn act(how: Whole, move keys: Vec<Key>) -> rika.free.Move { own(words(how, keys)) }
+
+/// All of her goes with what she looks at.
+priv fn watching(move way: rika.free.Move) -> rika.free.Move { rika.free.Move.shows(move way, .None, false) }
+
+/// Where her hands already are, for the next movement to go on from there: with the ball before her, and up for it.
+priv fn with_it() -> Say { hand("chest", [0.1, -0.06, 0.24], [-0.35, 0.5, 0.8], [-0.7, 0.25, 0.2], CUP) }
+
+priv fn up_for_it() -> Say { hand("chest", [0.19, -0.08, 0.25], [0.12, 0.85, 0.5], [-0.2, 0.05, 1.0], OPEN) }
+
+priv fn make_over(up: f32, x: f32) -> Say { hand("chest", [x, -0.13 + up, 0.27], [-0.75, 0.0, 0.65], [-0.15, -1.0, -0.1], CUP) }
+priv fn make_under(down: f32, x: f32) -> Say { hand("chest", [x, -0.16 - down, 0.25], [-0.6, -0.05, 0.8], [-0.1, 1.0, 0.0], CUP) }
+
+/// Snow gathers between her hands and she presses it round.
+pub fn make() -> rika.free.Move {
+    act(Whole { seconds: rika.play.MAKE_SEC, fades: (0.22, 0.3), face: "happy" }, [
+        Key { at: 0.32, torso: .Some([9.0, 0.0, 0.0]), look: .Some([17.0, 0.0, 0.0]), hips: .Some([0.0, -3.0, 0.0]), left: make_under(0.05, 0.2), right: make_under(0.05, 0.2) },
+        Key { at: 0.6, torso: .Some([12.0, -5.0, 0.0]), left: make_over(0.12, 0.09), right: make_under(0.05, 0.09) },
+        Key { at: 0.82, torso: .Some([12.0, 5.0, 0.0]), hips: .Some([0.0, -4.0, 0.0]), left: make_under(0.05, 0.09), right: make_over(0.12, 0.09) },
+        Key { at: 1.04, torso: .Some([12.0, -5.0, 0.0]), hips: .Some([0.0, -3.0, 0.0]), left: make_over(0.11, 0.09), right: make_under(0.05, 0.09) },
+        Key { at: 1.26, torso: .Some([11.0, 4.0, 0.0]), hips: .Some([0.0, -4.0, 0.0]), left: make_under(0.05, 0.09), right: make_over(0.12, 0.09) },
+        Key { at: 1.52, torso: .Some([2.0, 0.0, 0.0]), look: .Some([2.0, 0.0, 6.0]), hips: .Some([0.0, 0.0, 0.0]), left: make_under(-0.03, 0.12), right: make_under(-0.03, 0.12) },
+    ])
+}
+
+priv fn offer_out(up: f32) -> Say { hand("chest", [0.24, -0.10 + up, 0.27], [0.1, 0.12, 1.0], [-0.1, 1.0, -0.12], CUP) }
+
+/// It lies in her hand, held out to him, and bobs.
+pub fn offer(side: u64) -> rika.free.Move {
+    let rest = hand("hips", [0.19, 0.075, 0.05], [-0.45, -0.5, 0.7], [-0.9, -0.1, -0.3], FIST)
+    watching(act(Whole { seconds: 2.6, fades: (0.3, 0.35), looped: true, face: "happy" }, [
+        with(Key { at: 0.0, torso: .Some([3.0, 0.0, 0.0]), look: .Some([0.0, 0.0, 5.0]) }, side, offer_out(0.0), rest),
+        with(Key { at: 0.55, torso: .Some([4.0, 0.0, 0.0]), look: .Some([-2.0, 0.0, 7.0]) }, side, offer_out(-0.03), .Still),
+        with(Key { at: 0.75, torso: .Some([2.0, 0.0, 0.0]) }, side, offer_out(0.05), .Still),
+        with(Key { at: 1.1, torso: .Some([4.0, 0.0, 0.0]) }, side, offer_out(-0.02), .Still),
+        with(Key { at: 1.8, torso: .Some([3.0, 0.0, 0.0]), look: .Some([0.0, 0.0, -4.0]) }, side, offer_out(0.01), .Still),
+    ]))
+}
+
+priv fn ready_up(y: f32) -> Say { hand("chest", [0.19, -0.09 + y, 0.25], [0.12, 0.85, 0.5], [-0.2, 0.05, 1.0], OPEN) }
+
+/// Knees bent, hands up, on her toes.
+pub fn ready(fade: f32) -> rika.free.Move {
+    watching(act(Whole { seconds: 0.9, fades: (fade, 0.3), looped: true }, [
+        Key { at: 0.0, torso: .Some([9.0, 0.0, 0.0]), hips: .Some([-1.2, -4.0, 0.0]), left: ready_up(0.02), right: ready_up(-0.01) },
+        Key { at: 0.45, torso: .Some([11.0, 0.0, 0.0]), hips: .Some([1.2, -6.0, 0.0]), left: ready_up(-0.01), right: ready_up(0.02) },
+    ]))
+}
+
+/// A hand on this side of it, a little behind. `s`: 1 for the left.
+priv fn beside(to: rika.V3, r: f32, s: f32, way: rika.V3) -> Say {
+    let wrist = to.add(rika.v3(s * (r + 0.035), 0.0, 0.0)).sub(way.scale(0.085))
+    hand("chest", [wrist.x * s, wrist.y, wrist.z], [way.x * s + 0.05, way.y, way.z], [-0.8, -0.1 * way.y, 0.45], CUP)
+}
+
+/// Both hands to where it will be, `to` in the metres of her chest, in `soon` seconds; then it is pulled in. `late`: they
+/// close on nothing.
+pub fn catch(to: rika.V3, r: f32, soon: f32, late: bool) -> rika.free.Move { act_catch(to, r, soon, late) }
+
+priv fn act_catch(there: rika.V3, r: f32, soon: f32, late: bool) -> rika.free.Move {
+    let to = rika.v3(std.f32.clamp(there.x, -0.5, 0.5), std.f32.clamp(there.y, -0.75, 0.62), std.f32.clamp(there.z, 0.1, 0.42))
+    let way = rika.v3(to.x, to.y + 0.05, to.z + 0.12).unit_or(rika.Z)
+    let r1: f32 = if late { r * 0.3 } else { r }
+    let r2: f32 = if late { 0.0 } else { r }
+    let then = if late { to.sub(way.scale(0.05)) } else { rika.v3(to.x * 0.12, -0.07, 0.25) }
+    let low = std.f32.clamp(-to.y - 0.15, 0.0, 0.5)
+    let side: f32 = to.x * 40.0
+    watching(act(Whole { seconds: soon + 0.85, fades: (std.f32.min(0.1, soon * 0.5), 0.3), face: if late { "surprised" } else { "" } }, [
+        Key { at: 0.0, torso: .Some([9.0, 0.0, 0.0]), hips: .Some([0.0, -5.0, 0.0]), left: up_for_it(), right: up_for_it() },
+        Key { at: soon, torso: .Some([6.0 + 42.0 * low, 0.0, -side * 0.4]), look: .Some([0.0, 0.0, 0.0]), hips: .Some([side * 0.15, -4.0 - 30.0 * low, 0.0]), left: beside(to, r1, 1.0, way), right: beside(to, r1, -1.0, way) },
+        Key { at: soon + 0.16, torso: .Some([14.0, 0.0, 0.0]), hips: .Some([0.0, -7.0, -2.0]), left: beside(then, r2, 1.0, way), right: beside(then, r2, -1.0, way) },
+        Key { at: soon + 0.5, torso: .Some([2.0, 0.0, 0.0]), hips: .Some([0.0, -1.0, 0.0]), left: beside(then, r2, 1.0, way), right: beside(then, r2, -1.0, way) },
+    ]))
+}
+
+priv fn proud_near(x: f32, y: f32) -> Say { hand("chest", [x, y, 0.24], [-0.35, 0.5, 0.8], [-0.7, 0.25, 0.2], CUP) }
+
+/// She shows it off before she sends it back.
+pub fn proud(rally: u32) -> rika.free.Move {
+    let tilt: f32 = if rally % 2 == 0 { 8.0 } else { -8.0 }
+    watching(act(Whole { seconds: 1.8, fades: (0.12, 0.3) }, [
+        Key { at: 0.0, left: with_it(), right: with_it() },
+        Key { at: 0.25, torso: .Some([-2.0, 0.0, 0.0]), look: .Some([-3.0, 0.0, tilt]), hips: .Some([0.0, 0.8, 0.0]), left: proud_near(0.1, -0.03), right: proud_near(0.1, -0.03) },
+        Key { at: 0.7, torso: .Some([1.0, 0.0, 0.0]), look: .Some([0.0, 0.0, -tilt / 2.0]), hips: .Some([0.0, 0.0, 0.0]), left: proud_near(0.1, -0.06), right: proud_near(0.1, -0.06) },
+    ]))
+}
+
+priv fn high_up(y: f32) -> Say { hand("head", [0.12, 0.30 + y, 0.09], [-0.2, 1.0, 0.15], [-0.85, 0.1, 0.35], CUP) }
+
+/// Over her head, with both hands.
+pub fn on_high() -> rika.free.Move {
+    act(Whole { seconds: 1.5, fades: (0.14, 0.35), face: "excited" }, [
+        Key { at: 0.0, left: with_it(), right: with_it() },
+        Key { at: 0.16, torso: .Some([-5.0, 0.0, 0.0]), look: .Some([-9.0, 0.0, 0.0]), left: high_up(0.0), right: high_up(0.0) },
+        Key { at: 0.55, torso: .Some([-3.0, 0.0, 5.0]), look: .Some([-6.0, 0.0, 6.0]), left: high_up(-0.03), right: high_up(0.03) },
+        Key { at: 0.85, torso: .Some([-3.0, 0.0, -5.0]), look: .Some([-6.0, 0.0, -6.0]), left: high_up(0.03), right: high_up(-0.03) },
+    ])
+}
+
+priv fn throw_ahead(x: f32, y: f32) -> Say { hand("chest", [x, y, 0.27], [0.1, 0.35, 0.9], [-0.5, -0.8, 0.1], OPEN) }
+priv fn throw_arm(wrist: [f32; 3], points: [f32; 3], palm: [f32; 3]) -> Say { hand("chest", wrist, points, palm, CUP) }
+
+/// Back, over her head and across: the ball leaves at `RELEASE_SEC`.
+pub fn throw(side: u64) -> rika.free.Move {
+    // Her left is where yaw and roll turn below 0 for a tilt; the right arm swings to her left.
+    let s: f32 = if side == 1 { 1.0 } else { -1.0 }
+    act(Whole { seconds: rika.play.THROW_SEC, fades: (0.12, 0.4) }, [
+        with(Key { at: 0.0 }, side, with_it(), with_it()),
+        with(Key { at: 0.17, torso: .Some([3.0, -12.0 * s, 4.0 * s]), look: .Some([0.0, 14.0 * s, 0.0]), hips: .Some([-1.5 * s, -3.0, 0.0]) }, side, throw_arm([0.27, -0.06, 0.12], [0.3, 0.6, 0.6], [-0.2, 0.9, 0.3]), throw_ahead(0.2, -0.05)),
+        with(Key { at: 0.33, torso: .Some([-7.0, -27.0 * s, 9.0 * s]), look: .Some([-4.0, 26.0 * s, -3.0 * s]), hips: .Some([-4.0 * s, -5.0, -1.0]) }, side, throw_arm([0.31, 0.19, -0.07], [0.25, 0.9, -0.25], [0.05, 0.3, 0.95]), throw_ahead(0.17, 0.1)),
+        with(Key { at: rika.play.RELEASE_SEC, torso: .Some([8.0, 16.0 * s, -5.0 * s]), look: .Some([-2.0, 6.0 * s, 0.0]), hips: .Some([3.0 * s, -2.0, 1.0]) }, side, throw_arm([0.06, 0.40, 0.25], [-0.35, 0.75, 0.55], [-0.45, -0.25, 0.85]), throw_ahead(0.24, -0.12)),
+        with(Key { at: 0.62, torso: .Some([21.0, 30.0 * s, -9.0 * s]), look: .Some([-13.0, 0.0, 3.0 * s]), hips: .Some([5.0 * s, -4.0, 1.0]) }, side, throw_arm([-0.16, -0.02, 0.30], [-0.75, -0.55, 0.35], [-0.3, -0.75, -0.5]), hand("hips", [0.27, 0.06, -0.08], [0.45, -0.75, -0.3], [-0.4, 0.1, -0.9], OPEN)),
+        Key { at: 0.8, torso: .Some([12.0, 17.0 * s, -4.0 * s]), look: .Some([-8.0, 0.0, 0.0]), hips: .Some([2.0 * s, -2.0, 0.0]) },
+    ])
+}
+
+priv fn hope_up(y: f32) -> Say { hand("chest", [0.055, -0.02 + y, 0.23], [-0.25, 0.95, 0.15], [-0.95, 0.0, -0.1], CUP) }
+
+/// Will he catch it?
+pub fn hope() -> rika.free.Move {
+    watching(act(Whole { seconds: 1.1, fades: (0.28, 0.3), looped: true }, [
+        Key { at: 0.0, torso: .Some([2.0, 0.0, 0.0]), hips: .Some([0.0, 2.5, 0.0]), left: hope_up(0.0), right: hope_up(0.0) },
+        Key { at: 0.55, torso: .Some([5.0, 0.0, 0.0]), hips: .Some([0.0, 0.5, 0.0]), left: hope_up(0.03), right: hope_up(0.03) },
+    ]))
+}
+
+priv fn struck_out(y: f32) -> Say { hand("chest", [0.36, -0.12 + y, 0.10], [0.75, -0.25, 0.4], [0.1, -0.9, 0.35], OPEN) }
+priv fn stiff() -> Say { hand("hips", [0.25, 0.02, 0.05], [0.35, -0.85, 0.3], [-0.2, -0.45, -0.85], OPEN) }
+priv fn wipe(x: f32, y: f32) -> Say { hand("head", [0.085 + x, 0.0 + y, 0.17], [-0.45, 0.85, -0.1], [-0.35, 0.0, -0.95], CUP) }
+priv fn shake(at: f32, s: f32) -> Key { Key { at, look: .Some([9.0, 34.0 * s, 5.0 * s]), torso: .Some([9.0, 8.0 * s, 0.0]) } }
+
+/// Snow in her face; `from`: the way the ball was going. She freezes, shakes it off and wipes the rest.
+pub fn struck(from: f32) -> rika.free.Move {
+    let lids = "[[0,0,0],[0.05,1,1],[0.34,1,1],[0.42,0.35,0.35],[0.6,0.35,0.35],[0.7,1,1],[2.0,1,1],[2.15,0,0]]"
+    act(Whole { seconds: 2.75, fades: (0.1, 0.4), face: "surprised", eyes: lids }, [
+        Key { at: 0.09, torso: .Some([-15.0, 10.0 * from, -8.0 * from]), look: .Some([-24.0, 12.0 * from, -10.0 * from]), hips: .Some([2.5 * from, -3.0, -4.0]), left: struck_out(0.12), right: struck_out(0.12) },
+        Key { at: 0.36, torso: .Some([-3.0, 0.0, 0.0]), look: .Some([2.0, 0.0, 0.0]), hips: .Some([0.0, -2.0, -1.0]), left: stiff(), right: stiff() },
+        Key { at: 0.66, torso: .Some([4.0, 0.0, 0.0]), look: .Some([5.0, 0.0, 0.0]), hips: .Some([0.0, -4.0, 0.0]) },
+        shake(0.79, 1.0),
+        shake(0.92, -1.0),
+        shake(1.05, 1.0),
+        shake(1.18, -1.0),
+        shake(1.32, 0.7),
+        Key { at: 1.62, torso: .Some([7.0, 0.0, 0.0]), look: .Some([9.0, 0.0, 4.0]), hips: .Some([0.0, -2.0, 0.0]), left: wipe(0.0, 0.0), right: wipe(0.0, 0.0) },
+        Key { at: 1.84, look: .Some([9.0, 0.0, -4.0]), left: wipe(0.045, -0.05), right: wipe(0.045, -0.05) },
+        Key { at: 2.04, look: .Some([6.0, 0.0, 3.0]), left: wipe(0.0, 0.01), right: wipe(0.0, 0.01) },
+        Key { at: 2.35, torso: .Some([0.0, 0.0, 0.0]), look: .Some([-3.0, 0.0, 0.0]), hips: .Some([0.0, 0.0, 0.0]), left: .Back, right: .Back },
+    ])
+}
+
+/// Down to the floor beside her for it, and up again.
+pub fn pick_up(side: u64) -> rika.free.Move {
+    let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+    let knee = hand("hips", [0.13, -0.22, 0.22], [-0.3, -0.7, 0.6], [-0.2, -0.6, -0.8], OPEN)
+    // Longer than she needs: with the ball in both hands her arms stay up until the next movement takes it.
+    act(Whole { seconds: 1.7, fades: (0.16, 0.35) }, [
+        with(Key { at: rika.play.PICK_SEC - 0.04, torso: .Some([44.0, 0.0, -9.0 * s]), look: .Some([-8.0, 14.0 * s, 0.0]), hips: .Some([6.0 * s, -36.0, -6.0]) }, side, hand("chest", [0.13, -0.52, 0.30], [0.15, -0.9, 0.4], [-0.6, -0.1, 0.8], CUP), knee),
+        with(Key { at: rika.play.PICK_SEC + 0.4, torso: .Some([4.0, 0.0, 0.0]), look: .Some([2.0, 0.0, 0.0]), hips: .Some([0.0, -2.0, 0.0]) }, side, with_it(), with_it()),
+    ])
+}
+
+// ----------------------------------------------------------------------------------- his pointer
+
+priv fn paw(y: f32) -> Say { hand("chest", [0.12, 0.01 + y, 0.25], [-0.05, 0.55, 0.8], [-0.1, -0.55, 0.8], CLAW) }
+
+/// Low, hands before her like a cat, her hips from side to side.
+pub fn stalk() -> rika.free.Move {
+    watching(act(Whole { seconds: 0.72, fades: (0.3, 0.3), looped: true }, [
+        Key { at: 0.0, torso: .Some([17.0, 0.0, 3.0]), hips: .Some([-3.2, -10.0, -2.0]), left: paw(0.0), right: paw(-0.03) },
+        Key { at: 0.36, torso: .Some([17.0, 0.0, -3.0]), hips: .Some([3.2, -10.0, -2.0]), left: paw(-0.03), right: paw(0.0) },
+    ]))
+}
+
+/// A quick hand to it.
+pub fn swat(side: u64) -> rika.free.Move {
+    let far = hand("chest", [0.15, -0.02, 0.22], [-0.05, 0.6, 0.75], [-0.1, -0.5, 0.8], CLAW)
+    let way = act(Whole { seconds: 0.75, fades: (0.11, 0.3) }, [
+        with(Key { at: 0.12, torso: .Some([6.0, 0.0, 0.0]), hips: .Some([0.0, 1.5, 1.0]) }, side, hand("chest", [0.2, 0.05, 0.3], [0.1, 0.4, 0.9], [-0.2, -0.6, 0.7], CLAW), far),
+        Key { at: 0.5, torso: .Some([9.0, 0.0, 0.0]), hips: .Some([0.0, -4.0, 0.0]) },
+    ])
+    rika.free.Move.shows(move way, .Some(side), true)
+}
+
+/// She has it, or so it looks: her hand stays closed on it, and she is very pleased.
+pub fn keep(side: u64) -> rika.free.Move {
+    let other = hand("chest", [0.07, 0.04, 0.24], [-0.4, 0.8, 0.3], [-0.6, -0.2, 0.7], FIST)
+    let way = act(Whole { seconds: 3.0, fades: (0.12, 0.35), face: "excited" }, [
+        with(Key { at: 0.12, torso: .Some([4.0, 0.0, 0.0]), hips: .Some([0.0, 1.5, 0.0]) }, side, hand("chest", [0.2, 0.05, 0.3], [0.1, 0.4, 0.9], [-0.2, -0.6, 0.7], FIST), other),
+        Key { at: 0.5, look: .Some([0.0, 0.0, 8.0]), hips: .Some([0.0, 0.0, 0.0]) },
+        Key { at: 1.0, look: .Some([0.0, 0.0, -5.0]), hips: .Some([0.0, 1.5, 0.0]) },
+        Key { at: 1.6, look: .Some([0.0, 0.0, 6.0]), hips: .Some([0.0, 0.0, 0.0]) },
+    ])
+    rika.free.Move.shows(move way, .Some(side), true)
+}
+
+priv fn empty(x: f32) -> Say { hand("chest", [x, -0.07, 0.27], [-0.3, 0.15, 0.95], [-0.3, 0.95, 0.0], OPEN) }
+
+/// It got away.
+pub fn gone() -> rika.free.Move {
+    watching(act(Whole { seconds: 0.95, fades: (0.14, 0.3), face: "surprised" }, [
+        Key { at: 0.18, torso: .Some([4.0, 0.0, 0.0]), look: .Some([-4.0, 0.0, 7.0]), hips: .Some([0.0, 0.0, 0.0]), left: empty(0.12), right: empty(0.12) },
+        Key { at: 0.6, torso: .Some([6.0, 0.0, 0.0]), look: .Some([3.0, 0.0, -5.0]), left: empty(0.14), right: empty(0.14) },
+    ]))
+}
+
+priv fn limp(y: f32) -> Say { hand("hips", [0.27, 0.05 + y, 0.08], [0.5, -0.7, 0.4], [-0.1, -0.7, -0.6], OPEN) }
+
+/// Round and round he went: her head goes on alone. `way`: -1 or 1.
+pub fn reel(way: f32) -> rika.free.Move {
+    let lids = "[[0,0,0],[0.3,0.45,0.45],[1.7,0.6,0.6],[2.0,0.2,0.2]]"
+    let keys: Vec<Key> = []
+    for i in 0..9u64 {
+        let (s, c) = std.f32.sin_cos(1.45 * i.to_f32() * way)
+        keys.push(Key { at: 0.25 + 0.19 * i.to_f32(), look: .Some([15.0 * s, 10.0 * c, 19.0 * c]), torso: .Some([7.0 * s, 0.0, 8.0 * c]), hips: .Some([4.0 * c, -3.0, 0.0]), left: limp(0.05 * s), right: limp(-0.05 * s) })
+    }
+    act(Whole { seconds: 2.0, fades: (0.25, 0.3), face: "confused", eyes: lids }, move keys)
+}
+
+priv fn pant_knee() -> Say { hand("hips", [0.12, -0.24, 0.21], [-0.15, -0.75, 0.6], [-0.1, -0.7, -0.7], OPEN) }
+priv fn puff(at: f32, up: f32) -> Key { Key { at, torso: .Some([36.0 - up, 0.0, 0.0]), look: .Some([-20.0 + up * 0.5, 0.0, 3.0]), hips: .Some([0.0, -13.0, -7.0]), left: pant_knee(), right: pant_knee() } }
+
+/// Out of breath, hands on her knees.
+pub fn pant() -> rika.free.Move {
+    let lids = "[[0,0,0],[0.4,0.7,0.7],[2.3,0.7,0.7],[2.6,0,0]]"
+    act(Whole { seconds: 3.0, fades: (0.35, 0.5), face: "happy", eyes: lids }, [
+        puff(0.45, 0.0),
+        puff(0.75, 6.0),
+        puff(1.05, 0.0),
+        puff(1.35, 6.0),
+        puff(1.65, 0.0),
+        puff(1.95, 5.0),
+        Key { at: 2.45, torso: .Some([-3.0, 0.0, 0.0]), look: .Some([-4.0, 0.0, 0.0]), hips: .Some([0.0, 0.0, 0.0]), left: .Back, right: .Back },
+    ])
+}
+
+// ------------------------------------------------------------------------------------- his file
+
+priv fn receive_out(y: f32) -> Say { hand("chest", [0.15, -0.09 + y, 0.33], [-0.1, 0.2, 1.0], [-0.35, 0.9, -0.1], OPEN) }
+
+/// Both arms out for what he brings.
+pub fn receive() -> rika.free.Move {
+    watching(act(Whole { seconds: 0.9, fades: (0.22, 0.3), looped: true, face: "excited" }, [
+        Key { at: 0.0, torso: .Some([7.0, 0.0, 0.0]), hips: .Some([0.0, 1.8, 0.0]), left: receive_out(0.0), right: receive_out(0.0) },
+        Key { at: 0.45, torso: .Some([9.0, 0.0, 0.0]), hips: .Some([0.0, 0.0, 0.0]), left: receive_out(0.03), right: receive_out(0.03) },
+    ]))
+}
+
+priv fn hug_arm(x: f32, y: f32) -> Say { hand("chest", [x, y, 0.215], [-0.92, 0.12, 0.30], [-0.15, 0.25, -0.95], CUP) }
+
+/// A sheet against her chest, in both arms.
+pub fn hug() -> rika.free.Move {
+    act(Whole { seconds: 6.0, fades: (0.35, 0.35), looped: true }, [
+        Key { at: 0.0, torso: .Some([-1.0, 0.0, 0.0]), left: hug_arm(0.085, -0.20), right: hug_arm(0.085, -0.135) },
+        Key { at: 3.0, torso: .Some([0.0, 0.0, 1.0]), left: hug_arm(0.085, -0.195), right: hug_arm(0.085, -0.13) },
+    ])
+}
+
+priv fn back_out(x: f32, z: f32) -> Say { hand("chest", [x, -0.06, z], [-0.1, 0.25, 1.0], [-0.4, 0.85, -0.1], OPEN) }
+
+/// Here it is: out to him, and let go at `parcel.LET_GO_SEC`.
+pub fn hand_back() -> rika.free.Move {
+    watching(act(Whole { seconds: 1.5, fades: (0.2, 0.4), face: "happy" }, [
+        Key { at: 0.22, torso: .Some([-2.0, 0.0, 0.0]), left: back_out(0.13, 0.22), right: back_out(0.13, 0.22) },
+        Key { at: 0.5, torso: .Some([10.0, 0.0, 0.0]), look: .Some([0.0, 0.0, 6.0]), hips: .Some([0.0, 1.5, 0.0]), left: back_out(0.13, 0.38), right: back_out(0.13, 0.38) },
+        Key { at: 0.85, torso: .Some([8.0, 0.0, 0.0]), look: .Some([0.0, 0.0, 8.0]), left: back_out(0.18, 0.36), right: back_out(0.18, 0.36) },
+    ]))
+}
+

@@ -1,0 +1,171 @@
+/// The snowball in the air: gravity, bounces and what breaks it. All of it in desktop pixels, in steps that are always as
+/// long, so that a throw is the same on a slow screen and on a fast one.
+namespace rika.ball
+
+pub const STEP: f32 = 1.0 / 240.0
+/// In points, as every other length and speed here until the scale of the screen turns it into pixels.
+pub const RADIUS: f32 = 13.0
+/// Snow gives most of a hit away.
+const BOUNCE: f32 = 0.44
+/// Along what it hits.
+const SLIDE: f32 = 0.84
+/// Slower than this it stays where it lands.
+const SETTLE: f32 = 70.0
+const BREAK: f32 = 1480.0
+const ROLL: f32 = 380.0
+/// Of a throw of his.
+pub const FASTEST: f32 = 3000.0
+
+
+priv fn origin() -> (f32, f32) { (0.0, 0.0) }
+
+/// What it can hit: the floor and the sides of her screen, and the edges of windows that are in sight.
+pub struct Walls {
+    pub floor: f32 = 0.0
+    pub left: f32 = 0.0
+    pub right: f32 = 0.0
+    pub windows: Vec<(rika.Rect, [bool; 2])> = []
+}
+
+pub fn Walls.new(bounds: rika.Rect, work: rika.Rect, windows: Vec<rika.pet_state.WindowCandidate>) -> Walls {
+    let all: Vec<(rika.Rect, [bool; 2])> = []
+    for w in windows { all.push((w.rect, w.sides)) }
+    Walls { floor: work.bottom().to_f32(), left: bounds.x.to_f32(), right: bounds.right().to_f32(), windows: all }
+}
+
+@derive(Copy)
+pub enum Hit {
+    /// `out`: away from what it hit. `hard`: from 0 to 1, where it breaks.
+    Bounce { out: (f32, f32), hard: f32 }
+    Broke { out: (f32, f32) }
+}
+
+@derive(Copy)
+pub struct Ball {
+    pub at: (f32, f32) = origin()
+    /// Where it was one step ago: a frame falls between the two.
+    pub was: (f32, f32) = origin()
+    pub v: (f32, f32) = origin()
+    /// How it is turned, in radians, and how fast it turns.
+    pub turn: f32 = 0.0
+    pub spin: f32 = 0.0
+    /// How flat it is along `squash_way`: below 0 it is drawn out.
+    pub squash: f32 = 0.0
+    pub squash_way: (f32, f32) = origin()
+    pub squash_speed: f32 = 0.0
+    pub rests: bool = false
+}
+
+pub fn Ball.speed(b: Ball) -> f32 { std.f32.hypot(b.v.0, b.v.1) }
+
+/// Something pressed it from this side.
+pub fn Ball.press(mut b: Ball, way: (f32, f32), hard: f32) {
+    b.squash_way = way
+    b.squash_speed = std.f32.max(b.squash_speed, 7.0 * std.f32.clamp(hard, 0.0, 1.0))
+}
+
+/// It gives way and comes back, a little past what it was.
+pub fn Ball.settle(mut b: Ball) {
+    b.squash_speed += (-900.0 * b.squash - 34.0 * b.squash_speed) * STEP
+    b.squash += b.squash_speed * STEP
+}
+
+/// One step of `STEP` seconds. `scale`: pixels in a point.
+pub fn Ball.step(mut b: Ball, walls: Walls, scale: f32) -> Option<Hit> {
+    b.was = b.at
+    b.settle()
+    if b.rests { return .None }
+    let g: f32 = rika.pet_state.GRAVITY_DIP * scale
+    let r: f32 = RADIUS * scale
+    b.at = (b.at.0 + b.v.0 * STEP, b.at.1 + (b.v.1 * STEP + 0.5 * g * STEP * STEP))
+    b.v = (b.v.0, b.v.1 + g * STEP)
+    b.turn += b.spin * STEP
+
+    let was = b.was
+    let at = b.at
+    let v = b.v
+    let ground: Option<f32> = if at.1 + r >= walls.floor && v.1 > 0.0 { .Some(walls.floor) } else { .None }
+    let side: Option<(f32, f32)> = .None
+    if at.0 - r <= walls.left && v.0 < 0.0 {
+        side = .Some((walls.left + r, 1.0))
+    } else if at.0 + r >= walls.right && v.0 > 0.0 {
+        side = .Some((walls.right - r, -1.0))
+    }
+    // An edge is only there for what comes from outside: over a window it flies in front of it.
+    for one in walls.windows {
+        let w = one.0
+        let sides = one.1
+        let left = w.x.to_f32()
+        let right = w.right().to_f32()
+        let top = w.y.to_f32()
+        let bottom = w.bottom().to_f32()
+        if v.1 > 0.0 && was.1 + r <= top + 0.6 && at.1 + r >= top && at.0 > left && at.0 < right {
+            ground = .Some(if ground is .Some(y) { std.f32.min(y, top) } else { top })
+        } else if at.1 > top && at.1 < bottom {
+            if sides[0] && v.0 > 0.0 && was.0 + r <= left + 0.6 && at.0 + r >= left {
+                side = .Some((left - r, -1.0))
+            } else if sides[1] && v.0 < 0.0 && was.0 - r >= right - 0.6 && at.0 - r <= right {
+                side = .Some((right + r, 1.0))
+            }
+        }
+    }
+
+    let hit: Option<((f32, f32), f32)> = .None
+    if side is .Some(s) {
+        let out = s.1
+        let speed = b.v.0.abs()
+        b.at = (s.0, b.at.1)
+        b.v = (out * speed * BOUNCE, b.v.1 * SLIDE)
+        b.spin = -out * b.v.1 / r * 0.6
+        hit = .Some(((out, 0.0), speed))
+    }
+    if ground is .Some(y) {
+        b.at = (b.at.0, y - r)
+        let speed = b.v.1
+        if speed < SETTLE * scale {
+            // It rolls, and comes to rest.
+            let slower: f32 = ROLL * scale * STEP
+            b.v = (b.v.0 - std.f32.clamp(b.v.0, -slower, slower), 0.0)
+            b.spin = b.v.0 / r
+            b.rests = b.v.0 == 0.0
+        } else {
+            b.v = (b.v.0 * SLIDE, -speed * BOUNCE)
+            b.spin = b.v.0 / r
+            hit = .Some(((0.0, -1.0), speed))
+        }
+    }
+    let .Some(h) = hit else { return .None }
+    let hard: f32 = h.1 / (BREAK * scale)
+    b.press(h.0, 0.25 + hard)
+    .Some(if hard >= 1.0 { Hit.Broke(h.0) } else { Hit.Bounce { out: h.0, hard } })
+}
+
+/// Where it is between two steps.
+pub fn Ball.seen(b: Ball, part: f32) -> (f32, f32) { (b.was.0 + (b.at.0 - b.was.0) * part, b.was.1 + (b.at.1 - b.was.1) * part) }
+
+/// Held still.
+pub fn Ball.hold(mut b: Ball, at: (f32, f32)) {
+    b.at = at
+    b.was = at
+    b.v = (0.0, 0.0)
+    b.rests = false
+}
+
+/// Where it goes from here: when, where and how fast, until it breaks, rests or `seconds` have gone by.
+pub fn way(from: Ball, walls: Walls, scale: f32, seconds: f32) -> Vec<(f32, (f32, f32), (f32, f32))> {
+    let ball = from
+    let steps: u64 = (seconds / STEP).to_u64()
+    let out: Vec<(f32, (f32, f32), (f32, f32))> = Vec.with_capacity(steps / 4 + 1)
+    out.push((0.0, ball.at, ball.v))
+    for i in 1..=steps {
+        if ball.step(walls, scale) is .Some(.Broke(_)) { break }
+        if i % 4 == 0 { out.push((i.to_f32() * STEP, ball.at, ball.v)) }
+        if ball.rests { break }
+    }
+    out
+}
+
+/// The speed that takes it from one place to another in so many seconds.
+pub fn aimed(from: (f32, f32), to: (f32, f32), seconds: f32, scale: f32) -> (f32, f32) {
+    ((to.0 - from.0) / seconds, (to.1 - from.1) / seconds - 0.5 * rika.pet_state.GRAVITY_DIP * scale * seconds)
+}

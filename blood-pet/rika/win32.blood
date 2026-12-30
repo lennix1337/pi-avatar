@@ -1,0 +1,488 @@
+/// Minimal Windows platform helpers: Per-Monitor V2 DPI awareness, exact monitor work area in
+/// physical pixels, live per-frame window verification (exists, visible, not minimized, not
+/// cloaked, not occluded, current DWM bounds), cursor position, WS_EX_TOOLWINDOW, 1 ms timer
+/// resolution, and process Working Set.
+namespace rika.win32
+
+/// `win/win32.c`. A window, a monitor: its handle, 0 for none. A rectangle: left, top, right, bottom.
+shareable extern service Sys {
+    fn no_stderr() -> i32 = "rk_win32_no_stderr"
+    fn stderr_to(path: [u8]) -> i32 = "rk_win32_stderr_to"
+    fn dpi_aware() = "rk_win32_dpi_aware"
+    fn timer_begin() -> i32 = "rk_win32_timer_begin"
+    fn timer_end() = "rk_win32_timer_end"
+    fn pid() -> u32 = "rk_win32_pid"
+    fn working_set() -> u64 = "rk_win32_working_set"
+    fn only_one(name: [u8], show: [u8]) -> i32 = "rk_win32_only_one"
+    fn asked() -> i32 = "rk_win32_asked"
+    fn system_dpi() -> u32 = "rk_win32_system_dpi"
+    fn monitor_at(x: i32, y: i32, primary: i32) -> u64 = "rk_win32_monitor_at"
+    fn monitor_of(window: u64) -> u64 = "rk_win32_monitor_of"
+    fn monitor_info(monitor: u64, @ptr mut bounds: [i32], @ptr mut work: [i32]) -> i32 = "rk_win32_monitor_info"
+    fn monitor_dpi(monitor: u64) -> u32 = "rk_win32_monitor_dpi"
+    fn work_area(@ptr mut out: [i32]) -> i32 = "rk_win32_work_area"
+    fn refresh(mut period: u64, mut vblank: u64, mut now: i64, mut per_sec: i64) -> i32 = "rk_win32_refresh"
+    fn last_input(mut at: u32) -> i32 = "rk_win32_last_input"
+    fn tick() -> u32 = "rk_win32_tick"
+    fn hour() -> u32 = "rk_win32_hour"
+    fn file_time() -> u64 = "rk_win32_file_time"
+    fn cursor(mut x: i32, mut y: i32) -> i32 = "rk_win32_cursor"
+    fn pressed() -> i32 = "rk_win32_pressed"
+    fn foreground() -> u64 = "rk_win32_foreground"
+    fn above(window: u64) -> u64 = "rk_win32_above"
+    fn below(window: u64) -> u64 = "rk_win32_below"
+    fn is_window(window: u64) -> i32 = "rk_win32_is_window"
+    fn visible(window: u64) -> i32 = "rk_win32_visible"
+    fn iconic(window: u64) -> i32 = "rk_win32_iconic"
+    fn cloaked(window: u64) -> i32 = "rk_win32_cloaked"
+    fn owner(window: u64, mut pid: u32) -> u32 = "rk_win32_owner"
+    fn style(window: u64) -> u32 = "rk_win32_style"
+    fn ex_style(window: u64) -> u32 = "rk_win32_ex_style"
+    fn frame(window: u64, @ptr mut out: [i32]) -> i32 = "rk_win32_frame"
+    fn class(window: u64, most: i32, mut out: [u8]) -> u32 = "rk_win32_class"
+    fn title(window: u64, mut out: [u8]) -> u32 = "rk_win32_title"
+    fn typing(thread: u32, mut focus: u64, mut within: u64, @ptr mut caret: [i32]) -> i32 = "rk_win32_typing"
+    fn to_screen(window: u64, mut x: i32, mut y: i32) = "rk_win32_to_screen"
+    fn windows(mut out: [u64]) -> u32 = "rk_win32_windows"
+    fn named(title: [u8]) -> u64 = "rk_win32_named"
+    fn process(pid: u32, mut path: [u8], mut memory: u64) -> i32 = "rk_win32_process"
+    fn processes(mut out: [u32]) -> u32 = "rk_win32_processes"
+    fn memory_load() -> u32 = "rk_win32_memory_load"
+    fn disk_free() -> u64 = "rk_win32_disk_free"
+    fn listener(path: [u8], i: u32, mut name: [u8], mut began: u64, mut stopped: u64) -> i32 = "rk_win32_listener"
+    fn copy(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, smooth: i32, mut out: [u8]) -> i32 = "rk_win32_copy"
+    fn wheel() -> i32 = "rk_win32_wheel"
+    fn tool_window(window: u64) = "rk_win32_tool_window"
+    fn place(window: u64, x: i32, y: i32, w: i32, h: i32, with_frame: i32) = "rk_win32_place"
+}
+
+const WS_CHILD: u32 = 0x4000_0000
+const WS_DISABLED: u32 = 0x0800_0000
+const WS_CAPTION: u32 = 0x00c0_0000
+const WS_EX_TRANSPARENT: u32 = 0x20
+const WS_EX_TOOLWINDOW: u32 = 0x80
+const ES_PASSWORD: u32 = 0x20
+
+const EXCLUDED_CLASSES: [str; 13] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "#32768",
+    "tooltips_class32",
+    "Windows.UI.Core.CoreWindow",
+    "TaskListThumbnailWnd",
+    "ForegroundStaging",
+    "MultitaskingViewFrame",
+    "Xaml_WindowedPopupClass",
+    "TopLevelWindowForOverflowXamlIsland",
+]
+
+/// See `front_window`.
+pub struct FrontWindow {
+    pub id: u64
+    pub rect: rika.Rect
+    pub title: str
+    pub program: str
+    pub game: bool
+    /// He is typing a password in it.
+    pub secret: bool
+}
+
+/// Started without a console, what she reports would be lost: it goes to `%APPDATA%/pi-avatar/pet.log`, one per run.
+pub fn keep_errors() needs { Sys, std.sys.Env } {
+    if Sys.no_stderr() == 0 { return }
+    let .Some(folder) = std.sys.Env.var("APPDATA") else { return }
+    let _ = Sys.stderr_to("${folder}/pi-avatar/pet.log")
+}
+
+/// Requests Per-Monitor V2 DPI awareness early at startup so initial monitor work-area
+/// queries return real physical coordinates before any window is made.
+pub fn ensure_dpi_awareness() needs { Sys } { Sys.dpi_aware() }
+
+/// Requests 1 ms Windows timer resolution while alive so 60 FPS waits fire accurately.
+pub linear struct TimerResolutionGuard { priv active: bool }
+
+pub fn TimerResolutionGuard.acquire_1ms() -> TimerResolutionGuard needs { Sys } { TimerResolutionGuard { active: Sys.timer_begin() != 0 } }
+
+pub fn TimerResolutionGuard.release(move g: TimerResolutionGuard) needs { Sys } {
+    let TimerResolutionGuard { active } = g
+    if active { Sys.timer_end() }
+}
+
+/// `std::process::id()`
+pub fn my_pid() -> u32 needs { Sys } { Sys.pid() }
+
+pub fn process_working_set_mb() -> f64 needs { Sys } { Sys.working_set().to_f64() / (1024.0 * 1024.0) }
+
+priv fn system_scale_factor() -> f64 needs { Sys } {
+    let dpi = Sys.system_dpi()
+    if dpi > 0 { dpi.to_f64() / 96.0 } else { 1.0 }
+}
+
+priv fn monitor_scale_factor(monitor: u64) -> f64 needs { Sys } {
+    let dpi = Sys.monitor_dpi(monitor)
+    if dpi > 0 { dpi.to_f64() / 96.0 } else { system_scale_factor() }
+}
+
+priv fn rect_from_win32(r: [i32; 4]) -> rika.Rect {
+    rika.Rect { x: r[0], y: r[1], width: std.num.max(r[2] - r[0], 0), height: std.num.max(r[3] - r[1], 0) }
+}
+
+/// The monitor nearest to a desktop point: its handle, its bounds, its work area and its scale.
+pub fn point_monitor(x: i32, y: i32) -> Option<(i64, rika.Rect, rika.Rect, f64)> needs { Sys } { monitor_info(Sys.monitor_at(x, y, 0)) }
+
+priv fn monitor_info(monitor: u64) -> Option<(i64, rika.Rect, rika.Rect, f64)> needs { Sys } {
+    let bounds: [i32; 4] = [0; 4]
+    let work: [i32; 4] = [0; 4]
+    if Sys.monitor_info(monitor, mut bounds, mut work) == 0 { return .None }
+    .Some((monitor.to_i64(), rect_from_win32(bounds), rect_from_win32(work), monitor_scale_factor(monitor)))
+}
+
+/// Returns `(work_area_physical_px, dpi_scale)` for the monitor containing `(screen_x, screen_y)`.
+pub fn monitor_work_area_and_scale_at(screen_x: i32, screen_y: i32) -> (rika.Rect, f64) needs { Sys } {
+    if monitor_info(Sys.monitor_at(screen_x, screen_y, 0)) is .Some(m) { return (m.2, m.3) }
+    primary_work_area()
+}
+
+/// Returns `(primary_work_area_physical_px, primary_dpi_scale)`.
+pub fn primary_work_area() -> (rika.Rect, f64) needs { Sys } {
+    if monitor_info(Sys.monitor_at(0, 0, 1)) is .Some(m) { return (m.2, m.3) }
+    let scale = system_scale_factor()
+    let r: [i32; 4] = [0, 0, 1280, 720]
+    if Sys.work_area(mut r) != 0 { return (rect_from_win32(r), scale) }
+    (rika.Rect { x: 0, y: 0, width: 1280, height: 720 }, scale)
+}
+
+/// The screen's refresh: its period and how long ago one began, in seconds.
+pub fn refresh() -> Option<(f64, f64)> needs { Sys } {
+    let period: u64 = 0
+    let vblank: u64 = 0
+    let now: i64 = 0
+    let per_sec: i64 = 0
+    if Sys.refresh(mut period, mut vblank, mut now, mut per_sec) == 0 { return .None }
+    .Some((period.to_f64() / per_sec.to_f64(), (now - vblank.to_i64()).to_f64() / per_sec.to_f64()))
+}
+
+/// Aggregate idle time on this session and local hour; never receives input events.
+pub fn local_idle_and_hour() -> Option<(u32, u16)> needs { Sys } {
+    let last: u32 = 0
+    if Sys.last_input(mut last) == 0 { return .None }
+    let elapsed = Sys.tick().wrapping_sub(last)
+    .Some((if elapsed <= 0x7fff_ffff { elapsed / 1000 } else { 0 }, Sys.hour().to_u16()))
+}
+
+pub fn cursor_position_px() -> Option<(i32, i32)> needs { Sys } {
+    let x: i32 = 0
+    let y: i32 = 0
+    if Sys.cursor(mut x, mut y) != 0 { .Some((x, y)) } else { .None }
+}
+
+priv fn window_extended_rect(window: u64) -> Option<rika.Rect> needs { Sys } {
+    let r: [i32; 4] = [0; 4]
+    if Sys.frame(window, mut r) == 0 { return .None }
+    let rect = rect_from_win32(r)
+    if rect.width > 0 && rect.height > 0 { .Some(rect) } else { .None }
+}
+
+priv fn is_excluded_window_class(window: u64) -> bool needs { Sys } {
+    let buf: [u8; 384] = [0; 384]
+    let len = Sys.class(window, 128, mut buf).to_u64()
+    if len == 0 { return false }
+    for i in 0..EXCLUDED_CLASSES.len() {
+        if same(buf[0..len], EXCLUDED_CLASSES[i]) { return true }
+    }
+    false
+}
+
+priv fn same(a: [u8], b: [u8]) -> bool { a.eq(b) }
+
+priv fn is_occluded(window: u64, probe_x: i32, probe_y: i32, ignore_pid: u32) -> bool needs { Sys } {
+    let cur = Sys.above(window)
+    let steps: u32 = 0
+    while cur != 0 && steps < 128 {
+        steps += 1
+        if Sys.visible(cur) != 0 && Sys.iconic(cur) == 0 {
+            let pid: u32 = 0
+            let _ = Sys.owner(cur, mut pid)
+            if ignore_pid == 0 || pid != ignore_pid {
+                let is_overlay = (Sys.ex_style(cur) & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) != 0
+                if !is_overlay && Sys.cloaked(cur) == 0 && !is_excluded_window_class(cur) {
+                    if window_extended_rect(cur) is .Some(r) && probe_x >= r.x && probe_x <= r.right() && probe_y >= r.y && probe_y <= r.bottom() { return true }
+                }
+            }
+        }
+        cur = Sys.above(cur)
+    }
+    false
+}
+
+priv fn unseen(id: u64, exists: bool, visible: bool, minimized: bool, cloaked: bool) -> rika.pet_state.WindowCandidate {
+    rika.pet_state.WindowCandidate { id, rect: rika.Rect {}, exists, visible, minimized, cloaked, occluded: false, sides: [true, true] }
+}
+
+priv fn inspect_hwnd(window: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Sys } {
+    if window == 0 { return .None }
+    if Sys.is_window(window) == 0 { return .Some(unseen(window, false, false, false, false)) }
+    let pid: u32 = 0
+    let _ = Sys.owner(window, mut pid)
+    if ignore_pid != 0 && pid == ignore_pid { return .None }
+    if (Sys.style(window) & (WS_CHILD | WS_DISABLED)) != 0 || (Sys.ex_style(window) & WS_EX_TOOLWINDOW) != 0 { return .None }
+    if is_excluded_window_class(window) { return .None }
+    let visible = Sys.visible(window) != 0
+    let minimized = Sys.iconic(window) != 0
+    let cloaked = Sys.cloaked(window) != 0
+    if !visible || minimized || cloaked { return .Some(unseen(window, true, visible, minimized, cloaked)) }
+    let .Some(rect) = window_extended_rect(window) else { return .None }
+    let px = std.num.clamp(probe_x ?? rect.x + rect.width / 2, rect.x + 2, std.num.max(rect.right() - 2, rect.x + 2))
+    let occluded = is_occluded(window, px, rect.y + 4, ignore_pid)
+    .Some(rika.pet_state.WindowCandidate {
+        id: window, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded
+        sides: [side_in_sight(window, rect, rect.x + 3, ignore_pid), side_in_sight(window, rect, rect.right() - 3, ignore_pid)]
+    })
+}
+
+const ALONG_A_SIDE: [f32; 4] = [0.02, 0.35, 0.65, 0.95]
+
+/// Both ends of a side and its middle: what she would climb has to be in sight.
+priv fn side_in_sight(window: u64, rect: rika.Rect, x: i32, ignore_pid: u32) -> bool needs { Sys } {
+    for i in 0..ALONG_A_SIDE.len() {
+        if is_occluded(window, x, rect.y + (rect.height.to_f32() * ALONG_A_SIDE[i]).to_i32(), ignore_pid) { return false }
+    }
+    true
+}
+
+/// Fast per-frame verification of a single tracked HWND.
+pub fn query_window_candidate(id: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Sys } { inspect_hwnd(id, ignore_pid, probe_x) }
+
+/// How much of the top edge of a window is in sight around `x`: from where to where.
+pub fn edge_in_sight(id: u64, ignore_pid: u32, x: i32) -> Option<(i32, i32)> needs { Sys } {
+    let every: i32 = 24
+    if Sys.is_window(id) == 0 { return .None }
+    let .Some(rect) = window_extended_rect(id) else { return .None }
+    let x = std.num.clamp(x, rect.x + 2, std.num.max(rect.right() - 2, rect.x + 2))
+    let from = x
+    let to = x
+    while from > rect.x && !is_occluded(id, std.num.max(from - every, rect.x + 2), rect.y + 4, ignore_pid) { from = std.num.max(from - every, rect.x) }
+    while to < rect.right() && !is_occluded(id, std.num.min(to + every, rect.right() - 2), rect.y + 4, ignore_pid) { to = std.num.min(to + every, rect.right()) }
+    .Some((from, to))
+}
+
+/// What `sense` needs to know this frame. The keys themselves are never read.
+pub fn look_at_desktop() -> rika.sense.Look needs { Sys } {
+    let last: u32 = 0
+    let _ = Sys.last_input(mut last)
+    let out = rika.sense.Look { cursor: cursor_position_px() ?? (0, 0), input: last, pressed: Sys.pressed() != 0, front: .None, caret: .None, full: false }
+    let front = Sys.foreground()
+    let pid: u32 = 0
+    let thread = Sys.owner(front, mut pid)
+    if front == 0 || pid == Sys.pid() || is_excluded_window_class(front) { return out }
+    out.front = window_extended_rect(front)
+    let focus: u64 = 0
+    let within: u64 = 0
+    let caret: [i32; 4] = [0; 4]
+    if Sys.typing(thread, mut focus, mut within, mut caret) != 0 && within != 0 && caret[3] > caret[1] {
+        let x = caret[0]
+        let y = caret[1]
+        Sys.to_screen(within, mut x, mut y)
+        out.caret = .Some(rika.Rect { x, y, width: caret[2] - caret[0], height: caret[3] - caret[1] })
+    }
+    let .Some(window) = out.front else { return out }
+    let .Some(m) = monitor_info(Sys.monitor_of(front)) else { return out }
+    let bounds = m.1
+    // A maximised window leaves the taskbar; with a taskbar that hides itself only the missing frame tells.
+    let framed = (Sys.style(front) & WS_CAPTION) == WS_CAPTION
+    out.full = window.x <= bounds.x && window.y <= bounds.y && window.right() >= bounds.right() && window.bottom() >= bounds.bottom() && (m.2 != bounds || !framed)
+    out
+}
+
+/// The window he works in. When it is hers that is in front, because he types to her, it is the one right behind.
+priv fn his_window() -> u64 needs { Sys } {
+    let window = Sys.foreground()
+    let pid: u32 = 0
+    let me = Sys.pid()
+    let _ = Sys.owner(window, mut pid)
+    if window == 0 || pid != me { return window }
+    for _ in 0..400u32 {
+        window = Sys.below(window)
+        if window == 0 { break }
+        let _ = Sys.owner(window, mut pid)
+        let tool = (Sys.ex_style(window) & WS_EX_TOOLWINDOW) != 0
+        if pid != me && !tool && Sys.visible(window) != 0 && Sys.iconic(window) == 0 && Sys.cloaked(window) == 0 && !is_excluded_window_class(window) { break }
+    }
+    window
+}
+
+/// The window he works in, and what it says it is. None for the desktop itself.
+pub fn front_window() -> Option<FrontWindow> needs { Sys } {
+    let front = his_window()
+    let pid: u32 = 0
+    let thread = Sys.owner(front, mut pid)
+    if front == 0 || pid == Sys.pid() || is_excluded_window_class(front) || Sys.iconic(front) != 0 { return .None }
+    let text: [u8; 1536] = [0; 1536]
+    let len = Sys.title(front, mut text).to_u64()
+    let title = std.text.from_utf8_lossy(text[0..len])
+    let focus: u64 = 0
+    let within: u64 = 0
+    let caret: [i32; 4] = [0; 4]
+    let _ = Sys.typing(thread, mut focus, mut within, mut caret)
+    let secret = focus != 0 && (Sys.style(focus) & ES_PASSWORD) != 0 && class_of(focus).contains("edit")
+    // Only what is on the screen: a maximised window hangs a little over its edges.
+    let .Some(window) = window_extended_rect(front) else { return .None }
+    let .Some(m) = monitor_info(Sys.monitor_of(front)) else { return .None }
+    let bounds = m.1
+    let x = std.num.max(window.x, bounds.x)
+    let y = std.num.max(window.y, bounds.y)
+    let rect = rika.Rect { x, y, width: std.num.min(window.right(), bounds.right()) - x, height: std.num.min(window.bottom(), bounds.bottom()) - y }
+    if rect.width <= 80 || rect.height <= 80 { return .None }
+    let path = program_path(pid)
+    .Some(FrontWindow { id: front, rect, title, program: stem(path), game: rika.eyes.is_game(path), secret })
+}
+
+/// In small letters.
+priv fn class_of(window: u64) -> str needs { Sys } {
+    let buf: [u8; 96] = [0; 96]
+    let len = Sys.class(window, 32, mut buf).to_u64()
+    std.text.lower(std.text.from_utf8_lossy(buf[0..len]))
+}
+
+/// A window by its title, for the measurements.
+pub fn window_named(title: str) -> Option<FrontWindow> needs { Sys } {
+    let id = Sys.named(title)
+    if id == 0 { return .None }
+    let .Some(rect) = window_extended_rect(id) else { return .None }
+    .Some(FrontWindow { id, rect, title: "", program: "", game: false, secret: false })
+}
+
+/// What is on this piece of the desktop, made this small: red, green, blue.
+pub fn grab(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys } { copy(from, size, 1) }
+
+/// The same from single points of it, three hundred times cheaper: for what is looked at many times in a second.
+pub fn glimpse(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys } { copy(from, size, 0) }
+
+priv fn copy(from: rika.Rect, size: (i32, i32), smooth: i32) -> Option<Vec<u8>> needs { Sys } {
+    if size.0 <= 0 || size.1 <= 0 { return .None }
+    let out: Vec<u8> = Vec.filled(size.0.to_u64() * size.1.to_u64() * 3, 0)
+    if Sys.copy(from.x, from.y, from.width, from.height, size.0, size.1, smooth, mut out) != 0 { .Some(out) } else { .None }
+}
+
+/// The program of the window he works in, as `brave`, and whether it is a game.
+pub fn front_program() -> (str, bool) needs { Sys } {
+    let pid: u32 = 0
+    let _ = Sys.owner(his_window(), mut pid)
+    let path = program_path(pid)
+    (stem(path), rika.eyes.is_game(path))
+}
+
+/// The name of a file without its folder and its extension, in small letters.
+priv fn stem(path: str) -> str {
+    let from: u64 = 0
+    let to = path.len()
+    for i in 0..path.len() {
+        if path.byte(i) == '\\' || path.byte(i) == '/' { from = i + 1 }
+    }
+    for i in from + 1..path.len() {
+        if path.byte(i) == '.' { to = i }
+    }
+    std.text.lower(path[from..to])
+}
+
+priv fn program_path(pid: u32) -> str needs { Sys } {
+    let buf: [u8; 1536] = [0; 1536]
+    let memory: u64 = 0
+    let len = Sys.process(pid, mut buf, mut memory)
+    if len <= 0 { "" } else { std.text.from_utf8_lossy(buf[0..len.to_u64()]) }
+}
+
+const APPS: str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+const LONGEST: u64 = 6 * 3600 * 10_000_000
+
+/// Another program listens to his microphone since less than some hours ago: he is in a call.
+pub fn in_call() -> bool needs { Sys } { listens(APPS) || listens("${APPS}\\NonPackaged") }
+
+priv fn listens(path: str) -> bool needs { Sys } {
+    let now = Sys.file_time()
+    let name: [u8; 1536] = [0; 1536]
+    let i: u32 = 0
+    loop {
+        let began: u64 = 0
+        let stopped: u64 = 0
+        let len = Sys.listener(path, i, mut name, mut began, mut stopped)
+        if len < 0 { return false }
+        let hers = std.text.lower(std.text.from_utf8_lossy(name[0..len.to_u64()])).contains("pi-avatar")
+        if !hers && stopped == 0 && began > 0 && began != std.u64.MAX && (began >= now || now - began < LONGEST) { return true }
+        i += 1
+    }
+}
+
+/// Memory in use, in percent, and what is free where Windows lives, in gigabytes.
+pub fn health() -> (u32, u64) needs { Sys } { (Sys.memory_load(), Sys.disk_free() >> 30) }
+
+/// The program that holds the most memory, all its processes together, and how much, in gigabytes.
+pub fn hungriest() -> Option<(str, f32)> needs { Sys } {
+    let ids: Vec<u32> = Vec.filled(2048, 0)
+    let used = Sys.processes(mut ids).to_u64()
+    let names: Vec<str> = []
+    let held: Vec<u64> = []
+    let buf: [u8; 1536] = [0; 1536]
+    for i in 0..used {
+        let memory: u64 = 0
+        let len = Sys.process(ids[i], mut buf, mut memory)
+        if len <= 0 { continue }
+        let name = stem(std.text.from_utf8_lossy(buf[0..len.to_u64()]))
+        if name.is_empty() { continue }
+        let at = names.len()
+        for k in 0..names.len() {
+            if names[k] == name {
+                at = k
+                break
+            }
+        }
+        if at < names.len() { held[at] += memory } else {
+            names.push(name)
+            held.push(memory)
+        }
+    }
+    let most: u64 = 0
+    for k in 0..names.len() {
+        if held[k] >= held[most] { most = k }
+    }
+    if names.is_empty() { return .None }
+    .Some((names[most].clone(), held[most].to_f32() / 1_073_741_824.0))
+}
+
+/// Finds top Z-order real visible windows on `work_area` with unoccluded top edges suitable
+/// for sitting (foreground window first if valid).
+pub fn find_sit_candidates(ignore_pid: u32, work_area: rika.Rect, scale: f64) -> Vec<rika.pet_state.WindowCandidate> needs { Sys } {
+    let max_count: u64 = 12
+    let found: Vec<rika.pet_state.WindowCandidate> = Vec.with_capacity(max_count)
+    let front = inspect_hwnd(Sys.foreground(), ignore_pid, .None)
+    if front is .Some(c) && rika.pet_state.is_valid_sit_target(front, work_area, scale) { found.push(c) }
+    let all: Vec<u64> = Vec.filled(4096, 0)
+    let count = Sys.windows(mut all).to_u64()
+    for i in 0..count {
+        let seen = inspect_hwnd(all[i], ignore_pid, .None)
+        let .Some(c) = seen else { continue }
+        if !rika.pet_state.is_valid_sit_target(seen, work_area, scale) || (found.any { f => f.id == c.id }) { continue }
+        found.push(c)
+        if found.len() >= max_count { break }
+    }
+    found
+}
+
+/// True when this is the only process under `name`. A later one leaves after asking this one to
+/// show itself: see `asked`.
+pub fn only_one(name: str) -> bool needs { Sys } { Sys.only_one("Local\\${name}", "Local\\${name}-show") != 0 }
+
+/// Another process asked this one to show itself since the last call.
+pub fn asked() -> bool needs { Sys } { Sys.asked() != 0 }
+
+/// Notches of Ctrl+wheel over her since the last call.
+pub fn take_ctrl_wheel() -> f32 needs { Sys } { Sys.wheel().to_f32() / 120.0 }
+
+/// Moves and sizes the window in one step, in desktop pixels, without activating it. `with_frame`: right after a
+/// refresh, so that the drawing that goes with the new place is ready for the next one.
+pub fn place_window(hwnd: u64, r: rika.Rect, with_frame: bool) needs { Sys } { Sys.place(hwnd, r.x, r.y, r.width, r.height, if with_frame { 1 } else { 0 }) }
+
+pub fn apply_tool_window_style(hwnd: u64) needs { Sys } { Sys.tool_window(hwnd) }

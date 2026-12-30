@@ -1,0 +1,197 @@
+/// What she does without being told: she reacts to the work, to his hand, to the late hour and to
+/// silence. `models/anim/moments.json` says which gestures suit each moment; the web body reads it too.
+namespace rika.moments
+
+/// Gestures that do not come back so soon, and the rest between two that nobody asked for.
+const REMEMBERED: u64 = 6
+const REST_SEC: f32 = 20.0
+
+priv fn urgent(moment: str) -> bool { moment == "sale" || moment == "broke" || moment == "decide_no_orb" || moment == "drop" }
+
+/// The moment that goes with a step of the work: the first line whose words are in it.
+priv fn of_step(step: str) -> str {
+    if step.contains("editando") || step.contains("escrevendo") { return "write" }
+    if step.contains("lendo") || step.contains("procurando") || step.contains("pesquisando") || step.contains("consultando") { return "read" }
+    if step.contains("olhando") || step.contains("navegador") { return "look" }
+    if step.contains("testes") { return "test" }
+    if step.contains("publicando") || step.contains("git") { return "ship" }
+    "work"
+}
+
+pub struct Moments {
+    priv lists: Map<str, Vec<str>> = Map.new()
+    priv done: Vec<str> = []
+    priv known: Option<rika.protocol.Board> = .None
+    priv waiting: Vec<(str, f32)> = []
+    /// Since her last gesture of her own, and until the next quiet one.
+    priv since: f32 = 0.0
+    priv next: f32 = 0.0
+    priv alone: f32 = 0.0
+    priv pokes: u32 = 0
+    priv since_poke: f32 = 0.0
+    priv seed: u32 = 0
+}
+
+/// How many sales the board counts today, when it was read.
+priv fn sales(board: rika.protocol.Board) -> Option<u32> {
+    for f in board.today.figures {
+        if f.label != "venda" && f.label != "vendas" { continue }
+        if f.value.as_u64() is .Some(n) { return .Some(n.to_u32()) }
+        let .Some(words) = f.value.as_str() else { return .Some(0) }
+        let digits = rika.protocol.trimmed(words)
+        if digits.starts_with("+") { digits = digits[1..].clone() }
+        let n = std.num.parse_u64(digits) ?? 0
+        return .Some(if n > std.u32.MAX.to_u64() { 0 } else { n.to_u32() })
+    }
+    if board.today.note.is_empty() { .None } else { .Some(0) }
+}
+
+priv fn read_lists(text: str) -> Option<Map<str, Vec<str>>> {
+    let v = rika.protocol.json_read(text)?
+    let .Object { keys, values } = v else { return .None }
+    let out: Map<str, Vec<str>> = Map.new()
+    for i in 0..keys.len() {
+        let all = values.get(i)
+        if !all.is_array() { return .None }
+        let names: Vec<str> = []
+        for k in 0..all.len() {
+            let .Some(it) = all.at_view(k) else { break }
+            names.push(it.as_str()?)
+        }
+        out.insert(keys.get(i).clone(), names)
+    }
+    .Some(out)
+}
+
+pub fn Moments.load(dir: str, seed: u32) -> Moments needs { std.sys.Fs, std.sys.Stdio } {
+    let m = Moments { seed, since: REST_SEC, next: 240.0, since_poke: 60.0 }
+    let raw = std.sys.Fs.read("$dir/moments.json") catch { _ => return m }
+    let text = std.text.from_utf8(raw) catch { _ => "" }
+    if read_lists(text) is .Some(lists) { m.lists = lists } else { std.sys.Stdio.eprintln("moments.json: fora do formato") }
+    m
+}
+
+priv fn Moments.rand(mut m: Moments) -> f32 {
+    m.seed = m.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    (m.seed >> 8).to_f32() / 16_777_216.0
+}
+
+/// A gesture for this moment, and not one of the last few.
+priv fn Moments.pick(mut m: Moments, lib: rika.motion.Library, moment: str) -> Option<rika.protocol.GestureKind> {
+    let .Some(names) = m.lists.lookup(moment) else { return .None }
+    let all: Vec<(str, rika.protocol.GestureKind)> = []
+    let fresh: Vec<(str, rika.protocol.GestureKind)> = []
+    for name in names {
+        let .Some(kind) = rika.protocol.GestureKind.from_name(name, lib) else { continue }
+        all.push((name.clone(), kind))
+        if !m.done.contains(name) { fresh.push((name.clone(), kind)) }
+    }
+    let from = if fresh.is_empty() { all } else { fresh }
+    let at = (m.rand() * from.len().to_f32()).to_u64()
+    if at >= from.len() { return .None }
+    m.done.push(from[at].0.clone())
+    if m.done.len() > REMEMBERED { let _ = m.done.remove(0) catch { _ => "" } }
+    m.since = 0.0
+    .Some(from[at].1)
+}
+
+/// What cannot wait goes first; what came before goes before.
+priv fn Moments.note(mut m: Moments, moment: str) {
+    let first: Vec<(str, f32)> = []
+    let rest: Vec<(str, f32)> = []
+    for w in m.waiting {
+        if w.0 == moment { continue }
+        if urgent(w.0) { first.push(w.clone()) } else { rest.push(w.clone()) }
+    }
+    if urgent(moment) { first.push((moment.clone(), 30.0)) } else { rest.push((moment.clone(), 8.0)) }
+    first.append_move(move rest)
+    m.waiting = first
+}
+
+/// Whether `a` has something that is not in `b`.
+priv fn more(a: Vec<str>, b: Vec<str>) -> bool {
+    for x in a { if !b.contains(x) { return true } }
+    false
+}
+
+/// The first board is only remembered.
+pub fn Moments.board(mut m: Moments, board: rika.protocol.Board) {
+    let .Some(before) = std.mem.replace(mut m.known, Option.Some(board.clone())) else { return }
+    let was = before.state
+    let is_ = board.state
+    if is_ == .SemSinal {
+        // Without a signal the team and the figures come empty: that is not news.
+        before.state = is_
+        m.known = .Some(before)
+        if was != is_ { m.note("broke") }
+        return
+    }
+    if was == .SemSinal { m.note("fixed") }
+    if sales(board) is .Some(now) { if sales(before) is .Some(then) { if now > then { m.note("sale") } } }
+    if board.pending > before.pending { m.note("decide_no_orb") }
+    if board.down is .Some(now) {
+        if before.down is .Some(then) {
+            if more(now, then) { m.note("broke") } else if more(then, now) { m.note("fixed") }
+        }
+    }
+    // What is finished is known by name; without that list, one hand less at work tells it.
+    let ended = board.agents.len() < before.agents.len()
+    if board.finished is .Some(now) { if before.finished is .Some(then) { ended = more(now, then) } }
+    if ended { m.note("done") }
+    if was == .Livre && is_ == .Trabalhando { m.note("start") }
+    if was == .Trabalhando && is_ == .Livre { m.note("finish") }
+}
+
+/// The crew comes and goes in its own way: she already has something to do for it.
+pub fn Moments.leave_to_crew(mut m: Moments) { m.waiting.retain { w => w.0 != "start" && w.0 != "done" } }
+
+pub fn Moments.poke(mut m: Moments, lib: rika.motion.Library) -> Option<rika.protocol.GestureKind> {
+    m.pokes = if m.since_poke < 6.0 { m.pokes + 1 } else { 1 }
+    m.since_poke = 0.0
+    m.alone = 0.0
+    if m.pokes > 4 && m.pokes % 3 != 0 { return .None }
+    m.pick(lib, if m.pokes > 3 { "poke_again" } else { "poke" })
+}
+
+/// For when she lands.
+pub fn Moments.dropped(mut m: Moments) {
+    m.alone = 0.0
+    m.note("drop")
+}
+
+/// Something waits that is worth stopping a walk for.
+pub fn Moments.eager(m: Moments) -> bool {
+    for w in m.waiting { if urgent(w.0) { return true } }
+    false
+}
+
+/// `free`: standing, with nobody talking and no gesture going on. `present`: he is at the PC.
+pub fn Moments.step(mut m: Moments, lib: rika.motion.Library, dt: f32, free: bool, present: bool, hour: Option<u16>) -> Option<rika.protocol.GestureKind> {
+    m.since += dt
+    m.since_poke += dt
+    m.next -= dt
+    m.alone = if present { 0.0 } else { m.alone + dt }
+    for i in 0..m.waiting.len() { m.waiting[i].1 = m.waiting[i].1 - dt }
+    m.waiting.retain { w => w.1 > 0.0 }
+    if !free { return .None }
+    if !m.waiting.is_empty() {
+        let moment = m.waiting[0].0.clone()
+        if urgent(moment) || m.since > REST_SEC {
+            m.waiting = m.waiting.slice(1, m.waiting.len())
+            return m.pick(lib, moment)
+        }
+        return .None
+    }
+    if m.next > 0.0 || m.since < REST_SEC { return .None }
+    m.next = 240.0 + 240.0 * m.rand()
+    let moment = ""
+    if m.known is .Some(b) {
+        if b.state == .Trabalhando { moment = of_step(rika.protocol.lowered(b.step)) }
+        if b.state == .Esperando { moment = "waiting" }
+    }
+    if moment.is_empty() {
+        let h = hour ?? 12
+        moment = if h < 6 || h >= 23 { "late" } else if m.alone > 360.0 { "alone" } else { return .None }
+    }
+    m.pick(lib, moment)
+}

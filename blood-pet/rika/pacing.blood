@@ -1,0 +1,165 @@
+/// Deterministic 60 FPS frame pacer and FPS statistics calculator (`avg`, `min`, `p5`).
+namespace rika.pacing
+
+// Keep at most one hour of frame intervals at 60 FPS. Percentiles and minimum
+// cover this recent window; average and frame count still cover the entire run.
+const MAX_FPS_SAMPLES: u64 = 216_000
+
+pub const TARGET_FPS: f64 = 60.0
+/// Tolerance so Windows timers firing ~1.8 ms early (e.g. 15.625 ms tick) render immediately
+/// instead of sleeping another timer quantum and halving FPS.
+pub const JITTER_TOLERANCE_SEC: f64 = 0.0018
+
+/// `next_wake` in seconds from now.
+@derive(Copy)
+pub enum PaceDecision {
+    Render { dt_sec: f32, next_wake: f64 }
+    Wait { next_wake: f64 }
+}
+
+@derive(Copy)
+pub struct FpsSummary {
+    pub frames: u64 = 0
+    pub duration_sec: f64 = 0.0
+    pub avg_fps: f64 = 0.0
+    pub min_fps: f64 = 0.0
+    pub p5_fps: f64 = 0.0
+}
+
+/// The screen's refresh, on the clock of `tick`.
+@derive(Copy)
+pub struct Refresh {
+    pub period: f64
+    /// When one of them began.
+    pub at: f64
+}
+
+/// A frame starts this long after a refresh: the drawing has the rest of it, and an early timer still falls inside.
+const AFTER_REFRESH_SEC: f64 = 0.002
+
+pub struct FramePacer {
+    priv target_interval: f64
+    /// Frames then come a whole number of refreshes apart, so each stays on the screen as long as the others.
+    priv refresh: Option<Refresh>
+    priv last_render_sec: Option<f64>
+    priv next_deadline_sec: Option<f64>
+}
+
+pub fn FramePacer.new(target_fps: f64) -> FramePacer {
+    FramePacer { target_interval: 1.0 / std.f64.max(target_fps, 1.0), refresh: .None, last_render_sec: .None, next_deadline_sec: .None }
+}
+
+pub fn FramePacer.set_fps(mut p: FramePacer, fps: f64) { p.target_interval = 1.0 / fps }
+
+/// Up to `fps`, or from there up when she crosses the screen (`moving`), as the refresh allows.
+pub fn FramePacer.set_pace(mut p: FramePacer, fps: f64, moving: bool) {
+    let .Some(r) = p.refresh else {
+        p.set_fps(fps)
+        return
+    }
+    let refreshes = 1.0 / (fps * r.period)
+    let whole = if moving { std.f64.floor(refreshes + 0.05) } else { std.f64.ceil(refreshes - 0.05) }
+    p.target_interval = std.f64.max(whole, 1.0) * r.period
+}
+
+pub fn FramePacer.set_refresh(mut p: FramePacer, refresh: Option<Refresh>) {
+    p.refresh = .None
+    if refresh is .Some(r) {
+        if r.period >= 0.002 && r.period < 0.05 { p.refresh = refresh }
+    }
+}
+
+pub fn FramePacer.reset(mut p: FramePacer) {
+    p.last_render_sec = .None
+    p.next_deadline_sec = .None
+}
+
+/// Which refresh `t` falls in, as a time.
+priv fn slot(refresh: Option<Refresh>, t: f64) -> f64 {
+    if refresh is .Some(r) { std.f64.floor((t - r.at) / r.period) * r.period } else { t }
+}
+
+pub fn FramePacer.tick(mut p: FramePacer, now_sec: f64) -> PaceDecision {
+    let .Some(last) = p.last_render_sec else {
+        p.last_render_sec = .Some(now_sec)
+        p.next_deadline_sec = .Some(now_sec + p.target_interval)
+        return .Render { dt_sec: p.target_interval.to_f32(), next_wake: p.target_interval }
+    }
+    let deadline = p.next_deadline_sec ?? last + p.target_interval
+    let remaining = deadline - now_sec
+    if remaining > JITTER_TOLERANCE_SEC { return PaceDecision.Wait(std.f64.max(remaining, 0.001)) }
+
+    // Between two refreshes, not between two timers: what moves evenly has to be drawn evenly.
+    let dt = std.f64.clamp(slot(p.refresh, now_sec) - slot(p.refresh, last), 0.0005, 0.1)
+    p.last_render_sec = .Some(now_sec)
+
+    // Advance deadline smoothly; if we fell behind by more than 1 frame, re-anchor to `now_sec`
+    // so lag spikes never cause a catch-up burst.
+    // A frame rendered inside the early-jitter window anchors to `now_sec`; otherwise the
+    // deadline would drift ahead of coarse (15.6 ms) timer ticks and drop one frame in ~16.
+    let next = if now_sec < deadline { now_sec + p.target_interval } else { deadline + p.target_interval }
+    if next <= now_sec + JITTER_TOLERANCE_SEC { next = now_sec + p.target_interval }
+    if p.refresh is .Some(r) {
+        next = r.at + AFTER_REFRESH_SEC + std.f64.floor((now_sec + p.target_interval - r.at) / r.period) * r.period
+    }
+    p.next_deadline_sec = .Some(next)
+    .Render { dt_sec: dt.to_f32(), next_wake: std.f64.clamp(next - now_sec, 0.001, p.target_interval + AFTER_REFRESH_SEC) }
+}
+
+pub struct FpsTracker {
+    priv warmup_sec: f64
+    priv start_sec: Option<f64>
+    priv measure_start_sec: Option<f64>
+    priv last_frame_sec: Option<f64>
+    /// The oldest is at `oldest` once there are `MAX_FPS_SAMPLES`.
+    priv dt_samples_sec: Vec<f64>
+    priv oldest: u64
+    priv frames: u64
+}
+
+pub fn FpsTracker.new(warmup_sec: f64) -> FpsTracker {
+    FpsTracker { warmup_sec: std.f64.max(warmup_sec, 0.0), start_sec: .None, measure_start_sec: .None, last_frame_sec: .None, dt_samples_sec: [], oldest: 0, frames: 0 }
+}
+
+pub fn FpsTracker.record_frame(mut t: FpsTracker, now_sec: f64) {
+    let start = t.start_sec ?? now_sec
+    t.start_sec = .Some(start)
+    if now_sec - start < t.warmup_sec { return }
+    if t.measure_start_sec.is_none() {
+        t.measure_start_sec = .Some(now_sec)
+        t.last_frame_sec = .Some(now_sec)
+        t.frames = 1
+        return
+    }
+    if t.last_frame_sec is .Some(prev) {
+        let dt = now_sec - prev
+        if dt > 0.000001 {
+            if t.dt_samples_sec.len() == MAX_FPS_SAMPLES {
+                t.dt_samples_sec[t.oldest] = dt
+                t.oldest = (t.oldest + 1) % MAX_FPS_SAMPLES
+            } else { t.dt_samples_sec.push(dt) }
+        }
+    }
+    t.last_frame_sec = .Some(now_sec)
+    t.frames += 1
+}
+
+pub fn FpsTracker.summary(t: FpsTracker) -> FpsSummary {
+    let .Some(a) = t.measure_start_sec else { return FpsSummary {} }
+    let .Some(b) = t.last_frame_sec else { return FpsSummary {} }
+    let duration_sec = std.f64.max(b - a, 0.0)
+    let n = t.dt_samples_sec.len()
+    if duration_sec <= 0.000001 || n == 0 { return FpsSummary { frames: t.frames, duration_sec } }
+    let avg_fps = (if t.frames > 0 { t.frames - 1 } else { 0u64 }).to_f64() / duration_sec
+    let sorted = t.dt_samples_sec.clone()
+    sorted.sort()
+    let max_dt = sorted[n - 1]
+    let p95_dt = sorted[std.num.min(std.f64.round((n - 1).to_f64() * 0.95).to_u64(), n - 1)]
+    FpsSummary {
+        frames: t.frames
+        duration_sec
+        avg_fps
+        min_fps: if max_dt > 0.000001 { 1.0 / max_dt } else { 0.0 }
+        p5_fps: if p95_dt > 0.000001 { 1.0 / p95_dt } else { 0.0 }
+    }
+}

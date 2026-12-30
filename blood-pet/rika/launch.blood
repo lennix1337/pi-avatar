@@ -1,0 +1,146 @@
+/// Opens a program of his Start menu or a site he named, straight through Windows.
+namespace rika.launch
+
+/// `win/launch.cpp`
+shareable extern service Sys {
+    fn open(target: [u8]) -> i32 = "rk_launch_open"
+    fn programs(mut out: [u8]) -> i64 = "rk_launch_programs"
+}
+
+@derive(Eq)
+pub enum Launch {
+    /// As the Start menu names it, or close to it.
+    Program(str)
+    /// Only the address of a site, with no path: nothing of his can leave in it.
+    Site(str)
+}
+
+/// Obeys away from the frame (to be forked) and tells the brain whether it opened.
+pub fn run_obey(net: rika.companion.Link, id: u64, what: Launch) needs { Sys } {
+    let ok = match what {
+        .Program(name) => if find(name) is .Some(p) { open_program(p) } else { false }
+        .Site(host) => is_host(host) && open("https://${host}/")
+    }
+    rika.companion.send(net, rika.protocol.did_line(id, ok))
+}
+
+priv fn is_host(host: str) -> bool {
+    if host.len() > 80 || !host.contains(".") || host.starts_with(".") || host.ends_with(".") { return false }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn open(target: str) -> bool needs { Sys } { Sys.open(target) != 0 }
+
+priv fn open_program(p: Program) -> bool needs { Sys } { open("shell:AppsFolder\\${p.id}") }
+
+/// The name he reads and the one Windows opens.
+struct Program { name: str, id: str }
+
+/// Everything the Start menu can open.
+priv fn programs() -> Option<Vec<Program>> needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(256 * 1024, 0)
+    let n = Sys.programs(mut buf)
+    if n > buf.len().to_i64() {
+        buf = Vec.filled(n.to_u64() * 2, 0)
+        n = Sys.programs(mut buf)
+    }
+    if n < 0 || n > buf.len().to_i64() { return .None }
+    let all: Vec<Program> = []
+    let from: u64 = 0
+    let name: Option<str> = .None
+    for i in 0..n.to_u64() {
+        if buf[i] != 0 { continue }
+        let text = std.text.from_utf8_lossy(buf.view_of()[from..i])
+        from = i + 1
+        if name is .Some(first) {
+            all.push(Program { name: first.clone(), id: text })
+            name = .None
+        } else { name = .Some(text) }
+    }
+    .Some(all)
+}
+
+/// Windows names its own programs in its language, not always in his.
+const SAME: [[str; 2]; 6] = [
+    ["configurações", "settings"],
+    ["explorador de arquivos", "file explorer"],
+    ["calculadora", "calculator"],
+    ["bloco de notas", "notepad"],
+    ["gerenciador de tarefas", "task manager"],
+    ["painel de controle", "control panel"],
+]
+
+priv fn find(wanted: str) -> Option<Program> needs { Sys } {
+    let .Some(all) = programs() else { return .None }
+    let found = like(all, wanted)
+    if found is .Some(_) { return found }
+    let said = std.text.lower(wanted.trim())
+    for i in 0..SAME.len() {
+        if SAME[i][0] != said && SAME[i][1] != said { continue }
+        let first = like(all, SAME[i][0])
+        return if first is .Some(_) { first } else { like(all, SAME[i][1]) }
+    }
+    .None
+}
+
+/// The closest name and, of those, the shortest.
+priv fn like(all: Vec<Program>, wanted: str) -> Option<Program> {
+    let best: Option<u64> = .None
+    let least: (u8, u64) = (255, 0)
+    for i in 0..all.len() {
+        let .Some(rank) = likeness(all[i].name, wanted) else { continue }
+        let len = all[i].name.len()
+        if best is .None || rank < least.0 || (rank == least.0 && len < least.1) {
+            best = .Some(i)
+            least = (rank, len)
+        }
+    }
+    if best is .Some(i) { .Some(Program { name: all[i].name.clone(), id: all[i].id.clone() }) } else { .None }
+}
+
+/// The words of it, in small letters.
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in std.text.lower(s).chars() {
+        if std.text.is_alphanumeric(c) { word.push_char(c) } else if !word.is_empty() {
+            out.push(word)
+            word = ""
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// 0 is the same name; none is another program. A program that removes others is never what he meant.
+priv fn likeness(name: str, wanted: str) -> Option<u8> {
+    let parts = words(name)
+    let n = std.text.join(parts, "")
+    let w = std.text.join(words(wanted), "")
+    if w.len() < 3 || n.contains("uninstall") || n.contains("desinstal") || n.contains("remover") { return .None }
+    if n == w { .Some(0) } else if n.starts_with(w) { .Some(1) } else if parts.contains(w) { .Some(2) } else { .None }
+}
+
+/// Which program each name would open, in a file. Opens nothing, unless `--open` comes first. `args`: those of the program.
+pub fn time(args: Vec<str>) needs { Sys, std.sys.Env, std.sys.Fs } {
+    let began = std.perf.now_ns()
+    let all = programs()
+    let took = (std.perf.now_ns() - began) / 1_000_000
+    let out = "${if all is .Some(a) { "Ok(${a.len()})" } else { "Err" }} programas em ${took}ms\n"
+    let opens = args.contains("--open")
+    let names = false
+    for name in args {
+        if !names || name == "--open" {
+            names = names || name == "--time-launch"
+            continue
+        }
+        let found = find(name)
+        let opened = opens && (if found is .Some(p) { open_program(p) } else { false })
+        out.push("$name -> ${if found is .Some(p) { "Some(\"${p.name}\")" } else { "None" }}, abriu: $opened\n")
+    }
+    let _ = std.sys.write_text(std.path.join(rika.audio.temp_dir(), "rika-abrir.txt"), out) catch { _ => {} }
+}

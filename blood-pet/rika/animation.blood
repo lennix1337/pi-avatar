@@ -1,0 +1,153 @@
+/// Upper-body accents and eyelids. No root motion or leg offsets live in this layer.
+namespace rika.animation
+
+priv fn gesture(age: f32, start: f32, attack: f32, release: f32) -> f32 {
+    let t: f32 = age - start
+    rika.ramp(t / attack) * rika.ramp((attack + release - t) / release)
+}
+
+@derive(Copy)
+priv struct Accent {
+    head: [f32; 3] = [0.0; 3]
+    eye_yaw: f32 = 0.0
+    chest_pitch: f32 = 0.0
+    shoulder_lift: f32 = 0.0
+}
+
+priv fn Accent.follow(mut a: Accent, target: Accent, amount: f32) {
+    for i in 0..3u64 { a.head[i] += (target.head[i] - a.head[i]) * amount }
+    a.eye_yaw += (target.eye_yaw - a.eye_yaw) * amount
+    a.chest_pitch += (target.chest_pitch - a.chest_pitch) * amount
+    a.shoulder_lift += (target.shoulder_lift - a.shoulder_lift) * amount
+}
+
+priv fn glance(age: f32) -> f32 { gesture(age, 0.9, 0.44, 0.88) - gesture(age, 7.0, 0.50, 1.05) }
+
+priv fn idle_accent(age: f32, side: f32) -> Accent {
+    let head: f32 = glance(age) * side
+    let sigh = gesture(age, 3.7, 0.80, 1.48)
+    Accent {
+        head: [sigh * 0.058, head * 0.13, head * 0.080]
+        eye_yaw: glance(age + 0.12) * side * 0.06
+        chest_pitch: -sigh * 0.045
+        shoulder_lift: sigh * 0.042
+    }
+}
+
+priv fn mood_accent(mood: Option<rika.harness.HarnessMood>, age: f32) -> Accent {
+    let beat = gesture(age, 0.12, 0.28, 0.47)
+    match mood {
+        .Some(.Worried) => Accent { head: [0.115 * beat, 0.0, -0.100 * beat], chest_pitch: 0.035 * beat, shoulder_lift: 0.045 * beat }
+        .Some(.Celebrate) => Accent { head: [-0.14 * beat, 0.0, 0.085 * beat], chest_pitch: -0.060 * beat, shoulder_lift: 0.075 * beat }
+        .Some(.Working) | .Some(.Wave) => {
+            let nod: f32 = beat + 0.65 * gesture(age, 0.72, 0.21, 0.31)
+            Accent { head: [0.13 * nod, 0.0, 0.035 * beat] }
+        }
+        _ => Accent {}
+    }
+}
+
+/// A held attitude is separate from the one-shot entrance gesture.
+priv fn mood_posture(mood: Option<rika.harness.HarnessMood>) -> (Accent, [f32; 2]) {
+    match mood {
+        .Some(.Worried) => (Accent { head: [0.07, 0.0, -0.085], chest_pitch: 0.06, shoulder_lift: 0.038 }, [0.18, 0.0])
+        .Some(.Celebrate) => (Accent { head: [-0.07, 0.0, 0.052], chest_pitch: -0.06, shoulder_lift: 0.051 }, [0.0, 0.06])
+        .Some(.Working) => (Accent { head: [0.055, 0.0, 0.018], chest_pitch: 0.075, shoulder_lift: 0.0 }, [0.10, 0.0])
+        .Some(.Wave) => (Accent { head: [-0.028, 0.0, 0.10], chest_pitch: -0.02, shoulder_lift: 0.027 }, [0.0, 0.08])
+        .Some(.Sleep) => (Accent { head: [0.13, 0.0, -0.07], chest_pitch: 0.07, shoulder_lift: -0.02 }, [0.0, 0.12])
+        .None => (Accent {}, [0.0, 0.0])
+    }
+}
+
+// Asymmetric closure: quick downstroke, a very short hold, and slower reopening. A few
+// irregular intervals and an occasional double blink avoid a fixed metronome rhythm.
+const BLINK_GAPS: [f32; 9] = [3.3, 4.7, 2.6, 0.36, 5.2, 3.9, 2.85, 4.4, 5.55]
+const BLINK_CLOSE: f32 = 0.075
+const BLINK_HOLD: f32 = 0.090
+const BLINK_END: f32 = 0.205
+
+pub struct AnimationLife {
+    priv idle_age: f32 = 0.0
+    priv idle_mirrored: bool = false
+    priv landing: bool = false
+    priv landing_age: f32 = 0.5
+    priv mood: Option<rika.harness.HarnessMood> = .None
+    priv mood_age: f32 = 0.0
+    priv blink_age: f32 = BLINK_END
+    priv blink_index: u64 = 0
+    priv accent: Accent = Accent {}
+    priv posture: Accent = Accent {}
+    priv face: [f32; 2] = [0.0; 2]
+}
+
+pub fn AnimationLife.new() -> AnimationLife { AnimationLife {} }
+
+pub fn AnimationLife.step(mut l: AnimationLife, dt: f32, idle: bool, mood: Option<rika.harness.HarnessMood>, suspend_blink: bool) {
+    if mood != l.mood {
+        l.mood = mood
+        l.mood_age = 0.0
+    }
+    l.mood_age = std.f32.min(l.mood_age + dt, 2.0)
+    if suspend_blink {
+        // Let a blink in flight finish; don't start another during sleep or speech.
+        l.blink_age = std.f32.min(l.blink_age + dt, BLINK_END)
+    } else {
+        l.blink_age += dt
+        let gap = BLINK_GAPS[l.blink_index]
+        if l.blink_age >= gap {
+            l.blink_age -= gap
+            l.blink_index = (l.blink_index + 1) % 9
+        }
+    }
+    let target = Accent {}
+    if idle && !suspend_blink {
+        l.idle_age += dt
+        if l.idle_age >= 12.0 {
+            l.idle_age -= 12.0
+            l.idle_mirrored = !l.idle_mirrored
+        }
+        target = idle_accent(l.idle_age, if l.idle_mirrored { -1.0 } else { 1.0 })
+    } else { target = mood_accent(mood, l.mood_age) }
+    l.accent.follow(target, 1.0 - std.f32.exp(-dt * 13.0))
+    let (posture, face) = mood_posture(mood)
+    let alpha: f32 = 1.0 - std.f32.exp(-dt * 6.0)
+    l.posture.follow(posture, alpha)
+    for i in 0..2u64 { l.face[i] += (face[i] - l.face[i]) * alpha }
+}
+
+pub fn AnimationLife.step_landing(mut l: AnimationLife, dt: f32, landing: bool) {
+    if landing && !l.landing { l.landing_age = 0.0 }
+    l.landing = landing
+    l.landing_age = std.f32.min(l.landing_age + dt, 0.5)
+}
+
+pub fn AnimationLife.blink(l: AnimationLife) -> f32 {
+    if l.blink_age >= BLINK_END { return 0.0 }
+    let close = rika.ramp(l.blink_age / BLINK_CLOSE)
+    let open: f32 = 1.0 - rika.ramp((l.blink_age - BLINK_HOLD) / (BLINK_END - BLINK_HOLD))
+    close * open
+}
+
+pub fn AnimationLife.mood_face(l: AnimationLife) -> [f32; 2] { l.face }
+
+/// `bone`: its place in `rika.BONES`.
+pub fn AnimationLife.offset(l: AnimationLife, bone: u64) -> [f32; 3] {
+    let compression: f32 = 0.0
+    let rebound: f32 = 0.0
+    if l.landing_age < 0.47 {
+        compression = gesture(l.landing_age, 0.0, 0.09, 0.16)
+        rebound = gesture(l.landing_age, 0.19, 0.10, 0.17)
+    }
+    match bone {
+        13 => [
+            l.accent.head[0] + l.posture.head[0] + 0.07 * compression - 0.052 * rebound,
+            l.accent.head[1] + l.posture.head[1],
+            l.accent.head[2] + l.posture.head[2],
+        ]
+        10 => [l.accent.chest_pitch + l.posture.chest_pitch + 0.092 * compression - 0.028 * rebound, 0.0, 0.0]
+        52 | 53 => [0.0, l.accent.eye_yaw, 0.0]
+        14 => [0.0, 0.0, l.accent.shoulder_lift + l.posture.shoulder_lift]
+        18 => [0.0, 0.0, -l.accent.shoulder_lift - l.posture.shoulder_lift]
+        _ => [0.0, 0.0, 0.0]
+    }
+}

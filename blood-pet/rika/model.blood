@@ -1,0 +1,671 @@
+namespace rika
+
+pub const BONES: [str; 54] = [
+    "hips", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
+    "spine", "chest", "upperChest", "neck", "head",
+    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
+    "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand",
+    "leftThumbMetacarpal", "leftThumbProximal", "leftThumbDistal",
+    "leftIndexProximal", "leftIndexIntermediate", "leftIndexDistal",
+    "leftMiddleProximal", "leftMiddleIntermediate", "leftMiddleDistal",
+    "leftRingProximal", "leftRingIntermediate", "leftRingDistal",
+    "leftLittleProximal", "leftLittleIntermediate", "leftLittleDistal",
+    "rightThumbMetacarpal", "rightThumbProximal", "rightThumbDistal",
+    "rightIndexProximal", "rightIndexIntermediate", "rightIndexDistal",
+    "rightMiddleProximal", "rightMiddleIntermediate", "rightMiddleDistal",
+    "rightRingProximal", "rightRingIntermediate", "rightRingDistal",
+    "rightLittleProximal", "rightLittleIntermediate", "rightLittleDistal",
+    "leftEye", "rightEye",
+]
+pub const N: u64 = 54
+pub const NONE: u32 = 0xffff_ffff
+
+pub fn bone(name: str) -> u64 {
+    for i in 0..N { if BONES[i] == name { return i } }
+    N
+}
+
+/// Native VRM 1.0 (GLB) loader, humanoid normalized bone rig, and morph target evaluator.
+/// Testable without a GPU device.
+namespace rika.vrm
+
+/// Larger pictures are halved: over a face as tall as half of his screen the difference cannot be seen, and the GPU, which
+/// reserves its memory in blocks that double, takes half of it.
+pub const MAX_TEXTURE_DIM: u32 = 1024
+pub const MAX_SKIN_JOINTS: u64 = 512
+
+/// How much of the thigh's lift the skirt takes back.
+const SKIRT_FALL: f32 = 1.0
+/// The same for Neve's wide skirt, whose front hangs from the thighs: enough to rest on them.
+const WIDE_SKIRT_FALL: f32 = 0.5
+/// And for the skirts of her outfits, long enough to lie over her lap.
+const LAP_FALL: f32 = 0.22
+
+@repr(C)
+@derive(Copy)
+pub struct VrmVertex {
+    pub position: [f32; 3]
+    pub normal: [f32; 3]
+    pub uv: [f32; 2]
+    pub joints: [u32; 4]
+    pub weights: [f32; 4]
+}
+
+/// The vertices that one target moves.
+pub struct MorphDelta { pub target: u64, pub at: Vec<u32>, pub by: Vec<rika.V3> }
+
+/// A primitive of a mesh, on the node that has it.
+pub struct VrmPart {
+    pub node: u32
+    pub skin: u64
+    /// The clothes of an outfit, hat and all, do not count for how tall she is.
+    pub hat: bool
+    pub material: u64
+    pub vertices: Vec<VrmVertex>
+    pub indices: Vec<u32>
+    /// Sparse position deltas for the expressions we actually use.
+    pub morphs: Vec<MorphDelta>
+}
+
+/// As the shader takes it.
+@repr(C)
+@derive(Copy)
+pub struct Material {
+    pub base_color: [f32; 4]
+    pub shade_color: [f32; 4]
+    pub emissive: [f32; 4]
+    pub shading_toony: f32
+    pub shading_shift: f32
+    pub has_emissive_tex: u32
+    /// 0 unless the material is `MASK`.
+    pub alpha_cutoff: f32
+}
+
+@derive(Copy)
+pub struct VrmMaterial { pub u: Material, pub base_color_texture: Option<u64>, pub emissive_texture: Option<u64>, pub blend: bool }
+
+@derive(Copy)
+pub struct VrmNode { pub parent: u32, pub at: rika.V3, pub q: rika.Q, pub scale: rika.V3 }
+
+/// `room`: how many joints its vertices ask for.
+pub struct VrmSkin { pub joints: Vec<u32>, pub inverse: Vec<rika.M4>, pub room: u64 }
+
+/// A bone of the normalised rig: where it is in the file and what its rest turns by.
+@derive(Copy)
+pub struct HumanoidBoneRig { pub node: u32, pub over: rika.Q, pub under: rika.Q, pub rest: rika.Q }
+
+@derive(Copy)
+pub struct ExpressionBind { pub node: u32, pub morph: u64, pub weight: f32 }
+
+@derive(Copy)
+pub enum ConstraintKind {
+    Aim(rika.V3)
+    Roll(rika.V3)
+    Rotation
+}
+
+@derive(Copy)
+pub struct NodeConstraint { pub destination: u32, pub source: u32, pub weight: f32, pub kind: ConstraintKind }
+
+/// A skirt bone, the thigh it hangs from and how much of its lift it takes back.
+@derive(Copy)
+pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32 }
+
+pub struct VrmModel {
+    pub parts: Vec<VrmPart>
+    pub materials: Vec<VrmMaterial>
+    /// Scale and lift of the whole model, set by `fit_to_window`.
+    pub fit: (f32, f32)
+    /// A VRM 0.x file: it faces -Z.
+    pub turned: bool
+    pub title: str
+    pub skirt: Vec<Skirt>
+    pub hair: rika.Springs
+    /// How far to open her hanging arms, in radians, so that the hands stay out of a wide skirt.
+    pub arms_open: f32
+    /// Of the hips at rest, before the fit.
+    pub hip_height: f32
+    /// The pictures of the file by glTF texture index, ready for the GPU, until it takes them.
+    pub packed: Vec<(u64, rika.Packed)>
+    /// Where in the file of her body each picture is, by glTF texture index: her clothes share the ones they do not change.
+    pub shared: Vec<(u64, u64)>
+    pub nodes: Vec<VrmNode>
+    pub topo_order: Vec<u32>
+    pub skins: Vec<VrmSkin>
+    /// By their place in `rika.BONES`; a bone she lacks has no node.
+    pub bones: [HumanoidBoneRig; 54]
+    /// By their place in `rika.FACES`.
+    pub expressions: Vec<Vec<ExpressionBind>>
+    pub constraints: Vec<NodeConstraint>
+}
+
+priv fn holds(all: [u64], x: u64) -> bool {
+    for one in all { if one == x { return true } }
+    false
+}
+
+priv fn broken() -> rika.Broken { rika.Broken { why: "o arquivo está quebrado" } }
+
+/// Parents before their children.
+priv fn order_of(nodes: [VrmNode]) -> Vec<u32> fails { rika.Broken } {
+    let seen: Vec<bool> = Vec.filled(nodes.len(), false)
+    let out: Vec<u32> = Vec.with_capacity(nodes.len())
+    let way: Vec<u32> = []
+    for i in 0..nodes.len() {
+        way.clear()
+        let at = i.to_u32()
+        while at != rika.NONE && !seen[at.to_u64()] {
+            if way.len() > nodes.len() { fail broken() }
+            way.push(at)
+            at = nodes[at.to_u64()].parent
+        }
+        for k in 0..way.len() {
+            let n = way[way.len() - 1 - k]
+            seen[n.to_u64()] = true
+            out.push(n)
+        }
+    }
+    out
+}
+
+priv fn node_of(v: std.json.Value) -> VrmNode {
+    let one = rika.v3(1.0, 1.0, 1.0)
+    if v.get_view("matrix") is .Some(m) {
+        if m.len() == 16 {
+            let c: [f32; 16] = [0.0; 16]
+            for i in 0..16u64 { c[i] = rika.item(m, i) }
+            return apart(c)
+        }
+    }
+    VrmNode { parent: rika.NONE, at: rika.vec3(v, "translation", rika.ZERO), q: rika.turn4(v, "rotation"), scale: rika.vec3(v, "scale", one) }
+}
+
+/// `to_scale_rotation_translation`.
+priv fn apart(c: [f32; 16]) -> VrmNode {
+    let x = rika.v3(c[0], c[1], c[2])
+    let y = rika.v3(c[4], c[5], c[6])
+    let z = rika.v3(c[8], c[9], c[10])
+    let sign: f32 = if x.dot(y.cross(z)) < 0.0 { -1.0 } else { 1.0 }
+    let scale = rika.v3(x.length() * sign, y.length(), z.length())
+    VrmNode {
+        parent: rika.NONE
+        at: rika.v3(c[12], c[13], c[14])
+        q: rika.Q.axes(x.scale(1.0 / scale.x), y.scale(1.0 / scale.y), z.scale(1.0 / scale.z))
+        scale
+    }
+}
+
+pub fn VrmModel.load(path: str) -> Result<VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } { VrmModel.load_beside(path, []) }
+
+/// `there`: the shared pictures that are on the GPU already and need no reading.
+pub fn VrmModel.load_beside(path: str, there: [u64]) -> Result<VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } {
+    try { .Ok(read(rika.Glb.open(path)?, there)?) } catch { rika.Broken { why } => .Err(why) }
+}
+
+priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fails { rika.Broken } {
+    let outfit = g.body.is_some()
+    // 1. Parse node hierarchy and topological traversal order.
+    let nodes: Vec<VrmNode> = []
+    let count = rika.count(g.doc, "nodes")
+    for i in 0..count { if g.one("nodes", i) is .Some(v) { nodes.push(node_of(v)) } }
+    for i in 0..count {
+        let .Some(v) = g.one("nodes", i) else { break }
+        let .Some(kids) = v.get_view("children") else { continue }
+        for k in 0..kids.len() {
+            if kids.at_view(k) is .Some(c) {
+                let c = c.as_u64() ?? std.u64.MAX
+                if c < count { nodes[c].parent = i.to_u32() }
+            }
+        }
+    }
+    let topo_order = order_of(nodes)?
+
+    // Compute rest world rotations for VRM 1.0 normalized humanoid rig math.
+    let rest: Vec<rika.Q> = Vec.filled(count, rika.ONE)
+    for i in topo_order {
+        let n = nodes[i.to_u64()]
+        rest[i.to_u64()] = if n.parent == rika.NONE { n.q } else { rest[n.parent.to_u64()].mul(n.q).unit() }
+    }
+
+    // 2. Parse VRM 1.0 humanoid bones & expressions.
+    let .Some(vrm) = rika.list(g.doc, "extensions", "VRMC_vrm") else { fail rika.Broken { why: "o arquivo não é um VRM" } }
+    let .Some(human) = rika.list(vrm, "humanoid", "humanBones") else { fail rika.Broken { why: "formato que ainda não leio: failed to parse glTF JSON: missing field `humanBones`" } }
+    let bones: [HumanoidBoneRig; 54] = [HumanoidBoneRig { node: rika.NONE, over: rika.ONE, under: rika.ONE, rest: rika.ONE }; 54]
+    for b in 0..rika.N {
+        let .Some(it) = human.get_view(rika.BONES[b]) else { continue }
+        let i = rika.num(it, "node", std.u64.MAX)
+        if i >= count { continue }
+        let p = nodes[i].parent
+        let over = if p == rika.NONE { rika.ONE } else { rest[p.to_u64()] }
+        bones[b] = HumanoidBoneRig { node: i.to_u32(), over, under: over.inv(), rest: nodes[i].q }
+    }
+    let hip_height: f32 = 0.0
+    let up = bones[0].node
+    let at = rika.ZERO
+    while up != rika.NONE {
+        let n = nodes[up.to_u64()]
+        at = n.at.add(n.q.turn(n.scale.times(at)))
+        hip_height = at.y
+        up = n.parent
+    }
+
+    let wide = if outfit { LAP_FALL } else { WIDE_SKIRT_FALL }
+    let skirt: Vec<Skirt> = []
+    for i in 0..count {
+        let .Some(v) = g.one("nodes", i) else { break }
+        let (right, fall): (bool, f32) = match rika.name_of(v, "name") {
+            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => (false, SKIRT_FALL)
+            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL)
+            "Skirt_0_0" | "Skirt_1_0" => (false, wide)
+            "Skirt_6_0" | "Skirt_7_0" => (true, wide)
+            _ => continue
+        }
+        skirt.push(Skirt { node: i.to_u32(), right, fall })
+    }
+    let hair = if rika.list(g.doc, "extensions", "VRMC_springBone") is .Some(s) { rika.Springs.read(s, nodes) } else { rika.Springs {} }
+    let expressions = faces_of(g, vrm, count)
+
+    // 3. Parse materials and track ONLY referenced baseColor / emissive textures.
+    let materials: Vec<VrmMaterial> = []
+    let needed: Vec<u64> = []
+    for i in 0..rika.count(g.doc, "materials") {
+        let .Some(v) = g.one("materials", i) else { break }
+        let m = material(v)
+        if m.base_color_texture is .Some(t) { needed.push(t) }
+        if m.emissive_texture is .Some(t) { needed.push(t) }
+        materials.push(m)
+    }
+    needed.sort()
+    let shared: Vec<(u64, u64)> = []
+    let wanted: Vec<(u64, u64, u64)> = []
+    for i in 0..needed.len() {
+        if i > 0 && needed[i] == needed[i - 1] { continue }
+        let .Some(p) = g.picture(needed[i]) else { continue }
+        // The same place in the file of her body, whether it is this one or the one this points at.
+        let start = g.body ?? 0
+        if p.0 >= start {
+            shared.push((needed[i], p.0 - start))
+            if holds(there, p.0 - start) { continue }
+        }
+        wanted.push((needed[i], p.0, p.1))
+    }
+
+    // 4. Parse skins.
+    let skins: Vec<VrmSkin> = []
+    for i in 0..rika.count(g.doc, "skins") {
+        if g.one("skins", i) is .Some(v) { skins.push(skin(g, v, count)?) }
+    }
+
+    // 5. Parse VRMC_node_constraint (aim, roll, rotation) for twist/sleeve/thigh helpers.
+    let constraints: Vec<NodeConstraint> = []
+    for i in 0..count {
+        let .Some(v) = g.one("nodes", i) else { break }
+        let .Some(c) = rika.list(v, "extensions", "VRMC_node_constraint") else { continue }
+        let .Some(body) = c.get_view("constraint") else { continue }
+        if constraint(body, i.to_u32(), count) is .Some(it) { constraints.push(it) }
+    }
+
+    // 6. Parse meshes referenced by nodes.
+    let parts: Vec<VrmPart> = []
+    for i in 0..count {
+        let .Some(v) = g.one("nodes", i) else { break }
+        let which = rika.num(v, "mesh", std.u64.MAX)
+        if which == std.u64.MAX { continue }
+        let .Some(mesh) = g.one("meshes", which) else { fail rika.Broken { why: "formato que ainda não leio: missing mesh index $which" } }
+        // A rigid part follows its own node: one joint.
+        let on = rika.num(v, "skin", std.u64.MAX)
+        if on == std.u64.MAX {
+            on = skins.len()
+            skins.push(VrmSkin { joints: [i.to_u32()], inverse: [rika.M4.one()], room: 1 })
+        }
+        let .Some(prims) = mesh.get_view("primitives") else { continue }
+        for k in 0..prims.len() {
+            let .Some(p) = prims.at_view(k) else { break }
+            if on >= skins.len() { fail broken() }
+            parts.push(part(g, p, i.to_u32(), on, outfit && rika.name_of(mesh, "name") == "Body", expressions, mut skins[on].room)?)
+        }
+    }
+
+    let title = if vrm.get_view("meta") is .Some(m) { rika.name_of(m, "name") } else { "" }
+    VrmModel {
+        parts
+        materials
+        fit: (1.0, 0.0)
+        turned: g.turned
+        arms_open: if title == "Neve" { 0.2 } else { 0.0 }
+        title
+        skirt
+        hair
+        hip_height
+        packed: pictures(g, wanted)?
+        shared
+        nodes
+        topo_order
+        skins
+        bones
+        expressions
+        constraints
+    }
+}
+
+/// A picture as large as it is kept, its sides whole blocks.
+pub fn picture(png: [u8]) -> image.Image fails { image.Error } {
+    let whole = image.decode(png, image.Caps.default())?
+    let long = std.num.max<u32>(whole.w, whole.h)
+    if long > MAX_TEXTURE_DIM {
+        let k: f32 = MAX_TEXTURE_DIM.to_f32() / long.to_f32()
+        let w = side(whole.w, k)
+        let h = side(whole.h, k)
+        whole = sized(move whole, w, h, .Lanczos)?
+    }
+    let w = (whole.w + 3) / 4 * 4
+    let h = (whole.h + 3) / 4 * 4
+    if w != whole.w || h != whole.h { whole = sized(move whole, w, h, .Bilinear)? }
+    whole
+}
+priv fn side(n: u32, k: f32) -> u32 { std.num.max<u32>(std.f32.round(n.to_f32() * k).to_u32(), 1) }
+
+/// The colours and how solid they are, each on its own: a cut-out edge keeps the colour painted behind it, which `image.resample` would weigh by alpha.
+priv fn sized(move source: image.Image, w: u32, h: u32, how: image.Filter) -> image.Image fails { image.Error } {
+    let solid = true
+    let alpha: Vec<u8> = Vec.with_capacity(source.pixels.len())
+    for i in 0..source.pixels.len() / 4 {
+        let a = source.pixels[i * 4 + 3]
+        if a != 255 { solid = false }
+        alpha.push(a)
+        alpha.push(a)
+        alpha.push(a)
+        alpha.push(255)
+        source.pixels[i * 4 + 3] = 255
+    }
+    let out = image.resample(source, w, h, how)?
+    if solid { return out }
+    let mask = image.resample(image.Image { w: source.w, h: source.h, pixels: alpha }, w, h, how)?
+    for i in 0..out.pixels.len() / 4 { out.pixels[i * 4 + 3] = mask.pixels[i * 4] }
+    out
+}
+
+/// Reads several at a time, on half of the processor: she starts while he works. Each is made ready for the GPU where it is read, so
+/// that only a few are ever whole in memory.
+priv fn pictures(g: rika.Glb, wanted: [(u64, u64, u64)]) -> Vec<(u64, rika.Packed)> needs { std.tasks.Tasks } fails { rika.Broken } {
+    let half = std.num.clamp(std.tasks.Tasks.width() / 2, 1, 8)
+    let all = std.tasks.for_n_bounded(wanted.len(), half) { i =>
+        let bytes: [u8] = g.bin[wanted[i].1..wanted[i].1 + wanted[i].2]
+        provide { std.tasks.Tasks.Deterministic } {
+            try { Option.Some(rika.pack(picture(bytes)?)?) } catch { _ => Option<rika.Packed>.None }
+        }
+    }
+    let out: Vec<(u64, rika.Packed)> = []
+    let i: u64 = 0
+    for one in move all {
+        let .Some(p) = one else { fail rika.Broken { why: "uma textura está quebrada" } }
+        out.push((wanted[i].0, p))
+        i += 1
+    }
+    out
+}
+
+/// The features of the face that are targets of a mesh, by their place in `rika.FACES`: all but the first thirteen.
+const FIRST_FEATURE: u64 = 13
+
+priv fn target_names(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if rika.list(v, "extras", "targetNames") is .Some(all) {
+        for i in 0..all.len() {
+            if all.at_view(i) is .Some(x) {
+                // Extras hold anything: only a list of names counts.
+                let .Some(name) = x.as_str() else { return [] }
+                out.push(name)
+            }
+        }
+    }
+    out
+}
+
+priv fn faces_of(g: rika.Glb, vrm: std.json.Value, count: u64) -> Vec<Vec<ExpressionBind>> {
+    let out: Vec<Vec<ExpressionBind>> = []
+    for f in 0..34u64 {
+        let binds: Vec<ExpressionBind> = []
+        if rika.list(vrm, "expressions", "preset") is .Some(presets) {
+            if presets.get_view(rika.FACES[f]) is .Some(e) {
+                if e.get_view("morphTargetBinds") is .Some(all) {
+                    for k in 0..all.len() {
+                        let .Some(b) = all.at_view(k) else { break }
+                        binds.push(ExpressionBind { node: std.num.min(rika.num(b, "node", std.u64.MAX), rika.NONE.to_u64()).to_u32(), morph: rika.num(b, "index", std.u64.MAX), weight: rika.real(b, "weight", 0.0) })
+                    }
+                }
+            }
+        }
+        out.push(binds)
+    }
+    for i in 0..count {
+        let .Some(v) = g.one("nodes", i) else { break }
+        let .Some(mesh) = g.one("meshes", rika.num(v, "mesh", std.u64.MAX)) else { continue }
+        let names = target_names(mesh)
+        if names.is_empty() {
+            if mesh.get_view("primitives") is .Some(prims) { if prims.at_view(0) is .Some(p) { names = target_names(p) } }
+        }
+        for f in FIRST_FEATURE..34 {
+            for k in 0..names.len() {
+                if names[k].ends_with("Fcl_${rika.FACES[f]}") {
+                    out[f].push(ExpressionBind { node: i.to_u32(), morph: k, weight: 1.0 })
+                    break
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn texture(v: std.json.Value, key: str) -> Option<u64> {
+    if rika.list(v, key, "index") is .Some(i) { i.as_u64() } else { .None }
+}
+
+priv fn material(m: std.json.Value) -> VrmMaterial {
+    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0 }
+    let base: Option<u64> = .None
+    if m.get_view("pbrMetallicRoughness") is .Some(p) {
+        if p.get_view("baseColorFactor") is .Some(c) { if c.len() == 4 { u.base_color = [rika.item(c, 0), rika.item(c, 1), rika.item(c, 2), rika.item(c, 3)] } }
+        base = texture(p, "baseColorTexture")
+    }
+    let glow = texture(m, "emissiveTexture")
+    if glow.is_some() { u.has_emissive_tex = 1 }
+    let g = rika.vec3(m, "emissiveFactor", rika.ZERO)
+    u.emissive = [g.x, g.y, g.z, 1.0]
+    if rika.list(m, "extensions", "VRMC_materials_mtoon") is .Some(t) {
+        let s = rika.vec3(t, "shadeColorFactor", rika.v3(0.85, 0.85, 0.9))
+        u.shade_color = [s.x, s.y, s.z, 1.0]
+        u.shading_toony = rika.real(t, "shadingToonyFactor", 0.9)
+        u.shading_shift = rika.real(t, "shadingShiftFactor", -0.05)
+    }
+    let mode = rika.name_of(m, "alphaMode")
+    if mode == "MASK" { u.alpha_cutoff = rika.real(m, "alphaCutoff", 0.5) }
+    VrmMaterial { u, base_color_texture: base, emissive_texture: glow, blend: mode == "BLEND" }
+}
+
+priv fn skin(g: rika.Glb, v: std.json.Value, count: u64) -> VrmSkin fails { rika.Broken } {
+    let joints: Vec<u32> = []
+    if v.get_view("joints") is .Some(all) {
+        for k in 0..all.len() {
+            let j = if all.at_view(k) is .Some(x) { x.as_u64() ?? std.u64.MAX } else { std.u64.MAX }
+            if j >= count { fail broken() }
+            joints.push(j.to_u32())
+        }
+    }
+    if joints.len() > MAX_SKIN_JOINTS { fail rika.Broken { why: "a malha usa ${joints.len()} ossos, e o máximo é $MAX_SKIN_JOINTS" } }
+    let inverse: Vec<rika.M4> = Vec.filled(joints.len(), rika.M4.one())
+    let from = rika.num(v, "inverseBindMatrices", std.u64.MAX)
+    if from != std.u64.MAX {
+        let r = g.reach(from, 16, "")?
+        // A joint without a matrix keeps still.
+        if r.n < joints.len() { joints.truncate(r.n) }
+        for k in 0..joints.len() {
+            let c: [f32; 16] = [0.0; 16]
+            for x in 0..16u64 { c[x] = g.f(r, k, x) }
+            inverse[k] = rika.M4.from(c)
+        }
+    }
+    VrmSkin { room: std.num.max<u64>(joints.len(), 1), joints, inverse }
+}
+
+priv fn constraint(body: std.json.Value, destination: u32, count: u64) -> Option<NodeConstraint> {
+    for kind in ["aim", "roll", "rotation"] {
+        let .Some(c) = body.get_view(kind) else { continue }
+        let source = rika.num(c, "source", std.u64.MAX)
+        if source >= count { continue }
+        let is = match kind {
+            "aim" => ConstraintKind.Aim(match rika.name_of(c, "aimAxis") {
+                "NegativeX" => rika.X.neg()
+                "PositiveY" => rika.Y
+                "NegativeY" => rika.Y.neg()
+                "PositiveZ" => rika.Z
+                "NegativeZ" => rika.Z.neg()
+                _ => rika.X
+            })
+            "roll" => ConstraintKind.Roll(match rika.name_of(c, "rollAxis") {
+                "Y" => rika.Y
+                "Z" => rika.Z
+                _ => rika.X
+            })
+            _ => ConstraintKind.Rotation
+        }
+        return .Some(NodeConstraint { destination, source: source.to_u32(), weight: std.f32.clamp(rika.real(c, "weight", 1.0), 0.0, 1.0), kind: is })
+    }
+    .None
+}
+
+priv fn part(g: rika.Glb, p: std.json.Value, node: u32, on: u64, hat: bool, faces: [Vec<ExpressionBind>], mut room: u64) -> VrmPart fails { rika.Broken } {
+    let .Some(a) = p.get_view("attributes") else { fail rika.Broken { why: "formato que ainda não leio: failed to parse glTF JSON: missing field `attributes`" } }
+    let none = std.u64.MAX
+    let which = rika.num(a, "POSITION", none)
+    if which == none { fail rika.Broken { why: "formato que ainda não leio: primitive missing POSITION" } }
+    let pos = g.reach(which, 3, "")?
+    let nor = extra(g, a, "NORMAL", 3, "", pos.n)?
+    let uv = extra(g, a, "TEXCOORD_0", 2, "", pos.n)?
+    let jo = extra(g, a, "JOINTS_0", 4, "JOINTS_0", pos.n)?
+    let weighs = rika.num(a, "WEIGHTS_0", none)
+    // Weights packed as normalised integers count too: they are divided by their sum.
+    let packed = if g.one("accessors", weighs) is .Some(w) { rika.num(w, "componentType", 5126) != 5126 } else { false }
+    let we = extra(g, a, "WEIGHTS_0", 4, if packed { "JOINTS_0" } else { "" }, pos.n)?
+    let vertices: Vec<VrmVertex> = Vec.with_capacity(pos.n)
+    let most: u32 = 0
+    for i in 0..pos.n {
+        let w: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+        if we is .Some(r) {
+            let sum: f32 = 0.0
+            for c in 0..4u64 {
+                w[c] = if packed { g.u(r, i, c).to_f32() } else { g.f(r, i, c) }
+                sum += w[c]
+            }
+            if sum > 0.000001 { for c in 0..4u64 { w[c] = w[c] / sum } } else { w = [1.0, 0.0, 0.0, 0.0] }
+        }
+        let joints: [u32; 4] = [0, 0, 0, 0]
+        if jo is .Some(r) {
+            for c in 0..4u64 {
+                joints[c] = g.u(r, i, c)
+                most = std.num.max(most, joints[c])
+            }
+        }
+        vertices.push(VrmVertex {
+            position: g.v(pos, i)
+            normal: if nor is .Some(r) { g.v(r, i) } else { [0.0, 1.0, 0.0] }
+            uv: if uv is .Some(r) { [g.f(r, i, 0), g.f(r, i, 1)] } else { [0.0, 0.0] }
+            joints
+            weights: w
+        })
+    }
+    if most.to_u64() >= MAX_SKIN_JOINTS { fail broken() }
+    room = std.num.max(room, most.to_u64() + 1)
+
+    let indices: Vec<u32> = []
+    let list = rika.num(p, "indices", none)
+    if list == none { for i in 0..pos.n { indices.push(i.to_u32()) } } else {
+        let r = g.reach(list, 1, "indices")?
+        indices.reserve(r.n)
+        for i in 0..r.n { indices.push(g.u(r, i, 0)) }
+    }
+
+    let morphs: Vec<MorphDelta> = []
+    if p.get_view("targets") is .Some(all) {
+        for t in 0..all.len() {
+            let wanted = false
+            for binds in faces { for b in binds { if b.node == node && b.morph == t { wanted = true } } }
+            if !wanted { continue }
+            let .Some(target) = all.at_view(t) else { break }
+            let which = rika.num(target, "POSITION", none)
+            if which == none { continue }
+            let d = delta(g, t, which, pos.n)?
+            if d.at.len() > 0 { morphs.push(d) }
+        }
+    }
+    VrmPart { node, skin: on, hat, material: rika.num(p, "material", 0), vertices, indices, morphs }
+}
+
+/// An attribute it may lack, with something for every vertex.
+priv fn extra(g: rika.Glb, a: std.json.Value, name: str, width: u64, whole: str, n: u64) -> Option<rika.Reach> fails { rika.Broken } {
+    let which = rika.num(a, name, std.u64.MAX)
+    if which == std.u64.MAX { return .None }
+    let r = g.reach(which, width, whole)?
+    if r.n < n { fail broken() }
+    .Some(r)
+}
+
+priv fn delta(g: rika.Glb, target: u64, accessor: u64, vertices: u64) -> MorphDelta fails { rika.Broken } {
+    let at: Vec<u32> = []
+    let by: Vec<rika.V3> = []
+    let .Some(a) = g.one("accessors", accessor) else { fail rika.Broken { why: "formato que ainda não leio: missing morph accessor $accessor" } }
+    let sparse: Option<rika.Reach> = .None
+    let r = rika.Reach { at: 0, step: 0, n: 0, kind: 5126 }
+    if a.get_view("sparse") is .Some(s) {
+        let (which, much) = g.sparse(s)?
+        sparse = .Some(which)
+        r = much
+    } else if a.get_view("bufferView").is_some() { r = g.reach(accessor, 3, "")? }
+    for k in 0..r.n {
+        let d = rika.v3(g.f(r, k, 0), g.f(r, k, 1), g.f(r, k, 2))
+        let i = if sparse is .Some(which) { g.u(which, k, 0) } else { k.to_u32() }
+        let moves = if sparse.is_some() { d.x != 0.0 || d.y != 0.0 || d.z != 0.0 } else { d.len2() > 0.000000000001 }
+        if !moves || i >= vertices { continue }
+        at.push(i)
+        by.push(d)
+    }
+    MorphDelta { target, at, by }
+}
+
+pub fn VrmModel.has_textures(m: VrmModel) -> bool { !m.packed.is_empty() }
+
+/// They go to the GPU and are not kept here.
+pub fn VrmModel.take_textures(mut m: VrmModel) -> Vec<(u64, rika.Packed)> { std.mem.take(mut m.packed) }
+
+pub fn VrmModel.has_bone(m: VrmModel, bone: str) -> bool {
+    let i = rika.bone(bone)
+    i < rika.N && m.bones[i].node != rika.NONE
+}
+
+/// Her face has brows, eyes and mouths of its own to move.
+pub fn VrmModel.has_features(m: VrmModel) -> bool { m.expressions[FIRST_FEATURE].len() > 0 }
+
+/// Computes the morphed vertices of a part given active expression weights.
+pub fn VrmModel.apply_morphs(m: VrmModel, part: u64, weights: rika.Face, mut out: Vec<VrmVertex>) {
+    let p: view VrmPart = m.parts[part]
+    out.clear()
+    out.append_copy(p.vertices)
+    for f in 0..34u64 {
+        let w = weights.w[f]
+        if w <= 0.0001 { continue }
+        for b in m.expressions[f] {
+            let much = w * b.weight
+            if b.node != p.node || much.abs() <= 0.0001 { continue }
+            for d in p.morphs {
+                if d.target != b.morph { continue }
+                for i in 0..d.at.len() {
+                    let v = d.at[i].to_u64()
+                    let by = d.by[i].scale(much)
+                    out[v].position[0] += by.x
+                    out[v].position[1] += by.y
+                    out[v].position[2] += by.z
+                }
+            }
+        }
+    }
+}
