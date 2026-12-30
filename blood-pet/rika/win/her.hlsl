@@ -14,7 +14,7 @@ cbuffer Frame : register(b0) {
     float4 window;
     // From the world to what the light sees of her.
     column_major float4x4 light;
-    // x: one over how many pixels tall she is on the canvas.
+    // x: one over how many pixels tall she is on the canvas; y: how much she blushes; z: how much shade falls from her brow.
     float4 pixel;
 };
 
@@ -150,6 +150,13 @@ float4 shade(VsOut i, bool front) {
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         key = min(turned, reached(i.at, n, kind == KIND_FACE ? 0.0015 : 0.004));
+        if (kind == KIND_FACE) {
+            // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
+            float red = glow.r * pixel.y;
+            lit = lerp(lit, lit * float3(1.0, 0.52, 0.50), red);
+            lit = lerp(lit, float3(0.62, 0.10, 0.13), glow.b * smoothstep(0.35, 0.9, pixel.y) * 0.75);
+            key = min(key, 1.0 - smoothstep(0.35, 0.65, glow.g * pixel.z * 1.25));
+        }
         float3 dark = lit * shade_color.rgb;
         // Where the edge runs over skin the blood shows through it.
         if (kind == KIND_SKIN || kind == KIND_FACE) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
@@ -165,7 +172,7 @@ float4 shade(VsOut i, bool front) {
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
         c += (lit * 0.55 + 0.10) * edge * (kind == KIND_FACE ? 0.25 : 0.6) * (0.35 + 0.65 * key);
     }
-    if (has_emissive_tex && kind != KIND_HAIR) c += glow * emissive.rgb;
+    if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;
     if (frost.y > 0.0) {
         float4 ice = climb(i.at);
         c = lerp(c, ice.rgb * (0.82 + 0.2 * key), ice.a);

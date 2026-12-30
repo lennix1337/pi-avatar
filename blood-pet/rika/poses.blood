@@ -63,6 +63,8 @@ pub struct EvaluatedPose {
     /// How high the ground or the bed is that she lies on: her skirt and hair lie on it too.
     pub floor: Option<f32>
     pub expressions: rika.Face
+    /// How much she blushes, and how much shade falls from her brow.
+    pub mood: (f32, f32)
     /// What she holds and the signs around her.
     pub props: Vec<rika.props.Shown>
     pub clouds: Vec<(rika.props.Cloud, f32, f32)>
@@ -726,6 +728,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         pivot: rika.v2(0.0, 0.0)
         floor: .None
         expressions: b.face(live, talks, feels)
+        mood: b.mood(live, feels)
         props: []
         clouds: []
     }
@@ -734,6 +737,14 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         out.clouds = b.acting.clouds.clone()
     }
     out
+}
+
+/// A caress makes her blush too.
+priv fn PoseBlender.mood(b: PoseBlender, live: bool, feels: bool) -> (f32, f32) {
+    if !live { return (0.0, 0.0) }
+    let clip = b.clip_face_weight
+    let own: f32 = if feels { 1.0 - clip } else { 0.0 }
+    (clamp01(std.f32.max(b.conv.blush * own + b.clip_face.blush * clip, b.petting_intensity * 0.8)), clamp01(b.conv.gloom * own + b.clip_face.gloom * clip))
 }
 
 /// The weights of her face this frame.

@@ -610,7 +610,7 @@ const FLAT = fair([253, 234, 226]);
   });
   const both = (content) => `${content}<g transform="translate(1024 0) scale(-1 1)">${content}</g>`;
   const drawn = await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP);
-  Object.assign(paint, { face: drawn.face, lines: drawn.lines, eyes: drawn.eyes });
+  Object.assign(paint, drawn);
   paint.hairTips = await png(sharp(svg(64, 256, `<defs>${linearGradient("t", [[0, "#fff"], [0.9, "#fff"], [1, "#222"]])}</defs><rect width="64" height="256" fill="url(#t)"/>`)).removeAlpha());
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
@@ -770,7 +770,7 @@ const shared = {
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline" }),
+  face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
   coat: material("Coat", "coat", { ...CLOTH, outline: 0 }),

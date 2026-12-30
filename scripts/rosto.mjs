@@ -177,6 +177,16 @@ function drawSkin(_, { skin, mouthLine: m }) {
     ${m.lip ? `<path d="${m.lip.shape}" fill="${m.lip.colour}"/><ellipse cx="0" cy="${-m.lip.spark}" rx="2" ry=".7" fill="#fff" fill-opacity=".65"/>` : ""}${mouth}${skin.more ?? ""}`;
 }
 
+/** Where her face changes with what she feels: red for a blush over cheeks and nose, green for the shade that falls from her brow, blue for strokes. */
+function drawMoods({ skin }) {
+  const [bx, by] = skin.blush.at;
+  const strokes = [-7.5, -4, -0.5, 3].map((d) => ink([[bx + d + 1.3, by + 3.6], [bx + d - 1.3, by - 3.2]], taper(0.95, 0.25, 0.55), "#0000ff")).join("");
+  return `<defs>${radialGradient("mb", [[0, "#f00", 1], [0.5, "#f00", 0.7], [1, "#f00", 0]])}${linearGradient("mg", [[0, "#0f0", 1], [0.72, "#0f0", 1], [1, "#0f0", 0]])}</defs>
+    <g style="mix-blend-mode:screen"><rect x="-80" y="-124" width="160" height="72" fill="url(#mg)"/></g>
+    <g style="mix-blend-mode:screen">${mirrored(`<ellipse cx="${bx - 4}" cy="${-by}" rx="25" ry="15" fill="url(#mb)"/>`)}<ellipse cx="0" cy="${-by - 1}" rx="22" ry="8" fill="url(#mb)"/></g>
+    <g style="mix-blend-mode:screen">${mirrored(strokes)}</g>`;
+}
+
 /** Lays the drawing, seen from the front, on the picture of her skin: `base` is that picture, `box` the part of the texture it is. */
 async function lay(base, part, drawing, box) {
   const S = 4096;
@@ -228,7 +238,10 @@ export async function paintFace({ face, rim }, style, base, box) {
   const eye = (content) => sharp(svg(1024, 1024, content, `${-IRIS_BOX / 2} ${-IRIS_BOX / 2} ${IRIS_BOX} ${IRIS_BOX}`)).png().toBuffer();
   const [one, two] = await Promise.all([eye(body), eye(light)]);
   const blank = (w, h) => sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
+  const S = 1024;
+  const moods = await lay({ data: Buffer.alloc(S * S * 4, 0).map((_, i) => (i % 4 === 3 ? 255 : 0)), w: S, h: S }, face.skin, drawMoods(style), box);
   return {
+    moods: await png(sharp(await encode(moods)).removeAlpha()),
     face: await png(sharp(await encode(await lay(base, face.skin, drawSkin(rim, style), box)))),
     lines: await png(blank(W, W).composite([{ input: lines, left: 0, top: 0 }, { input: whites, left: 0, top: W / 2 }])),
     eyes: await png(blank(W, 1024).composite([{ input: one, left: 0, top: 0 }, { input: two, left: 1024, top: 0 }])),
