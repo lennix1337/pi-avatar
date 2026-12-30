@@ -302,7 +302,20 @@ fn variants(take: [f32], mut d: Dice) -> Vec<Vec<f32>> {
 pub fn learn_name(a: App, st: view Shared<Mutex<S>>) needs { World } fails { Broken } {
     let .Some(net) = a.net else { return }
     let .Some(n) = locked(a, st) { mut s => s.name.clone() } else { return }
-    let d = Dice { rng: std.rand.seeded(0) }
+    let .Some(kept) = learned(net, n, Dice { rng: std.rand.seeded(0) })? else { return }
+    locked(a, st) { mut s =>
+        // Ele não mandou esquecer enquanto isso.
+        if s.name is .Some(now) && now.era == n.era {
+            let new = now.clone()
+            new.his = .Some(kept.clone())
+            new.new = 0
+            new.save(net)
+            s.name = .Some(new)
+        }
+    }
+}
+/// A cabeça afinada com as gravações de `n`; nada sem nenhuma chamada.
+fn learned(net: NameNet, n: Name, move d: Dice) -> Option<Vec<f64>> needs { World } fails { Broken } {
     let x: Vec<Vec<f64>> = []
     let no: Vec<Vec<f64>> = []
     let takes = n.takes.clone()
@@ -323,7 +336,7 @@ pub fn learn_name(a: App, st: view Shared<Mutex<S>>) needs { World } fails { Bro
     } }
     let wide = net.general.len()
     let mine = x.len()
-    if mine == 0 { return }
+    if mine == 0 { return .None }
     let others = no.len()
     for h in no { x.push(h.clone()) }
     let known_yes = net.yes.len() / wide
@@ -353,17 +366,7 @@ pub fn learn_name(a: App, st: view Shared<Mutex<S>>) needs { World } fails { Bro
         if top < 1.0e-4 { break }
         std.tasks.sleep(std.time.millis(1)) ?? ()
     }
-    let kept: Vec<f64> = [v.to_f32().to_f64() for v in w]
-    locked(a, st) { mut s =>
-        // Ele não mandou esquecer enquanto isso.
-        if s.name is .Some(now) && now.era == n.era {
-            let new = now.clone()
-            new.his = .Some(kept.clone())
-            new.new = 0
-            new.save(net)
-            s.name = .Some(new)
-        }
-    }
+    .Some([v.to_f32().to_f64() for v in w])
 }
 
 /// O ouvido de um microfone. Sem fala, só guarda o que passou; com fala, dá a nota do nome a cada 80 ms.
