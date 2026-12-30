@@ -92,8 +92,9 @@ Cada personagem tem as suas em `FACE`, no `scripts/build-*.mjs` dela. O molde do
 - De perfil, a mecha ao lado do rosto fica entre o olho e a orelha e deixa os dois livres.
 - O brilho são poucos ovais pequenos, em grupos de dois ou três, numa fileira ao redor da cabeça.
 - Um ou dois traços por mecha, da raiz ou da ponta. O meio fica limpo.
-- **Franja:** uma cortina, e não tufos soltos: tufo que acaba em ponta parece cabelo molhado, e barra reta parece viseira. São 5 ou 6 pedaços largos, com fendas finas e pontas em alturas próximas. Cabelo claro some na pele antes da barra. Cabelo escuro é varrido para um lado, com pontas em gancho e fendas em lente. Fica em `scripts/franja.mjs`.
-- O último quarto da franja passa à cor da pele, e as linhas continuam por cima.
+- **Franja:** uma cortina, e não tufos soltos: tufo que acaba em ponta parece cabelo molhado, barra reta parece viseira, e 5 ou 6 pedaços largos parecem seis fios. São 8 a 12 mechas de larguras diferentes, com pontas em alturas próximas.
+  - **Cabelo claro** (`clear`): a ponta fica transparente onde há rosto atrás e é cabelo até o fim quando vista de lado. Cor de pele pintada na ponta vira placa quando ela cora. Sem contorno: linhas longas, da raiz à ponta, continuam por cima da pele.
+  - **Cabelo escuro:** poucas fendas fundas de larguras diferentes, as outras só linha, e cada ponta em gancho para o mesmo lado.
 - Mecha solta tem ossos próprios, mais moles perto da ponta (`looseFrom` em `scripts/neve/cabelo.mjs`).
 
 ### Roupa
