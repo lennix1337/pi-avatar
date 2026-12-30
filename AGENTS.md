@@ -1,6 +1,6 @@
 # pi-avatar
 
-Rika: a VRM avatar that lives on your desktop. The pet is `blood-pet/`, written in [Blood](https://github.com/anomalyco/blood) 0.0.27.
+Rika: a VRM avatar that lives on your desktop. The pet is `blood-pet/`, written in [Blood](https://github.com/anomalyco/blood) 0.0.28.
 The previous one, in Rust, stays in the Git history up to #119 (`git show 15e054b:rune-pet/`).
 
 - `companion/`: brain and voice, in Python. `companion/PROTOCOL.md` is the contract with the bodies. Whoever changes a message changes both sides.

@@ -51,4 +51,4 @@ To tie the pet's mood to a harness, pass `--state-file path\state.json` with the
 
 ## Measured
 
-On an RTX 4070 SUPER, against the same pet in Rust: it opens in 535 ms (before: 1,188), uses 130 MB (before: 144) and 5 MB of disk (before: 29). The full table and the side-by-side images are in the [pet's README](blood-pet/README.md).
+On an RTX 4070 SUPER, against the same pet in Rust: it opens in 535 ms (before: 1,188), uses 130 MB (before: 144) and 6 MB of disk (before: 29). The full table and the side-by-side images are in the [pet's README](blood-pet/README.md).

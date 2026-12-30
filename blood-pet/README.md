@@ -1,6 +1,6 @@
 # Rika in Blood
 
-The whole pet, written in [Blood](https://github.com/anomalyco/blood) 0.0.27. It reads `../models` and `../poses.json`.
+The whole pet, written in [Blood](https://github.com/anomalyco/blood) 0.0.28. It reads `../models` and `../poses.json`.
 It replaced a pet in Rust (`rune-pet`), which stays in the Git history up to #119.
 
 - `rika/*.blood`: all the logic, from the skeleton to the conversation.
@@ -39,7 +39,7 @@ Both complete pets, on the same PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), in
 
 - Processor use varies from run to run: idle, from 1.3 to 7.0% in Rust and from 0.5 to 2.5% in Blood. Talking, it is a tie.
 - Graphics card use varied more between runs than between the programs, because the card's clock changes. There is no clear winner.
-- The table is from 0.0.26. Version 0.0.27, in runs alternated with it, gave the same results within the variation. It opened in 563 against 557 ms and used 130 against 130 MB walking (`docs/medidas/0.0.27.jsonl`; `b26` and `b27` are the versions).
+- The table is from 0.0.26. Version 0.0.28, in runs alternated with it, gave the same results within the variation. It opened in 563 against 557 ms and used 130 against 130 MB walking (`docs/medidas/0.0.28.jsonl`; `b26` and `b27` are the versions).
 - Drawing with outlines and cast shadows costs the graphics card more. It went from 0.16 to 0.3 ms per frame at the size in use. With her at 3154 × 1449, it went from 0.35 to as much as 0.9 ms. The program is at 5.8 MB.
 - The procedure is in `scripts/medir.ps1`, the data in `docs/medidas/completos.jsonl`.
 
@@ -66,6 +66,6 @@ The two programs played the same scenes, with the same clock, and the images wer
 
 ## Limits of Blood
 
-- Pre-alpha: a new version can break the code. So `preparar.ps1` pins 0.0.27 and checks the SHA-256.
-- `vendor/image` is the official `image` package from 0.0.27, without the tests. Package downloads fail with Git for Windows 2.56.0.windows.1
+- Pre-alpha: a new version can break the code. So `preparar.ps1` pins 0.0.28 and checks the SHA-256.
+- `vendor/image` is the official `image` package from 0.0.28, without the tests. Package downloads fail with Git for Windows 2.56.0.windows.1
   (`unable to access 'NUL'`), fixed in 2.56.0.windows.2.
