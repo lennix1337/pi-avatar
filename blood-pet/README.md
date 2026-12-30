@@ -39,6 +39,7 @@ Os dois pets completos, no mesmo PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), e
 
 - O processador varia de uma volta para outra: parada, de 1,3 a 7,0% em Rust e de 0,5 a 2,5% em Blood. Falando, há empate.
 - O uso da placa de vídeo variou mais entre voltas do que entre os programas, porque o relógio dela muda. Não dá para dizer quem ganha.
+- A tabela é da 0.0.26. A 0.0.27, em voltas alternadas com ela, deu o mesmo dentro da variação: abrir em 563 contra 557 ms, 130 contra 130 MB andando (`docs/medidas/0.0.27.jsonl`; `b26` e `b27` são as versões).
 - Roteiro em `scripts/medir.ps1`, dados em `docs/medidas/completos.jsonl`.
 
 ## Igual ao `rune-pet`
