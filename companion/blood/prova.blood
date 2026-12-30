@@ -17,6 +17,6 @@ fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
     need(lips.track(hum, OUT_RATE, FPS).len() == FPS, "a boca não acompanhou o som")?
     let rate: i64 = 0
     // -2 é a falta da biblioteca; um arquivo vazio passa por ela toda e dá -1.
-    need(Mp3.open([], mut hum, mut rate) == -1, "sem a biblioteca libmpg123 (pacote libmpg123-0)")?
+    need(Mp3.open([], mut hum, mut rate) == -1, "sem a biblioteca libmpg123 (pacote libmpg123-0t64 ou libmpg123-0)")?
     say("prova: ok")
 }

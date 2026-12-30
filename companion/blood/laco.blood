@@ -11,12 +11,13 @@ priv const CROWD: u64 = 399   // o sino de quem chegou quando não havia mais ne
 
 /// O que está em curso. `bell`: o sino em que ela espera.
 pub struct Thread { id: u64, bell: u64, stop: bool = false, over: bool = false, stopped: bool = false }
-pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>, waiting: Vec<u64>, free: Vec<u64>, stirred: bool }
+/// `threads`: as que correm e as que acabaram há pouco; `crowd`: quantas ficaram na última limpeza.
+pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>, waiting: Vec<u64>, free: Vec<u64>, stirred: bool, crowd: u64 }
 pub fn Loom.new() -> Loom {
     let free: Vec<u64> = []
     // O sino 0 é de quem abre as tarefas.
     for i in 1..CROWD { free.push(CROWD - i) }
-    Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false }
+    Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false, crowd: 0 }
 }
 pub fn bells() -> Vec<std.sync.Semaphore> {
     let out: Vec<std.sync.Semaphore> = []
@@ -52,11 +53,12 @@ fn S.thread(s: S, id: u64) -> Option<u64> {
 pub fn S.spawn(mut s: S, move job: Job) -> u64 {
     let id = s.loom.next
     s.loom.next += 1
-    // As que acabaram há muito tempo já não interessam a ninguém.
-    if s.loom.threads.len() > 600 {
+    // As que acabaram há muito tempo já não interessam a ninguém, e cada espera percorre esta lista.
+    if s.loom.threads.len() > s.loom.crowd + 100 {
         let kept: Vec<Thread> = []
         let n = s.loom.threads.len()
-        for i in 0..n { if !s.loom.threads[i].over || i + 200 > n { kept.push(s.loom.threads[i].clone()) } }
+        for i in 0..n { if !s.loom.threads[i].over || i + 50 > n { kept.push(s.loom.threads[i].clone()) } }
+        s.loom.crowd = kept.len()
         s.loom.threads = kept
     }
     let bell = s.loom.free.pop() catch { _ => CROWD }
