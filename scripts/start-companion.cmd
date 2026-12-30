@@ -1,10 +1,10 @@
 @echo off
-rem Sobe a companheira: o pet (rune-pet) e o companion (cerebro Pi + voz real). Ctrl+C encerra os dois.
+rem Sobe a companheira: o pet (blood-pet) e o companion (cerebro Pi + voz real). Ctrl+C encerra os dois.
 rem Uso: scripts\start-companion.cmd [--text] [--model anthropic/claude-haiku-5-5] [--no-pet] [--doctor: so confere o ambiente, sem abrir o pet] [...flags do companion]
 rem Sem microfone/voz instalada: --text conversa pelo teclado. Primeira vez: baixa as dependencias (uv) e compila o pet.
 setlocal
 set "ROOT=%~dp0.."
-set "PET=%ROOT%\rune-pet\target\release\pi-avatar.exe"
+set "PET=%ROOT%\blood-pet\target\pi-avatar.exe"
 set "STARTED_PET="
 set "ARGS="
 set "WANT_PET=1"
@@ -19,9 +19,9 @@ goto args
 if defined WANT_PET (
   if not exist "%PET%" (
     echo [start] compilando o pet pela primeira vez...
-    pushd "%ROOT%\rune-pet" || exit /b 1
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-rune.ps1 || exit /b 1
-    cargo build --release || exit /b 1
+    pushd "%ROOT%\blood-pet" || exit /b 1
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\preparar.ps1 || exit /b 1
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\compilar.ps1 || exit /b 1
     popd
   )
   tasklist /fi "imagename eq pi-avatar.exe" | find /i "pi-avatar.exe" >nul

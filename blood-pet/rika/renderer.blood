@@ -405,32 +405,3 @@ priv fn Renderer.hold(r: Renderer, pose: rika.poses.EvaluatedPose, over: bool, m
         if r.bone(shown.prop.bone) is .Some(bone) { r.shapes.draw(shown, bone, mut out) }
     }
 }
-
-/// What the canvas shows, saved with its transparency: a PNG, or the bytes as they are (blue, green, red and alpha, multiplied by it) in a file of any other name.
-pub fn save(path: str) -> bool needs { std.sys.Fs, rika.Host } {
-    let w: i32 = 0
-    let h: i32 = 0
-    rika.Host.size(mut w, mut h)
-    let px: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
-    if rika.Host.read(mut px) == 0 { return false }
-    if std.text.ascii_lower_str(path).ends_with(".png") {
-        for i in 0..px.len() / 4 {
-            let a = px[i * 4 + 3].to_u32()
-            let b = px[i * 4]
-            px[i * 4] = apart(px[i * 4 + 2], a)
-            px[i * 4 + 1] = apart(px[i * 4 + 1], a)
-            px[i * 4 + 2] = apart(b, a)
-        }
-        px = image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px }) catch { _ => return false }
-    }
-    try { std.sys.Fs.write(path, px)? } catch { _ => return false }
-    true
-}
-/// Without its alpha, that was multiplied in linear light.
-priv fn apart(c: u8, a: u32) -> u8 {
-    if a == 255 { return c }
-    if a == 0 { return 0 }
-    let x: f32 = c.to_f32() / 255.0
-    let linear = std.f32.min((if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }) * 255.0 / a.to_f32(), 1.0)
-    std.f32.round((if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * std.f32.pow(linear, 1.0 / 2.4) - 0.055 }) * 255.0).to_u8()
-}

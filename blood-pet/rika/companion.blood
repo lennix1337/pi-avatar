@@ -5,7 +5,6 @@
 /// a frame.
 namespace rika.companion
 
-pub const DEFAULT_ADDR: str = "127.0.0.1:47800"
 pub const RECONNECT_DELAY: u64 = 2_000_000_000
 const CONNECT_TIMEOUT_NS: i64 = 800_000_000
 const READ_SLICE: u64 = 40_000_000

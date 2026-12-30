@@ -120,8 +120,6 @@ priv fn Library.load_moves(mut l: Library, dir: str) needs { std.sys.Fs, std.sys
     }
 }
 
-pub fn Library.moves(l: Library) -> view rika.gait.Moves from { l } { l.ways }
-
 @inline
 priv fn Library.named(l: Library, name: str) -> Option<u64> { l.names.lookup(name) }
 

@@ -10,11 +10,6 @@ pub const SCENE_SCREEN: rika.Rect = rika.Rect { x: 0, y: 0, width: 2560, height:
 const SCENE_WORK: rika.Rect = rika.Rect { x: 0, y: 0, width: 2560, height: 1392 }
 const FRAME: f32 = 0.016666668
 
-pub const ALL: [str; 26] = [
-    "idle", "walk", "landing", "drowsy", "tap-feet", "arms-up", "mood-worried", "mood-celebrate", "mood-working", "mood-wave", "mood-sleep", "delight-pat",
-    "talk-aa", "talk-oh", "emo-smug", "emo-embarrassed", "emo-excited", "emo-confused", "listening", "thinking", "subtitle-long", "fit", "big-idle", "big-talk", "hands", "big-hands",
-]
-
 fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
 
 /// Poses her for the scene of that name. `false` when there is none.

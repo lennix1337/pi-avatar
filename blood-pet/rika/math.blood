@@ -209,8 +209,6 @@ pub fn V2.at_most(a: V2, most: f32) -> V2 {
     if l > most { a.scale(most / l) } else { a }
 }
 @inline(always)
-pub fn V2.lerp(a: V2, b: V2, t: f32) -> V2 { v2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) }
-@inline(always)
 pub fn V2.extend(a: V2, z: f32) -> V3 { v3(a.x, a.y, z) }
 
 pub const X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
@@ -230,8 +228,6 @@ pub fn V3.at_most(a: V3, most: f32) -> V3 {
     let l = a.length()
     if l > most { a.scale(most / l) } else { a }
 }
-/// `angle_between`: neither has to be of length one.
-pub fn V3.angle(a: V3, b: V3) -> f32 { std.f32.acos(std.f32.clamp(a.dot(b) / std.f32.sqrt(a.len2() * b.len2()), -1.0, 1.0)) }
 
 @inline(always)
 pub fn Q.neg(q: Q) -> Q { Q { x: -q.x, y: -q.y, z: -q.z, w: -q.w } }
@@ -330,18 +326,6 @@ pub const FACES: [str; 34] = [
 /// `HashMap<&'static str, f32>` of expressions.
 @derive(Copy)
 pub struct Face { pub w: [f32; 34] = [0.0; 34] }
-pub fn face(name: str) -> u64 {
-    for i in 0..34u64 { if FACES[i] == name { return i } }
-    34
-}
-pub fn Face.get(f: Face, name: str) -> f32 {
-    let i = face(name)
-    if i < 34 { f.w[i] } else { 0.0 }
-}
-pub fn Face.set(mut f: Face, name: str, w: f32) {
-    let i = face(name)
-    if i < 34 { f.w[i] = w }
-}
 
 /// A point through it before the divide: `m * (at, 1)`.
 pub fn M4.clip_of(m: M4, at: V3) -> (f32, f32, f32, f32) {

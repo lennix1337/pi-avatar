@@ -23,14 +23,10 @@ pub const EV_MOVE: i32 = 2
 pub const EV_RELEASE: i32 = 3
 /// Right after the press that makes a pair.
 pub const EV_DOUBLE: i32 = 4
-/// `data`: 120 for each notch.
-pub const EV_WHEEL: i32 = 5
 /// Files are being held over her (`data` 1) or not any more (0), also when they fall.
 pub const EV_HOVER: i32 = 6
 /// `data` files fell on her: `Host.dropped`, or `dropped_files`.
 pub const EV_FILES: i32 = 7
-/// She was asked to leave: `Host.wait` gives 0 from now on.
-pub const EV_CLOSE: i32 = 8
 
 /// `win/host.c`: the window and the GPU. `picture`, `body`, `look`, `part` and what drops them may be called from any task; the rest, by the
 /// one that opened it.

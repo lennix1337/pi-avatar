@@ -203,7 +203,9 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             // What was laid over her went with the old one.
             if lost { pictures = rika.around.Pictures {} }
         }
-        if rika.Host.wait((std.f64.max(rest, 0.0) * SEC).to_u64()) == 0 { break }
+        // The rest is from the start of this turn, not from the end of its work.
+        let spent = (std.perf.now_ns() - start).to_f64() / SEC - t
+        if rika.Host.wait((std.f64.max(rest - spent, 0.0) * SEC).to_u64()) == 0 { break }
     }
     emit_measurement_report(c, r.metrics, c.measure_secs is .Some(_))
     if s.card_shown { let _ = rika.ui.Paint.card_hide() }

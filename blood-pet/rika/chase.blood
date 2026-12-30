@@ -116,9 +116,6 @@ pub fn Chase.circle(mut c: Chase, dt: f32, from_head: (f32, f32)) {
     c.angle = .Some(now)
 }
 
-/// Turns back so far, and rounds: for the drivers.
-pub fn Chase.felt(c: Chase) -> (u64, f32) { (c.turns.len(), c.rounds) }
-
 pub fn end_chase(mut s: rika.live.State) {
     if !s.play.chase.is_on() { return }
     s.play.chase.rest = REST_SEC

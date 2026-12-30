@@ -9,8 +9,6 @@ const FAST_FPS: f64 = 120.0
 const LIVELY_SEC: f32 = 1.5
 /// What is left of her while he reaches for something behind.
 const GLASS: f32 = 0.3
-/// A click waits this long for its second half before it opens the card.
-const DOUBLE_CLICK_NS: u64 = 250_000_000
 const NOTE_SEC: f32 = 8.0
 /// Standing still in the big mode; she goes back to 60 when she talks or moves.
 const BIG_IDLE_FPS: f64 = 30.0

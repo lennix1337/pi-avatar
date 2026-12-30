@@ -146,7 +146,6 @@ pub fn Wardrobe.step(mut w: Wardrobe, l: Link, lib: rika.motion.Library, dt: f32
         }
         return .None
     }
-    let asked = false
     if w.coming.is_none() {
         // Not read before she can turn: two outfits in memory only for the time it takes.
         if !free || w.wants.0 == w.wears { return .None }

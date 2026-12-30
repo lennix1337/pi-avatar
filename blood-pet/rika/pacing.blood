@@ -6,7 +6,6 @@ namespace rika.pacing
 const MAX_FPS_SAMPLES: u64 = 216_000
 
 pub const TARGET_FPS: f64 = 60.0
-pub const TARGET_FRAME_SEC: f64 = 1.0 / 60.0
 /// Tolerance so Windows timers firing ~1.8 ms early (e.g. 15.625 ms tick) render immediately
 /// instead of sleeping another timer quantum and halving FPS.
 pub const JITTER_TOLERANCE_SEC: f64 = 0.0018
@@ -144,8 +143,6 @@ pub fn FpsTracker.record_frame(mut t: FpsTracker, now_sec: f64) {
     t.last_frame_sec = .Some(now_sec)
     t.frames += 1
 }
-
-pub fn FpsTracker.samples(t: FpsTracker) -> u64 { t.dt_samples_sec.len() }
 
 pub fn FpsTracker.summary(t: FpsTracker) -> FpsSummary {
     let .Some(a) = t.measure_start_sec else { return FpsSummary {} }

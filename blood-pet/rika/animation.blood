@@ -1,8 +1,6 @@
 /// Upper-body accents and eyelids. No root motion or leg offsets live in this layer.
 namespace rika.animation
 
-pub fn smooth_ramp(x: f32) -> f32 { rika.ramp(x) }
-
 priv fn gesture(age: f32, start: f32, attack: f32, release: f32) -> f32 {
     let t: f32 = age - start
     rika.ramp(t / attack) * rika.ramp((attack + release - t) / release)

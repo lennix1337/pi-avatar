@@ -140,8 +140,3 @@ priv fn HarnessWatcher.look(mut w: HarnessWatcher) needs { std.sys.Fs } {
 pub fn HarnessWatcher.current(w: HarnessWatcher) -> Option<view MoodPresentation> from { w } {
     if w.current is .Some(m) { .Some(m) } else { .None }
 }
-
-/// How many times the file was read.
-pub fn HarnessWatcher.read_count(w: HarnessWatcher) -> u64 { w.reads }
-
-pub fn HarnessWatcher.path(w: HarnessWatcher) -> Option<str> { w.path.clone() }

@@ -179,12 +179,6 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     m.finish_frame(mut out)
 }
 
-/// The same, without what swings.
-pub fn VrmModel.evaluate_frame(m: VrmModel, pose: rika.poses.Pose, root_yaw: f32, root_bob_y: f32, mut out: RigFrame) {
-    m.evaluate_world_matrices(pose, .None, root_yaw, root_bob_y, mut out.scratch)
-    m.finish_frame(mut out)
-}
-
 /// Her clothes changed while she moved: the hair goes on from where it was.
 pub fn VrmModel.keep_swinging(m: VrmModel, mut frame: RigFrame, was: VrmModel, before: RigFrame) { m.hair.follow(mut frame.hair, was.hair, before.hair) }
 

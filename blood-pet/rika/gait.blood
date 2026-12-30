@@ -65,8 +65,6 @@ pub struct Moves {
     pub all: Vec<Move> = []
 }
 
-pub fn Moves.new() -> Moves { Moves {} }
-
 /// Where it is, or where it would go.
 priv fn Moves.place(m: Moves, name: str) -> (u64, bool) {
     let low: u64 = 0

@@ -74,11 +74,6 @@ pub fn Offsets.shoulders(mut o: Offsets, lift: f32) {
     o.add(R_SHOULDER, [0.0, 0.0, -lift])
 }
 
-pub fn Offsets.get(o: Offsets, bone: str) -> [f32; 3] {
-    for i in 0..15u64 { if CONV_BONES[i] == bone { return o.turn[i] } }
-    [0.0; 3]
-}
-
 priv fn from_pose_delta(poses: rika.poses.PoseMap, name: str) -> Offsets {
     let out = Offsets {}
     let .Some(pose) = poses.get(name) else { return out }

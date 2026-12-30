@@ -69,8 +69,6 @@ pub struct EvaluatedPose {
 }
 
 pub const EXPRESSION_NAMES: [str; 5] = ["happy", "angry", "sad", "relaxed", "surprised"]
-/// VRM mouth presets driven by lip sync, in the order of `ConvFrame.mouth`.
-pub const VISEME_NAMES: [str; 5] = ["aa", "ih", "ou", "ee", "oh"]
 
 // Places in `rika.FACES`: the five expressions come first, then the lids, then the mouths of `VISEME_NAMES`, and from
 // `FEATURE` on the features of `rika.conversation.FEATURES`, in the same order.
@@ -428,8 +426,6 @@ pub fn PoseBlender.new(lib: rika.motion.Library, move poses: PoseMap, initial_po
         motion
     }
 }
-
-pub fn PoseBlender.poses(b: PoseBlender) -> view PoseMap from { b } { b.all }
 
 /// Body language of the big mode, on top of everything else.
 pub fn PoseBlender.set_stream(mut b: PoseBlender, offsets: Option<rika.conversation.Offsets>) { b.stream = offsets }

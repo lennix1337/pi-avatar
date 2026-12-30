@@ -31,8 +31,6 @@ const LINGER: u64 = 1500 * MS
 /// About ten minutes of queued voice; what exceeds it is dropped.
 const MAX_QUEUED_SAMPLES: u64 = 16 * 1024 * 1024
 const MIC_RATE: u32 = 16_000
-/// 40 ms; what the device gives may come in slightly longer blocks.
-const MIC_ROOM: u64 = 1024
 /// A headset that was off when the microphone should open is tried again this often.
 const MIC_RETRY: u64 = 5000 * MS
 /// How often an open microphone is asked whether it is still there.

@@ -348,6 +348,43 @@ priv fn read(g: rika.Glb, there: [u64]) -> VrmModel needs { std.tasks.Tasks } fa
     }
 }
 
+/// A picture as large as it is kept, its sides whole blocks.
+pub fn picture(png: [u8]) -> image.Image fails { image.Error } {
+    let whole = image.decode(png, image.Caps.default())?
+    let long = std.num.max<u32>(whole.w, whole.h)
+    if long > MAX_TEXTURE_DIM {
+        let k: f32 = MAX_TEXTURE_DIM.to_f32() / long.to_f32()
+        let w = side(whole.w, k)
+        let h = side(whole.h, k)
+        whole = sized(move whole, w, h, .Lanczos)?
+    }
+    let w = (whole.w + 3) / 4 * 4
+    let h = (whole.h + 3) / 4 * 4
+    if w != whole.w || h != whole.h { whole = sized(move whole, w, h, .Bilinear)? }
+    whole
+}
+priv fn side(n: u32, k: f32) -> u32 { std.num.max<u32>(std.f32.round(n.to_f32() * k).to_u32(), 1) }
+
+/// The colours and how solid they are, each on its own: a cut-out edge keeps the colour painted behind it, which `image.resample` would weigh by alpha.
+priv fn sized(move source: image.Image, w: u32, h: u32, how: image.Filter) -> image.Image fails { image.Error } {
+    let solid = true
+    let alpha: Vec<u8> = Vec.with_capacity(source.pixels.len())
+    for i in 0..source.pixels.len() / 4 {
+        let a = source.pixels[i * 4 + 3]
+        if a != 255 { solid = false }
+        alpha.push(a)
+        alpha.push(a)
+        alpha.push(a)
+        alpha.push(255)
+        source.pixels[i * 4 + 3] = 255
+    }
+    let out = image.resample(source, w, h, how)?
+    if solid { return out }
+    let mask = image.resample(image.Image { w: source.w, h: source.h, pixels: alpha }, w, h, how)?
+    for i in 0..out.pixels.len() / 4 { out.pixels[i * 4 + 3] = mask.pixels[i * 4] }
+    out
+}
+
 /// Reads several at a time, on half of the processor: she starts while he works. Each is made ready for the GPU where it is read, so
 /// that only a few are ever whole in memory.
 priv fn pictures(g: rika.Glb, wanted: [(u64, u64, u64)]) -> Vec<(u64, rika.Packed)> needs { std.tasks.Tasks } fails { rika.Broken } {
@@ -355,7 +392,7 @@ priv fn pictures(g: rika.Glb, wanted: [(u64, u64, u64)]) -> Vec<(u64, rika.Packe
     let all = std.tasks.for_n_bounded(wanted.len(), half) { i =>
         let bytes: [u8] = g.bin[wanted[i].1..wanted[i].1 + wanted[i].2]
         provide { std.tasks.Tasks.Deterministic } {
-            try { Option.Some(rika.pack(rika.read_picture(bytes, MAX_TEXTURE_DIM)?)?) } catch { _ => Option<rika.Packed>.None }
+            try { Option.Some(rika.pack(picture(bytes)?)?) } catch { _ => Option<rika.Packed>.None }
         }
     }
     let out: Vec<(u64, rika.Packed)> = []

@@ -298,15 +298,6 @@ priv fn half(cur: [u8], w: u64, h: u64, linear: [f32], back: [u8], mut next: [u8
     }
 }
 
-/// Larger pictures are halved, as in the pet of today.
-pub fn read_picture(png: [u8], most: u32) -> image.Image fails { image.Error } {
-    let whole = image.decode(png, image.Caps.default())?
-    let long = std.num.max<u32>(whole.w, whole.h)
-    if long <= most { return whole }
-    let k: f32 = most.to_f32() / long.to_f32()
-    image.resample(whole, std.f32.round(whole.w.to_f32() * k).to_u32(), std.f32.round(whole.h.to_f32() * k).to_u32(), .Lanczos)?
-}
-
 /// One block of one colour.
 pub fn pack_plain(c: [i32; 4]) -> Vec<u8> {
     let px: [i32; 64] = [0; 64]

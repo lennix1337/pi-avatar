@@ -62,8 +62,6 @@ pub fn Tray.new(tooltip: str, width: u32, height: u32, rgba: [u8], menu: Vec<Tra
 
 pub fn Tray.set_menu(t: Tray, menu: Vec<TrayItem>) needs { Sys } { if t.there { send_menu(menu) } }
 
-pub fn Tray.set_tooltip(t: Tray, tooltip: str) needs { Sys } { if t.there { Sys.tip(literal(tooltip)) } }
-
 /// The next thing he did with the icon; asked by the main thread in every turn, until there is none.
 pub fn Tray.event(t: Tray) -> Option<TrayEvent> needs { Sys } {
     if !t.there { return .None }

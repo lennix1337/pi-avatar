@@ -1,4 +1,4 @@
-# Compila o pet: `compilar.ps1 [-Saida arquivo.exe] [-SoConferir]`. Precisa de `preparar.ps1`, do Clang 19 ou mais novo e do Visual C++.
+﻿# Compila o pet: `compilar.ps1 [-Saida arquivo.exe] [-SoConferir]`. Precisa de `preparar.ps1`, do Clang 19 ou mais novo e do Visual C++.
 param([string]$Saida, [switch]$SoConferir)
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
