@@ -73,7 +73,7 @@ const locks = hair({ bone, springs, lie });
 const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
 const FACE = {
-  blend: [["Fcl_MTH_Fun", 0.16]],
+  blend: [["Fcl_MTH_Fun", 0.42]],
   eye: { wide: 1.12, high: 1.27, slant: 0.02, brow: 5.4, apart: 1.3 },
   mouth: { narrow: 0.62, down: 7 },
   short: 0.06,
@@ -86,12 +86,12 @@ const FACE = {
   },
   lash: {
     colour: "#35293a", thick: 2.3, wing: [5.0, -0.6], outer: 0.70, points: [0.36, 0.46],
-    hairs: [[0.10, 4.8, -2.4, 1.0], [0.19, 4.2, -1.2, 0.9], [0.86, 3.4, 2.6, 0.95], [0.95, 2.6, 4.0, 1.0]],
-    fold: [0.24, 0.80, 5.2],
+    hairs: [[0.05, 4.4, -3.2, 0.95], [0.12, 5.0, -2.2, 1.0], [0.20, 4.2, -1.0, 0.9], [0.84, 3.8, 2.2, 0.95], [0.92, 3.6, 3.6, 1.0]],
+    fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#94829f", thick: 1.6, arch: 2.4, tilt: -2.2 },
+  brow: { colour: "#6f5f86", thick: 2.0, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 0.95, strokes: [[[-11.2, 15.0], [-7.6, 13.3], [-3.4, 12.5]], [[3.4, 12.5], [7.6, 13.3], [11.2, 15.0]]] },
+  mouthLine: { thick: 1.1, strokes: [[[-11.6, 16.2], [-7.8, 14.2], [-3.2, 13.6]], [[3.2, 13.6], [7.8, 14.2], [11.6, 16.2]]] },
   fangs: [366],
   skin: { ink: "#4a3238", nose: 37, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
 };
@@ -815,7 +815,7 @@ const shared = {
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   face: material("Face", "face", { made: "face", clear: 0.05, ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
-  tights: material("Tights", "body", { ...DARK, twoSided: false }),
+  tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),
   bodice: material("Bodice", "bodice", CLOTH),
   corset: material("Corset", "corset", { ...DARK, twoSided: false }),
   collar: material("Collar", "collar", DARK),

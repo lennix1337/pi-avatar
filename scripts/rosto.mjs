@@ -35,7 +35,7 @@ function acting(name, [x, y], brow) {
   if (brow !== undefined) return [0, { BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
   const eye = 1 - smooth(1.0, 1.7, hypot(out / 24, (y - EYE[1]) / 16));
   const lid = smooth(-10, 4, y - EYE[1]);
-  if (name === "EYE_Sorrow") return [0, -0.25 * out * eye * lerp(0.35, 1, lid)];
+  if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
   const wide = { MTH_Joy: 0.75, MTH_Surprised: 0.40, MTH_A: 0.36, MTH_E: 0.28, MTH_I: 0.22, MTH_O: 0.22 }[name];
   return wide ? [x * wide * (1 - smooth(7, 15, abs(y - 19))) * (1 - smooth(20, 34, abs(x))), 0] : [side * 0, 0];
@@ -107,7 +107,8 @@ const IRIS_BOX = 44;
 
 /** The edges of her skin where there is a hole in it: loops of points by their key, the one that begins at `start(points)`. */
 function rimOf(skin, start) {
-  const key = (v) => skin.pos[v].map((x) => x.toFixed(6)).join();
+  // Without the sign of a zero: it would cut the loop in the middle of her face.
+  const key = (v) => skin.pos[v].map((x) => (+x.toFixed(6) + 0).toFixed(6)).join();
   const count = new Map();
   for (let i = 0; i < skin.idx.length; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const k = [key(skin.idx[i + a]), key(skin.idx[i + b])].sort().join("|"); count.set(k, (count.get(k) ?? 0) + 1); }
   const next = new Map();
@@ -129,6 +130,15 @@ function mouthOf(skin) {
   const open = skin.targets[skin.targetNames.indexOf("Fcl_MTH_A")];
   const falls = (way) => way.reduce((s, v) => s + skin.pos[v][1] + open.pos[v][1], 0) / way.length;
   const [upper, lower] = falls(ways[0]) > falls(ways[1]) ? ways : [ways[1], ways[0]];
+  // Shut lips stay shut, whatever way they bend: the sample leaves a slot between them.
+  const twins = new Map();
+  skin.pos.forEach((_, v) => { const k = key(v); twins.set(k, [...(twins.get(k) ?? []), v]); });
+  for (const name of ["Neutral", "Close", "Up", "Down", "Angry", "Small", "Large", "Fun"]) {
+    const { pos } = skin.targets[skin.targetNames.indexOf(`Fcl_MTH_${name}`)];
+    const high = (way, x) => { const i = clamp(way.findIndex((v) => skin.pos[v][0] >= x), 1, way.length - 1); const [a, b] = [way[i - 1], way[i]]; const t = clamp((x - skin.pos[a][0]) / (skin.pos[b][0] - skin.pos[a][0] || 1)); return lerp(skin.pos[a][1] + pos[a][1], skin.pos[b][1] + pos[b][1], t); };
+    const shut = [[upper, lower], [lower, upper]].flatMap(([way, other]) => way.map((v) => [v, (high(other, skin.pos[v][0]) + skin.pos[v][1] + pos[v][1]) / 2 - skin.pos[v][1]]));
+    for (const [v, y] of shut) for (const twin of twins.get(key(v))) pos[twin] = [pos[twin][0], y, pos[twin][2]];
+  }
   const [COLUMNS, ROWS] = [24, 8];
   const from = (way, u) => { const x = u * (way.length - 1); const i = min(floor(x), way.length - 2); return [[way[i], 1 - (x - i)], [way[i + 1], x - i]]; };
   const at = [];
@@ -236,7 +246,7 @@ function drawSkin(_, { skin, mouthLine: m }) {
 
 /** The inside of her mouth, from lip to lip: a dark hollow, a row of teeth above, her tongue below, and the line around it. */
 const drawMouth = ({ fangs }) => svg(512, 256, `<rect width="512" height="256" fill="#6d2230"/><ellipse cx="256" cy="262" rx="176" ry="128" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="120" ry="112" fill="#f6a6a4"/>
-    <path d="M54 0H458Q420 60 256 64Q92 60 54 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 26} 40L${x} 116L${x + 26} 40Z" fill="#fffdfb"/>`).join("")}
+    <path d="M60 0H452Q410 50 256 54Q102 50 60 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 24} 30L${x} 104L${x + 24} 30Z" fill="#fffdfb"/>`).join("")}
     <path d="M0 0H512V256H0Z" fill="none" stroke="#3a1a20" stroke-width="22"/><path d="M0 0H512V13H0Z" fill="#3a1a20"/>`);
 
 /** Where her face changes with what she feels: red for a blush over cheeks and nose, green for the shade that falls from her brow, blue for strokes. */
@@ -245,7 +255,7 @@ function drawMoods({ skin }) {
   const strokes = [-7.5, -4, -0.5, 3].map((d) => ink([[bx + d + 1.3, by + 3.6], [bx + d - 1.3, by - 3.2]], taper(0.95, 0.25, 0.55), "#0000ff")).join("");
   return `<defs>${radialGradient("mb", [[0, "#f00", 1], [0.5, "#f00", 0.7], [1, "#f00", 0]])}${linearGradient("mg", [[0, "#0f0", 1], [0.72, "#0f0", 1], [1, "#0f0", 0]])}</defs>
     <g style="mix-blend-mode:screen"><rect x="-80" y="-124" width="160" height="72" fill="url(#mg)"/></g>
-    <g style="mix-blend-mode:screen">${mirrored(`<ellipse cx="${bx - 4}" cy="${-by}" rx="25" ry="15" fill="url(#mb)"/>`)}<ellipse cx="0" cy="${-by - 1}" rx="22" ry="8" fill="url(#mb)"/></g>
+    <g style="mix-blend-mode:screen">${mirrored(`<ellipse cx="${bx - 6}" cy="${-by}" rx="30" ry="14" fill="url(#mb)"/>`)}<ellipse cx="0" cy="${-by - 1}" rx="24" ry="5" fill="url(#mb)" fill-opacity=".5"/></g>
     <g style="mix-blend-mode:screen">${mirrored(strokes)}</g>`;
 }
 

@@ -664,7 +664,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
                 named[CONV[i]] = true
             }
         }
-        if b.eyes[0].abs() > 0.0001 || b.eyes[1].abs() > 0.0001 || b.life.offset(L_EYE)[1].abs() > 0.0001 {
+        if feels || b.eyes[0].abs() > 0.0001 || b.eyes[1].abs() > 0.0001 || b.life.offset(L_EYE)[1].abs() > 0.0001 {
             named[L_EYE] = true
             named[R_EYE] = true
         }
@@ -687,7 +687,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
                 HEAD => { gaze = [b.head_pitch + b.drowsiness * 0.11, b.head_yaw, petting_roll] }
                 NECK => { gaze = [b.neck_pitch, b.neck_yaw, 0.0] }
                 CHEST => { gaze = [0.0, b.chest_yaw, 0.0] }
-                L_EYE | R_EYE => { gaze = [b.eyes[0], b.eyes[1], 0.0] }
+                L_EYE | R_EYE => { gaze = if feels { [b.eyes[0] + b.conv.look[0], b.eyes[1] + b.conv.look[1], 0.0] } else { [b.eyes[0], b.eyes[1], 0.0] } }
                 _ => {}
             }
             accent = b.life.offset(bone)

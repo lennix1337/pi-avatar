@@ -176,9 +176,9 @@ const still = () => [[HEAD, 1]];
 const steps = (n, make) => Array.from({ length: n + 1 }, (_, i) => make(i / n, i));
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
-  slits: [[-0.84, 0, 0], [-0.44, 0.040, 0.0056], [-0.12, 0.052, 0.0070], [0.20, 0.036, 0.0050], [0.50, 0.050, 0.0064], [0.94, 0, 0]],
-  ends: [[-0.02, 0.92], [0.03, 0.95], [0.0, 0.95], [0.05, 0.92], [0.11, 0.6]], round: 0.095, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
-  hem: (theta) => -0.03 - 0.05 * theta ** 2, low: -0.30, lift: 0.009,
+  slits: [[-0.70, 0, 0], [-0.50, 0.040, 0.0050], [-0.27, 0.052, 0.0070], [0.03, 0.040, 0.0060], [0.36, 0.050, 0.0070], [0.94, 0, 0]],
+  ends: [[-0.02, 0.95], [0.14, 0.92], [0.0, 0.95], [-0.03, 0.95], [0.12, 0.6]], round: 0.17, sweep: (theta) => 0.40 * (1 - 0.75 * smooth(0.25, 0.94, theta)),
+  hem: (theta) => -0.03 - 0.05 * theta ** 2, low: -0.34, lift: 0.009, root: 0.55,
 };
 {
   // Under all of it, close to her head, what the locks leave open.
@@ -271,7 +271,7 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.12, high: 1.24, slant: 0.03, brow: 4.4, apart: 1.3 },
+  eye: { wide: 1.12, high: 1.24, slant: 0.03, brow: 0.6, apart: 1.3 },
   mouth: { narrow: 0.70, down: 6 },
   short: 0.09,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
@@ -284,15 +284,15 @@ const FACE = {
   },
   lash: {
     colour: "#1d1013", thick: 2.5, wing: [5.4, -1.8], outer: 0.74, points: [0.30, 0.38, 0.46],
-    hairs: [[0.06, 3.0, -2.8, 1.0], [0.20, 4.2, -2.4, 1.0], [0.38, 4.6, -0.8, 1.0], [0.58, 4.8, 1.6, 1.0], [0.78, 3.8, 3.4, 1.05], [0.93, 1.8, 4.2, 1.0]],
-    fold: [0.20, 0.82, 5.0],
+    hairs: [[0.04, 4.6, -3.4, 1.0], [0.11, 5.4, -2.4, 1.05], [0.19, 4.6, -1.0, 0.95], [0.83, 4.8, 2.2, 1.0], [0.91, 4.6, 3.8, 1.05], [0.98, 3.0, 4.8, 1.0]],
+    fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#6d4a55", thick: 1.5, arch: 1.4, tilt: 0.6 },
+  brow: { colour: "#2c1a20", thick: 2.3, arch: 1.4, tilt: 0.6 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
   fangs: [146, 366],
   mouthLine: {
-    thick: 1.15, strokes: [[[-12, 15.6], [-8.6, 13.6], [-4.6, 12.7], [-1.4, 12.5]], [[1.4, 12.5], [4.6, 12.7], [8.6, 13.6], [12, 15.6]]],
-    lip: { colour: "#e2606a", spark: 10.7, shape: "M-9.4 -14.3C-5.6 -12.2 5.6 -12.2 9.4 -14.3C6.4 -9.9 3.2 -8.8 0 -8.8C-3.2 -8.8 -6.4 -9.9 -9.4 -14.3Z" },
+    thick: 1.15, strokes: [[[-12.6, 18.4], [-9.0, 16.2], [-4.6, 15.5], [-1.0, 15.3]], [[1.0, 15.3], [4.6, 15.5], [9.0, 16.2], [12.6, 18.4]]],
+    lip: { colour: "#e2606a", spark: 13.4, shape: "M-9.2 -16.4C-5.6 -15.2 5.6 -15.2 9.2 -16.4C6.4 -12.7 3.2 -11.6 0 -11.6C-3.2 -11.6 -6.4 -12.7 -9.2 -16.4Z" },
   },
   skin: { ink: "#3c1a20", nose: 36.5, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
@@ -806,7 +806,7 @@ const shineColumn = (k, size, ring, dye, high, ovals, narrow = 1) => {
   paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.022, ovals)).join("")}`);
   Object.assign(paint, await fringePaint({
     wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
-lines: [[-0.44, 0.34, 0.98, 1.2], [-0.12, 0.44, 1.12, 1.3], [0.20, 0.30, 0.80, 1.1], [0.50, 0.42, 1.08, 1.2], [-0.64, 0.20, 0.74, 0.9], [0.34, 0.12, 0.52, 0.8], [0.72, 0.10, 0.70, 0.9]],
+lines: [[-0.50, 0.34, 0.98, 1.2], [-0.27, 0.42, 1.12, 1.3], [0.03, 0.34, 0.84, 1.1], [0.36, 0.42, 1.08, 1.2], [0.20, 0.16, 0.56, 0.8], [0.66, 0.10, 0.70, 0.9]],
     ovals: [[-0.62, 0.50, 1.1, 3.6], [-0.38, 0.52, 0.8, 2.2], [-0.10, 0.53, 1.4, 4.6], [-0.02, 0.49, 0.7, 2.0], [0.30, 0.52, 1.1, 3.4]],
   }));
   paint.drip = await png(sharp(svg(128, 256, `<rect width="128" height="256" fill="${BLOOD.base}"/><rect width="38" height="256" fill="${BLOOD.deep}"/><ellipse cx="78" cy="192" rx="9" ry="17" fill="#fff"/>`)).removeAlpha());
@@ -1032,7 +1032,7 @@ const shared = {
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
-  body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
+  body: material("Body", "body", { soft: 9, ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
   linen: material("Linen", "linen", { ...PALE, alpha: "OPAQUE" }),
   lace: material("Lace", "lace", { airy: true, ...PALE, shade: "#d3c5d3", outline: 0 }),

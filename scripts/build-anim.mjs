@@ -76,7 +76,7 @@ const CLIPS = {
     kind: "idle", loop: true, emotions: [], weight: 0, in: 0.6, out: 0.6,
     make: () => pose(12, {
       loop: true, left: [[0, { ...clasp, at: [0.03, 0.045, 0.185] }]], right: [[0, { ...clasp, at: [0.026, 0.06, 0.205] }]], fingers: soft,
-      hips: [[0, -1.6, 0.8, 0], [6, -2.1, 0.7, 0]], feet: { ...STANCE, left: { x: 0.045, z: 0.035, turn: 12, pole: [0.05, 0, 1] } },
+      hips: [[0, -1.6, 0.4, 0], [6, -2.1, 0.3, 0]], feet: { ...STANCE, left: { x: 0.032, z: 0.06, turn: 2, pole: [-0.18, 0, 1] } },
       turns: { hips: [[0, 0, -3, -3.6], [6, 0, -4, -4.2]], torso: [[0, 0, 2, 4.4], [6, 1, 3, 5]], look: [[0, 0, 2, -5], [3.5, -2, -2, -3], [7, 2, 5, -7], [10, -1, 1, -4]] },
     }),
   },
@@ -84,7 +84,7 @@ const CLIPS = {
     kind: "idle", loop: true, emotions: [], weight: 0, in: 0.6, out: 0.6,
     make: () => pose(12, {
       loop: true, left: [[0, side]], right: [[0, waist]], fingers: soft,
-      hips: [[0, -2.0, 0.7, 0], [6, -2.5, 0.6, 0]], feet: { ...STANCE, left: { x: 0.075, z: 0.04, turn: 20, pole: [0.15, 0, 1] } },
+      hips: [[0, -2.2, 0.3, 0], [6, -2.7, 0.2, 0]], feet: { ...STANCE, left: { x: 0.05, z: 0.085, turn: 6, pole: [-0.22, 0, 1] } },
       turns: { hips: [[0, 0, 4, -4.6], [6, 0, 3, -5.4]], torso: [[0, -2, -3, 5.6], [6, -1, -4, 6.4]], look: [[0, -2, -7, 5], [4, 1, -3, 3], [7.5, -3, -9, 7], [10.5, -1, -5, 4]] },
     }),
   },

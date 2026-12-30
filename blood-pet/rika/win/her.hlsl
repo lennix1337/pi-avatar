@@ -123,13 +123,14 @@ float4 climb(float3 at) {
     return float4(c, saturate(ice * 0.94 + edge));
 }
 
-// How much of the light reaches a point: 0 behind something of hers, 1 in the open.
-float reached(float3 at, float3 n, float away) {
+// How much of the light reaches a point: 0 behind something of hers, 1 in the open. `wide`: over how many points of the map the edge is
+// smoothed before it is drawn sharp again, so that pleats and lace leave one clean curve.
+float reached(float3 at, float3 n, float away, float wide) {
     float4 p = mul(light, float4(at + n * away + key_way() * 0.002, 1));
     float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     float size, h; light_map.GetDimensions(size, h);
     float sum = 0;
-    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) sum += (3 - abs(x)) * (3 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) / size, p.z);
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) sum += (3 - abs(x)) * (3 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) * wide / size, p.z);
     return smoothstep(0.36, 0.64, sum / 81.0);
 }
 
@@ -141,7 +142,18 @@ float4 shade(VsOut i, bool front) {
     float4 s = base_tex.SampleBias(wrap8, i.uv, kind == KIND_FACE || kind == KIND_EYE || kind == KIND_LASH ? -0.8 : 0);
     // Small as she lives on the desktop, the drawing of her face runs together to grey: its lines and colours are brought back.
     float small = smoothstep(1.0 / 520, 1.0 / 260, pixel.x);
-    if (kind == KIND_FACE && small > 0) s.rgb = saturate(s.rgb + small * 1.6 * min(0, base_tex.SampleBias(wrap8, i.uv, -1.6).rgb - base_tex.SampleBias(wrap8, i.uv, 2.2).rgb));
+    if (small > 0 && (kind == KIND_FACE || kind == KIND_LASH)) {
+        // A line is drawn at least a pixel wide: the darkest of what lies half a pixel around.
+        float2 du = ddx(i.uv) * 0.5, dv = ddy(i.uv) * 0.5;
+        float4 around[4] = { base_tex.SampleBias(wrap8, i.uv + du, -1.6), base_tex.SampleBias(wrap8, i.uv - du, -1.6), base_tex.SampleBias(wrap8, i.uv + dv, -1.6), base_tex.SampleBias(wrap8, i.uv - dv, -1.6) };
+        if (kind == KIND_LASH) s.a = lerp(s.a, max(s.a, max(max(around[0].a, around[1].a), max(around[2].a, around[3].a))), small);
+        else {
+            float3 grey = float3(0.3, 0.59, 0.11);
+            float dark = min(min(dot(around[0].rgb, grey), dot(around[1].rgb, grey)), min(dot(around[2].rgb, grey), dot(around[3].rgb, grey)));
+            float skin = dot(base_tex.SampleBias(wrap8, i.uv, 2.6).rgb, grey);
+            s.rgb *= lerp(1, saturate(1 - 1.5 * saturate((skin - dark) / skin - 0.06)), small);
+        }
+    }
     float3 glow = emissive_tex.Sample(wrap8, i.uv).rgb;
     float alpha = s.a * base_color.a;
     if (alpha < alpha_cutoff) discard;
@@ -156,7 +168,7 @@ float4 shade(VsOut i, bool front) {
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         // Of the shade of her fringe only a narrow band is left on her brow, however she bends her head: her eyes stay in the light, as they
         // are drawn. `spare.x`: how much less than that, for a fringe that goes over into her skin.
-        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015) : reached(i.at, n, 0.004));
+        key = min(turned, kind == KIND_FACE ? reached(i.at - float3(0, 0.028 * tan(clamp(0.74 - asin(clamp(i.fore, -1, 1)), 0.3, 1.32)) - 0.006 + spare.x, 0), n, 0.0015, 1) : reached(i.at, n, 0.004, max(1, spare.z)));
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;
