@@ -5,7 +5,7 @@
 //
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
-import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
 import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { hair, hairPaint } from "./neve/cabelo.mjs";
@@ -245,7 +245,8 @@ const collarAt = (theta, v, out = 0) => {
   const tip = 0.0215 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
   return { at: [d[0] * wide, 1.2570 + tip + 0.0275 * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
 };
-const collar = sheet(PETALS * 8, 6, (u, v) => { const p = collarAt((u - 0.5) * 2 * PI, v); return { pos: p.at, skin: p.skin }; }, spineOut);
+const collarStands = standing({ bone, springs }, CHEST, NECK, PETALS * 2, (u, v) => collarAt((u - 0.5) * 2 * PI, v).at, true);
+const collar = sheet(PETALS * 8, 6, (u, v) => ({ pos: collarAt((u - 0.5) * 2 * PI, v).at, skin: collarStands(u, v) }), spineOut);
 for (const v of [0.04]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
 
 // ---- skirts

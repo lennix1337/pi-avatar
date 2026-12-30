@@ -87,6 +87,8 @@ const FEATURE: u64 = 13
 /// The first feature that is a mouth.
 const FEATURE_MOUTH: u64 = 12
 const EYE_JOY: u64 = FEATURE + 7
+/// The other shapes of her eyes, by their places in `FEATURES`.
+const EYE_SHAPES: [u64; 5] = [5, 6, 9, 10, 11]
 /// Her face in a caress, by its places in `FEATURES`: the brows of joy and a little of shyness, and a smile that stays shut.
 const CARESS: [(u64, f32); 3] = [(2, 0.5), (3, 0.5), (17, 1.0)]
 
@@ -820,14 +822,12 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
     }
     if open > 0.0 { e.w[MOUTH] = std.f32.max(e.w[MOUTH], clamp01(open * (1.0 - voiced))) }
     if round > 0.0 { e.w[MOUTH + 4] = std.f32.max(e.w[MOUTH + 4], clamp01(round * (1.0 - voiced))) }
-    // To wink she keeps the other eye open, however glad she is; and what joy has shut already is not shut twice.
+    // To wink she keeps the other eye open, however glad she is.
     if featured {
         let winks = (acted[2] - acted[3]).abs()
         e.w[EYE_JOY] *= 1.0 - winks
         e.w[EYE_JOY + 1] *= 1.0 - winks
     }
-    e.w[BLINK_LEFT] = acted[2] * (1.0 - clamp01(e.w[EYE_JOY] + e.w[EYE_JOY + 1]))
-    e.w[BLINK_RIGHT] = acted[3] * (1.0 - clamp01(e.w[EYE_JOY]))
     let happy = std.f32.max(std.f32.max(0.0, e.w[HAPPY]), e.w[EYE_JOY])
     let happy_suppress: f32 = 1.0 - smoothstep(0.25, 0.65, happy)
     let blink = b.eyes_closed_blend
@@ -839,10 +839,32 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
         said_lids = b.conv.lids
     }
     blink = std.f32.max(blink, (said_lids * own + b.clip_face.lids * clip) * (1.0 - glow))
-    // The eyes of joy are shut already.
-    blink = std.f32.min(blink, 1.0 - e.w[EYE_JOY])
     e.w[BLINK] = clamp01(blink) * (1.0 - std.f32.max(acted[2], acted[3]))
+    e.w[BLINK_LEFT] = acted[2]
+    e.w[BLINK_RIGHT] = acted[3]
+    shut_once(mut e, featured)
     e
+}
+
+/// Several things shut her eyes: her smile, the eyes of joy, a blink, a move. Each brings the lid all the way down, and what they bring together is
+/// never more than that, or the lid would go on over her cheek.
+priv fn shut_once(mut e: rika.Face, featured: bool) {
+    let smile = clamp01(e.w[HAPPY])
+    let left: f32 = 0.0
+    if featured {
+        e.w[EYE_JOY] = std.f32.clamp(e.w[EYE_JOY], 0.0, 1.0 - smile)
+        smile += e.w[EYE_JOY]
+        e.w[EYE_JOY + 1] = std.f32.clamp(e.w[EYE_JOY + 1], 0.0, 1.0 - smile)
+        left = e.w[EYE_JOY + 1]
+    }
+    e.w[BLINK] = std.f32.min(e.w[BLINK], 1.0 - smile - left)
+    let both = smile + e.w[BLINK]
+    e.w[BLINK_LEFT] = std.f32.min(e.w[BLINK_LEFT], 1.0 - both - left)
+    e.w[BLINK_RIGHT] = std.f32.min(e.w[BLINK_RIGHT], 1.0 - both)
+    if !featured { return }
+    // A shut eye has no other shape.
+    let open: f32 = 1.0 - clamp01(both + std.f32.min(left + e.w[BLINK_LEFT], e.w[BLINK_RIGHT]))
+    for i in EYE_SHAPES { e.w[FEATURE + i] *= open }
 }
 
 priv fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
