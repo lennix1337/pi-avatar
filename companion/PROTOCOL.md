@@ -43,6 +43,8 @@ em todo corpo: JSON por linha no TCP (pet nativo) ou um JSON por quadro de texto
 | `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: mexe no som do PC. `value`: 1 ou 0 em `mute`, pontos em `by`, porcentagem em `to`. Responde com `did` |
 | `launch` | `id`, `program` ou `site` | pet: abre um programa do menu Iniciar pelo nome, ou a primeira página de um site (só o endereço, sem caminho). Responde com `did` |
 | `window` | `id`, `do` (`large`, `full`, `before`, `away`) | pet: muda a janela em que ele está. `full` é F11 num navegador e maximizar nos outros. Responde com `did`; `why` diz `desligado`, `jogo`, `sem janela` ou `não deixou` |
+| `size` | `id`, `do` (`small`, `big`) | pet: fica pequena ou grande. Responde com `did`; `why` diz `já pequena`, `já grande` ou `agora não` |
+| `hearing` | `text` | o que ela já entendeu da fala que ele ainda não terminou; o corpo mostra o fim dela |
 | `acted` | `id`, `ok` (bool), `text` | resultado de um `act`; `text` é a frase para mostrar |
 
 O `board` também pode trazer, todos opcionais:

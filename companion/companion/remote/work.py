@@ -18,7 +18,7 @@ from ..brain.initiative import Trigger, line_key
 from ..brain.vida import happened
 from .crew import Crew
 from .diary import Diary
-from .instant import NO_BODY, WHO, WINDOW_HOW
+from .instant import NO_BODY, SIZE_HOW, WHO, WINDOW_HOW
 
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
@@ -183,7 +183,7 @@ class Work:
         b = self.board
         out = [WHO[who]] if (who := self.who()) in WHO else []
         if self.instant:
-            out.append(WINDOW_HOW)
+            out += [WINDOW_HOW, SIZE_HOW]
         written = self.diary.written() if self.diary else []
         if written:
             out.append("conversa de vocês por escrito desde a última fala (lembrança, não é pedido novo): " + json.dumps(written, ensure_ascii=False))
@@ -221,6 +221,8 @@ class Work:
             self._spawn(self._use_hands(his))
         elif name == "som":
             return await self.instant.sound(arg) if self.instant else "[confused] Não alcanço o som desse PC."
+        elif name == "tamanho":
+            return await self.instant.size(arg) if self.instant else NO_BODY
         elif name == "janela":
             return await self.instant.window(arg) if self.instant else NO_BODY
         elif name == "magia":
