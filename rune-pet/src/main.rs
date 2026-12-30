@@ -1016,9 +1016,12 @@ impl PetAppState {
                 .filter(|_| self.board_mood.is_none() || self.board_pose_sec > 0.0)
                 .map(|m| (m.mood, m.pose, m.expression, m.eyes_closed))
         };
+        if mood_override.is_some_and(|m| m.0 == HarnessMood::Sleep) {
+            self.pet.tire();
+        }
         // In his hand or in the air she is not at work.
-        let mood_override = mood_override.filter(|_| {
-            !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land | PetMode::Climb)
+        let mood_override = mood_override.filter(|m| {
+            m.0 != HarnessMood::Sleep && !self.pet.in_bed() && !matches!(self.pet.snapshot().mode, PetMode::Carried | PetMode::Fall | PetMode::Land | PetMode::Climb)
         });
         let big = self.is_big();
         let feeling = Feeling {
@@ -2552,6 +2555,7 @@ fn scene_film(s: &mut PetAppState, story: &str, seconds: f32) {
                     let _ = at;
                     match what.split_once(' ') {
                         Some(("file", path)) => s.give_file(&[path.into()]),
+                        Some(("quiet", _)) => s.pet.tire(),
                         Some(("over", on)) => s.sees_file(on == "1"),
                         Some(("hand", _)) => {}
                         Some(("busy", "typing")) => s.typed_at = f64::from(now),
