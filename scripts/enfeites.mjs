@@ -129,7 +129,7 @@ export function pendant(top, normal, up, wide, long, skin, box = [0, 0, 1, 1]) {
 }
 /**
  * A soft bow. Each loop is one ribbon that leaves the knot, turns and comes back behind, open at the top and bottom so that its lining
- * shows; it is gathered at the knot and full at the end. `boxes`: { loop, lining, tail, knot }; `piped`: the cord on its edges; `rest(p)`:
+ * shows; it is gathered at the knot and full at the end. `boxes`: { loop, lining, tail, knot }; `piped`: the cord on its edges, or with no `hems` on its ends alone; `rest(p)`:
  * keeps the tails off what is under them.
  */
 export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p }) {
@@ -161,7 +161,7 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
       };
       const front = sheet(4, 11, (u, v) => ({ pos: tail(v, u * 2 - 1), uv: [lerp(boxes.tail[0], boxes.tail[2], 0.02 + 0.96 * u), lerp(boxes.tail[1], boxes.tail[3], 0.01 + 0.98 * v)], skin }), () => normal);
       cloth.push(front, { ...front, pos: front.pos.map((p, i) => sub(p, mul(front.nor[i], size * 0.010))), nor: front.nor.map((n) => mul(n, -1)), uv: front.uv.map(([a, b]) => [lerp(boxes.lining[0], boxes.lining[2], 0.3 + 0.2 * (a - boxes.tail[0])), lerp(boxes.lining[1], boxes.lining[3], 0.4 + 0.2 * (b - boxes.tail[1]))]), idx: front.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) });
-      if (piped && hems.length === 1) cords.push(piping(Array.from({ length: 11 }, (_, i) => ({ at: tail(0.12 + 0.88 * (i / 10), s), out: normal, skin })), piped, { around: 4 }));
+      if (piped && !hems.length) cords.push(piping(Array.from({ length: 7 }, (_, i) => ({ at: tail(0.995, -1 + i / 3), out: normal, skin })), piped, { around: 4 }));
       else if (piped) cords.push(piping([...Array.from({ length: 11 }, (_, i) => [0.12 + 0.88 * (i / 10), -1]), ...Array.from({ length: 6 }, (_, i) => [1, -1 + (i + 1) / 3]), ...Array.from({ length: 10 }, (_, i) => [1 - 0.88 * ((i + 1) / 10), 1])].map(([v, x]) => ({ at: tail(v, x), out: normal, skin })), piped, { around: 4 }));
     }
   }
