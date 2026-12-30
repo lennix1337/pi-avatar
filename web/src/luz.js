@@ -1,0 +1,121 @@
+import { MeshDepthMaterial, Vector2, Vector3 } from 'three';
+
+const { round } = Math;
+/** Do que um material é feito: `extras.made` do arquivo ou, sem ele, o nome. A mesma regra de `kind_of`, em `blood-pet/rika/model.blood`. */
+const FEITOS = ['cloth', 'skin', 'face', 'hair', 'eye', 'lash', 'metal'], NOMES = [[/^Body$/, 'skin'], [/^Face$/, 'face'], [/^Hair(?!Pin)|^Plait$/, 'hair'], [/^(Iris|EyeHighlight|FaceParts)$/, 'eye'], [/^LashAndBrow$/, 'lash']];
+const feitoDe = ({ name, userData: { made } }) => (FEITOS.includes(made) ? made : NOMES.find(([nome]) => nome.test(name))?.[1] ?? 'cloth');
+/** De onde a luz vem, visto por quem a olha de frente; meio lado e fundo da caixa que o mapa de sombra cobre, em metros, e pontos por lado. */
+const VEM = new Vector3(0.95, 2.1, 2.3).normalize(), LADO = 1, FUNDO = 1.7, PONTOS = 2048;
+/** No mapa de sombra o rosto fica este tanto atrás, em metros: faz sombra no pescoço, e o nariz não suja a bochecha. */
+const RECUA = 0.048;
+
+const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`).join('\n')}\nuniform float ponto; varying vec3 vMundo;\n`;
+/** A linha é o avesso dela, um pouco maior e nunca mais fina que meio ponto da tela; a do rosto só aparece por fora. Cílio e sobrancelha vêm à frente da franja, e de nada mais grosso. */
+const LINHA = `vec3 rumo = normalize(mvPosition.xyz); float vem = 0.;
+  #ifdef OUTLINE
+    mvPosition.xyz += normalize(normalMatrix * objectNormal) * max(outlineWidthFactor, 1.1 * ponto * gl_Position.w / projectionMatrix[1].y);
+    gl_Position = projectionMatrix * mvPosition; vem = FEITO == FACE ? .012 : 0.;
+  #elif defined(ATRAVES)
+    vem = -.035;
+  #endif
+  if (vem != 0.) { vec4 la = projectionMatrix * vec4(mvPosition.xyz + rumo * vem, 1.); gl_Position.z = la.z / la.w * gl_Position.w; }
+`;
+const SOMBRA = `
+uniform vec3 luzVem, luzCor; uniform mat4 luzMapa; uniform vec2 humor;
+/** Quanto da luz chega a um ponto: 0 atrás de algo dela, 1 no aberto. */
+float chega(vec3 onde) {
+  #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+    vec3 p = (luzMapa * vec4(onde, 1.)).xyz; if (any(greaterThan(abs(p - .5), vec3(.5)))) return 1.;
+    float soma = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) soma += textureLod(directionalShadowMap[0], vec3(p.xy + vec2(x, y) * (1.333 / ${PONTOS}.), p.z), 0.);
+    return smoothstep(.36, .64, soma / 9.);
+  #else
+    return 1.;
+  #endif
+}
+`;
+/** A mesma conta de \`shade\` e \`fs_line\`, em \`blood-pet/rika/win/her.hlsl\`. */
+const TINTA = `
+  vec3 clara = diffuseColor.rgb, col = clara, figura = vec3(0.);
+  #ifdef USE_EMISSIVEMAP
+    figura = texture2D(emissiveMap, (emissiveMapUvTransform * vec3(uv, 1)).xy).rgb;
+  #endif
+  #if defined(OUTLINE)
+    col = mix(outlineColorFactor, clara * shadeColorFactor * .3, .35);
+  #elif FEITO != EYE && FEITO != LASH
+    vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz), olho = normalize(cameraPosition - vMundo);
+    float frente = saturate(dot(n, olho)), ndl = dot(n, luzVem), pena = max(.012, .16 * (1. - shadingToonyFactor)), luz = smoothstep(-pena, pena, ndl + shadingShiftFactor);
+    if (luz > 0.) luz = min(luz, chega(vMundo + n * (FEITO == FACE ? .0015 : .004) + luzVem * .002));
+    #if FEITO == FACE
+      // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
+      clara = mix(clara, clara * vec3(1., .52, .5), figura.r * humor.x); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * .75);
+      luz = min(luz, 1. - smoothstep(.35, .65, figura.g * humor.y * 1.25));
+    #endif
+    vec3 escura = clara * shadeColorFactor;
+    // Na beira da sombra, o sangue aparece sob a pele.
+    if (FEITO == SKIN || FEITO == FACE) escura = mix(escura, clara * vec3(1., .62, .52), .55 * smoothstep(.02, .3, luz) * (1. - smoothstep(.55, 1., luz)));
+    // Um segundo tom, mais fundo, longe da luz.
+    escura *= mix(.86, 1., smoothstep(-.62, -.5, ndl + .35 * n.y)); col = mix(escura, clara, luz);
+    #if FEITO == HAIR
+      col += figura * emissive * (.18 + .82 * luz) * smoothstep(.25, .75, frente);
+    #elif FEITO == METAL
+      // Metal é uma faixa escura entre duas claras.
+      float m = dot(reflect(-olho, n), normalize(vec3(.25, .85, .45))); col = col * mix(.62, 1., smoothstep(-.25, .05, m)) + clara * .9 * smoothstep(.8, .88, m) * (.3 + .7 * luz);
+    #endif
+    col += (clara * .55 + .1) * smoothstep(.66, .74, 1. - frente) * smoothstep(.05, .35, dot(n, normalize(vec3(.9, .7, -.2)))) * (FEITO == FACE ? .25 : .6) * (.35 + .65 * luz);
+    #if NUM_POINT_LIGHTS > 0
+      // O orbe clareia só a sombra: o que já está claro fica na cor pintada.
+      IncidentLight orbe; getPointLightInfo(pointLights[0], -vViewPosition, orbe); col += max(clara - col, 0.) * saturate(orbe.color * RECIPROCAL_PI) * smoothstep(-pena, pena, dot(normal, orbe.direction));
+    #endif
+  #endif
+  #if FEITO != HAIR && FEITO != FACE
+    col += figura * emissive;
+  #endif
+  col = saturate(col) * luzCor;
+  #ifdef ATRAVES
+    diffuseColor.a *= .42;
+  #endif
+
+  `;
+
+/**
+ * A luz de anime do pet nos materiais MToon do painel: dois tons limpos, sombra projetada, brilho do cabelo, metal, fio de luz e o que o rosto sente.
+ * `luz` é a luz principal da cena, que passa a fazer sombra; a cor dela tinge tudo.
+ */
+export function criarLuz(luz) {
+  const { shadow, target } = luz, { camera } = shadow, lado = new Vector3(0, 1, 0).cross(VEM).normalize(), alto = VEM.clone().cross(lado);
+  const uniformes = { luzVem: { value: VEM }, luzCor: { value: luz.color }, luzMapa: { value: shadow.matrix }, humor: { value: new Vector2() }, ponto: { value: 0 } };
+  Object.assign(camera, { left: -LADO, right: LADO, top: LADO, bottom: -LADO, near: 0, far: 2 * FUNDO }); shadow.mapSize.set(PONTOS, PONTOS); luz.castShadow = true;
+  const recuado = new MeshDepthMaterial(); recuado.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n mvPosition.z -= ${RECUA}; gl_Position = projectionMatrix * mvPosition;`); };
+
+  /** Duas malhas podem ter o mesmo material: ele aprende uma vez só. */
+  function pintar(m, feito, mais) {
+    if ('FEITO' in m.defines) return;
+    Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito) }, mais);
+    m.vertexShader = DECLARA + m.vertexShader.replace(/#ifdef OUTLINE\s[\s\S]*?magic\s+#endif/, LINHA).replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vMundo = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    m.fragmentShader = DECLARA + m.fragmentShader.replace('// == main procedure', `${SOMBRA}// == main procedure`).replace(/\/\/ #include <emissivemap_fragment>[\s\S]*(?=#ifdef OPAQUE)/, TINTA);
+    m.shadowSide = 2; m.needsUpdate = true;
+  }
+  return {
+    /** Ensina a luz às malhas recém-carregadas. */
+    vestir(raiz) {
+      const malhas = []; raiz.traverse((o) => { if ([o.material ?? []].flat()[0]?.isMToonMaterial) malhas.push(o); });
+      for (const o of malhas) {
+        const todos = [o.material].flat(), feito = feitoDe(todos[0]);
+        // Outra vez, por cima da franja e bem mais clara. O rosto se mexe nas duas: as formas são as mesmas.
+        if (feito === 'lash') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 0; pintar(outra.material, feito, { ATRAVES: '' }); o.parent.add(outra); }
+        for (const m of todos) pintar(m, feito);
+        o.castShadow = !todos[0].transparent; if (feito === 'face') o.customDepthMaterial = recuado;
+        // A linha não faz sombra: a vez dela no mapa passa em branco.
+        o.onBeforeShadow = (...[, , , , malha, , grupo]) => { if (grupo?.materialIndex) malha.setDrawRange(0, 0); }; o.onAfterShadow = (...[, , , , malha]) => malha.setDrawRange(0, Infinity);
+      }
+    },
+    /** A caixa da sombra segue o quadril, em passos de um ponto do mapa: sem isso a borda tremeria enquanto ela anda. */
+    mover(quadril, cora, fecha) {
+      const passo = 2 * LADO / PONTOS, em = (eixo) => round(eixo.dot(quadril) / passo) * passo, x = em(lado), y = em(alto), z = VEM.dot(quadril);
+      target.position.set(0, 0, 0).addScaledVector(lado, x).addScaledVector(alto, y).addScaledVector(VEM, z); luz.position.copy(target.position).addScaledVector(VEM, FUNDO); target.updateMatrixWorld();
+      uniformes.humor.value.set(cora, fecha);
+    },
+    /** Quantos pontos da tela o desenho tem de altura. */
+    medir(altura) { uniformes.ponto.value = 1 / altura; },
+  };
+}

@@ -27,6 +27,8 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 | Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
 | Qualquer defeito da normal vira mancha | *Guilty Gear Xrd* | normais suaves, sem `normal map` |
 
+A luz existe duas vezes: no pet, em `blood-pet/rika/win/her.hlsl`; no painel, em `web/src/luz.js`. Quem muda uma muda a outra.
+
 ## Regras
 
 ### Linha
