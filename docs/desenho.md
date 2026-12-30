@@ -21,7 +21,7 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 | Pouco detalhe na textura, dois ou três tons | Neople, que estudou *Violet Evergarden* | tinta chapada; a luz do shader faz a sombra |
 | Cor de sombra própria para rosto, cabelo e roupa, viva e nunca cinza | Neople | `shade` de cada material |
 | Mais linhas no cabelo e na gola, em vez de mais textura | Neople | contorno de cada mecha e linhas pintadas com ponta fina |
-| Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 2,6 cm atrás, e o nariz não suja a bochecha |
+| Sombra do cabelo no rosto, separada das outras | Neople, *Honkai: Star Rail*, *Genshin* | mapa de luz; nele o rosto fica 4,8 cm atrás, e o nariz não suja a bochecha |
 | Sobrancelha e cílio visíveis sobre a franja | Neople, *Star Rail* | material `lash`, desenhado de novo a 42% |
 | Rosto claro, com sombra desenhada e não calculada pela malha | *Guilty Gear Xrd*, *Genshin* | normais do rosto feitas à mão em `scripts/rosto.mjs` |
 | Brilho do cabelo desenhado, que some fora da luz e dos lados | *Star Rail* | figura `light` do material |
@@ -41,13 +41,25 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 - O branco puro é só do brilho do olho, do cabelo e do metal.
 
 ### Rosto
-- Os olhos ficam na metade de baixo da cabeça. Entre eles cabe um olho.
+Medidas de rostos de frente em *Granblue Fantasy: Relink* e *Atelier Ryza 3*, divididas pela largura do rosto na altura dos olhos. Fora delas o rosto vira boneco.
+
+| Medida | Referência | Aqui |
+|---|---|---|
+| Do olho ao queixo | 0,57 a 0,66 | 0,67 |
+| Largura na altura da boca | 0,65 a 0,68 | 0,69 |
+| Largura da íris | 0,17 a 0,19 | 0,21 |
+| Distância entre as pupilas | 0,60 a 0,63 | 0,62 |
+| Largura da boca | 0,28 | 0,22 |
+
+- Do rosto para o queixo a linha é um V. Bochecha redonda e queixo largo são o erro mais comum.
+- Rosto curto, olho redondo muito aberto e brilho branco grande também viram boneco.
+- Os olhos ficam na metade de baixo da cabeça.
 - A íris é alta, a pálpebra de cima a corta e a de baixo quase a toca.
 - Da íris para fora: cílio grosso que engrossa para o canto de fora, ponta com a cor da personagem, vinco fino acima, sombra do cílio na íris e no branco do olho.
 - Dentro da íris: borda escura, topo escuro, pupila, meia-lua clara embaixo, um brilho grande em cima e um pequeno do lado oposto.
 - O branco do olho nunca é branco: é claro, com sombra em cima.
 - O nariz é uma marca mínima. A boca é uma linha fina, mais estreita que a distância entre as pupilas, com cantos mais escuros e uma sombra curta embaixo do lábio.
-- Do olho ao queixo é curto. O queixo é pequeno e redondo, nunca um triângulo.
+- O queixo é pequeno, com a ponta arredondada.
 - O corado é largo e fraco, com dois ou três traços finos.
 
 ### Cabelo
@@ -65,6 +77,7 @@ A Neve e a Carmim de dezembro de 2026, ao lado de produções grandes, do mais a
 - A silhueta não mostra polígono na escala de 1,2.
 
 ## Como conferir
+0. Ponha o rosto ao lado de um de produção grande, na mesma altura do olho ao queixo. Medir sem ver engana, e ver sem medir também.
 1. A 1,2, a 0,45 (o tamanho de uso) e só a silhueta.
 2. Sobre fundo claro e escuro, de frente, de lado e com a cabeça inclinada.
 3. Olhos fechados, boca aberta e cada expressão.

@@ -392,7 +392,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
 
 /// A box around her as her light looks at it. It moves by whole points of its picture, or the edges of the shade would crawl while she walks.
 priv fn lit_from(hips: Option<(rika.V3, rika.Q, f32)>) -> [f32; 16] {
-    let wide: f32 = 1.15
+    let wide: f32 = 1.0
     let deep: f32 = 1.7
     let c = if hips is .Some(h) { h.0 } else { rika.v3(0.0, 0.9, 0.0) }
     let way = rika.v3(-0.95, -2.1, -2.3).unit()

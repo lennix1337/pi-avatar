@@ -7,6 +7,7 @@
 // front hair and the fair skin. The outfit, plait, hair ornaments and ears are made here, and every texture is repainted.
 import { add, clamp, cross, dot, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, strands as drawStrands, subset, writeVrm } from "./vroid.mjs";
+import { paintFace, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -152,22 +153,31 @@ for (const lock of frontHair) if (!swings(lock.chain)) lock.skin = lock.pos.map(
 
 // ---------------------------------------------------------------- face
 const FACE_PARTS = [0.5, 0, 1, 1];
-const EYES = [0, 0.5, 0.5, 1];
 const SKIN_CROP = [0, 0, 0.5, 0.5];
-const lids = pieces(partOf(B, /EyeHighlight/)); // lashes and brows share this material with the highlights
-const iris = partOf(B, /EyeIris/);
-// The official highlights are trimmed to Rika's sparkles, so Neve's sit on a copy of the iris, just above it.
-const SHINE_SHIFT = 0.21;
-const shine = { ...iris, pos: iris.pos.map((p) => add(p, [0, 0, 0.0012])), uv: iris.uv.map(([u, v]) => [u, v - SHINE_SHIFT]) };
-const face = {
-  parts: partOf(B, /FaceMouth/), iris, shine,
-  skin: partOf(B, /Face_00_SKIN/),
+// Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
+const FACE = {
+  blend: [["Fcl_MTH_Fun", 0.26], ["Fcl_BRW_Fun", 0.3]],
+  eye: { wide: 1.12, high: 1.10, slant: 0.05, up: 0, apart: -1.6, brow: 4.5, crease: 5.2 },
+  mouth: 0.66, jaw: { high: 0.92, narrow: 0.23, tip: 1.2 },
+  iris: {
+    wide: 1.06, high: 1.30, up: 2.4, pupil: [0.24, 0.36],
+    colours: { night: "#170a3a", rim: "#22104f", dark: "#3f1f9a", body: "#6d3fe0", light: "#a97bff", glow: "#f0b8ff", spark: "#ffe9ff", ray: "#d9b8ff", second: "#8fd8ff" },
+    light: (rx, ry) => `<ellipse cx="${-rx * 0.36}" cy="${-ry * 0.42}" rx="2.6" ry="2.3" transform="rotate(-24 ${-rx * 0.36} ${-ry * 0.42})" fill="#fff"/><circle cx="${rx * 0.46}" cy="${ry * 0.36}" r="1.15" fill="#fff"/><circle cx="${rx * 0.22}" cy="${-ry * 0.60}" r=".7" fill="#fff" fill-opacity=".9"/>`,
+  },
+  lash: {
+    colour: "#1a1138", tip: "#6a4bb8", sheen: "#6d56a8", low: "#4a3878", thick: 3.7, wing: [6.6, 2.6], lowFrom: 0.40,
+    tufts: [[0.72, 2.2, 1.4, 0.026], [0.88, 3.0, 2.8, 0.030]], below: [[0.62, 1.7, 0.4], [0.76, 2.2, 1.0], [0.89, 2.4, 1.7]],
+  },
+  brow: { colour: "#6b609e", light: "#a9a0d0", thick: 1.9, arch: 2.4, tilt: -2.2 },
+  white: { colour: "#f7f4fc", shade: "#c6bce2", corner: "#eaa0b0" },
+  mouthLine: { wide: 13, y: 19.4, smile: 1.3 },
+  skin: {
+    line: "#b5625a", mouth: "#7a2f3c", lip: "#f08a92", lid: "#e99a9c", lidMuch: 0.22, nose: 43.0,
+    blush: { colour: "#ff7d90", much: 0.36, at: [44, 44.5], size: [15, 7.5], marks: [-3.4, 0, 3.4], line: "#f2667c" },
+  },
 };
-lids.filter((p) => p.u[0] > 0.5).forEach((p, i) => { face[`lid${i}`] = p; });
-const targetNames = face.skin.targetNames;
+const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 {
-  const blend = [["Fcl_MTH_Fun", 0.38], ["Fcl_BRW_Fun", 0.3]].map(([name, w]) => [targetNames.indexOf(name), w]);
-  for (const p of Object.values(face)) p.pos = p.pos.map((q, i) => blend.reduce((s, [t, w]) => add(s, mul(p.targets[t].pos[i], w)), q));
   // Pointed ears: the ear islands sit in the corners of the face texture.
   const ear = (i) => { const [u, v] = face.skin.uv[i]; return (v < 0.076 || v > 0.44) && (u < 0.12 || u > 0.38) && abs(face.skin.pos[i][0]) > 0.055 && face.skin.pos[i][1] < 1.41; };
   const ears = face.skin.pos.filter((_, i) => ear(i));
@@ -587,23 +597,19 @@ const HAIR_B = [0.5, 0.125, 1, 0.375];
   paint.hairBackNormal = await png(sharp(await encode(await cut(B.image("Hair_00", "_BumpMap"), HAIR_B, 1024, 512))).removeAlpha());
 }
 
-const fair = (p) => mix(p, [244, 206, 197], 0.5);
+const fair = (p) => mix(p, [254, 226, 216], 0.6);
+const FLAT = fair([255, 238, 228]);
 const SCALP = rgb("#a39ec8");
 {
   const skin = recolour(await cut(A.image("Face_00", "_MainTex"), SKIN_CROP, 2048, 2048), (p, x, y) => {
     const dark = y < 0.63 && abs(x - 0.5) > 0 ? 1 - smooth(0.42, 0.66, luma(p)) : 0;
     // Only the eye openings stay transparent; a transparent border would leak through the seams.
     const eye = abs(abs(x - 0.5) - 0.158) < 0.08 && y > 0.45 && y < 0.62;
-    return p[3] < 128 && !eye ? [...fair([250, 226, 205]), 255] : [...mix(fair(p.slice(0, 3)), SCALP, dark), p[3]];
+    return p[3] < 128 && !eye ? [...FLAT, 255] : [...mix(mix(fair(p.slice(0, 3)), FLAT, 0.9), SCALP, dark), p[3]];
   });
-  paint.face = await paintOver(await encode(skin), 2048, 2048, [`<defs>
-    ${radialGradient("b", [[0, "#ff8596", 0.36], [0.5, "#ff93a0", 0.2], [1, "#ff9da8", 0]])}${radialGradient("l", [[0, "#ee7f8b", 0.42], [1, "#f0909a", 0]])}
-    <filter id="f"><feGaussianBlur stdDeviation="22"/></filter></defs>
-    <ellipse cx="348" cy="668" rx="104" ry="58" fill="url(#b)"/><ellipse cx="676" cy="668" rx="104" ry="58" fill="url(#b)"/>
-    <path d="M190 300 Q512 210 834 300 L800 450 Q700 392 512 410 Q324 392 224 450Z" fill="#e9998a" fill-opacity=".34" filter="url(#f)"/><ellipse cx="512" cy="777" rx="58" ry="13" fill="url(#l)"/><path d="M452 774 Q482 777 512 775 Q542 777 572 774" fill="none" stroke="#8e3b45" stroke-width="2.6" stroke-linecap="round"/>
-    ${[-26, -8, 10].map((d) => `<path d="M${352 + d} 690l14 -26M${672 + d} 690l14 -26" stroke="#f0707f" stroke-opacity=".4" stroke-width="2.6" stroke-linecap="round"/>`).join("")}`, "atop", "0 0 1024 1024"]);
+  const drawn = await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP);
+  Object.assign(paint, { face: drawn.face, lines: drawn.lines, eyes: drawn.eyes });
   paint.hairTips = await png(sharp(svg(64, 1024, `<defs>${linearGradient("t", [[0, "#fff"], [0.5, "#fff"], [0.82, "#222"], [1, "#000"]])}</defs><rect width="64" height="512" fill="url(#t)"/><rect y="512" width="64" height="512" fill="url(#t)"/>`)).removeAlpha());
-  paint.faceNormal = await png(sharp(await encode(await cut(B.image("Face_00", "_BumpMap"), SKIN_CROP, 512, 512))).removeAlpha());
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
 {
@@ -619,19 +625,10 @@ const SCALP = rgb("#a39ec8");
     return p;
   });
   // Inside of the mouth: dark at the throat, a tongue that lightens to its tip with a centre line.
-  paint.faceParts = await paintOver(await encode(parts), 1024, 2048, [`<defs>${linearGradient("t", [[0, "#5a1826", 0.92], [0.45, "#8e3040", 0.55], [1, "#f2909a", 0.15]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("k", [[0, "#4a1220", 0.9], [0.6, "#7a2838", 0.7], [1, "#a84654", 0.4]])}</defs>
+  paint.faceParts = await paintOver(await encode(parts), 1024, 2048, [`<defs>${linearGradient("t", [[0, "#5a1826", 1], [0.45, "#a83c4e", 0.95], [1, "#dc6f7a", 0.9]], 'x1="0" y1="0" x2="1" y2="0"')}${linearGradient("k", [[0, "#3c0c18", 1], [0.6, "#6a1b2b", 1], [1, "#84293a", 0.95]])}</defs>
     <rect x="256" y="1628" width="160" height="164" fill="url(#t)"/><path d="M262 1710H384" stroke="#8a2c3a" stroke-opacity=".35" stroke-width="4" stroke-linecap="round"/><path d="M340 1672Q392 1676 400 1700" stroke="#ffd3d3" stroke-opacity=".8" stroke-width="7" fill="none" stroke-linecap="round"/>
     <rect y="1792" width="512" height="256" fill="url(#k)"/>`, "atop"]);
 }
-{
-  // The official iris keeps its drawing; only its light is remapped to violet.
-  const VIOLET = ramp([0.1, "#170b36"], [0.22, "#2c1767"], [0.36, "#5a35bd"], [0.52, "#8d5cf2"], [0.68, "#c08bff"], [0.84, "#eac4ff"], [1, "#fff3ff"]);
-  const eyes = recolour(await cut(B.image("EyeIris", "_MainTex"), EYES, 2048, 2048), (p, x, y) => (y < 0.45 ? [0, 0, 0, 0] : [...VIOLET(luma(p) * 0.98), p[3]]));
-  paint.eyes = await paintOver(await encode(eyes), 2048, 2048, [[519, 1529].map((x) => `
-    <ellipse cx="${x - 76}" cy="608" rx="66" ry="54" fill="#fff" transform="rotate(-24 ${x - 76} 608)"/><circle cx="${x + 82}" cy="762" r="30" fill="#fff" fill-opacity=".95"/><circle cx="${x + 6}" cy="556" r="16" fill="#fff" fill-opacity=".9"/>
-    <path d="M${x - 88} 776q88 78 176 0q-88 44 -176 0Z" fill="#f6dcff" fill-opacity=".55"/>`).join("")]);
-}
-
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
 const BODY_CROP = [0, 0.5, 0.5, 1];
 {
@@ -831,15 +828,16 @@ paint.belt = await png(sharp(svg(1024, 128, `<defs>${linearGradient("g", [[0, "#
 const textures = Object.keys(paint);
 const texture = (name) => ({ index: textures.indexOf(name) });
 const material = materials(texture);
-const SKIN = { shade: "#f6cfc8", outlineColour: "#7a4034", shift: 0.15, twoSided: false };
+const SKIN = { shade: "#fad6d3", outlineColour: "#7a4034", shift: 0.15, twoSided: false };
 const CLOTH = { outline: 0.0007, outlineColour: "#1d1645", shift: 0.05, toony: 0.7, shade: "#cfc6e8" };
 const HAIR = { shade: "#cbc4e6", outline: 0.0005, outlineColour: "#4a4378", shift: -0.05, toony: 0.5 };
 const shared = {
   faceParts: material("FaceParts", "faceParts", { twoSided: false, shade: "#f3e6ee" }),
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
-  lids: material("LashAndBrow", "faceParts", { alpha: "BLEND", shade: "#ffffff" }),
-  face: material("Face", "face", { ...SKIN, normal: "faceNormal", outline: 0.0008, outlineMap: "faceOutline" }),
+  whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
+  lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
+  face: material("Face", "face", { ...SKIN, outline: 0.0008, outlineMap: "faceOutline" }),
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   bodice: material("Bodice", "bodice", CLOTH),
   frillSkirt: material("FrillSkirt", "frillSkirt", CLOTH),
@@ -877,9 +875,9 @@ const LILAC_LOCKS = new Set(frontHair.filter((p) => isFront(p.chain) && p.pos.le
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
 const meshes = [
   { name: "Face", parts: [
-    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(crop(face.iris, EYES), "iris"),
-    ...wear(crop(face.shine, EYES), "shine"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => crop(p, FACE_PARTS)), "lids"),
+    ...wear(crop(face.parts, FACE_PARTS), "faceParts"), ...wear(crop(face.skin, SKIN_CROP), "face"), ...wear(face.white, "whites"),
+    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(bodice, "bodice"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),

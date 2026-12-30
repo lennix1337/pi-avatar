@@ -62,7 +62,7 @@ VsOut vs_main(VsIn v) {
     o.normal = normalize(mul((float3x3)m, v.normal));
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.
-        if (kind == KIND_FACE) world.xyz -= key_way() * 0.026;
+        if (kind == KIND_FACE) world.xyz -= key_way() * 0.048;
         o.pos = mul(light, world);
         o.uv = v.uv; o.at = world.xyz;
         return o;
@@ -70,6 +70,8 @@ VsOut vs_main(VsIn v) {
     // Small as she may be, the line keeps most of a pixel.
     if (PASS == PASS_LINE) world.xyz += o.normal * max(ink.w, 1.1 * pixel.x * dot(view_proj[3], world) / length(view_proj[1].xyz));
     o.pos = mul(view_proj, world);
+    // Of her face only the outer edge has a line: the one of her lips and lids is drawn on it.
+    if (PASS == PASS_LINE && kind == KIND_FACE) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * 0.012, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Her brows and lashes come forward through the hair that falls over them, and through nothing thicker.
     if (PASS == PASS_THROUGH) { float4 near = mul(view_proj, float4(world.xyz + pixel_eye() * 0.035, 1)); o.pos.z = near.z / near.w * o.pos.w; }
     o.uv = v.uv;
@@ -125,8 +127,8 @@ float reached(float3 at, float3 n, float away) {
     float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     float size, h; light_map.GetDimensions(size, h);
     float sum = 0;
-    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) sum += light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) / size, p.z);
-    return smoothstep(0.30, 0.70, sum / 9.0);
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) sum += (3 - abs(x)) * (3 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) / size, p.z);
+    return smoothstep(0.36, 0.64, sum / 81.0);
 }
 
 // As it is painted for a drawing: a light tone and a shade tone with a clean edge between them, never grey, what stands
