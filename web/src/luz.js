@@ -108,7 +108,7 @@ export function criarLuz(luz) {
         // Outra vez, por cima da franja e bem mais clara. O rosto se mexe nas duas: as formas são as mesmas.
         if (feito === 'lash') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 0; pintar(outra.material, feito, { ATRAVES: '' }); o.parent.add(outra); }
         for (const m of todos) pintar(m, feito);
-        o.castShadow = !todos[0].transparent; if (feito === 'face') o.customDepthMaterial = recuado;
+        o.castShadow = !todos[0].transparent && !todos[0].userData.airy; if (feito === 'face') o.customDepthMaterial = recuado;
         // A linha não faz sombra: a vez dela no mapa passa em branco.
         o.onBeforeShadow = (...[, , , , malha, , grupo]) => { if (grupo?.materialIndex) malha.setDrawRange(0, 0); }; o.onAfterShadow = (...[, , , , malha]) => malha.setDrawRange(0, Infinity);
       }

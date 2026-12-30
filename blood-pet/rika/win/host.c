@@ -41,7 +41,7 @@ static HRESULT told(HRESULT h, int line) { if (FAILED(h)) fprintf(stderr, "host.
 
 typedef struct Pic { ID3D12Resource *r; uint32_t slot; volatile LONG refs; uint32_t device; struct Pic *next, **at; } Pic;
 typedef struct { ID3D12Resource *vb, *ib; uint8_t *map; D3D12_VERTEX_BUFFER_VIEW v; D3D12_INDEX_BUFFER_VIEW i; uint32_t n, skin, look; } Part;
-typedef struct { Pic *base, *glow; uint32_t blend, kind; float line; } Look;
+typedef struct { Pic *base, *glow; uint32_t blend, kind; float line, airy; } Look;
 typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; uint64_t *skin; uint32_t skins; ID3D12Resource *mats; uint8_t *mmap; uint32_t device; struct Body *next, **at; } Body;
 typedef struct { ID3D12Resource *color, *depth, *flat; uint32_t slot, w, h; } Target;
 typedef struct { ID3D12Resource *r, *up; uint32_t slot, w, h, fresh; } Overlay;
@@ -407,7 +407,7 @@ uint64_t rk_body(uint32_t looks, uint32_t skins) {
 int32_t rk_look(uint64_t body, uint32_t i, const float *look, uint64_t base, uint64_t glow, uint32_t blend) {
     Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->looks || !base || !glow) return 0;
     AcquireSRWLockExclusive(&up.lock); int ok = b->mmap != NULL;
-    if (ok) { memcpy(b->mmap + i * 256, look, 96); rk_picture_keep(base); rk_picture_keep(glow); b->look[i] = (Look){(Pic *)(uintptr_t)base, (Pic *)(uintptr_t)glow, blend, ((const uint32_t *)look)[20], look[19]}; }
+    if (ok) { memcpy(b->mmap + i * 256, look, 96); rk_picture_keep(base); rk_picture_keep(glow); b->look[i] = (Look){(Pic *)(uintptr_t)base, (Pic *)(uintptr_t)glow, blend, ((const uint32_t *)look)[20], look[19], look[22]}; }
     ReleaseSRWLockExclusive(&up.lock); return ok;
 }
 /// One mesh. `moves`: its vertices change while she speaks.
@@ -549,7 +549,7 @@ static void wear(Body *b, uint32_t blend, uint32_t old, uint32_t pass) {
     ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(c, ROOT_OLD, old | pass << 1, 0);
     for (uint32_t i = 0; i < b->parts; i++) {
         Part *p = &b->part[i]; if (!p->n || p->look >= b->looks || p->skin >= b->skins) continue;
-        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH)) continue;
+        Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_LIGHT && l->airy > 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH)) continue;
         D3D12_VERTEX_BUFFER_VIEW v = p->v; if (p->map) v.BufferLocation += (uint64_t)v.SizeInBytes * g.now;
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(c, ROOT_LOOK, ID3D12Resource_GetGPUVirtualAddress(b->mats) + p->look * 256); ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(c, ROOT_JOINTS, b->skin[p->skin]);
         ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_BASE, gpu(l->base->slot)); ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_GLOW, gpu(l->glow->slot));

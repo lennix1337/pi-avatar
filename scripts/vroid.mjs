@@ -187,13 +187,14 @@ export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v
 /**
  * `texture` gives the place of a picture in the file by its name. `made`: cloth, skin, face, hair, eye, lash or metal, for the light of the pet.
  * `moods`: a picture that shows nothing by itself: where she blushes, where the shade of her brow falls, and the strokes of a blush.
+ * `airy`: lace, that throws no shade: its edge would tear the shade of the hem it hangs from.
  * `clear`: for a face, how much lower, in metres, the shade of her fringe would have to fall to be seen.
  * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
  */
-export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
+export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, airy, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
   return {
     name,
-    ...(made && { extras: { made, ...(clear && { clear }) } }),
+    ...((made || airy) && { extras: { ...(made && { made }), ...(clear && { clear }), ...(airy && { airy: 1 }) } }),
     ...((light ?? moods) && { emissiveTexture: texture(light ?? moods) }),
     alphaMode: alpha,
     ...(alpha === "MASK" && { alphaCutoff: 0.5 }),

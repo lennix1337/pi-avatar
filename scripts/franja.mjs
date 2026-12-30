@@ -31,7 +31,7 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
         const rise = lerp(TOP, end, v);
         const near = ([, long]) => clamp(1 - ((rise - end) * 0.118) / (long || 1));
         const open = (slit) => ((slit[2] / 2) * (sweep ? sin(PI * near(slit) ** 0.8) : smooth(0, 1, near(slit)) ** 0.8)) / 0.115;
-        const theta = mid + lerp(open(left), -open(right), u) + (sweep ? sweep(mid) * clamp((1.15 - rise) / 1.25) ** 2.2 : 0);
+        const theta = mid + lerp(open(left), -open(right), u) + (sweep ? sweep(mid) * clamp((0.86 - rise) / 0.96) ** 1.8 : 0);
         const body = smooth(1.2, 0.1, rise);
         part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift * smooth(-0.25, 0.35, rise) + 0.002 + body * ((i % 2 ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0024 : 0)));
         part.uv.push([(theta / wide + 1) / 2, (TOP - rise) / (TOP - low)]);

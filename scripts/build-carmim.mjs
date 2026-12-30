@@ -813,7 +813,7 @@ lines: [[-0.44, 0.34, 0.98, 1.2], [-0.12, 0.44, 1.12, 1.3], [0.20, 0.30, 0.80, 1
 }
 
 // ---- face
-const SCALP = rgb("#1b1617");
+const SCALP = rgb(NIGHT.base);
 const fair = (p) => mix(p, [252, 228, 224], 0.6);
 const FLAT = fair([253, 234, 226]);
 {
@@ -1035,7 +1035,7 @@ const shared = {
   body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   shirt: material("Shirt", "shirt", { ...PALE, alpha: "OPAQUE", outline: 0 }),
   linen: material("Linen", "linen", { ...PALE, alpha: "OPAQUE" }),
-  lace: material("Lace", "lace", { ...PALE, shade: "#d3c5d3", outline: 0 }),
+  lace: material("Lace", "lace", { airy: true, ...PALE, shade: "#d3c5d3", outline: 0 }),
   coat: material("Coat", "coat", { ...CLOTH, outline: 0 }),
   lapel: material("Lapels", "lapel", { ...CLOTH, alpha: "OPAQUE" }),
   trim: material("Trim", "trim", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
