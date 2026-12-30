@@ -223,14 +223,14 @@ pub fn Wardrobe.frost(w: Wardrobe) -> Option<f32> {
     .Some(-0.12 + eased * (TALL + 0.55))
 }
 
-pub fn Wardrobe.draw(w: Wardrobe, mut out: Vec<rika.props.PropVertex>) {
+pub fn Wardrobe.draw(w: Wardrobe, blood: bool, mut out: Vec<rika.props.PropVertex>) {
     let .Some(since) = w.change else { return }
     let .Some(line) = w.frost() else { return }
     let t = since - TURN_SEC + 0.15
     if t > 0.0 {
         // Flat rings: `swirl` scatters over half of its size, up and down.
-        rika.ice.cloud(w.flakes[0], t, 1.0, (rika.v3(0.0, line - 0.06, 0.0), rika.Q.ry(t * 5.0), 1.0), mut out)
-        rika.ice.cloud(w.flakes[1], t, 1.0, (rika.v3(0.0, line + 0.10, 0.0), rika.Q.ry(t * 5.0), 1.0), mut out)
+        rika.ice.cloud(w.flakes[0], t, 1.0, (rika.v3(0.0, line - 0.06, 0.0), rika.Q.ry(t * 5.0), 1.0), blood, mut out)
+        rika.ice.cloud(w.flakes[1], t, 1.0, (rika.v3(0.0, line + 0.10, 0.0), rika.Q.ry(t * 5.0), 1.0), blood, mut out)
     }
-    if t > 0.25 { rika.ice.cloud(w.flakes[2], t - 0.25, 0.8, (rika.v3(0.0, std.f32.min(line, TALL * 0.6), 0.0), rika.ONE, 1.0), mut out) }
+    if t > 0.25 { rika.ice.cloud(w.flakes[2], t - 0.25, 0.8, (rika.v3(0.0, std.f32.min(line, TALL * 0.6), 0.0), rika.ONE, 1.0), blood, mut out) }
 }

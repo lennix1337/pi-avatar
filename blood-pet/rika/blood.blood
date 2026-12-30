@@ -1,0 +1,14 @@
+namespace rika.blood
+
+// The magic of the blood mage. Every piece of `ice.blood` has its own form here, and most of them are liquid.
+
+/// Draws it in blood. False when it has no form of its own.
+pub fn piece(mut w: rika.ice.Work, p: rika.ice.Piece, next: Option<rika.ice.Piece>, at: rika.V3, tall: f32, place: rika.ice.Place, lib: rika.motion.Library) -> bool {
+    false
+}
+
+/// The clouds of her gestures.
+pub fn cloud(c: rika.props.Cloud, t: f32, weight: f32, bone: (rika.V3, rika.Q, f32), mut out: Vec<rika.props.PropVertex>) {}
+
+/// The blades under her boots.
+pub fn skates(feet: [(rika.V3, rika.Q, f32); 2], strength: f32, mut out: Vec<rika.props.PropVertex>) {}

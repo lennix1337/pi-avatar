@@ -367,7 +367,7 @@ pub fn State.draw_ice(mut s: State, lib: rika.motion.Library, bone: str -> Optio
     rika.play.draw_with_her(mut s, bone, mut out)
     if s.view.mix > 0.0 { return }
     if s.skates > 0.0 {
-        if bone("leftFoot") is .Some(left) { if bone("rightFoot") is .Some(right) { rika.ice.skates([left, right], s.skates, mut out) } }
+        if bone("leftFoot") is .Some(left) { if bone("rightFoot") is .Some(right) { rika.ice.skates([left, right], s.skates, s.pet.ice().blood, mut out) } }
     }
     if s.has_ice() { s.pet.ice().draw(false, s.ice_place(), lib, mut out) }
 }
@@ -803,6 +803,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     }
     let mouth = if s.headless { Option<rika.protocol.Visemes>.None } else { rika.audio.mouth(w.voice) }
     if mouth is .Some(m) { s.conv.handle(.Mouth(m)) }
+    if s.pet.take_flourish() is .Some(name) { s.gesture(w.lib, name) }
     let mode = s.pet.snapshot().mode
     let hugs = rika.parcel.hugs(s)
     let free = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.card_shown && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None)

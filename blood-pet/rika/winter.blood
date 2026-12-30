@@ -1,0 +1,18 @@
+namespace rika.winter
+
+// The magic that only the ice mage has: lights in the sky, a snowman and a castle. In the triangles of `ice.blood`.
+
+/// Draws it when it is one of these. `at`: where she stands, or where it was set down, on the floor.
+pub fn piece(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) -> bool {
+    match p.shape {
+        .Aurora => aurora(mut w, p, at)
+        .Snowman => snowman(mut w, p, at)
+        .Castle => castle(mut w, p, at)
+        _ => return false
+    }
+    true
+}
+
+fn aurora(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {}
+fn snowman(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {}
+fn castle(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {}

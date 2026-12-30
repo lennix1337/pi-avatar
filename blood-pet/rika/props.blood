@@ -174,12 +174,18 @@ pub fn Shapes.load(dir: str) -> Shapes needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// Adds the triangles of one prop, in the world. `bone`: place, turn and size of its bone.
-pub fn Shapes.draw(s: Shapes, shown: Shown, bone: (rika.V3, rika.Q, f32), mut out: Vec<PropVertex>) {
+/// A blood mage holds what is of ice in a form of its own: `ice_sword` is `blood_sword`, when it is there.
+pub fn Shapes.draw(s: Shapes, shown: Shown, bone: (rika.V3, rika.Q, f32), blood: bool, mut out: Vec<PropVertex>) {
     let key = at_time(shown.prop.keys, shown.t)
     let size = key[4]
     let strength = key[5] * shown.weight
     if !(strength > 0.01 && size > 0.01) { return }
-    let .Some(mesh) = s.all.get_view_str(shown.prop.shape) else { return }
+    let name = shown.prop.shape.clone()
+    if blood {
+        let own = if name.starts_with("ice_") { "blood_${name[4..name.len()]}" } else { "blood_$name" }
+        if s.all.get_view_str(own).is_some() { name = own }
+    }
+    let .Some(mesh) = s.all.get_view_str(name) else { return }
     let (place, turn, scale) = bone
     let middle = place.add(turn.turn(rika.v3(key[1], key[2], key[3])).scale(scale))
     // The camera looks straight ahead: flat to it is flat to the world.
