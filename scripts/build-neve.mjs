@@ -5,145 +5,19 @@
 //
 // AvatarSample_B gives the skeleton, face, body, back hair and shoes; AvatarSample_A gives the
 // front hair and the fair skin. The outfit, plait, hair ornaments and ears are made here, and every texture is repainted.
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { add, clamp, cross, dot, lerp, mix, mul, nearest, rgb, sheet, smooth, sub, svg, unit } from "./pano.mjs";
+import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, strands as drawStrands, subset, writeVrm } from "./vroid.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
   console.error("usage: SHARP_FROM=<dir with sharp> node scripts/build-neve.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>");
   process.exit(2);
 }
-const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
 
-// ---------------------------------------------------------------- small maths
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs, sign } = Math;
-const clamp = (x, a = 0, b = 1) => min(b, max(a, x));
-const lerp = (a, b, t) => a + (b - a) * t;
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => mul(a, 1 / (hypot(...a) || 1));
-
-// ---------------------------------------------------------------- reading
-const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-const READ = { 5126: [4, "readFloatLE"], 5125: [4, "readUInt32LE"], 5123: [2, "readUInt16LE"] };
-
-function readGlb(file) {
-  const glb = fs.readFileSync(file);
-  const length = glb.readUInt32LE(12);
-  return { json: JSON.parse(glb.toString("utf8", 20, 20 + length)), bin: glb.subarray(28 + length) };
-}
-
-function loadSource(file) {
-  const original = readGlb(file);
-  const permission = original.json.extensions.VRM.meta.otherLicenseUrl;
-  if (!/modification=allow(&|$)/.test(permission) || !/redistribution=allow/.test(permission)) throw new Error(`${file}: the licence does not allow this`);
-  const converted = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "neve-")), "source.vrm");
-  execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), "vrm0-to-vrm1.mjs"), file, converted, "source"]);
-  const { json, bin } = readGlb(converted);
-  fs.rmSync(path.dirname(converted), { recursive: true });
-
-  const raw = (view, offset, count, type) => {
-    const [size, read] = READ[type];
-    return Array.from({ length: count }, (_, i) => bin[read](json.bufferViews[view].byteOffset + (offset ?? 0) + i * size));
-  };
-  const accessor = (index) => {
-    const a = json.accessors[index];
-    const width = WIDTH[a.type];
-    if (a.bufferView !== undefined) return raw(a.bufferView, a.byteOffset, a.count * width, a.componentType);
-    const out = new Array(a.count * width).fill(0);
-    if (a.sparse) {
-      const where = raw(a.sparse.indices.bufferView, 0, a.sparse.count, a.sparse.indices.componentType);
-      const values = raw(a.sparse.values.bufferView, 0, a.sparse.count * width, 5126);
-      where.forEach((v, i) => { for (let k = 0; k < width; k++) out[v * width + k] = values[i * width + k]; });
-    }
-    return out;
-  };
-  const parent = [];
-  json.nodes.forEach((node, i) => node.children?.forEach((child) => { parent[child] = i; }));
-  const world = (i) => (i === undefined ? [0, 0, 0] : add(world(parent[i]), json.nodes[i].translation ?? [0, 0, 0]));
-  const rows = (flat, width) => Array.from({ length: flat.length / width }, (_, i) => flat.slice(i * width, i * width + width));
-
-  // The conversion shrinks textures, so paint starts from the original 4096 px atlases.
-  const image = (material, slot) => {
-    const index = original.json.extensions.VRM.materialProperties.find((m) => m.name.includes(material)).textureProperties[slot];
-    const view = original.json.bufferViews[original.json.images[original.json.textures[index].source].bufferView];
-    return original.bin.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength);
-  };
-
-  const parts = {};
-  for (const [meshIndex, mesh] of json.meshes.entries()) {
-    const { skin } = json.nodes.find((node) => node.mesh === meshIndex);
-    for (const primitive of mesh.primitives) {
-      const read = (name) => rows(accessor(primitive.attributes[name]), WIDTH[json.accessors[primitive.attributes[name]].type]);
-      const indices = accessor(primitive.indices);
-      const used = [...new Set(indices)];
-      const remap = new Map(used.map((v, i) => [v, i]));
-      const [pos, nor, uv, joints, weights] = ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"].map(read);
-      const part = {
-        pos: used.map((v) => pos[v]),
-        nor: used.map((v) => nor[v]),
-        uv: used.map((v) => uv[v]),
-        skin: used.map((v) => joints[v].map((j, k) => [json.nodes[json.skins[skin].joints[j]].name, weights[v][k]]).filter(([, w]) => w > 0)),
-        idx: indices.map((v) => remap.get(v)),
-      };
-      if (primitive.targets) {
-        part.targets = primitive.targets.map((target) => {
-          const [p, n] = [target.POSITION, target.NORMAL].map((a) => rows(accessor(a), 3));
-          return { pos: used.map((v) => p[v]), nor: used.map((v) => n[v]) };
-        });
-        part.targetNames = mesh.extras.targetNames;
-      }
-      parts[json.materials[primitive.material].name.replace(/^N00_\d+_\d+_/, "")] = part;
-    }
-  }
-  return { json, parts, world, image, parent };
-}
 
 const A = loadSource(fileA);
 const B = loadSource(fileB);
-const partOf = (source, pattern) => source.parts[Object.keys(source.parts).find((name) => pattern.test(name))];
-
-function subset(part, keep) {
-  const idx = [];
-  for (let i = 0; i < part.idx.length; i += 3) if (keep(part.idx.slice(i, i + 3))) idx.push(...part.idx.slice(i, i + 3));
-  const used = [...new Set(idx)];
-  const remap = new Map(used.map((v, i) => [v, i]));
-  const pick = (list) => used.map((v) => list[v]);
-  return {
-    ...part, pos: pick(part.pos), nor: pick(part.nor), uv: pick(part.uv), skin: pick(part.skin), idx: idx.map((v) => remap.get(v)),
-    ...(part.targets && { targets: part.targets.map((t) => ({ pos: pick(t.pos), nor: pick(t.nor) })) }),
-  };
-}
-
-// The official meshes are merged; this splits them back into their connected pieces.
-function pieces(part) {
-  const root = part.pos.map((_, i) => i);
-  const find = (x) => { while (root[x] !== x) { root[x] = root[root[x]]; x = root[x]; } return x; };
-  const seen = new Map();
-  part.pos.forEach((p, i) => {
-    const key = [...p.map((x) => x.toFixed(5)), ...part.uv[i].map((x) => x.toFixed(4))].join();
-    if (seen.has(key)) root[find(i)] = find(seen.get(key)); else seen.set(key, i);
-  });
-  for (let i = 0; i < part.idx.length; i += 3) {
-    root[find(part.idx[i])] = find(part.idx[i + 1]);
-    root[find(part.idx[i + 1])] = find(part.idx[i + 2]);
-  }
-  return [...new Set(part.idx.map(find))].map((id) => {
-    const piece = subset(part, ([a]) => find(a) === id);
-    const range = (rows, k) => [min(...rows.map((r) => r[k])), max(...rows.map((r) => r[k]))];
-    return { ...piece, x: range(piece.pos, 0), y: range(piece.pos, 1), z: range(piece.pos, 2), u: range(piece.uv, 0), v: range(piece.uv, 1) };
-  });
-}
-const crop = (part, [u0, v0, u1, v1]) => ({ ...part, uv: part.uv.map(([u, v]) => [(u - u0) / (u1 - u0), (v - v0) / (v1 - v0)]) });
-
 // ---------------------------------------------------------------- skeleton
 const HEAD = "J_Bip_C_Head";
 const HIPS = "J_Bip_C_Hips";
@@ -162,52 +36,8 @@ const springsOf = (source) => source.json.extensions.VRMC_springBone.springs
 const springs = springsOf(B).filter((s) => s.joints.every((j) => bones.has(j.node)))
   .map((s) => ({ ...s, colliderGroups: s.name === "Hair" ? ["upper"] : [] }));
 
-// ---------------------------------------------------------------- generated geometry
-function finish(part, outward) {
-  const nor = part.pos.map(() => [0, 0, 0]);
-  for (let i = 0; i < part.idx.length; i += 3) {
-    const [a, b, c] = part.idx.slice(i, i + 3);
-    const face = cross(sub(part.pos[b], part.pos[a]), sub(part.pos[c], part.pos[a]));
-    for (const v of [a, b, c]) nor[v] = add(nor[v], face);
-  }
-  // Vertices split only by the texture seam share one normal.
-  const groups = new Map();
-  part.pos.forEach((p, i) => {
-    const key = p.map((x) => x.toFixed(5)).join();
-    groups.set(key, [...(groups.get(key) ?? []), i]);
-  });
-  for (const group of groups.values()) {
-    const sum = unit(group.reduce((s, i) => add(s, nor[i]), [0, 0, 0]));
-    for (const i of group) nor[i] = sum;
-  }
-  let vote = 0;
-  part.pos.forEach((p, i) => { vote += dot(nor[i], outward(p, i)) > 0 ? 1 : -1; });
-  if (vote < 0) {
-    for (let i = 0; i < part.idx.length; i += 3) [part.idx[i + 1], part.idx[i + 2]] = [part.idx[i + 2], part.idx[i + 1]];
-    part.nor = nor.map((v) => mul(v, -1));
-  } else part.nor = nor;
-  return part;
-}
 
-// A sheet of (columns + 1) x (rows + 1) vertices; make(u, v) returns { pos, skin, uv? }.
-function sheet(columns, rows, make, outward) {
-  const part = { pos: [], uv: [], skin: [], idx: [] };
-  for (let r = 0; r <= rows; r++) {
-    for (let c = 0; c <= columns; c++) {
-      const u = c / columns;
-      const v = r / rows;
-      const made = make(u, v);
-      part.pos.push(made.pos);
-      part.uv.push(made.uv ?? [u, 0.004 + v * 0.992]); // the last row must not blend with the first
-      part.skin.push(made.skin);
-      if (r < rows && c < columns) {
-        const i = r * (columns + 1) + c;
-        part.idx.push(i, i + columns + 1, i + 1, i + 1, i + columns + 1, i + columns + 2);
-      }
-    }
-  }
-  return finish(part, outward);
-}
+// ---------------------------------------------------------------- generated geometry
 function mixSkins(list) {
   const total = new Map();
   for (const [skin, weight] of list) for (const [name, w] of skin) total.set(name, (total.get(name) ?? 0) + w * weight);
@@ -220,18 +50,6 @@ const body = partOf(B, /Body_00_SKIN/);
 const bodyPieces = pieces(body).sort((a, b) => b.pos.length - a.pos.length);
 const torso = bodyPieces[0];
 
-function nearest(source, p, count) {
-  const best = [];
-  source.pos.forEach((q, v) => {
-    const d = hypot(...sub(p, q));
-    if (best.length < count || d < best.at(-1)[0]) {
-      best.push([d, v]);
-      best.sort((a, b) => a[0] - b[0]);
-      best.length = min(best.length, count);
-    }
-  });
-  return best;
-}
 const skinFrom = (source, p, count = 6) => mixSkins(nearest(source, p, count).map(([d, v]) => [source.skin[v], 1 / (d + 0.01)]));
 
 // ---------------------------------------------------------------- hair
@@ -724,70 +542,10 @@ const pins = [[0.80, 0.100, 0.0125], [0.98, 0.072, 0.0088], [0.74, 0.066, 0.0064
 }
 
 // ---------------------------------------------------------------- paint
-const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const mix = (a, b, t) => a.map((x, k) => lerp(x, b[k], clamp(t)));
-const luma = (p) => (0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]) / 255;
-const ramp = (...stops) => {
-  const list = stops.map(([x, hex]) => [x, rgb(hex)]);
-  return (l) => {
-    const i = list.findIndex(([x]) => l < x);
-    if (i === 0) return list[0][1];
-    if (i < 0) return list.at(-1)[1];
-    return mix(list[i - 1][1], list[i][1], (l - list[i - 1][0]) / (list[i][0] - list[i - 1][0]));
-  };
-};
-const svg = (w, h, content, box = `0 0 ${w} ${h}`) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${box}" preserveAspectRatio="none">${content}</svg>`);
-const png = (image) => image.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
-
-async function cut(buffer, [u0, v0, u1, v1], width, height) {
-  const { width: w, height: h } = await sharp(buffer).metadata();
-  const { data, info } = await sharp(buffer)
-    .extract({ left: round(u0 * w), top: round(v0 * h), width: round((u1 - u0) * w), height: round((v1 - v0) * h) })
-    .resize(width, height, { fit: "fill" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  return { data, w: info.width, h: info.height };
-}
-function recolour(image, colour) {
-  for (let i = 0; i < image.data.length; i += 4) {
-    const out = colour([image.data[i], image.data[i + 1], image.data[i + 2], image.data[i + 3]], ((i / 4) % image.w) / image.w, floor(i / 4 / image.w) / image.h);
-    for (let k = 0; k < out.length; k++) image.data[i + k] = clamp(round(out[k]), 0, 255);
-  }
-  return image;
-}
-const encode = (image) => sharp(image.data, { raw: { width: image.w, height: image.h, channels: 4 } }).png().toBuffer();
-// Layers are [svg content, blend mode, optional viewBox].
-async function paintOver(input, w, h, ...layers) {
-  let out = input;
-  for (const [content, blend = "over", box] of layers) out = await sharp(out).composite([{ input: svg(w, h, content, box), blend }]).png().toBuffer();
-  return png(sharp(out));
-}
-
-// Replaces unwanted pixels by the blurred colour of the wanted ones around them.
-async function inpaint(image, unwanted, sigma) {
-  const { data, w, h } = image;
-  const keep = Buffer.alloc(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    const p = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]];
-    if (data[i * 4 + 3] > 200 && !unwanted(p, (i % w) / w, floor(i / w) / h)) { keep.set(p, i * 4); keep[i * 4 + 3] = 255; }
-  }
-  const raw = { width: w, height: h, channels: 4 };
-  const small = await sharp(keep, { raw }).resize(round(w / 4), round(h / 4), { fit: "fill" }).png().toBuffer();
-  const blurred = [];
-  for (const s of [sigma, sigma * 3, sigma * 9]) blurred.push(await sharp(small).blur(s).resize(w, h, { fit: "fill" }).ensureAlpha().raw().toBuffer());
-  for (let i = 0; i < w * h; i++) {
-    if (keep[i * 4 + 3]) continue;
-    const from = blurred.find((b) => b[i * 4 + 3] > 24) ?? blurred[2];
-    data.set(from.subarray(i * 4, i * 4 + 3), i * 4);
-    data[i * 4 + 3] = 255;
-  }
-  return image;
-}
-
 const WHITE = "#efecf5";
 const INDIGO = "#2f2768";
 const GOLD = "#e3b75c";
 const GOLD_DARK = "#8a6125";
-const linearGradient = (id, stops, dir = 'x1="0" y1="0" x2="0" y2="1"') => `<linearGradient id="${id}" ${dir}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</linearGradient>`;
-const radialGradient = (id, stops, rest = "") => `<radialGradient id="${id}" ${rest}>${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join("")}</radialGradient>`;
 // Braided gold trim: dark edge, body, light upper line.
 const goldLine = (d, width) => `<path d="${d}" fill="none" stroke="${GOLD_DARK}" stroke-width="${width}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${GOLD}" stroke-width="${width * 0.66}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff0bd" stroke-width="${width * 0.2}" stroke-linecap="round" stroke-dasharray="${width * 1.6} ${width * 0.9}"/>`;
 const snowflake = (x, y, r, colour, width = r * 0.12) => `<g transform="translate(${x} ${y})" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" fill="none">${[0, 60, 120, 180, 240, 300].map((a) => `<path transform="rotate(${a})" d="M0 0V${-r}M0 ${-r * 0.5}L${r * 0.26} ${-r * 0.76}M0 ${-r * 0.5}L${-r * 0.26} ${-r * 0.76}"/>`).join("")}</g>`;
@@ -796,19 +554,7 @@ const paint = {};
 const SILVER = ramp([0, "#8d88b3"], [0.13, "#a7a3cb"], [0.24, "#c8c5e1"], [0.36, "#e3e1f0"], [0.5, "#f0eef7"], [0.7, "#f8f6fb"], [0.85, "#ffffff"]);
 const LILAC = ramp([0, "#7f6cb4"], [0.3, "#a78fd8"], [0.55, "#c7b2ee"], [0.8, "#e6daf9"]);
 
-// Fine strands: thin tapered strokes along the hair.
-function strands(w, h, count, colour, opacity, top = 0, bottom = h) {
-  let out = "";
-  for (let i = 0; i < count; i++) {
-    const x = random() * w;
-    const y = top + random() * (bottom - top) * 0.6;
-    const length = (bottom - top) * (0.25 + random() * 0.45);
-    const half = (0.6 + random() * 1.9) * (w / 2048);
-    const bend = (random() - 0.5) * 14;
-    out += `<path d="M${x} ${y}q${half + bend} ${length / 2} ${bend} ${length}q${-half} ${-length / 2} ${-bend} ${-length}Z" fill="${colour}" fill-opacity="${(opacity * (0.4 + random() * 0.6)).toFixed(2)}"/>`;
-  }
-  return out;
-}
+const strands = (...rest) => drawStrands(random, ...rest);
 
 // The jagged glossy band of the official front hair, for the strands that lack it.
 function gloss(w, y, height, step, opacity) {
@@ -1082,35 +828,9 @@ paint.belt = await png(sharp(svg(1024, 128, `<defs>${linearGradient("g", [[0, "#
 }
 
 // ---------------------------------------------------------------- materials
-const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
 const textures = Object.keys(paint);
 const texture = (name) => ({ index: textures.indexOf(name) });
-function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
-  return {
-    name,
-    alphaMode: alpha,
-    ...(alpha === "MASK" && { alphaCutoff: 0.5 }),
-    doubleSided: twoSided,
-    pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture(map), metallicFactor: 0, roughnessFactor: 0.9 },
-    ...(normal && { normalTexture: { ...texture(normal), scale: 1 } }),
-    emissiveFactor: [0, 0, 0],
-    extensions: {
-      KHR_materials_unlit: {},
-      VRMC_materials_mtoon: {
-        specVersion: "1.0",
-        transparentWithZWrite: false,
-        renderQueueOffsetNumber: queue,
-        shadeColorFactor: linear(shade),
-        shadeMultiplyTexture: texture(map),
-        shadingShiftFactor: shift,
-        shadingToonyFactor: toony,
-        giEqualizationFactor: 0.9,
-        outlineWidthMode: outline ? "worldCoordinates" : "none",
-        ...(outline && { outlineWidthFactor: outline, outlineColorFactor: linear(outlineColour), outlineLightingMixFactor: 1, ...(outlineMap && { outlineWidthMultiplyTexture: texture(outlineMap) }) }),
-      },
-    },
-  };
-}
+const material = materials(texture);
 const SKIN = { shade: "#f6cfc8", outlineColour: "#7a4034", shift: 0.15, twoSided: false };
 const CLOTH = { outline: 0.0007, outlineColour: "#1d1645", shift: 0.05, toony: 0.7, shade: "#cfc6e8" };
 const HAIR = { shade: "#cbc4e6", outline: 0.0005, outlineColour: "#4a4378", shift: -0.05, toony: 0.5 };
@@ -1169,164 +889,4 @@ const meshes = [
   { name: "Hair", parts: [...frontHair.map((p) => ({ ...crop(p, HAIR_A), material: LILAC_LOCKS.has(p) ? "hairLilac" : "hairFront" })), ...wear(plaits, "plait"), ...wear(pins, "pins"), ...wear(backHair.map((p) => crop(p, HAIR_B)), "hairBack")] },
 ];
 
-// ---------------------------------------------------------------- writing
-const materials = [];
-const materialIndex = (m) => {
-  const found = typeof m === "string" ? shared[m] : m;
-  if (!materials.includes(found)) materials.push(found);
-  return materials.indexOf(found);
-};
-const views = [];
-const chunks = [];
-const accessors = [];
-let binLength = 0;
-const addView = (typed, target) => {
-  const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-  const padded = Buffer.alloc(Math.ceil(bytes.length / 4) * 4);
-  bytes.copy(padded);
-  views.push({ buffer: 0, byteOffset: binLength, byteLength: bytes.length, ...(target && { target }) });
-  chunks.push(padded);
-  binLength += padded.length;
-  return views.length - 1;
-};
-const range = (rows) => ({ min: [0, 1, 2].map((k) => rows.reduce((m, r) => min(m, Math.fround(r[k])), Infinity)), max: [0, 1, 2].map((k) => rows.reduce((m, r) => max(m, Math.fround(r[k])), -Infinity)) });
-const floats = (rows, type, bounds) => accessors.push({
-  bufferView: addView(Float32Array.from(rows.flat()), 34962), componentType: 5126, count: rows.length, type, ...(bounds && range(rows)),
-}) - 1;
-const sparse = (rows, bounds) => {
-  const moved = rows.flatMap((r, i) => (hypot(...r) > 1e-6 ? [i] : []));
-  const kept = rows.map((r) => (hypot(...r) > 1e-6 ? r : [0, 0, 0]));
-  return accessors.push({
-    componentType: 5126, count: rows.length, type: "VEC3", ...(bounds && range(kept)),
-    ...(moved.length && { sparse: {
-      count: moved.length,
-      indices: { bufferView: addView(Uint16Array.from(moved)), componentType: 5123 },
-      values: { bufferView: addView(Float32Array.from(moved.flatMap((i) => rows[i]))) },
-    } }),
-  }) - 1;
-};
-
-// Parts with the same material become one primitive.
-function merge(parts) {
-  const groups = new Map();
-  for (const p of parts) {
-    const key = materialIndex(p.material);
-    const g = groups.get(key) ?? { pos: [], nor: [], uv: [], skin: [], idx: [], targets: p.targets?.map(() => ({ pos: [], nor: [] })) };
-    groups.set(key, g);
-    // Drop vertices no triangle uses, so that hidden leftovers do not widen the bounds.
-    const used = [...new Set(p.idx)];
-    const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
-    for (const v of used) {
-      g.pos.push(p.pos[v]); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(p.skin[v]);
-      g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
-    }
-    for (const v of p.idx) g.idx.push(remap.get(v));
-  }
-  return groups;
-}
-
-const names = [...bones.keys()];
-const nodes = names.map((name) => {
-  const { parent, at: where } = bones.get(name);
-  const children = names.flatMap((other, i) => (bones.get(other).parent === name ? [i] : []));
-  return { name, translation: parent ? sub(where, bones.get(parent).at) : where, ...(children.length && { children }) };
-});
-const roots = names.flatMap((name, i) => (bones.get(name).parent ? [] : [i]));
-const skins = [];
-const outMeshes = [];
-const meshNodes = [];
-for (const { name, parts } of meshes) {
-  const groups = merge(parts);
-  const joints = [...new Set([...groups.values()].flatMap((g) => g.skin.flat().map(([joint]) => joint)))];
-  const slot = new Map(joints.map((joint, i) => [joint, i]));
-  const primitives = [...groups].map(([materialSlot, g]) => ({
-    mode: 4,
-    material: materialSlot,
-    indices: accessors.push({ bufferView: addView(Uint16Array.from(g.idx), 34963), componentType: 5123, count: g.idx.length, type: "SCALAR" }) - 1,
-    attributes: {
-      POSITION: floats(g.pos, "VEC3", true),
-      NORMAL: floats(g.nor.map(unit), "VEC3"),
-      TEXCOORD_0: floats(g.uv, "VEC2"),
-      JOINTS_0: accessors.push({ bufferView: addView(Uint16Array.from(g.skin.flatMap((s) => [0, 1, 2, 3].map((k) => (s[k] ? slot.get(s[k][0]) : 0)))), 34962), componentType: 5123, count: g.pos.length, type: "VEC4" }) - 1,
-      WEIGHTS_0: floats(g.skin.map((s) => { const sum = s.reduce((t, [, w]) => t + w, 0); return [0, 1, 2, 3].map((k) => (s[k]?.[1] ?? 0) / sum); }), "VEC4"),
-    },
-    ...(g.targets && { targets: g.targets.map((t) => ({ POSITION: sparse(t.pos, true), NORMAL: sparse(t.nor) })) }),
-  }));
-  if ([...groups.values()].some((g) => g.pos.length > 65535)) throw new Error(`${name}: too many vertices for 16-bit indices`);
-  outMeshes.push({ name, primitives, ...(name === "Face" && { extras: { targetNames } }) });
-  skins.push({
-    joints: joints.map((joint) => names.indexOf(joint)),
-    skeleton: names.indexOf("Root"),
-    inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((joint) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(at(joint), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1,
-  });
-  meshNodes.push(nodes.push({ name: `${name}Mesh`, mesh: outMeshes.length - 1, skin: skins.length - 1 }) - 1);
-  console.log(`${name}: ${[...groups.values()].reduce((s, g) => s + g.pos.length, 0)} vertices, ${[...groups.values()].reduce((s, g) => s + g.idx.length / 3, 0)} triangles, ${joints.length} joints`);
-}
-
-const source = B.json.extensions.VRMC_vrm;
-const nodeOf = (index) => names.indexOf(B.json.nodes[index].name);
-const colliders = B.json.extensions.VRMC_springBone.colliders.map((c) => ({ ...c, node: nodeOf(c.node) }));
-const groupsSource = B.json.extensions.VRMC_springBone.colliderGroups;
-const colliderGroups = [
-  { name: "upper", colliders: groupsSource.filter((g) => !/Leg/.test(g.name)).flatMap((g) => g.colliders) },
-  { name: "legs", colliders: groupsSource.filter((g) => /Leg/.test(g.name)).flatMap((g) => g.colliders) },
-];
-for (const s of ["L", "R"]) {
-  const [knee, foot] = [`J_Bip_${s}_LowerLeg`, `J_Bip_${s}_Foot`];
-  colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(knee), shape: { capsule: { offset: [0, 0, 0], radius: 0.055, tail: sub(at(foot), at(knee)) } } }) - 1);
-}
-const groupIndex = { upper: 0, legs: 1 };
-
-const vrm = {
-  specVersion: "1.0",
-  meta: {
-    ...source.meta,
-    name: "Neve",
-    version: "2.0",
-    authors: ["pi-avatar", "VRoid Project"],
-    references: ["AvatarSample_A", "AvatarSample_B"],
-  },
-  humanoid: { humanBones: Object.fromEntries(Object.entries(source.humanoid.humanBones).map(([name, { node }]) => [name, { node: nodeOf(node) }])) },
-  firstPerson: { meshAnnotations: meshNodes.map((node) => ({ node, type: "auto" })) },
-  lookAt: source.lookAt,
-  expressions: { preset: Object.fromEntries(Object.entries(source.expressions.preset).map(([name, e]) => [name, {
-    ...e,
-    morphTargetBinds: e.morphTargetBinds.map((bind) => ({ ...bind, node: meshNodes[0] })),
-  }])) },
-};
-
-const images = textures.map((name) => ({ name, mimeType: "image/png", bufferView: addView(paint[name]) }));
-const json = Buffer.from(JSON.stringify({
-  asset: { version: "2.0", generator: "pi-avatar build-neve" },
-  extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit"],
-  scene: 0,
-  scenes: [{ nodes: [...roots, ...meshNodes] }],
-  nodes, meshes: outMeshes, skins, materials, images,
-  textures: images.map((_, i) => ({ sampler: 0, source: i })),
-  samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }],
-  accessors, bufferViews: views, buffers: [{ byteLength: binLength }],
-  extensions: {
-    VRMC_vrm: vrm,
-    VRMC_springBone: {
-      specVersion: "1.0", colliders, colliderGroups,
-      springs: springs.map((s) => ({
-        name: s.name,
-        joints: s.joints.map((j) => ({ ...j, node: names.indexOf(j.node) })),
-        ...(s.colliderGroups?.length && { colliderGroups: s.colliderGroups.map((g) => groupIndex[g]) }),
-        center: names.indexOf("Root"),
-      })),
-    },
-  },
-}));
-const jsonChunk = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, " ")]);
-const header = Buffer.alloc(20);
-header.write("glTF", 0, "latin1");
-header.writeUInt32LE(2, 4);
-header.writeUInt32LE(28 + jsonChunk.length + binLength, 8);
-header.writeUInt32LE(jsonChunk.length, 12);
-header.write("JSON", 16, "latin1");
-const binHeader = Buffer.alloc(8);
-binHeader.writeUInt32LE(binLength, 0);
-binHeader.write("BIN\0", 4, "latin1");
-fs.writeFileSync(output, Buffer.concat([header, jsonChunk, binHeader, ...chunks]));
-console.log(`${output}: ${(fs.statSync(output).size / 1e6).toFixed(2)} MB, ${materials.length} materials, ${springs.length} springs`);
+writeVrm(output, { name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames });

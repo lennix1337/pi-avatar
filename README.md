@@ -6,6 +6,7 @@ Pet de mesa nativo para Windows, escrito em [Blood](https://github.com/anomalyco
 - `rune-pet/`: o pet anterior, em Rust, com o mesmo comportamento. Fica como referência.
 - `companion/`: o cérebro e a voz, em Python. O contrato com o pet está em `companion/PROTOCOL.md`.
 - `models/avatar.vrm`: modelo de exemplo (licença MIT da pixiv, em `models/avatar.vrm.LICENSE.txt`).
+- `models/neve.vrm` e `models/carmim.vrm`: as personagens da casa, geradas por `scripts/build-neve.mjs` e `scripts/build-carmim.mjs` (origem e licença no `.LICENSE.txt` de cada uma). Os scripts dividem `vroid.mjs` (leitura, tinta e gravação), `medidas.mjs` (roupa medida no corpo) e `pano.mjs` (costura e desenho).
 - `models/roupas/`: as roupas da Neve, geradas por `scripts/build-roupas.mjs`. São refeitas quando `neve.vrm` muda. Como criar outra: `companion/PROTOCOL.md`, "Uma roupa nova".
 - `models/anim/`: biblioteca de movimentos em VRMA (CC0), gerada por `scripts/build-anim.mjs`. O `index.json` diz tipo, corpo, laço, tempos de entrada e saída, emoções, peso e alcance das mãos. Com `"arms": false`, o clipe só move tronco e cabeça: os braços ficam com o movimento de baixo. Um clipe pode trazer rosto, boca, pálpebras e objetos de luz (`props.json`); `moments.json` diz que gestos cabem em cada momento (venda, tarefa pronta, algo quebrou), e o painel e o pet leem o mesmo arquivo.
 - `poses.json`: poses e as 13 emoções. `shapes` são os traços do rosto do VRoid (sobrancelha, olho, boca); `expr` é a mistura das cinco expressões do VRM, para um modelo sem esses traços.

@@ -1,0 +1,12 @@
+Title:   Carmim
+Author:  pi-avatar project, based on AvatarSample_A and AvatarSample_B by the VRoid Project (pixiv Inc.)
+Source:  VRoid Hub, AvatarSample_A and AvatarSample_B, as distributed with moeru-ai/airi (https://github.com/moeru-ai/airi)
+License: https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
+
+From AvatarSample_B (sha256 7fca4a77fdc60ab2c78a9907430744562626180125fa386eb74fb2ea15c2e518):
+  skeleton, head, eyes, neck, hands and legs, the folds of the face and the inside of the mouth
+From AvatarSample_A (sha256 2a0ccd84880b03d7b65503d8b6287f7a97f3bb4fab70a5fd0a47b433c97827f5):
+  fair skin and the white of the eyes
+
+Made by scripts/build-carmim.mjs: all the hair, the coat, shirt, skirts, sash, sleeves, cuffs, boots, vial, buttons and hair ornament;
+irises, lashes, brows and make-up drawn anew; face and eyes reshaped. Carmim is an original character of this project.
