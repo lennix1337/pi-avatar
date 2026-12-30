@@ -58,17 +58,17 @@ const onHead = (theta, rise, lift = 0) => {
 };
 const CROWN = PI / 2;
 /** The fall of her back hair as one surface, to lead the locks: s from -1 to 1 across, t from 0 to 1 down. */
-const HEM = 0.80;
+const HEM = 0.86;
 const backX = [[0.62, 0.290], [HEM, 0.248], [0.93, 0.218], [1.06, 0.196], [1.18, 0.166], [1.27, 0.133], [1.36, 0.108]];
-const backZ = [[0.62, -0.212], [HEM, -0.180], [0.95, -0.156], [1.1, -0.147], [1.27, -0.148], [1.36, -0.150]];
+const backZ = [[0.62, -0.250], [HEM, -0.196], [0.97, -0.166], [1.1, -0.147], [1.27, -0.148], [1.36, -0.150]];
 const backCurve = [[HEM, 0.030], [1.0, 0.028], [1.2, 0.034], [1.27, 0.050], [1.36, 0.095]];
-const FALL = [1.36, 1.31, 1.25, 1.18, 1.10, 1.01, 0.92, 0.84, 0.76, 0.68, 0.62];
+const FALL = [1.36, 1.31, 1.25, 1.18, 1.10, 1.01, 0.92, 0.84, 0.76, 0.72, 0.62];
 const backAt = (s, t) => {
   const theta = PI - s * 1.72;
   const [xHead, , zHead] = onHead(theta, 0);
   // It leaves her head as it lies on it, and spreads over her back little by little.
   const fall = FALL.map((y) => { const k = smooth(1.40, 1.16, y); return [lerp(xHead, along(backX, y) * (s - 0.10 * s ** 3) / 0.9, k), y, lerp(zHead, along(backZ, y) + along(backCurve, y) * abs(s) ** 2.2, k)]; });
-  return curve([CROWN, 1.15, 0.8, 0.45, 0.1].map((rise) => onHead(theta, rise)).concat(fall), t);
+  return curve([CROWN, 1.35, 1.10, 0.8, 0.45, 0.1].map((rise) => onHead(theta, rise)).concat(fall), t);
 };
 /** The way out of her hair at a point: from her head above, from the middle of her neck and back below. */
 const awayAt = ([x, y, z]) => unit([x / HAIR.side, max(0, (y - SKULL[1]) / HAIR.up), (z - lerp(-0.045, SKULL[2], smooth(1.25, 1.40, y))) / HAIR.front]);
@@ -98,7 +98,7 @@ const RING_Y = 1.466;
 const RING_V = 0.24;
 const RING_LOW = 0.40; // the same for the short locks of the front
 const hairBox = (k) => [k / 8 + 0.004, 0, (k + 1) / 8 - 0.004, 1];
-const [UNDER, INSIDE] = [6, 7].map(hairBox); // the dark inside of a black lock, and the crimson layer
+const UNDER = hairBox(6); // the dark inside of a lock
 const hair = { back: [], front: [], tips: {} };
 /**
  * A lock through `points`, `wide` metres at its widest and `thick` on its back. `root` is how wide it begins, `belly` where it is widest and `tail`
@@ -141,9 +141,39 @@ function lock(points, { wide, thick = wide * 0.24, root = 0.35, belly = 0.45, ta
 }
 /** Puts a lock on her head and remembers its tip by its name. */
 const wearLock = (list, name, points, options) => { list.push(...lock(points, options)); hair.tips[name] = { at: points.at(-1), skin: options.skin }; };
-/** A hair or two that came loose, along points. */
-const wisp = (points, wide, skin) => { const middle = []; return sheet(4, 5 * (points.length - 1), (u, v) => { const c = curve(points, v); const a = u * 2 * PI; const r = wide * sin(PI * (0.10 + 0.90 * v)) ** 0.8; middle.push(c); return { pos: add(c, [cos(a) * r, sin(a) * r * 0.5, sin(a) * r]), uv: [0.004, 0.02], skin: skin(c[1]) }; }, (p, i) => sub(p, middle[i])); };
+/**
+ * A great lock that lies on a surface as one smooth piece of it. `surface(s, t)`: across and down, from 0 to 1. `s`: its middle, `half` its half width,
+ * `y` where it ends, `sway` how far it swings from side to side on its way down and `turn` where in its swing it is, `curl` how far its tip bends away.
+ * `flick`: how far its tip stands off, so that it is a curve from the side too. `lift(u, v)`: how high its back lies. It is widest until `tail`, and tapers from there to one point.
+ */
+function mane(surface, { s, half, y, sway, turn = 0, curl = 0, free = [0.30, 0.60], tail = 0.60, point = 1.35, flick = 0, limit = 9, lift, rows = 46, columns = 14, box, inner = UNDER, ring = RING_V, skin, own = 0.45 }) {
+  const end = (() => { let t = 0.3; while (t < 1 && surface(s, t)[1] > y) t += 0.004; return min(1, t); })();
+  const middle = (v) => s + sway * (sin(v * 6.6 + turn) - 0.4 * sin(turn)) * smooth(...free, v) + curl * smooth(0.72, 1, v) ** 1.6;
+  const wideAt = (v) => half * (v > tail ? max(0, 1 - ((v - tail) / (1 - tail)) ** point) : 1);
+  const light = (() => { let v = 0; while (v < 1 && surface(s, end * v)[1] > RING_Y) v += 0.004; return v; })();
+  const paintAt = (v) => (v < light ? (v / light) * ring : lerp(ring, 1, (v - light) / (1 - light)));
+  const at = (u, v, down) => {
+    const p = surface(clamp(middle(v) + (2 * u - 1) * wideAt(v), -limit, limit), end * v);
+    // It gets thinner with its width, so that its tip is a point from the side too.
+    return add(p, mul(awayAt(p), lift(lerp(0.5, u, wideAt(v) / half), v) * lerp(0.6, 1, wideAt(v) / half) + flick * smooth(0.70, 1, v) ** 1.5 - down * smooth(0, 0.7, wideAt(v) / half)));
+  };
+  const make = (cols, area, down) => sheet(cols, rows, (u, v) => { const pos = at(u, v, down); return { pos, uv: [lerp(area[0], area[2], u), lerp(area[1], area[3], clamp(paintAt(v), 0.004, 0.996))], skin: skin(pos[1]) }; }, (p) => mul(awayAt(p), down ? -1 : 1));
+  const outer = make(columns, box, 0);
+  // Light rolls over the whole of her head, and not over each facet.
+  outer.nor = outer.nor.map((n, i) => unit(add(mul(n, own), mul(awayAt(outer.pos[i]), 1 - own))));
+  const back = make(4, inner, 0.0032);
+  const row = 5;
+  // Its border looks outwards, so that the drawn line goes around the whole of it; the rest faces us when we see it, and takes the light from the front.
+  back.nor = back.nor.map((n, i) => {
+    const c = i % row;
+    const edge = c === 0 ? sub(back.pos[i], back.pos[i + 1]) : c === row - 1 ? sub(back.pos[i], back.pos[i - 1]) : null;
+    return edge && hypot(...edge) > 1e-6 ? unit(add(mul(n, 0.4), unit(edge))) : unit(add(mul(n, 0.35), [0, 0, 1]));
+  });
+  return { parts: [outer, back], tip: at(0.5, 1, 0) };
+}
+const wearMane = (list, name, surface, options) => { const { parts, tip } = mane(surface, options); list.push(...parts); hair.tips[name] = { at: tip, skin: options.skin }; };
 const still = () => [[HEAD, 1]];
+const steps = (n, make) => Array.from({ length: n + 1 }, (_, i) => make(i / n, i));
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
   slits: [[-0.84, 0, 0], [-0.44, 0.040, 0.0056], [-0.12, 0.052, 0.0070], [0.20, 0.036, 0.0050], [0.50, 0.050, 0.0064], [0.94, 0, 0]],
@@ -158,55 +188,26 @@ const CURTAIN = {
     return { pos: onHead(theta, lerp(1.57, low, v), -0.005), uv: UNDER.slice(0, 2).map((x, i) => x + (i ? 0.1 : 0.05)), skin: still() };
   }, (p) => sub(p, SKULL)));
 
-  // Her back: nine great locks in S curves, none like the next, apart from each other from her waist down, each on its own chain.
-  // [middle, width, where it ends, how far it sways, where in its swing it is, how far its tip goes out, stiffness]
-  const BACK = [
-    [-0.96, 0.056, 0.830, 0.13, 0.3, 0.02, 2.0], [-0.75, 0.070, 0.728, 0.26, 0.7, -0.04, 1.5], [-0.52, 0.054, 0.800, 0.22, 1.2, 0.02, 1.8], [-0.28, 0.076, 0.684, 0.28, 0.5, -0.04, 1.35], [-0.02, 0.058, 0.770, 0.24, 1.0, 0.06, 1.7],
-    [0.24, 0.076, 0.668, 0.28, 0.4, 0.02, 1.3], [0.50, 0.054, 0.790, 0.22, 1.3, 0.10, 1.85], [0.72, 0.070, 0.712, 0.24, 0.7, 0.04, 1.45], [0.94, 0.056, 0.818, 0.14, 1.0, 0.04, 1.95],
-  ];
-  const JOINTS = [1.36, 1.27, 1.17, 1.07, 0.97, 0.88];
-  const down = (s, y, far, turn, out, lift) => {
-    const N = 12;
-    const end = (() => { let t = 0.3; while (t < 1 && backAt(s + out, t)[1] > y) t += 0.004; return t; })();
-    return Array.from({ length: N + 1 }, (_, i) => {
-      const v = i / N;
-      const free = smooth(0.22, 0.65, v);
-      const p = backAt(clamp(s + far * sin(v * 7.2 + turn) * free + out * smooth(0.5, 1, v), -1.06, 1.06), end * v);
-      return add(p, mul(awayAt(p), lerp(-0.004, lift, smooth(0, 0.18, v)) + 0.007 * sin(v * 9 + turn * 2) * free));
-    });
-  };
-  const backs = BACK.map(([s, wide, y, far, turn, out, stiffness], i) => {
-    const points = down(s, y, far, turn, out, [0.004, 0.013, 0.006][i % 3]);
-    const skin = hang(`Back${i}`, points, [...JOINTS.filter((h) => h > y + 0.05), y], { stiffness, radius: 0.026, soft: 0.7 });
-    wearLock(hair.back, `back${i}`, points, { wide, thick: wide * 0.26, root: 0.45, belly: 0.30, tail: 0.46, point: 1.5, twist: i % 2 ? 0.4 : -0.35, rows: 42, columns: 10, box: hairBox(i % 5), skin });
-    return { skin };
-  });
-  // A thinner one beside some of them, parting from it near the end.
-  [[-0.62, 0.018, 0.770, 0.24, 1.0, -0.12, 1], [-0.14, 0.021, 0.735, 0.25, 0.9, 0.02, 3], [0.36, 0.018, 0.745, 0.26, 0.9, 0.16, 5], [0.84, 0.017, 0.770, 0.23, 1.2, 0.08, 7]].forEach(([s, wide, y, far, turn, out, beside], i) => {
-    wearLock(hair.back, `thin${i}`, down(s, y, far, turn, out, 0.017), { wide, root: 0.2, belly: 0.5, tail: 0.5, twist: 0.6, rows: 36, columns: 6, box: hairBox((i + 1) % 5), skin: backs[beside].skin });
-  });
-  // Under them the crimson layer, that shows between them and on both sides of her body.
-  [[-0.92, 0.050, 0.800, 0], [-0.66, 0.040, 0.880, 1], [-0.40, 0.042, 0.810, 2], [-0.12, 0.038, 0.870, 4], [0.14, 0.042, 0.800, 4], [0.42, 0.038, 0.885, 6], [0.66, 0.042, 0.795, 7], [0.92, 0.050, 0.835, 8]].forEach(([s, wide, y, beside], i) => {
-    wearLock(hair.back, `inside${i}`, down(s, y, 0.16, 0.9 + 0.5 * (i % 2), s * 0.08 + 0.03, -0.012), { wide, thick: wide * 0.16, root: 0.5, belly: 0.3, tail: 0.5, rows: 32, columns: 5, box: INSIDE, inner: INSIDE, skin: backs[beside].skin });
-  });
-  // Hairs that leave the mass, most of them at its edge.
-  [[-1.04, 0.90, 0.24, 0.9, -0.12, 0, 0.018], [-0.88, 0.80, 0.27, 0.4, -0.10, 0, 0.016], [-0.42, 0.76, 0.28, 1.3, -0.04, 2, 0.022], [0.12, 0.78, 0.28, 0.2, 0.10, 4, 0.022], [0.58, 0.74, 0.28, 1.2, 0.14, 6, 0.020], [0.92, 0.80, 0.27, 0.5, 0.20, 8, 0.016], [1.04, 0.94, 0.22, 1.4, 0.12, 8, 0.018]].forEach(([s, y, far, turn, out, beside, lift]) => {
-    hair.back.push(wisp(down(s, y, far, turn, out, lift), 0.0008, backs[beside].skin));
-  });
+  // Where all of it begins, a round cap closes her crown and goes under the rest at its border.
+  hair.back.push(sheet(28, 5, (u, v) => ({ pos: onHead((u - 0.5) * 2 * PI, lerp(CROWN, 1.22, v), lerp(0.0112, 0.0074, v ** 2.2)), uv: [0.06, 0.03], skin: still() }), (p) => sub(p, SKULL)));
 
-  // The crown: great tufts that rise from the parting and lie down on both sides and behind. They give her head its outline.
-  [
-    [[0.02, 1.50, -0.004], [-0.62, 1.22, 0.008], [-0.98, 0.84, 0.014], [-1.16, 0.48, 0.011], [-1.32, 0.12, 0.000]],
-    [[0.30, 1.46, -0.004], [0.86, 1.20, 0.008], [1.22, 0.86, 0.015], [1.44, 0.50, 0.011], [1.52, 0.16, 0.000]],
-    [[-1.00, 1.52, -0.004], [-1.52, 1.22, 0.010], [-1.86, 0.80, 0.017], [-1.98, 0.40, 0.012], [-1.84, 0.02, 0.001]],
-    [[1.40, 1.52, -0.004], [1.86, 1.16, 0.011], [2.12, 0.74, 0.017], [2.16, 0.34, 0.011], [2.00, -0.04, 0.001]],
-    [[2.90, 1.53, -0.004], [2.98, 1.22, 0.012], [3.24, 0.82, 0.018], [3.34, 0.40, 0.013], [3.16, -0.02, 0.001]],
-    [[-2.40, 1.52, -0.004], [-2.52, 1.18, 0.009], [-2.72, 0.80, 0.013], [-2.64, 0.42, 0.010], [-2.44, 0.10, 0.000]],
-    [[2.30, 1.52, -0.004], [2.48, 1.20, 0.008], [2.62, 0.86, 0.013], [2.80, 0.50, 0.010], [2.76, 0.18, 0.000]],
-  ].forEach((path, i) => wearLock(hair.back, `crown${i}`, path.map(([theta, rise, lift]) => onHead(theta, rise, lift * 0.7)), { wide: [0.040, 0.038, 0.044, 0.044, 0.042, 0.030, 0.032][i], root: 0.22, belly: 0.5, tail: 0.55, rows: 22, columns: 8, box: hairBox(i % 2 ? 1 : 3), skin: still }));
-  // One small tuft that will not lie down.
-  const top = onHead(0.6, 1.50);
-  for (const [dx, dy, dz, wide] of [[-0.022, 0.014, 0.012, 0.0090], [-0.026, 0.007, 0.004, 0.0055]]) wearLock(hair.front, "stray", [add(top, [0.004, -0.010, 0]), add(top, [dx * 0.10, dy * 0.45, 0]), add(top, [dx * 0.50, dy * 0.95, dz * 0.5]), add(top, [dx * 1.15, dy * 0.85, dz])], { wide, thick: wide * 0.4, root: 0.8, belly: 0.3, tail: 0.35, rows: 14, columns: 4, box: hairBox(1), skin: still });
+  // Her back: six great locks that are one smooth round on her crown and part on their way down, each in an S of its own to a curved point. Every
+  // second one lies on its neighbours. Three smaller ones hang under them and show at the ends.
+  // [middle, half width, where it ends, sway, where in its swing, bend of its tip, how high it lies, place in the picture, stiffness]
+  const BACK = [
+    [-0.87, 0.215, 0.955, 0.13, 0.5, -0.12, 0, 1, 1.9], [-0.70, 0.120, 0.985, 0.12, 1.3, 0.12, -1, 7, 1.9], [-0.50, 0.225, 0.880, 0.15, 0.2, 0.16, 1, 0, 1.6],
+    [-0.13, 0.215, 0.925, 0.15, 0.6, -0.15, 0, 3, 1.7], [0.04, 0.120, 0.975, 0.13, 1.5, -0.14, -1, 7, 1.9], [0.22, 0.225, 0.862, 0.16, 0.3, 0.16, 1, 2, 1.5],
+    [0.58, 0.215, 0.930, 0.14, 0.8, -0.15, 0, 4, 1.7], [0.72, 0.120, 0.970, 0.12, 0.1, 0.14, -1, 7, 1.9], [0.90, 0.205, 0.940, 0.12, 0.4, 0.12, 1, 1, 1.9],
+  ];
+  const JOINTS = [1.36, 1.28, 1.20, 1.12, 1.04, 0.96];
+  BACK.forEach(([s, half, y, sway, turn, curl, level, k, stiffness], i) => {
+    // Its bones go straight down, so that its S stays in it when they hang.
+    const points = steps(14, (t) => backAt(clamp(s, -0.92, 0.92), t)).filter((p) => p[1] > y - 0.05);
+    const skin = hang(`Back${i}`, points, [...JOINTS.filter((h) => h > y + 0.05), y], { stiffness, radius: 0.026, soft: 0.7 });
+    const [low, high] = [[-0.004, 0.0020], [0.0055, 0.0050], [0.0110, 0.0055]][level + 1];
+    const lift = (u, v) => { const apart = smooth(0.10, 0.26, v); return lerp(0.0105 + 0.0004 * level, low + high * Math.sqrt(sin(PI * u)), apart) - 0.007 * (1 - smooth(0, 0.045, v)); };
+    wearMane(hair.back, `back${i}`, backAt, { s, half, y, sway, turn, curl, lift, flick: 0.012, limit: 1.10, box: hairBox(k), skin });
+  });
 
   // The fringe: a curtain with an even hem, cut by thin slits.
   const groups = [["R", -0.6, 1.7], ["M", 0, 1.5], ["L", 0.6, 1.85]].map(([name, theta, stiffness]) => hang(`Fringe${name}`, [1.2, 0.6, 0.2, -0.3].map((rise) => onHead(theta, rise)), [1.450, 1.425, 1.400, 1.372], { stiffness, radius: 0.010, soft: 0.6 }));
@@ -214,34 +215,28 @@ const CURTAIN = {
   const swing = ([x, y]) => { const side = smooth(0.012, 0.055, abs(x)); return mixSkins([[groups[1](y), 1 - side], [groups[x < 0 ? 0 : 2](y), side]]); };
   hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: swing });
 
-  // Before each ear five locks that part from each other below her cheekbone: some turn to her face, some away from it.
+  // Before each ear one broad lock that ends at her jaw, and one behind it that covers her ear.
   const JAW = 1.262;
   for (const [name, side] of [["L", 1], ["R", -1]]) {
     const n = side > 0 ? 0 : 1; // the two sides are not mirror images
-    /** Hanging before her ear, moved `out` from her face and `fore` to the front. */
-    const at = (theta, y, out = 0, fore = 0) => { const [x, , z] = onHead(theta, 0, 0.004); const k = smooth(1.40, 1.27, y); return [side * (x * (1 - 0.06 * k) + out), y, z + fore]; };
-    const over = (theta, rise, lift) => onHead(side * theta, rise, lift);
-    const main = [over(0.40, 1.34, -0.003), over(0.90, 1.02, 0.007), over(1.08, 0.58, 0.012), over(1.13, 0.16, 0.012), at(1.14, 1.362, 0.005), at(1.15, 1.318, 0.010), at(1.08, 1.280 + 0.010 * n, 0.005), at(0.92, 1.252 + 0.010 * n, -0.010)];
-    const far = [over(0.90, 1.34, -0.003), over(1.30, 0.98, 0.004), over(1.42, 0.52, 0.007), over(1.44, 0.12, 0.007), at(1.43, 1.352, 0.000), at(1.40, 1.306, -0.002), at(1.44, 1.266 - 0.008 * n, 0.006), at(1.60, 1.236 - 0.008 * n, 0.028)];
-    const [front, rear] = [hang(`Cheek${name}`, main, [1.388, 1.350, 1.310, JAW + 0.012], { stiffness: 2.0 + 0.2 * n, radius: 0.010, soft: 0.6 }), hang(`Side${name}`, far, [1.388, 1.345, 1.300, JAW - 0.010], { stiffness: 1.6 + 0.2 * n, radius: 0.010, soft: 0.55 })];
-    [
-      ["main", main, 0.040, 4, front, 0.35], ["far", far, 0.034, 5, rear, -0.4],
-      ["near", [over(0.34, 1.30, -0.003), over(0.66, 0.98, 0.003), over(0.85, 0.56, 0.006), over(0.90, 0.18, 0.006), at(0.91, 1.368, 0.003, 0.003), at(0.93, 1.330, 0.009, 0.004), at(0.86, 1.296 - 0.012 * n, 0.003, 0.005), at(0.70, 1.274 - 0.012 * n, -0.012, 0.004)], 0.026, 5, front, 0.3],
-      ["thin", [over(0.70, 1.26, -0.003), over(1.06, 0.92, 0.014), over(1.22, 0.50, 0.021), over(1.27, 0.12, 0.019), at(1.26, 1.356, 0.013), at(1.20, 1.310, 0.010), at(1.24, 1.268 + 0.014 * n, 0.016), at(1.40, 1.232 + 0.014 * n, 0.036)], 0.014, 4, front, 0.5],
-      ["last", [over(1.30, 1.34, -0.003), over(1.62, 0.96, 0.002), over(1.68, 0.50, 0.004), over(1.68, 0.10, 0.004), at(1.68, 1.348, 0.000), at(1.60, 1.298, -0.002), at(1.64, 1.252, 0.004), at(1.82, 1.214, 0.020)], 0.034, 5, rear, -0.5],
-    ].forEach(([part, points, wide, k, skin, twist]) => {
-      wearLock(hair.front, `${part}${name}`, points, { wide, thick: max(0.0036, wide * 0.22), root: 0.30, belly: 0.45, tail: 0.58, point: 1.7, twist: side * twist, rows: 31, columns: wide > 0.02 ? 9 : 6, ring: RING_LOW, box: hairBox(k), skin });
-    });
-    hair.front.push(wisp([over(0.50, 1.3, 0.002), over(0.80, 0.9, 0.020), over(0.95, 0.4, 0.026), at(0.96, 1.372, 0.010, 0.006), at(0.90, 1.330, 0.004, 0.010), at(0.94, 1.268, 0.010, 0.010)], 0.0007, front));
-    hair.front.push(wisp([over(1.10, 1.3, 0.002), over(1.46, 0.9, 0.018), over(1.58, 0.4, 0.024), at(1.58, 1.360, 0.018), at(1.52, 1.300, 0.022), at(1.66, 1.215, 0.040)], 0.0007, rear));
+    /** The side of her hair as one surface: around her head, and down from her crown. */
+    const sideAt = (theta, t) => {
+      const [x, , z] = onHead(theta, 0, 0.004);
+      const p = curve([1.48, 1.15, 0.80, 0.45, 0.12].map((rise) => onHead(theta, rise)).concat([1.360, 1.315, 1.270, 1.225, 1.180].map((y) => [x * (1 - 0.06 * smooth(1.40, 1.27, y)), y, z])), t);
+      return [side * p[0], p[1], p[2]];
+    };
+    const chain = (part, theta, end, options) => hang(`${part}${name}`, steps(12, (t) => sideAt(theta, t)), [1.388, 1.350, 1.310, end], { radius: 0.010, ...options });
+    const [front, rear] = [chain("Cheek", 1.08, JAW + 0.004, { stiffness: 2.0 + 0.2 * n, soft: 0.6 }), chain("Side", 1.42, JAW - 0.010, { stiffness: 1.6 + 0.2 * n, soft: 0.55 })];
+    /** It lies on what is behind it, and goes under what is before it. */
+    const slope = (from, to) => (u, v) => lerp(0.0088, lerp(from, to, u) + 0.0035 * Math.sqrt(sin(PI * u)), smooth(0.08, 0.30, v));
+    const look = { free: [0.45, 0.75], tail: 0.56, point: 1.12, rows: 34, columns: 12, ring: RING_LOW };
+    wearMane(hair.front, `far${name}`, sideAt, { ...look, s: 1.46, half: 0.27, y: 1.262 - 0.006 * n, sway: 0.10, turn: 0.6, curl: 0.20, flick: 0.014, lift: slope(0.004, 0.0125), box: hairBox(5), skin: rear });
+    wearMane(hair.front, `main${name}`, sideAt, { ...look, s: 1.09, half: 0.22, y: 1.226 + 0.012 * n, sway: 0.13, turn: 0.2, curl: -0.22, flick: 0.010, lift: slope(0.002, 0.0105), box: hairBox(4), skin: front });
   }
-  // The long one in front of her right shoulder: three strands that cross once on their way down.
-  const LONG = [onHead(-0.95, 1.30, -0.003), onHead(-1.18, 0.90, 0.010), onHead(-1.24, 0.42, 0.015), [-0.099, 1.392, 0.024], [-0.100, 1.335, 0.036], [-0.097, 1.275, 0.062], [-0.092, 1.215, 0.110], [-0.087, 1.160, 0.154], [-0.084, 1.110, 0.176], [-0.086, 1.060, 0.174], [-0.093, 1.005, 0.164]];
-  const longSkin = hang("Long", LONG, [1.36, 1.29, 1.22, 1.15, 1.08, 1.02], { stiffness: 2.4, radius: 0.026, soft: 0.6 });
-  const braid = (from, to, fore, cut) => LONG.slice(0, LONG.length - cut).map((p, i, all) => { const v = i / (all.length - 1); const k = smooth(0.35, 0.95, v); return add(p, [lerp(from, to, k) * smooth(0.12, 0.35, v) + 0.009 * sin(v * 8.5) * smooth(0.25, 0.5, v), 0, fore * sin(PI * v) + 0.002]); });
-  wearLock(hair.back, "long0", braid(0.012, -0.014, 0.000, 0), { wide: 0.030, thick: 0.0075, root: 0.30, belly: 0.40, tail: 0.55, twist: 0.4, rows: 42, columns: 8, box: hairBox(5), skin: longSkin });
-  wearLock(hair.back, "long1", braid(-0.012, 0.012, 0.009, 1), { wide: 0.024, thick: 0.0065, root: 0.25, belly: 0.40, tail: 0.52, twist: -0.4, rows: 40, columns: 8, box: hairBox(5), skin: longSkin });
-  wearLock(hair.back, "long2", braid(0.004, 0.026, 0.014, 2), { wide: 0.010, thick: 0.0040, root: 0.2, belly: 0.5, tail: 0.5, twist: 0.5, rows: 34, columns: 5, box: hairBox(5), skin: longSkin });
+  // The long one in front of her right shoulder.
+  const LONG = [onHead(-0.98, 1.36, 0.003), onHead(-1.10, 0.90, 0.0115), onHead(-1.17, 0.42, 0.0135), [-0.099, 1.392, 0.029], [-0.101, 1.335, 0.041], [-0.099, 1.275, 0.066], [-0.093, 1.215, 0.116], [-0.082, 1.160, 0.164], [-0.077, 1.110, 0.187], [-0.084, 1.060, 0.187], [-0.100, 1.010, 0.174], [-0.094, 0.965, 0.166]];
+  const longSkin = hang("Long", LONG, [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.026, soft: 0.6 });
+  wearLock(hair.back, "long0", LONG, { wide: 0.035, thick: 0.0085, root: 0.35, belly: 0.40, tail: 0.55, twist: 0.3, rows: 46, columns: 10, box: hairBox(5), skin: longSkin });
 }
 /** A teardrop, tip up. */
 function drop(centre, up, front, wide, high, skin, box, columns = 14, rows = 12) {
@@ -257,7 +252,7 @@ function drop(centre, up, front, wide, high, skin, box, columns = 14, rows = 12)
 }
 // What still runs from the ends of her hair.
 const drips = [];
-for (const [name, length, wide] of [["back1", 0.038, 0.0046], ["back3", 0.030, 0.0040], ["back5", 0.044, 0.0050], ["back7", 0.032, 0.0042], ["inside2", 0.026, 0.0036], ["mainL", 0.026, 0.0032], ["farR", 0.022, 0.0028], ["long0", 0.030, 0.0036]]) {
+for (const [name, length, wide] of [["back2", 0.038, 0.0050], ["back5", 0.044, 0.0054], ["long0", 0.030, 0.0038]]) {
   const { at: start, skin } = hair.tips[name];
   drips.push(sheet(10, 11, (u, v) => {
     const a = u * 2 * PI;
@@ -268,7 +263,7 @@ for (const [name, length, wide] of [["back1", 0.038, 0.0046], ["back3", 0.030, 0
   }, (p) => [p[0] - start[0], 0, p[2] - start[2]]));
 }
 /** How far her hair reaches from a point along a direction. */
-const hairPoints = [...hair.back, ...hair.front].flatMap((h) => h.pos);
+const hairPoints = [...hair.back, ...hair.curtain, ...hair.front].flatMap((h) => h.pos);
 const reachOf = (from, normal, width) => hairPoints.reduce((far, p) => { const q = sub(p, from); const out = dot(q, normal); return out > far && hypot(...sub(q, mul(normal, out))) < width ? out : far; }, 0);
 
 // ---------------------------------------------------------------- face
@@ -330,7 +325,6 @@ const piping = (line, wide, sides = 5) => {
     return { pos: add(at, add(mul(side, cos(a) * w), mul(cross(way, side), sin(a) * w))), uv: [0.5, 0.5], skin };
   }, (p, i) => sub(p, middle[i]));
 };
-const steps = (n, make) => Array.from({ length: n + 1 }, (_, i) => make(i / n, i));
 const pipes = []; // of crimson cloth
 const silver = [];
 /** The same part with its light turned towards one direction for each point, so that small folds do not break it into scraps. */
@@ -351,14 +345,14 @@ const ruffle = (folds, seam, { long, deep, flare = 0, rows = 4, each = 7 }) => {
 };
 
 // ---- the collar stands around her neck, open in front, turns out at the top and rises to two points
-const COLLAR_OPEN = 0.56;
+const COLLAR_OPEN = 0.72;
 const neckRing = measure(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
 const collarAt = (u, v, extra = 0) => {
   const theta = lerp(COLLAR_OPEN + 0.04 * v, 2 * PI - COLLAR_OPEN - 0.04 * v, u);
   const front = 0.5 + 0.5 * cos(theta);
   const corner = smooth(0.13, 0.0, min(u, 1 - u));
-  const height = 0.054 + 0.006 * front ** 3 + 0.004 * corner ** 1.5;
-  const r = min(ringAt(neckRing, theta), 0.056) + 0.004 + 0.004 * front + (0.022 + 0.022 * front ** 2 + 0.018 * corner) * v ** 1.35 + extra;
+  const height = 0.050 - 0.010 * front ** 2 - 0.008 * corner;
+  const r = min(ringAt(neckRing, theta), 0.056) + 0.004 + 0.004 * front + (0.024 + 0.021 * front ** 2 + 0.014 * corner) * v ** 1.25 + extra;
   const d = direction(theta);
   return { theta, pos: [d[0] * r, 1.254 + height * v, spineZ(1.268) + d[2] * r - 0.006 * v] };
 };
@@ -469,7 +463,7 @@ const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const 
 
 // ---- the sash: four turns of cloth, each over the one below, drawn together by the knot
 const KNOT = 0.80;
-const WRAPS = 4;
+const WRAPS = 3;
 const WRAP_ROWS = [0, 0.30, 0.66, 0.97];
 const sashAt = (theta, turn) => {
   const phase = turn / WRAPS;
@@ -492,17 +486,17 @@ const sash = calm(sheet(72, WRAPS * WRAP_ROWS.length, (u, _, __, r) => {
   const p = sashAt(theta, turn);
   return { pos: p, uv: [u, 0.002 + (0.996 * turn) / WRAPS], skin: sashSkin(theta, p) };
 }, (p) => [p[0], 0, p[2] - 0.034]), 0.5, (p) => unit([p[0], 0, p[2] - 0.034]));
-/** What hangs from the knot lies on the coat, and goes with it: a band in three pleats that open on their way down. */
+/** What hangs from the knot lies on the coat, and goes with it: a band in two broad pleats, cut to a point. */
 const tail = (theta0, theta1, length, w0, w1, lift, box, slant) => sheet(12, 18, (u, v) => {
   const x = u * 2 - 1;
-  const d = 0.008 + v * length * (1 - 0.16 * (0.5 + 0.5 * x * slant) - 0.05 * v * abs(x));
+  const d = 0.008 + v * length * (1 - 0.30 * v * abs(x + 0.30 * slant));
   const theta = lerp(theta0, theta1, v ** 0.8) + 0.035 * sin(v * 5) * v;
   const base = skirtPoint(theta, d, 0, FLARE);
   const across = unit([cos(theta), 0, -sin(theta)]);
-  const pleat = 1 - abs(((u * 3) % 1) * 2 - 1);
+  const pleat = 1 - abs(((u * 2) % 1) * 2 - 1);
   return { pos: add(base, add(mul(across, (x / 2) * lerp(w0, w1, smooth(0, 0.8, v))), mul(direction(theta), 0.0215 + lift + 0.014 * v + 0.005 * sin(v * 7 + x) + lerp(0.005, 0.0095, v) * pleat))), uv: [lerp(box[0], box[2], 0.01 + 0.98 * u), 0.005 + 0.99 * v], skin: lapSkin(theta, d) };
 }, () => direction((theta0 + theta1) / 2));
-const tails = [tail(KNOT + 0.06, KNOT + 0.24, 0.41, 0.024, 0.066, 0.004, [0, 0, 0.5, 1], 1), tail(KNOT - 0.03, KNOT - 0.10, 0.30, 0.022, 0.056, 0.0, [0.5, 0, 1, 1], -1)];
+const tails = [tail(KNOT + 0.06, KNOT + 0.24, 0.43, 0.026, 0.080, 0.004, [0, 0, 0.5, 1], 1), tail(KNOT - 0.03, KNOT - 0.10, 0.31, 0.024, 0.066, 0.0, [0.5, 0, 1, 1], -1)];
 
 // ---- a rose of the same cloth on the knot, with two leaves of silver
 const petals = [];
@@ -610,11 +604,11 @@ const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1
 // ---------------------------------------------------------------- boots
 // Each ring goes from the front of the leg to its back, then from the instep to the sole: [front z, y, back z, y, half width].
 const BOOT = [
-  [0.012, 0.362, -0.098, 0.346, 0.0465], [0.010, 0.330, -0.099, 0.322, 0.0460], [0.007, 0.285, -0.096, 0.280, 0.0435], [0.004, 0.235, -0.085, 0.232, 0.0370], [0.004, 0.190, -0.073, 0.190, 0.0315], [0.008, 0.155, -0.068, 0.150, 0.0292],
-  [0.018, 0.132, -0.071, 0.115, 0.0296], [0.032, 0.114, -0.078, 0.078, 0.0315], [0.050, 0.099, -0.080, 0.042, 0.0340], [0.068, 0.087, -0.058, 0.031, 0.0365], [0.085, 0.077, -0.015, 0.031, 0.0390], [0.102, 0.068, 0.030, 0.031, 0.0398], [0.118, 0.059, 0.068, 0.031, 0.0365], [0.132, 0.050, 0.098, 0.031, 0.0285], [0.141, 0.042, 0.122, 0.031, 0.0165], [0.145, 0.036, 0.138, 0.032, 0.0040],
+  [0.012, 0.362, -0.098, 0.346, 0.0465], [0.010, 0.330, -0.099, 0.322, 0.0460], [0.006, 0.285, -0.095, 0.280, 0.0425], [0.001, 0.235, -0.082, 0.232, 0.0350], [-0.001, 0.190, -0.068, 0.190, 0.0280], [0.000, 0.150, -0.061, 0.146, 0.0248],
+  [0.008, 0.120, -0.063, 0.108, 0.0252], [0.020, 0.098, -0.068, 0.066, 0.0270], [0.034, 0.081, -0.070, 0.028, 0.0295], [0.047, 0.068, -0.048, 0.0155, 0.0320], [0.060, 0.057, -0.010, 0.0155, 0.0340], [0.072, 0.048, 0.022, 0.0155, 0.0342], [0.080, 0.040, 0.048, 0.0155, 0.0310], [0.087, 0.033, 0.068, 0.0155, 0.0240], [0.092, 0.026, 0.082, 0.0155, 0.0140], [0.094, 0.020, 0.091, 0.0165, 0.0035],
 ];
 const FOOT_X = 0.0705;
-const bootSkin = (s, y, z) => { const toe = smooth(0.055, 0.095, z) * smooth(0.12, 0.08, y); const own = legSkin(s, y); return toe ? mixSkins([[own, 1 - toe], [[[`J_Bip_${s}_ToeBase`, 1]], toe]]) : own; };
+const bootSkin = (s, y, z) => { const toe = smooth(0.030, 0.062, z) * smooth(0.10, 0.065, y); const own = legSkin(s, y); return toe ? mixSkins([[own, 1 - toe], [[[`J_Bip_${s}_ToeBase`, 1]], toe]]) : own; };
 /** A point of the boot: `u` around it from behind, `v` from the top to the toe. */
 const bootAt = (x0, u, v, extra = 0) => {
   const [fz, fy, bz, by, wide] = curve(BOOT, v);
@@ -647,16 +641,16 @@ const boots = ["L", "R"].map((s) => {
     silver.push(piping(frame, 0.0017, 4), piping(steps(3, (t) => { const p = at(uBuckle + lerp(-0.038, 0.030, t), 0.5, 0.0026); return { at: p.pos, out: p.out, skin: bootSkin(s, p.pos[1], p.pos[2]) }; }), 0.0012, 4));
     return wear(28, 2, (u, v) => { const p = at(u, v); return { ...p, pos: add(p.pos, mul(p.out, v === 0.5 ? 0.0008 : 0)) }; }, { uv: [0.985, 0.985] });
   });
-  const wide = (z) => along([[-0.085, 0.001], [-0.083, 0.012], [-0.074, 0.024], [-0.055, 0.0325], [-0.02, 0.0345], [0.03, 0.0395], [0.075, 0.0405], [0.105, 0.0350], [0.13, 0.0230], [0.145, 0.011], [0.1505, 0.001]], z);
+  const wide = (z) => along([[-0.0745, 0.001], [-0.073, 0.0105], [-0.066, 0.021], [-0.052, 0.0280], [-0.025, 0.0300], [0.013, 0.0345], [0.044, 0.0355], [0.065, 0.0308], [0.083, 0.0205], [0.0945, 0.010], [0.0985, 0.001]], z);
   /** A slab of the sole between two lengths of the foot; `narrow` how much smaller it is at the ground, `lean` how far that goes forward. */
   const slab = (z0, z1, top, bottom, narrow, lean, [v0, v1]) => {
     const outline = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * PI; const z = lerp(z0, z1, 0.5 + 0.5 * cos(a)); return [sin(a) === 0 ? 0 : sign(sin(a)) * wide(z) * min(1, abs(sin(a)) * 2.6), z]; });
     const levels = [[top, 1, 0], [lerp(top, bottom, 0.12), 1.035, 0.1], [lerp(top, bottom, 0.55), 1.02 - narrow, 0.5], [bottom, 1.02 - narrow * 0.8, 0.9], [bottom, 0, 1]];
     const mid = (z0 + z1) / 2;
-    return sheet(32, levels.length - 1, (u, _, c, r) => { const [y, k, v] = levels[r]; const [x, z] = outline[c]; const p = [x0 * FOOT_X + x * k, y, mid + (z - mid) * k + lean * v]; return { pos: p, uv: [u, lerp(v0, v1, v)], skin: bootSkin(s, 0.05, p[2]) }; }, (p) => [p[0] - x0 * FOOT_X, (p[1] - 0.02) * 0.5, p[2] - mid]);
+    return sheet(32, levels.length - 1, (u, _, c, r) => { const [y, k, v] = levels[r]; const [x, z] = outline[c]; const p = [x0 * FOOT_X + x * k, y, mid + (z - mid) * k + lean * v]; return { pos: p, uv: [u, lerp(v0, v1, v)], skin: bootSkin(s, 0.05, p[2]) }; }, (p) => [p[0] - x0 * FOOT_X, (p[1] - 0.01) * 0.5, p[2] - mid]);
   };
   // A thin crimson welt, a black platform and a heel that narrows on its way down.
-  const soles = [slab(-0.084, 0.1505, 0.0350, 0.0255, 0.01, 0, [0.02, 0.23]), slab(0.012, 0.148, 0.0265, 0.0, 0.05, 0.001, [0.27, 0.98]), slab(-0.083, -0.016, 0.0265, 0.0, 0.20, 0.004, [0.27, 0.98])];
+  const soles = [slab(-0.074, 0.0985, 0.0182, 0.0125, 0.01, 0, [0.02, 0.23]), slab(-0.001, 0.0965, 0.0132, 0.0, 0.05, 0.001, [0.27, 0.98]), slab(-0.073, -0.022, 0.0132, 0.0, 0.12, 0.002, [0.27, 0.98])];
   return { outer, cuff, straps, lining: inside(subset(outer, (tri) => tri.some((v) => outer.uv[v][1] < 0.12)), 0.0012), soles };
 });
 const BOOT_TOP = 0.33;
@@ -717,7 +711,7 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
   const BRANCH = [[-0.047, -0.004], [-0.030, 0.006], [-0.010, 0.008], [0.012, 0.001], [0.032, -0.012], [0.048, -0.030]];
   const branch = (lift, turn, wide) => piping(steps(30, (t) => { const [x, y] = curve(BRANCH, t); const { at, n } = on(x, y + 0.0022 * sin(t * 15 + turn), lift + 0.0018 * cos(t * 15 + turn)); return { at, out: n, skin }; }), (r) => wide * sin(PI * (0.05 + 0.90 * (r / 30))) ** 0.6, 6);
   silver.push(branch(0.0060, 0, 0.0021), branch(0.0060, PI, 0.0017));
-  for (const [t, x, y, wide] of [[0.10, -0.012, 0.016, 0.0019], [0.27, -0.005, 0.026, 0.0023], [0.45, 0.004, 0.032, 0.0026], [0.63, 0.013, 0.026, 0.0023], [0.80, 0.017, 0.016, 0.0020], [0.93, 0.015, 0.005, 0.0016], [0.36, -0.010, -0.012, 0.0016], [0.72, -0.010, -0.013, 0.0016]]) {
+  for (const [t, x, y, wide] of [[0.22, -0.012, 0.026, 0.0032], [0.48, 0.003, 0.042, 0.0038], [0.76, 0.017, 0.026, 0.0032]]) {
     const [bx, by] = curve(BRANCH, t);
     const [a, b] = [on(bx, by, 0.006), on(bx + x, by + y, 0.0085)];
     silver.push(thorn(a.at, b.at, wide, mul(side, -x * 0.25), skin));
@@ -766,47 +760,50 @@ function ink(points, wide, colour, { root = 1, tip = 0, belly = 0, opacity = 1 }
 const tone = (a, b, colour, opacity = 1) => { const run = (points) => Array.from({ length: 19 }, (_, i) => curve(points, i / 18).map(f1).join(" ")); return `<path d="M${[...run(a), ...run(b).reverse()].join("L")}Z" fill="${colour}" fill-opacity="${opacity}"/>`; };
 
 const paint = {};
-const NIGHT = { base: "#35272f", deep: "#231921", ink: "#17080d" };
+const NIGHT = { base: "#3d3038", deep: "#251a22", ink: "#150910" };
 const BLOOD = { base: "#c01b34", deep: "#7c1026", ink: "#33050f" };
-/** One lock of hair: one tone, a deeper one down its side where `side` says from and to, and at most two lines in `lines`: [x, from, to] each, thick where it begins. `dye`: where its end is dipped in blood. */
-const lockColumn = (k, size, dye, lines, seed, n = 5, side) => {
+/**
+ * One lock of hair: one tone, one deeper tone with a hard edge in an S down its side, and at most two lines in `lines`: [x, from, to] each, thick in
+ * their middle. `dye`: from where to where its end goes over into blood. `shade`: [from, to, side], the S.
+ */
+const lockColumn = (k, size, dye, lines, shade, colours = NIGHT) => {
   const w = size / 8;
-  const at = (x, y) => [(k + x) * w, y * size];
   const x0 = k * w;
-  /** The edge of the dye: it climbed a few hairs further than the rest, no two of them alike. */
-  const edge = (from, far) => {
-    const cuts = [0, ...Array.from({ length: n - 1 }, (_, i) => (i + 1 + between(-0.3, 0.3)) / n), 1];
-    return `M${x0} ${size}V${f1(from * size)}${cuts.slice(1).map((c, i) => { const [a, b] = [x0 + cuts[i] * w, x0 + c * w]; const up = from - far * [0.35, 1, 0.55, 0.2, 0.8][(i + seed) % 5]; return `Q${f1(lerp(a, b, 0.40))} ${f1(from * size)} ${f1(lerp(a, b, 0.55))} ${f1(up * size)}Q${f1(lerp(a, b, 0.62))} ${f1(from * size)} ${f1(b)} ${f1(from * size)}`; }).join("")}V${size}Z`;
-  };
-  return `<svg x="${x0}" y="0" width="${w}" height="${size}" viewBox="${x0} 0 ${w} ${size}"><rect x="${x0}" width="${w}" height="${size}" fill="${NIGHT.base}"/>
-    ${side ? tone([0, 0.4, 0.75, 1].map((f) => at(1.05, lerp(...side, f))), [0, 0.4, 0.75, 1].map((f, i) => at([1.0, 0.70, 0.78, 1.0][i], lerp(...side, f))), NIGHT.deep) : ""}
-    ${dye < 1 ? `<path d="${edge(dye, n > 3 ? 0.10 : 0.05)}" fill="#5a1626"/><path d="${edge(lerp(dye, 1, 0.24), n > 3 ? 0.085 : 0.05)}" fill="${BLOOD.base}"/>` : ""}
-    ${lines.map(([x, from, to]) => ink([at(x, from), at(x + 0.05, lerp(from, to, 0.5)), at(x + 0.02, to)], w * 0.055, NIGHT.ink, { root: from > 0.9 ? 1 : 0.1, tip: 0.05, belly: from > 0.9 ? 0.25 : 0.9 })).join("")}</svg>`;
+  const at = (x, y) => [x0 + x * w, y * size];
+  const over = (id, a, b) => linearGradient(id, [[0, a], [dye[0], a], [lerp(...dye, 0.5), mixHex(a, b, 0.42)], [dye[1], b], [1, b]], `gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${size}"`);
+  const run = (side, x) => (side > 0 ? x : 1 - x);
+  return `<svg x="${x0}" y="0" width="${w}" height="${size}" viewBox="${x0} 0 ${w} ${size}"><defs>${over(`l${k}`, colours.base, BLOOD.base)}${over(`d${k}`, colours.deep, BLOOD.deep)}</defs><rect x="${x0}" width="${w}" height="${size}" fill="url(#l${k})"/>
+    ${shade ? tone([0, 0.5, 1].map((f) => at(run(shade[2], 1.1), lerp(shade[0], shade[1], f))), steps(18, (f) => at(run(shade[2], 1.02 - 0.46 * smooth(0, 0.55, f) + 0.14 * f * sin(PI * 2.4 * f)), lerp(shade[0], shade[1], f))), `url(#d${k})`) : ""}
+    ${lines.map(([x, from, to, bend = 0.10]) => ink([at(x, from), at(x + bend, lerp(from, to, 0.5)), at(x + bend * 0.3, to)], w * 0.040, colours.ink, { root: from > 0.9 ? 1 : 0.05, tip: 0.02, belly: from > 0.9 ? 0.25 : 0.95 })).join("")}</svg>`;
 };
-/** The crimson layer under her hair: a tone, a deeper one near her head, one line. */
-const insideColumn = (k, size, dark) => {
+const mixHex = (a, b, f) => `#${mix(rgb(a), rgb(b), f).map((x) => round(x).toString(16).padStart(2, "0")).join("")}`;
+/** The dark side of a lock, that looks at her back. */
+const UNDERSIDE = { base: "#241a21", deep: "#1b1218", ink: "#150910" };
+/** The light on one lock: two or three drops that lean with its fall, each [x, how far up or down, how long]; and one on what is still wet. */
+const shineColumn = (k, size, ring, dye, high, ovals, narrow = 1) => {
   const w = size / 8;
-  const at = (x, y) => [(k + x) * w, y * size];
-  return dark ? `<rect x="${k * w}" width="${w}" height="${size}" fill="#241820"/><rect x="${k * w}" y="${0.86 * size}" width="${w}" height="${0.14 * size}" fill="${BLOOD.deep}"/>` : `<rect x="${k * w}" width="${w}" height="${size}" fill="#a3182e"/><path d="M${k * w} 0H${(k + 1) * w}V${0.44 * size}L${(k + 0.72) * w} ${0.56 * size}L${(k + 0.5) * w} ${0.46 * size}L${(k + 0.26) * w} ${0.62 * size}L${k * w} ${0.48 * size}Z" fill="#5c0f20"/>${ink([at(0.45, 1), at(0.52, 0.8), at(0.46, 0.60)], w * 0.05, BLOOD.ink, { root: 1 })}`;
-};
-/** The light on one lock: a few soft upright ovals in a row, each [x, how far up or down, how long]; and one on what is still wet. */
-const shineColumn = (k, size, ring, dye, high, ovals) => {
-  const w = size / 8;
-  const oval = (x, y, rx, ry, colour) => `<ellipse cx="${f1((k + x) * w)}" cy="${f1(y)}" rx="${f1(rx)}" ry="${f1(ry)}" fill="${colour}"/>`;
-  return `<g filter="url(#soft)">${ovals.map(([x, y, long]) => oval(x, (ring * size) + y * high, w * 0.062 * (0.6 + 0.4 * long), high * 1.25 * long, "#7d6672")).join("")}${dye < 1 ? oval(0.42, lerp(dye, 1, 0.70) * size, w * 0.045, high * 0.9, "#8a5a62") : ""}</g>`;
+  const dropAt = (x, y, rx, ry, colour) => `<path transform="translate(${f1((k + x) * w)} ${f1(y)}) rotate(14) scale(${f1(rx)} ${f1(ry)})" d="M.1 -1C.5 -.5 1 0 1 .42A1 .58 0 0 1 -1 .42C-1 0 -.4 -.5 .1 -1Z" fill="${colour}"/>`;
+  return `<g filter="url(#soft)">${ovals.map(([x, y, long]) => dropAt(x, ring * size + y * high, w * 0.030 * narrow * (0.5 + 0.5 * long), high * long, "#84707c")).join("")}${dye[1] < 1 ? dropAt(0.36, lerp(dye[1], 1, 0.1) * size, w * 0.030, high * 0.8, "#8a5a62") : ""}</g>`;
 };
 {
   const size = 2048;
   const black = `<defs><filter id="soft"><feGaussianBlur stdDeviation="2.2"/></filter></defs><rect width="${size}" height="${size}" fill="#000"/>`;
   const picture = (content) => png(sharp(svg(size, size, content)).removeAlpha());
-  // [where the dye begins, the lines, the light]. The back: five locks to choose from and the long one of the front. Then the inside.
-  const BACK = [[0.80, [[0.40, 1, 0.58]], [[0.36, 0, 1]]], [0.83, [[0.55, 0.06, 0.34]], [[0.55, 0.3, 0.7], [0.70, 0.5, 0.45]]], [0.78, [[0.58, 1, 0.42]], []], [0.84, [], [[0.45, -0.2, 0.9]]], [0.81, [[0.36, 0.30, 0.70]], [[0.60, 0.2, 0.6]]], [0.80, [[0.46, 1, 0.50]], [[0.40, 0.2, 0.7]]]];
-  paint.hairBack = await picture(`${BACK.map(([dye, lines], k) => lockColumn(k, size, dye, lines, k, 3, [[0.20, 0.95], [0.30, 0.80], , [0.16, 0.70], [0.35, 1.0], [0.25, 0.9]][k])).join("")}${insideColumn(6, size, true)}${insideColumn(7, size, false)}`);
-  paint.hairBackLight = await picture(`${black}${BACK.map(([dye, , ovals], k) => shineColumn(k, size, RING_V, dye, size * 0.012, ovals)).join("")}`);
-  // The front: four locks of the fringe, and two of those before her ears.
-  const FRONT = [[1, [[0.42, 1.02, 0.52]], [[0.40, 0, 1]]], [1, [], [[0.52, 0.3, 0.8], [0.68, 0.5, 0.5]]], [1, [[0.60, 0.08, 0.40]], []], [1, [[0.55, 1.02, 0.66]], [[0.50, 0.2, 0.7]]], [0.80, [[0.62, 1.02, 0.66], [0.30, 0.10, 0.50]], [[0.42, 0.3, 0.9]]], [0.82, [], []]];
-  paint.hairFront = await picture(`${FRONT.map(([dye, lines], k) => lockColumn(k, size, dye, lines, k + 2, 5, [[0.30, 1.0], , [0.35, 1.0], , [0.25, 0.9]][k])).join("")}${insideColumn(6, size, true)}${insideColumn(7, size, false)}`);
-  paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.026, ovals)).join("")}`);
+  // [from where to where the end is dyed, the lines, the shade, the light]. The back: five locks to choose from and the long one of the front.
+  const BACK = [
+    [[0.72, 0.93], [[0.40, 0.16, 0.56], [0.40, 1, 0.74, -0.06]], [0.30, 1.0, 1], [[0.40, 0, 1], [0.52, 0.5, 0.55]]],
+    [[0.74, 0.94], [[0.62, 0.20, 0.50, -0.10]], [0.36, 1.0, -1], [[0.46, 0.3, 0.8]]],
+    [[0.73, 0.93], [[0.58, 0.14, 0.52, -0.12], [0.55, 1, 0.70, 0.08]], [0.28, 0.98, -1], [[0.54, -0.1, 1], [0.66, 0.5, 0.6], [0.40, 0.7, 0.4]]],
+    [[0.74, 0.94], [[0.44, 0.24, 0.60, 0.12]], [0.34, 1.0, 1], [[0.50, 0.2, 0.7]]],
+    [[0.72, 0.93], [[0.36, 0.18, 0.46], [0.50, 1, 0.76, 0.06]], [0.32, 1.0, 1], [[0.44, 0.1, 0.9], [0.56, 0.6, 0.5]]],
+    [[0.72, 0.93], [[0.46, 1, 0.66, 0.06]], [0.36, 1.0, -1], [[0.44, 0.2, 0.8]]],
+  ];
+  paint.hairBack = await picture(`${BACK.map(([dye, lines, shade], k) => lockColumn(k, size, dye, lines, shade)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}${lockColumn(7, size, [0.70, 0.92], [[0.5, 1, 0.7]], null, { ...NIGHT, base: NIGHT.deep })}`);
+  paint.hairBackLight = await picture(`${black}${BACK.map(([dye, , , ovals], k) => shineColumn(k, size, RING_V, dye, size * 0.017, ovals)).join("")}`);
+  // The front: the locks before her ears.
+  const FRONT = [, , , , [[0.74, 0.95], [[0.52, 0.12, 0.60, 0.10]], [0.40, 1.0, 1], [[0.52, 0.1, 0.9], [0.66, 0.5, 0.5]]], [[0.74, 0.95], [], [0.46, 1.0, -1], [[0.50, 0.3, 0.8]]]];
+  paint.hairFront = await picture(`${FRONT.map(([dye, lines, shade], k) => lockColumn(k, size, dye, lines, shade)).join("")}${lockColumn(6, size, [0.80, 0.98], [], null, UNDERSIDE)}`);
+  paint.hairFrontLight = await picture(`${black}${FRONT.map(([dye, , , ovals], k) => shineColumn(k, size, RING_LOW, dye, size * 0.022, ovals)).join("")}`);
   Object.assign(paint, await fringePaint({
     wide: 0.92, low: CURTAIN.low, end: CURTAIN.hem(0), colours: { base: NIGHT.base, deep: NIGHT.deep, line: NIGHT.ink, light: "#7d6672" },
 lines: [[-0.44, 0.34, 0.98, 1.2], [-0.12, 0.44, 1.12, 1.3], [0.20, 0.30, 0.80, 1.1], [0.50, 0.42, 1.08, 1.2], [-0.64, 0.20, 0.74, 0.9], [0.34, 0.12, 0.52, 0.8], [0.72, 0.10, 0.70, 0.9]],
@@ -847,7 +844,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
       // One tone, a little lighter in front.
       const turn = ((x > 0.5 ? x : 1 - x) - 0.818) / 0.24;
       const middle = abs(cos(turn * 2 * PI)) ** 1.6;
-      return [...mix(rgb("#231920"), rgb("#4d3841"), middle > 0.35 ? 0.35 : 0), 255];
+      return [...rgb(middle > 0.35 ? "#543e40" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
     if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68))) return [...rgb("#1d1719"), 255];
@@ -860,6 +857,8 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
 
 // ---- cloth
 // Every cloth is one flat tone, one deeper tone with a hard edge for its folds, and a thin even line for a seam or a crease. Nothing shines.
+// Her boots are of a colder black than her coat.
+const HIDE = { base: "#2a2c39", deep: "#1b1c27", ink: "#0a0b12" };
 const BLACK = { base: "#302a37", deep: "#211c28", ink: "#0d0910" };
 const RED = { base: "#b81c34", deep: "#7f1128", ink: "#33050f" };
 const WHITE = { base: "#f6f1ee", deep: "#cfc4d0", ink: "#5f4f5b" };
@@ -967,13 +966,13 @@ const both = (draw) => [1, -1].map(draw).join("");
   const band = (k) => {
     const [y0, h] = [(k / WRAPS) * H, H / WRAPS];
     const y = (f) => y0 + f * h;
-    const folds = [[1, 60, 430, 0.34, 0.62], [-1, 50, 520, 0.44, 0.68], [k % 2 ? 1 : -1, 760, 1120, 0.40, 0.58]].map(([s, a, b, f0, f1_]) => { const points = [[knot + s * a, y(f0)], [knot + s * lerp(a, b, 0.5), y(lerp(f0, f1_, 0.35) + 0.05)], [knot + s * (b + between(-70, 70)), y(f1_)]]; return [0, W, -W].map((d) => pull(points.map(([x, py]) => [x + d, py]), 9, RED, 0)).join(""); }).join("");
+    const folds = [[1, 60, 430, 0.34, 0.62], [-1, 50, 520, 0.44, 0.68]].map(([s, a, b, f0, f1_]) => { const points = [[knot + s * a, y(f0)], [knot + s * lerp(a, b, 0.5), y(lerp(f0, f1_, 0.35) + 0.05)], [knot + s * (b + between(-70, 70)), y(f1_)]]; return [0, W, -W].map((d) => pull(points.map(([x, py]) => [x + d, py]), 9, RED, 0)).join(""); }).join("");
     return `<rect y="${f1(y0)}" width="${W}" height="${f1(h)}" fill="${RED.base}"/><path d="M0 ${f1(y0)}H${W}V${f1(y(0.2))}${Array.from({ length: 8 }, (_, i) => `Q${f1(W - (i + 0.5) * (W / 8))} ${f1(y(i % 2 ? 0.40 : 0.10))} ${f1(W - (i + 1) * (W / 8))} ${f1(y(0.2))}`).join("")}Z" fill="${RED.deep}"/>${folds}`;
   };
   paint.sash = await picture(W, H, Array.from({ length: WRAPS }, (_, k) => band(k)).join(""));
   const strip = (x) => {
     const at = (u, v) => [x + u * 512, v * 1024];
-    return [0, 1, 2, 3].map((k) => `${tone([at(k / 3 - 0.015, 0), at(k / 3 - 0.05, 0.5), at(k / 3 - 0.085, 1)], [at(k / 3 + 0.015, 0), at(k / 3 + 0.03, 0.5), at(k / 3 + 0.05, 1)], RED.deep)}${ink([at(k / 3 + 0.01, 0), at(k / 3 + 0.03, 0.45), at(k / 3 + 0.045, 0.93)], 11, RED.ink, { root: 1, tip: 0.3 })}`).join("");
+    return [0, 1, 2].map((k) => `${tone([at(k / 2 - 0.02, 0), at(k / 2 - 0.08, 0.5), at(k / 2 - 0.13, 1)], [at(k / 2 + 0.02, 0), at(k / 2 + 0.03, 0.5), at(k / 2 + 0.05, 1)], RED.deep)}${ink([at(k / 2 + 0.01, 0), at(k / 2 + 0.03, 0.45), at(k / 2 + 0.045, 0.80)], 11, RED.ink, { root: 1, tip: 0.3 })}`).join("");
   };
   paint.tails = await picture(1024, 1024, `${all(1024, 1024, RED.base)}${strip(0)}<rect x="512" width="512" height="1024" fill="${RED.base}"/>${strip(512)}<path d="M0 0H1024V60L900 110L760 70L620 120L480 66L330 116L170 70L0 104Z" fill="${RED.deep}"/><path d="M0 946H1024" stroke="${THREAD}" stroke-width="12"/>`);
   // A petal: its heart in shade, its lip in light, with a hard edge between them.
@@ -999,14 +998,14 @@ const both = (draw) => [1, -1].map(draw).join("");
   const V = (row) => (row / (BOOT.length - 1)) * 1024;
   const eyelets = Array.from({ length: 6 }, (_, k) => V(2.60 + k * 0.84));
   const lace = (y, y1, s) => { const points = [[512 - s * 36, y], [512, (y + y1) / 2], [512 + s * 36, y1]]; return `${ink(points, 18, RED.ink, { tip: 1 })}${ink(points, 11, "#c9203a", { tip: 1 })}`; };
-  paint.boots = await picture(1024, 1024, `${all(1024, 1024, BLACK.base)}
-    ${[0, 1024].map((x) => tone([[x - 170, 0], [x - 120, V(5)], [x - 210, V(8)], [x - 260, 1024]], [[x + 170, 0], [x + 120, V(5)], [x + 210, V(8)], [x + 260, 1024]], BLACK.deep)).join("")}
-    ${both((s) => { const x = (by) => 512 + s * by; return `${pull([[x(300), V(5.4)], [x(200), V(5.75)], [x(92), V(5.5)]], 11, BLACK, 0)}${pull([[x(330), V(6.3)], [x(220), V(6.55)], [x(110), V(6.2)]], 11, BLACK, 0)}
+  paint.boots = await picture(1024, 1024, `${all(1024, 1024, HIDE.base)}
+    ${[0, 1024].map((x) => tone([[x - 170, 0], [x - 120, V(5)], [x - 210, V(8)], [x - 260, 1024]], [[x + 170, 0], [x + 120, V(5)], [x + 210, V(8)], [x + 260, 1024]], HIDE.deep)).join("")}
+    ${both((s) => { const x = (by) => 512 + s * by; return `${pull([[x(300), V(5.4)], [x(200), V(5.75)], [x(92), V(5.5)]], 11, HIDE, 0)}${pull([[x(330), V(6.3)], [x(220), V(6.55)], [x(110), V(6.2)]], 11, HIDE, 0)}
       ${seam([[x(62), 0], [x(58), V(4)], [x(62), V(7.6)], [x(20), V(8.2)]], 9)}${seam([[x(440), V(6.2)], [x(300), V(7.6)], [x(240), V(9.4)], [x(300), V(11)]], 9)}`; })}
-    <rect x="462" width="100" height="${V(7.6)}" fill="${BLACK.deep}"/>
+    <rect x="462" width="100" height="${V(7.6)}" fill="${HIDE.deep}"/>
     ${eyelets.slice(0, -1).map((y, k) => `${lace(y, eyelets[k + 1], 1)}${lace(y, eyelets[k + 1], -1)}`).join("")}
     ${seam([[250, V(12.9)], [380, V(11.6)], [512, V(11.05)], [644, V(11.6)], [774, V(12.9)]], 11)}<ellipse cx="470" cy="${V(12.2)}" rx="26" ry="11" fill="#857b90"/>`);
-  paint.soles = await picture(64, 256, `${all(64, 256, BLACK.deep)}<rect width="64" height="64" fill="${RED.base}"/>`);
+  paint.soles = await picture(64, 256, `${all(64, 256, HIDE.deep)}<rect width="64" height="64" fill="${RED.base}"/>`);
 }
 {
   const box = ([u0, v0, u1, v1], content) => `<svg x="${u0 * 1024}" y="${v0 * 512}" width="${(u1 - u0) * 1024}" height="${(v1 - v0) * 512}" viewBox="0 0 100 100" preserveAspectRatio="none">${content}</svg>`;
