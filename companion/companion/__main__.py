@@ -87,8 +87,9 @@ def create_remote(cfg: Config):
     work.on_change = server.broadcast
 
     def open_url(url: str) -> None:
-        if server.last_used:
-            server.last_used.send_json({"t": "open", "url": url})
+        # Só o pet abre endereços; o painel ignora `open`, mesmo sendo o último em que ele mexeu.
+        if pet := max((b for b in server.bodies if b.kind == "pet"), key=lambda b: b.used_at, default=None):
+            pet.send_json({"t": "open", "url": url})
 
     work.open_url = open_url
     work.instant = Instant(server)
