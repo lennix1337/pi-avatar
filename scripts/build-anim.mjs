@@ -49,7 +49,7 @@ const base = (seconds) => {
 const BASE_LOOP = base(12), pose = (seconds, spec) => act(spec.loop ? base(seconds) : BASE_LOOP, seconds, spec);
 
 // Hands, by what they do. x is outwards from the midline.
-const chin = hand("head", [0.065, -0.105, 0.135], [-0.5, 0.85, -0.15], [-0.6, -0.2, -0.75], [0.5, -1, 0.1]);
+const chin = hand("head", [0.052, -0.09, 0.119], [-0.5, 0.85, -0.15], [-0.6, -0.2, -0.75], [0.5, -1, 0.1]);
 const elbow = hand("chest", [-0.03, -0.125, 0.175], [-1, 0.12, 0.05], [0, 0.9, -0.45], [0.8, -0.7, -0.1]);
 const heart = hand("chest", [0.045, 0.0, 0.17], [-0.5, 0.75, 0.15], [-0.75, -0.55, -0.2], [0.9, -0.7, 0]);
 const cheek = hand("head", [0.082, -0.078, 0.082], [-0.12, 1, 0.05], [-1, 0, -0.35], [0.75, -1, 0.25]);
@@ -205,7 +205,7 @@ const CLIPS = {
   think: {
     kind: "idle", loop: true, emotions: ["confused"], weight: 0, in: 0.55, out: 0.6,
     make: () => pose(8.4, {
-      loop: true, right: [[0, chin], [3, { ...chin, at: [0.063, -0.1, 0.137] }], [3.35, { ...chin, at: [0.068, -0.115, 0.142] }], [3.7, chin], [5.9, chin]], left: [[0, elbow]], hips: [[0, 1, 0, 0], [3, -0.6, -0.2, 0.2], [6, 0.8, 0, 0]],
+      loop: true, right: [[0, chin], [3, moved(chin, -0.002, 0.004)], [3.35, moved(chin, 0.004, -0.016, 0.01)], [3.7, chin], [5.9, chin]], left: [[0, elbow]], hips: [[0, 1, 0, 0], [3, -0.6, -0.2, 0.2], [6, 0.8, 0, 0]],
       turns: { torso: [[0, 2, 5, 1], [3, 1, 2, 2], [6, 3, 6, 0]], look: [[0, -4, 7, -7], [2.4, -7, 11, -8], [3.4, 2, 4, -5], [5.2, 3, -6, 4], [6.6, -3, 2, -4]] }, fingers: { left: [[0, "soft"]], right: [[0, "chin"]] },
     }),
   },
