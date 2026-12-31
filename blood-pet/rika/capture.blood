@@ -6,7 +6,7 @@ const SCENE: str = "{\"t\":\"board\",\"state\":\"trabalhando\",\"title\":\"Corri
 /// Every section, the first item open and the second already answered.
 const FULL: str = "{\"t\":\"board\",\"state\":\"esperando\",\"title\":\"Corrigir a fila de e-mails do painel\",\"step\":\"rodando os testes do envio\",\"agents\":[{\"name\":\"revisor\",\"task\":\"revisar o PR da fila\"},{\"name\":\"testes\",\"task\":\"suíte de integração do servidor de mensagens\"}],\"pending\":3,\"panel\":\"https://exemplo.test/\",\"todo\":[{\"id\":\"a1\",\"key\":\"k1\",\"what\":\"Publicar a versão 1.4 do painel?\",\"next\":\"Os testes passaram e o banco não muda. Publicar leva dois minutos e dá para voltar.\",\"choices\":[\"Publica agora\",\"Espera até amanhã\"]},{\"id\":\"a2\",\"key\":\"k2\",\"what\":\"Escolher o nome do domínio novo\",\"next\":\"\",\"choices\":[]},{\"id\":\"a3\",\"key\":\"k3\",\"what\":\"Conferir a nota do contador, que chegou com o valor diferente do combinado em outubro\",\"next\":\"\",\"choices\":[]}],\"today\":{\"figures\":[{\"label\":\"PRs\",\"value\":7,\"tone\":\"good\"},{\"label\":\"falhas\",\"value\":1,\"tone\":\"bad\"},{\"label\":\"tarefas\",\"value\":\"12/15\",\"tone\":\"\"},{\"label\":\"custo\",\"value\":\"R$ 38\",\"tone\":\"warn\"}],\"note\":\"Dia calmo: a única falha já tem conserto a caminho.\"},\"quota\":[{\"name\":\"principal\",\"used\":42},{\"name\":\"reserva\",\"used\":81},{\"name\":\"testes\",\"used\":96.4}],\"hands\":{\"task\":\"Baixar a nota do contador\",\"step\":\"abrindo o site da prefeitura\"},\"links\":[{\"name\":\"Painel\",\"url\":\"https://exemplo.test/\"},{\"name\":\"Métricas\",\"url\":\"https://exemplo.test/m\"},{\"name\":\"Repositório\",\"url\":\"https://exemplo.test/r\"}]}"
 
-fn who(stem: str, name: str) -> rika.characters.Character { rika.characters.Character { stem: stem.clone(), name: name.clone(), own: stem.clone(), path: stem.clone() } }
+fn who(stem: str, name: str, bundled: bool) -> rika.characters.Character { rika.characters.Character { stem: stem.clone(), name: name.clone(), own: stem.clone(), path: stem.clone(), bundled } }
 
 fn board(line: str) -> Option<rika.protocol.Board> needs { std.sys.Stdio } {
     let lib = rika.motion.Library {}
@@ -18,8 +18,9 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
     let s = rika.card.CardState {}
     if c.scene == "card" {
         s.show(rika.card.CardData {
-            mode: .Connected, board: board(SCENE), mic: .On, characters: [who("carmim", "Carmim"), who("neve", "Neve")], character: "carmim",
-            notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
+            mode: .Connected, board: board(SCENE), mic: .On, characters: [who("neve", "Neve", true), who("carmim", "Carmim", true), who("hana", "Hana", false), who("neve-2", "Neve (2)", false)], character: "neve",
+            import_feedback: .Some(rika.card.ImportFeedback { ok: false, text: "Não consegui importar \"broken.vrm\": o arquivo não tem um corpo humano. Nenhum arquivo foi salvo." }),
+            said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
     } else if c.scene == "card-audio" {
@@ -29,7 +30,7 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
             mic_device: "mic-1", speaker_device: "spk-1",
             mic_devices: [rika.audio.Device { id: "mic-1", name: "HyperX QuadCast" }, rika.audio.Device { id: "mic-2", name: "Headset USB" }],
             speaker_devices: [rika.audio.Device { id: "spk-1", name: "Headset USB" }, rika.audio.Device { id: "spk-2", name: "Alto-falantes" }],
-            characters: [who("neve", "Neve"), who("carmim", "Carmim")], character: "neve",
+            characters: [who("neve", "Neve", true), who("carmim", "Carmim", true)], character: "neve",
         })
         s.audio_open = true
     } else {
