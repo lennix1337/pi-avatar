@@ -1,6 +1,6 @@
 {
   "idle": {"kind":"idle","body":"full","loop":true,"in":0.6,"out":0.6,"emotions":["neutral","relaxed","happy","serious"],"weight":1,"reach":[-0.55,0.15]},
-  "idle_hair": {"kind":"idle","body":"full","loop":false,"in":0.5,"out":0.6,"emotions":["neutral","relaxed","embarrassed","smug"],"weight":0.8,"reach":[0.1,0.15]},
+  "idle_hair": {"kind":"idle","body":"full","loop":false,"in":0.5,"out":0.6,"emotions":["neutral","relaxed","embarrassed","smug"],"weight":0.8,"reach":[0.09,0.16]},
   "idle_skirt": {"kind":"idle","body":"full","loop":false,"in":0.5,"out":0.6,"emotions":["neutral","embarrassed","happy"],"weight":0.6,"reach":[-0.52,0.22],"turns":true},
   "idle_stretch": {"kind":"idle","body":"full","loop":false,"in":0.5,"out":0.7,"emotions":["bored","relaxed","neutral"],"weight":0.5,"reach":[0.37,0.48]},
   "idle_sway": {"kind":"idle","body":"full","loop":true,"in":0.7,"out":0.7,"emotions":["happy","teasing","excited","embarrassed"],"weight":0.9,"reach":[-0.47,0.04]},
