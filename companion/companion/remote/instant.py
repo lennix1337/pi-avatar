@@ -17,7 +17,7 @@ TRICKS = {"deitar": "bed", "levantar": "wake", "subir": "up", "descer": "down", 
 # O que o pet responde quando não dá, e o que ela diz no lugar.
 WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminui uma?", "já em cima": "[teasing] Ué, eu já estou em cima.", "já no chão": "[teasing] Mas eu já estou no chão.",
            "já deitada": "[sleepy] Mas eu já estou deitada...", "já de pé": "[teasing] Ué, eu já estou de pé.",
-           "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
+           "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "no modo médio": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
            "outra personagem": "[teasing] Essa magia não é minha. É da outra."}
 _BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz|fa[çc]a|fazer|usa|use|usar|chama|chame|chamar|mostra|mostre|mostrar|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
            r"|d[aeo]s?|teus?|tuas?|seus?|suas?|magia)\W+)*")
@@ -60,8 +60,9 @@ PAGE = {"aproximar": "zoom_in", "afastar": "zoom_out", "normal": "zoom_reset", "
 # O que ela sabe das próprias mãos, a cada fala.
 WINDOW_HOW = ("na janela em que ele está você mexe na hora, se ele pedir: comece com [janela:grande] (maximiza), [janela:cheia] (tela cheia), [janela:maior], [janela:menor], [janela:esquerda] ou [janela:direita] (metade da tela), [janela:outra] (no outro monitor), [janela:normal] (desfaz o que você mexeu) ou [janela:minimizar]; "
               "na página aberta nela: [pagina:aproximar], [pagina:afastar], [pagina:normal] (zoom de volta), [pagina:descer], [pagina:subir], [pagina:topo], [pagina:fim] ou [pagina:voltar]; para isso não use [pc]")
-SIZE_HOW = "se ele pedir para você ficar pequena ou grande, é na hora: comece com [tamanho:pequena] ou [tamanho:grande]; grande, você fica em pé no meio da tela dele"
-SIZE_NOT = {"já pequena": "[teasing] Mas eu já estou pequena.", "já grande": "[teasing] Maior que isso eu não caibo.", "agora não": "[embarrassed] Calma, estou mudando de tamanho."}
+SIZE = {"pequena": "small", "pequeno": "small", "normal": "small", "média": "medium", "media": "medium", "médio": "medium", "medio": "medium", "grande": "big"}
+SIZE_HOW = "se ele pedir para você ficar pequena, média ou grande, é na hora: comece com [tamanho:pequena], [tamanho:media] (de corpo inteiro, em pé na barra de tarefas, quase da altura da tela) ou [tamanho:grande] (de perto, da cintura para cima)"
+SIZE_NOT = {"já pequena": "[teasing] Mas eu já estou pequena.", "já média": "[teasing] Mas eu já estou média.", "já grande": "[teasing] Maior que isso eu não caibo.", "agora não": "[embarrassed] Calma, estou mudando de tamanho."}
 WINDOW_NOT = {"desligado": "[teasing] Você me proibiu de mexer nas suas janelas. Libera no meu menu?", "jogo": "[serious] Na janela do jogo eu não mexo.",
               "sem janela": "[confused] Que janela? Não tem nenhuma na frente.", "não deixou": "[sad] Essa janela não me deixou mexer.",
               "uma tela só": "[confused] Só tem uma tela aqui.", "já maximizada": "[teasing] Mas ela já está maximizada.", "tamanho fixo": "[sad] Essa janela não muda de tamanho.", "parada": "[serious] Tá, parei."}
@@ -140,7 +141,7 @@ class Instant:
         """O tamanho dela. Devolve a frase a dizer quando não dá."""
         what = SIZE.get(arg.strip().lower())
         if not what:
-            return "[confused] Pequena ou grande?"
+            return "[confused] Pequena, média ou grande?"
         ok = await self._ask({"t": "size", "do": what}, ANSWER_S)
         return None if ok else SIZE_NOT.get(self._why if ok is False else "", NO_BODY)
 
