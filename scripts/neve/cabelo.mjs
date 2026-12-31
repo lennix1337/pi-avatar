@@ -311,7 +311,7 @@ export function hair({ bone, springs, lie }) {
     const NAMES = [1, 2, 3].map((k) => `A_J_Sec_Hair${k}_${c}`).concat([4, 5].map((k) => `Hair_Front${c}_${k}`), `A_J_Sec_Hair3_${c}_end`);
     // One piece from her crown to her chest. Its front border lies along her cheek, the other goes past her ear: from the side her eye and her
     // ear both stay free.
-    const over = (theta, list) => [...[1.5, 1.2, 0.9, 0.6].map((rise) => onHead(m * theta, rise, 0.004)), ...list.map(([x, y, z]) => { const a = (1.36 - y) * 17 + (m > 0 ? 0 : 1.1), k = smooth(1.35, 1.24, y); return [m * (x + 0.0130 * k * sin(a)), y, z + 0.007 * k * cos(a)]; })];
+    const over = (theta, list) => [...[1.5, 1.2, 0.9, 0.6].map((rise) => onHead(m * theta, rise, 0.004)), ...list.map(([x, y, z]) => { const a = (1.36 - y) * 17 + (m > 0 ? 0 : 1.1), k = smooth(1.35, 1.24, y); return [m * (x + 0.0100 * k * sin(a)), y, z + 0.006 * k * cos(a)]; })];
     const tip = m > 0 ? 0.990 : 1.050;
     const borders = [
       over(0.80, [[0.0835, 1.448, 0.060], [0.0865, 1.412, 0.058], [0.0885, 1.372, 0.046], [0.0890, 1.320, 0.043], [0.0930, 1.275, 0.048], [0.1000, 1.225, 0.060], [0.1010, 1.170, 0.088], [0.0900, 1.110, 0.108], [0.0820, 1.055, 0.110], [0.0900, tip, 0.106]]),
@@ -346,8 +346,6 @@ export function hair({ bone, springs, lie }) {
         box: outside(n + 1), inner: within(0), skin: own, press: rest(0.024), columns: 4, rows: 22,
       }));
     }
-    // One thin lock leaves it over her shoulder.
-    front.push(lock({ line: [[0.102, 1.30, 0.040], [0.114, 1.235, 0.058], [0.128, 1.160, 0.086], [0.122, 1.095, 0.110], [0.130, m > 0 ? 1.045 : 1.02, 0.120]].map(([x, y, z]) => [m * x, y, z]), wide: 0.0058, full: 0.02, root: 1, taper: 1.1, rows: 20, columns: 2, box: FINE, inner: FINE, skin: own, lie: rest(0.022), thick: 0.003, band: false, loose: looseFrom(0.10, 4, { stiffness: 0.55, radius: 0.012 }) }));
   }
 
   // ---- the fringe: a curtain, even over her brows

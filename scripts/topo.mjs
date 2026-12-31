@@ -7,7 +7,7 @@ const { PI, atan2, min, sin, abs } = Math;
 /** Where they are around her head, 0 in front and PI behind, but for her brows: there each lock of the fringe has its own. */
 const SIDES = [1.20, 1.85, 2.55];
 /** How fast each joint comes back, and how much the air holds it: [over her brows, at her sides and behind]. */
-const STIFF = [[0.72, 0.60, 0.50], [0.80, 0.66, 0.54]], DRAG = 0.10;
+const STIFF = [[0.58, 0.46, 0.36], [0.80, 0.66, 0.54]], DRAG = 0.10;
 /** No two of them come back at the same pace: that is what opens a fringe into locks when she moves, and closes it when she stops. */
 const PACE = (i) => 1 + 0.40 * sin(i * 2.4);
 

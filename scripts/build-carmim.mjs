@@ -238,7 +238,7 @@ const CURTAIN = {
       return [side * p[0], p[1], p[2]];
     };
     const chain = (part, theta, end, options) => hang(`${part}${name}`, steps(12, (t) => sideAt(theta, t)), [1.388, 1.345, 1.300, end], { radius: 0.010, ...options });
-    const [front, rear] = [chain("Cheek", 1.08, JAW + 0.004, { stiffness: 2.0 + 0.2 * n, soft: 0.6 }), chain("Side", 1.42, JAW - 0.055, { stiffness: 1.6 + 0.2 * n, soft: 0.55 })];
+    const [front, rear] = [chain("Cheek", 1.08, JAW + 0.004, { stiffness: 3.2 + 0.3 * n, soft: 0.75 }), chain("Side", 1.42, JAW - 0.055, { stiffness: 2.6 + 0.3 * n, soft: 0.7 })];
     /** It lies on what is behind it, and goes under what is before it. */
     const slope = (from, to) => (u, v) => lerp(0.0088, lerp(from, to, u) + 0.0035 * Math.sqrt(sin(PI * u)), smooth(0.08, 0.30, v));
     const look = { free: [0.45, 0.75], tail: 0.56, point: 1.12, rows: 34, columns: 12, ring: RING_LOW };

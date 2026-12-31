@@ -48,7 +48,7 @@ const DRAWN: (f32, f32) = (0.8, 0.6)
 const DRAWN_WEIGHT: f32 = 0.12
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
 const DRAWN_STIFF: (f32, f32) = (0.70, 0.18)
-const DRAWN_DRAG: (f32, f32) = (0.20, 0.10)
+const DRAWN_DRAG: (f32, f32) = (0.26, 0.16)
 const DRAWN_AIR: f32 = 0.18
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
@@ -76,6 +76,8 @@ const MAX_PUFFS: u64 = 12
 /// from her middle; the time it takes to follow, and the fastest that counts.
 const SPIN: f32 = 0.075
 const SPIN_LAG: f32 = 0.10
+/// And her long hair, at its tips: it flies out around her, and does not wind itself around her neck.
+const HAIR_SPIN: f32 = 0.055
 const SPIN_MOST: f32 = 9.0
 
 @derive(Copy)
@@ -607,7 +609,7 @@ pub fn Springs.waist(s: Springs, nodes: [rika.vrm.VrmNode], hips: u32) -> Option
     let from = rest_of(nodes, hips, rika.ZERO)
     let best: Option<(f32, f32)> = .None
     for j in s.joints {
-        if j.spin == 0.0 { continue }
+        if j.spin == 0.0 || j.drawn > 0.0 { continue }
         let at = rest_of(nodes, j.node, rika.ZERO).sub(from)
         if at.z <= at.x.abs() { continue }
         if best is .Some(b) { if at.y <= b.0 { continue } }
@@ -762,7 +764,9 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.drawn = mix(DRAWN.0, DRAWN.1, down) * (if hair { std.f32.min(long * 3.0, 1.0) } else { 1.0 })
                     j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
-                    j.rush = 2.0
+                    // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
+                    j.rush = 5.0
+                    if hair { j.spin = HAIR_SPIN * down }
                     if i > from { j.bend = DRAWN_BEND }
                     j.gravity = v3(0.0, -DRAWN_WEIGHT, 0.0)
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
@@ -772,7 +776,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                         for n in 0..2u64 {
                             let best = 0.22f32
                             for k in 0..from {
-                                if out.joints[k].spin == 0.0 || (n == 1 && k.to_u32() == j.under[0]) { continue }
+                                if out.joints[k].spin == 0.0 || out.joints[k].drawn > 0.0 || (n == 1 && k.to_u32() == j.under[0]) { continue }
                                 let far = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(at)
                                 if far < best { best = far; j.under[n] = k.to_u32() }
                             }
