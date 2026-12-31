@@ -86,19 +86,23 @@ fn greet(ssl: u64, raw: i32, host: str, until: f64) -> bool needs { Ssl, std.sys
     false
 }
 fn again(ssl: u64, n: i32, raw: i32, until: f64) -> bool needs { Ssl, std.sys.Poll, std.sys.Clock } {
-    match Ssl.error(ssl, n) { WANT_READ => ready(raw, false, left(until)), WANT_WRITE => ready(raw, true, left(until)), _ => false }
+    let wait = left(until)
+    if wait <= 0.0 { return false }
+    match Ssl.error(ssl, n) { WANT_READ => ready(raw, false, wait), WANT_WRITE => ready(raw, true, wait), _ => false }
 }
 pub fn Wire.raw(w: Wire) -> i32 { w.fd.borrow().raw_fd() }
 /// Some bytes into `into`; zero when the other side ended.
 pub fn Wire.read(w: Wire, mut into: std.bytes.Bytes, until: f64) -> u64 needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
     if w.ssl == 0 {
         while true {
-            if !ready(w.raw(), false, left(until)) { fail lost("sem resposta a tempo") }
+            let wait = left(until)
+            if wait <= 0.0 || !ready(w.raw(), false, wait) { fail lost("sem resposta a tempo") }
             return std.sys.Net.recv_upto(w.fd, mut into, 65_536) catch { e => if e.kind is .WouldBlock { continue } else { fail lost("a conexão caiu") } }
         }
     }
     let room: [u8; 16_384] = [0; 16_384]
     while true {
+        if left(until) <= 0.0 { fail lost("sem resposta a tempo") }
         let n = Ssl.read(w.ssl, mut room, 16_384)
         if n > 0 {
             into.push_bytes(room[0..n.to_u64()])
@@ -114,8 +118,10 @@ pub fn Wire.write(w: Wire, data: [u8], until: f64) needs { Ssl, std.sys.Net, std
     let tx = std.bytes.Bytes.new()
     if w.ssl == 0 { tx.push_bytes(data) }
     while at < data.len() {
+        let wait = left(until)
+        if wait <= 0.0 { fail lost("a conexão não anda") }
         if w.ssl == 0 {
-            if !ready(w.raw(), true, left(until)) { fail lost("a conexão não anda") }
+            if !ready(w.raw(), true, wait) { fail lost("a conexão não anda") }
             at += std.sys.Net.send_from(w.fd, tx, at) catch { e => if e.kind is .WouldBlock { continue } else { fail lost("a conexão caiu") } }
             continue
         }
