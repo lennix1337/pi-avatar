@@ -266,19 +266,22 @@ fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { 
     }
     let rx = std.bytes.Bytes.new()
     let from: u64 = 0
-    while take_some(a, st, id, raw, mut rx) {
-        while true {
-            let end = find_byte(rx.view_of(), '\n', from)
-            if end == rx.len() {
-                from = end
-                break
+    if watch_fd(raw, false) is .Some(p) {
+        while take_some(a, st, id, raw, mut p, mut rx) {
+            while true {
+                let end = find_byte(rx.view_of(), '\n', from)
+                if end == rx.len() {
+                    from = end
+                    break
+                }
+                let msg = parsed(rx.view_of()[0..end]) ?? .Null
+                rx.consume(end + 1)
+                from = 0
+                if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } }
             }
-            let msg = parsed(rx.view_of()[0..end]) ?? .Null
-            rx.consume(end + 1)
-            from = 0
-            if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } }
+            if rx.len() > MAX_LINE { break }
         }
-        if rx.len() > MAX_LINE { break }
+        let _ = try { std.sys.Poll.close(mut p)? }
     }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
@@ -288,11 +291,11 @@ fn find_byte(b: [u8], wanted: u8, from: u64) -> u64 {
     i
 }
 /// Reads what arrived. False when the connection ended or the body was let go.
-fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut rx: std.bytes.Bytes) -> bool needs { World } {
+fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut p: std.sys.Poller, mut rx: std.bytes.Bytes) -> bool needs { World } {
     let room: [u8; 65_536] = [0; 65_536]
     while true {
         if (locked(a, st) { mut s => s.link_gone(id) }) { return false }
-        if !ready(raw, false, 1.0) { continue }
+        if !wait_fd(mut p, -1.0) { continue }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }
         if n == 0 { return false }
         rx.push_bytes(room[0..n])
@@ -417,9 +420,11 @@ fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
 }
 /// Joins the frames into text messages, answers pings and sends its own every 20 s. Returns when the connection ends. `patience`: how long it waits for a pong.
 fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8], most: u64, patience: f64, hear: str -> ()) needs { World } {
+    let .Some(p) = watch_fd(raw, false) else { return }
+    defer { let _ = try { std.sys.Poll.close(mut p)? } }
     let rx = std.bytes.Bytes.new()
     rx.push_bytes(first)
-    let whole: Vec<u8> = []
+    let whole = std.bytes.Bytes.new()
     let room: [u8; 65_536] = [0; 65_536]
     let pinged = mono()
     let waiting = false
@@ -433,9 +438,9 @@ fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8]
                     match frame.opcode {
                         0 | 1 | 2 => {
                             if whole.len() + frame.payload.len() > most { return }
-                            for b in frame.payload { whole.push(b) }
+                            whole.push_bytes(frame.payload)
                             if frame.fin {
-                                let text = std.text.from_utf8_slice(whole) catch { _ => "" }
+                                let text = std.text.from_utf8_slice(whole.view_of()) catch { _ => "" }
                                 whole.clear()
                                 hear(text)
                             }
@@ -453,13 +458,16 @@ fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8]
             }
         }
         if (locked(a, st) { mut s => s.link_gone(id) }) { return }
-        if waiting && mono() - pinged > patience { return }
-        if !waiting && mono() - pinged > 20.0 {
+        let elapsed = mono() - pinged
+        if waiting && elapsed > patience { return }
+        if !waiting && elapsed > 20.0 {
             frame_to(a, st, id, 9, b"rika")
             pinged = mono()
             waiting = true
+            elapsed = 0.0
         }
-        if !ready(raw, false, 1.0) { continue }
+        let wait = (if waiting { patience } else { 20.0 }) - elapsed
+        if !wait_fd(mut p, std.num.max(wait, 0.001)) { continue }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return } }
         if n == 0 { return }
         rx.push_bytes(room[0..n])
