@@ -33,7 +33,7 @@ export function surface(skin, columns, rows) {
   }
   // The holes, and past the edge of her face: as it is around them.
   const known = z.map((q) => q !== null), full = z.map((q) => q ?? 0.03);
-  for (let pass = 0; pass < 200; pass++) for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) if (!known[index(c, r)]) {
+  for (let pass = 0; pass < 60; pass++) for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) if (!known[index(c, r)]) {
     const near = [[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]].filter(([p, q]) => p >= 0 && q >= 0 && p <= columns && q <= rows);
     full[index(c, r)] = near.reduce((s, [p, q]) => s + full[index(p, q)], 0) / near.length;
   }

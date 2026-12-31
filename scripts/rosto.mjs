@@ -125,7 +125,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const grounds = new Map();
   const ahead = (name) => {
     const t = skin.targets[names.indexOf(name)], opens = t?.pos.some((d) => hypot(...d) > 1e-5), key = opens ? name : "";
-    if (!grounds.has(key)) grounds.set(key, surface(opens ? { ...skin, pos: skin.pos.map((p, i) => add(p, t.pos[i])) } : skin, 64, 48).on);
+    if (!grounds.has(key)) grounds.set(key, surface(opens ? { ...skin, pos: skin.pos.map((p, i) => add(p, t.pos[i])) } : skin, 48, 36).on);
     return grounds.get(key);
   };
   face.mouth = mouthOn(names, ahead, style.mouthLine, skin.skin[lips[0][0]]);
@@ -141,6 +141,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 6.4, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
   const rim = openings(skin);
   shutEyes([skin, ...Object.entries(face).filter(([name]) => name.startsWith("lid")).map(([, p]) => p)], names, rim);
+  oneCurve(face, names, rim);
   return { face, targetNames: names, rim: { ...rim, spine }, toon: toons(face, names, "J_Bip_C_Head", heart) };
 }
 
@@ -199,6 +200,37 @@ function rimOf(skin, start) {
   return { loop, key };
 }
 
+/** The sample moves her brows and the strips over her eyes a piece at a time, and a line drawn on them comes out crooked: a brow bends as one curve, and
+ * the fold of her lid goes where her lashes go. */
+function oneCurve(face, names, { upper }) {
+  const [from, to] = [upper[0][0], upper.at(-1)[0]];
+  const edge = (side) => upper.map(([x, y]) => face.skin.pos.reduce((best, p, i) => { const [px, py] = mm(p), d = p[2] > 0.02 ? hypot(px * side - x, py - y) : 99; return d < best[1] ? [i, d] : best; }, [0, 99])[0]);
+  const edges = { 1: edge(1), [-1]: edge(-1) };
+  const height = (x) => { const i = clamp(upper.findIndex((p) => p[0] >= x), 1, upper.length - 1), [a, b] = [upper[i - 1], upper[i]]; return [i, clamp((x - a[0]) / (b[0] - a[0] || 1))]; };
+  for (const [name, p] of Object.entries(face)) if (name.startsWith("lid")) {
+    const brow = p.pos.every((q) => mm(q)[1] > 80), far = p.pos.map((q) => abs(q[0]) * 1000), [lo, hi] = [min(...far), max(...far)];
+    names.forEach((shape, k) => {
+      const t = p.targets[k];
+      if (brow) {
+        if (!/_(BRW|EYE|ALL)_/.test(shape) || t.pos.every((d) => hypot(...d) < 1e-6)) return;
+        // The parabola nearest to where the points go, for each way they go.
+        const u = far.map((x) => (2 * (x - lo)) / (hi - lo) - 1), side = p.pos.map((q) => sign(q[0]));
+        for (const s of [1, -1]) for (let a = 0; a < 3; a++) {
+          const at = u.map((_, i) => i).filter((i) => side[i] === s); if (at.length < 4) continue;
+          const m = [0, 1, 2].map((r) => [0, 1, 2].map((q) => at.reduce((t, i) => t + u[i] ** (r + q), 0))), v = [0, 1, 2].map((r) => at.reduce((sum, i) => sum + t.pos[i][a] * u[i] ** r, 0));
+          for (let r = 0; r < 3; r++) for (let q = r + 1; q < 3; q++) { const f0 = m[q][r] / m[r][r]; for (let w = r; w < 3; w++) m[q][w] -= f0 * m[r][w]; v[q] -= f0 * v[r]; }
+          const x = [0, 0, 0]; for (let r = 2; r >= 0; r--) x[r] = (v[r] - [0, 1, 2].reduce((sum, w) => sum + (w > r ? m[r][w] * x[w] : 0), 0)) / m[r][r];
+          for (const i of at) t.pos[i] = t.pos[i].map((d, w) => (w === a ? x[0] + x[1] * u[i] + x[2] * u[i] ** 2 : d));
+        }
+      } else if (/_EYE_(Angry|Fun|Sorrow|Surprised|Spread|Wide)/.test(shape)) t.pos = t.pos.map((d, i) => {
+        const [px, y] = mm(p.pos[i]), side = sign(px), x = clamp(px * side, from, to), [n, f0] = height(x), over = y - lerp(upper[n - 1][1], upper[n][1], f0);
+        if (over < 0) return d;
+        const [a, b] = [n - 1, n].map((q) => face.skin.targets[k].pos[edges[side][q]]);
+        return d.map((q, w) => lerp(q, lerp(a[w], b[w], f0), smooth(0, 2.5, over)));
+      });
+    });
+  }
+}
 /** The edges of her upper and her lower lip, from her right to her left. */
 function lipsOf(skin) {
   const { loop, key } = rimOf(skin, (points) => points.filter(([, [x, y, z]]) => abs(x) < 0.03 && y > 1.295 && y < 1.335 && z > 0.03).sort((a, b) => a[1][0] - b[1][0])[0][0]);

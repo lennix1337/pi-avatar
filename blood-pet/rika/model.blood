@@ -114,9 +114,14 @@ pub enum ConstraintKind {
 @derive(Copy)
 pub struct NodeConstraint { pub destination: u32, pub source: u32, pub weight: f32, pub kind: ConstraintKind }
 
+/// What a skirt bone goes by: its thigh; that thigh, little at a step and in full once it is level; or the same of the lower of the two, which is
+/// how far she sits.
+@derive(Copy)
+pub enum Goes { Thigh, Knee, Seat }
+
 /// A skirt bone, the thigh it hangs from and how much of its lift it takes back.
 @derive(Copy)
-pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32 }
+pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32, pub goes: Goes }
 
 pub struct VrmModel {
     pub parts: Vec<VrmPart>
@@ -322,18 +327,25 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
     let corners: [u32; 4] = [rika.NONE; 4]
     for i in 0..count {
         let .Some(v) = g.one("nodes", i) else { break }
-        let (right, fall): (bool, f32) = match rika.name_of(v, "name") {
-            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => (false, SKIRT_FALL)
-            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL)
-            "Skirt_0_0" | "Skirt_1_0" => (false, wide)
-            "Skirt_6_0" | "Skirt_7_0" => (true, wide)
+        let (right, fall, goes): (bool, f32, Goes) = match rika.name_of(v, "name") {
+            // Over the knees of her dresses, against the bone that follows the thigh.
+            "J_Sec_L_SkirtFront_01" => (false, SKIRT_FALL, .Knee)
+            "J_Sec_R_SkirtFront_01" => (true, SKIRT_FALL, .Knee)
+            // The same in her outfits, whose front goes with each thigh.
+            "LapWay_L" => (false, SKIRT_FALL, .Thigh)
+            "LapWay_R" => (true, SKIRT_FALL, .Thigh)
+            // Behind, the bones that fold her dress on the seat; in an outfit the first four are in front.
+            "J_Sec_L_SkirtSide_01" => (false, SKIRT_FALL, .Seat)
+            "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL, .Seat)
+            "Skirt_0_0" | "Skirt_1_0" => (false, wide, if outfit { .Thigh } else { .Seat })
+            "Skirt_6_0" | "Skirt_7_0" => (true, wide, if outfit { .Thigh } else { .Seat })
             "ElbowTip_L" => { corners[0] = i.to_u32(); continue }
             "ElbowTip_R" => { corners[1] = i.to_u32(); continue }
             "KneeTip_L" => { corners[2] = i.to_u32(); continue }
             "KneeTip_R" => { corners[3] = i.to_u32(); continue }
             _ => continue
         }
-        skirt.push(Skirt { node: i.to_u32(), right, fall })
+        skirt.push(Skirt { node: i.to_u32(), right, fall, goes })
     }
     let hair = if rika.list(g.doc, "extensions", "VRMC_springBone") is .Some(s) { rika.Springs.read(s, nodes) } else { rika.Springs {} }
     let expressions = faces_of(g, vrm, count)

@@ -86,6 +86,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The knee is at three tenths of her height, so that thigh and shin are about as long. The VRoid sample has it at a third. `LOWERED` in `scripts/juntas.mjs` lowers bones, mesh and clothes together; then run `build-anim.mjs` and `build-roupas.mjs`.
 - She is about seven heads tall. `size` in `crown(...)` makes the head smaller, hair and expressions included.
 - Seated, the cloth goes with the thigh to the knee (`OVER_KNEE` in `build-neve.mjs`). A knee higher than her hip tips it up by half as much (`LEVEL` in `blood-pet/rika/model.blood`).
+- A skirt has weight: it keeps part of the shape it was drawn with and hangs the rest of the way (`HANGING` in `scripts/medidas.mjs`). Down her front too the cloth is on spring chains, which hang from the bone over her knee. That bone goes with the thigh little at a step and in full once it is level; the fold behind moves only when both thighs are up (`Goes` in `model.blood`). Judge cloth in motion with the `film` scene: a still frame shows it already at rest.
 
 - From the side, the forehead, the tip of the nose and the chin are almost in a straight line, with the mouth inside it. `depth` in `scripts/rosto.mjs` handles the depth. If you change only the front, a muzzle appears when she looks up.
 - Check the jaw in five views: front, three quarters, profile, head lowered and head raised.

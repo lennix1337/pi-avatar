@@ -5,7 +5,7 @@
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, strand, sub, svg, unit } from "./pano.mjs";
 import { topHair } from "./topo.mjs";
-import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { CHAINS, HANGING, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
 import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
@@ -428,23 +428,27 @@ const jabot = [[1.118, 0.070, 0.027, 0.0030, 6], [1.132, 0.050, 0.022, 0.0064, 5
   return { pos: add(p, mul(unit([sin(theta) * 0.8, 0.15, cos(theta)]), 0.0025 + out * lerp(1, 0.72, v) * (1 - 0.30 * x * x) + open * (0.5 + 0.5 * cos(a)))), uv: [(u * folds) / 2, 0.004 + 0.992 * v], skin: shirt.skinAt(p, theta) };
 }, spineOut), 0.55, (p) => unit(spineOut(p))));
 
-// In front the skirts turn at the crease of the hip and not at the joint inside it, or a raised thigh would push them into her belly.
+// In front, right under her sash, the skirts turn at the crease of the hip and not at the joint inside it, or a raised thigh would push them into
+// her belly. Further down they are the front chains' alone.
 const follows = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Lap_${s}`, HIPS, [x, 0.925, 0.10])] = [`J_Bip_${s}_UpperLeg`, 0.66];
 const isFront = (c) => cos(((c + 0.5) / CHAINS) * 2 * PI) > 0;
 const chainName = (c) => (isFront(c) ? `SkirtFront_${c}` : `Skirt_${c}`);
 const freeSkin = (theta, d) => {
-  const lap = 0.7 * smooth(-0.45, 0.25, cos(theta)) * smooth(0.03, 0.13, d);
+  const lap = 0.7 * smooth(-0.45, 0.25, cos(theta)) * smooth(0.015, 0.045, d) * smooth(0.19, 0.06, d);
   const left = smooth(-0.55, 0.55, sin(theta));
   const own = skirtSkin(theta, d).map(([name, w]) => [name.replace(/^Skirt_(\d)/, (_, c) => chainName(+c)), w]);
   return mixSkins([[own, 1 - lap], [[["Lap_L", left], ["Lap_R", 1 - left]], lap + 1e-6]]);
 };
 // Seated, her skirts lie over her thighs and hang at her knees: the outer bone of a pair turns with the thigh, and the pet turns
-// the inner one back by as much, for its name. What is left carries the cloth along the thigh and does not turn it.
+// the inner one back, for its name: in full when the thigh is level, and what is left carries the cloth along the thigh and does not turn it; less at
+// a step, and what is left turns the cloth at the crease of the hip as her knee takes it along.
+// The front chains hang whole from the inner one, so that all of the front swings and her knee pushes it.
+const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
   follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
-  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.183 - LOWERED, -0.100]));
+  overKnee[s] = bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.183 - LOWERED, -0.100]));
 }
 /** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
 const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
@@ -453,9 +457,9 @@ const hangSkin = (theta, d) => {
   return free === 1 ? freeSkin(theta, d) : mixSkins([[waistSkin(theta, d, skirtPoint(theta, d, 0, FLARE)), 1 - free], [freeSkin(theta, d), free + 1e-6]]);
 };
 const lapSkin = (theta, d) => {
-  const over = smooth(-0.50, 0.35, cos(theta)) * min(1, max(0, d - 0.038) / 0.14) * (1 - 0.2 * smooth(0.12, 0.22, d));
-  const left = smooth(-0.55, 0.55, sin(theta));
-  return over ? mixSkins([[hangSkin(theta, d), 1 - over + 1e-6], [[["J_Sec_L_SkirtFront_01", left], ["J_Sec_R_SkirtFront_01", 1 - left]], over]]) : hangSkin(theta, d);
+  // Down her front the cloth goes with the front chains little by little, from under the sash: so much of the way they go when she sits.
+  const over = smooth(-0.50, 0.35, cos(theta)) * min(1, max(0, d - 0.038) / 0.14);
+  return over ? mixSkins([[hangSkin(theta, d), 1 - over + 1e-6], [freeSkin(theta, d), over]]) : hangSkin(theta, d);
 };
 
 // ---- the skirt of the coat: two halves cut away in front, each a long tail behind that ends in a point
@@ -463,8 +467,8 @@ const FLARE = 0.70;
 for (let c = 0; c < CHAINS; c++) {
   const theta = ((c + 0.5) / CHAINS) * 2 * PI;
   const back = cos(theta) < 0;
-  const names = chainDrops(c).map((d, k) => bone(`${chainName(c)}_${k}`, k ? `${chainName(c)}_${k - 1}` : back ? HIPS : theta < PI ? "Lap_L" : "Lap_R", skirtPoint(theta, d, 0.01, FLARE)));
-  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: back && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
+  const names = chainDrops(c).map((d, k) => bone(`${chainName(c)}_${k}`, k ? `${chainName(c)}_${k - 1}` : back ? HIPS : overKnee[theta < PI ? "L" : "R"], skirtPoint(theta, d, 0.01, FLARE)));
+  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: back && k > 1 ? 0.055 : 0.02, ...HANGING })) });
 }
 /** Cloth falls from her hips and opens only further down: how much less it stands off at her sides. */
 const slim = (theta, d, much) => much * sin(theta) ** 2 * smooth(0.0, 0.10, d) * smooth(0.40, 0.20, d);
@@ -510,7 +514,7 @@ const under = sheet(PLEATS * 5, 6, (u, v, c) => {
   return { pos: underAt(at, d, c === PLEATS * 5 ? 0 : pleat), uv: [c === PLEATS * 5 ? 1 : turn, 0.004 + 0.992 * v], skin: lapSkin(at, d) };
 }, outwards);
 // Full in front; under the coat it lies flat.
-const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: lapSkin(theta, d) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
+const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: lapSkin(theta, d + 0.03) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
 
 // ---- the sash: four turns of cloth, each over the one below, drawn together by the knot
 const KNOT = 0.80;

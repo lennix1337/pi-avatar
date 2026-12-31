@@ -163,7 +163,7 @@ const FRONT = /^Skirt_([0167])_(\d)/;
 const hangs = (skin) => skin.some(([joint]) => FRONT.test(joint));
 /**
  * Seated, a skirt covers her thighs and hangs over her knees, as the dress of neve.vrm does (`OVER_KNEE` in build-neve.mjs). For each leg a bone
- * turns with the thigh, and one inside it turns back by as much: what is left moves the cloth and does not turn it. `outfit.lap`: `way`, how far
+ * turns with the thigh, and one inside it, which the pet turns by its name, turns back by as much: what is left moves the cloth and does not turn it. `outfit.lap`: `way`, how far
  * up and forward the hem goes when she sits, in metres; `from` and `to`, how far below her waist the cloth begins to go, and goes all the way.
  * Behind her the cloth folds on the seat: her outfits have the bones for it, which the pet turns by less than a quarter of the thigh each.
  */
@@ -173,9 +173,9 @@ function coverLap(outfit) {
   outfit.bones ??= [];
   for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
     const crease = [x, 0.925, 0.075];
-    outfit.bones.push({ name: `LapTurn_${s}`, parent: HIPS, at: crease, follows: [`J_Bip_${s}_UpperLeg`, 1] }, { name: `LapWay_${s}`, parent: `LapTurn_${s}`, at: add(crease, between), follows: [`J_Sec_${s}_SkirtFront_01`, 1] });
+    outfit.bones.push({ name: `LapTurn_${s}`, parent: HIPS, at: crease, follows: [`J_Bip_${s}_UpperLeg`, 1] }, { name: `LapWay_${s}`, parent: `LapTurn_${s}`, at: add(crease, between) });
   }
-  outfit.follows = { Skirt_0_0: ["J_Sec_L_SkirtFront_01", 0.78], Skirt_7_0: ["J_Sec_R_SkirtFront_01", 0.78] };
+  outfit.follows = { Skirt_0_0: ["LapWay_L", 0.78], Skirt_7_0: ["LapWay_R", 0.78] };
   for (const part of outfit.parts) part.skin = part.skin.map((skin, i) => {
     const [x, y, z] = part.pos[i];
     const d = WAIST_Y - y;

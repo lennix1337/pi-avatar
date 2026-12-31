@@ -7,7 +7,7 @@
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { HANGING, axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
 import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
@@ -265,35 +265,36 @@ const chainTheta = (c) => ((c + 0.5) / CHAINS) * 2 * PI;
 const isBack = (c) => cos(chainTheta(c)) < 0;
 const chainDrops = (c) => (isBack(c) ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
 const chainName = (c, k) => `${isBack(c) ? "Skirt" : "SkirtFront"}_${c}_${k}`;
-// The front turns with her thigh at the crease of the hip, and so it covers her lap when she sits.
 const follows = {};
-// At her sides it turns less, and falls over the outside of her thighs.
-for (const [s, x] of [["L", 0.068], ["R", -0.068]]) for (const [name, much] of [["Lap", 0.80], ["LapSide", 0.45]]) follows[bone(`${name}_${s}`, HIPS, [x, 0.925, 0.075])] = [`J_Bip_${s}_UpperLeg`, much];
+// Her outfits hang part of their hems from these, which turn with her thigh at the crease of the hip.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Lap_${s}`, HIPS, [x, 0.925, 0.075])] = [`J_Bip_${s}_UpperLeg`, 0.80];
 // The back hangs from her hips down to the seat and folds there, away from her. The pet turns a bone with one of these names back by half of
 // what the thigh of its side is lifted, so that two of them, one in the other, make a whole turn.
 const SEAT = 0.19;
 for (const names of [["Skirt_0_0", "Skirt_1_0"], ["Skirt_7_0", "Skirt_6_0"]]) names.forEach((name, k) => bone(name, k ? names[0] : HIPS, [names[0] === "Skirt_0_0" ? 0.07 : -0.07, WAIST_Y - SEAT, -0.075]));
-for (let c = 0; c < CHAINS; c++) {
-  const left = chainTheta(c) < PI;
-  const root = isBack(c) ? HIPS : `${cos(chainTheta(c)) > 0.5 ? "Lap" : "LapSide"}_${left ? "L" : "R"}`;
-  chainDrops(c).forEach((d, k) => bone(chainName(c, k), isBack(c) && k === 1 ? (left ? "Skirt_1_0" : "Skirt_6_0") : k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
-  const swinging = chainDrops(c).map((_, k) => k).slice(isBack(c) ? 1 : 0);
-  springs.push({
-    name: "Skirt",
-    colliderGroups: ["legs"],
-    joints: swinging.map((k, i, all) => (i === all.length - 1 ? { node: chainName(c, k) } : {
-      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: isBack(c) && k > 1 ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45,
-    })),
-  });
-}
 // Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
-// turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
+// turns with the thigh and the pet turns the inner one back, for its name: in full when the thigh is level, and what is left is a way of the length
+// between them; less at a step, and what is left turns the cloth at the crease of the hip as her knee takes it along.
 const OVER_KNEE = [0, -0.190 - LOWERED, -0.096];
 const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
   follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
   overKnee[s] = bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, OVER_KNEE));
+}
+for (let c = 0; c < CHAINS; c++) {
+  const left = chainTheta(c) < PI;
+  // The front chains hang whole from what goes over her knees.
+  const root = isBack(c) ? HIPS : overKnee[left ? "L" : "R"];
+  chainDrops(c).forEach((d, k) => bone(chainName(c, k), isBack(c) && k === 1 ? (left ? "Skirt_1_0" : "Skirt_6_0") : k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
+  const swinging = chainDrops(c).map((_, k) => k).slice(isBack(c) ? 1 : 0);
+  springs.push({
+    name: "Skirt",
+    colliderGroups: ["legs"],
+    joints: swinging.map((k, i, all) => (i === all.length - 1 ? { node: chainName(c, k) } : {
+      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, ...HANGING,
+    })),
+  });
 }
 const heldAt = new Map();
 /** The skin of the corset at a place on the waist: the belt has it, and all that begins under the belt. */
@@ -322,10 +323,8 @@ function skirtSkin(theta, d, lap = true) {
   const front = lap ? smooth(-0.80, 0, cos(theta)) : 0;
   if (!front) return swings;
   const carried = min(1, max(0, d - 0.045) / 0.16);
-  const left = smooth(-0.55, 0.55, sin(theta));
   const hips = smooth(0.03, 0.07, d);
-  const sway = 0.2 * smooth(0.12, 0.22, d);
-  const over = mixSkins([[held, (1 - carried) * (1 - hips) + 1e-6], [[[HIPS, 1]], (1 - carried) * hips], [[[overKnee.L, left], [overKnee.R, 1 - left]], carried * (1 - sway)], [swings, carried * sway]]);
+  const over = mixSkins([[held, (1 - carried) * (1 - hips) + 1e-6], [[[HIPS, 1]], (1 - carried) * hips], [swings, carried]]);
   return front === 1 ? over : mixSkins([[over, front], [swings, 1 - front]]);
 }
 const fromAxis = (p) => [p[0], 0, p[2]];
@@ -350,7 +349,7 @@ const ring = (columns, rows, length, extra, wave) => sheet(columns, rows, (u, v)
   return { pos: skirtPoint(theta, d, extra(d) + wave(u, v, d)), skin: skirtSkin(theta, d) };
 }, fromAxis);
 // The hem is higher in front, and goes up and down in slow waves that never repeat.
-const skirtLength = (theta) => 0.303 + 0.008 * sin(theta - 0.25) - 0.033 * cos(theta) + 0.0035 * sin(theta * 5 + 0.6) + 0.0025 * sin(theta * 8 + 2);
+const skirtLength = (theta) => 0.303 + 0.008 * sin(theta - 0.25) - 0.033 * cos(theta) + 0.030 * max(0, cos(theta)) + 0.0035 * sin(theta * 5 + 0.6) + 0.0025 * sin(theta * 8 + 2);
 const pleatedLength = (theta, u) => {
   const [k, f] = pleatAt(u);
   return skirtLength(theta) + lerp(pleatDrop[k], pleatDrop[(k + 1) % PLEATS], smooth(0.75, 1, f));
@@ -395,7 +394,7 @@ const wings = [1, -1].map((side) => {
   bones.get(fold).turn = turn;
   const drops = [0.24, 0.40, 0.58, 0.76];
   const names = drops.map((d, k) => bone(`Tail_${s}_${k}`, k ? `Tail_${s}_${k - 1}` : fold, on(0.78, d)));
-  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: k ? 0.055 : 0.02, stiffness: 1.8, gravityPower: k ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
+  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: k ? 0.055 : 0.02, ...HANGING })) });
   return (d) => { const k = min(names.length - 2, max(0, drops.findLastIndex((at) => d >= at))); const t = min(1, max(0, (d - drops[k]) / (drops[k + 1] - drops[k]))); const next = k < names.length - 2 ? 0.5 * smooth(0.5, 1, t) : 0; const before = k ? 0.5 * (1 - smooth(0, 0.5, t)) : 0; return [[names[k], 1 - next - before], ...(next ? [[names[k + 1], next]] : []), ...(before ? [[names[k - 1], before]] : [])]; };
 });
 const tailSkin = (theta, d) => {
