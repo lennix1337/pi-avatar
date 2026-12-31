@@ -117,11 +117,16 @@ fn Seat.hear(mut x: Seat, command_: str, data: J, mut forces: u64) needs { std.s
         "speech/started" => {
             let line = note_at(data, "id", 256)
             if line.is_empty() { return }
+            let now = mono()
             let ms = if data.get("expected_duration_ms") is .Int(n) { n } else { 0 }
-            x.lines.push((line, mono() + (if ms > 0 { std.num.min(ms, 600_000).to_f64() / 1000.0 + 2.0 } else { LINE_S })))
+            let until = now + (if ms > 0 { std.num.min(ms, 600_000).to_f64() / 1000.0 + 2.0 } else { LINE_S })
+            let kept: Vec<(str, f64)> = []
+            for l in x.lines { if l.0 != line && l.1 > now { kept.push(l.clone()) } }
+            kept.push((line, until))
+            x.lines = kept
             let who = note_at(data, "speaker", 200)
             x.tell("${if who.is_empty() { "alguém" } else { who }} diz: ${note_at(data, "text", 400)}")
-            if data.text("reply") != "never" { x.stirred = mono() }
+            if data.text("reply") != "never" { x.stirred = now }
         }
         "speech/ended" => {
             let line = note_at(data, "id", 256)
@@ -137,9 +142,12 @@ fn Seat.tell(mut x: Seat, note_: str) {
     x.notes = last_of(x.notes, NOTES)
 }
 /// A character of the game is speaking aloud: she does not speak over it.
-fn Seat.someone_speaks(x: Seat) -> bool needs { std.sys.Clock } {
-    for l in x.lines { if l.1 > mono() { return true } }
-    false
+fn Seat.someone_speaks(mut x: Seat) -> bool needs { std.sys.Clock } {
+    let now = mono()
+    let kept: Vec<(str, f64)> = []
+    for l in x.lines { if l.1 > now { kept.push(l.clone()) } }
+    x.lines = kept
+    x.lines.len() > 0
 }
 
 // --- the games port
@@ -308,7 +316,7 @@ pub fn S.game_news(mut s: S, a: App, may_talk: bool) -> Option<Trigger> needs { 
         return .Some(one)
     } }
     let .Some(l) = s.games.line.clone() else { return .None }
-    if s.seat() is .Some(x) { if x.someone_speaks() { return .None } }
+    if s.seat_at(s.games.seat) is .Some(i) { if s.games.seats[i].someone_speaks() { return .None } }
     s.games.line = .None
     if !may_talk || mono() > l.1 { return .None }
     s.games.told_at = mono()
