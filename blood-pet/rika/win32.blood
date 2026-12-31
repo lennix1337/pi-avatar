@@ -54,6 +54,11 @@ shareable extern service Sys {
     fn copy(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, smooth: i32, mut out: [u8]) -> i32 = "rk_win32_copy"
     fn look(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, mut out: [u8]) -> i32 = "rk_screen_look"
     fn look_close() = "rk_screen_close"
+    fn screen_pixels(x: i32, y: i32, w: i32, h: i32, have: i32, mut out: [u8]) -> i32 = "rk_screen_pixels"
+    fn taps() -> u32 = "rk_win32_taps"
+    fn glass_put(i: u32, x: i32, y: i32, w: i32, h: i32, px: [u8], alpha: f32, behind: u64) -> i32 = "rk_glass_put"
+    fn glass_drop(i: u32) = "rk_glass_drop"
+    fn glass_magnify(src: [u8], sw: i32, sh: i32, rim: [u8], mut out: [u8], pw: i32, cx: i32, cy: i32, r: i32) = "rk_glass_magnify"
     fn draws() = "rk_win32_draws"
     fn carry_cursor(x: i32, y: i32) -> i32 = "rk_win32_carry_cursor"
     fn window_do(window: u64, what: i32) -> i32 = "rk_win32_window_do"
@@ -371,6 +376,30 @@ pub fn glimpse(from: rika.Rect, size: (i32, i32)) -> Option<Vec<u8>> needs { Sys
 }
 
 pub fn stop_looking() needs { Sys } { Sys.look_close() }
+
+/// That piece of the screen as blue, green, red and alpha, never waiting for long: `win/look.cpp`. 0: not now; 1: as at
+/// the last call and `out` still has it (`have`); 2: copied into `out`.
+pub fn pixels(at: rika.Rect, have: bool, mut out: Vec<u8>) -> i32 needs { Sys } { Sys.screen_pixels(at.x, at.y, at.width, at.height, if have { 1 } else { 0 }, mut out) }
+
+/// Her panes over the desktop: `win/glass.c`.
+pub fn pane(slot: u32, at: rika.Rect, px: [u8], alpha: f32, behind: u64) needs { Sys } { let _ = Sys.glass_put(slot, at.x, at.y, at.width, at.height, px, alpha, behind) }
+pub fn pane_drop(slot: u32) needs { Sys } { Sys.glass_drop(slot) }
+
+/// `rim`, `wide` by `wide`, with `src` twice as large under it in the circle at `mid`.
+pub fn magnify(src: [u8], size: (i32, i32), rim: [u8], mut out: Vec<u8>, wide: i32, mid: (i32, i32), r: i32) needs { Sys } { Sys.glass_magnify(src, size.0, size.1, rim, mut out, wide, mid.0, mid.1, r) }
+
+/// What his hand did to the buttons and Esc, without a hook: whether a button is down, whether one was clicked since the
+/// last call, and whether Esc was pressed.
+pub fn taps() -> (bool, bool, bool) needs { Sys } {
+    let t = Sys.taps()
+    ((t & 1) != 0, (t & 2) != 0, (t & 4) != 0)
+}
+
+/// The window in front and where it is, cheap enough for every frame.
+pub fn front_spot() -> (u64, rika.Rect) needs { Sys } {
+    let front = his_window()
+    (front, window_extended_rect(front) ?? rika.Rect {})
+}
 
 pub fn draws() needs { Sys } { Sys.draws() }
 

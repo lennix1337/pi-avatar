@@ -68,6 +68,14 @@ pub fn front(l: Link) -> Option<rika.win32.FrontWindow> needs { rika.win32.Sys }
     if open(l) && !w.secret && !private(w.title, w.program) { .Some(move w) } else { .None }
 }
 
+/// She may read a piece of the screen as it is, or draw by what his pointer does: her eyes are open and the window in
+/// front, if any, is not private, asks no password and is no game. The desktop itself is none of these.
+pub fn may_see(l: Link) -> bool needs { rika.win32.Sys } {
+    if !open(l) { return false }
+    let .Some(w) = rika.win32.front_window() else { return true }
+    !w.secret && !w.game && !private(w.title, w.program)
+}
+
 /// Nobody is there: what changes on the screen is news to no one.
 pub fn set_alone(l: Link, alone: bool) { l.alone.store(alone, .Relaxed) }
 

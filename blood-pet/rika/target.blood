@@ -13,6 +13,8 @@ const MOST: i32 = 400
 const LONGEST_NAME: u64 = 4096
 /// An answer that nobody came for goes after so many other hunts.
 const MOST_ANSWERS: u64 = 8
+/// Places with the same words that are kept.
+const MOST_PLACES: u64 = 6
 
 @derive(Eq)
 pub enum Target {
@@ -48,7 +50,12 @@ pub fn Target.read(v: std.json.Value) -> Option<Target> {
 /// What is looked for off the thread that draws her: these words, or without any the window he works in.
 priv struct Ask { id: u64, text: Option<str> }
 
-priv struct Answers { last: u64 = 0, all: Vec<(u64, Option<rika.Rect>)> = [] }
+priv struct Answers {
+    last: u64 = 0
+    all: Vec<(u64, Vec<rika.Rect>)> = []
+    /// For the captures, which have no screen to read: where the words are.
+    pretend: Vec<rika.Rect> = []
+}
 
 /// Between the thread that draws her and `run`.
 pub struct Link {
@@ -57,6 +64,8 @@ pub struct Link {
 }
 
 pub fn Link.new() -> Link { Link { asks: std.sync.Channel.new(0), answers: std.sync.Mutex.new(Answers {}) } }
+/// Every text is found there from now on, the first one nearest to the pointer.
+pub fn Link.pretend(l: Link, places: [rika.Rect]) { l.answers.with { mut a => a.pretend = places.to_vec() } }
 /// `run` comes back soon after this.
 pub fn Link.stop(l: Link) { std.sync.Channel.close(l.asks) }
 pub fn Link.release(move l: Link) {
@@ -70,7 +79,8 @@ pub struct Hunt {
     priv to: Target
     /// The number of what was asked, until its answer is here.
     priv answer: Option<u64> = .None
-    priv found: Option<rika.Rect> = .None
+    /// Nearest to the pointer first.
+    priv found: Vec<rika.Rect> = []
 }
 
 pub enum Sight {
@@ -85,16 +95,18 @@ pub fn Hunt.new(move to: Target, hunts: Link) -> Hunt {
         .Window => .None
         _ => return Hunt { to }
     }
-    let id = hunts.answers.with { mut a =>
+    let (id, pretend) = hunts.answers.with { mut a =>
         a.last += 1
-        a.last
+        (a.last, a.pretend.clone())
     }
+    if to is .Text(_) && !pretend.is_empty() { return Hunt { to, found: pretend } }
     // When nobody is there to look, it is nowhere.
     let sent = hunts.asks.try_send(Ask { id, text }).is_ok()
     Hunt { to, answer: if sent { .Some(id) } else { .None } }
 }
 
-priv fn dot(x: i32, y: i32) -> Sight { .At(rika.Rect { x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }) }
+/// A place with no size of its own.
+pub fn dot(x: i32, y: i32) -> Sight { .At(rika.Rect { x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }) }
 
 /// `screen`: the one she is on.
 pub fn Hunt.look(mut h: Hunt, screen: rika.Rect, hunts: Link) -> Sight needs { rika.win32.Sys } {
@@ -104,10 +116,10 @@ pub fn Hunt.look(mut h: Hunt, screen: rika.Rect, hunts: Link) -> Sight needs { r
         _ => {}
     }
     if h.answer is .Some(id) {
-        let got: Option<Option<rika.Rect>> = hunts.answers.with { mut a =>
-            let r: Option<Option<rika.Rect>> = .None
+        let got: Option<Vec<rika.Rect>> = hunts.answers.with { mut a =>
+            let r: Option<Vec<rika.Rect>> = .None
             for i in 0..a.all.len() {
-                if a.all[i].0 == id { r = .Some(a.all[i].1) }
+                if a.all[i].0 == id { r = .Some(a.all[i].1.clone()) }
             }
             if r.is_some() { a.all.retain({ one => one.0 != id }) }
             r
@@ -116,8 +128,11 @@ pub fn Hunt.look(mut h: Hunt, screen: rika.Rect, hunts: Link) -> Sight needs { r
         h.found = found
         h.answer = .None
     }
-    if h.found is .Some(r) { .At(r) } else { .Nowhere }
+    if h.found.is_empty() { .Nowhere } else { .At(h.found[0]) }
 }
+
+/// Every place with what was looked for, the nearest first: only after `look` said `At`.
+pub fn Hunt.places(h: Hunt, first: rika.Rect) -> Vec<rika.Rect> { if h.found.is_empty() { [first] } else { h.found.clone() } }
 
 /// Looks for what is asked, until `Link.stop`. Three at once: a hunt that is slow does not keep the next one waiting.
 pub fn run(hunts: Link, eyes: rika.eyes.Link) needs { std.tasks.Tasks, Sys, rika.win32.Sys, rika.reading.Sys } {
@@ -134,39 +149,55 @@ pub fn run(hunts: Link, eyes: rika.eyes.Link) needs { std.tasks.Tasks, Sys, rika
 priv fn hunt(hunts: Link, eyes: rika.eyes.Link) needs { Sys, rika.win32.Sys, rika.reading.Sys } {
     loop {
         let ask = hunts.asks.recv() catch { _ => return }
-        let at: Option<rika.Rect> = match ask.text {
-            .Some(text) => if rika.eyes.front(eyes) is .Some(w) { find(w, text, hunts) } else { .None }
+        let at: Vec<rika.Rect> = match ask.text {
+            .Some(text) => if rika.eyes.front(eyes) is .Some(w) { nearest_first(find(w, text, hunts)) } else { [] }
             // By its title: that is where one takes a window.
-            .None => if rika.win32.front_window() is .Some(w) { .Some(rika.Rect { x: w.rect.x + w.rect.width / 2 - DOT, y: w.rect.y + DOT / 2, width: 2 * DOT, height: DOT }) } else { .None }
+            .None => if rika.win32.front_window() is .Some(w) { [rika.Rect { x: w.rect.x + w.rect.width / 2 - DOT, y: w.rect.y + DOT / 2, width: 2 * DOT, height: DOT }] } else { [] }
         }
         hunts.answers.with { mut a =>
             a.all.retain({ one => one.0 + MOST_ANSWERS > ask.id })
-            a.all.push((ask.id, at))
+            a.all.push((ask.id, at.clone()))
         }
     }
 }
 
+/// The places closest to his pointer come first.
+priv fn nearest_first(move places: Vec<rika.Rect>) -> Vec<rika.Rect> needs { rika.win32.Sys } {
+    let .Some(p) = rika.win32.cursor_position_px() else { return places }
+    let out: Vec<rika.Rect> = []
+    let far: Vec<f32> = []
+    for at in places {
+        let d = std.f32.hypot((at.x + at.width / 2 - p.0).to_f32(), (at.y + at.height / 2 - p.1).to_f32())
+        let i: u64 = 0
+        while i < far.len() && far[i] <= d { i += 1 }
+        far.insert(i, d) catch { _ => {} }
+        out.insert(i, at) catch { _ => {} }
+    }
+    out
+}
+
 /// Where these words are in a window: by the names the program gives its parts, else by its picture.
-priv fn find(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Option<rika.Rect> needs { Sys, rika.win32.Sys, rika.reading.Sys } {
+priv fn find(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Vec<rika.Rect> needs { Sys, rika.win32.Sys, rika.reading.Sys } {
     // Nothing asks a game itself.
     if !w.game {
-        if (by_name(w, text, hunts) ?? .None) is .Some(at) { return .Some(at) }
+        let named: Vec<rika.Rect> = by_name(w, text, hunts) ?? []
+        if !named.is_empty() { return named }
     }
-    if std.sync.Channel.is_closed(hunts.asks) { return .None }
+    if std.sync.Channel.is_closed(hunts.asks) { return [] }
     by_picture(w, text)
 }
 
 /// Windows said no: its own words for it.
 pub struct Refused { pub why: str }
 
-priv fn by_name(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Option<rika.Rect> needs { Sys } fails { Refused } {
+priv fn by_name(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Vec<rika.Rect> needs { Sys } fails { Refused } {
     let wanted = plain(text).len()
     let h = Sys.start(w.id, text, TREE_MS, MOST)
     if h == 0 { fail Refused { why: "sem memória" } }
     defer Sys.leave(h)
     let n: i32 = -1
     while n == -1 {
-        if std.sync.Channel.is_closed(hunts.asks) { return .None }
+        if std.sync.Channel.is_closed(hunts.asks) { return [] }
         n = Sys.wait(h, 50)
     }
     let buffer: Vec<u8> = Vec.filled(LONGEST_NAME, 0)
@@ -174,7 +205,8 @@ priv fn by_name(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Option<rik
         let len = Sys.why(h, mut buffer)
         fail Refused { why: std.text.from_utf8_lossy(buffer.view_of()[0..len.to_u64()]) }
     }
-    let best: Option<(u64, rika.Rect)> = .None
+    let best: u64 = std.u64.MAX
+    let found: Vec<rika.Rect> = []
     for i in 0..n {
         let r: [i32; 4] = [0; 4]
         let len: u64 = Sys.part(h, i, mut r, mut buffer).to_u64()
@@ -184,18 +216,28 @@ priv fn by_name(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Option<rik
         let more: u64 = if name > wanted { name - wanted } else { 0 }
         // A whole page or a paragraph that has the words in it says nothing of where they are.
         let fits = at.width > 2 && at.height >= 3 && at.height < 160 && at.x >= w.rect.x - 4 && at.right() <= w.rect.right() + 4 && at.y >= w.rect.y - 4 && at.bottom() <= w.rect.bottom() + 4
-        let better = if best is .Some(b) { more < b.0 } else { true }
-        if fits && more <= std.num.max<u64>(wanted, 6) && better { best = .Some((more, at)) }
+        if !fits || more > std.num.max<u64>(wanted, 6) || more > best { continue }
+        if more < best {
+            best = more
+            found.clear()
+        }
+        keep_place(mut found, at)
     }
-    if best is .Some(b) { .Some(b.1) } else { .None }
+    found
 }
 
-priv fn by_picture(w: rika.win32.FrontWindow, text: str) -> Option<rika.Rect> needs { rika.win32.Sys, rika.reading.Sys } {
+/// A part and the parts inside it are one place.
+priv fn keep_place(mut found: Vec<rika.Rect>, at: rika.Rect) {
+    if found.len() >= MOST_PLACES { return }
+    for r in found { if at.x < r.right() && r.x < at.right() && at.y < r.bottom() && r.y < at.bottom() { return } }
+    found.push(at)
+}
+
+priv fn by_picture(w: rika.win32.FrontWindow, text: str) -> Vec<rika.Rect> needs { rika.win32.Sys, rika.reading.Sys } {
     let size = (w.rect.width, w.rect.height)
-    let .Some(rgb) = rika.win32.grab(w.rect, size) else { return .None }
+    let .Some(rgb) = rika.win32.grab(w.rect, size) else { return [] }
     let lines = rika.reading.places(rgb, size)
-    let .Some(at) = among(lines, text) else { return .None }
-    .Some(rika.Rect { x: at.x + w.rect.x, y: at.y + w.rect.y, ..at })
+    [rika.Rect { x: at.x + w.rect.x, y: at.y + w.rect.y, ..at } for at in among(lines, text)]
 }
 
 /// Letters and digits alone, without accents.
@@ -216,11 +258,12 @@ priv fn plain(text: str) -> Vec<u32> {
     out
 }
 
-/// The words of a line that are the most like the wanted ones; a line that says little else wins.
-priv fn among(lines: Vec<Vec<(str, rika.Rect)>>, text: str) -> Option<rika.Rect> {
+/// The words of a line that are the most like the wanted ones; a line that says little else wins. After it, the other
+/// places where they are as well written.
+priv fn among(lines: Vec<Vec<(str, rika.Rect)>>, text: str) -> Vec<rika.Rect> {
     let wanted = plain(text)
     let slips: u64 = wanted.len() / 5
-    let best: Option<(f32, rika.Rect)> = .None
+    let all: Vec<(u64, f32, rika.Rect)> = []
     for line in lines {
         let words: Vec<Vec<u32>> = []
         let whole: u64 = 0
@@ -237,18 +280,21 @@ priv fn among(lines: Vec<Vec<(str, rika.Rect)>>, text: str) -> Option<rika.Rect>
                 let wrong = apart(run, wanted)
                 if run.is_empty() || wrong > slips { continue }
                 let cost: f32 = wrong.to_f32() * 0.5 + 1.0 - run.len().to_f32() / whole.to_f32()
-                let better = if best is .Some(b) { cost < b.0 } else { true }
-                if better {
-                    let a = line[from].1
-                    let b = line[to].1
-                    let top = std.num.min<i32>(a.y, b.y)
-                    let bottom = std.num.max<i32>(a.bottom(), b.bottom())
-                    best = .Some((cost, rika.Rect { x: a.x, y: top, width: b.right() - a.x, height: bottom - top }))
-                }
+                let a = line[from].1
+                let b = line[to].1
+                let top = std.num.min<i32>(a.y, b.y)
+                let bottom = std.num.max<i32>(a.bottom(), b.bottom())
+                all.push((wrong, cost, rika.Rect { x: a.x, y: top, width: b.right() - a.x, height: bottom - top }))
             }
         }
     }
-    if best is .Some(b) { .Some(b.1) } else { .None }
+    let found: Vec<rika.Rect> = []
+    if all.is_empty() { return found }
+    let best: u64 = 0
+    for i in 1..all.len() { if all[i].1 < all[best].1 { best = i } }
+    keep_place(mut found, all[best].2)
+    for one in all { if one.0 == all[best].0 { keep_place(mut found, one.2) } }
+    found
 }
 
 /// How many letters differ.
@@ -267,9 +313,10 @@ priv fn apart(a: [u32], b: [u32]) -> u64 {
     row[b.len()]
 }
 
-priv fn told(at: Option<rika.Rect>, w: rika.win32.FrontWindow) -> str {
-    let .Some(r) = at else { return "None" }
-    "Some(Rect { x: ${r.x - w.rect.x}, y: ${r.y - w.rect.y}, width: ${r.width}, height: ${r.height} })"
+priv fn told(at: [rika.Rect], w: rika.win32.FrontWindow) -> str {
+    if at.is_empty() { return "None" }
+    let r = at[0]
+    "Some(Rect { x: ${r.x - w.rect.x}, y: ${r.y - w.rect.y}, width: ${r.width}, height: ${r.height} }), ${at.len()} place(s)"
 }
 
 /// `--time-find title words`: how long each way takes in the window of that title, and where; never what it reads.
@@ -280,16 +327,16 @@ pub fn time(title: str, text: str) needs { Sys, rika.win32.Sys, rika.reading.Sys
     }
     let hunts = Link.new()
     let from = std.perf.now_ns()
-    let at = by_name(w, text, hunts) catch {
+    let at: Vec<rika.Rect> = by_name(w, text, hunts) catch {
         Refused { why } => {
             say(why)
-            .None
+            []
         }
     }
-    say("nomes: ${ms(from)} ms, ${told(at, w)}")
+    say("nomes: ${ms(from)} ms, ${told(at.view_of(), w)}")
     let then = std.perf.now_ns()
     let seen = by_picture(w, text)
-    say("imagem: ${ms(then)} ms, ${told(seen, w)}")
+    say("imagem: ${ms(then)} ms, ${told(seen.view_of(), w)}")
     Link.release(move hunts)
 }
 

@@ -93,6 +93,12 @@ pub fn her(c: rika.run.Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.li
 }
 
 fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer, pw: i32, ph: i32) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    // `RIKA_PAGE`: a screen for her to draw on, as raw blue, green, red and alpha of the size of the screen of the stories.
+    if std.sys.Env.var("RIKA_PAGE") is .Some(path) {
+        s.glass.page = std.sys.Fs.read(path) catch { _ => [] }
+        s.glass.page_size = (rika.scenes.SCENE_SCREEN.width, rika.scenes.SCENE_SCREEN.height)
+        if s.glass.page.len() != (s.glass.page_size.0 * s.glass.page_size.1 * 4).to_u64() { s.glass.page.clear() }
+    }
     if !rika.scenes.set(mut s, w, c.scene) { std.sys.Stdio.eprintln("no scene ${c.scene}") }
     // Alive to the end: the frame that is shown is the one after the last of the film.
     if !s.forced_preview { if s.pacer.tick(0.0) is .Render { dt_sec, .. } { let _ = s.step_animation(w, dt_sec, 0.0) } }
@@ -106,7 +112,42 @@ fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika
     let _ = r.render(mut s, w.lib, w.clothes)
     if c.measure_secs is .Some(n) { soak(c, mut s, w, mut r, n * 60) }
     let px: Vec<u8> = Vec.filled((pw * ph * 4).to_u64(), 0u8)
-    if rika.Host.read(mut px[0..px.len()]) == 0 || rika.ui.Paint.png(std.bytes.of_str(c.snap ?? ""), pw, ph, px) == 0 { std.sys.Stdio.eprintln("the picture was not written") }
+    let read = rika.Host.read(mut px[0..px.len()]) != 0
+    let (wide, tall) = (pw, ph)
+    if read && !s.glass.page.is_empty() {
+        px = on_screen(s, px, pw, ph)
+        wide = s.glass.page_size.0
+        tall = s.glass.page_size.1
+    }
+    if !read || rika.ui.Paint.png(std.bytes.of_str(c.snap ?? ""), wide, tall, px) == 0 { std.sys.Stdio.eprintln("the picture was not written") }
+}
+
+/// The whole screen as he would see it: the page, her marks, her, and what she holds over everything.
+priv fn on_screen(s: rika.live.State, her: [u8], w: i32, h: i32) -> Vec<u8> {
+    let (sw, sh) = s.glass.page_size
+    // Scrolled as far as the story said.
+    let out: Vec<u8> = Vec.filled(s.glass.page.len(), 0u8)
+    let row = (sw * 4).to_u64()
+    for y in 0..sh {
+        let from = std.num.clamp(y + s.glass.scrolled, 0, sh - 1).to_u64() * row
+        for i in 0..row { out[y.to_u64() * row + i] = s.glass.page[from + i] }
+    }
+    s.glass.each({ p => if !p.over { lay_over(mut out, sw, sh, p.px.view_of(), p.at, p.alpha) } })
+    lay_over(mut out, sw, sh, her, rika.Rect { x: s.view.canvas.x, y: s.view.canvas.y, width: w, height: h }, 1.0)
+    s.glass.each({ p => if p.over { lay_over(mut out, sw, sh, p.px.view_of(), p.at, p.alpha) } })
+    out
+}
+
+/// Premultiplied blue, green, red and alpha over what is there.
+priv fn lay_over(mut out: Vec<u8>, sw: i32, sh: i32, px: [u8], at: rika.Rect, alpha: f32) {
+    for y in std.num.max(at.y, 0)..std.num.min(at.bottom(), sh) {
+        for x in std.num.max(at.x, 0)..std.num.min(at.right(), sw) {
+            let from = (((y - at.y) * at.width + x - at.x) * 4).to_u64()
+            let to = ((y * sw + x) * 4).to_u64()
+            let under = 1.0 - px[from + 3].to_f32() / 255.0 * alpha
+            for c in 0..4u64 { out[to + c] = std.f32.min(px[from + c].to_f32() * alpha + out[to + c].to_f32() * under + 0.5, 255.0).to_u32().to_u8() }
+        }
+    }
 }
 
 /// Something happens to her every ten seconds: she changes size, speaks, makes a gesture.
