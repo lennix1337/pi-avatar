@@ -143,7 +143,7 @@ export default function inverno(kit) {
       Shoes: true, BootShaft: true, 
     },
     materials: {
-      Coat: { map: "coat", alpha: "OPAQUE", ...DEEP }, CoatInside: { map: "lining", twoSided: false, outline: 0, shade: "#a9a6d6" }, Sleeve: { map: "sleeve", alpha: "OPAQUE", twoSided: false, ...DEEP }, Belt: { map: "belt", alpha: "OPAQUE", ...DEEP }, Button: { map: "button", alpha: "OPAQUE", ...DEEP },
+      Coat: { map: "coat", alpha: "OPAQUE", ...DEEP }, CoatInside: { map: "lining", twoSided: false, outline: 0, behind: 0.022, shade: "#a9a6d6" }, Sleeve: { map: "sleeve", alpha: "OPAQUE", twoSided: false, ...DEEP }, Belt: { map: "belt", alpha: "OPAQUE", ...DEEP }, Button: { map: "button", alpha: "OPAQUE", ...DEEP },
       Fur: { map: "fur", alpha: "OPAQUE" }, Steel: { map: "steel", ...PALE_METAL }, Stone: { map: "stone", ...JEWEL, outlineColour: "#0e3f6e" },
       Scarf: { map: "scarf", alpha: "OPAQUE" }, ScarfEnd: { map: "scarfEnd" }, Hat: { map: "hat", alpha: "OPAQUE" }, Stockings: { map: "tights", alpha: "OPAQUE", twoSided: false, ...DEEP },
     },

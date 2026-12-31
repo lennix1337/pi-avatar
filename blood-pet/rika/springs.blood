@@ -25,7 +25,7 @@ const LONG_WEIGHT: f32 = 1.5
 const BETWEEN: f32 = 0.008
 const LACE: f32 = 0.3
 /// How much of the radius of a lock is hair that lies on cloth, and what is always between the two.
-const FLAT: (f32, f32) = (0.35, 0.010)
+const FLAT: (f32, f32) = (0.50, 0.012)
 /// Hair that ends over her chin goes with her head; from this far under it, it hangs by itself.
 const HANGS: f32 = 0.15
 /// What hangs behind her falls as a plumb line does, and her back holds it where it meets it. Only when she bows low does it go with her back, or it would
@@ -33,6 +33,10 @@ const HANGS: f32 = 0.15
 const LIES: (f32, f32) = (0.90, 0.60)
 /// How far a lock bends where it goes over what she wears, in radians.
 const OVER_BEND: f32 = 0.85
+/// What lies on her skirt lies on it up to so far past the joint of it that is nearest, in metres: a little before it there is only the hem, that falls.
+const HEM: f32 = -0.02
+/// How far over her train the middle of a lock is, in metres.
+const ON_TRAIN: f32 = 0.018
 /// How fast it comes back from there, in radians a second.
 const COMES_BACK: f32 = 0.6
 /// How much of its way along a thing that it touches it keeps.
@@ -42,16 +46,44 @@ const HOLDS: (f32, f32) = (0.012, 0.030)
 const IN_HAND: f32 = 0.002
 /// How much of its way out of what she wears a sleeve goes in one step. Her arm and her clothes may ask for two places: it settles between them.
 const YIELDS: f32 = 0.2
+/// And how much of its way along her arm: heavy cloth, that rubs on her sleeve.
+const SETTLES: f32 = 0.35
 /// How far a contact moves a lock, and a thread of a sleeve, in one step, in metres.
-const COMES_OUT: (f32, f32) = (0.008, 0.020)
+const COMES_OUT: (f32, f32) = (0.020, 0.020)
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
-/// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves. Its weight is little, because that curve hangs by itself.
+/// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves.
 const DRAWN: (f32, f32) = (0.8, 0.6)
-const DRAWN_WEIGHT: f32 = 0.12
+/// What a piece of such a lock weighs: the real gravity, 9.8 m/s2, in the units of the springs, which count metres for each step of a sixtieth.
+const WEIGHT: f32 = 0.163
+/// Going down a lock joint by joint, each would be endlessly heavier than the next, and what hangs from it would never pull at it: light as a ribbon. So each
+/// gets back this much of what it took to hold the next one, and with it all that hangs lower: Mueller, Kim and Chentanez, "Fast Simulation of
+/// Inextensible Hair and Fur", 2012, equation 9. The longer a lock, the heavier it hangs, and the later its tip follows.
+const PULLS: f32 = 0.92
+/// How much of the way that a joint goes apart from the one above it is lost in a step: hair rubs on hair. The air takes far less.
+const RUBS: f32 = 0.18
+/// And how much more the air takes the faster it goes: at a walk that is a tilt of ten degrees, and not a gale.
+const RUSH: f32 = 0.12
+/// How much of the way of the whole of her a lock is left behind by: with all of it a first step would throw it up behind her.
+const HAIR_LEFT: f32 = 0.32
+/// How much stiffer the long locks beside her face are than those on her back: they stay with it.
+const BESIDE: f32 = 4.0
+/// How much of what pushes them they give way to in a step.
+const FRONT_SETTLES: f32 = 0.30
+/// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
+/// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
+const TRAIN: f32 = 0.45
+const TRAIN_BEND: (f32, f32) = (2.2, 0.60)
+/// Cloth is wide: how much the air holds a train, at any speed and the faster it goes; and how much of `SPIN` it gets, for its own weight opens it already.
+const TRAIN_AIR: (f32, f32) = (0.07, 1.2)
+const TRAIN_SPIN: f32 = 0.12
+/// How much of the way out that it is drawn with is left at its hem.
+const TRAIN_FALLS: f32 = 0.25
+/// How much of her turn it makes with her, at the root and at the hem: left behind it would wind around her legs.
+const TRAIN_TURNS: (f32, f32) = (1.0, 0.85)
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
-const DRAWN_STIFF: (f32, f32) = (0.70, 0.18)
-const DRAWN_DRAG: (f32, f32) = (0.26, 0.16)
-const DRAWN_AIR: f32 = 0.18
+const DRAWN_STIFF: (f32, f32) = (0.30, 0.08)
+const DRAWN_DRAG: (f32, f32) = (0.02, 0.012)
+const DRAWN_AIR: f32 = 0.05
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
 /// The short locks that lie on her skull carry the long ones. They swing on it like something with a weight of its own: how far each joint bends, and how
@@ -61,7 +93,7 @@ const TOP_AIR: f32 = 0.22
 const SKULL_AT: V3 = V3 { x: 0.0, y: 0.09, z: -0.005 }
 /// Few locks are simulated and many are seen: beside each bone of a long lock there may be one that comes after it, so many seconds late at the root and
 /// at the tip. What is between the two bones comes later the more it has of the second: at rest a lock is one, and in motion it opens into threads.
-const LATE: (f32, f32) = (0.045, 0.130)
+const LATE: (f32, f32) = (0.030, 0.080)
 /// Walls are looked at four by four: a tip far from the ball around the four is far from each.
 const FOUR: u64 = 4
 /// How thick a wide sleeve is at the elbow, and how far from its cloth her hair stays, in metres.
@@ -78,8 +110,6 @@ const MAX_PUFFS: u64 = 12
 /// from her middle; the time it takes to follow, and the fastest that counts.
 const SPIN: f32 = 0.075
 const SPIN_LAG: f32 = 0.10
-/// And her long hair, at its tips: it flies out around her, and does not wind itself around her neck.
-const HAIR_SPIN: f32 = 0.030
 /// How much of her own turn her long hair makes with her, at the root and at the tip. All of the rest is left behind: with nothing of it her face would turn
 /// into the locks beside it.
 const HAIR_TURNS: (f32, f32) = (1.0, 0.72)
@@ -106,6 +136,8 @@ pub struct Joint {
     skull: f32 = 0.0
     /// Her chest, for what hangs behind her: it lies on her back when she bends.
     lean: u32
+    /// It comes down over her chest: her arms go by before it.
+    front: bool = false
     /// What lies on a skirt: the two places of it that are under this one, and how far over each it was drawn. It never goes in under them.
     under: [u32; 2]
     over: [f32; 2]
@@ -125,6 +157,10 @@ pub struct Joint {
     /// The most it bends from the joint before it: hair curves, it does not fold.
     bend: f32
     gravity: V3
+    /// For a long lock: what holds it in the curve it was drawn with against all the weight on it, seen from her feet. Without it that curve would hang straight.
+    holds: V3 = ZERO
+    /// It hangs from the joint before it, and pulls at that.
+    hangs: bool = false
     radius: f32
     /// Its colliders.
     first: u32
@@ -137,6 +173,8 @@ pub struct Joint {
     left: f32
     air: (f32, f32)
     spin: f32
+    /// For a skirt: where this place of it is at rest, from her hips.
+    hem: V3 = ZERO
     /// How much of her turn it makes with her.
     turns: f32 = 0.0
 }
@@ -165,6 +203,8 @@ pub struct SpringState {
     now: Vec<V3> = []
     /// How far each lock is let bend: what it lies on may ask for more than its own, and it comes back from there little by little.
     wide: Vec<f32> = []
+    /// How far what hangs from each joint pulls it in a step.
+    pulls: Vec<V3> = []
     /// Of a thread of a sleeve: where it was, as her arm sees it.
     from: Vec<V3> = []
     pending: f32 = 0.0
@@ -199,8 +239,8 @@ pub fn SpringState.blow(mut s: SpringState, at: V3, push: V3) {
 /// Which way she looks, without how far she nods or tilts: her hair hangs straight down from a head that bows.
 priv fn heading(q: Q) -> Q { if q.y * q.y + q.w * q.w < 0.0001 { Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } } else { Q { x: 0.0, y: q.y, z: 0.0, w: q.w }.unit() } }
 
-/// Out of her sleeves, which are cones from the elbow to the mouth.
-priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32) -> V3 {
+/// Out of her sleeves, which are cones from the elbow to the mouth. `to`: for a lock on her chest, the way to that: an arm goes by before it. ZERO for others.
+priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32, to: V3) -> V3 {
     let at = p
     for c in sleeves {
         let along = at.sub(c.0).dot(c.1) / std.f32.max(c.1.len2(), 0.000001)
@@ -208,7 +248,13 @@ priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32) -> V3 {
         let k = std.f32.clamp(along, 0.0, 1.0)
         let away = at.sub(c.0.add(c.1.scale(k)))
         let wide = (mix(SLEEVE_AT_ELBOW * size, c.2, k) + SLEEVE_ROOM * size) * std.f32.clamp((1.15 - along) / 0.15, 0.0, 1.0) * std.f32.clamp((along + 0.1) / 0.1, 0.0, 1.0)
-        if away.len2() < wide * wide { at = at.add(away.unit_or(Y).scale(wide - away.length())) }
+        if away.len2() >= wide * wide { continue }
+        let across = to.sub(c.1.scale(to.dot(c.1) / std.f32.max(c.1.len2(), 0.000001)))
+        if across.len2() > 0.09 {
+            let way = across.unit()
+            let ahead = away.dot(way)
+            at = at.add(way.scale(std.f32.sqrt(std.f32.max(ahead * ahead - away.len2() + wide * wide, 0.0)) - ahead))
+        } else { at = at.add(away.unit_or(Y).scale(wide - away.length())) }
     }
     at
 }
@@ -271,6 +317,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         st.now = Vec.filled(s.joints.len(), V3 {})
         st.before = Vec.filled(s.joints.len(), V3 {})
         st.wide = Vec.filled(s.joints.len(), 0.0)
+        st.pulls = Vec.filled(s.joints.len(), V3 {})
         st.from = Vec.filled(s.joints.len(), V3 {})
     }
     for i in 0..s.joints.len() {
@@ -374,9 +421,10 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let breeze = j.air.0 + j.air.1 * blow
                 let air = v3(0.45 + 0.8 * sin(wave) + 0.35 * sin(wave * 2.3 + 1.0), 0.35 * sin(wave * 1.4 + 2.0), 0.8 * sin(wave * 0.73 + 2.0)).scale(breeze)
                 if st.puffs.len() > 0 { air = air.add(pushed(st.puffs, st.head, head)) }
-                let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin))
+                let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin * (if j.drawn > 0.0 { TRAIN_SPIN } else { 1.0 })))
                 let going = st.now[k].sub(st.before[k])
                 let aim = axis
+                let held_up = ZERO
                 if j.drawn > 0.0 {
                     if j.root != held.0 || j.lean != held.1 {
                         let way = heading(turns[j.root.to_u64()])
@@ -388,9 +436,14 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         held = (j.root, j.lean, way)
                     }
                     aim = axis.lerp(held.2.turn(j.rest), j.drawn).unit_or(axis)
+                    held_up = held.2.turn(j.holds).scale(STEP).add(st.pulls[k])
+                    if j.hangs { going = going.lerp(st.now[k - 1].sub(st.before[k - 1]), RUBS) }
+                    st.pulls[k] = ZERO
                 }
-                tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(aim.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
+                tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(aim.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP)).add(held_up)
+                let falls = tip
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                if j.hangs { st.pulls[k - 1] = falls.sub(tip).scale(PULLS) }
                 // The joint first, then what it touches: the other way round each undoes the other, a frame apart.
                 if j.drawn > 0.0 { tip = held_in(head, axis, tip, std.f32.max(j.bend, st.wide[k]), length) }
                 if j.skull > 0.0 {
@@ -475,13 +528,25 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     for n in 0..2u64 {
                         if j.under[n] == NONE { continue }
                         let cloth = st.now[j.under[n].to_u64()]
-                        let out = level(cloth.sub(hips.0)).unit_or(front)
+                        // Off the cloth as it hangs: ahead of her when she stands, and up when it lies on her lap.
+                        let ahead = level(cloth.sub(hips.0)).unit_or(front)
+                        let runs = cloth.sub(world[s.joints[j.under[n].to_u64()].node.to_u64()].at()).unit_or(Y)
+                        // Past its hem there is nothing to lie on.
+                        let past = tip.sub(cloth).dot(runs) / scale
+                        if past > HEM { continue }
+                        let out = runs.cross(Y.cross(ahead)).unit_or(ahead)
+                        // Standing, her hair hangs before that cloth as it was drawn; sitting, it lies on it.
+                        if j.lean != NONE && runs.y < -0.8 { continue }
                         let short = j.over[n] * scale - tip.sub(cloth).dot(out)
-                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                        if short > 0.0 { tip = tip.add(out.scale(short * (1.0 - solid.grips))) }
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
-                if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale).sub(head).unit_or(axis).scale(length)) }
+                if solid.grips > 0.0 && j.spin == SPIN && j.drawn == 0.0 { tip = head.add(s.gripped(k, solid, hips, tip, scale).sub(head).unit_or(axis).scale(length)) }
+                if j.drawn > 0.0 && st.sleeves.len() > 0 {
+                    let off = off_sleeves(st.sleeves, tip, scale, if j.front { front.scale(-1.0) } else { ZERO })
+                    tip = head.add(off.sub(head).unit_or(axis).scale(length))
+                }
                 if j.drawn > 0.0 {
                     // What it touches bends it as far as it has to, and is remembered.
                     let bent = std.f32.acos(std.f32.clamp(axis.dot(tip.sub(head).unit_or(axis)), -1.0, 1.0))
@@ -489,7 +554,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = held_in(head, axis, tip, std.f32.max(j.bend, OVER_BEND), length)
                 } else {
                     // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
-                    let most = j.bend
+                    let most = j.bend + (if j.spin == SPIN { solid.grips * 0.6 } else { 0.0 })
                     if j.limb != NONE {
                         let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
                         most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
@@ -509,12 +574,17 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let push = tip.sub(alone)
                 if push.len2() > 0.0000000001 {
                     let way = push.unit()
-                    speed = speed.sub(way.scale(std.f32.min(speed.dot(way), 0.0))).scale(if j.limb != NONE { 0.0 } else { SLIDES })
+                    // It rubs on her, and she may be on her way: against the air she walks through it would be a brake.
+                    let goes_with = drift.scale(j.left / std.num.max<u64>(steps, 1).to_f32())
+                    let slides = speed.sub(goes_with)
+                    speed = slides.sub(way.scale(std.f32.min(slides.dot(way), 0.0))).scale(if j.limb != NONE { 0.0 } else { SLIDES }).add(goes_with)
                     // Neither is thrown out in one frame: what is deep in something comes out of it at the speed of a hand.
                     if steps == 1 {
                         let most = if j.limb != NONE { COMES_OUT.1 } else { COMES_OUT.0 }
                         let far = push.length()
-                        if far > most * scale { tip = alone.add(push.scale(most * scale / far)) }
+                        // A lock on her chest has an arm on its other side: it takes what both ask for a little at a time, and rests between them.
+                        let goes = if j.front { FRONT_SETTLES } else { 1.0 }
+                        tip = alone.add(push.scale(std.f32.min(goes, most * scale / std.f32.max(far, 0.000001))))
                         tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                     }
                 }
@@ -551,7 +621,13 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                             }
                         }
                     }
-                    st.from[k] = arm.inv().turn(tip.sub(at))
+                    let on_arm = arm.inv().turn(tip.sub(at))
+                    if steps > 0 && !fresh {
+                        // Seen from her arm, cloth goes only a part of the way in a step: between two places that hold it, it comes to rest.
+                        tip = head.add(at.add(arm.turn(st.from[k].lerp(on_arm, SETTLES))).sub(head).unit_or(axis).scale(length))
+                        on_arm = arm.inv().turn(tip.sub(at))
+                    }
+                    st.from[k] = on_arm
                 }
                 st.before[k] = tip.sub(speed)
                 st.now[k] = tip
@@ -574,13 +650,61 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         let way = leads.unit()
         let mine = if first || fresh { way } else { st.late[i].lerp(way, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
         let from = if l.over == NONE { world[node].at() } else { st.ends[l.over.to_u64()] }
-        if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch()).sub(from).unit_or(mine) }
+        if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch(), if s.joints[l.joint.to_u64()].front { front.scale(-1.0) } else { ZERO }).sub(from).unit_or(mine) }
         st.late[i] = mine
         st.ends[i] = from.add(mine.scale(length))
         let turn = Q.arc(way, mine).mul(turns[node])
         turns[l.node.to_u64()] = turn
         world[l.node.to_u64()] = M4.of(v3(1.0, 1.0, 1.0).scale(world[node].stretch()), turn, from)
     }
+}
+
+/// How far around her fingers the cloth that they hold goes with them, in metres.
+const GRIP_REACH: f32 = 0.26
+
+/// Where a place of her skirt is while her fingers hold it: the nearest of it goes with each hand, and what is around that a part of the way.
+priv fn Springs.gripped(s: Springs, k: u64, solid: rika.body.Solid, hips: (V3, Q), tip: V3, scale: f32) -> V3 {
+    let out = tip
+    let mine = s.joints[k].hem
+    for side in 0..2u64 {
+        let hand = solid.pinch(side)
+        let seen = hips.1.inv().turn(hand.sub(hips.0)).scale(1.0 / scale)
+        // The place that is nearest to that hand at rest: up and down counts less, for she lifts it.
+        let best = (9.0f32, ZERO)
+        for j in s.joints {
+            if j.spin != SPIN || j.drawn > 0.0 || j.hem.x * seen.x <= 0.0 { continue }
+            let far = level(j.hem.sub(seen)).length() + 0.6 * (j.hem.y - seen.y).abs()
+            if far < best.0 { best = (far, j.hem) }
+        }
+        let near = 1.0 - ramp(mine.far(best.1) / GRIP_REACH)
+        if near == 0.0 { continue }
+        let to = hips.0.add(hips.1.turn(mine.add(seen.sub(best.1).scale(near))).scale(scale))
+        out = out.lerp(to, near * solid.grips)
+    }
+    out
+}
+
+/// The threads of her skirt and of her wide sleeves as they hang now. `world`: her bones.
+pub fn Springs.threads(s: Springs, st: SpringState, nodes: [rika.vrm.VrmNode], world: [M4]) -> Vec<rika.shield.Thread> {
+    let out: Vec<rika.shield.Thread> = []
+    if st.now.len() != s.joints.len() { return out }
+    for i in 0..s.joints.len() {
+        let j = s.joints[i]
+        if j.limb == NONE && j.spin != SPIN { continue }
+        // The next joint of the same thread hangs from this one.
+        let goes_on = i > 0 && !out.is_empty() && nodes[j.node.to_u64()].parent == s.joints[i - 1].node
+        if !goes_on {
+            let one = rika.shield.Thread { tube: if j.limb == NONE { 0 } else if j.way > 0.0 { 1 } else { 2 }, count: 1 }
+            one.at[0] = world[j.node.to_u64()].at()
+            out.push(one)
+        }
+        let k = out.len() - 1
+        let n = out[k].count
+        if n < 7 { out[k].at[n] = st.now[i]; out[k].count = n + 1 }
+        // Past the mouth of a sleeve there is lace.
+        if j.mouth { out[k].at[n + 1] = st.now[i].add(st.now[i].sub(out[k].at[n - 1]).scale(LACE)); out[k].count = n + 2 }
+    }
+    out
 }
 
 /// How deep what she wears is in her, this frame: her collar in her head, her sleeves in her hands.
@@ -628,6 +752,18 @@ priv fn rest_of(nodes: [rika.vrm.VrmNode], node: u32, p: V3) -> V3 {
 }
 
 /// What holds the first bone of a lock: past the locks on her skull it is her head.
+/// The bone above `node` that carries `other` too.
+priv fn carries(nodes: [rika.vrm.VrmNode], node: u32, other: u32) -> u32 {
+    let up = nodes[node.to_u64()].parent
+    while up != NONE {
+        let k = other
+        while k != NONE && k != up { k = nodes[k.to_u64()].parent }
+        if k == up { return up }
+        up = nodes[up.to_u64()].parent
+    }
+    NONE
+}
+
 priv fn holder(nodes: [rika.vrm.VrmNode], tops: [u64], node: u64) -> u32 {
     let up = nodes[node].parent
     for _ in tops {
@@ -765,7 +901,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 first: first.to_u32()
                 last: upto.to_u32()
                 phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
-                left: if hair { 0.8 } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
+                left: if hair { HAIR_LEFT } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
                 loose: if hair || ribbon { 0.35 + 0.65 * tip } else if collar { 0.0 } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
@@ -793,28 +929,40 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             continue
         }
         // Whose bones are turned at rest keeps the old way: its head would not say where it looks.
-        if ((hair && long > 0.0) || ribbon) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
+        let train = false
+        if skirt && js.len() > 2 && out.joints.len() + 1 >= js.len() {
+            let first = out.joints[out.joints.len() - (js.len() - 1)]
+            let end = out.joints[out.joints.len() - 1]
+            let (from, to) = (rest_of(nodes, first.node, rika.ZERO), rest_of(nodes, end.node, end.tail))
+            train = from.y - to.y > TRAIN && to.z < -0.05
+        }
+        if ((hair && long > 0.0) || ribbon || train) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
             let from = out.joints.len() - (js.len() - 1)
-            let root = holder(nodes, tops, out.joints[from].node.to_u64())
+            let root = if train { carries(nodes, out.joints[from].node, crown) } else { holder(nodes, tops, out.joints[from].node.to_u64()) }
             if root != NONE && upright(nodes, root) {
                 let neck = nodes[root.to_u64()].parent
                 // What hangs from her head falls on her back.
                 let chest = if (behind || (ribbon && root == crown)) && neck != NONE { nodes[neck.to_u64()].parent } else { NONE }
                 for i in from..out.joints.len() {
                     let down = if last > 0.0 { (i - from).to_f32() / last } else { 0.0 }
-                    let own = if ribbon { out.joints[i].stiffness } else { out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down) }
+                    let own = if ribbon || train { out.joints[i].stiffness } else { out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down) }
                     let j = out.joints[i]
                     j.root = root
                     j.lean = chest
+                    j.front = hair && !behind
                     j.rest = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, j.node, rika.ZERO)).unit()
+                    // It is drawn wide, to be cut; it hangs closer, and the more the lower.
+                    if train { let left = mix(1.0, TRAIN_FALLS, down); j.rest = v3(j.rest.x * (0.5 + 0.5 * left), j.rest.y, j.rest.z * left).unit() }
                     j.drawn = mix(DRAWN.0, DRAWN.1, down) * (if hair { std.f32.min(long * 3.0, 1.0) } else { 1.0 })
-                    j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
+                    j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down) * (if hair && !behind { BESIDE } else { 1.0 })
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
-                    j.rush = 5.0
-                    if hair { j.spin = HAIR_SPIN * down; j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
+                    j.rush = RUSH
+                    if hair { j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
                     if i > from { j.bend = DRAWN_BEND }
-                    j.gravity = v3(0.0, -DRAWN_WEIGHT, 0.0)
+                    if train { j.bend = if i > from { TRAIN_BEND.1 } else { TRAIN_BEND.0 }; j.drag = TRAIN_AIR.0; j.rush = TRAIN_AIR.1; j.turns = mix(TRAIN_TURNS.0, TRAIN_TURNS.1, down) }
+                    j.gravity = v3(0.0, -WEIGHT, 0.0)
+                    j.hangs = i > from
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
                     if ribbon && root != crown {
                         // From the middle of her, not from her hips' own place in the file: a sash goes all around.
@@ -833,10 +981,42 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     }
                     out.joints[i] = j
                 }
+                // From the tip up: what pulls at each joint as it was drawn, and so what has to hold it there.
+                let below = ZERO
+                for n in 0..out.joints.len() - from {
+                    let i = out.joints.len() - 1 - n
+                    let j = out.joints[i]
+                    let all = j.gravity.add(j.rest.scale(j.stiffness)).add(below)
+                    let along = all.dot(j.rest)
+                    out.joints[i].holds = j.rest.scale(along).sub(all)
+                    below = j.rest.scale(along * PULLS)
+                }
             }
         }
         if cloth { let last = tubes.len() - 1; tubes[last].1 = out.joints.len() }
         if behind { let last = locks.len() - 1; locks[last].1 = out.joints.len() }
+    }
+    for i in 0..out.joints.len() {
+        let j = out.joints[i]
+        if j.spin != SPIN { continue }
+        let hips = carries(nodes, j.node, crown)
+        if hips != NONE { out.joints[i].hem = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, hips, rika.ZERO)) }
+    }
+    // Her hair behind lies on her train, wherever that hangs.
+    for l in locks {
+        for a in l.0..l.1 {
+            let at = rest_of(nodes, out.joints[a].node, out.joints[a].tail)
+            for n in 0..2u64 {
+                let best = 0.20f32
+                for k in 0..out.joints.len() {
+                    if out.joints[k].spin != SPIN || out.joints[k].drawn == 0.0 || (n == 1 && k.to_u32() == out.joints[a].under[0]) { continue }
+                    let far = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(at)
+                    if far < best { best = far; out.joints[a].under[n] = k.to_u32() }
+                }
+                if out.joints[a].under[n] == NONE { break }
+                out.joints[a].over[n] = ON_TRAIN
+            }
+        }
     }
     for i in 0..locks.len() {
         for a in locks[i].0..locks[i].1 {

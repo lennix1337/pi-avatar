@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "rk_utf.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -49,19 +50,6 @@ const char *const NO_DEVICE = "The requested audio device is not available. It m
 const char *const INVALIDATED = "The stream configuration is no longer valid and must be rebuilt.";
 const char *const UNSUPPORTED = "The requested stream configuration is not supported by the device.";
 
-std::string narrow(const wchar_t *w) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    std::string s(n > 1 ? n - 1 : 0, 0);
-    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
-    return s;
-}
-std::wstring wide(const uint8_t *s, size_t len) {
-    if (!s || !len) return L"";
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, nullptr, 0);
-    std::wstring w(n > 0 ? n : 0, 0);
-    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, &w[0], n);
-    return w;
-}
 std::string sanitize_field(std::string s) {
     for (char &c : s) {
         if (c == '\t' || c == '\r' || c == '\n') c = ' ';
@@ -70,7 +58,7 @@ std::string sanitize_field(std::string s) {
 }
 std::string friendly_name(IMMDevice *d) {
     ComPtr<IPropertyStore> store; PROPVARIANT v; PropVariantInit(&v); std::string s = "?";
-    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = narrow(v.pwszVal);
+    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = rk_utf16_z_to_string(v.pwszVal);
     PropVariantClear(&v);
     return s;
 }
@@ -78,7 +66,7 @@ std::string friendly_name(IMMDevice *d) {
 std::string why(const char *what, HRESULT h) {
     wchar_t *text = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, (DWORD)h, 0, (wchar_t *)&text, 0, nullptr);
-    std::string s = text ? narrow(text) : "";
+    std::string s = rk_utf16_z_to_string(text);
     LocalFree(text);
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     return std::string(what) + ": " + s + " (os error " + std::to_string((long)h) + ")";
@@ -426,7 +414,7 @@ extern "C" {
 int32_t rk_audio_has_output(const uint8_t *id, size_t n) {
     Com com(COINIT_APARTMENTTHREADED);
     bool pinned = false;
-    return resolve_device(eRender, wide(id, n), pinned) != nullptr;
+    return resolve_device(eRender, rk_utf8_to_wstring(id, n), pinned) != nullptr;
 }
 void rk_audio_silence(int32_t on) { silenced.store(on != 0, std::memory_order_relaxed); }
 void rk_audio_volume(float gain) {
@@ -436,7 +424,7 @@ void rk_audio_volume(float gain) {
 /// Why the last stream did not open.
 uint32_t rk_audio_error(uint8_t *out, size_t room) { std::lock_guard<std::mutex> hold(heard_lock); return give(last_error, out, room); }
 
-int32_t rk_audio_out_open(uint32_t rate, const uint8_t *id, size_t n) { return open(speaker, eRender, rate, wide(id, n)); }
+int32_t rk_audio_out_open(uint32_t rate, const uint8_t *id, size_t n) { return open(speaker, eRender, rate, rk_utf8_to_wstring(id, n)); }
 /// What Windows had already buffered is not heard.
 void rk_audio_out_close(void) { delete speaker; speaker = nullptr; }
 int32_t rk_audio_out_broken(void) { return speaker && speaker->broken; }
@@ -460,7 +448,7 @@ int64_t rk_audio_voice_time(void) { std::lock_guard<std::mutex> hold(voice_lock)
 
 int32_t rk_audio_in_open(const uint8_t *id, size_t n) {
     { std::lock_guard<std::mutex> hold(heard_lock); heard.clear(); }
-    return open(microphone, eCapture, 0, wide(id, n));
+    return open(microphone, eCapture, 0, rk_utf8_to_wstring(id, n));
 }
 void rk_audio_in_close(void) {
     delete microphone; microphone = nullptr;
@@ -491,7 +479,7 @@ uint32_t rk_audio_devices(int32_t capture, uint8_t *out, size_t room) {
         if (FAILED(list->Item(i, &d)) || !d) continue;
         LPWSTR raw_id = nullptr;
         if (FAILED(d->GetId(&raw_id)) || !raw_id) continue;
-        std::string id = sanitize_field(narrow(raw_id));
+        std::string id = sanitize_field(rk_utf16_z_to_string(raw_id));
         CoTaskMemFree(raw_id);
         if (id.empty()) continue;
         s += id + "\t" + sanitize_field(friendly_name(d.Get())) + "\n";

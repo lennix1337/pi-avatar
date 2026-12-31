@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <cstring>
+#include "rk_utf.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -32,14 +33,6 @@ void let_go(Search* s) {
         if (s->done) CloseHandle(s->done);
         delete s;
     }
-}
-
-std::string utf8(const wchar_t* w, int n) {
-    std::string out;
-    int len = n > 0 ? WideCharToMultiByte(CP_UTF8, 0, w, n, nullptr, 0, nullptr, nullptr) : 0;
-    out.resize(len);
-    if (len > 0) WideCharToMultiByte(CP_UTF8, 0, w, n, &out[0], len, nullptr, nullptr);
-    return out;
 }
 
 #define TRY(call) do { HRESULT hr_ = (call); if (FAILED(hr_)) return hr_; } while (0)
@@ -84,7 +77,7 @@ HRESULT look(Search* s) {
         BSTR name = nullptr;
         TRY(one->get_CachedName(&name));
         Part p;
-        p.name = utf8(name, (int)SysStringLen(name));
+        p.name = rk_utf16_to_string(name, (int)SysStringLen(name));
         SysFreeString(name);
         TRY(one->get_CachedBoundingRectangle(&p.at));
         s->parts.push_back(std::move(p));
@@ -110,9 +103,7 @@ extern "C" unsigned long long rk_target_start(unsigned long long window, const u
     s->window = (HWND)(uintptr_t)window;
     s->ms = ms;
     s->most = most;
-    int n = len ? MultiByteToWideChar(CP_UTF8, 0, (const char*)text, (int)len, nullptr, 0) : 0;
-    s->text.resize(n);
-    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, (const char*)text, (int)len, &s->text[0], n);
+    s->text = rk_utf8_to_wstring(text, len);
     s->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE thread = s->done ? CreateThread(nullptr, 0, body, s, 0, nullptr) : nullptr;
     if (!thread) {
@@ -145,7 +136,7 @@ extern "C" unsigned rk_target_why(unsigned long long h, unsigned char* text, siz
     int n = (int)FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, (DWORD)s->result, 0, w, 480, nullptr);
     while (n > 0 && w[n - 1] <= L' ') n--;
     n += swprintf(w + n, 512 - n, L" (0x%08X)", (unsigned)s->result);
-    std::string out = utf8(w, n);
+    std::string out = rk_utf16_to_string(w, n);
     size_t len = out.size() < room ? out.size() : room;
     memcpy(text, out.data(), len);
     return (unsigned)len;

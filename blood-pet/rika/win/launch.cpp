@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include "rk_utf.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -31,11 +32,8 @@ template <class F> void apart(F work) {
 bool named(IShellItem *item, SIGDN kind, std::string &s) {
     wchar_t *w = nullptr;
     if (FAILED(item->GetDisplayName(kind, &w))) return false;
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    s.assign(n > 0 ? n : 1, 0);
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    s = rk_utf16_z_to_string(w);
     CoTaskMemFree(w);
-    s.resize(s.size() - 1);
     return true;
 }
 
@@ -45,9 +43,8 @@ extern "C" {
 
 /// Above 32 is how the shell says yes.
 int32_t rk_launch_open(const uint8_t *target, size_t n) {
-    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, (const char *)target, (int)n, nullptr, 0), 0);
+    std::wstring w = rk_utf8_to_wstring(target, n);
     if (w.empty()) return 0;
-    MultiByteToWideChar(CP_UTF8, 0, (const char *)target, (int)n, &w[0], (int)w.size());
     bool ok = false;
     apart([&] { ok = (intptr_t)ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32; });
     return ok;
