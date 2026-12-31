@@ -330,7 +330,7 @@ const CLIPS = {
   ...actions(pose, { seated }),
   ...crew(pose),
   ...sits(seated),
-  sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 30, 6, 11], [3.4, 33, 7, 13], [6.2, 36, 7, 15], [6.9, 29, 5, 10], [8.4, 31, 6, 11]], torso: [[0, 13, 5, 7], [5, 15, 5, 8], [7, 13, 5, 7]] }), 5, 2) },
+  sleep: { kind: "rest", loop: true, emotions: [], weight: 0, in: 1.2, out: 0.8, make: () => breathe(seated(10, { look: [[0, 4, 5, 18], [3.4, 8, 6, 20], [6.2, 12, 6, 21], [6.9, 2, 4, 18], [8.4, 5, 5, 19]], torso: [[0, 6, 4, 6], [5, 9, 4, 7], [7, 5, 4, 6]] }), 5, 2.6), eyes: [[0, 1, 1], [10, 1, 1]] },
 };
 
 function walk(m, k) { M.amplitude(m, ["leftUpperArm", "rightUpperArm"], k); M.add(m, { leftUpperArm: [0, 0, 5], rightUpperArm: [0, 0, -5] }); return fingers(narrow(m, 1, 0.008), {}); }
