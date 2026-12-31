@@ -54,7 +54,7 @@ pub fn her(c: rika.run.Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.li
     let (work, scale) = rika.win32.primary_work_area()
     let start = rika.live.Start { headless: true, test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale }
     let s = rika.live.State.new(start, poses.clone(), figure, w)
-    let stream = rika.stream.Stream.new(rika.config.Stage { big: true }, figure)
+    let stream = rika.stream.Stream.new(rika.config.Stage { mode: .Big }, figure)
     let size = if c.scene == "fit" { stream.canvas_size(rika.scenes.SCENE_SCREEN.height.to_f32(), 1.0) } else if c.scene.starts_with("big-") {
         let screen = rika.stream.Screen { bounds: rika.scenes.SCENE_SCREEN, work: rika.scenes.SCENE_SCREEN, scale: 1.0 }
         stream.glide(10.0, screen)

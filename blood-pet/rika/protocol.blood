@@ -221,7 +221,7 @@ pub enum Incoming {
     /// He asked for a program or a site.
     Launch(u64, rika.launch.Launch)
     /// Large, or her usual size.
-    Size(u64, bool)
+    Size(u64, rika.config.Mode)
     /// What she has understood of him so far.
     Hearing(str)
     /// What to do to the window he works in.
@@ -680,9 +680,8 @@ pub fn parse_line(line: str, lib: rika.motion.Library) -> Option<Incoming> needs
         "trick" => .Some(Incoming.Trick(whole(v, "id")?, rika.pet_state.Trick.read(string(v, "name")?)?))
         "file" => .Some(Incoming.File(whole(v, "id")?, rika.parcel.Errand.read(string(v, "do")?)?))
         "hush" => .Some(Incoming.Hush(std.f64.clamp(real(v, "for")?, 0.0, 90_000.0).to_f32()))
-        "size" => match string(v, "do")? {
-            "big" => .Some(Incoming.Size(whole(v, "id")?, true))
-            "small" => .Some(Incoming.Size(whole(v, "id")?, false))
+        "size" => match rika.config.Mode.read(string(v, "do")?) {
+            .Some(mode) => .Some(Incoming.Size(whole(v, "id")?, mode))
             _ => .None
         }
         "hearing" => .Some(Incoming.Hearing(string(v, "text")?))

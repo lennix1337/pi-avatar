@@ -102,18 +102,21 @@ fn talk(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, fr
     }
 }
 
-fn stage(mut s: rika.live.State, big: bool, size: f32) needs { std.sys.Env } {
+/// `size`: of the screen in the big mode, of the work area in the medium one.
+fn stage(mut s: rika.live.State, mode: rika.config.Mode, size: f32) needs { std.sys.Env } {
     let scale = std.num.parse_f64(env("RIKA_SCALE")) ?? 1.0
     s.scale = scale
     s.screen = rika.stream.Screen { bounds: SCENE_SCREEN, work: SCENE_WORK, scale }
-    s.pet.set_environment(SCENE_WORK, scale)
-    s.stream = rika.stream.Stream.new(rika.config.Stage { big, size, at: .None }, s.stream.figure)
+    let how = rika.config.Stage { mode }
+    if mode is .Medium { how.stands = size } else { how.size = size }
+    s.stream = rika.stream.Stream.new(how, s.stream.figure)
+    s.ground(SCENE_WORK, scale)
     s.stream.glide(10.0, s.screen)
     s.view = s.stream.view(s.screen, (1280.0, 1440.0))
 }
 
 fn big(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, frames: u64) needs { std.sys.Host } {
-    stage(mut s, true, 0.45)
+    stage(mut s, .Big, 0.45)
     // Only the frame, so that the texts can be read.
     s.view.canvas = s.view.frame
     s.view.stand = (s.view.frame.width.to_f32() * 0.5, s.view.frame.height.to_f32())
@@ -139,8 +142,8 @@ fn lip_track() -> Vec<[f32; 5]> {
     track
 }
 
-/// The whole window, to check that nothing is cut. `RIKA_FIT` is `mode size kind name seconds`,
-/// as in `big 0.45 gesture wave 0.8`. Prints the area she may draw on.
+/// The whole window, to check that nothing is cut. `RIKA_FIT` is `mode size kind name seconds`, as in
+/// `big 0.45 gesture wave 0.8`; the mode is `small`, `medium`, `big` or how far from small to big. Prints the area she may draw on.
 fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
     let what = env("RIKA_FIT")
     if what.len() == 0 { what = "big 0.45 pose idle 1" }
@@ -149,7 +152,7 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
     let (mode, kind, name) = (part[0].clone(), part[2].clone(), part[3].clone())
     let size = (std.num.parse_f64(part[1]) ?? 0.45).to_f32()
     let seconds = (std.num.parse_f64(part[4]) ?? 1.0).to_f32()
-    stage(mut s, mode == "big", size)
+    stage(mut s, rika.config.Mode.read(mode) ?? .Small, size)
     if (try std.num.parse_f64(mode)).ok() is .Some(mix) {
         s.stream.halfway(mix.to_f32())
         s.view = s.stream.view(s.screen, (1280.0, 1440.0))
@@ -186,7 +189,7 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
     let mix = s.stream.mix()
     s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
     let (x, y, rw, rh) = s.view.region()
-    std.sys.Stdio.eprintln("region $x $y $rw $rh")
+    std.sys.Stdio.eprintln("region $x $y $rw $rh canvas ${s.view.canvas.x} ${s.view.canvas.y}")
 }
 
 /// `RIKA_STUNT` is `how pixels from`, as in `pillar 700 60`: the way up to an edge that high over her floor, on a window
@@ -248,6 +251,8 @@ fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64)
 /// The pet as it runs, from its first frame, with something happening at 0.5 s.
 fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
     let (x, y) = s.pet.anchor()
+    // His hand takes her as far up her body whatever her size.
+    let grown = s.pet.scale().to_f32() / s.scale.to_f32()
     let self_at = (0i32, 0i32)
     // `lines`: what a file says, `seconds json` in each line; `RIKA_STUNT` seats her first, `RIKA_WINDOW` puts a window there.
     let said: Vec<(f32, str)> = []
@@ -286,7 +291,10 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
             "go-right" | "go-left" | "go-edge" => {
                 if i == 6 {
                     let gait = env("RIKA_WALK")
-                    let (at, facing) = match story { "go-right" => (900.0f32, 1i8), "go-left" => (1300.0f32, -1i8), _ => (1900.0f32, 1i8) }
+                    // By the right end of her floor, wherever that is for her size.
+                    let (_, lo, hi) = s.pet.floor()
+                    let (at, facing) = match story { "go-right" => (900.0f32, 1i8), "go-left" => (1300.0f32, -1i8), _ => (hi - 440.0, 1i8) }
+                    at = std.f32.clamp(at, lo, hi)
                     s.pet.show_walk(at, if gait.len() > 0 { gait } else { "stroll" }, facing, if story == "go-edge" { 3000.0 } else { 260.0 })
                 }
             }
@@ -298,7 +306,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                     if n.len() != 4 { return }
                     rika.sofa.pretend(w.sofa, rika.sofa.Scene { game: false, rect: rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }, full: scene.contains("full"), wanted: true })
                     if scene.contains("right") { s.couch.pretend_right() }
-                    s.pet.set_environment(s.floor_of(w, s.screen), 1.0)
+                    s.ground(s.floor_of(w, s.screen), 1.0)
                 } else {
                     let window = env("RIKA_WINDOW")
                     if i == 0 && window.len() > 0 {
@@ -378,8 +386,8 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                     // Still, a slow way to the right, shaken, still again.
                     let t = (i - 12).to_f32() / 60.0
                     let along = if t < 1.0 { 0.0f32 } else if t < 2.0 { 300.0 * (t - 1.0) } else { 300.0 + 170.0 * rika.sin((std.f32.min(t, 4.5) - 2.0) * 7.0) }
-                    if i == 12 { s.pet.start_drag(x, y - 200.0) }
-                    s.pet.move_drag(x + along, y - 500.0)
+                    if i == 12 { s.pet.start_drag(x, y - 200.0 * grown) }
+                    s.pet.move_drag(x + along, y - 200.0 * grown - 300.0)
                 }
             }
             // He types where she stands; or he works elsewhere and then reaches for something behind her.
@@ -388,8 +396,8 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                 if i == 0 { self_at = (x.to_i32(), y.to_i32()) }
                 let types = story == "type"
                 let typing = i % 6 == 0 && (i >= 60 && story != "reach" || i < 90 && story == "reach")
-                let cursor = if story == "reach" && i >= 120 { (self_at.0, self_at.1 - 90) } else { (200i32, 300i32) }
-                let caret: Option<rika.Rect> = if types { .Some(rika.Rect { x: self_at.0, y: self_at.1 - 60, width: 2, height: 18 }) } else { .None }
+                let cursor = if story == "reach" && i >= 120 { (self_at.0, self_at.1 - (90.0 * grown).to_i32()) } else { (200i32, 300i32) }
+                let caret: Option<rika.Rect> = if types { .Some(rika.Rect { x: self_at.0, y: self_at.1 - (60.0 * grown).to_i32(), width: 2, height: 18 }) } else { .None }
                 let before = if s.pretend is .Some(l) { l.input } else { 0u32 }
                 s.pretend = .Some(rika.sense.Look { cursor, input: before + if typing { 1 } else { 0 }, front: .Some(if story == "read" { rika.Rect { x: self_at.0 - 600, width: 1200, ..SCENE_WORK } } else { SCENE_WORK }), caret })
             }
@@ -444,7 +452,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
             "poke" => { if i == 30 { s.touch(w.lib, "poke_head") } }
             "double" => { if i == 30 { s.touch(w.lib, "poke_double") } }
             "drag" => {
-                if i == 30 { s.pet.start_drag(x, y - 100.0) } else if i > 30 && i <= 150 { s.pet.move_drag(x - (i - 30).to_f32(), y - 100.0 - (i - 30).to_f32() * 1.5) } else if i == 151 {
+                if i == 30 { s.pet.start_drag(x, y - 100.0 * grown) } else if i > 30 && i <= 150 { s.pet.move_drag(x - (i - 30).to_f32(), y - 100.0 * grown - (i - 30).to_f32() * 1.5) } else if i == 151 {
                     let none: Vec<rika.pet_state.WindowCandidate> = []
                     s.pet.end_drag_with_candidates(none)
                 }

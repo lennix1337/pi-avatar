@@ -173,7 +173,7 @@ priv fn go_to(mut s: rika.live.State, lib: rika.motion.Library, thing: rika.Rect
     let switching = s.stream.switching()
     // Large, she shows it from where he put her.
     if switching { return .Going(false) }
-    if s.stream.stage.big { return .There }
+    if s.is_big() { return .There }
     if s.pet.is_stepping_aside() || !s.pet.can_move() { return if t < GO_SEC { .Going(false) } else { .Nowhere } }
     approach(mut s.pet, s.sense, s.scale.to_f32(), thing, how == .Touch, tries < TRIES)
 }
