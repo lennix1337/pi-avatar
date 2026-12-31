@@ -1181,6 +1181,8 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
     let s = rika.vrm.RigScratch {}
     let (sums, worst, count) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32), 0.0f32)
     let by: [f32; 5] = [0.0; 5]
+    let (before, after): (Vec<(rika.V3, rika.V3)>, Vec<(rika.V3, rika.V3)>) = ([], [])
+    let (jumps, points, leap) = (0u64, 0u64, 0.0f32)
     let names: Vec<str> = []
     if only.is_empty() { lib.names.for_each { name, _ => names.push(name.clone()) } }
     for name in only { names.push(name.clone()) }
@@ -1200,9 +1202,20 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
             let hips = m.bones[HIPS].node.to_u64()
             let stands = m.body.stand(m, s)
             m.hair.step(m.nodes, s.draped, (s.world[hips].at(), s.turns[hips]), stands, mut swings, mut s.world, mut s.turns, 1.0 / 60.0, rika.ZERO, .None)
+            m.lay(stands, swings, s.world, mut under)
+            if k % 30 == 28 && k + 1 != n { m.hair_moved(s.world, mut skins, under, mut before) }
             if k % 30 != 29 && k + 1 != n { continue }
             let was = m.hair_in_cloth(s.world, mut skins, [])
-            m.lay(stands, swings, s.world, mut under)
+            if k % 30 == 29 {
+                m.hair_moved(s.world, mut skins, under, mut after)
+                // What the lock itself did not do in that frame.
+                for v in 0..std.num.min(before.len(), after.len()) {
+                    let jump = after[v].1.sub(before[v].1).length() - after[v].0.far(before[v].0)
+                    points += 1
+                    if jump > 0.003 { jumps += 1 }
+                    leap = std.f32.max(leap, jump)
+                }
+            }
             let now = m.hair_in_cloth(s.world, mut skins, under)
             one += was.share; two += now.share; looks += 1.0
             deep = std.f32.max(deep, now.share)
@@ -1216,6 +1229,7 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
     std.sys.Stdio.eprintln("${names.len()} clips: ${std.text.fmt_f64_fixed((sums.0 / count * 100.0).to_f64(), 2)}% -> ${std.text.fmt_f64_fixed((sums.1 / count * 100.0).to_f64(), 2)}% of her hair, at most ${std.text.fmt_f64_fixed((worst.0 * 100.0).to_f64(), 1)}% -> ${std.text.fmt_f64_fixed((worst.1 * 100.0).to_f64(), 1)}%")
     let parts: Vec<str> = []
     for w in 0..5u64 { parts.push("${rika.vrm.TANGLED_IN[w]} ${std.text.fmt_f64_fixed((by[w] / count * 100.0).to_f64(), 2)}%") }
+    std.sys.Stdio.eprintln("pushed more than 3 mm in one frame: ${std.text.fmt_f64_fixed((jumps.to_f32() / std.num.max<u64>(points, 1).to_f32() * 100.0).to_f64(), 3)}% of the points, at most ${std.text.fmt_f64_fixed((leap * 1000.0).to_f64(), 0)} mm")
     std.sys.Stdio.eprintln("what is left, in: ${std.text.join(parts, ", ")}")
 }
 

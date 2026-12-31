@@ -45,13 +45,20 @@ const YIELDS: f32 = 0.2
 /// How far a contact moves a lock, and a thread of a sleeve, in one step, in metres.
 const COMES_OUT: (f32, f32) = (0.008, 0.020)
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
-/// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves. Its weight is little, because that curve hangs by itself.
+/// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves.
 const DRAWN: (f32, f32) = (0.8, 0.6)
-const DRAWN_WEIGHT: f32 = 0.12
+/// What a piece of such a lock weighs: the real gravity, 9.8 m/s2, in the units of the springs, which count metres for each step of a sixtieth.
+const WEIGHT: f32 = 0.163
+/// Going down a lock joint by joint, each would be endlessly heavier than the next, and what hangs from it would never pull at it: light as a ribbon. So each
+/// gets back this much of what it took to hold the next one, and with it all that hangs lower: Mueller, Kim and Chentanez, "Fast Simulation of
+/// Inextensible Hair and Fur", 2012, equation 9. The longer a lock, the heavier it hangs, and the later its tip follows.
+const PULLS: f32 = 0.92
+/// How much of the way that a joint goes apart from the one above it is lost in a step: hair rubs on hair. The air takes far less.
+const RUBS: f32 = 0.15
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
-const DRAWN_STIFF: (f32, f32) = (0.70, 0.18)
-const DRAWN_DRAG: (f32, f32) = (0.26, 0.16)
-const DRAWN_AIR: f32 = 0.18
+const DRAWN_STIFF: (f32, f32) = (0.30, 0.08)
+const DRAWN_DRAG: (f32, f32) = (0.04, 0.03)
+const DRAWN_AIR: f32 = 0.05
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
 /// The short locks that lie on her skull carry the long ones. They swing on it like something with a weight of its own: how far each joint bends, and how
@@ -61,7 +68,7 @@ const TOP_AIR: f32 = 0.22
 const SKULL_AT: V3 = V3 { x: 0.0, y: 0.09, z: -0.005 }
 /// Few locks are simulated and many are seen: beside each bone of a long lock there may be one that comes after it, so many seconds late at the root and
 /// at the tip. What is between the two bones comes later the more it has of the second: at rest a lock is one, and in motion it opens into threads.
-const LATE: (f32, f32) = (0.045, 0.130)
+const LATE: (f32, f32) = (0.030, 0.080)
 /// Walls are looked at four by four: a tip far from the ball around the four is far from each.
 const FOUR: u64 = 4
 /// How thick a wide sleeve is at the elbow, and how far from its cloth her hair stays, in metres.
@@ -78,8 +85,6 @@ const MAX_PUFFS: u64 = 12
 /// from her middle; the time it takes to follow, and the fastest that counts.
 const SPIN: f32 = 0.075
 const SPIN_LAG: f32 = 0.10
-/// And her long hair, at its tips: it flies out around her, and does not wind itself around her neck.
-const HAIR_SPIN: f32 = 0.030
 /// How much of her own turn her long hair makes with her, at the root and at the tip. All of the rest is left behind: with nothing of it her face would turn
 /// into the locks beside it.
 const HAIR_TURNS: (f32, f32) = (1.0, 0.72)
@@ -125,6 +130,10 @@ pub struct Joint {
     /// The most it bends from the joint before it: hair curves, it does not fold.
     bend: f32
     gravity: V3
+    /// For a long lock: what holds it in the curve it was drawn with against all the weight on it, seen from her feet. Without it that curve would hang straight.
+    holds: V3 = ZERO
+    /// It hangs from the joint before it, and pulls at that.
+    hangs: bool = false
     radius: f32
     /// Its colliders.
     first: u32
@@ -165,6 +174,8 @@ pub struct SpringState {
     now: Vec<V3> = []
     /// How far each lock is let bend: what it lies on may ask for more than its own, and it comes back from there little by little.
     wide: Vec<f32> = []
+    /// How far what hangs from each joint pulls it in a step.
+    pulls: Vec<V3> = []
     /// Of a thread of a sleeve: where it was, as her arm sees it.
     from: Vec<V3> = []
     pending: f32 = 0.0
@@ -271,6 +282,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         st.now = Vec.filled(s.joints.len(), V3 {})
         st.before = Vec.filled(s.joints.len(), V3 {})
         st.wide = Vec.filled(s.joints.len(), 0.0)
+        st.pulls = Vec.filled(s.joints.len(), V3 {})
         st.from = Vec.filled(s.joints.len(), V3 {})
     }
     for i in 0..s.joints.len() {
@@ -377,6 +389,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin))
                 let going = st.now[k].sub(st.before[k])
                 let aim = axis
+                let held_up = ZERO
                 if j.drawn > 0.0 {
                     if j.root != held.0 || j.lean != held.1 {
                         let way = heading(turns[j.root.to_u64()])
@@ -388,9 +401,14 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         held = (j.root, j.lean, way)
                     }
                     aim = axis.lerp(held.2.turn(j.rest), j.drawn).unit_or(axis)
+                    held_up = held.2.turn(j.holds).scale(STEP).add(st.pulls[k])
+                    if j.hangs { going = going.lerp(st.now[k - 1].sub(st.before[k - 1]), RUBS) }
+                    st.pulls[k] = ZERO
                 }
-                tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(aim.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
+                tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(aim.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP)).add(held_up)
+                let falls = tip
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                if j.hangs { st.pulls[k - 1] = falls.sub(tip).scale(PULLS) }
                 // The joint first, then what it touches: the other way round each undoes the other, a frame apart.
                 if j.drawn > 0.0 { tip = held_in(head, axis, tip, std.f32.max(j.bend, st.wide[k]), length) }
                 if j.skull > 0.0 {
@@ -834,10 +852,11 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
-                    j.rush = 5.0
-                    if hair { j.spin = HAIR_SPIN * down; j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
+                    j.rush = 2.0
+                    if hair { j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
                     if i > from { j.bend = DRAWN_BEND }
-                    j.gravity = v3(0.0, -DRAWN_WEIGHT, 0.0)
+                    j.gravity = v3(0.0, -WEIGHT, 0.0)
+                    j.hangs = i > from
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
                     if ribbon && root != crown {
                         // From the middle of her, not from her hips' own place in the file: a sash goes all around.
@@ -855,6 +874,16 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                         }
                     }
                     out.joints[i] = j
+                }
+                // From the tip up: what pulls at each joint as it was drawn, and so what has to hold it there.
+                let below = ZERO
+                for n in 0..out.joints.len() - from {
+                    let i = out.joints.len() - 1 - n
+                    let j = out.joints[i]
+                    let all = j.gravity.add(j.rest.scale(j.stiffness)).add(below)
+                    let along = all.dot(j.rest)
+                    out.joints[i].holds = j.rest.scale(along).sub(all)
+                    below = j.rest.scale(along * PULLS)
                 }
             }
         }

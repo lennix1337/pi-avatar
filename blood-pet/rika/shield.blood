@@ -11,9 +11,17 @@ pub const ROWS: u64 = 56
 pub const TUBES: u64 = 3
 /// Bones in a chain.
 pub const CHAIN: u64 = 4
-/// What stays between two layers, and the most a point is moved, in metres.
+/// What stays between two layers, in metres.
 const ROOM: f32 = 0.0025
-const MOST: f32 = 0.05
+/// How far in toward the middle of a tube a point can be and still come out, and from where on it stays: near the middle it would come out now on one side
+/// and now on the other. In between, less and less of it.
+const DEEP: (f32, f32) = (0.35, 0.75)
+/// Up to so deep, in metres, less and less of it, it goes out straight from the cloth; what is deeper goes away from the middle, which turns less.
+const STRAIGHT: f32 = 0.020
+/// How much of the way to where it hangs now what swings goes in a frame: a thread that comes into a row or leaves it does not jump.
+const EASE: f32 = 0.25
+/// At both ends of a tube it begins over so many rows.
+const ENDS: f32 = 3.0
 /// Past this from the middle of it nothing is part of a tube.
 const FAR: f32 = 0.45
 /// From one bone to the next what she wears bends over this much, in metres.
@@ -184,9 +192,9 @@ pub fn hang(tubes: [Tube], threads: [Thread], mut out: Vec<f32>) {
         for row in 0..ROWS {
             let line = at + 176 + row * WAYS
             let n = count[row].to_u64()
-            for i in 0..WAYS { out[line + i] = tube.worn[row * WAYS + i] }
-            if n < 3 { continue }
-            for i in 0..n {
+            let now: [f32; 48] = [0.0; 48]
+            for i in 0..WAYS { now[i] = tube.worn[row * WAYS + i] }
+            for i in 0..(if n < 3 { 0u64 } else { n }) {
                 let (a, b) = (rows[row * 32 + i], rows[row * 32 + (if i + 1 == n { 0u64 } else { i + 1 })])
                 let wide = b.0 - a.0 + (if i + 1 == n { WAYS.to_f32() } else { 0.0 })
                 if wide > GAP { continue }
@@ -195,11 +203,12 @@ pub fn hang(tubes: [Tube], threads: [Thread], mut out: Vec<f32>) {
                 let d = a.1 + (from - a.0) * each
                 let cell = from.to_u64() % WAYS
                 for _ in 0..(std.f32.floor(a.0 + wide) - from + 1.0).to_u64() {
-                    if out[line + cell] < d { out[line + cell] = d }
+                    if now[cell] < d { now[cell] = d }
                     d += each
                     cell = if cell + 1 == WAYS { 0 } else { cell + 1 }
                 }
             }
+            for i in 0..WAYS { out[line + i] += (now[i] - out[line + i]) * EASE }
         }
     }
 }
@@ -249,16 +258,20 @@ priv fn out_of(o: [f32], at: u64, p: rika.V3) -> rika.V3 {
     let (a, u) = (way.to_u64() % WAYS, way - std.f32.floor(way))
     let (b, w) = ((a + 1) % WAYS, at + 176 + row * WAYS)
     let (la, lb, ha, hb) = (o[w + a], o[w + b], o[w + WAYS + a], o[w + WAYS + b])
-    if la == 0.0 || lb == 0.0 || ha == 0.0 || hb == 0.0 { return rika.ZERO }
     let (below, above) = (rika.mix(la, lb, u), rika.mix(ha, hb, u))
     let deep = rika.mix(below, above, v) + ROOM - out
     if deep <= 0.0 { return rika.ZERO }
     let across = std.f32.clamp((rika.mix(lb, hb, v) - rika.mix(la, ha, v)) / (std.f32.TAU / WAYS.to_f32()) / out, -1.5, 1.5)
     let rises = std.f32.clamp((above - below) / tall, -1.5, 1.5)
     let (sn, cs) = (x / out, z / out)
+    let straight = 1.0 - rika.ramp(deep / STRAIGHT)
+    across *= straight
+    rises *= straight
     let way_out = one.scale(sn - across * cs).add(two.scale(cs + across * sn)).sub(along.scale(rises))
     let long = way_out.length()
-    turn.turn(way_out.scale(std.f32.min(deep / long, MOST) * o[1] / long))
+    let much = deep / long
+    much *= (1.0 - rika.ramp((deep / (deep + out) - DEEP.0) / (DEEP.1 - DEEP.0))) * rika.ramp(std.f32.min(up, ROWS.to_f32() - 1.001 - up) / ENDS)
+    turn.turn(way_out.scale(much * o[1] / long))
 }
 
 /// Where a point that lies over all of it is drawn: her trunk last, for nothing goes into that.
@@ -266,7 +279,7 @@ pub fn over(o: [f32], from: rika.V3) -> rika.V3 {
     if o.is_empty() { return from }
     let p = from
     let n = o[0].to_u64()
-    for i in 0..n * 2 { p = p.add(out_of(o, HEAD + (n - 1 - i % n) * TUBE, p)) }
+    for i in 0..n { p = p.add(out_of(o, HEAD + (n - 1 - i) * TUBE, p)) }
     p
 }
 

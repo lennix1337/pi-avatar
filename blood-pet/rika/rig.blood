@@ -316,6 +316,19 @@ priv fn boxed(p: rika.V3) -> Option<(u64, u64, u64)> {
     if x < 1.0 || y < 1.0 || z < 1.0 || x >= 29.0 || y >= 43.0 || z >= 29.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
 }
 
+/// How far each point of her hair is moved by `shield`, and where it would be without it. For the checks.
+pub fn VrmModel.hair_moved(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>, over: [f32], mut out: Vec<(rika.V3, rika.V3)>) {
+    m.skin_from_world(world, mut skins)
+    out.clear()
+    for part in m.parts {
+        if m.materials[part.material].u.kind != 3 { continue }
+        for n in 0..part.vertices.len() / 5 {
+            let p = placed(part.vertices[n * 5], skins[part.skin])
+            out.push((p, rika.shield.over(over, p).sub(p)))
+        }
+    }
+}
+
 /// The part of her hair that is in what she wears, how deep the deepest of it is, and the part that is in each of `TANGLED_IN`.
 @derive(Copy)
 pub struct Tangle { pub share: f32 = 0.0, pub deep: f32 = 0.0, pub by: [f32; 5] = [0.0; 5] }

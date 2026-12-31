@@ -56,7 +56,7 @@ StructuredBuffer<float4> under : register(t4);
 #define WAYS 48
 #define ROWS 56
 #define TUBE 716
-static const float SHIELD_ROOM = 0.0025, SHIELD_MOST = 0.05, SHIELD_FAR = 0.45, SHIELD_BENDS = 0.05;
+static const float SHIELD_ROOM = 0.0025, SHIELD_ENDS = 3, SHIELD_FAR = 0.45, SHIELD_BENDS = 0.05;
 
 float3 turned(float4 q, float3 v) { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 float3 on_bone(uint t, int k, float scale, float3 p) { return under[t + 4 + k].xyz + turned(under[t + 12 + k] * float4(-1, -1, -1, 1), p - under[t + 8 + k].xyz) / scale; }
@@ -90,21 +90,24 @@ float3 out_of(uint t, float scale, float3 p) {
     float way = (atan2(c.x, c.y) / 6.2831853 + 1) * WAYS, u = frac(way);
     uint a = (uint)way % WAYS, b = (a + 1) % WAYS;
     float la = worn_at(t, row * WAYS + a), lb = worn_at(t, row * WAYS + b), ha = worn_at(t, (row + 1) * WAYS + a), hb = worn_at(t, (row + 1) * WAYS + b);
-    if (min(min(la, lb), min(ha, hb)) == 0) return 0;
     float deep = lerp(lerp(la, lb, u), lerp(ha, hb, u), v) + SHIELD_ROOM - far;
     if (deep <= 0) return 0;
     // Straight out of the cloth, not out of the middle of it: over a shoulder that is up.
     float across = clamp((lerp(lb, hb, v) - lerp(la, ha, v)) * WAYS / 6.2831853 / far, -1.5, 1.5), rises = clamp((lerp(ha, hb, u) - lerp(la, lb, u)) / row_high, -1.5, 1.5);
+    // What is deep goes away from the middle, which turns less than the cloth does.
+    float straight = 1 - smoothstep(0, 0.020, deep); across *= straight; rises *= straight;
     float2 w = c / far;
     float3 way_out = one * (w.x - across * w.y) + two * (w.y + across * w.x) - along * rises;
-    float l = length(way_out);
-    return turned(turn, way_out * (min(deep / l, SHIELD_MOST) * scale / l));
+    float l = length(way_out), much = deep / l;
+    // From near the middle of an arm it would come out now on one side of it and now on the other.
+    much *= (1 - smoothstep(0.35, 0.75, deep / (deep + far))) * smoothstep(0, SHIELD_ENDS, min(up, ROWS - 1.001 - up));
+    return turned(turn, way_out * (much * scale / l));
 }
 
 /// Where a point of what lies over all of it is drawn: a lock never goes into what she wears.
 float3 over_clothes(float3 p) {
     uint n = (uint)under[0].x;
-    for (uint i = 0; i < 2 * n; i++) p += out_of(1 + (n - 1 - i % n) * TUBE, under[0].y, p);
+    for (uint i = 0; i < n; i++) p += out_of(1 + (n - 1 - i) * TUBE, under[0].y, p);
     return p;
 }
 
