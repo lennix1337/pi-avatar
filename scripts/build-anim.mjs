@@ -173,10 +173,12 @@ const CLIPS = {
   talk_sad: {
     kind: "talk", body: "upper", loop: true, emotions: ["sad", "bored"], weight: 1, in: 0.7, out: 0.8,
     make: () => {
-      const hold = hand("chest", [-0.09, -0.09, 0.125], [-0.9, 0.45, 0.1], [0.05, 0.2, -1], [1, -0.7, -0.2]);
+      // Three things she has to get out: a hand to her chest, the other that opens and falls, and the hand on her chest again.
+      const hold = hand("chest", [-0.04, -0.08, 0.15], [-0.85, 0.5, 0.1], [0.05, 0.2, -1], [1, -0.7, -0.2]), breast = { ...heart, at: [0.028, 0.006, 0.166] }, press = moved(breast, -0.004, -0.008, -0.014);
       return pose(9, {
-        loop: true, left: [[0, hold], [4.5, { ...hold, at: [-0.085, -0.08, 0.13] }]], right: [[0, side], [2.6, side], [3.6, openLow(0.19, -0.14, 0.16)], [4.6, openLow(0.21, -0.16, 0.16)], [6, side]],
-        hips: [[0, 0, -0.5, -0.6], [3, -1, -0.6, -0.4], [6, 0.6, -0.6, -0.7]], turns: { torso: [[0, 6, 1, 0], [2.4, 7, 4, 1], [4.4, 5, -4, 0], [7, 7, 1, -1]], look: [[0, 1, 3, 5], [1.8, 5, 9, 6], [3.8, -2, -4, 7], [5, 1, -7, 4], [7, 4, 4, 7]] }, fingers: { left: [[0, "soft"]], right: [[0, "relaxed"], [3.5, "soft", 0.6], [6, "relaxed", 0.8]] },
+        loop: true, left: [[0, hold], [0.8, hold], [1.45, moved(breast, 0.004, 0.022, 0.02)], [1.75, press], [2.7, breast], [3.7, hold], [5.6, hold], [6.35, moved(breast, 0.02, 0.012, 0.035)], [6.7, press], [7.9, breast]],
+        right: [[0, side], [2.7, side], [3.45, openLow(0.16, -0.05, 0.21)], [3.8, openLow(0.21, -0.13, 0.19)], [4.7, openLow(0.2, -0.14, 0.17)], [5.7, side], [6.5, side], [7.1, openLow(0.17, -0.13, 0.17)], [8, side]],
+        hips: [[0, 0, -0.5, -0.6], [1.75, -0.6, -1.1, -0.6], [3, -1, -0.6, -0.4], [6, 0.6, -0.6, -0.7], [6.8, 0.4, -1.2, -0.7]], turns: { torso: [[0, 6, 1, 0], [1.4, 4, 3, 1], [1.85, 9, 4, 1], [3.3, 4, -2, 0], [3.9, 8, -4, 0], [6.2, 4, 1, -1], [6.8, 9, 1, -1]], look: [[0, 2, 3, 5], [1.4, -1, 6, 7], [1.85, 10, 9, 8], [3.2, 0, -5, 4], [3.85, 9, -6, 7], [5, 2, -8, 4], [6.3, -2, 3, 6], [6.8, 11, 4, 8], [8.2, 4, 2, 6]] }, fingers: { left: [[0, "soft"], [1.6, "flat"], [3.6, "soft"], [6.6, "flat"], [8.4, "soft"]], right: [[0, "relaxed"], [3.4, "soft", 0.5], [3.9, "relaxed", 0.6], [7, "soft", 0.5], [7.8, "relaxed", 0.5]] },
       });
     },
   },
