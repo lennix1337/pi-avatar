@@ -579,7 +579,7 @@ priv fn target_names(v: std.json.Value) -> Vec<str> {
 
 priv fn faces_of(g: rika.Glb, vrm: std.json.Value, count: u64) -> Vec<Vec<ExpressionBind>> {
     let out: Vec<Vec<ExpressionBind>> = []
-    for f in 0..51u64 {
+    for f in 0..52u64 {
         let binds: Vec<ExpressionBind> = []
         if rika.list(vrm, "expressions", "preset") is .Some(presets) {
             if presets.get_view(rika.FACES[f]) is .Some(e) {
@@ -600,7 +600,7 @@ priv fn faces_of(g: rika.Glb, vrm: std.json.Value, count: u64) -> Vec<Vec<Expres
         if names.is_empty() {
             if mesh.get_view("primitives") is .Some(prims) { if prims.at_view(0) is .Some(p) { names = target_names(p) } }
         }
-        for f in FIRST_FEATURE..51 {
+        for f in FIRST_FEATURE..52 {
             for k in 0..names.len() {
                 if names[k].ends_with("Fcl_${rika.FACES[f]}") {
                     out[f].push(ExpressionBind { node: i.to_u32(), morph: k, weight: 1.0 })
@@ -823,7 +823,7 @@ pub fn VrmModel.apply_morphs(m: VrmModel, part: u64, weights: rika.Face, mut out
     let p: view VrmPart = m.parts[part]
     out.clear()
     out.append_copy(p.vertices)
-    for f in 0..51u64 {
+    for f in 0..52u64 {
         let w = weights.w[f]
         if w <= 0.0001 { continue }
         for b in m.expressions[f] {

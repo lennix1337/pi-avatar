@@ -95,7 +95,7 @@ const FEATURE_LAST_MOUTH: u64 = 25
 const BOWS: (f32, f32) = (0.20, 0.55)
 const EASED: (f32, f32) = (0.9, 1.6)
 /// The other shapes of her eyes, by their places in `FEATURES`.
-const EYE_SHAPES: [u64; 7] = [5, 6, 9, 10, 11, 27, 28]
+const EYE_SHAPES: [u64; 8] = [5, 6, 9, 10, 11, 27, 28, 38]
 /// Her face in a caress, by its places in `FEATURES`: the brows of joy and a little of shyness, and a smile that stays shut.
 const CARESS: [(u64, f32); 3] = [(2, 0.5), (3, 0.5), (17, 1.0)]
 
@@ -836,7 +836,7 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool, b
     if featured {
         // The mouth of the emotion makes room for the voice.
         let room: f32 = 1.0 - 0.8 * std.f32.min(voiced * 1.4 + open + round, 1.0)
-        for i in 0..38u64 {
+        for i in 0..39u64 {
             let mine: f32 = if feels { b.conv.features[i] * own } else { 0.0 }
             let weight: f32 = (mine + b.clip_face.features[i] * clip) * (1.0 - glow)
             for one in CARESS { if one.0 == i { weight += one.1 * glow } }
@@ -891,7 +891,7 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool, b
     // A strong face takes the place of all that.
     if live && featured { if b.strong() is .Some(one) {
         e = rika.Face {}
-        for i in 0..38u64 { e.w[FEATURE + i] = one.0.features[i] * one.1 }
+        for i in 0..39u64 { e.w[FEATURE + i] = one.0.features[i] * one.1 }
         e.w[BLINK] = one.0.lids
         shut_once(mut e, featured)
     } }

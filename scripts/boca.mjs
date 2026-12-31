@@ -6,13 +6,13 @@ const { PI, sin, cos, abs, hypot, floor, min, max } = Math;
 /** Each shape as she does it: how much wider to each side, how far the corners and the middle rise, how far it opens, how square it is below (0 a bowl,
  * 1 a box) and how its line goes up and down on the way, from -1 to 1 across. The last ones are not in the sample. */
 const SHAPES = {
-  Joy: [2.2, 1.6, -0.6, 14.0], Surprised: [-6.2, -2.4, 2.8, 12.5], Sorrow: [-3.0, -3.4, 0.8, 3.5], Angry: [1.6, -5.4, 1.4, 0], Fun: [3.2, 2.4, -0.9, 0],
+  Joy: [2.2, 1.6, -0.6, 14.0], Surprised: [-3.6, -2.4, 3.6, 15.5], Sorrow: [-3.0, -3.4, 0.8, 3.5], Angry: [1.6, -5.4, 1.4, 0], Fun: [3.2, 2.4, -0.9, 0],
   A: [-3.6, -0.6, 0.8, 10.5], I: [-0.6, 0.3, 0.3, 3.6], U: [-8.2, -2.4, 1.0, 3.6], E: [-2.0, 0.2, 0.5, 6.0], O: [-7.0, -2.6, 1.8, 8.8],
   Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [1.4, -2.4, 0.2, 0],
   Yell: [3.4, -2.6, 4.2, 20.0, 0.7, (X) => 0.8 * cos(3 * PI * X) * (1 - X * X)], Wave: [0.6, -2.4, 0, 0, 0, (X) => 1.9 * sin(2.5 * PI * X) * (1 - X ** 6)],
-  Cat: [-1.4, 0.6, 0, 0, 0, (X) => 1.8 - 3.8 * abs(sin(PI * X)) ** 0.8], Teeth: [7.4, -5.4, 4.6, 14.0, 0.75, (X) => 0.7 * cos(5 * PI * X) * (1 - X * X)],
+  Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [14.0, -8.0, 6.5, 19.0, 0.7, (X) => 0.7 * cos(5 * PI * X) * (1 - X * X)],
   // On top of another: larger all over, and pulled to one side.
-  Huge: [6.4, 0.4, 2.6, 9.5, 0.25], Skew: [0, 0, 0, 0, 0, (X) => 2.6 * X, 3.0],
+  Huge: [13.0, -0.4, 5.5, 14.0, 0.2], Skew: [0, 0, 0, 0, 0, (X) => 2.6 * X, 3.0],
 };
 const shapeOf = (name) => { const [, group, key] = name.match(/^Fcl_(MTH|ALL)_(\w+)$/) ?? []; return group && SHAPES[key]; };
 const COLUMNS = 28, ROWS = 8;
@@ -36,7 +36,7 @@ export function shutLips(skin, [upper, lower], key) {
     t.pos = t.pos.map((d, v) => {
       const [x, y] = [skin.pos[v][0] * 1000, (skin.pos[v][1] - 1.3) * 1000];
       const mine = name.startsWith("Fcl_MTH") ? 1 : smooth(44, 32, y), chin = smooth(12, -6, y) * smooth(-44, -16, y) * smooth(52, 12, abs(x)) * smooth(0.0, 0.035, skin.pos[v][2]);
-      return add(d.map((q) => q * (1 - mine)), [0, (-0.30 * opens * chin) / 1000, 0]);
+      return add(d.map((q) => q * (1 - mine)), [0, (-0.36 * opens * chin) / 1000, 0]);
     });
     t.nor = t.nor.map((d, v) => { const mine = name.startsWith("Fcl_MTH") ? 1 : smooth(44, 32, (skin.pos[v][1] - 1.3) * 1000); return d.map((q) => q * (1 - mine)); });
   });
@@ -53,7 +53,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
   const drawn = ([wider, corners, middle, opens, square = 0, bend = () => 0, aside = 0], name) => {
     const ahead = on(name);
     const top = across.map((X) => [(wide + wider) * X + aside, rest(wide * X) + corners * X * X + middle * (1 - X * X) + bend(X)]);
-    const low = top.map(([x, y], c) => [x, y - opens * lerp((1 - across[c] ** 2) ** 0.5, max(0, 1 - across[c] ** 8) ** 0.5, square) - (square ? (corners * 0.5 - middle) * (1 - across[c] ** 2) * -0.6 : 0)]);
+    const low = top.map(([x, y], c) => [x, y - opens * lerp((1 - across[c] ** 2) ** 0.5, max(0, 1 - across[c] ** 8) ** 0.5, square) - (square && opens ? (corners * 0.5 - middle) * (1 - across[c] ** 2) * -0.6 : 0)]);
     const out = [];
     for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) out.push([lerp(top[c][0], low[c][0], r / ROWS), lerp(top[c][1], low[c][1], r / ROWS), 1.5]);
     const taper = (c) => 0.5 * thick * max(0, 1 - across[c] ** 6) ** 0.7;
@@ -64,7 +64,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
       out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 1.9], [x + (dy / l) * w, y - (dx / l) * w, 1.9]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
-    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + (name === "Fcl_MTH_Huge" ? 1.6 : 0)) / 1000]);
+    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + ({ Fcl_MTH_Huge: 2.4, Fcl_MTH_Teeth: 2.4, Fcl_MTH_Skew: 1.4, Fcl_MTH_Yell: 0.8 }[name] ?? 0)) / 1000]);
   };
   const pos = drawn([0, 0, 0, 0]), idx = [], sheet = (ROWS + 1) * (COLUMNS + 1);
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }
@@ -79,7 +79,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
   return {
     pos: own, idx: teeth ? idx.slice(0, ROWS * COLUMNS * 6) : idx, nor: own.map(() => [0, 0, 1]), skin: own.map(() => bone), targetNames: names,
     uv: teeth ? uv.map(([u, v]) => [u, HOLLOW + (v / HOLLOW) * TEETH]) : uv,
-    targets: names.map((name) => { const mine = shapeOf(name), shut = teeth && name !== "Fcl_MTH_Teeth", shape = mine && (shut ? [...mine.slice(0, 3), 0, ...mine.slice(4)] : mine), goal = shape && drawn(shape, name); return { pos: own.map((p, i) => (goal ? add(sub(goal[i], p), [0, 0, teeth && !shut ? 0.0004 : 0]) : [0, 0, 0])), nor: own.map(() => [0, 0, 0]) }; }),
+    targets: names.map((name) => { const mine = shapeOf(name), shut = teeth && name !== "Fcl_MTH_Teeth", shape = mine && (shut ? [...mine.slice(0, 3), 0, ...mine.slice(4)] : mine), goal = shape && drawn(shape, name); return { pos: own.map((p, i) => (goal ? add(sub(goal[i], p), [0, 0, teeth && !shut ? 0.0006 : 0]) : [0, 0, 0])), nor: own.map(() => [0, 0, 0]) }; }),
   };
 }
 
@@ -89,6 +89,6 @@ export const drawMouth = ({ fangs, mouthLine: { lip } }) => {
   const long = fangs.map((x) => { const at = ((Math.round((x / 512) * N - 0.5) + 0.5) * 512) / N; return `<path d="M${at - 27} 318L${at} 366L${at + 27} 318Z" fill="#fffdfb" stroke="#6b4a58" stroke-width="4.5"/>`; }).join("");
   return svg(512, 512, `<rect width="512" height="512" fill="#6d2230"/><ellipse cx="256" cy="262" rx="196" ry="112" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="134" ry="98" fill="#f6a6a4"/>
     <path d="M0 0H512Q430 46 256 50Q82 46 0 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 24} 28L${x} 100L${x + 24} 28Z" fill="#fffdfb"/>`).join("")}
-    <rect y="256" width="512" height="150" fill="#fffdfb"/><path d="M0 256H512V276Q256 288 0 276Z" fill="#d9cdd6"/><path d="${Array.from({ length: 2 * N + 1 }, (_, i) => `${i ? "L" : "M"}${(i * 512) / (2 * N)} ${i % 2 ? 342 : 322}`).join("")}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
+    <rect y="256" width="512" height="150" fill="#4a1722"/><path d="M34 268Q256 262 478 268Q492 330 470 392Q256 400 42 392Q20 330 34 268Z" fill="#fffdfb"/><path d="M34 268Q256 262 478 268L481 284Q256 280 31 284Z" fill="#d9cdd6"/><path d="${Array.from({ length: 2 * N + 1 }, (_, i) => `${i ? "L" : "M"}${28 + (i * 456) / (2 * N)} ${i % 2 ? 342 : 320}`).join("")}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
     <rect y="412" width="256" height="100" fill="#3a1a20"/><rect x="256" y="412" width="256" height="100" fill="${lip?.colour ?? "#3a1a20"}"/>${lip ? `<ellipse cx="384" cy="464" rx="34" ry="11" fill="#fff" fill-opacity=".6"/>` : ""}`);
 };

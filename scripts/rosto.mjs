@@ -54,12 +54,14 @@ function acting(name, [x, y], brow) {
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
   if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all, all * (0.36 * clamp(y - EYE[1], -14, 14) + 0.4)]; }
+  // One eye squeezes while the other stays wide.
+  if (name === "EYE_Odd") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0, all * clamp(y - EYE[1], -14, 14) * (side > 0 ? 0.10 : -0.42)]; }
   if (name === "EYE_Under") return [0, 4.6 * (1 - lid) * eye * max(0, 1 - (out / 25) ** 2)];
   return [0, 0];
 }
 
 /** Shapes that no VRoid face has: her iris shrinks or goes, her eye opens past what an eye can, her lower lid rises. The mouths are in `boca.mjs`. */
-const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew", "BRW_One"].map((n) => `Fcl_${n}`);
+const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew", "BRW_One", "EYE_Odd"].map((n) => `Fcl_${n}`);
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -243,7 +245,7 @@ function oneCurve(face, names, { upper }) {
           const x = [0, 0, 0]; for (let r = 2; r >= 0; r--) x[r] = (v[r] - [0, 1, 2].reduce((sum, w) => sum + (w > r ? m[r][w] * x[w] : 0), 0)) / m[r][r];
           for (const i of at) t.pos[i] = t.pos[i].map((d, w) => (w === a ? x[0] + x[1] * u[i] + x[2] * u[i] ** 2 : d));
         }
-      } else if (/_EYE_(Angry|Fun|Sorrow|Surprised|Spread|Wide)/.test(shape)) t.pos = t.pos.map((d, i) => {
+      } else if (/_EYE_(Angry|Fun|Sorrow|Surprised|Spread|Wide|Odd)/.test(shape)) t.pos = t.pos.map((d, i) => {
         const [px, y] = mm(p.pos[i]), side = sign(px), x = clamp(px * side, from, to), [n, f0] = height(x), over = y - lerp(upper[n - 1][1], upper[n][1], f0);
         if (over < 0) return d;
         const [a, b] = [n - 1, n].map((q) => face.skin.targets[k].pos[edges[side][q]]);
