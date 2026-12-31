@@ -68,6 +68,7 @@ export function hugging(points, waist) {
   };
 }
 export const spineZ = (y) => along([[0.84, 0.004], [0.99, 0.034], [1.13, 0.02], [1.22, -0.004], [1.3, -0.022]], y);
+export const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
 export const armSkin = (s, out) => { const t = smooth(0.326 - 0.05, 0.326 + 0.05, out); return [[`J_Bip_${s}_UpperArm`, 1 - t], [`J_Bip_${s}_LowerArm`, t]].filter(([, w]) => w); };
 /** Folds that cloth keeps at an elbow: ridges that leave its inner side and run out around the arm, and two rings of cloth pushed up over the wrist. */
 export const elbowFolds = (a, out, deep = 0.0026) => {
@@ -111,7 +112,7 @@ export function measuring({ trunk, arms, legs, upper, hug = false }) {
       const theta = (u + 0.5) * 2 * PI;
       const pos = at(theta, heights[r]);
       return { pos, uv: [u, 0.002 + 0.996 * v(heights[r])], skin: skinAt(pos, theta) };
-    }, (p) => [p[0], 0.02, p[2] - spineZ(p[1])]);
+    }, spineOut);
     return { part, at, v, long: long.at(-1), skinAt };
   }
 

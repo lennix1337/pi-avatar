@@ -137,6 +137,15 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The bumps of the face are drawn and not shaded, as on her.
 - A pale mask with a skin tone makes a monkey of a bat; mauve does not.
 
+### Things she holds
+- They are models, drawn by the same light, line and shade as she is (`scripts/build-objects.mjs`), in a look of her own for each girl: another shape, not another color. Flat shapes of light are only for magic and signs.
+- A thin line, two tones, and the ornament painted large enough to read at her size in use: a band, one emblem, the drawn light.
+- An object is fixed to a hand, so the fingers are posed to the object: the finger shape and where the object lies on it go together (`teacup` in `scripts/anim/act.mjs`, `HELD_AT` in `scripts/anim/actions.mjs`), with a gap under 3 mm where a finger touches and no finger inside it.
+- A thing is never seen small: her magic makes it at the hand at its full size, a flake of ice or of blood over the moment, and takes it back the same way (`inHand` and `magic` in `scripts/anim/actions.mjs`).
+- A clip that holds something says `holds`: the pet keeps her hands where it has them, or a low hand goes to lie on the taskbar. Its fingers do not trail (`firm`).
+- A hand frame such as `chest` is bowed with her: place what must stay level from how that bone is turned at that moment (`holds` in `scripts/anim/actions.mjs`).
+- Judge it with `film lines`, which runs the springs and the live arm rules; a still `clip` scene does not.
+
 ### Clothes and body are separate
 - Each character carries in her file the measurements of the skin under the clothes (`asset.extras.form`): the same points of the base model, in the same order. The outfit carries the measurements of the body it was cut on.
 - When she dresses, the engine compares the two and moves each point of the cloth to where the skin is on the other body (`blood-pet/rika/fit.blood`). The outfit brings its own cloth bones; face, hair and skin belong to the wearer. What sat on the other one's head does not come.
@@ -165,6 +174,8 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 
 #### In motion
 A big game simulates hair strand by strand, and that alone costs more than 9 ms per frame. Here a few locks are simulated and many follow them (`blood-pet/rika/springs.blood`; in the panel, `web/src/cabelo.js`):
+- **It has weight.** Every joint falls with the real gravity, and gets back most of what it took to hold the next one (`PULLS`), so a root carries all the hair under it: the longer the lock, the heavier it hangs and the later its tip follows. Without that each joint would be endlessly heavier than the next, and hair floats like a ribbon (Mueller, Kim and Chentanez, "Fast Simulation of Inextensible Hair and Fur", 2012). `holds` is the force that keeps the drawn curve under all that weight.
+- **It is never inside her clothes.** The springs keep the middle of a lock out; the card then keeps out every point that is drawn (`shield.blood`, `over_clothes` in `win/her.hlsl`). What is under it is a map of how far her clothes go around her trunk and each arm, measured when she loads; the skirt and the wide sleeves are put into it as they hang in that frame. Her sleeves are kept out of her trunk in the same way.
 - **A lock keeps the drawn curve** (`DRAWN`): each joint aims for the place where it was drawn, not only at the previous joint. Without this, the tip first goes the opposite way.
 - **Nothing is a helmet.** The hair on her skull has bones too (`topHair` in `scripts/topo.mjs`, group `HairTop`): twelve short locks around her head, that slide around it and carry the long ones. Each lock of the fringe goes as one, at a pace of its own: that opens the fringe when she moves and closes it when she stops.
 - **A lock bends in one curve.** The weights along a chain are a quadratic spline (`strand` in `scripts/pano.mjs`), and the rows of its mesh are a few millimetres apart. Weights that go in a straight line from bone to bone fold it at each joint.
@@ -172,15 +183,17 @@ A big game simulates hair strand by strand, and that alone costs more than 9 ms 
 - **What lies on her obeys her body** as the engine measured it with clothes on, not the balls in the file, which are wider than she is.
 - **The lining has its own material** (`behind`): it is drawn a little further away than it is, so that it never comes through the locks over it when they swing apart.
 - **The back locks hold on** to their neighbors (`HairBack`): near the head they move like a sheet, at the tips they spread.
-- **Each back bone has one that arrives later** (`_late`, by 45 to 130 ms). A lock that weighs more on it lags more: still, the hair is one mass; in motion, it splits into strands. Whoever does not know these bones sees all the hair move together.
+- **Each back bone has one that arrives later** (`_late`, by 30 to 80 ms). A lock that weighs more on it lags more: still, the hair is one mass; in motion, it splits into strands. Whoever does not know these bones sees all the hair move together.
 - **A wide sleeve pushes the hair:** the engine measures the mouth of the sleeve where it hangs, and the lock passes outside it.
 - **The end of a sash or bow** hangs like a lock: its own bones (`looseEnd` in `scripts/pano.mjs`, group `Ribbon`) and the same physics. One that lies over the skirt remembers which side of it it was drawn on (`under`) and never goes underneath.
+- `--check-hair model.vrm [clip ...]` tells in seconds how much of her hair is in her clothes, in which part, and how much of it is pushed in jumps; `--check-sleeves` does it for the sleeves.
 - `--time-rig model.vrm` tells how much each stage of the frame costs and how the hair tip responds when she moves 10 cm.
 
 ### Clothes
 - 70% calm area and 30% detail, near the face, the waist and the hems.
 - Cloth has thickness: a folded hem, a lining of another color, stitching.
 - A fold starts at a point of tension (shoulder, elbow, waist) and opens from there.
+- **On her lap** a skirt lies on each thigh, sinks between them and falls past the knees (`lap` in `win/her.hlsl`). A lap that is one level plane is a tray.
 - The edge of a garment is a line of vertices, with piping as geometry (`piping` in `scripts/enfeites.mjs`). An edge cut out in paint looks jagged.
 - Metal has a dark band between two light ones. A jewel has a dark rim and top, light below and a white dot.
 - The silhouette shows no polygons at scale 1.2.

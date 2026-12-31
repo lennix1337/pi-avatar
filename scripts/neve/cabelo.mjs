@@ -266,14 +266,14 @@ export function hair({ bone, springs, lie }) {
           body: (v) => 0.0055 * smooth(0.10, 0.5, v) * (thin(v) / wide) ** 0.7, free: (v) => smooth(0.40, 0.55, v), box: outside(i * 2 + 1), inner: within(i), skin: lockSkin(mine, (v) => smooth(0.4, 0.7, v), 0.55), rows: 28, columns: 6,
         }));
       }
-      // At her sides a few threads leave the shape in one long curve, the last of all to arrive.
+      // At her sides a few small locks leave the shape in one long curve, the last of all to arrive: full to near their ends, for a needle weighs nothing.
       if (abs(middle) > 0.45) {
         const m = middle < 0 ? -1 : 1;
         const mine = clamp(middle + m * (0.12 + 0.04 * (i % 3)), -1.16, 1.16);
         const last = clamp(lines[Math.round(((mine + EDGE) / (2 * EDGE)) * LINES)].findIndex((p) => p[1] < tip + 0.060 * (i % 3) - 0.03) / 120, 0.5, 1);
-        const thin = (v) => (0.024 + 0.005 * (i % 2)) * lerp(0.02, 1, smooth(0, 0.3, v)) * (v < 0.42 ? 1 : max(0.03, 1 - (v - 0.42) / 0.58));
+        const thin = (v) => (0.036 + 0.006 * (i % 2)) * lerp(0.02, 1, smooth(0, 0.3, v)) * (v < 0.60 ? 1 : max(0.03, 1 - ((v - 0.60) / 0.40) ** 1.5));
         back.push(...piece({
-          at: (u, v) => { const p = over(mine + m * (0.20 + 0.07 * (i % 3)) * smooth(0.40, 1.05, v) ** 1.5 + (2 * u - 1) * thin(v), last * lerp(0.34, 1, v)); return add(p, mul(outOf(p), 0.003 * smooth(0.1, 0.4, v) + 0.030 * smooth(0.5, 1, v) ** 1.5 - 0.008 * (1 - smooth(0.05, 0.42, v)))); },
+          at: (u, v) => { const p = over(mine + m * (0.12 + 0.05 * (i % 3)) * smooth(0.40, 1.05, v) ** 1.5 + (2 * u - 1) * thin(v), last * lerp(0.34, 1, v)); return add(p, mul(outOf(p), 0.003 * smooth(0.1, 0.4, v) + 0.018 * smooth(0.5, 1, v) ** 1.5 - 0.008 * (1 - smooth(0.05, 0.42, v)))); },
           body: (v) => 0.0024 * smooth(0, 0.2, v) * smooth(1, 0.7, v), free: (v) => smooth(0.10, 0.25, v), box: FINE, inner: FINE, skin: lockSkin(mine, () => 1, 0.8), rows: 28, columns: 3,
         }));
       }

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include <wrl/client.h>
+#include "rk_utf.h"
 using Microsoft::WRL::ComPtr;
 
 static const uint8_t REGULAR[] = {
@@ -66,14 +67,6 @@ static bool ready() {
 }
 // Every value here is linear light and so is the page: that is how the pet and the card have always mixed their colours.
 static D2D1_COLOR_F ink(const float *c) { return D2D1::ColorF(c[0], c[1], c[2], c[3]); }
-static std::wstring wide(const uint8_t *s, size_t n) {
-    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, nullptr, 0), 0);
-    MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, &w[0], (int)w.size()); return w;
-}
-static std::string narrow(const std::wstring &w) {
-    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr), 0);
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], (int)s.size(), nullptr, nullptr); return s;
-}
 
 // `weight` over 1000: that much less, in the typewriter face.
 // One text at one style. Lines are 1.25 sizes high. `lines` 0: as many as it takes; else the last one ends in "…".
@@ -118,7 +111,7 @@ struct Pen final : IDWriteTextRenderer {
 extern "C" {
 /// Width, height and number of lines, in points.
 int32_t rk_paint_measure(const uint8_t *t, size_t n, float size, float weight, float room, uint32_t wrap, uint32_t lines, float *out) {
-    auto l = lay(wide(t, n), size, weight, room, wrap, lines); if (!l) return 0;
+    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, room, wrap, lines); if (!l) return 0;
     DWRITE_TEXT_METRICS m; l->GetMetrics(&m); out[0] = ceilf(m.widthIncludingTrailingWhitespace * 4) / 4; out[1] = m.lineCount * size * 1.25f; out[2] = (float)m.lineCount; return 1;
 }
 
@@ -170,7 +163,7 @@ int32_t rk_paint_shadow(float x, float y, float w, float h, float r, float down,
 }
 /// `align` 0 left, 1 middle. In the room `w` wide.
 int32_t rk_paint_text(float x, float y, float w, const uint8_t *t, size_t n, float size, float weight, uint32_t wrap, uint32_t lines, uint32_t align, const float *c) {
-    auto l = lay(wide(t, n), size, weight, w, wrap, lines); if (!l) return 0; if (align) l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, w, wrap, lines); if (!l) return 0; if (align) l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     ComPtr<ID2D1SolidColorBrush> b; rt->CreateSolidColorBrush(ink(c), &b); Pen pen(b.Get()); return SUCCEEDED(l->Draw(nullptr, &pen, x, y));
 }
 /// A line through `n / 2` points with round ends.
@@ -204,7 +197,7 @@ int32_t rk_paint_png(const uint8_t *path, size_t n, int32_t w, int32_t h, const 
     auto lin = [](float x) { return x <= 0.04045f ? x / 12.92f : powf((x + 0.055f) / 1.055f, 2.4f); };
     for (size_t i = 0; i < s.size(); i += 4) { int a = s[i + 3]; if (a && a < 255) for (int k = 0; k < 3; k++) s[i + k] = encode[(int)(fminf(lin(s[i + k] / 255.f) * 255 / a, 1) * 4096 + 0.5f)]; }
     ComPtr<IWICStream> f; ComPtr<IWICBitmapEncoder> e; ComPtr<IWICBitmapFrameEncode> fr; GUID pf = GUID_WICPixelFormat32bppBGRA; wic->CreateStream(&f);
-    if (FAILED(f->InitializeFromFilename(wide(path, n).c_str(), GENERIC_WRITE))) return 0; wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &e); e->Initialize(f.Get(), WICBitmapEncoderNoCache); e->CreateNewFrame(&fr, nullptr); fr->Initialize(nullptr);
+    if (FAILED(f->InitializeFromFilename(rk_utf8_to_wstring(path, n).c_str(), GENERIC_WRITE))) return 0; wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &e); e->Initialize(f.Get(), WICBitmapEncoderNoCache); e->CreateNewFrame(&fr, nullptr); fr->Initialize(nullptr);
     fr->SetSize(w, h); fr->SetPixelFormat(&pf); fr->WritePixels(h, w * 4, (UINT)s.size(), s.data()); fr->Commit(); return SUCCEEDED(e->Commit());
 }
 /// The picture of the notification area: 32 by 32, red, green, blue and alpha.
@@ -213,15 +206,16 @@ int32_t rk_paint_icon(uint8_t *out, size_t n) {
     if (FAILED(wic->CreateDecoderFromStream(f.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &d)) || FAILED(d->GetFrame(0, &fr)) || FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, fr.Get(), &c))) return 0; return SUCCEEDED(c->CopyPixels(nullptr, 128, 4096, out));
 }
 /// Shows a folder of his in the Explorer.
-int32_t rk_paint_folder(const uint8_t *path, size_t n) { std::wstring w = wide(path, n); for (auto &c : w) if (c == L'/') c = L'\\'; return (INT_PTR)ShellExecuteW(nullptr, L"explore", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32; }
+int32_t rk_paint_folder(const uint8_t *path, size_t n) { std::wstring w = rk_utf8_to_wstring(path, n); for (auto &c : w) if (c == L'/') c = L'\\'; return (INT_PTR)ShellExecuteW(nullptr, L"explore", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32; }
 /// Where this program is.
-int32_t rk_paint_self(uint8_t *out, size_t n) { wchar_t w[1024]; DWORD k = GetModuleFileNameW(nullptr, w, 1024); std::string s = narrow(std::wstring(w, k)); if (s.size() > n) return 0; memcpy(out, s.data(), s.size()); return (int32_t)s.size(); }
+int32_t rk_paint_self(uint8_t *out, size_t n) { wchar_t w[1024]; DWORD k = GetModuleFileNameW(nullptr, w, 1024); std::string s = rk_utf16_to_string(w, (int)k); if (s.size() > n) return 0; memcpy(out, s.data(), s.size()); return (int32_t)s.size(); }
 /// Where in a line of text a point falls, and where a place in it is: for the field he types in. Places count UTF-8 bytes.
 float rk_paint_caret(const uint8_t *t, size_t n, size_t at, float size, float weight) {
-    auto l = lay(wide(t, n), size, weight, 1e6f, false, 0); if (!l) return 0; UINT32 k = (UINT32)wide(t, at).size(); float x, y; DWRITE_HIT_TEST_METRICS m; l->HitTestTextPosition(k, FALSE, &x, &y, &m); return x;
+    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, 1e6f, false, 0); if (!l) return 0; UINT32 k = (UINT32)rk_utf8_to_wstring(t, at).size(); float x, y; DWRITE_HIT_TEST_METRICS m; l->HitTestTextPosition(k, FALSE, &x, &y, &m); return x;
 }
 size_t rk_paint_place(const uint8_t *t, size_t n, float x, float size, float weight) {
-    std::wstring w = wide(t, n); auto l = lay(w, size, weight, 1e6f, false, 0); if (!l) return 0; BOOL after, in; DWRITE_HIT_TEST_METRICS m; l->HitTestPoint(x, 1, &after, &in, &m); return narrow(w.substr(0, m.textPosition + (after ? m.length : 0))).size();
+    std::wstring w = rk_utf8_to_wstring(t, n); auto l = lay(w, size, weight, 1e6f, false, 0); if (!l) return 0; BOOL after, in; DWRITE_HIT_TEST_METRICS m; l->HitTestPoint(x, 1, &after, &in, &m);
+    size_t cut = (size_t)m.textPosition + (after ? (size_t)m.length : 0); if (cut > w.size()) cut = w.size(); return (size_t)rk_utf16_utf8_len(w.data(), (int)cut);
 }
 
 // ------------------------------------------------------------------------------------------------ the window of the card
@@ -274,9 +268,9 @@ int32_t rk_card_events(int32_t *out, size_t n) {
     if (HWND front = GetForegroundWindow()) { DWORD whose = 0; GetWindowThreadProcessId(front, &whose); bool ours = whose == GetCurrentProcessId(); if (ours) behind = nullptr; else if (front != behind) did.push_back({9}); }
     size_t k = did.size() < n / 4 ? did.size() : n / 4; memcpy(out, did.data(), k * sizeof(Did)); did.erase(did.begin(), did.begin() + k); return (int32_t)k; }
 int64_t rk_card_paste(uint8_t *out, size_t n) {
-    if (!OpenClipboard(card)) return 0; size_t k = 0; if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) { if (auto p = (const wchar_t *)GlobalLock(h)) { std::string s = narrow(p); k = s.size() < n ? s.size() : 0; memcpy(out, s.data(), k); GlobalUnlock(h); } } CloseClipboard(); return (int64_t)k;
+    if (!OpenClipboard(card)) return 0; size_t k = 0; if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) { if (auto p = (const wchar_t *)GlobalLock(h)) { std::string s = rk_utf16_z_to_string(p); k = s.size() < n ? s.size() : 0; memcpy(out, s.data(), k); GlobalUnlock(h); } } CloseClipboard(); return (int64_t)k;
 }
 int32_t rk_card_copy(const uint8_t *t, size_t n) {
-    std::wstring w = wide(t, n); if (!OpenClipboard(card)) return 0; EmptyClipboard(); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * 2); memcpy(GlobalLock(g), w.c_str(), (w.size() + 1) * 2); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); return 1;
+    std::wstring w = rk_utf8_to_wstring(t, n); if (!OpenClipboard(card)) return 0; EmptyClipboard(); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * 2); memcpy(GlobalLock(g), w.c_str(), (w.size() + 1) * 2); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); return 1;
 }
 }

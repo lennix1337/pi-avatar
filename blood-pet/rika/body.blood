@@ -254,6 +254,76 @@ priv fn Shape.measure_clothes(mut b: Shape, m: rika.vrm.VrmModel, hips: rika.V3,
     }
 }
 
+/// What her hair lies on, point by point: her trunk in all it wears, and her arms in their sleeves.
+pub fn shields_of(m: rika.vrm.VrmModel) -> Vec<rika.shield.Tube> {
+    if m.turned || m.bones[HIPS].node == rika.NONE { return [] }
+    let s = rika.vrm.RigScratch {}
+    m.evaluate_world_matrices(rika.poses.Pose {}, .None, 0.0, 0.0, mut s)
+    let arms = [m.bones[ARMS[0]].node, m.bones[ARMS[1]].node]
+    // 0 her trunk, 1 and 2 her arms, 9 her head.
+    let part_of: Vec<u8> = [if hangs(m.nodes, i.to_u32(), [m.bones[HEAD].node]) { 9 } else if hangs(m.nodes, i.to_u32(), [arms[0]]) { 1 } else if hangs(m.nodes, i.to_u32(), [arms[1]]) { 2 } else { 0 } for i in 0..m.nodes.len()]
+    for c in m.constraints { for side in 0..2u64 { for k in 0..2u64 { if c.source == m.bones[ARMS[side] + k].node { for i in 0..m.nodes.len() { if hangs(m.nodes, i.to_u32(), [c.destination]) { part_of[i] = side.to_u8() + 1 } } } } } }
+    // What swings on its own is not where it was measured.
+    for j in m.hair.joints { if j.limb != rika.NONE || j.spin > 0.05 { part_of[j.node.to_u64()] = 8 } }
+    let shoulder = place(m, s, ARMS[0])
+    let out: Vec<rika.shield.Tube> = []
+    let hips = place(m, s, HIPS)
+    let trunk = rika.shield.Tube { from: rika.v3(0.0, hips.y - 0.36, hips.z), along: rika.v3(0.0, 1.0, 0.0), one: rika.v3(1.0, 0.0, 0.0), two: rika.v3(0.0, 0.0, 1.0), row: 0.016 }
+    for k in 0..4u64 { trunk.rest[k] = place(m, s, TRUNK[k]) }
+    trunk.measure(m, 0.03) { part, v =>
+        let best: u64 = 0
+        for c in 1..4u64 { if v.weights[c] > v.weights[best] { best = c } }
+        part_of[m.skins[part.skin].joints[v.joints[best].to_u64()].to_u64()] == 0 && v.position[0].abs() < 0.32 && !(v.position[0].abs() > shoulder.x.abs() && v.position[1] > shoulder.y - ARMPIT)
+    }
+    out.push(move trunk)
+    for side in 0..2u64 {
+        let j = joints(m, s, side, m.body.hand)
+        let way = side_of(side)
+        let arm = rika.shield.Tube { from: j[0].sub(way.scale(0.03)), along: way, one: rika.v3(0.0, 1.0, 0.0), two: rika.v3(0.0, 0.0, 1.0), row: 0.0125 }
+        arm.rest = [j[0], j[1], j[2], j[2].add(way.scale(9.0))]
+        let mine = side.to_u8() + 1
+        arm.measure(m, 0.05) { part, v =>
+            let best: u64 = 0
+            for c in 1..4u64 { if v.weights[c] > v.weights[best] { best = c } }
+            let kind = part_of[m.skins[part.skin].joints[v.joints[best].to_u64()].to_u64()]
+            kind == mine || (kind == 0 && v.position[0] * way.x > shoulder.x.abs() && v.position[1] > shoulder.y - ARMPIT)
+        }
+        out.push(move arm)
+    }
+    out
+}
+
+/// Her arms in their sleeves lie over her trunk. Her hands keep their shape.
+pub fn outer_of(m: rika.vrm.VrmModel) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(m.nodes.len(), 0.0)
+    if m.shields.is_empty() { return out }
+    for side in 0..2u64 {
+        let (arm, fore, hand) = (m.bones[ARMS[side]].node, m.bones[ARMS[side] + 1].node, m.bones[ARMS[side] + 2].node)
+        let copies: Vec<u32> = [arm]
+        for c in m.constraints { if c.source == arm || c.source == fore { copies.push(c.destination) } }
+        for i in 0..m.nodes.len() { if hangs(m.nodes, i.to_u32(), copies) && !hangs(m.nodes, i.to_u32(), [hand]) { out[i] = 1.0 } }
+    }
+    for j in m.hair.joints { if j.limb != rika.NONE { out[j.node.to_u64()] = 1.0 } }
+    out
+}
+
+/// 1 for what of her clothes lies on her lap when she sits, and -1 for the legs under it.
+pub fn lap_of(m: rika.vrm.VrmModel) -> Vec<f32> {
+    let roots: Vec<u32> = [k.node for k in m.skirt]
+    for j in m.hair.joints { if j.spin != 0.0 || (j.under[0] != rika.NONE && j.lean == rika.NONE) { roots.push(j.node) } }
+    if roots.is_empty() { return Vec.filled(m.nodes.len(), 0.0) }
+    let legs = [m.bones[LEGS[0]].node, m.bones[LEGS[1]].node]
+    [if hangs(m.nodes, i.to_u32(), roots) { 1.0f32 } else if hangs(m.nodes, i.to_u32(), legs) { -1.0f32 } else { 0.0f32 } for i in 0..m.nodes.len()]
+}
+
+/// The bones of what is under her hair, this frame.
+pub fn Solid.tubes(s: Solid) -> rika.shield.All {
+    let out = rika.shield.All { scale: s.scale }
+    out.tubes[0] = rika.shield.Now { at: [s.at[0], s.at[1], s.at[2], s.at[3]], turns: [s.turns[0], s.turns[1], s.turns[2], s.turns[3]] }
+    for side in 0..2u64 { let t = s.held[side]; out.tubes[side + 1] = rika.shield.Now { at: [s.arms[side][0], s.arms[side][1], s.arms[side][2], s.arms[side][2]], turns: [t[0], t[1], t[2], t[2]] } }
+    out
+}
+
 /// Measured where she stands with her arms out.
 pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     let out = Shape {}
@@ -797,12 +867,16 @@ pub struct Solid {
     arms: [[rika.V3; 5]; 2] = [[rika.ZERO; 5]; 2]
     /// Which way the back of each hand looks.
     backs: [rika.V3; 2] = [rika.ZERO; 2]
+    /// How upper arm, forearm and hand are turned from where they were measured.
+    held: [[rika.Q; 3]; 2] = [[rika.ONE; 3]; 2]
     scale: f32 = 1.0
     /// Her thighs hang: her skirt is as it was measured.
     stands: bool = false
     /// Her arms are near enough for her sleeves to touch.
     meet: bool = false
     pub is_there: bool = false
+    /// How much her fingers hold her skirt.
+    pub grips: f32 = 0.0
 }
 
 pub fn Shape.stand(b: Shape, m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> Solid {
@@ -819,6 +893,7 @@ pub fn Shape.stand(b: Shape, m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> So
         let (one, two) = (FINGER[side][0], FINGER[side][1])
         let tip = if m.bones[one].node == rika.NONE || m.bones[two].node == rika.NONE { j[3] } else { let end = place(m, s, two); end.add(end.sub(place(m, s, one))) }
         out.arms[side] = [j[0], j[1], j[2], j[3], tip]
+        for k in 0..3u64 { let i = ARMS[side] + k; out.held[side][k] = s.turns[m.bones[i].node.to_u64()].mul(m.bones[i].over.mul(m.bones[i].rest).inv()) }
         out.backs[side] = s.turns[m.bones[ARMS[side] + 2].node.to_u64()].turn(rika.v3(0.0, 1.0, 0.0))
     }
     for k in 0..4u64 {
@@ -873,6 +948,9 @@ priv fn Shape.sleeved(b: Shape, half: u64, t: f32) -> f32 {
     let (one, two) = (b.sleeve[half * PLACES + i], b.sleeve[half * PLACES + i + 1])
     one + (two - one) * (u - i.to_f32())
 }
+
+/// Where the fingers of a hand meet its thumb.
+pub fn Solid.pinch(s: Solid, side: u64) -> rika.V3 { s.arms[side][3].lerp(s.arms[side][4], 0.6) }
 
 /// Where a lock of hair ends up: on what she wears, over her sleeves and her hands, never in them. `behind`: for what hangs behind her, the way that is; an arm
 /// that moves into it slides under it, and does not lift it onto her shoulder. ZERO for all others.
@@ -1024,7 +1102,7 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
     let n = std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1)
     let passing = 0.0f32
     let (locked, twin, falls) = (0u64, 0u64, 0u64)
-    let (skins, looks): (Vec<Vec<f32>>, f32) = ([], 0.0)
+    let (skins, under, looks): (Vec<Vec<f32>>, Vec<f32>, f32) = ([], [], 0.0)
     for i in 0..n {
         let t = i.to_f32() / 60.0
         clip.at(t, mut f)
@@ -1063,7 +1141,8 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
             out.collar.sees(collar, t)
             out.sleeve.sees(sleeve, t)
             if i % 6 == 0 {
-                let seen = m.cloth_in_cloth(s.world, mut skins)
+                m.lay(stands, hangs, s.world, mut under)
+                let seen = m.cloth_in_cloth(s.world, mut skins, under)
                 for k in 0..rika.vrm.PASSES {
                     out.passes[k].sees(seen[k].0, t)
                     if seen[k].1 > 0 { out.shows[k] += 1.0; out.points[k] += seen[k].1.to_f32() }
@@ -1071,7 +1150,8 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
                 passing += 1.0
             }
             if i % 30 == 29 || i + 1 == n {
-                let much = m.hair_in_cloth(s.world, mut skins).0
+                m.lay(stands, hangs, s.world, mut under)
+                let much = m.hair_in_cloth(s.world, mut skins, under).share
                 out.hair.sees(much, t)
                 out.tangled += much
                 looks += 1.0
@@ -1105,6 +1185,103 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
 priv fn mm(x: f32) -> str { std.text.fmt_f64_fixed((x * 1000.0).to_f64(), 0) }
 priv fn part(x: f32) -> str { std.text.fmt_f64_fixed((x * 100.0).to_f64(), 0) }
 priv fn when(t: f32) -> str { std.text.fmt_f64_fixed(t.to_f64(), 1) }
+
+/// `--check-hair model.vrm [clip ...]`: how much of her hair is in what she wears, before and after `shield`, and how deep. Quick.
+pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
+    let m = match rika.vrm.VrmModel.load_dressed(file.clone(), std.sys.Env.var("RIKA_OUTFIT") ?? file.clone(), []) {
+        .Ok(m) => move m,
+        .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
+    }
+    let s = rika.vrm.RigScratch {}
+    let (sums, worst, count) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32), 0.0f32)
+    let by: [f32; 5] = [0.0; 5]
+    let (before, after): (Vec<(rika.V3, rika.V3)>, Vec<(rika.V3, rika.V3)>) = ([], [])
+    let (jumps, points, leap) = (0u64, 0u64, 0.0f32)
+    let names: Vec<str> = []
+    if only.is_empty() { lib.names.for_each { name, _ => names.push(name.clone()) } }
+    for name in only { names.push(name.clone()) }
+    for name in names {
+        let .Some(i) = lib.names.lookup(name) else { continue }
+        let clip = lib.clips[i]
+        let (f, pose, give, swings, skins, under): (rika.motion.Frame, rika.Pose, Yield, rika.SpringState, Vec<Vec<f32>>, Vec<f32>) = (rika.motion.Frame {}, rika.Pose {}, Yield {}, rika.SpringState {}, [], [])
+        pose.has = clip.has
+        let n = std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1)
+        let (one, two, deep, looks) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        for k in 0..n {
+            clip.at(k.to_f32() / 60.0, mut f)
+            pose.turns = f.turns
+            pose.hips = f.hips
+            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None)
+            m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
+            let hips = m.bones[HIPS].node.to_u64()
+            let stands = m.body.stand(m, s)
+            m.hair.step(m.nodes, s.draped, (s.world[hips].at(), s.turns[hips]), stands, mut swings, mut s.world, mut s.turns, 1.0 / 60.0, rika.ZERO, .None)
+            m.lay(stands, swings, s.world, mut under)
+            if k % 30 == 28 && k + 1 != n { m.hair_moved(s.world, mut skins, under, mut before) }
+            if k % 30 != 29 && k + 1 != n { continue }
+            let was = m.hair_in_cloth(s.world, mut skins, [])
+            if k % 30 == 29 {
+                m.hair_moved(s.world, mut skins, under, mut after)
+                // What the lock itself did not do in that frame.
+                for v in 0..std.num.min(before.len(), after.len()) {
+                    let jump = after[v].1.sub(before[v].1).length() - after[v].0.far(before[v].0)
+                    points += 1
+                    if jump > 0.003 { jumps += 1 }
+                    leap = std.f32.max(leap, jump)
+                }
+            }
+            let now = m.hair_in_cloth(s.world, mut skins, under)
+            one += was.share; two += now.share; looks += 1.0
+            deep = std.f32.max(deep, now.share)
+            worst = (std.f32.max(worst.0, was.share), std.f32.max(worst.1, now.share))
+            for w in 0..5u64 { by[w] += now.by[w] / (n / 30 + 1).to_f32() }
+        }
+        sums = (sums.0 + one / looks, sums.1 + two / looks)
+        count += 1.0
+        if deep > 0.01 { std.sys.Stdio.eprintln("$name: ${std.text.fmt_f64_fixed((one / looks * 100.0).to_f64(), 2)}% -> ${std.text.fmt_f64_fixed((two / looks * 100.0).to_f64(), 2)}%, at most ${std.text.fmt_f64_fixed((deep * 100.0).to_f64(), 1)}%") }
+    }
+    std.sys.Stdio.eprintln("${names.len()} clips: ${std.text.fmt_f64_fixed((sums.0 / count * 100.0).to_f64(), 2)}% -> ${std.text.fmt_f64_fixed((sums.1 / count * 100.0).to_f64(), 2)}% of her hair, at most ${std.text.fmt_f64_fixed((worst.0 * 100.0).to_f64(), 1)}% -> ${std.text.fmt_f64_fixed((worst.1 * 100.0).to_f64(), 1)}%")
+    let parts: Vec<str> = []
+    for w in 0..5u64 { parts.push("${rika.vrm.TANGLED_IN[w]} ${std.text.fmt_f64_fixed((by[w] / count * 100.0).to_f64(), 2)}%") }
+    std.sys.Stdio.eprintln("pushed more than 3 mm in one frame: ${std.text.fmt_f64_fixed((jumps.to_f32() / std.num.max<u64>(points, 1).to_f32() * 100.0).to_f64(), 3)}% of the points, at most ${std.text.fmt_f64_fixed((leap * 1000.0).to_f64(), 0)} mm")
+    std.sys.Stdio.eprintln("what is left, in: ${std.text.join(parts, ", ")}")
+}
+
+/// `--check-sleeves model.vrm [clip ...]`: what `cloth_in_cloth` counts, before and after `shield`.
+pub fn check_sleeves(root: str, file: str, only: [str], lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
+    let m = match rika.vrm.VrmModel.load_dressed(file.clone(), std.sys.Env.var("RIKA_OUTFIT") ?? file.clone(), []) {
+        .Ok(m) => move m,
+        .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
+    }
+    let s = rika.vrm.RigScratch {}
+    let names: Vec<str> = []
+    if only.is_empty() { lib.names.for_each { name, _ => names.push(name.clone()) } }
+    for name in only { names.push(name.clone()) }
+    let (was, now, looks): ([f32; 5], [f32; 5], f32) = ([0.0; 5], [0.0; 5], 0.0)
+    for name in names {
+        let .Some(i) = lib.names.lookup(name) else { continue }
+        let clip = lib.clips[i]
+        let (f, pose, give, swings, skins, under): (rika.motion.Frame, rika.Pose, Yield, rika.SpringState, Vec<Vec<f32>>, Vec<f32>) = (rika.motion.Frame {}, rika.Pose {}, Yield {}, rika.SpringState {}, [], [])
+        pose.has = clip.has
+        for k in 0..std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1) {
+            clip.at(k.to_f32() / 60.0, mut f)
+            pose.turns = f.turns
+            pose.hips = f.hips
+            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None)
+            m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
+            let hips = m.bones[HIPS].node.to_u64()
+            let stands = m.body.stand(m, s)
+            m.hair.step(m.nodes, s.draped, (s.world[hips].at(), s.turns[hips]), stands, mut swings, mut s.world, mut s.turns, 1.0 / 60.0, rika.ZERO, .None)
+            if k % 45 != 44 { continue }
+            let one = m.cloth_in_cloth(s.world, mut skins, [])
+            m.lay(stands, swings, s.world, mut under)
+            let two = m.cloth_in_cloth(s.world, mut skins, under)
+            for w in 0..rika.vrm.PASSES { was[w] += one[w].1.to_f32(); now[w] += two[w].1.to_f32() }
+            looks += 1.0
+        }
+    }
+    for w in 0..rika.vrm.PASSES { std.sys.Stdio.eprintln("${rika.vrm.PASS_NAMES[w]}: ${std.text.fmt_f64_fixed((was[w] / looks).to_f64(), 2)} -> ${std.text.fmt_f64_fixed((now[w] / looks).to_f64(), 2)} points") }
+}
 
 /// `--check-body model.vrm`: one line for each clip with something wrong, and what they add up to.
 pub fn check(root: str, file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
