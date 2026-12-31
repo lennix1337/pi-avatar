@@ -93,6 +93,11 @@ fn tray_tip(s: rika.live.TrayState) -> str {
 fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
     let menu: Vec<rika.tray.TrayItem> = [rika.tray.TrayItem.action("", "Personagem").enabled(false)]
     for c in s.characters { menu.push(.Choice { id: "who:${c.0}", label: c.1.clone(), on: c.0 == s.character }) }
+    if s.outfits.len() > 0 {
+        menu.push(.Separator)
+        menu.push(rika.tray.TrayItem.action("", "Roupa").enabled(false))
+        for o in s.outfits { menu.push(.Choice { id: "outfit:${o.0}", label: o.1.clone(), on: o.0 == s.outfit }) }
+    }
     menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
         rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
@@ -164,6 +169,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
+            outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
         }
         if state != s.tray_state {
             s.tray_state = state.clone()
@@ -249,10 +255,13 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             rika.config.save_touches(s.touches)
         }
         "mode" => s.set_big()
-        "mute" => rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
+        "mute" => {
+            rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
+            let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice)))
+        }
         "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
         "quit" => return true
-        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) }
+        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) } else if id.starts_with("outfit:") { s.wear(id[7..].clone()) }
     }
     false
 }
@@ -357,6 +366,12 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
     s.place()
 }
 
+fn notice_text(why: str) -> str {
+    if why.is_empty() { return "" }
+    let c = why.byte(0)
+    if c >= 'a' && c <= 'z' { "${std.text.from_scalar((c - 32).to_u32())}${why[1..]}" } else { why.clone() }
+}
+
 /// The card follows what the pet knows, and she obeys what he presses on it.
 fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.CardState, mut sent: rika.card.CardData, window: u64) needs { std.sys.Host, rika.All } {
     let now = std.perf.now_ns()
@@ -368,7 +383,20 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.last_error = st.last_error
     s.card.queued = st.queued
     s.card.mic = rika.audio.mic(w.voice)
+    if s.card_open {
+        s.card.muted = rika.audio.muted(w.voice)
+        s.card.volume = rika.audio.volume(w.voice)
+        s.card.mic_error = rika.audio.mic_error(w.voice)
+        s.card.mic_device = rika.audio.mic_device(w.voice)
+        s.card.speaker_device = rika.audio.speaker_device(w.voice)
+        let devs = rika.audio.devices(w.voice)
+        s.card.mic_devices = devs.inputs
+        s.card.speaker_devices = devs.outputs
+        s.card.mic_level = if card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
+    }
     s.card.big = s.is_big()
+    s.card.outfit = s.wardrobe.selected()
+    s.card.blood = s.pet.ice().blood
     s.card.key_taken = rika.keys.taken(w.keys)
     let hands = s.hands() is .Some(_)
     rika.keys.set_hands(w.keys, hands)
@@ -392,10 +420,30 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     for a in card.step(w.net, at.scale, now) {
         match a {
             .Character(stem) => s.choose(w, stem, true, false)
+            .Outfit(name) => s.wear(name)
+            .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Big => s.set_big()
             .Mic => rika.audio.toggle_mic(w.voice)
+            .Mute => {
+                rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
+                let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice)))
+            }
+            .Volume(v, persist) => {
+                rika.audio.set_volume(w.voice, w.net, v)
+                if persist { let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice))) }
+            }
+            .MicDevice(id) => {
+                rika.audio.set_mic_device(w.voice, id)
+                let _ = w.chores.try_send(.SaveMicDevice(id.clone()))
+            }
+            .SpeakerDevice(id) => {
+                rika.audio.set_speaker_device(w.voice, id)
+                let _ = w.chores.try_send(.SaveSpeakerDevice(id.clone()))
+            }
+            .RetryMic => rika.audio.retry_mic(w.voice)
+            .AudioRefresh => { let _ = w.chores.try_send(.RefreshAudio) }
             .Halt => rika.companion.halt(w.net, w.voice)
             .Reconnect => rika.companion.reconnect(w.net)
             .Open(url) => open(s, url)
@@ -498,6 +546,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let addr = c.companion ?? ""
     let replay = c.replay ?? ""
     let combo = rika.config.talk_key()
+    rika.audio.load_config(w.voice)
     if real { rika.eyes.start(w.eyes) }
     scope {
         let net = fork { if replay.len() > 0 { rika.companion.run_replay(w.net, replay, w.voice, w.lib, { => rika.Host.wake() }) } else if real { rika.companion.run(w.net, addr, w.voice, w.lib, { => rika.Host.wake() }) } }
@@ -512,8 +561,9 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
         let hunt = fork { rika.target.run(w.hunt, w.eyes) }
         let errands = fork { rika.parcel.run(w.errands, w.net) }
         let pc = fork { rika.live.run_pc(w.pc, w.pc_ask, w.voice, w.eyes, w.sofa) }
-        let chores = fork { rika.live.run_chores(w.chores, w.net) }
-        let more = fork { rika.live.run_chores(w.chores, w.net) }
+        let chores = fork { rika.live.run_chores(w.chores, w.net, w.voice) }
+        let more = fork { rika.live.run_chores(w.chores, w.net, w.voice) }
+        let _ = w.chores.try_send(.RefreshAudio)
         if real && rika.config.mic_open() { rika.audio.open_mic(w.voice, true) }
         live(c, mut s, w, mut r)
         rika.Host.visible(0)

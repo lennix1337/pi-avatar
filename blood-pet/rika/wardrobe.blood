@@ -5,6 +5,14 @@ namespace rika.wardrobe
 
 /// What a character wears in her own file.
 pub const BASE: str = "padrao"
+/// Display name for the base outfit.
+pub const BASE_LABEL: str = "Padrão"
+
+@derive(Eq)
+pub struct Outfit {
+    pub id: str
+    pub label: str
+}
 /// When the frost starts to climb after she begins to turn, and how long it takes: the turn of the clip.
 const TURN_SEC: f32 = 0.55
 const CLIMB_SEC: f32 = 1.15
@@ -36,6 +44,37 @@ pub fn file(root: str, character: str, name: str) -> Option<str> needs { std.sys
     let path = std.path.join(dir, is)
     let there = (try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false })
     if there { .Some(path) } else { .None }
+}
+
+/// `"padrao"` plus every outfit from `models/roupas/index.json` compatible with this character.
+pub fn list(root: str, character: str) -> Vec<Outfit> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<Outfit> = [Outfit { id: BASE.clone(), label: BASE_LABEL.clone() }]
+    let dir = std.path.join(root, "models/roupas")
+    let bytes = std.sys.Fs.read(std.path.join(dir, "index.json")) catch { _ => return out }
+    let all = std.json.Value.parse_bytes(bytes) catch {
+        e => {
+            std.sys.Stdio.eprintln("roupas/index.json: $e")
+            return out
+        }
+    }
+    let .Object { keys, .. } = all else { return out }
+    let measured = false
+    for c in rika.characters.list(root) { if c.stem == character { measured = rika.characters.is_measured(c.own) } }
+    for i in 0..keys.len() {
+        let name = keys.get(i).clone()
+        if name.is_empty() || name == BASE { continue }
+        let .Some(o) = all.get_view(name) else { continue }
+        let is = rika.name_of(o, "file")
+        if is.is_empty() || rika.characters.file_name(is) != is { continue }
+        let of = if o.get_view("of").is_some() { rika.name_of(o, "of") } else { "neve" }
+        if of != character && !measured { continue }
+        let path = std.path.join(dir, is)
+        let there = (try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false })
+        if !there { continue }
+        let label = rika.name_of(o, "label")
+        out.push(Outfit { id: name.clone(), label: if label.is_empty() { name } else { label } })
+    }
+    out
 }
 
 /// The outfit a file has.
@@ -123,6 +162,9 @@ pub fn Wardrobe.new(wears: str) -> Wardrobe {
 }
 
 pub fn Wardrobe.asked(w: Wardrobe) -> str { w.asked.clone() }
+
+/// The outfit currently worn or queued to be put on.
+pub fn Wardrobe.selected(w: Wardrobe) -> str { w.wants.0.clone() }
 
 /// Her brain says what to wear. `file`: of that outfit, when it is there and is hers; `own`: her own. Another name changes nothing.
 pub fn Wardrobe.want(mut w: Wardrobe, name: str, file: Option<str>, own: Option<str>) {

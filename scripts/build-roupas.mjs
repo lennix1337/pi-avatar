@@ -238,10 +238,10 @@ async function build(name) {
   const oldMaterial = once((i) => materials.push(swapTextures(structuredClone(base.materials[i]), oldImage)) - 1);
   const newMaterial = once((key) => {
     if (!outfit.materials[key]) return oldMaterial(base.materials.findIndex((m) => m.name === key));
-    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cdc5e4", twoSided = true, outline = 0.0008, outlineColour = "#4b4368", shift = 0.1, toony = 0.92, made = "cloth" } = outfit.materials[key];
+    const { map, alpha = "MASK", tint = "#ffffff", shade = "#cdc5e4", twoSided = true, outline = 0.0008, outlineColour = "#4b4368", shift = 0.1, toony = 0.92, made = "cloth", behind } = outfit.materials[key];
     const texture = { index: newImage(map) };
     return materials.push({
-      name: key, extras: { made }, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
+      name: key, extras: { made, ...(behind && { behind }) }, alphaMode: alpha, ...(alpha === "MASK" && { alphaCutoff: 0.5 }), doubleSided: twoSided,
       pbrMetallicRoughness: { baseColorFactor: [...linear(tint), 1], baseColorTexture: texture, metallicFactor: 0, roughnessFactor: 0.9 },
       emissiveFactor: [0, 0, 0],
       extensions: {
