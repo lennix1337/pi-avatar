@@ -5,6 +5,7 @@
 // carries her and her shoulders go against them. Carmim lets her head fall to the high shoulder, Neve to the low one.
 import * as M from "./motion.mjs";
 import { act, alive, breathe, hand, stand } from "./act.mjs";
+import { clasp, claspOver } from "./actions.mjs";
 
 /** How long she takes, in seconds: to draw back a little, to get there, and to settle. Carmim strikes, Neve arrives. */
 const TEMPO = { carmim: { back: 0.13, go: 0.35, settle: 0.25 }, neve: { back: 0.18, go: 0.46, settle: 0.36 } };
@@ -16,8 +17,6 @@ const moved = (k, x = 0, y = 0, z = 0) => ({ ...k, at: [k.at[0] + x, k.at[1] + y
 /** An arm that hangs, with some bend left in it. */
 const hang = (x = 0.165, y = -0.02, z = 0.05) => hand("hips", [x - 0.004, y + 0.03, z + 0.005], [-0.05, -1, 0.18], [-1, 0, -0.25], [0.5, -0.3, -1]);
 const waist = hand("hips", [0.142, 0.075, 0.03], [-0.35, -0.5, 0.8], [-1, 0.05, -0.1], [0.8, -0.2, -0.9]);
-/** Before her, one hand over the other, where the picture of her waist still shows them. */
-const folded = (over = 0) => hand("hips", [0.02 + over * 0.15, 0.129 + over * 0.7, 0.19 + over], [-0.92, -0.3, 0.1], [-0.12, 0.1, -1], [0.6, -0.4, -0.8]);
 
 const CARMIM = {
   // Her weight on one leg and a hand on that hip: she has all night.
@@ -42,13 +41,13 @@ const CARMIM = {
 const heart = hand("chest", [0.042, -0.006, 0.196], [-0.66, 0.7, -0.27], [-0.35, -0.05, -0.93], [0.6, -1, 0.9]);
 const NEVE = {
   // Hands folded, all of her listening.
-  home: { hips: [2.5, -0.4, 4, -3], chest: [1, -2, -2.5], face: [2, 4, -5], left: folded(), right: folded(0.025), fingers: ["soft", "soft"] },
+  home: { hips: [3, -0.4, 5.6, -3], chest: [1, -2, -3], face: [2, 4, -5], left: clasp, right: claspOver, fingers: ["wrap", "wrap"] },
   // A hand on her heart: she means it.
-  idle_vow: { hips: [2.5, -0.4, 4.5, -4], chest: [-1, -5, -3], face: [3, 5, -7], left: folded(), right: heart, fingers: ["soft", "flat"] },
+  idle_vow: { hips: [2.5, -0.4, 4.5, -4], chest: [-1, -5, -3], face: [3, 5, -7], left: clasp, right: heart, fingers: ["wrap", "flat"] },
   // Something small and cold in both hands, that only she sees.
   idle_cupped: { hips: [-2.5, -0.5, -4, 0], chest: [4, 2, 3], face: [13, 0, 6], left: hand("chest", [0.035, -0.055, 0.21], [-0.45, 0.25, 0.85], [-0.3, 0.95, -0.1], [0.6, -1, -0.2]), right: hand("chest", [0.03, -0.067, 0.216], [-0.45, 0.25, 0.85], [-0.3, 0.95, -0.1], [0.6, -1, -0.2]), fingers: ["cup", "cup"] },
   // The back of her fingers at a cheek that is warmer than she is used to.
-  idle_cheek: { hips: [3, -0.6, 5, 5], chest: [2, 8, -3], face: [5, -6, -10], left: folded(), right: hand("head", [0.094, -0.09, 0.118], [-0.16, 0.97, -0.2], [-0.8, 0, -0.55], [0.45, -1, 0.6]), fingers: ["soft", "soft"] },
+  idle_cheek: { hips: [3, -0.6, 5, 5], chest: [2, 8, -3], face: [5, -6, -10], left: clasp, right: hand("head", [0.094, -0.09, 0.118], [-0.16, 0.97, -0.2], [-0.8, 0, -0.55], [0.45, -1, 0.6]), fingers: ["soft", "soft"] },
   // Hands behind her, leaning in: what is that?
   idle_curious: { hips: [-3, -0.6, -5.5, -6, 6], chest: [7, -8, 3.5], face: [0, 4, 11], left: hand("hips", [0.07, -0.01, -0.12], [-0.7, -0.75, -0.05], [0, 0.1, -1], [0.05, -0.5, -1]), right: hand("hips", [0.055, -0.03, -0.138], [-0.7, -0.75, -0.05], [0, 0.1, -1], [0.05, -0.5, -1]), fingers: ["soft", "soft"] },
   // Both hands to her heart, one on the other: how lovely.
@@ -109,7 +108,12 @@ const C = (...a) => own("idle_waist", ...a), N = (...a) => own("idle_clasp", ...
 export const stances = {
   // What she does all day, for the character that names it in `asset.extras.stance`.
   idle_waist: { kind: "idle", loop: true, emotions: [], weight: 0, in: 0.5, out: 0.5, make: waits("carmim", CARMIM, 14, [[3, { face: [-1, 13, -3], hips: [0.4, 0, 0.8] }], [6.2, { face: [2, -9, 2], chest: [0, 2, 0], right: [0.004, 0.012, 0.014] }], [10.4, null]]) },
-  idle_clasp: { kind: "idle", loop: true, emotions: [], weight: 0, in: 0.6, out: 0.6, make: waits("neve", NEVE, 14, [[3.4, { face: [2, -10, 6], hips: [-0.5, 0, -0.6] }], [6.8, { face: [-3, 5, -4], left: [0, 0.006, 0.004], right: [0, 0.01, 0.006] }], [10.6, null]]) },
+  // The weight changes legs every few seconds, and the hands with it: they part to the fingertips, then one takes the other again.
+  idle_clasp: { kind: "idle", loop: true, emotions: [], weight: 0, in: 0.6, out: 0.6, make: waits("neve", NEVE, 14, [
+    [3.4, { hips: [-5, -0.2, -8, 6], chest: [0, 4, 6], face: [2, -10, 8], right: [-0.012, -0.022, -0.004], left: [0.004, -0.01, 0], fingers: ["cup", "wrap"] }],
+    [7.2, { face: [-3, 6, -4], left: [-0.01, 0.045, 0.012], right: [0.012, 0.05, 0.012], fingers: ["relaxed", "soft"] }],
+    [10.8, null],
+  ]) },
 
   idle_appraise: C(["neutral", "smug", "confused", "bored", "teasing", "serious"], 2.4, c("idle_appraise", 6.2, { face: [-3, 9, 5], right: [0.004, 0.008, 0.004] })),
   idle_shoulder: C(["neutral", "smug", "teasing", "relaxed", "happy"], 2, c("idle_shoulder", 5.4, { face: [3, -4, 5] }, 2.6)),

@@ -5,9 +5,9 @@
 //
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
-import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, dice, dot, finish, inBox, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, skinFrom, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { HANGING, axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { CHAINS, HANGING, HIPS, RING, WAIST_Y, axisZ, chainDrops, clearance, direction, elbowFolds, hugging, measure as measureOut, measuring, ringAt, smoothRing, spineOut, spineZ } from "./medidas.mjs";
 import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
@@ -28,7 +28,6 @@ const A = loadSource(fileA);
 const B = loadSource(fileB);
 // ---------------------------------------------------------------- skeleton
 const HEAD = "J_Bip_C_Head";
-const HIPS = "J_Bip_C_Hips";
 const CHEST = "J_Bip_C_UpperChest";
 const bones = new Map(); // name -> { parent, at }
 const bone = (name, parent, at) => { bones.set(name, { parent, at }); return name; };
@@ -48,10 +47,8 @@ const body = partOf(B, /Body_00_SKIN/);
 const bodyPieces = pieces(body).sort((a, b) => b.pos.length - a.pos.length);
 const torso = bodyPieces[0];
 
-const skinFrom = (source, p, count = 6) => mixSkins(nearest(source, p, count).map(([d, v]) => [source.skin[v], 1 / (d + 0.01)]));
-
 // ---------------------------------------------------------------- hair
-const random = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+const random = dice(7);
 /** Moves a point out until it is `gap` away from her chest and shoulders. */
 const lie = (p, gap) => {
   for (let k = 0; k < 6; k++) {
@@ -153,22 +150,10 @@ async function drawEars(picture) {
 }
 
 // ---------------------------------------------------------------- outfit
-// theta = 0 looks to the front (+Z) and grows towards her left (+X).
-const direction = (theta) => [sin(theta), 0, cos(theta)];
-const smoothRing = (values, passes) => {
-  for (let k = 0; k < passes; k++) values = values.map((v, i) => (values.at(i - 1) + 2 * v + values[(i + 1) % values.length]) / 4);
-  return values;
-};
-const RING = 96;
-const ringAt = (ring, theta) => {
-  const x = (((theta / (2 * PI)) % 1) + 1) % 1 * RING;
-  return lerp(ring[floor(x) % RING], ring[(floor(x) + 1) % RING], x % 1);
-};
-const clearance = (p) => min(...nearest(torso, p, 3).map(([, v]) => dot(sub(p, torso.pos[v]), torso.nor[v])));
 const measure = (centre, gap) => smoothRing(Array.from({ length: RING }, (_, i) => {
   const d = direction((i / RING) * 2 * PI);
   let r = 0.17;
-  while (r > 0.02 && clearance(add(centre, mul(d, r))) > gap) r -= 0.001;
+  while (r > 0.02 && clearance(torso, add(centre, mul(d, r))) > gap) r -= 0.001;
   return r;
 }), 3);
 const push = (part, amount) => ({ ...part, pos: part.pos.map((p, i) => add(p, mul(part.nor[i], amount(p)))) });
@@ -177,7 +162,6 @@ const push = (part, amount) => ({ ...part, pos: part.pos.map((p, i) => add(p, mu
 const NECK = "J_Bip_C_Neck";
 const TORSO = [0.115, 0.5, 0.385, 0.82];
 const { top } = measuring({ trunk: torso });
-const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
 const ARMPIT = 1.130;
 const HEIGHTS = [1.268, 1.255, 1.242, 1.228, 1.214, 1.200, 1.186, 1.173, 1.162, 1.152, 1.145, 1.139, 1.134, ARMPIT, 1.119, 1.107, 1.095, 1.083, 1.071, 1.058, 1.044, 1.028, 1.006, 0.980];
 const chest = top({
@@ -238,7 +222,7 @@ const PETALS = 9;
 const petal = (theta) => { const x = ((theta / (2 * PI)) * PETALS + 0.5 * PETALS + 20) % 1; return 1 - abs(2 * x - 1); };
 const neckRing = measureOut(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
 const collarAt = (theta, v, out = 0) => {
-  const r = min(ringOn(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
+  const r = min(ringAt(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
   const tip = 0.0015 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
   return { at: [d[0] * wide, 1.2570 + tip + (0.0350 - 0.0155 * smooth(-0.2, 0.8, cos(theta))) * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
 };
@@ -249,7 +233,6 @@ const collar = { ...ruff, nor: ruff.pos.map((p, i) => unit(add(mul(ruff.nor[i], 
 for (const v of [0.04]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
 
 // ---- skirts
-const WAIST_Y = 0.992;
 const WAIST = [0, WAIST_Y, 0.034];
 const waistRing = measure(WAIST, 0.007);
 const BELT_COVER = 0.019;
@@ -260,10 +243,8 @@ const skirtPoint = (theta, d, extra) => {
   const r = skirtOut(theta, d, 0.27) + 0.010 * smooth(0.17, 0.27, d) + extra;
   return [dir[0] * r, WAIST_Y - d, axisZ(d) + dir[2] * r];
 };
-const CHAINS = 8;
 const chainTheta = (c) => ((c + 0.5) / CHAINS) * 2 * PI;
 const isBack = (c) => cos(chainTheta(c)) < 0;
-const chainDrops = (c) => (isBack(c) ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
 const chainName = (c, k) => `${isBack(c) ? "Skirt" : "SkirtFront"}_${c}_${k}`;
 const follows = {};
 // Her outfits hang part of their hems from these, which turn with her thigh at the crease of the hip.
@@ -513,9 +494,9 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  // The arm goes into the dark of the sleeve: a shade on the skin with a clean edge, as every other, that ends before the wrist.
+  // The arm goes into the dark of the sleeve: all dark where it meets the lining, or it would end like a stump, then a shade with a clean edge that ends before the wrist.
   const shadow = sheet(20, 6, (u, v) => {
-    const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0008;
+    const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0014;
     return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
   }, (p) => [0, p[1] - tight.middle[0], p[2] - tight.middle[1]]);
   // The lining only goes as deep as it is seen: at the elbow it would show through the folds.
@@ -556,7 +537,6 @@ for (const shaft of shafts.filter((_, i) => i % 2 === 0)) gold.push(piping(steps
 }), 0.0019));
 
 // ---- bows, brooch, flower
-const inBox = ([u0, v0, u1, v1], u, v) => [lerp(u0, u1, 0.02 + u * 0.96), lerp(v0, v1, 0.02 + v * 0.96)];
 const small = [];
 const petals = [];
 /** One of her bows with its cords of gold; `bright` takes the cords. */
@@ -890,7 +870,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   const n = 48;
   const c = W / n;
   const wave = `M0 0V196${`q${c / 2} 54 ${c} 0`.repeat(n)}V0Z`;
-  paint.wrist = await png(sharp(svg(16, 256, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.22" stop-color="#54498a" stop-opacity="1"/><stop offset="0.27" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.66" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.71" stop-color="#d79a92" stop-opacity="0"/></linearGradient><rect width="16" height="256" fill="url(#g)"/>`)));
+  paint.wrist = await png(sharp(svg(16, 256, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.56" stop-color="#54498a" stop-opacity="1"/><stop offset="0.60" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.84" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.88" stop-color="#d79a92" stop-opacity="0"/></linearGradient><rect width="16" height="256" fill="url(#g)"/>`)));
   paint.veil = await draw(1024, 128, `<path d="${wave}" fill="#e3e4f6"/>${Array.from({ length: 24 }, (_, k) => { const x = (k + 0.5) * W / 24; return `<path d="M${x} 20Q${x - 16} 120 ${x - 22} 236H${x + 20}Q${x + 14} 120 ${x} 20Z" fill="#c3c4e2"/>`; }).join("")}<path d="M0 196${`q${c / 2} 54 ${c} 0`.repeat(n)}" fill="none" stroke="#ffffff" stroke-width="13"/><path d="M0 168H${W}" stroke="#ffffff" stroke-width="5"/>${Array.from({ length: n }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="196" r="7" fill="#8a8ab8"/>`).join("")}`, `0 0 ${W} 256`);
 }
 {
