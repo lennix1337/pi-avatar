@@ -614,8 +614,10 @@ let chainDrop; // the skin of the drop, that hangs from the lower swag
     };
     // Its ends stay on the sash, and its belly swings; a drop under it swings on from there.
     const [ends, belly] = [mul(add(point(0).at, point(1).at), 0.5), point(0.5).at];
-    // It hangs on the panel of her coat under it, and goes where that goes.
-    const hangs = swing({ bone, springs }, name, `${chainName(6)}_0`, [ends, belly, ...(under ? [under] : [])], "chain", { walls: [[under ?? belly, direction((from + to) / 2)]] });
+    // It hangs from where the sash is, and lies on the coat wherever that goes: hung from the front of the coat, which goes on along her thigh
+    // when she sits, it would be drawn out into a rod between there and the sash.
+    const hangs = swing({ bone, springs }, name, "Lap_R", [ends, belly, ...(under ? [under] : [])], "chain", { walls: [[under ?? belly, direction((from + to) / 2)]] });
+    springs.at(-1).colliderGroups = ["legs"];
     silver.push(piping(steps(n, (t) => { const p = point(t); return { ...p, skin: hangs(p.skin, 0.7 * (1 - (2 * t - 1) ** 2)) }; }), (r) => (r % 2 ? 0.0017 : 0.0009), 4));
     return hangs;
   };

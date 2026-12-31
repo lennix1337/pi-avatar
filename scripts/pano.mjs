@@ -139,9 +139,9 @@ export function standing({ bone, springs }, chest, neck, count, at, closed) {
  * (0.163 is the real one) and `dragForce` how soon it stops.
  */
 export const MADE = {
-  loop: { stiffness: 0.8, gravityPower: 0.03, dragForce: 0.15 }, // a ribbon loop: stiff, with a small bounce
-  tie: { stiffness: 0.08, gravityPower: 0.14, dragForce: 0.16 }, // a ribbon end: it hangs and lags
-  charm: { stiffness: 0.1, gravityPower: 0.163, dragForce: 0.12 }, // metal and glass: a pendulum, that rings and settles
+  loop: { stiffness: 0.15, gravityPower: 0.012, dragForce: 0.07 }, // a ribbon loop: it keeps its shape and bounces as she steps
+  tie: { stiffness: 0.05, gravityPower: 0.14, dragForce: 0.09 }, // a ribbon end: it hangs and lags
+  charm: { stiffness: 0.02, gravityPower: 0.163, dragForce: 0.06 }, // metal and glass: a pendulum, that rings and settles
   chain: { stiffness: 0.06, gravityPower: 0.163, dragForce: 0.2 }, // its links rub on each other
   lace: { stiffness: 0.55, gravityPower: 0.07, dragForce: 0.25 },
   feather: { stiffness: 0.6, gravityPower: 0.05, dragForce: 0.18 },

@@ -38,6 +38,7 @@ pub struct RigFrame {
 pub fn RigFrame.blow(mut f: RigFrame, at: rika.V3, push: rika.V3) { f.hair.blow(at, push) }
 
 // Places in `rika.BONES`.
+const HIPS: u64 = 0
 const LEFT_LEG: u64 = 1
 const RIGHT_LEG: u64 = 5
 const CHEST: u64 = 10
@@ -81,8 +82,24 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
     }
 }
 
+/// A thigh this steep, in radians, holds the front of her dress as it lies on it, from the crease of her hip.
+const STEEP: f32 = 2.3
+
+/// From this lift on, in radians, the front of her dress begins to be drawn along a thigh: over a skating crouch.
+const CARRIES: f32 = 0.9
+
+/// How far a thigh that high is on its way from level to steep.
+priv fn steep(lift: f32) -> f32 { std.f32.clamp((lift - LEVEL - 0.2) / (STEEP - LEVEL - 0.2), 0.0, 1.0) }
+
 /// A thigh's lift as her dress takes it: little for a step, and in full once it is level.
 priv fn eased(lift: f32) -> f32 { lift * std.f32.min(lift / LEVEL, 1.0) }
+
+/// What the front of her dress takes back of a thigh's lift. A step, a crouch or a stride turns it whole about the crease of her hip: it lies on
+/// the thigh and stays under her waist. From there to level it is drawn on along the thigh instead, to hang past the knee.
+priv fn carried(lift: f32) -> f32 {
+    let t = std.f32.clamp((lift - CARRIES) / (LEVEL - CARRIES), 0.0, 1.0)
+    lift * t * t * (3.0 - 2.0 * t)
+}
 
 /// What stands out behind a bent elbow and in front of a bent knee, in metres of her file: the bone there, with what she wears on it.
 const CAP: f32 = 0.026
@@ -176,12 +193,14 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
     for k in m.skirt {
         let thigh = lift_of[if k.right { 1u64 } else { 0u64 }]
         let lifted = match k.goes {
-            .Thigh => thigh
-            .Knee => eased(thigh)
+            .Thigh => if k.fall < SKIRT_FALL { thigh } else { carried(thigh) }
+            .Knee => carried(thigh)
             .Seat => eased(std.f32.min(lift_of[0], lift_of[1]))
         }
         // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
         let falls = if k.fall < SKIRT_FALL { lifted } else { std.f32.min(lifted, 0.5 * (lifted + LEVEL)) }
+        // Past level, what was drawn on along her thigh slides back: it would stand out over her knee, up to her chin.
+        if k.goes is .Knee { falls *= 1.0 - steep(thigh) }
         let turn = rika.Q.rx((if m.turned { -falls } else { falls }) * k.fall)
         s.local[k.node.to_u64()] = s.local[k.node.to_u64()].mul(turn)
         if k.fall < SKIRT_FALL { s.draped.push((k.node, turn)) }
@@ -215,7 +234,9 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
             }
             .Rotation => { target = dst_rest.mul(src_rest.inv().mul(s.local[src])).unit() }
         }
-        s.local[dst] = dst_rest.slerp(target, c.weight).unit()
+        let weight = c.weight
+        if c.crease { weight += (1.0 - weight) * steep(lift_of[if c.source == m.bones[LEFT_LEG].node { 0u64 } else { 1u64 }]) }
+        s.local[dst] = dst_rest.slerp(target, weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
     m.point_joints(mut s)
@@ -243,9 +264,31 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
     let solid = m.body.stand(m, out.scratch)
     if live.clip is .Some(c) { solid.grips = c.grips }
-    m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    let floor = if m.sits_on(out.scratch.world) is .Some(y) { Option<f32>.Some(if live.floor is .Some(f) { std.f32.max(f, y) } else { y }) } else { live.floor }
+    m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, floor)
     if solid.is_there { m.lay(solid, out.hair, out.scratch.world, mut out.under) }
     m.finish_frame(mut out)
+}
+
+/// With her hips this much of their height over the lowest of her, or less, she sits or lies; and for each metre more, what she sits on is
+/// so many metres further down.
+const SITS: f32 = 0.25
+const SINKS: f32 = 3.0
+
+/// How high what she sits or lies on is: as low as the lowest of her. It sinks away fast as her hips rise over that, so standing, or with her
+/// legs hanging over an edge, what hangs from her goes past it.
+priv fn VrmModel.sits_on(m: VrmModel, world: [rika.M4]) -> Option<f32> {
+    if !m.body.has { return .None }
+    let rest = m.body.rest
+    let (hips, seat) = (m.bones[HIPS].node, m.body.trunk[0].deep)
+    if hips == rika.NONE { return .None }
+    let low: f32 = world[hips.to_u64()].at().y - seat * m.fit.0
+    for (bone, thick) in [(LEFT_LEG + 1, seat * 0.5), (RIGHT_LEG + 1, seat * 0.5), (LEFT_LEG + 2, rest[LEFT_LEG + 2].y), (RIGHT_LEG + 2, rest[RIGHT_LEG + 2].y), (LEFT_LEG + 3, rest[LEFT_LEG + 3].y), (RIGHT_LEG + 3, rest[RIGHT_LEG + 3].y)] {
+        let node = m.bones[bone].node
+        if node != rika.NONE { low = std.f32.min(low, world[node.to_u64()].at().y - thick * m.fit.0) }
+    }
+    let up = world[hips.to_u64()].at().y - low - rest[HIPS].y * m.fit.0 * SITS
+    .Some(low - std.f32.max(up, 0.0) * SINKS)
 }
 
 /// What her hair lies on, as it is now.
