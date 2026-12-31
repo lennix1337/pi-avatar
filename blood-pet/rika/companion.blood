@@ -82,25 +82,85 @@ pub struct Link {
     priv inbox: std.sync.Mutex<Inbox>
     priv outbox: std.sync.Channel<str>
     priv standing: std.sync.Mutex<str>
+    priv addr: std.sync.Mutex<str>
+    priv epoch: std.sync.Atomic<u64>
     priv on: std.sync.Atomic<bool>
     priv over: std.sync.Atomic<bool>
 }
 
 pub fn Link.new() -> Link {
-    Link { inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
+    Link {
+        inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""),
+        addr: std.sync.Mutex.new(""), epoch: std.sync.Atomic.new(0u64), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false),
+    }
 }
 
 /// The task leaves within a second.
 pub fn Link.stop(l: Link) { l.over.store(true, .Release) }
 
 pub fn Link.release(move l: Link) {
-    let Link { inbox, outbox, standing, .. } = move l
+    let Link { inbox, outbox, standing, addr, .. } = move l
     let _ = std.sync.Mutex.into_inner(move inbox)
     let _ = std.sync.Mutex.into_inner(move standing)
+    let _ = std.sync.Mutex.into_inner(move addr)
     std.sync.Channel.release(move outbox)
 }
 
 priv fn Link.done(l: Link) -> bool { l.over.load(.Acquire) }
+
+/// Switches the companion address and drops any active TCP session so it reconnects immediately.
+pub fn reconnect(l: Link, new_addr: str) {
+    l.addr.with { mut a => a = new_addr.clone() }
+    let _ = l.epoch.fetch_add(1, .AcqRel)
+}
+
+priv fn is_hex(c: u8) -> bool { std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn valid_port(port: str) -> bool {
+    if port.is_empty() || port.len() > 5 { return false }
+    let n: u64 = 0
+    for i in 0..port.len() {
+        let c = port.byte(i)
+        if !std.text.is_ascii_digit(c) { return false }
+        n = n * 10 + (c - '0').to_u64()
+        if n > 65535 { return false }
+    }
+    n >= 1
+}
+
+/// Validates a companion `host:port` (or `[ipv6]:port`) address, returning the trimmed address or a Portuguese error.
+pub fn validate_addr(raw: str) -> Result<str, str> {
+    let addr = raw.trim()
+    if addr.is_empty() { return .Err("Informe um endereço no formato host:porta.") }
+    for c in addr.chars() {
+        if c <= 0x20 || c >= 0x7f || std.text.is_whitespace(c) { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    }
+    if addr.starts_with("[") {
+        let .Some(end) = (try addr.find("]")).ok() else { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        let host: view str = addr[1..end]
+        if host.len() < 2 || !host.contains(":") || host.starts_with(".") || host.contains("..") { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        for i in 0..host.len() {
+            let c = host.byte(i)
+            if !is_hex(c) && c != ':' && c != '.' { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        }
+        if end + 2 >= addr.len() || addr.byte(end + 1) != ':' { return .Err("Informe a porta após o endereço (ex.: [::1]:47800).") }
+        if !valid_port(addr[end + 2..]) { return .Err("Porta inválida. Use um número entre 1 e 65535.") }
+        return .Ok(addr.clone())
+    }
+    if addr.contains("[") || addr.contains("]") { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    let .Some(colon) = (try addr.rfind(":")).ok() else { return .Err("Informe host e porta (ex.: 127.0.0.1:47800).") }
+    let host: view str = addr[0..colon]
+    let port: view str = addr[colon + 1..]
+    if host.is_empty() || host.contains(":") || host.starts_with(".") || host.ends_with(".") || host.contains("..") {
+        return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.")
+    }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '-' { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    }
+    if !valid_port(port) { return .Err("Porta inválida. Use um número entre 1 e 65535.") }
+    .Ok(addr.clone())
+}
 
 /// Messages that arrived since the last call (empty without a companion).
 pub fn drain(l: Link) -> Vec<rika.protocol.Incoming> { l.inbox.with { mut i => i.drain() } }
@@ -153,22 +213,28 @@ priv fn places(addr: str) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } {
 
 /// The client, until [[Link.stop]]. `wake` is called after each message, to wake the UI thread.
 pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } {
+    l.addr.with { mut a => if a.is_empty() { a = addr.clone() } }
     let timer = ReconnectTimer.default()
+    let seen = l.epoch.load(.Acquire)
     while !l.done() {
         // What was sent while nobody listens is dropped, not replayed on the next connection.
         let deadline = std.perf.now_ns() + timer.wait(std.perf.now_ns())
-        while !l.done() {
+        while !l.done() && l.epoch.load(.Acquire) == seen {
             let now = std.perf.now_ns()
             if now >= deadline { break }
             while l.outbox.try_recv() is .Ok(_) {}
             std.tasks.sleep(std.time.nanos(std.num.min<u64>(50_000_000, deadline - now))) catch { _ => return }
         }
+        if l.done() { return }
+        seen = l.epoch.load(.Acquire)
+        let target = l.addr.with { mut a => a.clone() }
         timer.mark_attempt(std.perf.now_ns())
-        for at in places(addr) {
-            if l.done() { return }
+        for at in places(target) {
+            if l.done() || l.epoch.load(.Acquire) != seen { break }
             let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS })) catch { _ => continue }
             l.on.store(true, .Relaxed)
-            run_session(l, fd, voice, lib, wake) catch { _ => {} }
+            wake()
+            run_session(l, fd, voice, lib, wake, seen) catch { _ => {} }
             std.sys.Net.close_quiet(move fd)
             l.on.store(false, .Relaxed)
             // Whatever the companion was doing stops when it goes away.
@@ -176,6 +242,7 @@ pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library,
             receive(l, .End(""))
             receive(l, .Lost)
             wake()
+            if l.epoch.load(.Acquire) != seen { timer = ReconnectTimer.default() }
             break
         }
     }
@@ -185,7 +252,7 @@ pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library,
 priv struct Gone {}
 
 /// Sends all of `text` without ever waiting where a stop is not seen.
-priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
+priv fn put(l: Link, fd: std.os.Fd, text: str, seen: u64) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
     let tx = std.bytes.Bytes.from_vec(std.bytes.of_str(text))
     let at: u64 = 0
     let since = std.perf.now_ns()
@@ -196,7 +263,7 @@ priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Ta
             if n > 0 { since = std.perf.now_ns() }
         } catch {
             std.sys.IoError { kind, .. } if kind is .WouldBlock => {
-                if l.done() || std.perf.now_ns() - since > WRITE_TIMEOUT { fail Gone {} }
+                if l.done() || l.epoch.load(.Acquire) != seen || std.perf.now_ns() - since > WRITE_TIMEOUT { fail Gone {} }
                 std.tasks.sleep(std.time.millis(5)) catch { _ => fail Gone {} }
             }
             _ => fail Gone {}
@@ -206,18 +273,18 @@ priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Ta
 
 /// Serves one connection until it drops: `hello`, then read lines into the inbox and write the
 /// lines queued by the UI and the microphone.
-priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } fails { Gone, std.sys.IoError } {
+priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> (), seen: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } fails { Gone, std.sys.IoError } {
     std.sys.Net.set_nonblocking(fd, true)?
     let poller = std.sys.Poll.open()?
     defer close_poller(mut poller)
     std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let standing = l.standing.with { mut s => s.clone() }
-    put(l, fd, "${rika.protocol.hello_line(rika.audio.audible(voice))}$standing")?
+    put(l, fd, "${rika.protocol.hello_line(rika.audio.audible(voice))}$standing", seen)?
     let lines = LineBuffer.default()
     let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
     let ready: Vec<std.sys.PollEvent> = []
     let last_write = std.perf.now_ns()
-    while !l.done() {
+    while !l.done() && l.epoch.load(.Acquire) == seen {
         ready.clear()
         let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(READ_SLICE))?
         if !ready.is_empty() {
@@ -237,11 +304,11 @@ priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.mo
             if any { wake() }
         }
         while l.outbox.try_recv() is .Ok(line) {
-            put(l, fd, line)?
+            put(l, fd, line, seen)?
             last_write = std.perf.now_ns()
         }
         if std.perf.now_ns() - last_write >= KEEPALIVE {
-            put(l, fd, "\n")?
+            put(l, fd, "\n", seen)?
             last_write = std.perf.now_ns()
         }
     }

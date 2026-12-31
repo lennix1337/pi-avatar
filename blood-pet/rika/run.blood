@@ -30,7 +30,7 @@ pub struct Cli {
 }
 
 pub fn read_cli(args: Vec<str>) -> Cli needs { std.sys.Env, std.sys.Fs } {
-    let c = Cli { companion: .Some(rika.config.companion() ?? "127.0.0.1:47800") }
+    let c = Cli { companion: .Some(rika.config.companion() ?? rika.config.DEFAULT_COMPANION) }
     let i: u64 = 0
     while i < args.len() {
         let next = if i + 1 < args.len() { Option.Some(args[i + 1].clone()) } else { Option<str>.None }
@@ -101,6 +101,7 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
         rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
+        rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         .Separator,
         rika.tray.TrayItem.action("quit", "Sair"),
@@ -249,6 +250,12 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             rika.config.save_touches(s.touches)
         }
         "mode" => s.set_big()
+        "settings" => {
+            s.card_click = .None
+            s.card_open = true
+            s.card_open_settings = true
+            s.card_toggled = .Some(std.perf.now_ns())
+        }
         "mute" => rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
         "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
         "quit" => return true
@@ -366,6 +373,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.mic = rika.audio.mic(w.voice)
     s.card.big = s.is_big()
     s.card.key_taken = rika.keys.taken(w.keys)
+    s.card.key_seq = rika.keys.applied(w.keys)
     let hands = s.hands() is .Some(_)
     rika.keys.set_hands(w.keys, hands)
     rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands)
@@ -381,9 +389,21 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             // It opens on his click on her, so the keys go to the field he will type in.
             card.opened()
             s.place_card()
-        } else { let _ = rika.ui.Paint.card_hide() }
+        } else {
+            let _ = card.cancel_recording()
+            rika.keys.set_paused(w.keys, false)
+            let _ = rika.ui.Paint.card_hide()
+        }
     }
     if !s.card_shown { return }
+    let bring_front = just
+    if s.card_open_settings {
+        s.card_open_settings = false
+        bring_front = true
+        for a in move card.open_settings(false) {
+            if a is .RecordingKey(on) { rika.keys.set_paused(w.keys, on) }
+        }
+    }
     let .Some(at) = s.card_at else { return }
     for a in card.step(w.net, at.scale, now) {
         match a {
@@ -395,9 +415,20 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Halt => rika.companion.halt(w.net, w.voice)
             .Open(url) => open(s, url)
             .Close => { if s.card_open { s.toggle_card() } }
+            .RecordingKey(on) => rika.keys.set_paused(w.keys, on)
+            .SetTalkKey(combo) => {
+                s.card.talk_key = combo.clone()
+                rika.config.save_talk_key(combo)
+                let _ = rika.keys.rebind(w.keys, combo)
+            }
+            .SetCompanion(addr) => {
+                s.card.companion = addr.clone()
+                rika.config.save_companion(addr)
+                rika.companion.reconnect(w.net, addr)
+            }
         }
     }
-    if just || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
+    if bring_front || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
         if was == at { return }
         if was.height == at.height && was.scale == at.scale {
             // It goes with her, as it is.
@@ -409,7 +440,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     }
     if card.at is .None {
         card.at = s.card_at
-        if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if just { 1 } else { 0 }) }
+        if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if bring_front { 1 } else { 0 }) }
     }
 }
 
@@ -493,6 +524,8 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let addr = c.companion ?? ""
     let replay = c.replay ?? ""
     let combo = rika.config.talk_key()
+    s.card.talk_key = combo.clone()
+    s.card.companion = if addr.len() > 0 { addr.clone() } else { rika.config.companion() ?? rika.config.DEFAULT_COMPANION }
     if real { rika.eyes.start(w.eyes) }
     scope {
         let net = fork { if replay.len() > 0 { rika.companion.run_replay(w.net, replay, w.voice, w.lib, { => rika.Host.wake() }) } else if real { rika.companion.run(w.net, addr, w.voice, w.lib, { => rika.Host.wake() }) } }

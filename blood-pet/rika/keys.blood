@@ -17,14 +17,26 @@ pub struct Link {
     priv armed: std.sync.Atomic<bool>
     priv hands: std.sync.Atomic<bool>
     priv taken: std.sync.Atomic<bool>
+    priv paused: std.sync.Atomic<bool>
+    priv want: std.sync.Mutex<str>
+    priv want_seq: std.sync.Atomic<u64>
+    priv applied_seq: std.sync.Atomic<u64>
     priv over: std.sync.Atomic<bool>
 }
 
-pub fn Link.new() -> Link { Link { armed: std.sync.Atomic.new(false), hands: std.sync.Atomic.new(false), taken: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) } }
+pub fn Link.new() -> Link {
+    Link {
+        armed: std.sync.Atomic.new(false), hands: std.sync.Atomic.new(false), taken: std.sync.Atomic.new(false), paused: std.sync.Atomic.new(false),
+        want: std.sync.Mutex.new(""), want_seq: std.sync.Atomic.new(0u64), applied_seq: std.sync.Atomic.new(0u64), over: std.sync.Atomic.new(false),
+    }
+}
 
 /// The thread leaves in a tenth of a second.
 pub fn Link.stop(l: Link) { l.over.store(true, .Release) }
-pub fn Link.release(move l: Link) { let Link { armed: _, hands: _, taken: _, over: _ } = move l }
+pub fn Link.release(move l: Link) {
+    let Link { want, .. } = move l
+    let _ = std.sync.Mutex.into_inner(move want)
+}
 
 /// She speaks or is using the PC, so Esc twice means "stop".
 pub fn set_armed(l: Link, on: bool) { l.armed.store(on, .Relaxed) }
@@ -32,22 +44,72 @@ pub fn set_armed(l: Link, on: bool) { l.armed.store(on, .Relaxed) }
 /// She is using the PC: Esc has to reach her whatever is in front.
 pub fn set_hands(l: Link, on: bool) { l.hands.store(on, .Relaxed) }
 
+/// Pause global TALK hotkey delivery while the user records a new shortcut in the card.
+pub fn set_paused(l: Link, on: bool) { l.paused.store(on, .Release) }
+
+/// Request runtime re-registration of the TALK hotkey on the keys thread.
+pub fn rebind(l: Link, combo: str) -> u64 {
+    l.want.with { mut w => w = combo.clone() }
+    l.want_seq.fetch_add(1, .AcqRel) + 1
+}
+
+/// Sequence number of the last rebind applied on the keys thread.
+pub fn applied(l: Link) -> u64 { l.applied_seq.load(.Acquire) }
+
 /// Another program already owns the talk key.
 pub fn taken(l: Link) -> bool { l.taken.load(.Relaxed) }
 
 const TWICE: u64 = 480_000_000
 
-const MOD_ALT: u32 = 1
-const MOD_CONTROL: u32 = 2
-const MOD_SHIFT: u32 = 4
-const MOD_WIN: u32 = 8
+pub const MOD_ALT: u32 = 1
+pub const MOD_CONTROL: u32 = 2
+pub const MOD_SHIFT: u32 = 4
+pub const MOD_WIN: u32 = 8
 const MOD_NOREPEAT: u32 = 0x4000
 const VK_ESCAPE: u32 = 0x1b
 const VK_SPACE: u32 = 0x20
 const VK_F1: u32 = 0x70
 
+/// Whether a Windows virtual-key code is a standalone modifier key.
+pub fn is_modifier_vk(vk: u32) -> bool {
+    vk == 0x10 || vk == 0x11 || vk == 0x12 || vk == 0x5b || vk == 0x5c || (vk >= 0xa0 && vk <= 0xa5)
+}
+
+/// Formats captured Win32 modifiers and a primary virtual-key code into a canonical combo such as `"Ctrl+Alt+R"`.
+/// Requires at least one modifier (`Ctrl`, `Alt`, `Shift`, `Win`) and a supported primary key (`A-Z`, `0-9`, `F1-F24`, `Space`).
+pub fn format_combo(mods: u32, vk: u32) -> Option<str> {
+    let m = mods & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN)
+    if m == 0 { return .None }
+    let key = if vk == VK_SPACE {
+        "Space"
+    } else if (vk >= 0x41 && vk <= 0x5a) || (vk >= 0x30 && vk <= 0x39) {
+        std.text.from_scalar(vk)
+    } else if vk >= VK_F1 && vk <= VK_F1 + 23 {
+        "F${vk - VK_F1 + 1}"
+    } else {
+        return .None
+    }
+    let parts: Vec<str> = []
+    if (m & MOD_CONTROL) != 0 { parts.push("Ctrl") }
+    if (m & MOD_ALT) != 0 { parts.push("Alt") }
+    if (m & MOD_SHIFT) != 0 { parts.push("Shift") }
+    if (m & MOD_WIN) != 0 { parts.push("Win") }
+    parts.push(key)
+    .Some(std.text.join(parts, "+"))
+}
+
+/// Human-friendly spacing for displaying a stored shortcut such as `"Ctrl+Alt+R"` as `"Ctrl + Alt + R"`.
+pub fn display_combo(combo: str) -> str {
+    let parts: Vec<str> = []
+    for one in combo.split("+") {
+        let trimmed = one.trim()
+        if trimmed.len() > 0 { parts.push(trimmed) }
+    }
+    if parts.is_empty() { combo.clone() } else { std.text.join(parts, " + ") }
+}
+
 /// `"Ctrl+Alt+R"` to its modifiers and key code.
-priv fn parse(combo: str) -> Option<(u32, u32)> {
+pub fn parse(combo: str) -> Option<(u32, u32)> {
     let mods: u32 = 0
     let key: Option<u32> = .None
     for one in combo.split("+") {
@@ -88,12 +150,18 @@ priv fn front(mut last: (u64, bool)) -> bool needs { Sys } {
 const TALK: i32 = 1
 const STOP: i32 = 2
 
+priv fn bind_talk(combo: str) -> (bool, u32) needs { Sys } {
+    let wish = parse(combo)
+    if wish is .Some(k) { (Sys.register(TALK, k.0 | MOD_NOREPEAT, k.1) != 0, k.1) } else { (false, 0) }
+}
+
 /// Hears the keys until `Link.stop`.
 pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link) needs { Sys, rika.audio.Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let wish = parse(combo)
-    let mine = if wish is .Some(k) { Sys.register(TALK, k.0 | MOD_NOREPEAT, k.1) != 0 } else { false }
-    l.taken.store(!mine, .Relaxed)
-    let key: u32 = if wish is .Some(k) { k.1 } else { 0 }
+    let current = combo.clone()
+    let seen_seq = l.want_seq.load(.Acquire)
+    let was_paused = l.paused.load(.Acquire)
+    let (mine, key) = if !was_paused { bind_talk(current) } else { (false, 0u32) }
+    l.taken.store(!was_paused && !mine, .Relaxed)
     let held = false
     let escape_down = true
     let last_escape: Option<u64> = .None
@@ -102,6 +170,38 @@ pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link
     // program does not get it meanwhile, so only then and only while she uses the PC.
     let own_escape = false
     while !l.over.load(.Acquire) {
+        let paused = l.paused.load(.Acquire)
+        let next_seq = l.want_seq.load(.Acquire)
+        if paused && !was_paused {
+            if mine {
+                Sys.unregister(TALK)
+                mine = false
+            }
+            if held {
+                held = false
+                rika.audio.talk_up(voice, net)
+            }
+            was_paused = true
+        } else if !paused && (was_paused || next_seq != seen_seq) {
+            if next_seq != seen_seq { current = l.want.with { mut w => w.clone() } }
+            if mine {
+                Sys.unregister(TALK)
+                mine = false
+            }
+            if held {
+                held = false
+                rika.audio.talk_up(voice, net)
+            }
+            let bound = bind_talk(current)
+            mine = bound.0
+            key = bound.1
+            l.taken.store(!mine, .Relaxed)
+            if next_seq != seen_seq {
+                seen_seq = next_seq
+                l.applied_seq.store(seen_seq, .Release)
+            }
+            was_paused = false
+        }
         let armed = l.armed.load(.Relaxed)
         let wanted = armed && l.hands.load(.Relaxed) && front(mut in_front)
         if wanted != own_escape {
@@ -112,12 +212,12 @@ pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link
         }
         let escapes: u32 = 0
         let talks: u32 = 0
-        Sys.wait(if held || armed { 10 } else { 100 }, STOP, mut escapes, mut talks)
-        if talks > 0 && !held {
+        Sys.wait(if held || armed || paused { 10 } else { 50 }, STOP, mut escapes, mut talks)
+        if !paused && mine && talks > 0 && !held {
             held = true
             rika.audio.talk_down(voice)
         }
-        if held && Sys.down(key) == 0 {
+        if held && (!mine || paused || Sys.down(key) == 0) {
             held = false
             rika.audio.talk_up(voice, net)
         }

@@ -22,6 +22,12 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
             notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
+    } else if c.scene == "card-settings" {
+        s.show(rika.card.CardData {
+            connected: true, board: board(SCENE), characters: [who("neve", "Neve"), who("carmim", "Carmim")], character: "neve",
+            key_taken: true, talk_key: rika.config.DEFAULT_TALK_KEY, companion: rika.config.DEFAULT_COMPANION,
+        })
+        let _ = s.open_settings(false)
     } else {
         let b = board(FULL)
         // The sections below the fold of `card-full`.

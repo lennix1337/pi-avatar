@@ -28,10 +28,17 @@ priv fn flag(key: str) -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
     if file.get_view(key) is .Some(v) { v.as_bool() } else { .None }
 }
 
+pub const DEFAULT_COMPANION: str = "127.0.0.1:47800"
+pub const DEFAULT_TALK_KEY: str = "Ctrl+Alt+R"
+
 pub fn companion() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("companion") }
 
+pub fn save_companion(addr: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("companion", rika.protocol.json_str(addr))]) }
+
 /// The key he holds to talk to her from anywhere.
-pub fn talk_key() -> str needs { std.sys.Env, std.sys.Fs } { words("talk_key") ?? "Ctrl+Alt+R" }
+pub fn talk_key() -> str needs { std.sys.Env, std.sys.Fs } { words("talk_key") ?? DEFAULT_TALK_KEY }
+
+pub fn save_talk_key(combo: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("talk_key", rika.protocol.json_str(combo))]) }
 
 /// He left the microphone open: it opens again with her.
 pub fn mic_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("mic") ?? false }
@@ -84,7 +91,7 @@ priv fn edit(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
     }
     text.push("}")
     let draft = "${at[..at.len() - 5]}.json.tmp"
-    let folder = at[..at.len() - 9]
+    let folder = at[..at.len() - 9].clone()
     std.sys.Fs.make_dir_all(folder) catch { _ => {} }
     try {
         std.sys.write_text(draft, std.json.format_pretty(text)?)?
