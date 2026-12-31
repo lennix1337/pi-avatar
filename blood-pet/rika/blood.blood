@@ -221,6 +221,33 @@ fn pool(mut w: rika.ice.Work, at: rika.V3, r: f32, high: f32, wave: f32, strong:
     cover(mut w, p, 28, .Closed, -1.0, 0.97, WET)
 }
 
+/// Her blade pushes into it: rings run slowly out over the floor, and heavy drops fly back.
+fn push_off(mut w: rika.ice.Work, p: rika.ice.Piece, at: rika.V3) {
+    let ahead: f32 = if p.mirror { -1.0 } else { 1.0 }
+    for n in 0..2u32 {
+        let k = (p.t - 0.22 * n.to_f32()) / (p.until - 0.3)
+        if k <= 0.0 || k >= 1.0 { continue }
+        // Quick at first and then ever slower, as what is thick does.
+        let r = 0.07 + 0.42 * (1.0 - (1.0 - k) * (1.0 - k))
+        let ring: [rika.V3; 25] = [at; 25]
+        let fat: [f32; 25] = [0.018 * (1.0 - k) * rika.ice.smooth(k * 8.0); 25]
+        for i in 0..25u64 {
+            let (s, c) = rika.ice.around(i % 24, 24, 0.0)
+            ring[i] = go(at, c * r, 0.008, s * r * FLAT)
+        }
+        tube(mut w, ring, fat, 6, WET)
+    }
+    for i in 0..11u32 {
+        let (a, b, c, d) = rika.ice.four(p.seed ^ 0xB10, i * 4)
+        let t = p.t - 0.09 * a
+        if t >= 0.0 && t < 0.9 {
+            let v = rika.v3(-ahead * (0.2 + 0.9 * c), 0.55 + 0.9 * b, 0.45 * d)
+            let q = go(go(at, -ahead * 0.15 * a, 0.02, 0.1 * d).add(v.scale(t)), 0.0, -2.9 * t * t, 0.0)
+            if q.y > at.y { bead(mut w, q, 0.01 + 0.022 * d * d, go(v, 0.0, -5.8 * t, 0.0).scale(0.02), std.f32.min((q.y - at.y) * 20.0, 1.0)) }
+        }
+    }
+}
+
 /// Thrown up in a ring: a thin wall that leans out, fingers that run up from it, and a drop that leaves each of them.
 fn crown(mut w: rika.ice.Work, at: rika.V3, r: f32, high: f32, lean: f32, fingers: u32, seed: u32) {
     if high < 0.015 { return }
@@ -405,6 +432,7 @@ pub fn piece(mut w: rika.ice.Work, p: rika.ice.Piece, next: Option<rika.ice.Piec
         .Spirits => bats(mut w, p, at)
         .Flurry => ribbons(mut w, p, at)
         .Trail { back, older, spray } => trail(mut w, p, go(at, 0.0, 0.0, p.deep), back / place.k, older, spray, p.at.0 / place.k)
+        .Push => push_off(mut w, p, at)
         .Moon => moon(mut w, p, at)
         .Flock => flock(mut w, p, at)
         _ => {
