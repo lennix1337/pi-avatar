@@ -236,7 +236,7 @@ pub enum Chore {
     Sound(u64, rika.sound.Order)
     Launch(u64, rika.launch.Launch)
     /// What she does to the page of a window: see `touch.run_page`.
-    Page(u64, rika.touch.Order, bool)
+    Page(u64, rika.touch.Order)
     /// Enumerate active capture/render audio endpoints off the render thread.
     RefreshAudio
     SaveVoiceAudio(f32, bool)
@@ -249,7 +249,7 @@ pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link, voi
         match one {
             .Sound(id, order) => rika.sound.run_obey(net, id, order)
             .Launch(id, what) => rika.launch.run_obey(net, id, what)
-            .Page(window, order, by_keys) => rika.touch.run_page(window, order, by_keys)
+            .Page(window, order) => rika.touch.run_page(window, order)
             .RefreshAudio => rika.audio.refresh_devices(voice)
             .SaveVoiceAudio(volume, muted) => rika.config.save_voice_audio(volume, muted)
             .SaveMicDevice(id) => rika.config.save_mic_device(id)
@@ -1196,7 +1196,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         }
         .Move(way) => { if !s.stream.away && !s.pet.is_paused() && !s.play.is_on() && !s.hand.is_on() { rika.show.play(mut s, w.net, w.hunt, way.clone()) } }
         .Show { id, to, how } => {
-            rika.touch.stop(mut s, false)
+            rika.touch.hurry(mut s, w)
             rika.play.end_play(mut s)
             rika.show.show(mut s, w.net, w.hunt, id, to.clone(), how)
             if s.elsewhere || s.stream.away || s.pet.is_paused() { rika.show.end_show(mut s, w.net, "não estou na tela") }
@@ -1210,10 +1210,8 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         .Watch { sit } => rika.sofa.set_sits(w.sofa, sit)
         .Sound(id, order) => { let _ = w.chores.try_send(.Sound(id, order)) }
         .Launch(id, what) => { let _ = w.chores.try_send(.Launch(id, what.clone())) }
-        .Window(id, order) => {
-            let done = rika.touch.ask(mut s, w, order)
-            rika.companion.send(w.net, match done { .Ok(_) => rika.protocol.did_line(id, true), .Err(why) => rika.protocol.did_not_line(id, why) })
-        }
+        // What she takes is answered when the effect goes.
+        .Window(id, order) => { if rika.touch.ask(mut s, w, order, .Some(id)) is .Err(why) { rika.companion.send(w.net, rika.protocol.did_not_line(id, why)) } }
         .Trick(id, what) => {
             let done = s.do_trick(w, what)
             rika.companion.send(w.net, match done { .Ok(_) => rika.protocol.did_line(id, true), .Err(why) => rika.protocol.did_not_line(id, why) })

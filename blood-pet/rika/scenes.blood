@@ -315,7 +315,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         let at = rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }
                         // It is also the window her hands reach, as large as the screen with `max` after its numbers.
                         let max = window.contains("max")
-                        s.hand.sim = .Some(rika.touch.Sim { rect: if max { s.screen.work } else { at }, normal: at, max })
+                        s.hand.sim = .Some(rika.touch.Sim { rect: if max { s.screen.work } else { at }, normal: at, max, deaf: window.contains("deaf") })
                         if !max {
                             s.cached_candidates = [rika.pet_state.WindowCandidate { id: 9, rect: at, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true, true] }]
                             s.pet.sync_window_candidates(s.cached_candidates)
@@ -341,8 +341,10 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`. `touches`: she may take his pointer.
                         else if what.starts_with("click ") { s.touch(w.lib, if what == "click head" { "poke_head" } else if what == "click feet" { "poke_feet" } else { "poke" }) }
                         else if what == "touches" { s.touches = true }
-                        else if what == "undo" { let _ = rika.touch.undo(mut s, w) }
-                        else if what == "esc" { rika.touch.stop(mut s, true) }
+                        else if what == "undo" { let _ = rika.touch.undo(mut s, w, .None) }
+                        else if what == "esc" { rika.touch.stop(mut s, w, true) }
+                        // What the window is called; `one screen` also takes the other monitor away.
+                        else if what.starts_with("title ") { s.hand.sim_title = what[6..what.len()].clone() }
                         else if what == "card" { s.card_shown = true }
                         else if what == "double" { s.touch(w.lib, "poke_double") }
                         else if what == "grab" { s.drag_active = true; s.pet.start_drag(x, y - 150.0) }

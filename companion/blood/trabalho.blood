@@ -727,6 +727,10 @@ fn instant_hand(a: App, st: view Shared<Mutex<S>>, me: u64, kind: str, what: str
         "jogo" => "[serious] Na janela do jogo eu não mexo."
         "sem janela" => "[confused] Que janela? Não tem nenhuma na frente."
         "não deixou" => "[sad] Essa janela não me deixou mexer."
+        "uma tela só" => "[confused] Só tem uma tela aqui."
+        "já maximizada" => "[teasing] Mas ela já está maximizada."
+        "tamanho fixo" => "[sad] Essa janela não muda de tamanho."
+        "parada" => "[serious] Tá, parei."
         _ => NO_BODY
     }
 }

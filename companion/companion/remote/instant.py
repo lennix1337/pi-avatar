@@ -63,7 +63,8 @@ WINDOW_HOW = ("na janela em que ele está você mexe na hora, se ele pedir: come
 SIZE_HOW = "se ele pedir para você ficar pequena ou grande, é na hora: comece com [tamanho:pequena] ou [tamanho:grande]; grande, você fica em pé no meio da tela dele"
 SIZE_NOT = {"já pequena": "[teasing] Mas eu já estou pequena.", "já grande": "[teasing] Maior que isso eu não caibo.", "agora não": "[embarrassed] Calma, estou mudando de tamanho."}
 WINDOW_NOT = {"desligado": "[teasing] Você me proibiu de mexer nas suas janelas. Libera no meu menu?", "jogo": "[serious] Na janela do jogo eu não mexo.",
-              "sem janela": "[confused] Que janela? Não tem nenhuma na frente.", "não deixou": "[sad] Essa janela não me deixou mexer."}
+              "sem janela": "[confused] Que janela? Não tem nenhuma na frente.", "não deixou": "[sad] Essa janela não me deixou mexer.",
+              "uma tela só": "[confused] Só tem uma tela aqui.", "já maximizada": "[teasing] Mas ela já está maximizada.", "tamanho fixo": "[sad] Essa janela não muda de tamanho.", "parada": "[serious] Tá, parei."}
 ERRANDS = {"abrir": "open", "mostrar": "show", "mostrar na pasta": "show", "devolver": "return"}
 NO_FILE = "[confused] Ué, não tô com arquivo nenhum. Arrasta ele até mim?"
 NOT_DONE = {"sem arquivo": NO_FILE, "programa": "[serious] Isso é um programa. Esse eu não abro só de ouvir, abre você.", "sumiu": "[surprised] Ele não está mais no lugar onde estava."}

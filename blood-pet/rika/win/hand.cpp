@@ -15,16 +15,49 @@ HWND window_of(uint64_t h) { return (HWND)(uintptr_t)h; }
 
 void put(const RECT& r, int32_t* out) { out[0] = r.left; out[1] = r.top; out[2] = r.right; out[3] = r.bottom; }
 
-/// A program run as administrator keeps its token from her, and ignores what she sends.
+/// The integrity level a token runs at; above any when it does not say.
+DWORD level(HANDLE token) {
+    alignas(TOKEN_MANDATORY_LABEL) BYTE raw[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    DWORD got = 0;
+    if (!GetTokenInformation(token, TokenIntegrityLevel, raw, sizeof raw, &got)) return MAXDWORD;
+    PSID sid = ((TOKEN_MANDATORY_LABEL*)raw)->Label.Sid;
+    return *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+}
+
+/// A program that runs above her, as one run as administrator, ignores what she sends.
 bool out_of_reach(HWND w) {
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), token = nullptr;
     if (!process) return true;
-    bool read = OpenProcessToken(process, TOKEN_QUERY, &token) != 0;
-    if (read) CloseHandle(token);
+    bool above = !OpenProcessToken(process, TOKEN_QUERY, &token);
+    if (!above) {
+        above = level(token) > level(GetCurrentProcessToken());
+        CloseHandle(token);
+    }
     CloseHandle(process);
-    return !read;
+    return above;
+}
+
+/// Maximised, or out of it, on a window that is not in use: every show command that does that makes it the active one.
+/// The placement takes it to `p`'s normal place without that, but raises it, so it goes back under what was over it;
+/// maximised is then the style and the work area. Not posted: the place has to be in before the style says maximised.
+void quietly(HWND w, WINDOWPLACEMENT p, const RECT& work, bool max) {
+    const UINT stay = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    HWND above = GetWindow(w, GW_HWNDPREV);
+    LONG style = GetWindowLongW(w, GWL_STYLE) & ~WS_MAXIMIZE;
+    SetWindowLongW(w, GWL_STYLE, style);
+    p.showCmd = SW_SHOWNA;
+    SetWindowPlacement(w, &p);
+    SetWindowPos(w, above ? above : HWND_TOP, 0, 0, 0, 0, stay | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+    if (!max) return;
+    // Maximised, its sizing border hangs over the edges of the work area.
+    UINT dpi = GetDpiForWindow(w);
+    int edge = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    RECT r = work;
+    InflateRect(&r, edge, edge);
+    SetWindowLongW(w, GWL_STYLE, style | WS_MAXIMIZE);
+    SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, stay | SWP_NOZORDER | SWP_FRAMECHANGED);
 }
 
 /// The window inside it that is under the middle of its page.
@@ -130,8 +163,9 @@ extern "C" void rk_hand_place(uint64_t h, int32_t x, int32_t y, int32_t w, int32
 
 extern "C" void rk_hand_show(uint64_t h, int32_t how) { ShowWindowAsync(window_of(h), how); }
 
-/// Sets where it goes when it is not maximised, and how it is shown: out of maximised without the focus, or maximised
-/// keeping the size it had. `WINDOWPLACEMENT` counts from the work area.
+/// Sets where it goes when it is not maximised, and how it is shown: out of maximised, or maximised keeping the size it
+/// had. In the window he is in Windows does it; any other is changed where it is, and what he types in stays on top.
+/// `WINDOWPLACEMENT` counts from the work area.
 extern "C" void rk_hand_set(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t ht, int32_t how) {
     WINDOWPLACEMENT p = {sizeof p};
     MONITORINFO m = {sizeof m};
@@ -139,6 +173,7 @@ extern "C" void rk_hand_set(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t
     if (!GetWindowPlacement(window_of(h), &p) || !GetMonitorInfoW(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST), &m)) return;
     OffsetRect(&to, m.rcMonitor.left - m.rcWork.left, m.rcMonitor.top - m.rcWork.top);
     p.rcNormalPosition = to;
+    if (GetForegroundWindow() != window_of(h)) return quietly(window_of(h), p, m.rcWork, how == SW_MAXIMIZE);
     p.showCmd = how;
     p.flags |= WPF_ASYNCWINDOWPLACEMENT;
     SetWindowPlacement(window_of(h), &p);

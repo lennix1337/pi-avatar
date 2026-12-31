@@ -19,6 +19,7 @@ pub enum Ask {
     Trick(rika.pet_state.Trick)
     Hand(rika.touch.Order)
     Undo
+    Lens
     Add
     Folder
     Size(rika.config.Mode)
@@ -69,6 +70,8 @@ pub struct CardData {
     pub key_taken: bool = false
     /// Why she can not touch the window in front now, as `touch.why_not` says it; "" when she can.
     pub hand_why: str = ""
+    /// Its buttons that can not work on that window, and `lens` where she may not look.
+    pub hand_off: Vec<str> = []
     /// What she did last can still be put back.
     pub undo: bool = false
     /// Her last words, and his since then.
@@ -393,14 +396,17 @@ priv fn trick_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
-const WINDOW_BUTTONS: [(str, str); 6] = [("large", "Maximizar"), ("grow", "Maior"), ("shrink", "Menor"), ("left", "Esquerda"), ("right", "Direita"), ("monitor", "Outra tela")]
-const PAGE_BUTTONS: [(str, str); 8] = [("zoom_in", "Zoom +"), ("zoom_out", "Zoom -"), ("zoom_reset", "100%"), ("up", "Subir"), ("down", "Descer"), ("top", "Topo"), ("bottom", "Fim"), ("back", "Voltar")]
+const WINDOW_BUTTONS: [(str, str); 9] = [("large", "Maximizar"), ("full", "Tela cheia"), ("away", "Minimizar"), ("before", "Voltar ao normal"), ("grow", "Maior"), ("shrink", "Menor"), ("left", "Esquerda"), ("right", "Direita"), ("monitor", "Outra tela")]
+const PAGE_BUTTONS: [(str, str); 9] = [("zoom_in", "Zoom +"), ("zoom_out", "Zoom -"), ("zoom_reset", "100%"), ("up", "Subir"), ("down", "Descer"), ("top", "Topo"), ("bottom", "Fim"), ("back", "Voltar"), ("lens", "Lupa")]
 
-priv fn hand_row(title: str, buttons: [(str, str)], on: bool) -> rika.ui.El {
+priv fn hand_row(title: str, buttons: [(str, str)], data: CardData) -> rika.ui.El {
     let row = rika.ui.row().w_full().flex_wrap().apart(6.0)
     for i in 0..buttons.len() {
+        // Her lens looks and touches nothing: what keeps her hands off a window does not keep it.
+        let on = buttons[i].0 == "lens" || data.hand_why.is_empty()
+        for off in data.hand_off { if off == buttons[i].0 { on = false } }
         let b = rika.ui.row().px(8.0).py(5.0).radius(2.0).filled(rika.theme.LINE)
-            .child(rika.ui.text(buttons[i].1).style(NAME).color(if on { rika.theme.ACCENT } else { rika.theme.MUTED }))
+            .child(rika.ui.text(buttons[i].1).style(NAME).color(if on { rika.theme.ACCENT } else { rika.theme.MUTED.alpha(0.45) }))
         if on { b = b.over(rika.theme.BACK).on_press("hand:${buttons[i].0}") }
         row = row.child(b)
     }
@@ -416,8 +422,7 @@ priv fn page_section(s: CardState) -> rika.ui.El {
     if s.data.undo { head = head.child(small_button("undo", "Desfazer", rika.theme.WARN)) }
     let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(head.child(rika.ui.icon(if s.choosing_page { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing_page { return section }
-    let on = s.data.hand_why.is_empty()
-    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(hand_row("Janela", WINDOW_BUTTONS, on)).child(hand_row("Página", PAGE_BUTTONS, on)))
+    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(hand_row("Janela", WINDOW_BUTTONS, s.data)).child(hand_row("Página", PAGE_BUTTONS, s.data)))
 }
 
 /// Her three sizes side by side, the one she is in marked.
@@ -706,7 +711,10 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "choose-outfit" => { s.choosing_outfit = !s.choosing_outfit }
         "choose-trick" => { s.choosing_trick = !s.choosing_trick }
         "choose-page" => { s.choosing_page = !s.choosing_page }
-        "hand" => { if rika.touch.Order.read(what[5..what.len()].clone()) is .Some(o) { asked.push(.Hand(o)) } }
+        "hand" => {
+            let name = what[5..what.len()].clone()
+            if name == "lens" { asked.push(.Lens) } else if rika.touch.Order.read(name) is .Some(o) { asked.push(.Hand(o)) }
+        }
         "undo" => asked.push(.Undo)
         "audio" => {
             s.audio_open = !s.audio_open

@@ -298,7 +298,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
         }
         rika.EV_PRESS => {
             if s.on_undo(x, y) {
-                if rika.touch.undo(mut s, w) is .Err(why) { s.notice(rika.touch.said(why)) }
+                if rika.touch.undo(mut s, w, .None) is .Err(why) { s.notice(rika.touch.said(why)) }
                 return
             }
             over_sheet = false
@@ -409,7 +409,10 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     rika.keys.set_hands(w.keys, hands)
     rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands || s.hand.is_on())
     if s.card_open {
-        s.card.hand_why = rika.touch.why_not(mut s)
+        let (why, off) = rika.touch.why_not(mut s)
+        s.card.hand_why = why
+        if !s.may_see { off.push("lens") }
+        s.card.hand_off = off
         s.card.undo = s.hand.can_undo()
     }
     if s.card != sent {
@@ -433,8 +436,14 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Character(stem) => s.choose(w, stem, true, false)
             .Outfit(name) => s.wear(name)
             .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
-            .Hand(order) => { if rika.touch.ask(mut s, w, order) is .Err(why) { s.notice(rika.touch.said(why)) } }
-            .Undo => { if rika.touch.undo(mut s, w) is .Err(why) { s.notice(rika.touch.said(why)) } }
+            .Hand(order) => { if rika.touch.ask(mut s, w, order, .None) is .Err(why) { s.notice(rika.touch.said(why)) } }
+            .Undo => { if rika.touch.undo(mut s, w, .None) is .Err(why) { s.notice(rika.touch.said(why)) } }
+            // As `show` with `cursor` and `lens`, with no order of her brain to answer.
+            .Lens => {
+                rika.touch.hurry(mut s, w)
+                rika.play.end_play(mut s)
+                rika.show.show(mut s, w.net, w.hunt, 0, .Cursor, .Lens)
+            }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Size(mode) => s.set_mode(mode)

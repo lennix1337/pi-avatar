@@ -72,7 +72,6 @@ const VK_0: u32 = 0x30
 const SW_MAXIMIZE: i32 = 3
 const SW_SHOWNOACTIVATE: i32 = 4
 const SW_MINIMIZE: i32 = 6
-const SW_RESTORE: i32 = 9
 /// So many zoom steps for one order.
 const STEPS: i32 = 2
 
@@ -82,8 +81,8 @@ const LOOSE: f32 = 0.30
 const PULL: f32 = 0.45
 const PULL_SEC: f32 = 0.5
 const DONE: f32 = 1.45
-/// Longer than this she does not walk there; how long "Desfazer" stays.
-const WALK_SEC: f32 = 1.5
+/// A window she minimises is gone here, in the middle of her sweep; how long "Desfazer" stays.
+const GONE: f32 = 0.6
 const UNDO_SEC: f32 = 6.0
 /// Small: how far she runs to take hold of it, and how close she stands, in points.
 const WALK_FAR: f32 = 420.0
@@ -116,6 +115,8 @@ pub struct Sim {
     pub max: bool = false
     pub mini: bool = false
     pub full: bool = false
+    /// Its keys do not go, as with a modifier held.
+    pub deaf: bool = false
     pub zoom: i32 = 0
     pub scrolled: i32 = 0
     pub backs: u32 = 0
@@ -152,8 +153,12 @@ priv struct Job {
     grip: (f32, f32) = corner()
     /// Which hand is on its side.
     side: u64 = 0
-    /// She is running there: where her middle goes.
-    going: Option<f32> = .None
+    /// What "Desfazer" puts back once this is done; none for what leaves nothing to put back.
+    what: Option<Undid> = .None
+    /// It is "Desfazer" itself: done, there is nothing more to put back.
+    undoes: bool = false
+    /// The order of her brain that waits to hear whether it was done.
+    reply: Option<u64> = .None
     t: f32 = 0.0
     /// Came loose, the pull or the command went, the end of it was done.
     loosed: bool = false
@@ -184,7 +189,14 @@ pub struct Hand {
     priv palms: Option<[rika.V3; 2]> = .None
     priv clock: f32 = 0.0
     priv why: str = ""
+    /// The buttons of her card that can not work on the window in front.
+    priv off: Vec<str> = []
     priv asked_at: f32 = -1.0
+    /// Large: how far she gave way, and when she goes back to where he left her.
+    priv aside: f32 = 0.0
+    priv back_in: f32 = 0.0
+    /// The title of the made-up window of the captures.
+    pub sim_title: str = ""
 }
 
 pub fn Hand.new() -> Hand { Hand {} }
@@ -237,9 +249,11 @@ priv fn loosen(mut s: rika.live.State, j: Job, r: rika.Rect) needs { Sys } {
     Sys.set(j.win, w.x, w.y, w.width, w.height, SW_SHOWNOACTIVATE)
 }
 
-priv fn finish(mut s: rika.live.State, j: Job) needs { Sys } {
+/// The end of a change of shape. False when the key it takes did not go.
+priv fn finish(mut s: rika.live.State, j: Job) -> bool needs { Sys } {
     if s.headless {
-        let .Some(f) = s.hand.sim else { return }
+        let .Some(f) = s.hand.sim else { return false }
+        if j.end == .F11 && f.deaf { return false }
         let next = f
         match j.end {
             .Stay => {}
@@ -252,7 +266,7 @@ priv fn finish(mut s: rika.live.State, j: Job) needs { Sys } {
             }
         }
         s.hand.sim = .Some(next)
-        return
+        return true
     }
     match j.end {
         // Again, for a program that sized itself on the way to a monitor of another scale.
@@ -263,15 +277,24 @@ priv fn finish(mut s: rika.live.State, j: Job) needs { Sys } {
             Sys.set(j.win, w.x, w.y, w.width, w.height, SW_MAXIMIZE)
         }
         .Min => Sys.show(j.win, SW_MINIMIZE)
-        .Restore => Sys.show(j.win, SW_RESTORE)
-        .F11 => { let _ = Sys.keys(j.win, 0, VK_F11, 1) }
+        .Restore => Sys.show(j.win, SW_SHOWNOACTIVATE)
+        .F11 => return Sys.keys(j.win, 0, VK_F11, 1) != 0
     }
+    true
 }
 
-/// The command to the page goes to another thread: a slow program does not hold her.
-priv fn command(mut s: rika.live.State, w: rika.live.Wires, j: Job) {
+/// The command to the page. A key says whether it went; what may be slow goes to another thread, so as not to hold her.
+/// False when nothing was sent.
+priv fn command(mut s: rika.live.State, w: rika.live.Wires, j: Job) -> bool needs { Sys } {
+    let zoom: Option<(u32, i32)> = match j.order {
+        .ZoomIn if j.by_keys => .Some((VK_ADD, STEPS))
+        .ZoomOut if j.by_keys => .Some((VK_SUBTRACT, STEPS))
+        .ZoomReset => .Some((VK_0, 1))
+        _ => .None
+    }
     if s.headless {
-        let .Some(f) = s.hand.sim else { return }
+        let .Some(f) = s.hand.sim else { return false }
+        if zoom.is_some() && f.deaf { return false }
         let next = f
         match j.order {
             .ZoomIn => next.zoom += STEPS
@@ -285,35 +308,48 @@ priv fn command(mut s: rika.live.State, w: rika.live.Wires, j: Job) {
             _ => {}
         }
         s.hand.sim = .Some(next)
-        return
+        return true
     }
-    let _ = w.chores.try_send(.Page(j.win, j.order, j.by_keys))
+    if zoom is .Some(k) { return Sys.keys(j.win, 1, k.0, k.1) != 0 }
+    w.chores.try_send(.Page(j.win, j.order)).is_ok()
 }
 
 /// On the thread of the chores.
-pub fn run_page(win: u64, order: Order, by_keys: bool) needs { Sys } {
-    let steps: i32 = match order {
-        .ZoomIn => STEPS
-        .ZoomOut => -STEPS
-        _ => 0
+pub fn run_page(win: u64, order: Order) needs { Sys } {
+    match order {
+        .ZoomIn => Sys.wheel(win, STEPS)
+        .ZoomOut => Sys.wheel(win, -STEPS)
+        .ScrollDown => { let _ = Sys.scroll(win, 0) }
+        .ScrollUp => { let _ = Sys.scroll(win, 1) }
+        .Top => { let _ = Sys.scroll(win, 2) }
+        .Bottom => { let _ = Sys.scroll(win, 3) }
+        .Back => Sys.back(win)
+        _ => {}
     }
-    let _: i32 = match order {
-        .ZoomIn | .ZoomOut => {
-            if by_keys { Sys.keys(win, 1, if steps > 0 { VK_ADD } else { VK_SUBTRACT }, STEPS) } else {
-                Sys.wheel(win, steps)
-                1
-            }
-        }
-        .ZoomReset => Sys.keys(win, 1, VK_0, 1)
-        .ScrollDown => Sys.scroll(win, 0)
-        .ScrollUp => Sys.scroll(win, 1)
-        .Top => Sys.scroll(win, 2)
-        .Bottom => Sys.scroll(win, 3)
-        _ => {
-            Sys.back(win)
-            1
-        }
+}
+
+/// Her brain hears how its order went: `why` is "" when it was done.
+priv fn answer(w: rika.live.Wires, reply: Option<u64>, why: str) {
+    let .Some(id) = reply else { return }
+    rika.companion.send(w.net, if why.is_empty() { rika.protocol.did_line(id, true) } else { rika.protocol.did_not_line(id, why) })
+}
+
+/// The effect went out, or could not: only what went is answered as done and offered back.
+priv fn went(mut s: rika.live.State, w: rika.live.Wires, mut j: Job, ok: bool) {
+    j.sent = true
+    if !ok {
+        j.what = .None
+        j.undoes = false
+        s.notice(said("não deixou"))
     }
+    answer(w, j.reply, if ok { "" } else { "não deixou" })
+    j.reply = .None
+}
+
+/// It is done with: "Desfazer" is about this one from now on. What leaves nothing to put back leaves the one before.
+priv fn keep(mut s: rika.live.State, j: Job) {
+    if j.undoes { s.hand.done = .None }
+    if j.what is .Some(u) { s.hand.done = .Some(Done { win: j.win, what: u, left: UNDO_SEC }) }
 }
 
 // ------------------------------------------------------------------------------ whether she may
@@ -325,17 +361,20 @@ priv fn front(s: rika.live.State) -> Result<Front, str> needs { rika.win32.Sys, 
     if !s.touches { return .Err("desligado") }
     let id: u64 = SIM_ID
     let program = "msedge"
+    let title = s.hand.sim_title.clone()
     let secret = false
     if !s.headless {
         let .Some(f) = rika.win32.front_window() else { return .Err("sem janela") }
         if f.game { return .Err("jogo") }
         id = f.id
         program = f.program.clone()
+        title = f.title.clone()
         secret = f.secret
     }
     let .Some(seen) = look(s, id) else { return .Err("sem janela") }
     if seen.mini { return .Err("sem janela") }
-    if secret || seen.admin || seen.hung { return .Err("não deixou") }
+    // What her eyes may not see, her hands leave alone: a password, by the field, the title or the program.
+    if secret || rika.eyes.private(title, program) || seen.admin || seen.hung { return .Err("não deixou") }
     .Ok(Front { id, program, seen })
 }
 
@@ -358,20 +397,37 @@ pub fn said(why: str) -> str {
         "jogo" => "Em jogo eu não mexo."
         "sem janela" => "Nenhuma janela na frente."
         "não deixou" => "Essa janela não deixa."
+        "uma tela só" => "Só tem uma tela."
+        "já maximizada" => "Já está maximizada."
+        "tamanho fixo" => "Essa janela não muda de tamanho."
         _ => ""
     }
 }
 
-/// Why the card's buttons are off; "" when they are not. Looked at a few times a second.
-pub fn why_not(mut s: rika.live.State) -> str needs { rika.win32.Sys, Sys } {
+/// Why the card's buttons are off, "" when they are not; and which of them can not work on this window. Looked at a few
+/// times a second.
+pub fn why_not(mut s: rika.live.State) -> (str, Vec<str>) needs { rika.win32.Sys, Sys } {
     if s.hand.asked_at < 0.0 || s.hand.clock - s.hand.asked_at >= 0.3 {
         s.hand.asked_at = s.hand.clock
+        let off: Vec<str> = []
         s.hand.why = match front(s) {
-            .Ok(f) => if is_full(s, f.seen) { "não deixou" } else { "" }
+            .Ok(f) => {
+                for e in WINDOW_ORDERS { if !works(s, f, e.1) { off.push(e.0.clone()) } }
+                for e in PAGE_ORDERS { if !works(s, f, e.1) { off.push(e.0.clone()) } }
+                ""
+            }
             .Err(why) => why.clone()
         }
+        s.hand.off = off
     }
-    s.hand.why.clone()
+    (s.hand.why.clone(), s.hand.off.clone())
+}
+
+/// The order would do something to the window in front.
+priv fn works(s: rika.live.State, f: Front, order: Order) -> bool needs { rika.win32.Sys, Sys } {
+    let .Ok(j) = plan(s, f, order) else { return false }
+    if order != .AsBefore || j.from != j.to || j.end != .Stay { return true }
+    if s.hand.done is .Some(d) { d.win == f.id } else { false }
 }
 
 // ------------------------------------------------------------------------------ what she sets out to do
@@ -399,7 +455,7 @@ priv fn across(r: rika.Rect, from: rika.Rect, to: rika.Rect) -> rika.Rect {
 
 priv fn other_screen(s: rika.live.State, win: u64) -> Option<rika.Rect> needs { Sys } {
     let work = s.screen.work
-    if s.headless { return .Some(rika.Rect { x: work.x - work.width, ..work }) }
+    if s.headless { return if s.hand.sim_title == "one screen" { .None } else { .Some(rika.Rect { x: work.x - work.width, ..work }) } }
     let r: [i32; 4] = [0; 4]
     if Sys.other(win, mut r) < 2 { return .None }
     .Some(rect_of(r, 0))
@@ -444,20 +500,20 @@ priv fn plan(s: rika.live.State, f: Front, order: Order) -> Result<Job, str> nee
         .Away => .Ok(job(id, order, seen, seen.rect, .Min))
         .Large | .Full => {
             if order is .Full && browser { return .Ok(job(id, order, seen, bounds, .F11)) }
-            if !seen.maximises { return .Err("não deixou") }
-            if seen.max { return .Ok(job(id, order, seen, seen.rect, .Stay)) }
+            if !seen.maximises { return .Err("tamanho fixo") }
+            if seen.max { return .Err("já maximizada") }
             .Ok(job(id, order, seen, work, .Max))
         }
         .Across => {
-            let .Some(there) = other_screen(s, id) else { return .Err("não deixou") }
+            let .Some(there) = other_screen(s, id) else { return .Err("uma tela só") }
             .Ok(job(id, order, seen, across(seen.rect, work, there), if seen.max { .Max } else { .Stay }))
         }
         _ => {
-            if !seen.resizes { return .Err("não deixou") }
+            if !seen.resizes { return .Err("tamanho fixo") }
             let to: rika.Rect = match order {
                 .Left => rika.Rect { width: work.width / 2, ..work }
                 .Right => rika.Rect { x: work.x + work.width / 2, width: work.width - work.width / 2, ..work }
-                .Grow => if seen.max { return .Err("não deixou") } else { scaled(seen.rect, 1.25, work) }
+                .Grow => if seen.max { return .Err("já maximizada") } else { scaled(seen.rect, 1.25, work) }
                 _ => scaled(seen.rect, 0.75, work)
             }
             .Ok(job(id, order, seen, to, .Stay))
@@ -475,6 +531,11 @@ priv fn reach_height(s: rika.live.State) -> f32 { rika.play.stand(s).1 - (std.f3
 
 priv fn feet_at(s: rika.live.State) -> f32 { if s.is_big() { rika.play.stand(s).0 } else { s.pet.anchor().0 } }
 
+/// That edge of it, `u` across, goes from one side of `at` to the other.
+priv fn passes(j: Job, at: f32, u: f32) -> bool {
+    (j.from.x.to_f32() + u * j.from.width.to_f32() - at) * (j.to.x.to_f32() + u * j.to.width.to_f32() - at) < 0.0
+}
+
 /// The side that moves the most, and when both do, the near one.
 priv fn grip(s: rika.live.State, j: Job) -> (f32, f32) {
     let at = feet_at(s)
@@ -485,19 +546,14 @@ priv fn grip(s: rika.live.State, j: Job) -> (f32, f32) {
     // Standing tall with that edge across her, her hand would be lost on her own body: she takes the other one.
     let across: f32 = (at - j.from.x.to_f32() - u * j.from.width.to_f32()).abs()
     if s.mode() == .Medium && across < 0.45 * s.view.k && (at - j.from.x.to_f32() - (1.0 - u) * j.from.width.to_f32()).abs() > across { u = 1.0 - u }
+    // Large, an edge that goes from one side of her to the other drags her arm over her face: the other one, if that stays.
+    if s.is_big() && passes(j, at, u) && !passes(j, at, 1.0 - u) { u = 1.0 - u }
     let v = std.f32.clamp((reach_height(s) - j.from.y.to_f32()) / std.num.max(j.from.height, 1).to_f32(), 0.04, 0.96)
     (u, v)
 }
 
-/// Where her side of the window comes nearest to her, now or when it is done: she stands clear of that.
-priv fn near_edge(s: rika.live.State, j: Job) -> f32 {
-    let now = j.from.x.to_f32() + j.grip.0 * j.from.width.to_f32()
-    let then = j.to.x.to_f32() + j.grip.0 * j.to.width.to_f32()
-    let at = feet_at(s)
-    if (then - at).abs() < (now - at).abs() { then } else { now }
-}
-
-/// Small: where her middle goes for her to hold the edge, beside it where there is room; none when it is out of her way.
+/// Small: where her middle goes for her to be at the edge when the window gets there, beside it where there is room; none
+/// when that is out of her way.
 priv fn walk_to(s: rika.live.State, j: Job) -> Option<f32> {
     let k = s.scale.to_f32()
     let hers = s.pet.scale().to_f32()
@@ -505,7 +561,7 @@ priv fn walk_to(s: rika.live.State, j: Job) -> Option<f32> {
     if !(j.from.bottom().to_f32() > floor - 170.0 * hers && j.from.y.to_f32() < floor - 80.0 * hers) { return .None }
     let (x, lo, hi) = s.pet.floor()
     let half = s.pet.anchor().0 - x
-    let edge = near_edge(s, j)
+    let edge = j.to.x.to_f32() + j.grip.0 * j.to.width.to_f32()
     let out: f32 = if j.grip.0 < 0.5 { -BESIDE * k } else { BESIDE * k }
     let to = edge + out
     if to - half < lo || to - half > hi { to = std.f32.clamp(edge - out, lo + half, hi + half) }
@@ -513,41 +569,49 @@ priv fn walk_to(s: rika.live.State, j: Job) -> Option<f32> {
     .Some(to)
 }
 
-/// An order of his: from her brain, from her card or from her chip.
-pub fn ask(mut s: rika.live.State, w: rika.live.Wires, order: Order) -> Result<(), str> needs { rika.win32.Sys, Sys } {
+/// An order of his: from her brain, from her card or from her chip. `reply`: the order of her brain that waits for the
+/// answer, which goes when the effect does. An error is a refusal, and it is the caller who says it.
+pub fn ask(mut s: rika.live.State, w: rika.live.Wires, order: Order, reply: Option<u64>) -> Result<(), str> needs { rika.win32.Sys, Sys } {
     if !s.touches { return .Err("desligado") }
     hurry(mut s, w)
     if order is .AsBefore {
         if s.hand.done is .Some(d) {
             // What she minimised is not the one in front any more.
             let here = if d.what is .Hidden { if look(s, d.win) is .Some(seen) { seen.mini } else { false } } else { if front(s) is .Ok(f) { f.id == d.win } else { false } }
-            if here { return undo(mut s, w) }
+            if here { return undo(mut s, w, reply) }
         }
     }
     let f = front(s)?
     let j = plan(s, f, order)?
     // Nothing would change: nothing to act out, and nothing new to put back.
-    if !order.turns_page() && j.from == j.to && j.end == .Stay { return .Ok(()) }
+    if !order.turns_page() && j.from == j.to && j.end == .Stay {
+        answer(w, reply, "")
+        return .Ok(())
+    }
     j.home = plain(s, f.id, f.seen)
     if order is .Across {
         let (_, work) = screen_of(s, f.seen.rect)
         if other_screen(s, f.id) is .Some(there) { j.home = across(j.home, work, there) }
     }
-    let what: Option<Undid> = match order {
+    j.what = match order {
         .ZoomIn => .Some(.Zoomed(STEPS, j.by_keys))
         .ZoomOut => .Some(.Zoomed(-STEPS, j.by_keys))
         .ZoomReset | .ScrollDown | .ScrollUp | .Top | .Bottom | .Back | .AsBefore => .None
         _ => if j.end is .F11 { .Some(.Fulled) } else if j.end is .Min { .Some(.Hidden) } else { .Some(.Shape(j.from, f.seen.max, plain(s, f.id, f.seen))) }
     }
-    s.hand.done = if what is .Some(u) { .Some(Done { win: j.win, what: u, left: UNDO_SEC }) } else { .None }
+    j.reply = reply
     begin(mut s, w, j)
     .Ok(())
 }
 
 /// Puts back the last thing she did.
-pub fn undo(mut s: rika.live.State, w: rika.live.Wires) -> Result<(), str> needs { rika.win32.Sys, Sys } {
+pub fn undo(mut s: rika.live.State, w: rika.live.Wires, reply: Option<u64>) -> Result<(), str> needs { rika.win32.Sys, Sys } {
     if !s.touches { return .Err("desligado") }
-    let .Some(d) = s.hand.done else { return .Ok(()) }
+    hurry(mut s, w)
+    let .Some(d) = s.hand.done else {
+        answer(w, reply, "")
+        return .Ok(())
+    }
     let .Some(seen) = look(s, d.win) else { return .Err("sem janela") }
     if seen.admin || seen.hung { return .Err("não deixou") }
     if seen.mini && !(d.what is .Hidden) { return .Err("sem janela") }
@@ -570,7 +634,8 @@ pub fn undo(mut s: rika.live.State, w: rika.live.Wires) -> Result<(), str> needs
         .Fulled => job(d.win, .AsBefore, seen, seen.rect, .F11)
         .Hidden => job(d.win, .AsBefore, seen, seen.rect, .Restore)
     }
-    s.hand.done = .None
+    j.undoes = true
+    j.reply = reply
     begin(mut s, w, j)
     .Ok(())
 }
@@ -580,34 +645,23 @@ pub fn enlarge(mut s: rika.live.State, w: rika.live.Wires, there: rika.Rect) nee
     if s.hand.is_on() { return }
     let .Ok(f) = front(s) else { return }
     if f.seen.rect != there { return }
-    let _ = ask(mut s, w, .Large)
+    let _ = ask(mut s, w, .Large, .None)
 }
 
-priv fn begin(mut s: rika.live.State, w: rika.live.Wires, move j: Job) needs { Sys } {
+priv fn begin(mut s: rika.live.State, w: rika.live.Wires, move j: Job) needs { rika.win32.Sys, Sys } {
     rika.show.end_show(mut s, w.net, "outro pedido")
     rika.play.end_play(mut s)
     j.grip = grip(s, j)
-    let edge = j.from.x.to_f32() + j.grip.0 * j.from.width.to_f32()
-    j.side = if edge < feet_at(s) { 1 } else { 0 }
-    if !can_act(s) {
-        if j.order.turns_page() { command(mut s, w, j) } else {
-            if j.loose { loosen(mut s, j, j.to) } else if j.from != j.to { place(mut s, j, j.to) }
-            finish(mut s, j)
-        }
-        return
-    }
-    let geometry = !j.order.turns_page()
-    // With her card open she stays: it goes where she goes, and his pointer is on it. Taller, she reaches from where she is.
-    if !s.card_shown && geometry && s.mode() == .Small {
-        if walk_to(s, j) is .Some(to) {
-            if (to - s.pet.anchor().0).abs() > 24.0 * s.scale.to_f32() {
-                s.pet.dash(to)
-                j.going = .Some(to)
-            }
-        }
-    }
-    if j.going is .None { act(mut s, j) }
+    let there = j.to.x.to_f32() + j.grip.0 * j.to.width.to_f32()
+    j.side = if there < feet_at(s) { 1 } else { 0 }
     s.hand.job = .Some(j)
+    if !can_act(s) { return hurry(mut s, w) }
+    // With her card open she stays: it goes where she goes, and his pointer is on it. Taller, she reaches from where she
+    // is. Small, she runs there while her magic is already at it: the effect does not wait for her.
+    if !s.card_shown && !j.order.turns_page() && s.mode() == .Small {
+        if walk_to(s, j) is .Some(to) { if (to - s.pet.anchor().0).abs() > 24.0 * s.scale.to_f32() { s.pet.dash(to) } }
+    }
+    act(mut s, j)
 }
 
 /// Her canvas has to reach the edge she moves.
@@ -638,39 +692,57 @@ priv fn act(mut s: rika.live.State, j: Job) {
     let _ = s.blender.play(move way)
 }
 
-/// What is left of the one before is done at once.
-priv fn hurry(mut s: rika.live.State, w: rika.live.Wires) needs { Sys } {
+/// What is left of it is done at once: before the next order, or before she is busy with something else.
+pub fn hurry(mut s: rika.live.State, w: rika.live.Wires) needs { rika.win32.Sys, Sys } {
     let .Some(j) = s.hand.job else { return }
     s.hand.job = .None
     s.stream.keeps = .None
     if j.order.turns_page() {
-        if !j.sent { command(mut s, w, j) }
+        if !j.sent {
+            let ok = command(mut s, w, j)
+            went(mut s, w, mut j, ok)
+        }
     } else if !j.ended {
         if j.loose && !j.loosed { loosen(mut s, j, j.to) } else if j.from != j.to { place(mut s, j, j.to) }
-        finish(mut s, j)
+        let ok = finish(mut s, j)
+        if !j.sent { went(mut s, w, mut j, ok) }
     }
+    keep(mut s, j)
     s.blender.free.end()
 }
 
-/// It ends where it is. `back`: as it was before she began (Esc twice); else he has it, or her.
-pub fn stop(mut s: rika.live.State, back: bool) needs { Sys } {
+/// It ends where it is: he has the window now, or, with Esc twice (`back`), it is as it was before she began.
+pub fn stop(mut s: rika.live.State, w: rika.live.Wires, back: bool) needs { Sys } {
     let .Some(j) = s.hand.job else { return }
     s.hand.job = .None
     s.stream.keeps = .None
-    if back && !j.order.turns_page() {
-        if (j.loosed || j.sent) && !j.ended {
-            if j.from != j.to { place(mut s, j, j.from) }
-            if j.loose {
-                let again = j
-                again.end = .Max
-                finish(mut s, again)
-            }
-        }
-        s.hand.done = .None
-    } else if !j.sent && !j.loosed {
-        s.hand.done = .None
+    let changed = j.loosed || j.sent
+    if back && changed && !j.order.turns_page() {
+        if !j.undoes { revert(mut s, j) }
+    } else if changed {
+        keep(mut s, j)
     }
-    if j.going is .None { s.blender.free.end() }
+    answer(w, j.reply, "parada")
+    s.blender.free.end()
+}
+
+/// Esc twice while she is at it: the window as it was, with what `j` would have offered to put back.
+priv fn revert(mut s: rika.live.State, j: Job) needs { Sys } {
+    let .Some(what) = j.what else { return }
+    let again = j
+    match what {
+        .Shape(rect, max, home) => {
+            loosen(mut s, j, rect)
+            if !max { return }
+            again.home = home
+            again.to = rect
+            again.end = .Max
+        }
+        .Hidden => { if !j.ended { return }; again.end = .Restore }
+        .Fulled => { if !j.ended { return }; again.to = j.from }
+        .Zoomed(_, _) => return
+    }
+    let _ = finish(mut s, again)
 }
 
 // ------------------------------------------------------------------------------ each frame
@@ -686,52 +758,55 @@ priv fn pulled(t: f32) -> f32 { rika.ramp((t - PULL) / PULL_SEC) }
 
 pub fn step(mut s: rika.live.State, w: rika.live.Wires, dt: f32) needs { rika.win32.Sys, Sys } {
     s.hand.clock += dt
-    if rika.keys.stopped(w.keys) { stop(mut s, true) }
-    if s.hand.job.is_none() {
+    if rika.keys.stopped(w.keys) { stop(mut s, w, true) }
+    // In his hand she is where he holds her: there is no place to go back to.
+    if s.drag_active || s.pet.snapshot().dragging {
+        s.hand.aside = 0.0
+        hurry(mut s, w)
+    }
+    let .Some(j) = s.hand.job else {
         if s.hand.done is .Some(d) {
             let less = d
             less.left = std.f32.max(d.left - dt, -1.0)
             s.hand.done = .Some(less)
         }
-        return
-    }
-    let .Some(j) = s.hand.job else { return }
-    if s.drag_active || s.pet.snapshot().dragging { return stop(mut s, false) }
-    j.t += dt
-    if j.going is .Some(to) {
-        // Too long on the way: the effect wins, from where she is.
-        if (s.pet.anchor().0 - to).abs() < 8.0 * s.scale.to_f32() || j.t > WALK_SEC {
-            j.going = .None
-            j.t = 0.0
-            act(mut s, j)
+        if s.hand.aside != 0.0 && !s.card_shown {
+            s.hand.back_in -= dt
+            if s.hand.back_in <= 0.0 {
+                s.stream.step_by(-s.hand.aside)
+                s.hand.aside = 0.0
+            }
         }
-        s.hand.job = .Some(j)
         return
     }
+    j.t += dt
     let geometry = !j.order.turns_page()
     keep_on_canvas(mut s, j)
     let seen = look(s, j.win)
-    if seen is .None { return stop(mut s, false) }
-    if seen is .Some(now) { if now.held || (now.mini && j.end != .Restore && !j.ended) { return stop(mut s, false) } }
+    if seen is .None { return stop(mut s, w, false) }
+    if seen is .Some(now) { if now.held || (now.mini && j.end != .Restore && !j.ended) { return stop(mut s, w, false) } }
     if j.loose && !j.loosed && j.t >= LOOSE {
         loosen(mut s, j, j.from)
         j.loosed = true
     }
     if !geometry && !j.sent && j.t >= PULL {
-        command(mut s, w, j)
-        j.sent = true
+        let ok = command(mut s, w, j)
+        went(mut s, w, mut j, ok)
     }
-    if geometry && j.t >= PULL && !j.ended {
-        j.sent = true
+    let at: f32 = if j.end == .Min { GONE } else { PULL }
+    if geometry && j.t >= at && !j.ended {
         if j.end != .Min && j.end != .F11 && j.from != j.to { place(mut s, j, lerp(j.from, j.to, pulled(j.t))) }
-        if j.t >= PULL + PULL_SEC || j.end == .Min {
-            finish(mut s, j)
+        let last = j.end == .Min || j.end == .F11 || j.t >= PULL + PULL_SEC
+        let ok = true
+        if last {
+            ok = finish(mut s, j)
             j.ended = true
-            rika.play.feel(mut s, .Happy)
         }
+        if !j.sent { went(mut s, w, mut j, ok) }
+        if last && ok { rika.play.feel(mut s, .Happy) }
     }
     // Where her hand has hold of it.
-    if geometry && !s.drag_active {
+    if geometry {
         let at = points(s, j)
         s.blender.free.aim_at(.Some(at.0), dt)
     }
@@ -739,6 +814,7 @@ pub fn step(mut s: rika.live.State, w: rika.live.Wires, dt: f32) needs { rika.wi
     if j.t >= DONE {
         s.hand.job = .None
         s.stream.keeps = .None
+        keep(mut s, j)
         if geometry && j.end != .Min { step_clear(mut s, j.to) } else if !geometry { step_clear(mut s, j.from) }
     }
 }
@@ -746,29 +822,36 @@ pub fn step(mut s: rika.live.State, w: rika.live.Wires, dt: f32) needs { rika.wi
 /// Her body, its left side there, would be over it.
 priv fn covers(body: rika.Rect, left: i32, core: rika.Rect) -> bool { left < core.right() && left + body.width > core.x && body.y < core.bottom() && body.bottom() > core.y }
 
-/// Done, she does not stay over what he is looking at: the middle of the window.
+/// Done, she does not stay on the window: beside it where there is room, else at the end of the screen.
 priv fn step_clear(mut s: rika.live.State, r: rika.Rect) needs { rika.win32.Sys } {
     if s.card_shown || !can_act(s) { return }
-    let core = rika.Rect { x: r.x + r.width / 5, width: r.width * 3 / 5, ..r }
     let big = s.is_big()
     let body = if big { s.view.frame } else { s.pet.body_at(s.pet.floor().0) }
-    if !covers(body, body.x, core) { return }
+    if !covers(body, body.x, r) { return }
     let (_, work) = screen_of(s, r)
-    // Just off the middle, on either side; where she does not fit there, the end of the screen, which covers least.
-    let room: [i32; 4] = [core.x - body.width, core.right(), work.x, work.right() - body.width]
+    let x = beside(body, r, work, r.x - body.width, r.right()) ?? beside(body, r, work, work.x, work.right() - body.width) ?? if body.x + body.width / 2 < r.x + r.width / 2 { work.x } else { work.right() - body.width }
+    if (x - body.x).abs() < 8 { return }
+    if big {
+        s.hand.aside += (x - body.x).to_f32()
+        s.hand.back_in = UNDO_SEC
+        s.stream.step_by((x - body.x).to_f32())
+    } else if s.pet.is_ready() { s.pet.dash(s.pet.anchor().0 + (x - body.x).to_f32()) } else {
+        let (at, lo, hi) = s.pet.floor()
+        s.pet.step_aside(std.f32.clamp(at + (x - body.x).to_f32(), lo, hi))
+    }
+}
+
+/// The nearer of two places of her left side, of those on the screen where she is not over `over`.
+priv fn beside(body: rika.Rect, over: rika.Rect, work: rika.Rect, one: i32, other: i32) -> Option<i32> {
     let best: Option<i32> = .None
-    for i in 0..4u64 {
-        let x = room[i]
+    for x in [one, other] {
+        // A maximised window has no inside and no outside at the ends of its screen: the middle of it is what counts.
+        let core = if x == work.x || x == work.right() - body.width { rika.Rect { x: over.x + over.width / 5, width: over.width * 3 / 5, ..over } } else { over }
         if x < work.x || x + body.width > work.right() || covers(body, x, core) { continue }
         let nearer = if best is .Some(b) { (x - body.x).abs() < (b - body.x).abs() } else { true }
         if nearer { best = .Some(x) }
     }
-    if best is .None { best = .Some(if body.x + body.width / 2 < r.x + r.width / 2 { work.x } else { work.right() - body.width }) }
-    let .Some(x) = best else { return }
-    if big { s.stream.step_by((x - body.x).to_f32()) } else if s.pet.is_ready() { s.pet.dash(s.pet.anchor().0 + (x - body.x).to_f32()) } else {
-        let (at, lo, hi) = s.pet.floor()
-        s.pet.step_aside(std.f32.clamp(at + (x - body.x).to_f32(), lo, hi))
-    }
+    best
 }
 
 /// Where on the desktop her two hands act, in her world: the edge she holds, or the places on the page that go with them.
@@ -776,7 +859,10 @@ priv fn points(s: rika.live.State, j: Job) -> (rika.V3, rika.V3) {
     let k = s.view.k
     if !j.order.turns_page() {
         let r = lerp(j.from, j.to, pulled(j.t))
-        let at = seen_point(s, r.x.to_f32() + j.grip.0 * r.width.to_f32(), r.y.to_f32() + j.grip.1 * r.height.to_f32())
+        let y = r.y.to_f32() + j.grip.1 * r.height.to_f32()
+        // What she minimises comes down with her hand, and goes.
+        if j.end == .Min { y = rika.mix(y, rika.play.stand(s).1, 0.8 * rika.ramp((j.t - PULL) / (GONE - PULL))) }
+        let at = seen_point(s, r.x.to_f32() + j.grip.0 * r.width.to_f32(), y)
         return (at, at)
     }
     let r = j.from
@@ -829,15 +915,17 @@ pub fn feel(mut s: rika.live.State, bone: str -> Option<(rika.V3, rika.Q, f32)>)
     s.hand.palms = .Some([rika.play.on_bone(l, rika.v3(0.07, -0.01, 0.0)), rika.play.on_bone(r, rika.v3(-0.07, -0.01, 0.0))])
 }
 
-pub fn Hand.draws(h: Hand) -> bool { if h.job is .Some(j) { (j.going is .None) && h.palms.is_some() } else { false } }
+pub fn Hand.draws(h: Hand) -> bool { h.job.is_some() && h.palms.is_some() }
 
 /// A thread from her palm to what she moves, and a hand of it that holds on there. Ice for one, blood for the other.
 pub fn draw(s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
     let .Some(j) = s.hand.job else { return }
     let .Some(palms) = s.hand.palms else { return }
-    if j.going is .Some(_) { return }
     let grown = rika.ramp(j.t / 0.22)
-    let light = std.f32.min(rika.ramp(j.t / 0.1), rika.ramp((DONE - j.t) / 0.25))
+    // Nothing is left to point at once the window is gone.
+    let until: f32 = if j.end == .Min { GONE + 0.1 } else { DONE }
+    let light = std.f32.min(rika.ramp(j.t / 0.1), rika.ramp((until - j.t) / 0.15))
+    if light <= 0.0 { return }
     // Never smaller than he can see, whatever her size.
     let r: f32 = std.f32.max(0.085, 24.0 * s.scale.to_f32() / s.view.k)
     let at = points(s, j)
