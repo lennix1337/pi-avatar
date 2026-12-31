@@ -26,7 +26,7 @@ pub fn Spoken.new(names: Vec<str>) -> Spoken fails { Broken } {
     Spoken {
         name: capital(names[0]), hers: Re.new("(?i)\\b${all[0]}\\b")?, like: Re.new("(?i)\\b(?:${std.text.join(all, "|")})\\b")?
         // A short call has no context, and the transcription takes it for Russian or Ukrainian: "Гіка.", "Ой, рика.", "Огіка."
-        foreign: Re.new("(?i)[гґхрж][иіїйы]+[кґ]+[аяьо]?(?:[^а-яёіїєґ]|$)")?
+        foreign: Re.new("(?i)(?:^|[^а-яёіїєґ])(о?[гґхрж][иіїйы]+[кґ]+[аяьо]?)(?:[^а-яёіїєґ]|$)")?
         // Kika, Henrica, Pika, dica: they count only with the sound.
         near: Re.new(r"(?i)\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b")?, before: Re.new("(?i)(?:^|[,.!?]\\s*)(?:$HELLOS\\W+)*$")?, joined: Re.new(r"^\s+(?:em|de|e)\b")?, word: Re.new(r"\w+")?
     }
@@ -46,6 +46,7 @@ fn Spoken.called(n: Spoken, text: str, sound: Option<i64>) -> bool {
 /// He called her and the transcription wrote something else: "Henrica, que horas são?" arrives as "Rika, que horas são?".
 fn Spoken.named(n: Spoken, text: str) -> str {
     if n.hers.has(text) { return text.clone() }
+    for g in n.foreign.all(text) { if (g.get_cloned(1) ?? .None) is .Some(m) { return "${text[0..m.lo]}${n.name}${text[m.hi..]}" } }
     let best: f64 = 0.0
     let where_: Option<Span> = .None
     let count: u64 = 0
@@ -200,7 +201,7 @@ fn i16_grid(parts: Vec<Vec<f32>>) -> (Grid, Grid) {
     (grid_of("<i2", [count], std.bytes.Bytes.into_vec(move raw)), grid_of("<i8", [parts.len()], std.bytes.Bytes.into_vec(move sizes)))
 }
 pub fn Name.save(n: Name, net: NameNet) needs { World } {
-    if n.takes.len() == 0 && n.talk.len() == 0 && n.calls.len() == 0 { return }
+    if n.takes.len() == 0 && n.talk.len() == 0 { return }
     let his: Vec<f32> = if n.his is .Some(h) { [v.to_f32() for v in h] } else { [] }
     let step = std.bytes.Bytes.new()
     step.push_u64_le(n.step)
@@ -222,7 +223,7 @@ pub fn Name.forget(mut n: Name) needs { std.sys.Fs } {
     n.era += 1
     std.sys.Fs.remove(n.file) ?? ()
 }
-/// Keeps a right call from day to day, in place of the oldest: she gets used to his voice even without the lesson. True when there is already something to learn.
+/// Keeps a right call from day to day, in place of the oldest. True when there is already something to learn.
 pub fn Name.confirm(mut n: Name, call: Vec<f32>) -> bool {
     n.calls.push(call.clone())
     n.calls = last_of(n.calls, MAX_CALLS)

@@ -251,10 +251,10 @@ fn transcribe(a: App, st: view Shared<Mutex<S>>, me: u64, x: Said_) needs { Worl
     // Only numbers: what he said stays out of the log.
     let score = if x.note is .Some(n) { ", nome pelo som ${tenths(std.num.max(n.0, n.1))}" } else { "" }
     note("companion.remote", "ouvi ${tenths(x.seconds)} s em ${cents(mono() - x.ended)} s$score${if called { ", me chamou" } else { "" }}")
-    let certain = if a.spoken is .Some(n) { called && x.sound == .Some(2) && n.says(text) > 0 } else { false }
+    let certain = if a.spoken is .Some(n) { called && x.sound == .Some(2) && n.says(text) == 2 } else { false }
     locked(a, st) { mut s =>
         if a.by_sound { s.remember_call(certain, called, x) }
-        if called && a.spoken is .Some(n) { text = n.named(text) }
+        if called && a.spoken is .Some(n) { if x.sound == .Some(2) || n.says(text) > 0 { text = n.named(text) } }
         if chars_in(text) < 2 || !(x.to_her || called) {
             s.nothing_said(a)
             return
@@ -280,6 +280,7 @@ fn S.remember_call(mut s: S, certain: bool, called: bool, x: Said_) needs { Worl
     s.voice.missed = .None
     let .Some(n) = s.name.clone() else { return }
     let .Some(call) = x.call.clone() else { return }
+    if n.his is .None { return }
     if certain {
         let ready_ = n.confirm(call)
         if missed is .Some(m) && mono() - m.0 < AGAIN_S { ready_ = n.confirm(m.1) }

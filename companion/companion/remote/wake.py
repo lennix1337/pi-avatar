@@ -41,7 +41,7 @@ class Spoken:
         self._hers = re.compile(rf"\b{re.escape(names[0])}\b", re.IGNORECASE)
         self._like = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, names)), re.IGNORECASE)
         # A short call has no context, and the transcription takes it for Russian or Ukrainian: "Гіка.", "Ой, рика.", "Огіка."
-        self._foreign = re.compile(r"[гґхрж][иіїйы]+[кґ]+[аяьо]?\b", re.IGNORECASE)
+        self._foreign = re.compile(r"\bо?[гґхрж][иіїйы]+[кґ]+[аяьо]?\b", re.IGNORECASE)
         self._near = re.compile(r"\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b", re.IGNORECASE)   # Kika, Henrica, Pika, dica: só valem com o som
         self._before = re.compile(rf"(?:^|[,.!?]\s*)(?:{GREETS}\W+)*$", re.IGNORECASE)
 
@@ -67,6 +67,8 @@ class Spoken:
         """Ele chamou e a transcrição escreveu outra coisa: "Henrica, que horas são?" chega como "Rika, que horas são?"."""
         if self._hers.search(text):
             return text
+        if self._foreign.search(text):
+            return self._foreign.sub(self.name, text, count=1)
         words = re.findall(r"\w+", text)
         near = max(words, key=lambda w: difflib.SequenceMatcher(None, w.lower(), self.name.lower()).ratio(), default="")
         if near and difflib.SequenceMatcher(None, near.lower(), self.name.lower()).ratio() >= 0.5:
@@ -169,7 +171,7 @@ class Name:
             self._save()
 
     def _save(self) -> None:
-        if not self.file or not (self.takes or self.talk or self.calls):
+        if not self.file or not (self.takes or self.talk):
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(self.file.parent, 0o700)
