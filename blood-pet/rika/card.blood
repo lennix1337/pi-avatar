@@ -236,7 +236,7 @@ priv fn CardState.put_act(mut s: CardState, id: str, move act: Act) {
     s.acts.push((id.clone(), move act))
 }
 
-priv fn CardState.act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
+priv fn act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
     let id = ""
     if s.data.board is .Some(b) {
         if i >= b.todo.len() { return }
@@ -572,7 +572,7 @@ priv fn settings_section(s: CardState) -> rika.ui.El {
     if s.server_error is .Some(err) {
         server = server.child(rika.ui.text(err).style(SMALL).color(rika.theme.BAD).wrapped(2))
     } else {
-        let (dot_ink, label) = if s.data.connected { (rika.theme.GOOD, "Conectado") } else if s.server_reconnecting { (rika.theme.WARN, "Reconectando…") } else { (rika.theme.MUTED, "Desconectado") }
+        let (dot_ink, label) = if s.data.is_connected() { (rika.theme.GOOD, "Conectado") } else if s.server_reconnecting { (rika.theme.WARN, "Reconectando…") } else { (rika.theme.MUTED, "Desconectado") }
         server = server.child(
             rika.ui.row().w_full().apart(6.0).items_center()
                 .child(rika.ui.el().size(6.0, 6.0).radius(3.0).filled(dot_ink))
@@ -862,7 +862,7 @@ pub fn CardState.handle_recording_key(mut s: CardState, key: i32, mods: i32, mut
 }
 
 priv fn CardState.cycle_focus(mut s: CardState) {
-    let has_answer = s.open is .Some(_)
+    let has_answer = s.data.is_connected() && (s.open is .Some(_))
     let has_server = s.settings_open
     s.focus = match s.focus {
         .Draft => if has_server { .Server } else if has_answer { .Answer } else { .Draft }
@@ -936,7 +936,7 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                             match s.focus {
                                 .Answer => {
                                     let words = s.answer.text.trim()
-                                    if words.len() > 0 && s.open_index() is .Some(idx) { s.act(net, idx, "responder", .Some(words)) }
+                                    if words.len() > 0 && s.open_index() is .Some(idx) { act(mut s, net, idx, "responder", .Some(words)) }
                                 }
                                 .Server => s.save_server(mut asked)
                                 .Draft => if !(s.data.mode is .Standalone) { send(mut s, net) }
@@ -1102,10 +1102,10 @@ pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mu
         "choice" => {
             let words = ""
             if s.data.board is .Some(b) { let k = number(part[2]); if i < b.todo.len() && k < b.todo[i].choices.len() { words = b.todo[i].choices[k].clone() } }
-            s.act(net, i, "responder", .Some(words))
+            act(mut s, net, i, "responder", .Some(words))
         }
-        "feito" => s.act(net, i, "feito", .None)
-        "retirar" => s.act(net, i, "retirar", .None)
+        "feito" => act(mut s, net, i, "feito", .None)
+        "retirar" => act(mut s, net, i, "retirar", .None)
         _ => {}
     }
 }

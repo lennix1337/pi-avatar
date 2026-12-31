@@ -46,7 +46,7 @@ test "companion address validation accepts valid host:port and rejects invalid i
 
 test "conflict banner Alterar atalho opens settings and focuses recorder, Esc cancels without closing" {
     let s = rika.card.CardState {}
-    s.show(rika.card.CardData { connected: true, key_taken: true, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
+    s.show(rika.card.CardData { mode: .Connected, key_taken: true, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
 
     let asked: Vec<rika.card.Ask> = []
     assert s.press_settings("settings-hotkey", mut asked)
@@ -77,7 +77,7 @@ test "conflict banner Alterar atalho opens settings and focuses recorder, Esc ca
 
 test "recording valid combo, saving server address, and restoring defaults" {
     let s = rika.card.CardState {}
-    s.show(rika.card.CardData { connected: true, key_taken: true, key_seq: 0, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
+    s.show(rika.card.CardData { mode: .Connected, key_taken: true, key_seq: 0, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
 
     let open_asked = s.open_settings(true)
     assert open_asked == [.RecordingKey(true)]
@@ -89,7 +89,7 @@ test "recording valid combo, saving server address, and restoring defaults" {
     assert rec_asked == [.SetTalkKey("Ctrl+Shift+K"), .RecordingKey(false)]
 
     // Keys thread reports successful registration.
-    s.show(rika.card.CardData { connected: true, key_taken: false, key_seq: 1, talk_key: "Ctrl+Shift+K", companion: "127.0.0.1:47800" })
+    s.show(rika.card.CardData { mode: .Connected, key_taken: false, key_seq: 1, talk_key: "Ctrl+Shift+K", companion: "127.0.0.1:47800" })
     assert s.key_feedback == .Some((true, "Atalho ativo."))
 
     // Invalid companion address shows error and does not emit SetCompanion.

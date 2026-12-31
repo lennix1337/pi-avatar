@@ -390,11 +390,9 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.mode = mode
     s.card.mic = if mode is .Connected { rika.audio.mic(w.voice) } else { .Off }
     let st = rika.companion.status(w.net)
-    s.card.connected = st.connected
     s.card.address = st.address
     s.card.last_error = st.last_error
     s.card.queued = st.queued
-    s.card.mic = rika.audio.mic(w.voice)
     if s.card_open {
         s.card.muted = rika.audio.muted(w.voice)
         s.card.volume = rika.audio.volume(w.voice)

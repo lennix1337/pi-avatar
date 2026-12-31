@@ -83,7 +83,7 @@ test "offline act records error note and reconnect press asks Reconnect" {
     let todo = rika.protocol.Todo { id: "t1", key: "k1", what: "Aprovar deploy?", next: "", choices: [] }
     s.show(CardData { mode: .Disconnected, board: .Some(rika.protocol.Board { todo: [todo] }) })
 
-    s.act(net, 0, "feito", .None)
+    act(mut s, net, 0, "feito", .None)
     assert s.acts.len() == 1
     assert s.acts[0].0 == "t1"
     let got_offline_err = match s.acts[0].1 {
