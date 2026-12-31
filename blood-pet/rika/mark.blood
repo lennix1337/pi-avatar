@@ -131,6 +131,8 @@ pub struct Glass {
     priv clock: f32 = 0.0
     priv watched: (u64, rika.Rect)
     priv watch_in: f32 = 0.0
+    /// The screen was read for what is up: the duplicate of it goes with the last of them.
+    priv read: bool = false
     /// For the captures: a picture to stand for the screen, as wide as it, and how far it was scrolled.
     pub page: Vec<u8> = []
     pub page_size: (i32, i32)
@@ -734,11 +736,14 @@ priv fn touches(a: rika.Rect, b: rika.Rect) -> bool { a.x < b.right() && b.x < a
 priv fn within(r: rika.Rect, p: (i32, i32), pad: i32) -> bool { p.0 >= r.x - pad && p.0 < r.right() + pad && p.1 >= r.y - pad && p.1 < r.bottom() + pad }
 
 /// The screen there in `out`, blue green red and alpha. 0: it cannot be seen now; 1: as before; 2: new.
-priv fn Glass.screen(g: Glass, at: rika.Rect, have: bool, mut out: Vec<u8>) -> i32 needs { rika.win32.Sys } {
+priv fn Glass.screen(mut g: Glass, at: rika.Rect, have: bool, mut out: Vec<u8>) -> i32 needs { rika.win32.Sys } {
     let many = (at.width * at.height * 4).to_u64()
     let kept = have && out.len() == many
     if out.len() != many { out = Vec.filled(many, 0u8) }
-    if g.page.is_empty() { return rika.win32.pixels(at, kept, mut out) }
+    if g.page.is_empty() {
+        g.read = true
+        return rika.win32.pixels(at, kept, mut out)
+    }
     let (pw, ph) = g.page_size
     for y in 0..at.height {
         let sy = std.num.clamp(at.y + y + g.scrolled, 0, ph - 1)
@@ -893,5 +898,10 @@ pub fn Glass.each(g: Glass, show: (Pane) -> ()) {
 
 /// Puts what changed on its windows. `behind`: her own window, that marks go under and the lens over.
 pub fn Glass.present(mut g: Glass, behind: u64) needs { rika.win32.Sys } {
+    // The card keeps nothing of the screen for her once nothing of hers is on it. Who else looks opens it again.
+    if g.read && !g.any() {
+        g.read = false
+        rika.win32.stop_looking()
+    }
     g.panes({ p => rika.win32.pane(p.slot, p.at, p.px.view_of(), p.alpha, if p.over { 0u64 } else { behind }) }, { slot => rika.win32.pane_drop(slot) })
 }
