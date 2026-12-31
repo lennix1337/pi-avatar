@@ -142,11 +142,15 @@ priv fn on_screen(s: rika.live.State, her: [u8], w: i32, h: i32) -> Vec<u8> {
         let from = std.num.clamp(y + s.glass.scrolled, 0, sh - 1).to_u64() * row
         for i in 0..row { out[y.to_u64() * row + i] = s.glass.page[from + i] }
     }
-    s.glass.each({ p => if !p.over { lay_over(mut out, sw, sh, p.px.view_of(), p.at, p.alpha) } })
-    lay_over(mut out, sw, sh, her, rika.Rect { x: s.view.canvas.x, y: s.view.canvas.y, width: w, height: h }, 1.0)
-    s.glass.each({ p => if p.over { lay_over(mut out, sw, sh, p.px.view_of(), p.at, p.alpha) } })
+    let (ox, oy) = s.glass.origin()
+    s.glass.each({ p => if !p.over { lay_over(mut out, sw, sh, p.px.view_of(), from(p.at, ox, oy), p.alpha) } })
+    lay_over(mut out, sw, sh, her, from(rika.Rect { x: s.view.canvas.x, y: s.view.canvas.y, width: w, height: h }, ox, oy), 1.0)
+    s.glass.each({ p => if p.over { lay_over(mut out, sw, sh, p.px.view_of(), from(p.at, ox, oy), p.alpha) } })
     out
 }
+
+/// A place of the desktop as one of the page whose corner is there.
+priv fn from(at: rika.Rect, x: i32, y: i32) -> rika.Rect { rika.Rect { x: at.x - x, y: at.y - y, ..at } }
 
 /// Premultiplied blue, green, red and alpha over what is there.
 priv fn lay_over(mut out: Vec<u8>, sw: i32, sh: i32, px: [u8], at: rika.Rect, alpha: f32) {

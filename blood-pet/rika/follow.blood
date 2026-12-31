@@ -1,6 +1,8 @@
 /// While her brain works on his PC she shows what is being done: she goes near where the clicks land, or from where she
 /// is points there, and each one ripples in her magic. Where is learnt from the pointer and its buttons, asked once a
-/// frame: no hook stands in the way of the work, and nothing is read or kept. Work that moves no pointer is not seen.
+/// frame: no hook stands in the way of the work, and nothing is read or kept. A click is the work's only when the pointer
+/// was put there, from rest, in one step; one at the end of a path of his hand is his, and she does nothing. Work that
+/// moves no pointer is not seen.
 namespace rika.follow
 
 /// She stays on the place of a click for so long after it, and at least this long after she gets there.
@@ -11,8 +13,14 @@ const TRIP_SEC: f32 = 2.5
 const WALK_SEC: f32 = 4.0
 /// The place of a click, across, in points.
 const SPOT: f32 = 36.0
-/// A pointer that is so many points away in the next frame was put there.
-const JUMP: f32 = 90.0
+/// A pointer that lay still and is so many points away in the next frame was put there: no hand starts that fast.
+const PUT: f32 = 24.0
+/// What it may shake where it lies.
+const STILL: f32 = 2.0
+/// A click so soon after is the work's.
+const SOON_SEC: f32 = 1.0
+/// A longer frame than this says nothing of how the pointer got there.
+const LONG_SEC: f32 = 0.05
 /// Her window lets everything through for so long after that: what is clicked next may be under her.
 const YIELDS_SEC: f32 = 1.5
 
@@ -21,8 +29,12 @@ const HELD: str = r#"{"seconds":2.4,"in":0.3,"out":0.45,"loop":true,"keys":[{"at
 
 pub struct Follow {
     priv down: bool = true
-    priv pointer: (i32, i32)
-    priv jumped: f32 = 100.0
+    /// Where the pointer was in the last frame, and whether it had lain there.
+    priv last: Option<(i32, i32)> = .None
+    priv lay: bool = false
+    /// Where something put it, while it lies there, and since when.
+    priv put: Option<(i32, i32)> = .None
+    priv jumped: f32 = 0.0
     priv since: f32 = 100.0
     priv at: Option<rika.Rect> = .None
     /// On her way there: which time she set off for it, and since when.
@@ -31,12 +43,28 @@ pub struct Follow {
     priv run: Option<u64> = .None
 }
 
-pub fn Follow.new() -> Follow { Follow { pointer: (0i32, 0i32) } }
+pub fn Follow.new() -> Follow { Follow {} }
 
 pub fn Follow.busy(f: Follow) -> bool { f.at is .Some(_) }
 
 /// Clicks go through her: the pointer was just put somewhere by the work.
-pub fn yields(s: rika.live.State) -> bool { s.hands() is .Some(_) && !s.drag_active && !s.pet.is_paused() && s.follow.jumped < YIELDS_SEC }
+pub fn yields(s: rika.live.State) -> bool { s.hands() is .Some(_) && !s.drag_active && !s.pet.is_paused() && (s.follow.put is .Some(_)) && s.follow.jumped < YIELDS_SEC }
+
+priv fn apart(a: (i32, i32), b: (i32, i32)) -> f32 { std.f32.hypot((a.0 - b.0).to_f32(), (a.1 - b.1).to_f32()) }
+
+/// Whether the pointer was put where it is, from one frame to the next, or came there under a hand.
+priv fn Follow.track(mut f: Follow, p: (i32, i32), scale: f32, dt: f32) {
+    f.jumped += dt
+    let moved: f32 = if f.last is .Some(q) { apart(p, q) / scale } else { 0.0 }
+    if f.lay && moved >= PUT && dt <= LONG_SEC {
+        f.put = .Some(p)
+        f.jumped = 0.0
+    } else if f.put is .Some(at) && apart(p, at) > STILL * scale {
+        f.put = .None
+    }
+    f.lay = (f.last is .Some(_)) && moved <= STILL
+    f.last = .Some(p)
+}
 
 priv fn let_go(mut s: rika.live.State) {
     if s.follow.run is .Some(run) { if s.blender.free.plays(run) { s.blender.free.end() } }
@@ -51,24 +79,24 @@ pub fn step_follow(mut s: rika.live.State, now: rika.mark.Around, dt: f32) needs
     s.follow.down = now.down
     s.follow.since += dt
     s.follow.trip += dt
-    s.follow.jumped += dt
-    let working = s.hands() is .Some(_)
-    if !working || (s.show is .Some(_)) || s.drag_active || s.elsewhere || s.stream.away || s.pet.is_paused() || s.manners.hide || !s.may_see || s.play.is_on() {
-        if !working { s.follow.jumped = 100.0 }
+    if !(s.hands() is .Some(_)) {
         let_go(mut s)
+        s.follow = Follow.new()
         return
     }
     let scale = s.scale.to_f32()
     let p = s.play.look.cursor
-    let q = s.follow.pointer
-    if q != (0i32, 0i32) && std.f32.hypot((p.0 - q.0).to_f32(), (p.1 - q.1).to_f32()) > JUMP * scale { s.follow.jumped = 0.0 }
-    s.follow.pointer = p
-    if press {
+    s.follow.track(p, scale, dt)
+    if (s.show is .Some(_)) || s.drag_active || s.elsewhere || s.stream.away || s.pet.is_paused() || s.manners.hide || !s.may_see || s.play.is_on() {
+        let_go(mut s)
+        return
+    }
+    if press && (s.follow.put is .Some(_)) && s.follow.jumped < SOON_SEC {
         let half = (SPOT * scale * 0.5).to_i32()
         let at = rika.Rect { x: p.0 - half, y: p.1 - half, width: 2 * half, height: 2 * half }
         s.follow.at = .Some(at)
         s.follow.since = 0.0
-        s.glass.tap((p.0.to_f32(), p.1.to_f32()), scale, s.pet.ice().blood)
+        s.glass.tap((p.0.to_f32(), p.1.to_f32()), s.screen_at(p.0, p.1).scale.to_f32(), s.pet.ice().blood)
         // Small and far she walks there; large she stands tall enough to point from where she is, unless it is across the screen.
         let (x, y) = s.pet.anchor()
         let far = std.f32.hypot(p.0.to_f32() - x, p.1.to_f32() - (y - 140.0 * s.pet.scale().to_f32()))

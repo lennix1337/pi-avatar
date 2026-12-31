@@ -8,7 +8,6 @@
 #endif
 #include <windows.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 enum { PANES = 16 };
@@ -77,29 +76,33 @@ static void wider(const uint8_t *src, int32_t sw, int16_t *to) {
     }
 }
 
+/// That line so widened, from the four kept in `ring`: made once while the picture goes down.
+static const int16_t *across(const uint8_t *src, int32_t sw, int y, int16_t *ring, int *held) {
+    int16_t *to = ring + (size_t)(y & 3) * sw * 8;
+    if (held[y & 3] != y) {
+        wider(src + (size_t)y * sw * 4, sw, to);
+        held[y & 3] = y;
+    }
+    return to;
+}
+
 /// Her lens: `rim` (a picture of `pw` by `pw`) with `src` twice as large in the circle of radius `r` around `cx, cy`, under it.
 void rk_glass_magnify(const uint8_t *src, size_t sn, int32_t sw, int32_t sh, const uint8_t *rim, size_t rn, uint8_t *out, size_t on, int32_t pw, int32_t cx, int32_t cy, int32_t r) {
     if (sw <= 0 || sh <= 0 || pw <= 0 || sn < (size_t)sw * sh * 4 || rn < (size_t)pw * pw * 4 || on < (size_t)pw * pw * 4) return;
     memcpy(out, rim, (size_t)pw * pw * 4);
-    // First across, a line at a time; then down, from four of those.
-    static int16_t *across;
-    static size_t room;
+    // First across, a line at a time; then down, from four of those. They live only as long as this picture: nothing of
+    // the screen stays with her once it is painted.
     size_t line = (size_t)sw * 8;
-    if (room < line * sh) {
-        free(across);
-        room = line * sh;
-        across = malloc(room * sizeof *across);
-        if (!across) { room = 0; return; }
-    }
-    for (int y = 0; y < sh; y++) wider(src + (size_t)y * sw * 4, sw, across + (size_t)y * line);
+    int16_t *ring = __builtin_alloca(4 * line * sizeof *ring);
+    int held[4] = {-1, -1, -1, -1};
     int ox = cx - sw, oy = cy - sh;
     for (int y = cy - r - 1 < 0 ? 0 : cy - r - 1; y < pw && y <= cy + r; y++) {
         float dy = y + 0.5f - cy;
         float span = (float)(r + 1) * (r + 1) - dy * dy;
         if (span <= 0) continue;
         int v = clamp_to(y - oy, 2 * sh - 1), row = v / 2 - 2 + (v & 1);
-        const int16_t *l0 = across + (size_t)clamp_to(row, sh - 1) * line, *l1 = across + (size_t)clamp_to(row + 1, sh - 1) * line,
-                      *l2 = across + (size_t)clamp_to(row + 2, sh - 1) * line, *l3 = across + (size_t)clamp_to(row + 3, sh - 1) * line;
+        const int16_t *l0 = across(src, sw, clamp_to(row, sh - 1), ring, held), *l1 = across(src, sw, clamp_to(row + 1, sh - 1), ring, held),
+                      *l2 = across(src, sw, clamp_to(row + 2, sh - 1), ring, held), *l3 = across(src, sw, clamp_to(row + 3, sh - 1), ring, held);
         int w0 = v & 1 ? -4 : -2, w1 = v & 1 ? 55 : 15, w2 = v & 1 ? 15 : 55, w3 = v & 1 ? -2 : -4;
         int half = (int)__builtin_sqrtf(span) + 1;
         for (int x = cx - half < 0 ? 0 : cx - half; x < pw && x < cx + half; x++) {
