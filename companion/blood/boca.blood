@@ -79,12 +79,14 @@ priv fn second(f: [f64]) -> f64 {
     f[1]
 }
 priv fn root_mean(x: [f32]) -> f64 {
+    if x.len() == 0 { return 0.0 }
     let sum: f64 = 0.0
     for v in x { sum += v.to_f64() * v.to_f64() }
     (sum / x.len().to_f64() + 1.0e-12).sqrt()
 }
 /// How many times the sound changes sign, per sample.
 priv fn crossings(x: [f32]) -> f64 {
+    if x.len() <= 1 { return 0.0 }
     let n: u64 = 0
     for i in 1..x.len() { if (x[i].to_bits() >> 31) != (x[i - 1].to_bits() >> 31) { n += 1 } }
     n.to_f64() / (x.len() - 1).to_f64()
@@ -241,7 +243,8 @@ pub fn mouth_of_words(audio: [f32], rate: u64, words: [Said], fps: u64) -> Optio
     let level: Vec<f64> = []
     let heard: Vec<f64> = []
     for k in 0..count {
-        let v = root_mean(audio[at_frame(k, rate, fps)..std.num.min(at_frame(k + 1, rate, fps) + 1, audio.len())])
+        let from = std.num.min(at_frame(k, rate, fps), audio.len())
+        let v = root_mean(audio[from..std.num.min(at_frame(k + 1, rate, fps) + 1, audio.len())])
         level.push(v)
         if v > 0.01 { heard.push(v) }
     }

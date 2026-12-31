@@ -409,7 +409,7 @@ fn S.help(mut s: S, a: App, l: Local) -> Option<Start> needs { World } {
     let free = !s.leave_him()
     let muffled = s.memory.hushed() || s.initiative.is_quiet(l.hour, now) || (s.sense.busy == "call" && !free)
     // The first meeting of the day already tells all of this.
-    if free && !muffled && s.new_day(a) { return .None }
+    if free && !muffled && s.new_day() { return .None }
     let sense = s.sense.clone()
     let board = s.work.board.clone()
     let moments = s.avisos.due(board, Mood { free, muffled, hidden: s.sense.busy == "full", rested: s.initiative.rested(now) }) { left => sense.joining(left, now) }
@@ -497,10 +497,11 @@ fn run_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start) needs { World 
     }
     for t in pending { settle(a, st, 0, t) catch { _ => () } }
     let cancelled = done is .Err(_)
-    locked(a, st) { mut s =>
+    let record = locked(a, st) { mut s =>
         if cancelled { s.voice_cancel(0) }
-        s.finish_turn(a, x, cancelled, end.failed || end.acted)
+        s.finish_turn(x, cancelled, end.failed || end.acted)
     }
+    if record is .Some(pair) { diary_spoke(a, pair.0, pair.1) }
 }
 fn speak_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start, mut end: Outcome) needs { World } fails { Stopped } {
     let began = mono()
@@ -725,12 +726,12 @@ fn present(a: App, st: view Shared<Mutex<S>>, me: u64, before: u64, seg: Segment
     if done is .Err(_) { locked(a, st) { mut s => s.stop(speak) } }
     done?
 }
-fn S.finish_turn(mut s: S, a: App, x: Start, cancelled: bool, failed: bool) needs { World } {
+fn S.finish_turn(mut s: S, x: Start, cancelled: bool, failed: bool) -> Option<(str, str)> needs { World } {
     let kind = x.kind.clone()
     if !s.talk.last_id.is_empty() { s.send(obj([("t", js("end")), ("id", js(s.talk.last_id))])) }
     s.set_state(.None, .Some(false), .Some(false))
     // The lesson's requests are not conversation: only its end stays in the memory.
-    if kind == "lesson" && s.lesson.on { return }
+    if kind == "lesson" && s.lesson.on { return .None }
     let spoken = std.text.join(s.talk.said, " ")
     if cancelled && !s.talk.partial.is_empty() {
         let w = words(s.talk.partial)
@@ -751,24 +752,26 @@ fn S.finish_turn(mut s: S, a: App, x: Start, cancelled: bool, failed: bool) need
     if spoken.is_empty() && !failed {
         // He spoke over her before she said anything: his next line joins this one.
         if cancelled && !x.his.is_empty() { s.talk.pending = if s.talk.halted { .None } else { .Some((x.his.clone(), mono())) } }
-        return
+        return .None
     }
     if !spoken.is_empty() && s.games.on { s.game_spoke(cancelled) }
     if kind == "play" {
         // A game move does not fill the conversation's memory: score and lines stay with the game.
         s.initiative.on_spoke(mono(), false)
-        return
+        return .None
     }
     if !x.his.is_empty() { s.memory.add("user", x.his, false) }
+    let record: Option<(str, str)> = .None
     if !spoken.is_empty() {
         if x.trigger is .Some(_) { s.memory.add_own(spoken, s.talk.said, cancelled) } else { s.memory.add("companion", spoken, cancelled) }
-        s.diary.spoke(a, x.his, spoken)
+        record = .Some((x.his.clone(), spoken.clone()))
         if cancelled { s.talk.cut_note = "você foi interrompida; só tinha dito: \"$spoken\"" }
     }
     s.initiative.on_spoke(mono(), started)
     // He is there, free, and she has spoken on her own more than once.
     if s.initiative.unanswered >= 2 && s.sense.here() && s.sense.busy.is_empty() { s.feel("ignorada") }
     if s.memory.unsummarized >= s.memory.after && !s.runs(s.talk.summing) { s.talk.summing = s.spawn(.Sum) }
+    record
 }
 /// Merges the new messages into the long-term memory. A failure loses nothing: it tries again later.
 fn sum_up(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {

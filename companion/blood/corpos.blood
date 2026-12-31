@@ -144,6 +144,13 @@ fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
 }
 
 /// A message from a body. What has no shape is ignored.
+fn handle_body(a: App, st: view Shared<Mutex<S>>, id: u64, msg: J) needs { World } {
+    if msg.text("t") == "mic" {
+        mic_hears(a, st, id, msg)
+        return
+    }
+    locked(a, st) { mut s => s.handle(a, id, msg) }
+}
 fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
     let .Some(i) = s.peer(id) else { return }
     let kind = msg.text("t")
@@ -182,6 +189,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
         "look" => {
             if msg.str_at("name") is .Some(name) { if chars_in(name) > 0 && chars_in(name) <= 80 {
                 let _ = write_whole("${a.cfg.profile}/personagem", name)
+                s.work.look = name.clone()
                 s.broadcast_but(obj([("t", js("look")), ("name", js(name))]), id)
             } }
         }
@@ -196,8 +204,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
 /// What each body receives when it arrives.
 fn S.greeting(s: S, a: App) -> Vec<J> needs { World } {
     let out: Vec<J> = []
-    let name = std.sys.Fs.read_text("${a.cfg.profile}/personagem") ?? ""
-    if !name.is_empty() { out.push(obj([("t", js("look")), ("name", js(name))])) }
+    if !s.work.look.is_empty() { out.push(obj([("t", js("look")), ("name", js(s.work.look))])) }
     if s.work.board.truth() {
         out.push(s.board_for_body())
         out.push(s.crew.message.clone())
@@ -266,19 +273,22 @@ fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { 
     }
     let rx = std.bytes.Bytes.new()
     let from: u64 = 0
-    while take_some(a, st, id, raw, mut rx) {
-        while true {
-            let end = find_byte(rx.view_of(), '\n', from)
-            if end == rx.len() {
-                from = end
-                break
+    if watch_fd(raw, false) is .Some(p) {
+        while take_some(a, st, id, raw, mut p, mut rx) {
+            while true {
+                let end = find_byte(rx.view_of(), '\n', from)
+                if end == rx.len() {
+                    from = end
+                    break
+                }
+                let msg = parsed(rx.view_of()[0..end]) ?? .Null
+                rx.consume(end + 1)
+                from = 0
+                if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) }
             }
-            let msg = parsed(rx.view_of()[0..end]) ?? .Null
-            rx.consume(end + 1)
-            from = 0
-            if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } }
+            if rx.len() > MAX_LINE { break }
         }
-        if rx.len() > MAX_LINE { break }
+        let _ = try { std.sys.Poll.close(mut p)? }
     }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
@@ -288,11 +298,11 @@ fn find_byte(b: [u8], wanted: u8, from: u64) -> u64 {
     i
 }
 /// Reads what arrived. False when the connection ended or the body was let go.
-fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut rx: std.bytes.Bytes) -> bool needs { World } {
+fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut p: std.sys.Poller, mut rx: std.bytes.Bytes) -> bool needs { World } {
     let room: [u8; 65_536] = [0; 65_536]
     while true {
         if (locked(a, st) { mut s => s.link_gone(id) }) { return false }
-        if !ready(raw, false, 1.0) { continue }
+        if !wait_fd(mut p, -1.0) { continue }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return false } }
         if n == 0 { return false }
         rx.push_bytes(room[0..n])
@@ -360,7 +370,8 @@ fn read_request(raw: i32) -> Option<Request> needs { World } {
             let first = text.find("\r\n") ?? text.len()
             return .Some(Request { line: text[0..first].clone(), head: text[first..].clone(), rest: rx.view_of()[end..].to_vec() })
         }
-        if rx.len() > 65_536 || !ready(raw, false, until - mono()) { return .None }
+        let wait = until - mono()
+        if rx.len() > 65_536 || wait <= 0.0 || !ready(raw, false, wait) { return .None }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return .None } }
         if n == 0 { return .None }
         rx.push_bytes(room[0..n])
@@ -378,8 +389,15 @@ fn Request.path(r: Request) -> str { words(r.line).get_cloned(1) ?? "/" }
 fn answer_plain(raw: i32, status: str, kind: str, body: str) needs { World } {
     let text = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
     let b = bytes_of(text)
+    let until = mono() + 10.0
     let at: u64 = 0
-    while at < b.len() && ready(raw, true, 10.0) { at += (std.os.Libc.write(raw, b[at..]) catch { _ => break }).to_u64() }
+    while at < b.len() {
+        let wait = until - mono()
+        if wait <= 0.0 || !ready(raw, true, wait) { break }
+        let n = std.os.Libc.write(raw, b[at..]) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { break } }
+        if n <= 0 { break }
+        at += n.to_u64()
+    }
     std.os.Libc.shutdown(raw, 2) ?? 0
     std.sys.close_raw(raw)
 }
@@ -404,14 +422,16 @@ fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
         s.bodies.all.push(Peer { id })
         id
     }
-    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } } } }
+    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) } } }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
 /// Joins the frames into text messages, answers pings and sends its own every 20 s. Returns when the connection ends. `patience`: how long it waits for a pong.
 fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8], most: u64, patience: f64, hear: str -> ()) needs { World } {
+    let .Some(p) = watch_fd(raw, false) else { return }
+    defer { let _ = try { std.sys.Poll.close(mut p)? } }
     let rx = std.bytes.Bytes.new()
     rx.push_bytes(first)
-    let whole: Vec<u8> = []
+    let whole = std.bytes.Bytes.new()
     let room: [u8; 65_536] = [0; 65_536]
     let pinged = mono()
     let waiting = false
@@ -425,9 +445,9 @@ fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8]
                     match frame.opcode {
                         0 | 1 | 2 => {
                             if whole.len() + frame.payload.len() > most { return }
-                            for b in frame.payload { whole.push(b) }
+                            whole.push_bytes(frame.payload)
                             if frame.fin {
-                                let text = std.text.from_utf8_slice(whole) catch { _ => "" }
+                                let text = std.text.from_utf8_slice(whole.view_of()) catch { _ => "" }
                                 whole.clear()
                                 hear(text)
                             }
@@ -445,13 +465,16 @@ fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8]
             }
         }
         if (locked(a, st) { mut s => s.link_gone(id) }) { return }
-        if waiting && mono() - pinged > patience { return }
-        if !waiting && mono() - pinged > 20.0 {
+        let elapsed = mono() - pinged
+        if waiting && elapsed > patience { return }
+        if !waiting && elapsed > 20.0 {
             frame_to(a, st, id, 9, b"rika")
             pinged = mono()
             waiting = true
+            elapsed = 0.0
         }
-        if !ready(raw, false, 1.0) { continue }
+        let wait = (if waiting { patience } else { 20.0 }) - elapsed
+        if !wait_fd(mut p, std.num.max(wait, 0.001)) { continue }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return } }
         if n == 0 { return }
         rx.push_bytes(room[0..n])

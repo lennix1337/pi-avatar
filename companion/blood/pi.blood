@@ -6,6 +6,7 @@ priv const DOWN_S: f64 = 120.0    // the same, when the provider went down or hu
 // `off` only lowers the effort in the newest models, which cannot turn thinking off; asked like this, they did not think in 12 of 12 answers.
 priv const DIRECT: str = "Responda direto, sem pensar antes."
 priv const FIRST_S: f64 = 8.0     // without a single word by now, the provider hung: the normal is about 1 s
+priv const MAX_PI_LINE: u64 = 16_777_216
 
 /// Each conversation has its own Pi.
 pub const CHAT: u64 = 0
@@ -18,7 +19,7 @@ enum Reply { Delta(str), End, Fail(str) }
 /// `long`: the provider remembers the conversation for an hour, not five minutes. `tools`: arguments for the one that has tools. `run`: changes each time the process is opened. `asked`: this process has already received a question.
 pub struct Pi {
     model: str, spare: str, system: str, thinking: str = "off", timeout: f64, long: bool = false, tools: Vec<str> = []
-    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0, asked: bool = false
+    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, writers: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0, asked: bool = false
     listening: bool = false, replies: Vec<Reply> = [], answers: Vec<(str, Option<J>)> = [], first_token: Option<f64> = .None, said: str = ""
 }
 
@@ -67,7 +68,8 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
     }
     if p.pid != 0 { return }
     let child = p.start(a.cfg.pi_command, a.path, a.env) catch { e => fail Fault.Broken(e.what) }
-    locked(a, st) { mut s =>
+    let dup = locked(a, st) { mut s =>
+        if s.pis[k].pid != 0 { return true }
         s.pis[k].pid = child.pid
         s.pis[k].input = child.input
         s.pis[k].run += 1
@@ -80,6 +82,12 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         }
         let _ = s.spawn(.ReadPi(k, s.pis[k].run, child))
         s.stir()
+        false
+    }
+    if dup {
+        std.sys.close_raw(child.input)
+        std.sys.close_raw(child.output)
+        reap(child.pid, 0.0)
     }
 }
 /// Closes the input, which asks the process to end. Whoever reads its output collects it.
@@ -87,7 +95,7 @@ pub fn S.pi_close(mut s: S, k: u64) needs { World } {
     if s.pis[k].pid == 0 { return }
     s.pis[k].run += 1
     s.pis[k].pid = 0
-    std.sys.close_raw(s.pis[k].input)
+    if s.pis[k].writers == 0 && s.pis[k].input >= 0 { std.sys.close_raw(s.pis[k].input) }
     s.pis[k].input = -1
     s.stir()
 }
@@ -108,10 +116,12 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
     while true {
         let n = sip(child.output, mut rx, 3600.0)
         if n is .Some(0) { break }
+        let big = false
         while true {
             let end = find_byte(rx.view_of(), '\n', from)
             if end == rx.len() {
                 from = end
+                if rx.len() > MAX_PI_LINE { big = true }
                 break
             }
             let line = parsed(rx.view_of()[0..end])
@@ -119,6 +129,7 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
             from = 0
             if line is .Some(rec) { locked(a, st) { mut s => if s.pis[k].run == run { s.pi_heard(a, k, rec) } } }
         }
+        if big { break }
     }
     locked(a, st) { mut s => if s.pis[k].run == run {
         let why = why_ended(s.pis[k].folder, s.pis[k].asked)
@@ -175,15 +186,22 @@ fn S.pi_heard(mut s: S, a: App, k: u64, rec: J) needs { World } {
 
 /// Sends a command and waits for its answer. `deaf`: it is tidying up, which a request to stop does not interrupt.
 priv fn command(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, cmd: J, seconds: f64) -> J needs { World } fails { Fault } {
-    let (id, input) = locked(a, st) { mut s =>
+    let (id, input, run) = locked(a, st) { mut s =>
         s.pis[k].seq += 1
         let id = "c${s.pis[k].seq}"
         s.pis[k].answers.push((id.clone(), .None))
-        (id, s.pis[k].input)
+        let fd = s.pis[k].input
+        if fd >= 0 { s.pis[k].writers += 1 }
+        (id, fd, s.pis[k].run)
     }
     let line = cmd.clone()
     line.set("id", js(id))
-    let sent = input >= 0 && feed(input, "${line.loose()}\n", 60.0)
+    let sent = input >= 0 && feed(input, "${line.loose()}\n", seconds)
+    if input >= 0 { locked(a, st) { mut s =>
+        s.pis[k].writers -= 1
+        // Only the last writer closes: two of them closing would hit a descriptor already reused.
+        if s.pis[k].run != run && s.pis[k].writers == 0 { std.sys.close_raw(input) }
+    } }
     let got = try { if sent { until<J>(a, st, me, seconds) { mut s =>
         for x in s.pis[k].answers { if x.0 == id { return x.1.clone() } }
         .None

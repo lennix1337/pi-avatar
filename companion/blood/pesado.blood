@@ -16,19 +16,27 @@ shareable extern service Heavy {
     fn trim() = "rk_trim"
 }
 
+/// Opens a readiness watcher for one descriptor.
+pub fn watch_fd(fd: i32, write: bool) -> Option<std.sys.Poller> needs { std.sys.Poll } {
+    let p = std.sys.Poll.open() catch { _ => return .None }
+    if (try { std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(if write { .Writable } else { .Readable }))? }) is .Err(_) {
+        let _ = try { std.sys.Poll.close(mut p)? }
+        return .None
+    }
+    .Some(p)
+}
+/// Waits on an already-registered watcher; false when the time runs out. Negative `seconds`: no time limit.
+pub fn wait_fd(mut p: std.sys.Poller, seconds: f64) -> bool needs { std.sys.Poll } {
+    let out: Vec<std.sys.PollEvent> = []
+    let seen = try { std.sys.Poll.wait(mut p, mut out, if seconds < 0.0 { Option<u64>.None } else { .Some((seconds * 1.0e9).to_u64()) })? }
+    if seen is .Ok(n) { n > 0 } else { false }
+}
 /// Waits until the descriptor can be read (or written); false when the time runs out. Negative `seconds`: no time limit.
 pub fn ready(fd: i32, write: bool, seconds: f64) -> bool needs { std.sys.Poll } {
-    let done = try {
-        let p = std.sys.Poll.open()?
-        let seen = try {
-            std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(if write { .Writable } else { .Readable }))?
-            let out: Vec<std.sys.PollEvent> = []
-            std.sys.Poll.wait(mut p, mut out, if seconds < 0.0 { Option<u64>.None } else { .Some((seconds * 1.0e9).to_u64()) })?
-        }
-        std.sys.Poll.close(mut p)?
-        if seen is .Ok(n) { n > 0 } else { false }
-    }
-    if done is .Ok(yes) { yes } else { false }
+    let .Some(p) = watch_fd(fd, write) else { return false }
+    let ok = wait_fd(mut p, seconds)
+    let _ = try { std.sys.Poll.close(mut p)? }
+    ok
 }
 fn finish(job: u64) -> u64 needs { Heavy, std.sys.Poll } {
     while !ready(Heavy.fd(job), false, 60.0) {}

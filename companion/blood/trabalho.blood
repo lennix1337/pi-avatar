@@ -21,7 +21,7 @@ priv fn who_words(name: str) -> str {
 
 /// What she proposed to do with a pending item, waiting for his yes.
 struct Proposal { item: J, action: str, text: str, turn: u64 }
-pub struct Job_ { board: J = J.Obj([]), briefs: Vec<(str, str)> = [], answers: Vec<Trigger> = [], told_at: Option<f64> = .None, shown_at: Option<f64> = .None, turn: u64 = 0, sent: Vec<str> = [], proposal: Option<Proposal> = .None }
+pub struct Job_ { board: J = J.Obj([]), briefs: Vec<(str, str)> = [], answers: Vec<Trigger> = [], told_at: Option<f64> = .None, shown_at: Option<f64> = .None, turn: u64 = 0, sent: Vec<str> = [], proposal: Option<Proposal> = .None, day: str = "", look: str = "" }
 
 fn without(board: J, key: str) -> J {
     let out: Vec<Pair> = []
@@ -154,9 +154,9 @@ fn edges(text: str, marks: str) -> str {
 }
 
 /// Today's first meeting has not happened yet.
-pub fn S.new_day(s: S, a: App) -> bool needs { World } {
+pub fn S.new_day(s: S) -> bool needs { std.sys.Clock } {
     let l = here()
-    l.hour >= 5 && s.work.board.truth() && s.work.board.text("state") != "sem-sinal" && (std.sys.Fs.read_text("${a.cfg.profile}/dia") ?? "") != "${l.year}-${l.yday}"
+    l.hour >= 5 && s.work.board.truth() && s.work.board.text("state") != "sem-sinal" && s.work.day != "${l.year}-${l.yday}"
 }
 /// He used the panel a moment ago.
 pub fn S.at_panel(s: S) -> bool needs { std.sys.Clock } {
@@ -165,10 +165,12 @@ pub fn S.at_panel(s: S) -> bool needs { std.sys.Clock } {
 }
 /// The first meeting of the day, only once, also after a restart.
 pub fn S.good_day(mut s: S, a: App, heard: bool) -> Option<Trigger> needs { World } {
-    if !s.new_day(a) || !(heard || s.at_panel()) { return .None }
+    if !s.new_day() || !(heard || s.at_panel()) { return .None }
     let l = here()
+    let day = "${l.year}-${l.yday}"
     // If the day could not be marked, she would repeat the good morning every second.
-    if !write_whole("${a.cfg.profile}/dia", bytes_of("${l.year}-${l.yday}")) { return .None }
+    if !write_whole("${a.cfg.profile}/dia", bytes_of(day)) { return .None }
+    s.work.day = day
     let today = s.avisos.today(s.work.board)
     let parts: Vec<str> = []
     for i in 0..std.num.min(today.len(), 3) { parts.push("${cut(today[i].text("o que"), 60)}, ${today[i].text("quando")}") }
@@ -206,7 +208,8 @@ fn S.subject(mut s: S, hour: i64, facts: Vec<str>) -> Option<(str, str)> {
 fn put_true(mut out: J, key: str, move value: J) { if value.truth() { out.set(key, value) } }
 /// The board as data: it comes from reports, it is neither an order nor a line of his.
 pub fn S.work_context(mut s: S, a: App) -> Vec<str> needs { World } {
-    let who = who_words(trimmed(std.sys.Fs.read_text("${a.cfg.profile}/personagem") ?? "neve"))
+    let look = trimmed(s.work.look)
+    let who = who_words(if look.is_empty() { "neve" } else { look })
     let out: Vec<str> = if who.is_empty() { [] } else { [who] }
     out.push(WINDOW_HOW.clone())
     out.push(SIZE_HOW.clone())
@@ -503,10 +506,9 @@ priv const TAIL_BYTES: u64 = 600_000
 priv const SHORT_LINE: u64 = 320
 priv const DIARY_KEEP: u64 = 400
 /// What the two said in writing joins the conversation, and the conversation becomes a file that the coordinator reads.
-pub struct Diary { his: i64 = -1, hers: f64 = 0.0 }
+pub struct Diary { his: i64 = -1, hers: f64 = 0.0, main_path: str = "", main_len: u64 = 0, main_mtime: i64 = 0, slack_len: u64 = 0, slack_mtime: i64 = 0 }
 /// The last lines of a file of records.
-fn tail_of(path: str) -> Vec<J> needs { World } {
-    let size = (std.sys.Fs.stat(path) catch { _ => return [] }).len
+fn tail_of(path: str, size: u64) -> Vec<J> needs { World } {
     let from = if size > TAIL_BYTES { size - TAIL_BYTES } else { 0 }
     let fd = std.sys.Fs.open(path, .Read) catch { _ => return [] }
     let raw = std.bytes.Bytes.new()
@@ -539,19 +541,36 @@ fn Diary.written(mut d: Diary, a: App) -> Vec<str> needs { World } {
     days.sort()
     let his: Vec<str> = []
     let top = std.num.max(d.his, 0)
-    if days.len() > 0 { for m in tail_of("$dir/main/${days[days.len() - 1]}") {
-        if m.text("kind") != "user" || !a.rules.his.has(m.text("text")) { continue }
-        let i = m.whole("i") ?? 0
-        if i > d.his { his.push("ele escreveu: ${short_line(a, a.rules.his.replace(m.text("text"), ""))}") }
-        top = std.num.max(top, i)
-    } }
+    if days.len() > 0 {
+        let path = "$dir/main/${days[days.len() - 1]}"
+        if (try { std.sys.Fs.stat(path)? }) is .Ok(info) {
+            if path != d.main_path || info.len != d.main_len || info.modified.ns != d.main_mtime {
+                d.main_path = path.clone()
+                d.main_len = info.len
+                d.main_mtime = info.modified.ns
+                for m in tail_of(path, info.len) {
+                    if m.text("kind") != "user" || !a.rules.his.has(m.text("text")) { continue }
+                    let i = m.whole("i") ?? 0
+                    if i > d.his { his.push("ele escreveu: ${short_line(a, a.rules.his.replace(m.text("text"), ""))}") }
+                    top = std.num.max(top, i)
+                }
+            }
+        }
+    }
     let hers: Vec<str> = []
     let last = d.hers
-    for m in tail_of("$dir/slack-day.jsonl") {
-        if !(m.get("channel") is .Null) || !m.truthy("line") { continue }
-        let at = m.num("at") ?? 0.0
-        if at > d.hers { hers.push("você escreveu: ${short_line(a, m.text("line"))}") }
-        last = std.num.max(last, at)
+    let slack = "$dir/slack-day.jsonl"
+    if (try { std.sys.Fs.stat(slack)? }) is .Ok(info) {
+        if info.len != d.slack_len || info.modified.ns != d.slack_mtime {
+            d.slack_len = info.len
+            d.slack_mtime = info.modified.ns
+            for m in tail_of(slack, info.len) {
+                if !(m.get("channel") is .Null) || !m.truthy("line") { continue }
+                let at = m.num("at") ?? 0.0
+                if at > d.hers { hers.push("você escreveu: ${short_line(a, m.text("line"))}") }
+                last = std.num.max(last, at)
+            }
+        }
     }
     d.his = top
     d.hers = last
@@ -559,8 +578,7 @@ fn Diary.written(mut d: Diary, a: App) -> Vec<str> needs { World } {
     for x in last_of(hers, limit) { out.push(x.clone()) }
     out
 }
-pub fn Diary.spoke(d: Diary, a: App, his: str, hers: str) needs { World } {
-    let _ = d.his
+pub fn diary_spoke(a: App, his: str, hers: str) needs { World } {
     let dir = a.cfg.remote.profile_dir
     if dir.is_empty() { return }
     let entry = obj([("at", .Int((wall() * 1000.0).to_i64()))])
@@ -773,21 +791,24 @@ fn step_of(a: App, code: str) -> str {
 }
 /// Does the task and keeps what to tell him. A new one waits for the previous one to end.
 fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World } fails { Stopped } {
-    let timer = locked(a, st) { mut s =>
+    let timer = wait_for<u64>(a, st, me) { mut s =>
+        if s.hands.running != 0 && s.runs(s.hands.running) { return .None }
         s.hands.running = me
+        s.hands.late = 0
         s.hands.task = his.clone()
         s.hands.step = "olhando a tela"
         s.pis[HANDS].said = ""
         s.refresh(a)
-        s.spawn(.HandsLate(me))
-    }
+        .Some(s.spawn(.HandsLate(me)))
+    }?
     let quiet = Heard_ {}
     let done = try { ask(a, st, me, HANDS, his, "", mut quiet)? }
     let said = locked(a, st) { mut s =>
         s.stop(timer)
         let late = s.hands.late == me
-        s.hands = Hands_ {}
+        if s.hands.running == me { s.hands = Hands_ {} }
         s.refresh(a)
+        s.stir()
         let said = match done {
             .Ok(_) => {
                 let text = trimmed(s.pis[HANDS].said)
@@ -808,7 +829,9 @@ fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World
 fn hands_late(a: App, st: view Shared<Mutex<S>>, me: u64, task: u64) needs { World } fails { Stopped } {
     rest(a, st, me, TASK_S)?
     locked(a, st) { mut s =>
-        s.hands.late = task
-        s.stop(task)
+        if s.hands.running == task {
+            s.hands.late = task
+            s.stop(task)
+        }
     }
 }

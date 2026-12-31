@@ -30,23 +30,29 @@ fn title_key(a: App, title: str) -> str { cut(std.text.join(word_runs(a.rules.pa
 /// A field of the JSON that is still arriving; nothing until it closes.
 fn field(text: str, name: str) -> Option<str> {
     let mark = "\"$name\""
-    let at = (text.find(mark) catch { _ => return .None }) + mark.len()
     let b = bytes_of(text)
-    let i = skip_blank(text, at)
-    if i >= b.len() || b[i] != ':' { return .None }
-    i = skip_blank(text, i + 1)
-    if i >= b.len() { return .None }
-    let from = i
-    if b[i] == '"' {
-        i += 1
-        while i < b.len() && b[i] != '"' { i += if b[i] == '\\' { 2 } else { 1 } }
+    let pos: u64 = 0
+    while pos < b.len() {
+        let off = text[pos..].find(mark) catch { _ => return .None }
+        let at = pos + off + mark.len()
+        pos = at
+        let i = skip_blank(text, at)
+        if i >= b.len() || b[i] != ':' { continue }
+        i = skip_blank(text, i + 1)
         if i >= b.len() { return .None }
-        return if parsed_text(text[from..i + 1]) is .Some(v) { .Some(v.as_text()) } else { .None }
+        let from = i
+        if b[i] == '"' {
+            i += 1
+            while i < b.len() && b[i] != '"' { i += if b[i] == '\\' { 2 } else { 1 } }
+            if i >= b.len() { return .None }
+            if parsed_text(text[from..i + 1]) is .Some(v) { return .Some(v.as_text()) }
+            continue
+        }
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' { i += 1 }
+        let end = skip_blank(text, i)
+        if i > from && end < b.len() && (b[end] == ',' || b[end] == '}') { return .Some(text[from..i].clone()) }
     }
-    while i < b.len() && b[i] >= '0' && b[i] <= '9' { i += 1 }
-    let end = skip_blank(text, i)
-    if i == from || end >= b.len() || (b[end] != ',' && b[end] != '}') { return .None }
-    .Some(text[from..i].clone())
+    .None
 }
 
 // --- what the pet tells
@@ -73,7 +79,10 @@ pub fn S.sofa_sense(mut s: S, a: App, watch: J) needs { World } {
 pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
     let event = msg.text("event")
     if event == "lull" {
-        s.sofa.lulls.push(s.sofa.lull)
+        if !s.sofa.lulls.contains(s.sofa.lull) {
+            s.sofa.lulls = last_of(s.sofa.lulls, 10)
+            s.sofa.lulls.push(s.sofa.lull)
+        }
         s.stir()
         return true
     }

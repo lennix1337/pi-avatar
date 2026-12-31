@@ -23,6 +23,7 @@ pub fn hanning(n: u64) -> Vec<f64> {
 
 /// `np.percentile(x, q)`, with the usual interpolation.
 pub fn percentile(x: [f64], q: f64) -> f64 {
+    if x.len() == 0 { return 0.0 }
     let v = x.to_vec()
     v.sort_unstable_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
     let at = q / 100.0 * (v.len() - 1).to_f64()

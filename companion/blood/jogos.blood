@@ -33,7 +33,7 @@ struct Choice { name: str, data: J, line: str, end: Option<(str, str, str)>, sta
 pub struct Games {
     on: bool = false, pages: Vec<(str, str)> = [], seats: Vec<Seat> = [], seat: u64 = 0, paused: str = "", opening: str = "", gone: Vec<(f64, Seat)> = [], advice: Option<(str, f64, i64)> = .None, line: Option<(str, f64)> = .None
     told_at: f64 = -1.0e18, stir_at: f64 = -1.0e18, lines: Vec<str> = [], moves: u64 = 0, thinks: Vec<f64> = [], rest_until: f64 = -1.0e18, failed: bool = false, thinking: u64 = 0, thought: Result<str, str> = .Err(""), wake: bool = false, forces: u64 = 0
-    mine: Option<Mine> = .None
+    mine: Option<Mine> = .None, scores: J = J.Obj([])
 }
 pub fn games_pi(c: Config) -> Pi {
     let marks: Vec<str> = ["[$e]" for e in EMOTIONS]
@@ -117,11 +117,16 @@ fn Seat.hear(mut x: Seat, command_: str, data: J, mut forces: u64) needs { std.s
         "speech/started" => {
             let line = note_at(data, "id", 256)
             if line.is_empty() { return }
+            let now = mono()
             let ms = if data.get("expected_duration_ms") is .Int(n) { n } else { 0 }
-            x.lines.push((line, mono() + (if ms > 0 { std.num.min(ms, 600_000).to_f64() / 1000.0 + 2.0 } else { LINE_S })))
+            let until = now + (if ms > 0 { std.num.min(ms, 600_000).to_f64() / 1000.0 + 2.0 } else { LINE_S })
+            let kept: Vec<(str, f64)> = []
+            for l in x.lines { if l.0 != line && l.1 > now { kept.push(l.clone()) } }
+            kept.push((line, until))
+            x.lines = kept
             let who = note_at(data, "speaker", 200)
             x.tell("${if who.is_empty() { "alguém" } else { who }} diz: ${note_at(data, "text", 400)}")
-            if data.text("reply") != "never" { x.stirred = mono() }
+            if data.text("reply") != "never" { x.stirred = now }
         }
         "speech/ended" => {
             let line = note_at(data, "id", 256)
@@ -137,9 +142,12 @@ fn Seat.tell(mut x: Seat, note_: str) {
     x.notes = last_of(x.notes, NOTES)
 }
 /// A character of the game is speaking aloud: she does not speak over it.
-fn Seat.someone_speaks(x: Seat) -> bool needs { std.sys.Clock } {
-    for l in x.lines { if l.1 > mono() { return true } }
-    false
+fn Seat.someone_speaks(mut x: Seat) -> bool needs { std.sys.Clock } {
+    let now = mono()
+    let kept: Vec<(str, f64)> = []
+    for l in x.lines { if l.1 > now { kept.push(l.clone()) } }
+    x.lines = kept
+    x.lines.len() > 0
 }
 
 // --- the games port
@@ -287,7 +295,7 @@ pub fn S.game_context(mut s: S, a: App, text: str) -> Vec<str> needs { World } {
         put_true(mut now, "outros jogos abertos", strs([o.name.clone() for o in s.games.seats if o.name != x.name]))
         out.push("você está jogando ${x.name} no PC dele, de verdade. As jogadas saem sozinhas, em outra parte de você: não invente jogada nem diga que já fez. Só durante o jogo existem estas etiquetas, no começo da resposta: [jogo:dica vai na esquerda] quando ele sugere ou pede uma jogada, com o pedido dele; [jogo:pausar] quando ele manda parar de jogar; [jogo:jogar ${x.name}] quando ele manda voltar ou trocar de jogo. Para isso, nunca [pc] nem [encaminhar]")
         out.push("o jogo agora (dados): ${now.loose()}")
-        let line = game_score(a, x.name)
+        let line = game_score(s.games.scores, x.name)
         if !line.is_empty() { out.push("placar de vocês (lembrança): ${x.name}: $line") }
         return out
     }
@@ -296,7 +304,7 @@ pub fn S.game_context(mut s: S, a: App, text: str) -> Vec<str> needs { World } {
         let names: Vec<str> = [p.0.clone() for p in s.games.pages]
         out.push("nenhum jogo aberto agora. Você joga de verdade com ele: ${std.text.join(names, ", ")}. Se ele quer jogar um desses, comece com a etiqueta [jogo:jogar ${names[0]}], que abre o jogo na tela dele")
     }
-    for p in last_of(game_scores(a).pairs(), 3) { out.push("placar de vocês (lembrança): ${p.key}: ${game_score(a, p.key)}") }
+    for p in last_of(s.games.scores.pairs(), 3) { out.push("placar de vocês (lembrança): ${p.key}: ${game_score(s.games.scores, p.key)}") }
     out
 }
 /// News from Minecraft or the ready line of a move. If she may not speak now, the line is lost: an old move is no fun.
@@ -308,7 +316,7 @@ pub fn S.game_news(mut s: S, a: App, may_talk: bool) -> Option<Trigger> needs { 
         return .Some(one)
     } }
     let .Some(l) = s.games.line.clone() else { return .None }
-    if s.seat() is .Some(x) { if x.someone_speaks() { return .None } }
+    if s.seat_at(s.games.seat) is .Some(i) { if s.games.seats[i].someone_speaks() { return .None } }
     s.games.line = .None
     if !may_talk || mono() > l.1 { return .None }
     s.games.told_at = mono()
@@ -546,7 +554,7 @@ fn think(a: App, st: view Shared<Mutex<S>>, me: u64, seat: Seat, force: Option<F
         let user = a.cfg.user_name.clone()
         let extra: Vec<str> = []
         if s.games.advice is .Some(x) { if now - x.1 < 600.0 && x.2 < 4 { extra.push("## ${if user.is_empty() { "Ele" } else { user.clone() }} aconselhou há ${(now - x.1).floor().to_i64()} s, e você jogou ${x.2} vezes desde então\n${quoted(x.0)}") } }
-        let score = game_score(a, seat.name)
+        let score = game_score(s.games.scores, seat.name)
         if !score.is_empty() { extra.push("## Placar contra ${if user.is_empty() { "ele" } else { user }}\n$score") }
         if s.games.lines.len() > 0 { extra.push("## Suas últimas falas\n${strs(s.games.lines).loose()}") }
         let talk = if force is .Some(f) { !f.silent && f.haste != "high" && f.haste != "critical" && now - s.games.told_at >= TALK_EVERY_S } else { true }
@@ -766,12 +774,12 @@ fn S.game_say(mut s: S, c: Choice) needs { std.sys.Clock } {
     // A line about an old move does not go out; the one about the end waits its turn.
     if !c.line.is_empty() && (ends || mono() - s.games.told_at >= TALK_EVERY_S) { s.games.line = .Some((c.line.clone(), mono() + (if ends { 30.0 } else { 8.0 }))) }
 }
-fn game_scores(a: App) -> J needs { World } {
-    let j = read_state("${a.cfg.profile}/jogos.json") ?? .Null
+pub fn load_scores(profile: str) -> J needs { World } {
+    let j = read_state("$profile/jogos.json") ?? .Null
     if j.is_object() { j } else { .Obj([]) }
 }
-fn game_score(a: App, name: str) -> str needs { World } {
-    let x = game_scores(a).get(name)
+fn game_score(all: J, name: str) -> str {
+    let x = all.get(name)
     if !x.truth() { return "" }
     let won = x.whole("ganhei") ?? 0
     let lost_ = x.whole("perdi") ?? 0
@@ -781,7 +789,7 @@ fn game_score(a: App, name: str) -> str needs { World } {
 /// The end of the match becomes a line of memory and, against him, counts in the score.
 fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World } {
     s.games.moves = 0
-    let all = game_scores(a)
+    let all = s.games.scores.clone()
     let mine = obj([("ganhei", .Int(0)), ("perdi", .Int(0)), ("empatei", .Int(0))])
     for p in all.get(name).pairs() { mine.set(p.key, p.value.clone()) }
     mine.set("quando", js(here().ddmm()))
@@ -789,6 +797,7 @@ fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World
     if end.1 == "ele" { mine.set(end.0, .Int((mine.whole(end.0) ?? 0) + 1)) }
     let kept = J.Obj(last_of(without(all, name).pairs(), 19))
     kept.set(name, mine)
+    s.games.scores = kept.clone()
     let _ = write_whole("${a.cfg.profile}/jogos.json", bytes_of(kept.lines()))
     note("companion.games", "$name: ${end.0} contra ${end.1}")
     if end.0 != "empatei" {
@@ -802,7 +811,7 @@ fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World
 
 priv const MINE_RULES: str = "você tem um corpo no Minecraft dele. Para agir lá, comece a resposta com uma etiqueta: [jogo:entrar], [jogo:sair], [jogo:seguir], [jogo:vir], [jogo:parar], [jogo:pegar madeira 10] (madeira, pedra, terra, areia, carvão, ferro, cobre, ouro, diamante, redstone, flor, trigo, abóbora), [jogo:atacar], [jogo:dar madeira]. Diga junto uma frase curta de quem joga com ele. O resultado chega depois: não diga que já fez"
 /// Her inside his world. `pid`: the body, when it is there.
-pub struct Mine { host: str, port: str, name: str, pid: i32 = 0, input: i32 = -1, state: J = J.Obj([]), news: Vec<Trigger> = [], told_at: f64 = -1.0e18 }
+pub struct Mine { host: str, port: str, name: str, pid: i32 = 0, input: i32 = -1, run: u64 = 0, writers: u64 = 0, state: J = J.Obj([]), news: Vec<Trigger> = [], told_at: f64 = -1.0e18 }
 pub fn Mine.new(address: str, name: str) -> Mine {
     let (host, port) = parted(address, ":")
     let mine = cut(std.text.join(word_runs(name, 1), ""), 16)
@@ -817,46 +826,77 @@ fn mine_order(a: App, st: view Shared<Mutex<S>>, verb: str, rest_: str) -> str n
             note("companion.game", e.what)
             return ""
         } }
-        locked(a, st) { mut s =>
-            s.games.mine = .Some(Mine { pid: child.pid, input: child.input, ..m.clone() })
+        let dup = locked(a, st) { mut s =>
+            let .Some(cur) = s.games.mine.clone() else { return true }
+            if cur.pid != 0 || cur.writers > 0 { return true }
+            s.games.mine = .Some(Mine { pid: child.pid, input: child.input, run: cur.run + 1, writers: 0, ..cur })
             let _ = s.spawn(.ReadMine(child))
+            false
+        }
+        if dup {
+            std.sys.close_raw(child.input)
+            std.sys.close_raw(child.output)
+            reap(child.pid, 0.0)
         }
         return ""
     }
     if m.pid == 0 { return "[confused] Mas eu nem entrei no jogo ainda." }
     if verb == "sair" {
-        locked(a, st) { mut s =>
-            std.sys.close_raw(m.input)
-            s.games.mine = .Some(Mine { input: -1, ..m.clone() })
+        locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+            if cur.input >= 0 && cur.writers == 0 { std.sys.close_raw(cur.input) }
+            s.games.mine = .Some(Mine { input: -1, run: cur.run + 1, ..cur.clone() })
+        } }
+    } else if among(["seguir", "vir", "parar", "pegar", "atacar", "dar", "estado"], verb) {
+        let got = locked(a, st) { mut s =>
+            let .Some(cur) = s.games.mine.clone() else { return (-1i32, 0u64) }
+            if cur.pid == 0 || cur.input < 0 { return (-1i32, 0u64) }
+            s.games.mine = .Some(Mine { writers: cur.writers + 1, ..cur.clone() })
+            (cur.input, cur.run)
         }
-    } else if among(["seguir", "vir", "parar", "pegar", "atacar", "dar", "estado"], verb) && m.input >= 0 {
-        let number = ""
-        let what = ""
-        for w in words(rest_) { if among_numbers(w) && number.is_empty() { number = w.clone() } else { what.push("$w ") } }
-        let _ = feed(m.input, bytes_of("${obj([("do", js(verb)), ("que", js(trimmed(what))), ("n", .Int((std.num.parse_u64(number) ?? 0).to_i64()))]).loose()}\n"), 5.0)
+        if got.0 >= 0 {
+            let number = ""
+            let what = ""
+            for w in words(rest_) { if among_numbers(w) && number.is_empty() { number = w.clone() } else { what.push("$w ") } }
+            let _ = feed(got.0, bytes_of("${obj([("do", js(verb)), ("que", js(trimmed(what))), ("n", .Int((std.num.parse_u64(number) ?? 0).to_i64()))]).loose()}\n"), 5.0)
+            locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+                let left = if cur.writers > 0 { cur.writers - 1 } else { 0 }
+                if left == 0 && cur.run != got.1 { std.sys.close_raw(got.0) }
+                s.games.mine = .Some(Mine { writers: left, ..cur.clone() })
+            } }
+        }
     }
     ""
 }
 fn read_mine(a: App, st: view Shared<Mutex<S>>, child: Child) needs { World } {
     let rx = std.bytes.Bytes.new()
+    let from: u64 = 0
     while true {
         let n = sip(child.output, mut rx, 3600.0)
         if n is .Some(0) { break }
+        let big = false
         while true {
-            let end = find_byte(rx.view_of(), '\n', 0)
-            if end == rx.len() { break }
+            let end = find_byte(rx.view_of(), '\n', from)
+            if end == rx.len() {
+                from = end
+                if rx.len() > MAX_MESSAGE { big = true }
+                break
+            }
             let line = parsed(rx.view_of()[0..end])
             rx.consume(end + 1)
+            from = 0
             if line is .Some(msg) { locked(a, st) { mut s => if s.games.mine is .Some(m) {
                 let new = m.clone()
                 new.happened(msg)
                 s.games.mine = .Some(new)
             } } }
         }
+        if big { break }
     }
-    locked(a, st) { mut s => if s.games.mine is .Some(m) {
-        if m.input >= 0 { std.sys.close_raw(m.input) }
-        s.games.mine = .Some(Mine { pid: 0, input: -1, state: J.Obj([]), ..m.clone() })
+    locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+        if cur.pid == child.pid {
+            if cur.input >= 0 && cur.writers == 0 { std.sys.close_raw(cur.input) }
+            s.games.mine = .Some(Mine { pid: 0, input: -1, run: cur.run + 1, state: J.Obj([]), ..cur.clone() })
+        }
     } }
     std.sys.close_raw(child.output)
     reap(child.pid, 3.0)

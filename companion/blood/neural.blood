@@ -13,6 +13,7 @@ priv const SILENT_UNDER: f32 = 0.01
 priv const MORE_S: f64 = 0.8
 priv const ASKS_MOST: u64 = 6
 priv const GIVE_UP_S: f64 = 6.0
+priv const MAX_MP3: u64 = 4_194_304
 
 /// The identical requests for one line that run together.
 pub struct Race { id: u64, running: u64 = 0, fell: u64 = 0, why: str = "", won: Option<Piece> = .None }
@@ -78,7 +79,7 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
     let target = "/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=$KEY&ConnectionId=${hex_name(32)}&Sec-MS-GEC=${signature(wall(), KEY)}&Sec-MS-GEC-Version=2-$EDGE"
     let c = http.WsClient.connect(HOST, target, nonce, headers, .None, http.WsClientConfig {}) catch { _ => fail lost("pedido sem sentido") }
     let rx = std.bytes.Bytes.new()
-    let mp3: Vec<u8> = []
+    let mp3 = std.bytes.Bytes.new()
     let words: Vec<Said> = []
     let events: Vec<http.WsEvent> = []
     let paths = ""
@@ -105,7 +106,7 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
                     if path == "audio.metadata" { boundaries(t[at + 4..], mut words) }
                     if path == "turn.end" {
                         if mp3.len() == 0 { fail lost("o serviço respondeu sem som") }
-                        return (mp3, words)
+                        return (std.bytes.Bytes.into_vec(move mp3), words)
                     }
                 }
                 .Message(.Binary(b)) => {
@@ -113,7 +114,8 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
                     let top = 2 + (b[0].to_u64() << 8) + b[1].to_u64()
                     if top > b.len() { fail lost("som com cabeçalho torto") }
                     if path_in(text_of(b[2..top])) != "audio" { fail lost("veio outra coisa no lugar do som") }
-                    for v in b[top..] { mp3.push(v) }
+                    if mp3.len() + (b.len() - top) > MAX_MP3 { fail lost("som grande demais") }
+                    mp3.push_bytes(b[top..])
                 }
                 .Closed(_) => fail lost("o serviço fechou antes do fim; veio: $paths")
                 .Ping(_) | .Pong(_) => ()
@@ -271,6 +273,23 @@ fn keep_phrase(path: str, p: Piece) needs { std.sys.Fs } {
     let _ = write_box(path, [("audio", grid_of("<i2", [p.pcm.len() / 2], p.pcm.clone())), ("mouth", of_floats(flat, [p.mouth.len(), 5]))], true)
 }
 
+fn cache_phrase(a: App, st: view Shared<Mutex<S>>, path: str, p: Piece) {
+    locked(a, st) { mut s =>
+        for x in s.voice.phrases { if x.0 == path { return } }
+        s.voice.phrases.push((path.clone(), p.clone()))
+    }
+}
+fn load_phrase(a: App, st: view Shared<Mutex<S>>, path: str) -> Option<Piece> needs { std.sys.Fs } {
+    let hit = locked(a, st) { mut s =>
+        for x in s.voice.phrases { if x.0 == path { return Option<Piece>.Some(x.1.clone()) } }
+        .None
+    }
+    if hit is .Some(p) { return .Some(p) }
+    let p = read_phrase(path)?
+    cache_phrase(a, st, path, p)
+    .Some(p)
+}
+
 /// One of the benches of the neural voice.
 fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     while true {
@@ -278,10 +297,13 @@ fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails
         if work is .Say(text, emotion, lang) {
             let mood: Option<str> = if lang == "pt" { recorded_mood(a, text) } else { .None }
             let path = if mood is .Some(m) { phrase_file(a, text, m) } else { "" }
-            let made: Option<Piece> = if path.is_empty() { .None } else { read_phrase(path) }
+            let made: Option<Piece> = if path.is_empty() { .None } else { load_phrase(a, st, path) }
             if made is .None {
                 made = neural_piece(a, st, me, text, if mood is .Some(m) { m } else { emotion }, lang)?
-                if !path.is_empty() && made is .Some(p) { keep_phrase(path, p) }
+                if !path.is_empty() && made is .Some(p) {
+                    keep_phrase(path, p)
+                    cache_phrase(a, st, path, p)
+                }
             }
             if made is .Some(p) { locked(a, st) { mut s => s.deliver(id, .Voice(p.clone())) } }
         }

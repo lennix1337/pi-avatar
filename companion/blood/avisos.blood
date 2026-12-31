@@ -125,7 +125,16 @@ priv fn Avisos.agenda(mut v: Avisos, board: J, joining: f64 -> bool) -> Vec<Noti
     for m in out { if v.told_at(m.key) is .None { new.push(m.clone()) } }
     new
 }
-priv fn cut_from(text: str, at: u64) -> str { if text.len() > at { text[at..].clone() } else { "" } }
+priv fn cut_from(text: str, at: u64) -> str {
+    let n: u64 = 0
+    let b = bytes_of(text)
+    for i in 0..b.len() {
+        if b[i] >= 0x80 && b[i] < 0xc0 { continue }
+        if n == at { return text[i..].clone() }
+        n += 1
+    }
+    ""
+}
 
 /// What changed since he last knew. Compares with what she already said, not with the previous reading: what was settled by itself disappears, and nothing is lost in a restart or a long call.
 priv fn Avisos.news(mut v: Avisos, board: J) -> Vec<Notice> needs { World } {
