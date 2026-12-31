@@ -14,6 +14,8 @@ const KEEPALIVE: u64 = 15_000_000_000
 const WRITE_TIMEOUT: u64 = 10_000_000_000
 /// A stalled UI thread must not let a flood of `mouth` frames grow memory without bound.
 const INBOX_CAP: u64 = 2048
+/// Maximum number of user messages queued while disconnected; oldest entry is dropped on overflow.
+pub const PENDING_CAP: u64 = 16
 
 /// Decides how long to wait before the next connection attempt: attempts are at least
 /// [[RECONNECT_DELAY]] apart, measured from the previous attempt, never from the disconnect.
@@ -77,38 +79,160 @@ pub fn Inbox.drain(mut i: Inbox) -> Vec<rika.protocol.Incoming> {
     out
 }
 
+@derive(Copy, Eq)
+pub enum Mode {
+    Standalone
+    Disconnected
+    Connected
+}
+
+/// Snapshot of the companion link state for the UI.
+@derive(Eq)
+pub struct Status {
+    pub connected: bool = false
+    pub address: str = ""
+    pub last_error: Option<str> = .None
+    pub queued: u64 = 0
+}
+
+priv struct ConnState {
+    address: str = ""
+    last_error: Option<str> = .None
+    pending: std.VecDeque<str> = std.VecDeque.new()
+}
+
 /// What the network task, the UI thread and the other tasks share. `live` forks [[run]] (or [[run_replay]]).
 pub struct Link {
     priv inbox: std.sync.Mutex<Inbox>
     priv outbox: std.sync.Channel<str>
     priv standing: std.sync.Mutex<str>
+    priv enabled: std.sync.Atomic<bool>
+    priv state: std.sync.Mutex<ConnState>
+    priv epoch: std.sync.Atomic<u64>
     priv on: std.sync.Atomic<bool>
     priv over: std.sync.Atomic<bool>
 }
 
 pub fn Link.new() -> Link {
-    Link { inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
+    Link {
+        inbox: std.sync.Mutex.new(Inbox.default()),
+        outbox: std.sync.Channel.unbounded(),
+        standing: std.sync.Mutex.new(""),
+        state: std.sync.Mutex.new(ConnState {}),
+        enabled: std.sync.Atomic.new(false),
+        on: std.sync.Atomic.new(false),
+        epoch: std.sync.Atomic.new(0u64),
+        over: std.sync.Atomic.new(false),
+    }
 }
 
 /// The task leaves within a second.
 pub fn Link.stop(l: Link) { l.over.store(true, .Release) }
 
 pub fn Link.release(move l: Link) {
-    let Link { inbox, outbox, standing, .. } = move l
+    let Link { inbox, outbox, standing, state, .. } = move l
     let _ = std.sync.Mutex.into_inner(move inbox)
     let _ = std.sync.Mutex.into_inner(move standing)
+    let _ = std.sync.Mutex.into_inner(move state)
     std.sync.Channel.release(move outbox)
 }
 
 priv fn Link.done(l: Link) -> bool { l.over.load(.Acquire) }
 
+/// Switches endpoints only if the queue is empty or the user confirmed discarding it.
+pub fn reconnect(l: Link, new_addr: str, discard_queued: bool) -> bool {
+    l.state.with { mut s =>
+        if s.address != new_addr {
+            if !discard_queued && s.pending.len() > 0 { return false }
+            s.address = new_addr.clone()
+            s.pending = std.VecDeque.new()
+        }
+        s.last_error = .None
+        l.on.store(false, .Release)
+        let _ = l.epoch.fetch_add(1, .AcqRel)
+        true
+    }
+}
+
+priv fn is_hex(c: u8) -> bool { std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn valid_port(port: str) -> bool {
+    if port.is_empty() || port.len() > 5 { return false }
+    let n: u64 = 0
+    for i in 0..port.len() {
+        let c = port.byte(i)
+        if !std.text.is_ascii_digit(c) { return false }
+        n = n * 10 + (c - '0').to_u64()
+        if n > 65535 { return false }
+    }
+    n >= 1
+}
+
+/// Validates a companion `host:port` (or `[ipv6]:port`) address, returning the trimmed address or a Portuguese error.
+pub fn validate_addr(raw: str) -> Result<str, str> {
+    let addr = raw.trim()
+    if addr.is_empty() { return .Err("Informe um endereço no formato host:porta.") }
+    for c in addr.chars() {
+        if c <= 0x20 || c >= 0x7f || std.text.is_whitespace(c) { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    }
+    if addr.starts_with("[") {
+        let .Some(end) = (try addr.find("]")).ok() else { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        let host: view str = addr[1..end]
+        if host.len() < 2 || !host.contains(":") || host.starts_with(".") || host.contains("..") { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        for i in 0..host.len() {
+            let c = host.byte(i)
+            if !is_hex(c) && c != ':' && c != '.' { return .Err("Endereço IPv6 inválido. Use [host]:porta.") }
+        }
+        if end + 2 >= addr.len() || addr.byte(end + 1) != ':' { return .Err("Informe a porta após o endereço (ex.: [::1]:47800).") }
+        if !valid_port(addr[end + 2..]) { return .Err("Porta inválida. Use um número entre 1 e 65535.") }
+        return .Ok(addr.clone())
+    }
+    if addr.contains("[") || addr.contains("]") { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    let .Some(colon) = (try addr.rfind(":")).ok() else { return .Err("Informe host e porta (ex.: 127.0.0.1:47800).") }
+    let host: view str = addr[0..colon]
+    let port: view str = addr[colon + 1..]
+    if host.is_empty() || host.contains(":") || host.starts_with(".") || host.ends_with(".") || host.contains("..") {
+        return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.")
+    }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '-' { return .Err("Endereço inválido. Use host:porta, como 127.0.0.1:47800.") }
+    }
+    if !valid_port(port) { return .Err("Porta inválida. Use um número entre 1 e 65535.") }
+    .Ok(addr.clone())
+}
+
 /// Messages that arrived since the last call (empty without a companion).
 pub fn drain(l: Link) -> Vec<rika.protocol.Incoming> { l.inbox.with { mut i => i.drain() } }
 
-pub fn connected(l: Link) -> bool { l.on.load(.Relaxed) }
+pub fn set_enabled(l: Link, enabled: bool) { l.enabled.store(enabled, .Relaxed) }
+
+pub fn connected(l: Link) -> bool { l.on.load(.Acquire) }
+
+pub fn mode(l: Link) -> Mode {
+    if !l.enabled.load(.Relaxed) { .Standalone } else if connected(l) { .Connected } else { .Disconnected }
+}
+
+/// Current connection diagnostics and queued user message count.
+pub fn status(l: Link) -> Status {
+    let on = connected(l)
+    l.state.with { mut s => Status { connected: on, address: s.address.clone(), last_error: s.last_error.clone(), queued: s.pending.len() } }
+}
+
+/// Requests an immediate reconnect attempt, waking the retry sleep loop.
+pub fn retry(l: Link) { let _ = l.epoch.fetch_add(1, .AcqRel) }
 
 /// Queues a protocol line. A no-op without a connection.
 pub fn send(l: Link, line: str) { if connected(l) { let _ = l.outbox.try_send(line.clone()) } }
+
+/// Keeps user text in the bounded FIFO until it is written to the companion.
+pub fn send_or_queue(l: Link, line: str) -> bool {
+    l.state.with { mut s =>
+        if s.pending.len() >= PENDING_CAP { return false }
+        s.pending.push_back(line.clone())
+        true
+    }
+}
 
 /// A line that stays true until the next one: a companion that starts later hears it too.
 pub fn stand(l: Link, line: str) {
@@ -139,44 +263,122 @@ priv fn deliver(l: Link, voice: rika.audio.Link, move msg: rika.protocol.Incomin
     receive(l, move msg)
 }
 
+priv fn io_error_text(e: std.sys.IoError) -> str {
+    match e.kind {
+        .Other { code } => "${e.kind.message()} ($code)",
+        _ => e.kind.message(),
+    }
+}
+
+priv fn dns_error_text(e: std.sys.DnsError) -> str {
+    match e {
+        .InvalidHost { host } => "endereço inválido: $host",
+        .NotFound { host } => "host não encontrado: $host",
+        .TemporaryFailure { host } => "falha temporária de DNS: $host",
+        .ServerFailure { host } => "falha no servidor de DNS: $host",
+        .OutOfMemory { .. } => "falta de memória ao resolver DNS",
+        .Platform { host, code } => "erro de DNS para $host ($code)",
+    }
+}
+
+priv fn set_error(l: Link, seen: u64, err: Option<str>) {
+    l.state.with { mut s => if l.epoch.load(.Acquire) == seen { s.last_error = err.clone() } }
+}
+
 /// Where `addr` (`host:port`) is, every way there is to get there.
-priv fn places(addr: str) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } {
-    try { return [std.sys.SocketAddr.parse(addr)?] } catch { _ => {} }
-    try {
-        let at = addr.rfind(":")?
-        let port = std.num.parse_u64(addr[at + 1..])?
-        if port > 65_535 { return [] }
-        let host = addr[..at].clone()
-        std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(host)?, port.to_u16())?
-    } catch { _ => [] }
+priv fn places(addr: str) -> Result<Vec<std.sys.SocketAddr>, str> needs { std.sys.Dns } {
+    try { return .Ok([std.sys.SocketAddr.parse(addr)?]) } catch { _ => {} }
+    let at = try { addr.rfind(":")? } catch { _ => return .Err("endereço inválido: $addr") }
+    let port = try { std.num.parse_u64(addr[at + 1..])? } catch { _ => return .Err("porta inválida em $addr") }
+    if port > 65_535 { return .Err("porta inválida em $addr") }
+    let host = addr[..at].clone()
+    let ips = try { std.sys.Dns.resolve(host)? } catch { e => return .Err(dns_error_text(e)) }
+    let addrs = try { std.sys.SocketAddr.from_dns(ips, port.to_u16())? } catch { _ => return .Err("endereço inválido: $addr") }
+    if addrs.is_empty() { return .Err("nenhum endereço encontrado para $addr") }
+    .Ok(addrs)
 }
 
 /// The client, until [[Link.stop]]. `wake` is called after each message, to wake the UI thread.
 pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } {
+    run_core(l, addr, lib, { => rika.audio.audible(voice) }, { move msg => deliver(l, voice, move msg) }, { mode => rika.audio.set_mode(voice, mode) }, wake)
+}
+
+/// Core reconnect and session loop without Windows audio FFI dependencies.
+priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bool, on_msg: (move rika.protocol.Incoming) -> (), on_link: (Mode) -> (), wake: () -> ()) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    l.state.with { mut s => if s.address.is_empty() { s.address = addr.clone() } }
     let timer = ReconnectTimer.default()
+    let seen = l.epoch.load(.Acquire)
     while !l.done() {
         // What was sent while nobody listens is dropped, not replayed on the next connection.
         let deadline = std.perf.now_ns() + timer.wait(std.perf.now_ns())
-        while !l.done() {
+        while !l.done() && l.epoch.load(.Acquire) == seen {
             let now = std.perf.now_ns()
             if now >= deadline { break }
             while l.outbox.try_recv() is .Ok(_) {}
             std.tasks.sleep(std.time.nanos(std.num.min<u64>(50_000_000, deadline - now))) catch { _ => return }
         }
+        if l.done() { return }
+        while l.outbox.try_recv() is .Ok(_) {}
+        let (target, next_epoch) = l.state.with { mut s => (s.address.clone(), l.epoch.load(.Acquire)) }
+        seen = next_epoch
         timer.mark_attempt(std.perf.now_ns())
-        for at in places(addr) {
+        let addrs = match places(target) {
+            .Ok(list) => list,
+            .Err(why) => {
+                set_error(l, seen, .Some(why))
+                wake()
+                continue
+            }
+        }
+        let last_err: Option<str> = .None
+        let opened = false
+        for at in addrs {
             if l.done() { return }
-            let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS })) catch { _ => continue }
-            l.on.store(true, .Relaxed)
-            run_session(l, fd, voice, lib, wake) catch { _ => {} }
+            if l.epoch.load(.Acquire) != seen { break }
+            let fd = try {
+                std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS }))?
+            } catch {
+                std.sys.IoError { kind, path } => {
+                    last_err = .Some(io_error_text(std.sys.IoError { kind, path }))
+                    continue
+                }
+            }
+            if l.done() || l.epoch.load(.Acquire) != seen {
+                std.sys.Net.close_quiet(move fd)
+                break
+            }
+            opened = true
+            let current = l.state.with { mut s =>
+                if l.epoch.load(.Acquire) != seen { return false }
+                s.last_error = .None
+                l.on.store(true, .Release)
+                true
+            }
+            if !current { std.sys.Net.close_quiet(move fd); break }
+            on_link(.Connected)
+            wake()
+            let end_err: Option<str> = .None
+            try {
+                run_session(l, fd, lib, audible, on_msg, wake, seen)?
+                end_err = .Some("conexão encerrada pelo servidor")
+            } catch {
+                std.sys.IoError { kind, path } => { end_err = .Some(io_error_text(std.sys.IoError { kind, path })) }
+                Gone {} => { end_err = .Some("conexão perdida") }
+            }
             std.sys.Net.close_quiet(move fd)
-            l.on.store(false, .Relaxed)
+            l.on.store(false, .Release)
+            on_link(.Disconnected)
+            if !l.done() && l.epoch.load(.Acquire) == seen { set_error(l, seen, end_err) }
             // Whatever the companion was doing stops when it goes away.
             receive(l, .State { listening: false, thinking: false, speaking: false })
             receive(l, .End(""))
             receive(l, .Lost)
             wake()
             break
+        }
+        if !opened && !l.done() {
+            set_error(l, seen, last_err)
+            wake()
         }
     }
 }
@@ -185,18 +387,20 @@ pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library,
 priv struct Gone {}
 
 /// Sends all of `text` without ever waiting where a stop is not seen.
-priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
+priv fn put(l: Link, fd: std.os.Fd, text: str, seen: u64) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
     let tx = std.bytes.Bytes.from_vec(std.bytes.of_str(text))
     let at: u64 = 0
     let since = std.perf.now_ns()
     while at < tx.len() {
+        if l.done() || l.epoch.load(.Acquire) != seen { fail Gone {} }
         try {
             let n = std.sys.Net.send_from(fd, tx, at)?
+            if n == 0 { fail Gone {} }
             at += n
-            if n > 0 { since = std.perf.now_ns() }
+            since = std.perf.now_ns()
         } catch {
             std.sys.IoError { kind, .. } if kind is .WouldBlock => {
-                if l.done() || std.perf.now_ns() - since > WRITE_TIMEOUT { fail Gone {} }
+                if l.done() || l.epoch.load(.Acquire) != seen || std.perf.now_ns() - since > WRITE_TIMEOUT { fail Gone {} }
                 std.tasks.sleep(std.time.millis(5)) catch { _ => fail Gone {} }
             }
             _ => fail Gone {}
@@ -204,22 +408,39 @@ priv fn put(l: Link, fd: std.os.Fd, text: str) needs { std.sys.Net, std.tasks.Ta
     }
 }
 
+/// Leaves the current message in the FIFO until the write finishes, so it still counts against capacity.
+priv fn flush_pending(l: Link, fd: std.os.Fd, wake: () -> (), seen: u64) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
+    let sent_any = false
+    loop {
+        let next = l.state.with { mut s =>
+            if l.epoch.load(.Acquire) == seen && s.pending.front() is .Some(line) { Option<str>.Some(line.to_owned()) } else { Option<str>.None }
+        }
+        let .Some(line) = next else { break }
+        put(l, fd, line, seen)?
+        l.state.with { mut s => if l.epoch.load(.Acquire) == seen { let _ = s.pending.pop_front() } }
+        sent_any = true
+    }
+    if sent_any { wake() }
+}
+
 /// Serves one connection until it drops: `hello`, then read lines into the inbox and write the
 /// lines queued by the UI and the microphone.
-priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.motion.Library, wake: () -> ()) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks, rika.audio.Sys } fails { Gone, std.sys.IoError } {
+priv fn run_session(l: Link, fd: std.os.Fd, lib: rika.motion.Library, audible: () -> bool, on_msg: (move rika.protocol.Incoming) -> (), wake: () -> (), seen: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Gone, std.sys.IoError } {
     std.sys.Net.set_nonblocking(fd, true)?
     let poller = std.sys.Poll.open()?
     defer close_poller(mut poller)
     std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let standing = l.standing.with { mut s => s.clone() }
-    put(l, fd, "${rika.protocol.hello_line(rika.audio.audible(voice))}$standing")?
+    put(l, fd, "${rika.protocol.hello_line(audible())}$standing", seen)?
+    flush_pending(l, fd, wake, seen)?
     let lines = LineBuffer.default()
     let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
     let ready: Vec<std.sys.PollEvent> = []
     let last_write = std.perf.now_ns()
-    while !l.done() {
+    while !l.done() && l.epoch.load(.Acquire) == seen {
         ready.clear()
         let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(READ_SLICE))?
+        if l.epoch.load(.Acquire) != seen { return }
         if !ready.is_empty() {
             chunk.clear()
             let n = try { std.sys.Net.recv_upto(fd, mut chunk, 64 * 1024)? } catch {
@@ -230,18 +451,19 @@ priv fn run_session(l: Link, fd: std.os.Fd, voice: rika.audio.Link, lib: rika.mo
             let any = false
             for line in lines.push(chunk.view_of()) {
                 if rika.protocol.parse_line(line, lib) is .Some(msg) {
-                    deliver(l, voice, msg)
+                    on_msg(move msg)
                     any = true
                 }
             }
             if any { wake() }
         }
+        flush_pending(l, fd, wake, seen)?
         while l.outbox.try_recv() is .Ok(line) {
-            put(l, fd, line)?
+            put(l, fd, line, seen)?
             last_write = std.perf.now_ns()
         }
         if std.perf.now_ns() - last_write >= KEEPALIVE {
-            put(l, fd, "\n")?
+            put(l, fd, "\n", seen)?
             last_write = std.perf.now_ns()
         }
     }

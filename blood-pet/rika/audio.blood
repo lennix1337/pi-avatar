@@ -53,11 +53,6 @@ enum Command {
     Reopen
 }
 
-enum MicOrder {
-    Open(bool)
-    Reopen
-}
-
 @derive(Copy, Eq)
 pub enum Mic { Off, On, Failed }
 
@@ -79,10 +74,15 @@ pub struct Devices {
 pub struct Link {
     priv commands: std.sync.Channel<Command>
     priv now: std.sync.Mutex<Option<Playing>>
-    priv wanted: std.sync.Channel<MicOrder>
+    priv wanted: std.sync.Channel<()>
     /// Since when he holds the talk key, and whether the microphone was already open: then it stays open after.
     priv held: std.sync.Mutex<Option<(u64, bool)>>
     priv mic: std.sync.Atomic<u32>
+    priv mode: std.sync.Atomic<u32>
+    priv saved_mic: std.sync.Atomic<bool>
+    priv want_open: std.sync.Atomic<bool>
+    /// The wake channel can coalesce notifications; a reopen request must survive that.
+    priv reopen_mic: std.sync.Atomic<bool>
     priv muted: std.sync.Atomic<bool>
     /// Voice volume in thousandths (0..1000) and the last non-zero level to restore on unmute.
     priv volume_pct: std.sync.Atomic<u32>
@@ -107,9 +107,13 @@ pub fn Link.new() -> Link {
     Link {
         commands: std.sync.Channel.new(0)
         now: std.sync.Mutex.new(Option<Playing>.None)
-        wanted: std.sync.Channel.new(0)
+        wanted: std.sync.Channel.new(1)
         held: std.sync.Mutex.new(Option<(u64, bool)>.None)
         mic: std.sync.Atomic.new(0)
+        mode: std.sync.Atomic.new(0)
+        saved_mic: std.sync.Atomic.new(false)
+        want_open: std.sync.Atomic.new(false)
+        reopen_mic: std.sync.Atomic.new(false)
         muted: std.sync.Atomic.new(false)
         volume_pct: std.sync.Atomic.new(1000)
         last_audible: std.sync.Atomic.new(1000)
@@ -134,7 +138,7 @@ pub fn Link.stop(l: Link) needs { Sys } {
 /// After both threads left.
 pub fn Link.release(move l: Link) {
     let Link {
-        commands, now, wanted, held, mic: _, muted: _, volume_pct: _, last_audible: _,
+        commands, now, wanted, held, mic: _, mode: _, saved_mic: _, want_open: _, reopen_mic: _, muted: _, volume_pct: _, last_audible: _,
         mic_device, speaker_device, mic_error, devices, heard: _, loudest: _, level: _, sounded: _,
     } = l
     std.sync.Channel.release(move commands)
@@ -295,9 +299,10 @@ priv fn set_mic_error(l: Link, err: str) { l.mic_error.with { mut cur => cur = e
 pub fn set_mic_device(l: Link, id: str) needs { Sys } {
     l.mic_device.with { mut cur => cur = id.clone() }
     set_mic_error(l, "")
-    if mic(l) != .Off {
+    if (mode(l) is .Connected) && mic(l) != .Off {
         set_mic(l, .On)
-        let _ = l.wanted.try_send(.Reopen)
+        l.reopen_mic.store(true, .Release)
+        let _ = l.wanted.try_send(())
         Sys.in_wake()
     }
 }
@@ -310,11 +315,14 @@ pub fn set_speaker_device(l: Link, id: str) {
 
 /// Retries opening the microphone immediately after a capture failure.
 pub fn retry_mic(l: Link) needs { Sys } {
+    if !(mode(l) is .Connected) { return }
     set_mic_error(l, "")
+    l.want_open.store(true, .Release)
     set_mic(l, .On)
     l.level.store(0, .Relaxed)
     sounded(l)
-    let _ = l.wanted.try_send(.Reopen)
+    l.reopen_mic.store(true, .Release)
+    let _ = l.wanted.try_send(())
     Sys.in_wake()
 }
 
@@ -464,19 +472,55 @@ priv fn set_mic(l: Link, mic: Mic) {
     }, .Relaxed)
 }
 
+pub fn mode(l: Link) -> rika.companion.Mode {
+    match l.mode.load(.Relaxed) {
+        1 => .Disconnected
+        2 => .Connected
+        _ => .Standalone
+    }
+}
+
+pub fn set_saved_mic(l: Link, on: bool) {
+    l.saved_mic.store(on, .Relaxed)
+}
+
+pub fn set_mode(l: Link, next: rika.companion.Mode) needs { Sys } {
+    l.mode.store(match next {
+        .Standalone => 0
+        .Disconnected => 1
+        .Connected => 2
+    }, .Relaxed)
+    if next is .Connected {
+        if l.saved_mic.load(.Relaxed) { open_mic(l, true) }
+    } else {
+        l.held.with { mut held => held = .None }
+        l.want_open.store(false, .Release)
+        set_mic_error(l, "")
+        set_mic(l, .Off)
+        l.level.store(0, .Relaxed)
+        l.reopen_mic.store(true, .Release)
+        let _ = l.wanted.try_send(())
+        Sys.in_wake()
+    }
+}
+
 /// Opens or closes the microphone. The indicator lights before the device opens.
 pub fn open_mic(l: Link, on: bool) needs { Sys } {
+    if on && !(mode(l) is .Connected) { return }
+    l.want_open.store(on, .Release)
     set_mic(l, if on { .On } else { .Off })
     if !on { set_mic_error(l, "") }
     l.level.store(0, .Relaxed)
     sounded(l)
-    let _ = l.wanted.try_send(.Open(on))
+    let _ = l.wanted.try_send(())
     Sys.in_wake()
 }
 
 /// His choice, by the button, the tray or a tap of the talk key: it also holds the next time she starts.
 pub fn toggle_mic(l: Link) needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !(mode(l) is .Connected) { return }
     let on = mic(l) == .Off
+    l.saved_mic.store(on, .Relaxed)
     open_mic(l, on)
     rika.config.save_mic(on)
 }
@@ -485,6 +529,7 @@ pub fn toggle_mic(l: Link) needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio }
 const TAP: u64 = 250 * MS
 
 pub fn talk_down(l: Link) needs { Sys } {
+    if !(mode(l) is .Connected) { return }
     let open = mic(l) != .Off
     l.held.with { mut held => held = .Some((std.perf.now_ns(), open)) }
     if !open { open_mic(l, true) }
@@ -496,10 +541,13 @@ pub fn talk_up(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Env, std.
         held = .None
         was
     }
+    if !(mode(l) is .Connected) || !rika.companion.connected(net) { return }
     let .Some(h) = was else { return }
     if std.perf.now_ns() - h.0 < TAP {
-        open_mic(l, !h.1)
-        rika.config.save_mic(!h.1)
+        let next = !h.1
+        l.saved_mic.store(next, .Relaxed)
+        open_mic(l, next)
+        rika.config.save_mic(next)
     } else if h.1 {
         // What he said while holding the key ends here, and is for her.
         rika.companion.send(net, rika.protocol.mic_off_line())
@@ -559,58 +607,42 @@ pub fn time_mic() needs { Sys, std.sys.Env, std.sys.Fs } {
 /// `std::env::temp_dir()`
 pub fn temp_dir() -> str needs { std.sys.Env } { std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? std.sys.Env.var("USERPROFILE") ?? "." }
 
+priv fn wants_capture(l: Link, net: rika.companion.Link) -> bool {
+    rika.companion.connected(net) && (mode(l) is .Connected) && l.want_open.load(.Acquire)
+}
+
 /// His microphone: until `Link.stop`.
 pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
     let open = false
-    let on = false
     let gate = Gate {}
     // Until it is known whether the key is a tap or a hold, the sound waits here.
     let waiting: Vec<Vec<i16>> = []
     let looked: u64 = 0
     refresh_devices(l)
     loop {
-        if open {
-            Sys.in_wait(100)
-            forward(l, net, mut gate, mut waiting)
-            match l.wanted.try_recv() {
-                .Ok(.Open(asked)) => { on = asked }
-                .Ok(.Reopen) => {
-                    Sys.in_close()
-                    open = false
-                    on = true
-                }
-                .Err(.Closed) => break
-                .Err(.Empty) => {
-                    if Sys.in_broken() != 0 {
-                        // The device went away or changed: refresh endpoints and reopen/fall back.
-                        Sys.in_close()
-                        open = false
-                        on = true
-                        refresh_devices(l)
-                    } else {
-                        let now = std.perf.now_ns()
-                        if now - looked >= MIC_LOOK { looked = now }
-                        continue
-                    }
-                }
-            }
-        } else if on {
-            match l.wanted.recv_timeout(MIC_RETRY) {
-                .Ok(.Open(asked)) => { on = asked }
-                .Ok(.Reopen) => { on = true }
-                .Err(.Timeout) => {}
-                .Err(.Closed) => break
-            }
-        } else {
-            let asked = try { Option.Some(l.wanted.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<MicOrder>.None }
-            let .Some(order) = asked else { break }
-            match order {
-                .Open(a) => { on = a }
-                .Reopen => { if mic(l) != .Off { on = true } }
-            }
+        let online = rika.companion.connected(net) && (mode(l) is .Connected)
+        let want = online && l.want_open.load(.Relaxed)
+        let reopen = l.reopen_mic.swap(false, .AcqRel)
+        if !want && open {
+            Sys.in_close()
+            open = false
+            waiting.clear()
+            l.level.store(0, .Relaxed)
+            if online { rika.companion.send(net, rika.protocol.mic_off_line()) }
+            else { set_mic(l, .Off) }
+        } else if reopen && open {
+            Sys.in_close()
+            open = false
         }
-        if on && !open {
-            if Sys.in_open(std.bytes.of_str(mic_device(l))) != 0 {
+        if !open && wants_capture(l, net) {
+            let device = std.bytes.of_str(mic_device(l))
+            if !wants_capture(l, net) { continue }
+            let opened = Sys.in_open(device) != 0
+            if !wants_capture(l, net) || l.reopen_mic.load(.Acquire) {
+                if opened { Sys.in_close() }
+                continue
+            }
+            if opened {
                 open = true
                 looked = std.perf.now_ns()
                 gate = Gate {}
@@ -627,10 +659,38 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
                 }
                 set_mic(l, .Failed)
             }
-        } else if !on && open {
-            Sys.in_close()
-            open = false
-            rika.companion.send(net, rika.protocol.mic_off_line())
+        }
+        if open {
+            Sys.in_wait(100)
+            if wants_capture(l, net) && !l.reopen_mic.load(.Acquire) {
+                forward(l, net, mut gate, mut waiting)
+            }
+            match l.wanted.try_recv() {
+                .Ok(_) => {}
+                .Err(.Closed) => break
+                .Err(.Empty) => {
+                    if !wants_capture(l, net) { continue }
+                    if Sys.in_broken() != 0 {
+                        // The device went away or changed: refresh endpoints and reopen/fall back.
+                        Sys.in_close()
+                        open = false
+                        refresh_devices(l)
+                    } else {
+                        let now = std.perf.now_ns()
+                        if now - looked >= MIC_LOOK { looked = now }
+                        continue
+                    }
+                }
+            }
+        } else if wants_capture(l, net) {
+            match l.wanted.recv_timeout(MIC_RETRY) {
+                .Ok(_) => {}
+                .Err(.Timeout) => {}
+                .Err(.Closed) => break
+            }
+        } else {
+            let awake = try { l.wanted.recv()?; true } catch { std.sync.ChannelClosed { .. } => false }
+            if !awake { break }
         }
     }
     if open { Sys.in_close() }

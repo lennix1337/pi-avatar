@@ -21,11 +21,12 @@ pub const SMALL_HEAD: (f32, f32) = (110.0, 82.0)
 
 @derive(Eq)
 pub struct TrayState {
+    pub mode: rika.companion.Mode = .Disconnected
     pub paused: bool = false
     pub mic: bool = false
     pub muted: bool = false
     pub panel: bool = false
-    pub mode: rika.config.Mode = .Small
+    pub size: rika.config.Mode = .Small
     pub eyes: bool = false
     pub touches: bool = false
     /// File and name of each one he can choose, and the file of the one who is here.
@@ -151,6 +152,7 @@ pub struct State {
     pub card: rika.card.CardData
     pub card_dirty: bool
     pub card_open: bool
+    pub card_open_settings: bool
     pub card_shown: bool
     pub card_at: Option<CardPlace>
     /// What came of his decisions, for the card.
@@ -363,7 +365,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, hand: rika.touch.Hand.new(), enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
-        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed), glass: rika.mark.Glass.new(), follow: rika.follow.Follow.new(), may_see: start.headless, see_in: 0.0,
     }
@@ -683,9 +685,44 @@ priv fn State.dress(mut s: State, w: Wires, dt: f32, free: bool) needs { std.sys
 }
 
 pub fn State.add_character(mut s: State, w: Wires, file: str) needs { std.sys.Host } {
-    match rika.characters.import(file) {
-        .Ok(stem) => s.choose(w, stem, true, true)
-        .Err(why) => s.notice(why)
+    match move rika.characters.import(file) {
+        .Ok(staged) => {
+            s.chosen_here = true
+            rika.characters.load_staged(w.who, move staged, s.blender.all)
+        }
+        .Err(why) => s.set_import_feedback(false, why)
+    }
+}
+
+pub fn State.set_import_feedback(mut s: State, ok: bool, words: str) {
+    s.card.import_feedback = .Some(rika.card.ImportFeedback { ok, text: words.clone() })
+}
+
+pub fn State.remove_character(mut s: State, w: Wires, stem: str) needs { std.sys.Host } {
+    if rika.characters.remove(s.root, stem) is .Err(why) {
+        s.set_import_feedback(false, why)
+        return
+    }
+    s.card.import_feedback = .None
+    s.refresh_characters()
+    let cancel_next = if s.next is .Some(pending) { pending.stem == stem } else { false }
+    if cancel_next {
+        s.next = .None
+        s.stream.leaving = false
+    }
+    if s.card.character == stem {
+        let fallback = ""
+        for c in s.card.characters {
+            if c.bundled && c.stem == "neve" {
+                fallback = c.stem.clone()
+                break
+            }
+            if c.bundled && fallback.is_empty() { fallback = c.stem.clone() }
+        }
+        if !fallback.is_empty() {
+            rika.config.save_character(fallback)
+            s.choose(w, fallback, true, false)
+        }
     }
 }
 
@@ -694,20 +731,51 @@ pub fn State.notice(mut s: State, words: str) {
     s.notice_until = .Some(std.perf.now_ns() + 12 * SEC)
 }
 
-pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys } {
-    if rika.characters.take(w.who) is .Some(answer) {
-        match answer {
+pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys, rika.win32.Sys } {
+    for answer in move rika.characters.take_all(w.who) {
+        match move answer {
             .Ok(loaded) => {
-                s.card.character = loaded.stem.clone()
-                s.refresh_outfits()
-                rika.config.save_character(loaded.stem)
-                if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(loaded.stem)) }
-                s.next = .Some(loaded)
-                s.stream.leaving = true
-                // What she drew is her magic: it goes with her.
-                s.glass.melt()
+                let rika.characters.Loaded { stem, next, figure, staged } = move loaded
+                if staged is .Some(st) {
+                    match rika.characters.commit_staged(s.root, st, { from, to => rika.win32.move_new_file(from, to) }) {
+                        .Ok((final_stem, final_path)) => {
+                            next.model.own = final_path.clone()
+                            next.path = final_path
+                            s.refresh_characters()
+                            let display = final_stem.clone()
+                            for c in s.card.characters { if c.stem == final_stem { display = c.name.clone(); break } }
+                            s.set_import_feedback(true, "Personagem \"$display\" importado.")
+                            s.card.character = final_stem.clone()
+                            s.refresh_outfits()
+                            rika.config.save_character(final_stem)
+                            if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(final_stem)) }
+                            s.next = .Some(rika.characters.Loaded { stem: final_stem, next, figure, staged: .None })
+                            s.stream.leaving = true
+                            // What she drew is her magic: it goes with her.
+                            s.glass.melt()
+                        }
+                        .Err(why) => s.set_import_feedback(false, why)
+                    }
+                } else if (s.card.characters.any { c => c.stem == stem }) {
+                    s.card.character = stem.clone()
+                    s.refresh_outfits()
+                    rika.config.save_character(stem)
+                    if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(stem)) }
+                    s.next = .Some(rika.characters.Loaded { stem, next, figure, staged: .None })
+                    s.stream.leaving = true
+                    // What she drew is her magic: it goes with her.
+                    s.glass.melt()
+                }
             }
-            .Err(why) => s.notice(why)
+            .Err(err) => {
+                let rika.characters.LoadError { message, staged } = move err
+                if staged is .Some(st) {
+                    rika.characters.discard_staged(st.staged_path)
+                    s.set_import_feedback(false, message)
+                } else {
+                    s.notice(message)
+                }
+            }
         }
     }
     if s.notice_until is .Some(t) {
@@ -755,6 +823,8 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
         }
         return
     }
+    let tracked_candidate: Option<rika.pet_state.WindowCandidate> = .None
+    let tracked_queried = false
     // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
     if !s.drag_active && now_sec - s.last_env_poll_t >= 0.25 {
         s.last_env_poll_t = now_sec
@@ -763,7 +833,10 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
         let tracked = s.pet.tracked_window_id()
         if tracked is .Some(id) {
             if s.pet.has_frost() {
-                if rika.win32.edge_in_sight(id, s.my_pid, s.pet.sit_anchor_center_x()) is .Some(e) {
+                let (cand, edge) = rika.win32.query_window_candidate_and_edge(id, s.my_pid, s.pet.sit_anchor_center_x())
+                tracked_candidate = cand
+                tracked_queried = true
+                if edge is .Some(e) {
                     // Nor beyond where she can be drawn.
                     let c = s.view.canvas
                     s.pet.see_edge(id, std.num.max(e.0, c.x), std.num.min(e.1, c.right()))
@@ -776,7 +849,13 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
     }
     // Verify the active sit/climb target window on EVERY frame (exists, visible, not minimized,
     // not cloaked, not occluded, current rect) so closed/minimized windows never hold the pet.
-    let tracked = if s.pet.tracked_window_id() is .Some(id) { rika.win32.query_window_candidate(id, s.my_pid, .Some(s.pet.sit_anchor_center_x())) } else { Option<rika.pet_state.WindowCandidate>.None }
+    let tracked = if tracked_queried {
+        tracked_candidate
+    } else if s.pet.tracked_window_id() is .Some(id) {
+        rika.win32.query_window_candidate(id, s.my_pid, .Some(s.pet.sit_anchor_center_x()))
+    } else {
+        Option<rika.pet_state.WindowCandidate>.None
+    }
     s.pet.sync_window_targets(tracked, if s.cached_candidates.len() > 0 { .Some(s.cached_candidates[0]) } else { .None })
 }
 

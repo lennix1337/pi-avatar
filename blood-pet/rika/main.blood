@@ -37,7 +37,11 @@ fn start() needs { std.sys.Host, std.tasks.Tasks, All } {
     let root = rika.run.find_avatar_root()
     let poses = match rika.poses.load_pose_library("$root/poses.json") {
         .Ok(p) => p,
-        .Err(why) => { std.sys.Stdio.eprintln("poses.json: $why"); return }
+        .Err(why) => {
+            let msg = "poses.json: $why"
+            if headless { std.sys.Stdio.eprintln(msg) } else { rika.win32.fatal_error(msg) }
+            return
+        }
     }
     let wires = rika.run.wires(rika.motion.load(root), headless)
     if headless { rika.capture.her(c, root, poses, wires) } else {

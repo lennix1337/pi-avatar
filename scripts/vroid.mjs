@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { add, clamp, mix, mul, rgb, sub, svg, unit } from "./pano.mjs";
 import { jointed, joints, proportioned, proportionedBone } from "./juntas.mjs";
+import { addView as appendView, readGlb, writeGlb } from "./glb.mjs";
 
 const { hypot, min, max, floor, round } = Math;
 export const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -15,13 +16,6 @@ export const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "
 // ---------------------------------------------------------------- reading
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const READ = { 5126: [4, "readFloatLE"], 5125: [4, "readUInt32LE"], 5123: [2, "readUInt16LE"] };
-
-function readGlb(file) {
-  const glb = fs.readFileSync(file);
-  const length = glb.readUInt32LE(12);
-  return { json: JSON.parse(glb.toString("utf8", 20, 20 + length)), bin: glb.subarray(28 + length) };
-}
-
 
 export function loadSource(file) {
   const original = readGlb(file);
@@ -241,19 +235,9 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
     if (!materials.includes(found)) materials.push(found);
     return materials.indexOf(found);
   };
-  const views = [];
-  const chunks = [];
+  const bin = { views: [], chunks: [], byteLength: 0 };
   const accessors = [];
-  let binLength = 0;
-  const addView = (typed, target) => {
-    const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-    const padded = Buffer.alloc(Math.ceil(bytes.length / 4) * 4);
-    bytes.copy(padded);
-    views.push({ buffer: 0, byteOffset: binLength, byteLength: bytes.length, ...(target && { target }) });
-    chunks.push(padded);
-    binLength += padded.length;
-    return views.length - 1;
-  };
+  const addView = (typed, target) => appendView(bin, typed, target);
   const range = (rows) => ({ min: [0, 1, 2].map((k) => rows.reduce((m, r) => min(m, Math.fround(r[k])), Infinity)), max: [0, 1, 2].map((k) => rows.reduce((m, r) => max(m, Math.fround(r[k])), -Infinity)) });
   const floats = (rows, type, bounds) => accessors.push({
     bufferView: addView(Float32Array.from(rows.flat()), 34962), componentType: 5126, count: rows.length, type, ...(bounds && range(rows)),
@@ -360,6 +344,13 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   // Her skull and her jaw, for a collar that stands around her neck.
   const head = names.indexOf("J_Bip_C_Head");
   if (head >= 0) colliderGroups.push({ name: "head", colliders: [[[0, 0.104, -0.014], 0.100], [[0, 0.052, 0.022], 0.056]].map(([offset, radius]) => colliders.push({ node: head, shape: { sphere: { offset, radius } } }) - 1) });
+  // What swings against her on walls of its own (`swing`).
+  for (const s of springs) {
+    if (!s.walls?.length) continue;
+    const name = `wall_${s.joints[0].node}`;
+    colliderGroups.push({ name, colliders: s.walls.map((w) => { const on = w.bone ?? bones.get(s.joints[0].node).parent; return colliders.push({ node: names.indexOf(on), shape: { sphere: { offset: sub(proportionedBone(on, w.at), at(on)), radius: w.radius } } }) - 1; }) });
+    s.colliderGroups = [name];
+  }
   const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {
@@ -384,7 +375,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p), p)])), "VEC3", true);
 
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
-  const json = Buffer.from(JSON.stringify({
+  const size = writeGlb(output, {
     asset: { version: "2.0", generator, extras: { ...extras, form: measured } },
     extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit", "VRMC_node_constraint"],
     scene: 0,
@@ -392,7 +383,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
     nodes, meshes: outMeshes, skins, materials, images,
     textures: images.map((_, i) => ({ sampler: 0, source: i })),
     samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }],
-    accessors, bufferViews: views, buffers: [{ byteLength: binLength }],
+    accessors, bufferViews: bin.views, buffers: [{ byteLength: bin.byteLength }],
     extensions: {
       VRMC_vrm: vrm,
       VRMC_springBone: {
@@ -405,17 +396,6 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
         })),
       },
     },
-  }));
-  const jsonChunk = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, " ")]);
-  const header = Buffer.alloc(20);
-  header.write("glTF", 0, "latin1");
-  header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(28 + jsonChunk.length + binLength, 8);
-  header.writeUInt32LE(jsonChunk.length, 12);
-  header.write("JSON", 16, "latin1");
-  const binHeader = Buffer.alloc(8);
-  binHeader.writeUInt32LE(binLength, 0);
-  binHeader.write("BIN\0", 4, "latin1");
-  fs.writeFileSync(output, Buffer.concat([header, jsonChunk, binHeader, ...chunks]));
-  console.log(`${output}: ${(fs.statSync(output).size / 1e6).toFixed(2)} MB, ${materials.length} materials, ${springs.length} springs`);
+  }, bin.chunks);
+  console.log(`${output}: ${(size / 1e6).toFixed(2)} MB, ${materials.length} materials, ${springs.length} springs`);
 }

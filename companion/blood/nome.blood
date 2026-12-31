@@ -95,22 +95,21 @@ pub fn open_net(folder: str, net: str) -> NameNet needs { Heavy, std.sys.Poll, s
     }
 }
 /// The mel of a sound: lines of 32 numbers.
-fn NameNet.mels(n: NameNet, audio: [f32]) -> Vec<f32> needs { Ort } fails { Broken } {
+fn NameNet.mels(n: NameNet, audio: [f32]) -> Vec<f32> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let ask = n.mel.ask()
     ask.f32s("input", [1, audio.len().to_i64()], [v * 32767.0f32 for v in audio])
-    ask.run()?
+    ask.run_far()?
+    defer ask.end()
     let out = ask.first()?
-    ask.end()
     [v / 10.0f32 + 2.0f32 for v in out]
 }
 /// 96 numbers for each block of 76 mel lines.
-fn NameNet.embeds(n: NameNet, blocks: [f32]) -> Vec<f32> needs { Ort } fails { Broken } {
+fn NameNet.embeds(n: NameNet, blocks: [f32]) -> Vec<f32> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let ask = n.embed.ask()
     ask.f32s("input_1", [(blocks.len() / (FRAMES * 32)).to_i64(), FRAMES.to_i64(), 32, 1], blocks)
-    ask.run()?
-    let out = ask.first()?
-    ask.end()
-    out
+    ask.run_far()?
+    defer ask.end()
+    ask.first()?
 }
 /// The five summaries in a row → 33 numbers: the network's last layer, plus the fixed term.
 fn NameNet.hidden(n: NameNet, x: [f32]) -> Vec<f64> {
@@ -131,7 +130,7 @@ fn dot(a: [f64], b: [f64]) -> f64 {
     s
 }
 /// A whole recording: the last layer every 80 ms, and at which second each one ends.
-fn NameNet.track(n: NameNet, audio: [f32]) -> (Vec<Vec<f64>>, Vec<f64>) needs { Ort } fails { Broken } {
+fn NameNet.track(n: NameNet, audio: [f32]) -> (Vec<Vec<f64>>, Vec<f64>) needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let mels = n.mels(audio)?
     let rows = mels.len() / 32
     let blocks: Vec<f32> = []
@@ -244,7 +243,7 @@ fn in_room(take: [f32], mut d: Dice) -> Vec<f32> {
 }
 fn Dice.normal(mut d: Dice) -> f64 { std.f64.sqrt(-2.0 * std.f64.ln(1.0 - d.unit())) * std.f64.cos(2.0 * PI * d.unit()) }
 /// The piece of the recording where the name is. In the lesson it is expected, so a maybe is enough.
-fn NameNet.inside(n: NameNet, take: [f32], anyway: bool) -> Option<Vec<f32>> needs { Ort } fails { Broken } {
+fn NameNet.inside(n: NameNet, take: [f32], anyway: bool) -> Option<Vec<f32>> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let d = Dice { rng: std.rand.seeded(0) }
     let (hidden, ends) = n.track(in_room(take, mut d))?
     if hidden.len() == 0 { return .None }
@@ -376,7 +375,7 @@ fn learned(net: NameNet, n: Name, move d: Dice) -> Option<Vec<f64>> needs { Worl
 pub struct Ear { rest: Vec<f32>, tail: Vec<f32>, mels: Vec<f32>, embeds: Vec<Vec<f32>> }
 pub fn Ear.new() -> Ear { Ear { rest: [], tail: Vec.filled(TAIL, 0.0), mels: Vec.filled((FRAMES + 48) * 32, 0.0), embeds: [] } }
 /// The highest score of this piece: for any voice, and for his way (the same, if he has not taught her yet).
-pub fn Ear.push(mut e: Ear, n: NameNet, his: Option<Vec<f64>>, audio: [f32], talking: bool) -> Option<(f64, f64)> needs { Ort } fails { Broken } {
+pub fn Ear.push(mut e: Ear, n: NameNet, his: Option<Vec<f64>>, audio: [f32], talking: bool) -> Option<(f64, f64)> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     for v in audio { e.rest.push(v) }
     let best: Option<(f64, f64)> = .None
     while e.rest.len() >= HOP {

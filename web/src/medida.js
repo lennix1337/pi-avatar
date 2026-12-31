@@ -2,7 +2,7 @@ import { Matrix4, Vector3 } from 'three';
 
 const { min, max } = Math;
 /** Osso de pano: a roupa traz o dela, tenha quem veste um com o mesmo nome ou não. */
-export const PANO = /Skirt|^Sleeve_|^Lap|^Tail_/;
+export const PANO = /Skirt|^Sleeve_|^Lap|^Tail_|^Trim_/;
 /** Tão perto de um ponto da pele, em metros ao quadrado, só ele conta. */
 const PERTO = 1e-4;
 /** Quantos pontos do pano por vez: a página não trava enquanto a roupa é ajustada. */

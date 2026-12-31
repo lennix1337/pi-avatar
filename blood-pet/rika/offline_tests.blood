@@ -1,0 +1,168 @@
+namespace rika.offline_tests
+
+// Unit tests for gating companion controls on link status.
+
+fn has_text(e: rika.ui.El, target: str) -> bool {
+    if e.kind is .Text && e.words == target { return true }
+    for kid in e.kids { if has_text(kid, target) { return true } }
+    false
+}
+
+fn has_press(e: rika.ui.El, target: str) -> bool {
+    if e.press == target { return true }
+    for kid in e.kids { if has_press(kid, target) { return true } }
+    false
+}
+
+fn has_input(e: rika.ui.El) -> bool {
+    if e.kind is .Input { return true }
+    for kid in e.kids { if has_input(kid) { return true } }
+    false
+}
+
+fn has_icon(e: rika.ui.El, target: rika.ui.Icon) -> bool {
+    if e.kind is .Icon && e.icon == target { return true }
+    for kid in e.kids { if has_icon(kid, target) { return true } }
+    false
+}
+
+fn sample_board() -> rika.protocol.Board {
+    let todo = rika.protocol.Todo {
+        id: "t1",
+        what: "Publicar versão?",
+        next: "Testes verdes.",
+        choices: ["Publicar", "Esperar"],
+    }
+    rika.protocol.Board { state: .Esperando, todo: [todo] }
+}
+
+fn sample_character() -> rika.characters.Character {
+    rika.characters.Character { stem: "neve", name: "Neve", own: "neve", path: "neve.vrm" }
+}
+
+test "companion mode reflects enabled and connected state" {
+    let net = rika.companion.Link.new()
+    assert rika.companion.mode(net) == .Standalone
+    rika.companion.set_enabled(net, true)
+    assert rika.companion.mode(net) == .Disconnected
+    rika.companion.set_enabled(net, false)
+    assert rika.companion.mode(net) == .Standalone
+    rika.companion.Link.release(move net)
+}
+
+test "card preserves draft and answer focus across disconnect and reconnect" {
+    let s = rika.card.CardState {}
+    let board = rika.protocol.Board { todo: [rika.protocol.Todo { id: "task", key: "key", what: "Review?", next: "", choices: [] }] }
+    s.show(rika.card.CardData { mode: .Connected, board: .Some(board.clone()) })
+    s.open = .Some("task")
+    s.focus = .Answer
+    s.answer.insert("resposta da tarefa")
+    s.draft.insert("oi rika")
+
+    s.show(rika.card.CardData { mode: .Disconnected })
+    assert s.draft.text == "oi rika"
+    assert s.answer.text == "resposta da tarefa"
+    assert s.focus is .Answer
+    assert s.open == .Some("task")
+
+    s.show(rika.card.CardData { mode: .Standalone })
+    assert s.draft.text == "oi rika"
+    assert s.answer.text == "resposta da tarefa"
+    assert s.focus is .Answer
+
+    s.show(rika.card.CardData { mode: .Connected })
+    assert s.open == .Some("task")
+    s.show(rika.card.CardData { mode: .Connected, board: .Some(board.clone()) })
+    assert s.focus is .Answer
+    assert s.answer.text == "resposta da tarefa"
+
+    s.show(rika.card.CardData { mode: .Connected, board: .Some(rika.protocol.Board {}) })
+    assert s.focus is .Idle
+    assert s.draft.text == "oi rika"
+}
+
+test "card standalone view keeps local controls and disables chat and mic" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData {
+        mode: .Standalone,
+        characters: [sample_character()],
+        character: "neve",
+    })
+    let root = rika.card.view_of(s)
+    assert has_text(root, "modo local")
+    assert has_text(root, "Modo local: chat e voz desativados")
+    assert !has_text(root, "Os controles do personagem continuam disponíveis offline.")
+    assert has_icon(root, .MicCut)
+    assert !has_input(root)
+    assert !has_press(root, "mic")
+    assert has_press(root, "size:small")
+    assert has_press(root, "size:medium")
+    assert has_press(root, "size:big")
+    assert has_press(root, "choose")
+    assert has_press(root, "close")
+}
+
+test "card disconnected view queues chat and disables mic and todo actions" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData {
+        mode: .Disconnected,
+        board: .Some(sample_board()),
+        characters: [sample_character()],
+        character: "neve",
+    })
+    s.open = .Some("t1")
+    let root = rika.card.view_of(s)
+    assert has_text(root, "sem conexão")
+    assert has_text(root, "Indisponível sem conexão")
+    assert has_text(root, "Já fiz")
+    assert has_text(root, "Retirar")
+    assert has_icon(root, .MicCut)
+    assert has_input(root)
+    assert !has_press(root, "mic")
+    assert !has_press(root, "choice:0:0")
+    assert !has_press(root, "feito:0")
+    assert !has_press(root, "retirar:0")
+    assert has_press(root, "size:small")
+    assert has_press(root, "size:medium")
+    assert has_press(root, "size:big")
+    assert has_press(root, "choose")
+    assert has_press(root, "todo:0")
+}
+
+test "card connected view enables chat, mic, and todo actions" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData {
+        mode: .Connected,
+        board: .Some(sample_board()),
+        characters: [sample_character()],
+        character: "neve",
+    })
+    s.open = .Some("t1")
+    let root = rika.card.view_of(s)
+    assert has_text(root, "esperando você")
+    assert has_input(root)
+    assert has_press(root, "mic")
+    assert has_press(root, "choice:0:0")
+    assert has_press(root, "feito:0")
+    assert has_press(root, "retirar:0")
+}
+
+fn mic_enabled(items: Vec<rika.tray.TrayItem>) -> Option<bool> {
+    for item in items {
+        if item is .Action { id, enabled, .. } {
+            if id == "mic" { return .Some(enabled) }
+        }
+    }
+    .None
+}
+
+test "tray menu disables mic action when not connected" {
+    let standalone = rika.run.tray_menu(rika.live.TrayState { mode: .Standalone })
+    assert mic_enabled(standalone) == .Some(false)
+
+    let disconnected = rika.run.tray_menu(rika.live.TrayState { mode: .Disconnected })
+    assert mic_enabled(disconnected) == .Some(false)
+
+    let connected = rika.run.tray_menu(rika.live.TrayState { mode: .Connected })
+    assert mic_enabled(connected) == .Some(true)
+}

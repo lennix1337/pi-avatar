@@ -8,6 +8,8 @@ namespace rika.win32
 shareable extern service Sys {
     fn no_stderr() -> i32 = "rk_win32_no_stderr"
     fn stderr_to(path: [u8]) -> i32 = "rk_win32_stderr_to"
+    fn error_box(title: [u8], msg: [u8]) = "rk_win32_error_box"
+    fn move_new_file(from: [u8], to: [u8]) -> u32 = "rk_win32_move_new_file"
     fn dpi_aware() = "rk_win32_dpi_aware"
     fn timer_begin() -> i32 = "rk_win32_timer_begin"
     fn timer_end() = "rk_win32_timer_end"
@@ -101,10 +103,29 @@ pub struct FrontWindow {
 }
 
 /// Started without a console, what she reports would be lost: it goes to `%APPDATA%/pi-avatar/pet.log`, one per run.
-pub fn keep_errors() needs { Sys, std.sys.Env } {
+pub fn keep_errors() needs { Sys, std.sys.Env, std.sys.Fs } {
     if Sys.no_stderr() == 0 { return }
     let .Some(folder) = std.sys.Env.var("APPDATA") else { return }
-    let _ = Sys.stderr_to("${folder}/pi-avatar/pet.log")
+    let dir = std.path.join(folder, "pi-avatar")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return }
+    let _ = Sys.stderr_to(std.path.join(dir, "pet.log"))
+}
+
+/// Renames a file on the same volume without replacing a destination, including on exFAT.
+pub fn move_new_file(from: str, to: str) -> Result<(), str> needs { Sys } {
+    let error = Sys.move_new_file(std.bytes.of_str(from), std.bytes.of_str(to))
+    if error == 0 { return .Ok(()) }
+    if error == 80 || error == 183 { return .Err("já existe um personagem com esse nome") }
+    .Err("o Windows não moveu o arquivo (erro $error)")
+}
+
+/// Shows a native Windows error dialog.
+pub fn error_box(title: str, msg: str) needs { Sys } { Sys.error_box(title, msg) }
+
+/// Logs a fatal error to stderr and opens a native dialog when launched without a console.
+pub fn fatal_error(msg: str) needs { Sys, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+    if Sys.no_stderr() != 0 { Sys.error_box("Rika", msg) }
 }
 
 /// Requests Per-Monitor V2 DPI awareness early at startup so initial monitor work-area
@@ -208,57 +229,117 @@ priv fn is_excluded_window_class(window: u64) -> bool needs { Sys } {
 
 priv fn same(a: [u8], b: [u8]) -> bool { a.eq(b) }
 
-priv fn is_occluded(window: u64, probe_x: i32, probe_y: i32, ignore_pid: u32) -> bool needs { Sys } {
-    let cur = Sys.above(window)
+priv service Desktop {
+    fn foreground() -> u64
+    fn above(window: u64) -> u64
+    fn is_window(window: u64) -> bool
+    fn visible(window: u64) -> bool
+    fn iconic(window: u64) -> bool
+    fn cloaked(window: u64) -> bool
+    fn owner_pid(window: u64) -> u32
+    fn style(window: u64) -> u32
+    fn ex_style(window: u64) -> u32
+    fn extended_rect(window: u64) -> Option<rika.Rect>
+    fn is_excluded_class(window: u64) -> bool
+    fn windows() -> Vec<u64>
+}
+
+priv layer Desktop.Live: Desktop needs { Sys } {
+    fn foreground() -> u64 { Sys.foreground() }
+    fn above(window: u64) -> u64 { Sys.above(window) }
+    fn is_window(window: u64) -> bool { Sys.is_window(window) != 0 }
+    fn visible(window: u64) -> bool { Sys.visible(window) != 0 }
+    fn iconic(window: u64) -> bool { Sys.iconic(window) != 0 }
+    fn cloaked(window: u64) -> bool { Sys.cloaked(window) != 0 }
+    fn owner_pid(window: u64) -> u32 {
+        let pid: u32 = 0
+        let _ = Sys.owner(window, mut pid)
+        pid
+    }
+    fn style(window: u64) -> u32 { Sys.style(window) }
+    fn ex_style(window: u64) -> u32 { Sys.ex_style(window) }
+    fn extended_rect(window: u64) -> Option<rika.Rect> { window_extended_rect(window) }
+    fn is_excluded_class(window: u64) -> bool { is_excluded_window_class(window) }
+    fn windows() -> Vec<u64> {
+        let all: Vec<u64> = Vec.filled(4096, 0)
+        let count = Sys.windows(mut all).to_u64()
+        all.truncate(count)
+        all
+    }
+}
+
+/// Pure inclusive hit test against a collected slice of occluder rectangles.
+pub fn point_occluded(occluders: [rika.Rect], probe_x: i32, probe_y: i32) -> bool {
+    for r in occluders {
+        if probe_x >= r.x && probe_x <= r.right() && probe_y >= r.y && probe_y <= r.bottom() { return true }
+    }
+    false
+}
+
+priv fn collect_occluders_above_in(window: u64, ignore_pid: u32) -> Vec<rika.Rect> needs { Desktop } {
+    let out: Vec<rika.Rect> = []
+    let cur = Desktop.above(window)
     let steps: u32 = 0
     while cur != 0 && steps < 128 {
         steps += 1
-        if Sys.visible(cur) != 0 && Sys.iconic(cur) == 0 {
-            let pid: u32 = 0
-            let _ = Sys.owner(cur, mut pid)
+        if Desktop.visible(cur) && !Desktop.iconic(cur) {
+            let pid = Desktop.owner_pid(cur)
             if ignore_pid == 0 || pid != ignore_pid {
-                let is_overlay = (Sys.ex_style(cur) & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) != 0
-                if !is_overlay && Sys.cloaked(cur) == 0 && !is_excluded_window_class(cur) {
-                    if window_extended_rect(cur) is .Some(r) && probe_x >= r.x && probe_x <= r.right() && probe_y >= r.y && probe_y <= r.bottom() { return true }
+                let is_overlay = (Desktop.ex_style(cur) & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) != 0
+                if !is_overlay && !Desktop.cloaked(cur) && !Desktop.is_excluded_class(cur) {
+                    if Desktop.extended_rect(cur) is .Some(r) { out.push(r) }
                 }
             }
         }
-        cur = Sys.above(cur)
+        cur = Desktop.above(cur)
     }
-    false
+    out
+}
+
+/// Collects occluder rectangles strictly above `window` in Z-order (at most 128 steps).
+pub fn collect_occluders_above(window: u64, ignore_pid: u32) -> Vec<rika.Rect> needs { Sys } {
+    provide { Desktop.Live } { collect_occluders_above_in(window, ignore_pid) }
 }
 
 priv fn unseen(id: u64, exists: bool, visible: bool, minimized: bool, cloaked: bool) -> rika.pet_state.WindowCandidate {
     rika.pet_state.WindowCandidate { id, rect: rika.Rect {}, exists, visible, minimized, cloaked, occluded: false, sides: [true, true] }
 }
 
-priv fn inspect_hwnd(window: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Sys } {
-    if window == 0 { return .None }
-    if Sys.is_window(window) == 0 { return .Some(unseen(window, false, false, false, false)) }
-    let pid: u32 = 0
-    let _ = Sys.owner(window, mut pid)
-    if ignore_pid != 0 && pid == ignore_pid { return .None }
-    if (Sys.style(window) & (WS_CHILD | WS_DISABLED)) != 0 || (Sys.ex_style(window) & WS_EX_TOOLWINDOW) != 0 { return .None }
-    if is_excluded_window_class(window) { return .None }
-    let visible = Sys.visible(window) != 0
-    let minimized = Sys.iconic(window) != 0
-    let cloaked = Sys.cloaked(window) != 0
-    if !visible || minimized || cloaked { return .Some(unseen(window, true, visible, minimized, cloaked)) }
-    let .Some(rect) = window_extended_rect(window) else { return .None }
+priv fn build_candidate(window: u64, rect: rika.Rect, probe_x: Option<i32>, occluders: [rika.Rect]) -> rika.pet_state.WindowCandidate {
     let px = std.num.clamp(probe_x ?? rect.x + rect.width / 2, rect.x + 2, std.num.max(rect.right() - 2, rect.x + 2))
-    let occluded = is_occluded(window, px, rect.y + 4, ignore_pid)
-    .Some(rika.pet_state.WindowCandidate {
+    let occluded = point_occluded(occluders, px, rect.y + 4)
+    rika.pet_state.WindowCandidate {
         id: window, rect, exists: true, visible: true, minimized: false, cloaked: false, occluded
-        sides: [side_in_sight(window, rect, rect.x + 3, ignore_pid), side_in_sight(window, rect, rect.right() - 3, ignore_pid)]
-    })
+        sides: [side_in_sight(occluders, rect, rect.x + 3), side_in_sight(occluders, rect, rect.right() - 3)]
+    }
+}
+
+priv fn inspect_hwnd_in(window: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Desktop } {
+    if window == 0 { return .None }
+    if !Desktop.is_window(window) { return .Some(unseen(window, false, false, false, false)) }
+    let pid = Desktop.owner_pid(window)
+    if ignore_pid != 0 && pid == ignore_pid { return .None }
+    if (Desktop.style(window) & (WS_CHILD | WS_DISABLED)) != 0 || (Desktop.ex_style(window) & WS_EX_TOOLWINDOW) != 0 { return .None }
+    if Desktop.is_excluded_class(window) { return .None }
+    let visible = Desktop.visible(window)
+    let minimized = Desktop.iconic(window)
+    let cloaked = Desktop.cloaked(window)
+    if !visible || minimized || cloaked { return .Some(unseen(window, true, visible, minimized, cloaked)) }
+    let .Some(rect) = Desktop.extended_rect(window) else { return .None }
+    let occluders = collect_occluders_above_in(window, ignore_pid)
+    .Some(build_candidate(window, rect, probe_x, occluders))
+}
+
+priv fn inspect_hwnd(window: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Sys } {
+    provide { Desktop.Live } { inspect_hwnd_in(window, ignore_pid, probe_x) }
 }
 
 const ALONG_A_SIDE: [f32; 4] = [0.02, 0.35, 0.65, 0.95]
 
 /// Both ends of a side and its middle: what she would climb has to be in sight.
-priv fn side_in_sight(window: u64, rect: rika.Rect, x: i32, ignore_pid: u32) -> bool needs { Sys } {
+priv fn side_in_sight(occluders: [rika.Rect], rect: rika.Rect, x: i32) -> bool {
     for i in 0..ALONG_A_SIDE.len() {
-        if is_occluded(window, x, rect.y + (rect.height.to_f32() * ALONG_A_SIDE[i]).to_i32(), ignore_pid) { return false }
+        if point_occluded(occluders, x, rect.y + (rect.height.to_f32() * ALONG_A_SIDE[i]).to_i32()) { return false }
     }
     true
 }
@@ -266,17 +347,55 @@ priv fn side_in_sight(window: u64, rect: rika.Rect, x: i32, ignore_pid: u32) -> 
 /// Fast per-frame verification of a single tracked HWND.
 pub fn query_window_candidate(id: u64, ignore_pid: u32, probe_x: Option<i32>) -> Option<rika.pet_state.WindowCandidate> needs { Sys } { inspect_hwnd(id, ignore_pid, probe_x) }
 
+priv fn edge_in_sight_with_occluders(rect: rika.Rect, occluders: [rika.Rect], x: i32) -> (i32, i32) {
+    let every: i32 = 24
+    let start = std.num.clamp(x, rect.x + 2, std.num.max(rect.right() - 2, rect.x + 2))
+    let from = start
+    let to = start
+    while from > rect.x && !point_occluded(occluders, std.num.max(from - every, rect.x + 2), rect.y + 4) { from = std.num.max(from - every, rect.x) }
+    while to < rect.right() && !point_occluded(occluders, std.num.min(to + every, rect.right() - 2), rect.y + 4) { to = std.num.min(to + every, rect.right()) }
+    (from, to)
+}
+
+priv fn edge_in_sight_in(id: u64, ignore_pid: u32, x: i32) -> Option<(i32, i32)> needs { Desktop } {
+    if !Desktop.is_window(id) { return .None }
+    let .Some(rect) = Desktop.extended_rect(id) else { return .None }
+    let occluders = collect_occluders_above_in(id, ignore_pid)
+    .Some(edge_in_sight_with_occluders(rect, occluders, x))
+}
+
 /// How much of the top edge of a window is in sight around `x`: from where to where.
 pub fn edge_in_sight(id: u64, ignore_pid: u32, x: i32) -> Option<(i32, i32)> needs { Sys } {
-    let every: i32 = 24
-    if Sys.is_window(id) == 0 { return .None }
-    let .Some(rect) = window_extended_rect(id) else { return .None }
-    let x = std.num.clamp(x, rect.x + 2, std.num.max(rect.right() - 2, rect.x + 2))
-    let from = x
-    let to = x
-    while from > rect.x && !is_occluded(id, std.num.max(from - every, rect.x + 2), rect.y + 4, ignore_pid) { from = std.num.max(from - every, rect.x) }
-    while to < rect.right() && !is_occluded(id, std.num.min(to + every, rect.right() - 2), rect.y + 4, ignore_pid) { to = std.num.min(to + every, rect.right()) }
-    .Some((from, to))
+    provide { Desktop.Live } { edge_in_sight_in(id, ignore_pid, x) }
+}
+
+priv fn query_window_candidate_and_edge_in(
+    id: u64,
+    ignore_pid: u32,
+    probe_x: i32,
+) -> (Option<rika.pet_state.WindowCandidate>, Option<(i32, i32)>) needs { Desktop } {
+    if id == 0 { return (.None, .None) }
+    if !Desktop.is_window(id) { return (.Some(unseen(id, false, false, false, false)), .None) }
+    let pid = Desktop.owner_pid(id)
+    if ignore_pid != 0 && pid == ignore_pid { return (.None, .None) }
+    if (Desktop.style(id) & (WS_CHILD | WS_DISABLED)) != 0 || (Desktop.ex_style(id) & WS_EX_TOOLWINDOW) != 0 { return (.None, .None) }
+    if Desktop.is_excluded_class(id) { return (.None, .None) }
+    let visible = Desktop.visible(id)
+    let minimized = Desktop.iconic(id)
+    let cloaked = Desktop.cloaked(id)
+    if !visible || minimized || cloaked { return (.Some(unseen(id, true, visible, minimized, cloaked)), .None) }
+    let .Some(rect) = Desktop.extended_rect(id) else { return (.None, .None) }
+    let occluders = collect_occluders_above_in(id, ignore_pid)
+    (.Some(build_candidate(id, rect, .Some(probe_x), occluders)), .Some(edge_in_sight_with_occluders(rect, occluders, probe_x)))
+}
+
+/// Verifies a tracked HWND and computes its visible top-edge span using one Z-order occluder snapshot.
+pub fn query_window_candidate_and_edge(
+    id: u64,
+    ignore_pid: u32,
+    probe_x: i32,
+) -> (Option<rika.pet_state.WindowCandidate>, Option<(i32, i32)>) needs { Sys } {
+    provide { Desktop.Live } { query_window_candidate_and_edge_in(id, ignore_pid, probe_x) }
 }
 
 /// What `sense` needs to know this frame. The keys themselves are never read.
@@ -496,23 +615,54 @@ pub fn hungriest() -> Option<(str, f32)> needs { Sys } {
     .Some((names[most].clone(), held[most].to_f32() / 1_073_741_824.0))
 }
 
+priv fn find_sit_candidates_in(ignore_pid: u32, work_area: rika.Rect, scale: f64) -> Vec<rika.pet_state.WindowCandidate> needs { Desktop } {
+    let max_count: u64 = 12
+    let found: Vec<rika.pet_state.WindowCandidate> = Vec.with_capacity(max_count)
+    let occluders: Vec<rika.Rect> = []
+    let front = Desktop.foreground()
+    let seen_front = front == 0
+    let all = Desktop.windows()
+    for i in 0..all.len() {
+        let w = all[i]
+        if w == 0 { continue }
+        let is_front = w == front
+        if is_front { seen_front = true }
+        if !Desktop.visible(w) || Desktop.iconic(w) { continue }
+        let pid = Desktop.owner_pid(w)
+        if ignore_pid != 0 && pid == ignore_pid { continue }
+        let ex_style = Desktop.ex_style(w)
+        if (ex_style & WS_EX_TOOLWINDOW) != 0 { continue }
+        if Desktop.cloaked(w) || Desktop.is_excluded_class(w) { continue }
+        let .Some(rect) = Desktop.extended_rect(w) else { continue }
+        let can_sit = (found.len() < max_count || is_front)
+            && Desktop.is_window(w)
+            && (Desktop.style(w) & (WS_CHILD | WS_DISABLED)) == 0
+        if can_sit {
+            let c = build_candidate(w, rect, .None, occluders)
+            if rika.pet_state.is_valid_sit_target(.Some(c), work_area, scale) && !(found.any { f => f.id == c.id }) {
+                if is_front {
+                    if found.len() < max_count { found.push(c) }
+                    let k = found.len() - 1
+                    while k > 0 {
+                        found[k] = found[k - 1]
+                        k -= 1
+                    }
+                    found[0] = c
+                } else {
+                    found.push(c)
+                }
+            }
+        }
+        if (ex_style & WS_EX_TRANSPARENT) == 0 { occluders.push(rect) }
+        if found.len() >= max_count && seen_front { break }
+    }
+    found
+}
+
 /// Finds top Z-order real visible windows on `work_area` with unoccluded top edges suitable
 /// for sitting (foreground window first if valid).
 pub fn find_sit_candidates(ignore_pid: u32, work_area: rika.Rect, scale: f64) -> Vec<rika.pet_state.WindowCandidate> needs { Sys } {
-    let max_count: u64 = 12
-    let found: Vec<rika.pet_state.WindowCandidate> = Vec.with_capacity(max_count)
-    let front = inspect_hwnd(Sys.foreground(), ignore_pid, .None)
-    if front is .Some(c) && rika.pet_state.is_valid_sit_target(front, work_area, scale) { found.push(c) }
-    let all: Vec<u64> = Vec.filled(4096, 0)
-    let count = Sys.windows(mut all).to_u64()
-    for i in 0..count {
-        let seen = inspect_hwnd(all[i], ignore_pid, .None)
-        let .Some(c) = seen else { continue }
-        if !rika.pet_state.is_valid_sit_target(seen, work_area, scale) || (found.any { f => f.id == c.id }) { continue }
-        found.push(c)
-        if found.len() >= max_count { break }
-    }
-    found
+    provide { Desktop.Live } { find_sit_candidates_in(ignore_pid, work_area, scale) }
 }
 
 /// True when this is the only process under `name`. A later one leaves after asking this one to
@@ -530,3 +680,262 @@ pub fn take_ctrl_wheel() -> f32 needs { Sys } { Sys.wheel().to_f32() / 120.0 }
 pub fn place_window(hwnd: u64, r: rika.Rect, with_frame: bool) needs { Sys } { Sys.place(hwnd, r.x, r.y, r.width, r.height, if with_frame { 1 } else { 0 }) }
 
 pub fn apply_tool_window_style(hwnd: u64) needs { Sys } { Sys.tool_window(hwnd) }
+
+priv struct MockWindow {
+    id: u64
+    rect: Option<rika.Rect>
+    is_window: bool = true
+    visible: bool = true
+    iconic: bool = false
+    cloaked: bool = false
+    pid: u32 = 100
+    style: u32 = 0
+    ex_style: u32 = 0
+    class_name: str = "AppWindow"
+}
+
+priv fn mock_find(windows: [MockWindow], id: u64) -> Option<u64> {
+    for i in 0..windows.len() {
+        if windows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn is_excluded_class_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..EXCLUDED_CLASSES.len() {
+        if same(name, EXCLUDED_CLASSES[i]) { return true }
+    }
+    false
+}
+
+priv fn atomic_inc(c: std.sync.Shared<std.sync.Atomic<u64>>) {
+    let _ = c.with { a => a.fetch_add(1u64, .Relaxed) }
+}
+
+priv fn atomic_take(move c: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 {
+    let n = c.with { a => a.load(.Relaxed) }
+    std.sync.Shared.release_atomic(move c)
+    n
+}
+
+/// Top-to-bottom mock desktop (`windows[0]` is highest in Z-order).
+priv layer Desktop.Mock(windows: Vec<MockWindow>, front: u64, move above_calls: std.sync.Shared<std.sync.Atomic<u64>>): Desktop {
+    fn foreground() -> u64 { front }
+    fn above(window: u64) -> u64 {
+        atomic_inc(above_calls)
+        let .Some(idx) = mock_find(windows, window) else { return 0 }
+        if idx == 0 { 0 } else { windows[idx - 1].id }
+    }
+    fn is_window(window: u64) -> bool {
+        if mock_find(windows, window) is .Some(i) { windows[i].is_window } else { false }
+    }
+    fn visible(window: u64) -> bool {
+        if mock_find(windows, window) is .Some(i) { windows[i].visible } else { false }
+    }
+    fn iconic(window: u64) -> bool {
+        if mock_find(windows, window) is .Some(i) { windows[i].iconic } else { false }
+    }
+    fn cloaked(window: u64) -> bool {
+        if mock_find(windows, window) is .Some(i) { windows[i].cloaked } else { false }
+    }
+    fn owner_pid(window: u64) -> u32 {
+        if mock_find(windows, window) is .Some(i) { windows[i].pid } else { 0 }
+    }
+    fn style(window: u64) -> u32 {
+        if mock_find(windows, window) is .Some(i) { windows[i].style } else { 0 }
+    }
+    fn ex_style(window: u64) -> u32 {
+        if mock_find(windows, window) is .Some(i) { windows[i].ex_style } else { 0 }
+    }
+    fn extended_rect(window: u64) -> Option<rika.Rect> {
+        if mock_find(windows, window) is .Some(i) { windows[i].rect } else { .None }
+    }
+    fn is_excluded_class(window: u64) -> bool {
+        if mock_find(windows, window) is .Some(i) { is_excluded_class_name(windows[i].class_name) } else { false }
+    }
+    fn windows() -> Vec<u64> {
+        let out: Vec<u64> = Vec.with_capacity(windows.len())
+        for i in 0..windows.len() { out.push(windows[i].id) }
+        out
+    }
+}
+
+test "point_occluded checks inclusive bounds and misses" {
+    let empty: Vec<rika.Rect> = []
+    assert !point_occluded(empty, 10, 20)
+    let rects: Vec<rika.Rect> = [
+        rika.Rect { x: 100, y: 200, width: 50, height: 40 },
+        rika.Rect { x: 300, y: 100, width: 20, height: 30 },
+    ]
+    // Inclusive corners of first rect: x in [100, 150], y in [200, 240].
+    assert point_occluded(rects, 100, 200)
+    assert point_occluded(rects, 150, 200)
+    assert point_occluded(rects, 100, 240)
+    assert point_occluded(rects, 150, 240)
+    assert point_occluded(rects, 125, 220)
+    // 1 px outside each side.
+    assert !point_occluded(rects, 99, 200)
+    assert !point_occluded(rects, 151, 200)
+    assert !point_occluded(rects, 100, 199)
+    assert !point_occluded(rects, 100, 241)
+    // Second rect hit and gap miss.
+    assert point_occluded(rects, 320, 130)
+    assert !point_occluded(rects, 200, 200)
+}
+
+test "collect_occluders_above filters overlays, pid, cloaked, classes, and caps at 128" {
+    let r_real = rika.Rect { x: 10, y: 10, width: 100, height: 100 }
+    let r_disabled = rika.Rect { x: 20, y: 20, width: 100, height: 100 }
+    let r_skip = rika.Rect { x: 30, y: 30, width: 100, height: 100 }
+    let windows: Vec<MockWindow> = [
+        MockWindow { id: 1, rect: .Some(r_skip), visible: false },
+        MockWindow { id: 2, rect: .Some(r_skip), iconic: true },
+        MockWindow { id: 3, rect: .Some(r_skip), pid: 999 },
+        MockWindow { id: 4, rect: .Some(r_skip), ex_style: WS_EX_TOOLWINDOW },
+        MockWindow { id: 5, rect: .Some(r_skip), ex_style: WS_EX_TRANSPARENT },
+        MockWindow { id: 6, rect: .Some(r_skip), cloaked: true },
+        MockWindow { id: 7, rect: .Some(r_skip), class_name: "Shell_TrayWnd" },
+        MockWindow { id: 8, rect: .None },
+        MockWindow { id: 9, rect: .Some(r_disabled), style: WS_DISABLED },
+        MockWindow { id: 10, rect: .Some(r_real) },
+        MockWindow { id: 11, rect: .Some(rika.Rect { x: 0, y: 200, width: 500, height: 400 }) },
+    ]
+    let above_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(windows, 11, above_calls.share()) } {
+        let occ = collect_occluders_above_in(11, 999)
+        assert occ.len() == 2
+        assert occ[0] == r_real
+        assert occ[1] == r_disabled
+    }
+    assert atomic_take(move above_calls) == 11
+
+    // Cap at 128 windows above target.
+    let many: Vec<MockWindow> = Vec.with_capacity(141)
+    for i in 1u64..=140u64 {
+        many.push(MockWindow { id: i, rect: .Some(rika.Rect { x: i.to_i32(), y: 0, width: 10, height: 10 }) })
+    }
+    many.push(MockWindow { id: 141, rect: .Some(rika.Rect { x: 0, y: 200, width: 500, height: 400 }) })
+    let cap_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(many, 141, cap_calls.share()) } {
+        let occ = collect_occluders_above_in(141, 0)
+        assert occ.len() == 128
+    }
+    assert atomic_take(move cap_calls) == 129
+}
+
+test "inspect_hwnd walks z-order at most once per tracked window" {
+    let target_rect = rika.Rect { x: 200, y: 300, width: 600, height: 400 }
+    // Left-side occluder covers x=203 at y=300+0.35*400=440, leaving top probe (500, 304) and right side (797) clear.
+    let left_cover = rika.Rect { x: 180, y: 400, width: 40, height: 100 }
+    // Overlay covering the top edge must be ignored.
+    let overlay = rika.Rect { x: 200, y: 280, width: 600, height: 60 }
+    let windows: Vec<MockWindow> = [
+        MockWindow { id: 1, rect: .Some(overlay), ex_style: WS_EX_TOOLWINDOW },
+        MockWindow { id: 2, rect: .Some(overlay), ex_style: WS_EX_TRANSPARENT },
+        MockWindow { id: 3, rect: .Some(overlay), pid: 777 },
+        MockWindow { id: 4, rect: .Some(left_cover) },
+        MockWindow { id: 5, rect: .Some(target_rect) },
+    ]
+    let above_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(windows, 5, above_calls.share()) } {
+        let seen = inspect_hwnd_in(5, 777, .Some(500))
+        let .Some(c) = seen else { assert false; return }
+        assert c.exists && c.visible && !c.minimized && !c.cloaked
+        assert !c.occluded
+        assert !c.sides[0]
+        assert c.sides[1]
+    }
+    // 4 higher windows + terminating 0 = 5 calls (single walk, not 9x = 45).
+    assert atomic_take(move above_calls) == 5
+}
+
+test "edge_in_sight and query_window_candidate_and_edge walk z-order once across 1920 px window" {
+    let target_rect = rika.Rect { x: 0, y: 300, width: 1920, height: 600 }
+    let left_block = rika.Rect { x: 0, y: 280, width: 400, height: 100 }
+    let right_block = rika.Rect { x: 1400, y: 280, width: 520, height: 100 }
+    let windows: Vec<MockWindow> = [
+        MockWindow { id: 1, rect: .Some(left_block) },
+        MockWindow { id: 2, rect: .Some(right_block) },
+        MockWindow { id: 3, rect: .Some(target_rect) },
+    ]
+    let edge_calls = std.sync.Shared.new_atomic<u64>(0)
+    let edge_span: Option<(i32, i32)> = .None
+    provide { Desktop.Mock(windows, 3, edge_calls.share()) } {
+        edge_span = edge_in_sight_in(3, 0, 960)
+    }
+    let .Some((from, to)) = edge_span else { assert false; return }
+    assert from > 400 && from <= 424
+    assert to >= 1376 && to < 1400
+    // 2 higher windows + terminating 0 = 3 calls (single walk, not ~80 walks).
+    assert atomic_take(move edge_calls) == 3
+
+    let combined_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(windows, 3, combined_calls.share()) } {
+        let (cand, edge) = query_window_candidate_and_edge_in(3, 0, 960)
+        let .Some(c) = cand else { assert false; return }
+        assert !c.occluded
+        assert edge == edge_span
+    }
+    // Shared snapshot: still only 3 calls for both candidate and edge together.
+    assert atomic_take(move combined_calls) == 3
+}
+
+test "find_sit_candidates sweeps once without calling above, filters overlays, and puts foreground first" {
+    let work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+    let windows: Vec<MockWindow> = [
+        // 1: Toolwindow overlay covering everything — neither candidate nor occluder.
+        MockWindow { id: 1, rect: .Some(rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }), ex_style: WS_EX_TOOLWINDOW },
+        // 2: Pet's own window — neither candidate nor occluder.
+        MockWindow { id: 2, rect: .Some(rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }), pid: 555 },
+        // 3: Cloaked window — neither candidate nor occluder.
+        MockWindow { id: 3, rect: .Some(rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }), cloaked: true },
+        // 4: Excluded class — neither candidate nor occluder.
+        MockWindow { id: 4, rect: .Some(rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }), class_name: "Progman" },
+        // 5: Topmost valid window above foreground (left region).
+        MockWindow { id: 5, rect: .Some(rika.Rect { x: 50, y: 300, width: 400, height: 300 }) },
+        // 6: Disabled window covering x=[500..900] — NOT a sit candidate, but DOES occlude below.
+        MockWindow { id: 6, rect: .Some(rika.Rect { x: 500, y: 280, width: 400, height: 300 }), style: WS_DISABLED },
+        // 7: Transparent window covering x=[1000..1400] — NOT an occluder for windows below.
+        MockWindow { id: 7, rect: .Some(rika.Rect { x: 1000, y: 280, width: 400, height: 300 }), ex_style: WS_EX_TRANSPARENT },
+        // 8: Foreground valid window (below #5 in Z-order, must still be placed at index 0).
+        MockWindow { id: 8, rect: .Some(rika.Rect { x: 1450, y: 300, width: 400, height: 300 }) },
+        // 9: Occluded by disabled window #6 at center (700, 304) — must be rejected.
+        MockWindow { id: 9, rect: .Some(rika.Rect { x: 500, y: 300, width: 400, height: 300 }) },
+        // 10: Beneath transparent window #7 — must NOT be occluded by #7, so accepted.
+        MockWindow { id: 10, rect: .Some(rika.Rect { x: 1000, y: 300, width: 400, height: 300 }) },
+    ]
+    let above_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(windows, 8, above_calls.share()) } {
+        let found = find_sit_candidates_in(555, work, 1.0)
+        assert found.len() == 4
+        assert found[0].id == 8
+        assert found[1].id == 5
+        assert found[2].id == 7
+        assert found[3].id == 10
+    }
+    assert atomic_take(move above_calls) == 0
+}
+
+test "find_sit_candidates caps at 12 and promotes foreground even when 12 valid windows sit above it" {
+    let work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+    let windows: Vec<MockWindow> = Vec.with_capacity(14)
+    for i in 1u64..=14u64 {
+        let idx = (i - 1).to_i32()
+        let col = idx % 5
+        let row = idx / 5
+        windows.push(MockWindow {
+            id: i
+            rect: .Some(rika.Rect { x: col * 350, y: 200 + row * 100, width: 300, height: 80 })
+        })
+    }
+    let above_calls = std.sync.Shared.new_atomic<u64>(0)
+    provide { Desktop.Mock(windows, 13, above_calls.share()) } {
+        let found = find_sit_candidates_in(0, work, 1.0)
+        assert found.len() == 12
+        assert found[0].id == 13
+        assert found[1].id == 1
+        assert found[11].id == 11
+    }
+    assert atomic_take(move above_calls) == 0
+}

@@ -1,6 +1,6 @@
 // Party: an aurora dress over tulle, with petals of ice at the waist, puffed sleeves, long gloves, a crown of crystals and a great bow behind.
 import { add, along, clamp, cross, dome, inside, lerp, mix, mixSkins, mul, rgb, sheet, smooth, svg, unit } from "../pano.mjs";
-import { AQUA, GOLDEN, JEWEL, METAL, RIBBON, cord, crystal as flake, fold, gem, ink, line, piping, ribbonPaint, setting, softBow, steps } from "../enfeites.mjs";
+import { AQUA, GOLDEN, JEWEL, METAL, RIBBON, cord, crystal as flake, fold, gem, ink, line, piping, ribbonPaint, setting, softBow, steps, swingingBow } from "../enfeites.mjs";
 
 const { PI, sin, cos, min, max, abs, round } = Math;
 // Two flat tones of each cloth and the colour of its lines.
@@ -11,6 +11,9 @@ const DUSK = { lit: "#6c5fc6", shade: "#4d429c", ink: "#28205e" };
 export default async function festa(kit) {
   const { sharp, chest, trunk, measure, spineZ, top, HIPS, waistRing, ringAt, skirtPoint, skirtSkin, sleeve, armAt, direction, calf, crown, HEAD, ribbons, keepAt, picture } = kit;
   const parts = [];
+  const bones = [];
+  const springs = [];
+  const rig = { bone: (name, parent, at) => (bones.push({ name, parent, at }), name), springs };
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
   const outward = (p) => [p[0], 0, p[2]];
 
@@ -62,7 +65,7 @@ export default async function festa(kit) {
   // The great bow behind; its long ends swing with the skirt.
   const knot = [0, 0.992, 0.034 - ringAt(waistRing, PI) - 0.024];
   {
-    const { cloth, cords } = softBow({ centre: knot, normal: [0, 0.12, -1], up: [0, 1, 0], size: 0.150, skin: [[HIPS, 1]], boxes: RIBBON, piped: 0.0016, rise: 0.08 });
+    const { cloth, cords } = softBow({ centre: knot, normal: [0, 0.12, -1], up: [0, 1, 0], size: 0.150, skin: [[HIPS, 1]], boxes: RIBBON, piped: 0.0016, rise: 0.08, loops: swingingBow(rig, "Trim_Back", HIPS, [[HIPS, 1]], [0, 0, -1]).loops });
     wear(cloth, "Ribbon");
     wear(cords, "Gilt");
   }
@@ -127,7 +130,7 @@ export default async function festa(kit) {
   wear({ ...legs, uv: legs.uv.map(([u, v]) => [u * 0.24, 0.6 + v * 0.35]) }, "Stockings");
 
   return {
-    parts, lap: { way: [0.165, 0.25], from: 0.045, to: 0.28 },
+    parts, bones, springs, lap: { way: [0.165, 0.25], from: 0.045, to: 0.28 },
     wear: {
       ...keepAt("flower", "back", "plait"),
       Body: [{ keep: ([x, y]) => y > 1.262 && abs(x) < 0.058 }, { keep: ([x, y]) => y > 1.19 && y < 1.29 && abs(x) > 0.045 && abs(x) < 0.12, as: "Veil" }, { keep: ([x]) => abs(x) > 0.5, as: "Hands" }, { keep: ([x, y]) => abs(x) < 0.25 && y < 0.99, as: "Stockings" }],

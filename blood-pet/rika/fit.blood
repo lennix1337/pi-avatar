@@ -3,7 +3,7 @@
 namespace rika.vrm
 
 /// Bones of cloth: the clothes bring their own, whatever she has by that name.
-priv fn is_cloth(name: str) -> bool { name.contains("Skirt") || name.starts_with("Sleeve_") || name.starts_with("Lap") || name.starts_with("Tail_") }
+priv fn is_cloth(name: str) -> bool { name.contains("Skirt") || name.starts_with("Sleeve_") || name.starts_with("Lap") || name.starts_with("Tail_") || name.starts_with("Trim_") }
 
 priv fn named(all: [str], name: str) -> Option<u32> {
     for i in 0..all.len() { if all[i] == name { return .Some(i.to_u32()) } }
