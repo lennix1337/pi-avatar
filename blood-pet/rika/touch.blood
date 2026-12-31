@@ -623,7 +623,7 @@ pub fn undo(mut s: rika.live.State, w: rika.live.Wires, reply: Option<u64>) -> R
     let j: Job = match d.what {
         .Shape(rect, max, home) => {
             let back = job(d.win, .AsBefore, seen, rect, if max { .Max } else { .Stay })
-            back.home = home
+            back.home = if max { home } else { plain(s, d.win, seen) }
             back
         }
         .Zoomed(steps, by_keys) => {
@@ -703,7 +703,9 @@ pub fn hurry(mut s: rika.live.State, w: rika.live.Wires) needs { rika.win32.Sys,
             went(mut s, w, mut j, ok)
         }
     } else if !j.ended {
-        if j.loose && !j.loosed { loosen(mut s, j, j.to) } else if j.from != j.to { place(mut s, j, j.to) }
+        // The browser itself fills the screen with F11: moved first, it would come back out of it at that size.
+        let there = if j.end == .F11 { j.from } else { j.to }
+        if j.loose && !j.loosed { loosen(mut s, j, there) } else if j.from != there { place(mut s, j, there) }
         let ok = finish(mut s, j)
         if !j.sent { went(mut s, w, mut j, ok) }
     }
@@ -718,7 +720,7 @@ pub fn stop(mut s: rika.live.State, w: rika.live.Wires, back: bool) needs { Sys 
     s.stream.keeps = .None
     let changed = j.loosed || j.sent
     if back && changed && !j.order.turns_page() {
-        if !j.undoes { revert(mut s, j) }
+        revert(mut s, j)
     } else if changed {
         keep(mut s, j)
     }
@@ -726,9 +728,10 @@ pub fn stop(mut s: rika.live.State, w: rika.live.Wires, back: bool) needs { Sys 
     s.blender.free.end()
 }
 
-/// Esc twice while she is at it: the window as it was, with what `j` would have offered to put back.
+/// Esc twice while she is at it: the window as it was, with what `j` would have offered to put back. One that puts back
+/// itself offers nothing: it goes to where that began.
 priv fn revert(mut s: rika.live.State, j: Job) needs { Sys } {
-    let .Some(what) = j.what else { return }
+    let what: Undid = if j.what is .Some(u) { u } else if j.end is .Stay | .Max { .Shape(j.from, j.loose, j.home) } else { return }
     let again = j
     match what {
         .Shape(rect, max, home) => {
