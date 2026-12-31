@@ -495,11 +495,15 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                             tip = head.add(stays.lerp(tip, goes).sub(head).unit_or(axis).scale(length))
                         }
                     }
-                    // Last, so that nothing puts it back: on her clothes and beside the other sleeve. What lies there is still.
+                    // Last, so that nothing puts it back: on her clothes and beside the other sleeve. It holds there as it does on her arm.
                     if solid.is_there {
                         let free = tip
                         tip = draped(solid, st.now, j, turns[j.limb.to_u64()].turn(j.side), head, axis, length, tip)
-                        if tip.sub(free).len2() > 0.0000000001 { speed = ZERO }
+                        if tip.sub(free).len2() > 0.0000000001 {
+                            speed = ZERO
+                            let stays = head.add(at.add(arm.turn(st.from[k])).sub(head).unit_or(axis).scale(length))
+                            if steps > 0 && !fresh && tip.far(stays) < HOLDS.0 * scale { tip = stays }
+                        }
                     }
                     st.from[k] = arm.inv().turn(tip.sub(at))
                 }
