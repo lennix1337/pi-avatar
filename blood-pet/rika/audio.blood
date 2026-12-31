@@ -53,11 +53,6 @@ enum Command {
     Reopen
 }
 
-enum MicOrder {
-    Open(bool)
-    Reopen
-}
-
 @derive(Copy, Eq)
 pub enum Mic { Off, On, Failed }
 
@@ -79,13 +74,15 @@ pub struct Devices {
 pub struct Link {
     priv commands: std.sync.Channel<Command>
     priv now: std.sync.Mutex<Option<Playing>>
-    priv wanted: std.sync.Channel<MicOrder>
+    priv wanted: std.sync.Channel<()>
     /// Since when he holds the talk key, and whether the microphone was already open: then it stays open after.
     priv held: std.sync.Mutex<Option<(u64, bool)>>
     priv mic: std.sync.Atomic<u32>
     priv mode: std.sync.Atomic<u32>
     priv saved_mic: std.sync.Atomic<bool>
     priv want_open: std.sync.Atomic<bool>
+    /// The wake channel can coalesce notifications; a reopen request must survive that.
+    priv reopen_mic: std.sync.Atomic<bool>
     priv muted: std.sync.Atomic<bool>
     /// Voice volume in thousandths (0..1000) and the last non-zero level to restore on unmute.
     priv volume_pct: std.sync.Atomic<u32>
@@ -116,6 +113,7 @@ pub fn Link.new() -> Link {
         mode: std.sync.Atomic.new(0)
         saved_mic: std.sync.Atomic.new(false)
         want_open: std.sync.Atomic.new(false)
+        reopen_mic: std.sync.Atomic.new(false)
         muted: std.sync.Atomic.new(false)
         volume_pct: std.sync.Atomic.new(1000)
         last_audible: std.sync.Atomic.new(1000)
@@ -140,7 +138,7 @@ pub fn Link.stop(l: Link) needs { Sys } {
 /// After both threads left.
 pub fn Link.release(move l: Link) {
     let Link {
-        commands, now, wanted, held, mic: _, mode: _, saved_mic: _, want_open: _, muted: _, volume_pct: _, last_audible: _,
+        commands, now, wanted, held, mic: _, mode: _, saved_mic: _, want_open: _, reopen_mic: _, muted: _, volume_pct: _, last_audible: _,
         mic_device, speaker_device, mic_error, devices, heard: _, loudest: _, level: _, sounded: _,
     } = l
     std.sync.Channel.release(move commands)
@@ -303,7 +301,8 @@ pub fn set_mic_device(l: Link, id: str) needs { Sys } {
     set_mic_error(l, "")
     if (mode(l) is .Connected) && mic(l) != .Off {
         set_mic(l, .On)
-        let _ = l.wanted.try_send(.Reopen)
+        l.reopen_mic.store(true, .Release)
+        let _ = l.wanted.try_send(())
         Sys.in_wake()
     }
 }
@@ -322,7 +321,8 @@ pub fn retry_mic(l: Link) needs { Sys } {
     set_mic(l, .On)
     l.level.store(0, .Relaxed)
     sounded(l)
-    let _ = l.wanted.try_send(.Reopen)
+    l.reopen_mic.store(true, .Release)
+    let _ = l.wanted.try_send(())
     Sys.in_wake()
 }
 
@@ -498,7 +498,8 @@ pub fn set_mode(l: Link, next: rika.companion.Mode) needs { Sys } {
         set_mic_error(l, "")
         set_mic(l, .Off)
         l.level.store(0, .Relaxed)
-        let _ = l.wanted.try_send(.Open(false))
+        l.reopen_mic.store(true, .Release)
+        let _ = l.wanted.try_send(())
         Sys.in_wake()
     }
 }
@@ -511,7 +512,7 @@ pub fn open_mic(l: Link, on: bool) needs { Sys } {
     if !on { set_mic_error(l, "") }
     l.level.store(0, .Relaxed)
     sounded(l)
-    let _ = l.wanted.try_send(.Open(on))
+    let _ = l.wanted.try_send(())
     Sys.in_wake()
 }
 
@@ -617,6 +618,7 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
     loop {
         let online = rika.companion.connected(net) && (mode(l) is .Connected)
         let want = online && l.want_open.load(.Relaxed)
+        let reopen = l.reopen_mic.swap(false, .AcqRel)
         if !want && open {
             Sys.in_close()
             open = false
@@ -624,6 +626,9 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
             l.level.store(0, .Relaxed)
             if online { rika.companion.send(net, rika.protocol.mic_off_line()) }
             else { set_mic(l, .Off) }
+        } else if reopen && open {
+            Sys.in_close()
+            open = false
         }
         if want && !open {
             if Sys.in_open(std.bytes.of_str(mic_device(l))) != 0 {
@@ -646,15 +651,11 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
         }
         if open {
             Sys.in_wait(100)
-            if rika.companion.connected(net) && (mode(l) is .Connected) && l.want_open.load(.Relaxed) {
+            if rika.companion.connected(net) && (mode(l) is .Connected) && l.want_open.load(.Relaxed) && !l.reopen_mic.load(.Acquire) {
                 forward(l, net, mut gate, mut waiting)
             }
             match l.wanted.try_recv() {
-                .Ok(.Open(_)) => {}
-                .Ok(.Reopen) => {
-                    Sys.in_close()
-                    open = false
-                }
+                .Ok(_) => {}
                 .Err(.Closed) => break
                 .Err(.Empty) => {
                     if !rika.companion.connected(net) || !(mode(l) is .Connected) || !l.want_open.load(.Relaxed) { continue }
@@ -677,8 +678,8 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
                 .Err(.Closed) => break
             }
         } else {
-            let asked = try { Option.Some(l.wanted.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<MicOrder>.None }
-            if asked is .None { break }
+            let awake = try { l.wanted.recv()?; true } catch { std.sync.ChannelClosed { .. } => false }
+            if !awake { break }
         }
     }
     if open { Sys.in_close() }
