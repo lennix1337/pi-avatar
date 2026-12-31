@@ -7,6 +7,8 @@ pub struct Pose {
     pub hips: V3 = V3 {}
     /// How much each hand, left and right, is where something put it: that arm stays as it is told.
     pub placed: [f32; 2] = [0.0; 2]
+    /// How much her fingers hold her skirt: it goes with them.
+    pub grips: f32 = 0.0
 }
 
 namespace rika.vrm
@@ -240,6 +242,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     let hips = m.bones[0].node
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
     let solid = m.body.stand(m, out.scratch)
+    if live.clip is .Some(c) { solid.grips = c.grips }
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
     if solid.is_there { m.lay(solid, out.hair, out.scratch.world, mut out.under) }
     m.finish_frame(mut out)

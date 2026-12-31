@@ -875,6 +875,8 @@ pub struct Solid {
     /// Her arms are near enough for her sleeves to touch.
     meet: bool = false
     pub is_there: bool = false
+    /// How much her fingers hold her skirt.
+    pub grips: f32 = 0.0
 }
 
 pub fn Shape.stand(b: Shape, m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> Solid {
@@ -946,6 +948,9 @@ priv fn Shape.sleeved(b: Shape, half: u64, t: f32) -> f32 {
     let (one, two) = (b.sleeve[half * PLACES + i], b.sleeve[half * PLACES + i + 1])
     one + (two - one) * (u - i.to_f32())
 }
+
+/// Where the fingers of a hand meet its thumb.
+pub fn Solid.pinch(s: Solid, side: u64) -> rika.V3 { s.arms[side][3].lerp(s.arms[side][4], 0.6) }
 
 /// Where a lock of hair ends up: on what she wears, over her sleeves and her hands, never in them. `behind`: for what hangs behind her, the way that is; an arm
 /// that moves into it slides under it, and does not lift it onto her shoulder. ZERO for all others.

@@ -173,6 +173,8 @@ pub struct Joint {
     left: f32
     air: (f32, f32)
     spin: f32
+    /// For a skirt: where this place of it is at rest, from her hips.
+    hem: V3 = ZERO
     /// How much of her turn it makes with her.
     turns: f32 = 0.0
 }
@@ -540,6 +542,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
+                if solid.grips > 0.0 && j.spin == SPIN && j.drawn == 0.0 { tip = head.add(s.gripped(k, solid, hips, tip, scale).sub(head).unit_or(axis).scale(length)) }
                 if j.drawn > 0.0 && st.sleeves.len() > 0 {
                     let off = off_sleeves(st.sleeves, tip, scale, if j.front { front.scale(-1.0) } else { ZERO })
                     tip = head.add(off.sub(head).unit_or(axis).scale(length))
@@ -551,7 +554,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = held_in(head, axis, tip, std.f32.max(j.bend, OVER_BEND), length)
                 } else {
                     // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
-                    let most = j.bend
+                    let most = j.bend + (if j.spin == SPIN { solid.grips * 0.6 } else { 0.0 })
                     if j.limb != NONE {
                         let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
                         most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
@@ -654,6 +657,27 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         turns[l.node.to_u64()] = turn
         world[l.node.to_u64()] = M4.of(v3(1.0, 1.0, 1.0).scale(world[node].stretch()), turn, from)
     }
+}
+
+/// How far around her fingers the cloth that they hold goes with them, in metres.
+const GRIP_REACH: f32 = 0.26
+
+/// Where a place of her skirt is while her fingers hold it: the nearest of it goes with each hand, and what is around that a part of the way.
+priv fn Springs.gripped(s: Springs, k: u64, solid: rika.body.Solid, hips: (V3, Q), tip: V3, scale: f32) -> V3 {
+    let out = tip
+    let mine = s.joints[k].hem
+    for side in 0..2u64 {
+        let hand = solid.pinch(side)
+        let seen = hips.1.inv().turn(hand.sub(hips.0)).scale(1.0 / scale)
+        // The place of the hem that is under that hand at rest.
+        let best = (9.0f32, ZERO)
+        for j in s.joints { if j.spin == SPIN && j.drawn == 0.0 && j.hem.x * seen.x > 0.0 { if j.hem.y < best.1.y - 0.02 || (j.hem.y < best.1.y + 0.02 && level(j.hem.sub(seen)).length() < best.0) { best = (level(j.hem.sub(seen)).length(), j.hem) } } }
+        let near = 1.0 - ramp(mine.far(best.1) / GRIP_REACH)
+        if near == 0.0 { continue }
+        let to = hips.0.add(hips.1.turn(mine.add(seen.sub(best.1).scale(near))).scale(scale))
+        out = out.lerp(to, near * solid.grips)
+    }
+    out
 }
 
 /// The threads of her skirt and of her wide sleeves as they hang now. `world`: her bones.
@@ -967,6 +991,12 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         }
         if cloth { let last = tubes.len() - 1; tubes[last].1 = out.joints.len() }
         if behind { let last = locks.len() - 1; locks[last].1 = out.joints.len() }
+    }
+    for i in 0..out.joints.len() {
+        let j = out.joints[i]
+        if j.spin != SPIN { continue }
+        let hips = carries(nodes, j.node, crown)
+        if hips != NONE { out.joints[i].hem = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, hips, rika.ZERO)) }
     }
     // Her hair behind lies on her train, wherever that hangs.
     for l in locks {
