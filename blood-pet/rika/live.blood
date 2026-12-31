@@ -1054,8 +1054,12 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         }
         .Heard(text) => {
             s.card.heard = .Some(text.clone())
+            let line = std.text.lower(text)
+            // Her name alone already rang.
+            let named = match line.trim() { "rika" | "rika." | "rika," | "rika!" | "rika?" | "rika..." => true, _ => false }
+            if !s.headless && !s.test_instance && !named { rika.audio.got(w.voice) }
             // Called by her name, she comes.
-            if std.text.lower(text).contains("rika") { s.come_to_cursor() }
+            if line.contains("rika") { s.come_to_cursor() }
         }
         .Board(board) => {
             let (before, said) = if s.card.board is .Some(b) { (waiting(b), b.said.clone()) } else { (0u32, "") }

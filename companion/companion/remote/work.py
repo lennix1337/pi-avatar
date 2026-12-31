@@ -18,7 +18,7 @@ from ..brain.initiative import Trigger, line_key
 from ..brain.vida import happened
 from .crew import Crew
 from .diary import Diary
-from .instant import NO_BODY, SIZE_HOW, WHO, WINDOW_HOW
+from .instant import body_order, NO_BODY, SIZE_HOW, WHO, WINDOW_HOW
 
 log = logging.getLogger("companion.work")
 POLL_S = 2.0
@@ -207,6 +207,15 @@ class Work:
     def begin_turn(self) -> None:
         self._turn += 1
         self._sent = set()
+
+    async def obeyed(self, his: str) -> str | None:
+        """A plain order for her body is done before the model is asked. What the model is told about it, or nothing when it was none or did not work."""
+        what = body_order(his) if self.instant else ""
+        why = await self.instant.trick(what) if what else None
+        if not what or (why and "já estou" not in why):
+            return None
+        self._sent.add("magia")
+        return f"o seu corpo já está fazendo o que ele acabou de pedir (`{what}`): responda só com uma frase curta, sem a etiqueta"
 
     async def command(self, name: str, arg: str, his: str) -> str | None:
         """Executa uma etiqueta da resposta dela. Devolve a frase a dizer quando não deu certo. `his`: a fala dele, sem mudar nada."""

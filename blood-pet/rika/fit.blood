@@ -85,6 +85,33 @@ pub fn VrmModel.fit_on(mut m: VrmModel, her: VrmModel) {
 /// Pictures of the clothes are numbered after any that a file of hers can have.
 const THEIRS: u64 = 100_000
 
+/// Only the points that some triangle uses: the others would still count for how tall she is.
+priv fn VrmPart.keep_used(mut p: VrmPart) {
+    let to: Vec<u32> = Vec.filled(p.vertices.len(), rika.NONE)
+    let kept: Vec<VrmVertex> = []
+    for t in 0..p.indices.len() {
+        let i = p.indices[t].to_u64()
+        if to[i] == rika.NONE {
+            to[i] = kept.len().to_u32()
+            kept.push(p.vertices[i])
+        }
+        p.indices[t] = to[i]
+    }
+    p.vertices = kept
+    for d in mut p.morphs {
+        let at: Vec<u32> = []
+        let by: Vec<rika.V3> = []
+        for k in 0..d.at.len() {
+            let i = to[d.at[k].to_u64()]
+            if i == rika.NONE { continue }
+            at.push(i)
+            by.push(d.by[k])
+        }
+        d.at = at
+        d.by = by
+    }
+}
+
 /// She puts them on. What sat on the head of another stays behind: it was made around other hair.
 pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } {
     let head = c.bones[HEAD].node
@@ -169,6 +196,7 @@ pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } 
         let theirs = if c.skin is .Some(s) { p.material == s } else { false }
         p.material = if theirs { m.skin ?? 0 } else { p.material + first_material }
         p.skin += first_skin
+        p.keep_used()
         p.node = 0
         m.parts.push(p)
     }

@@ -657,7 +657,7 @@ fn instant_sound(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str ne
 /// A feat of the body that he asked for.
 fn instant_trick(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str needs { World } fails { Stopped } {
     let name = match lower(trimmed(arg)) {
-        "subir" => "up", "descer" => "down", "soldados" => "soldiers", "coluna" => "pillar", "degraus" => "steps", "patins" => "skate", "rampa" => "ramp", "espiritos" | "espíritos" => "spirits", "brincar" => "snowball"
+        "deitar" => "bed", "levantar" => "wake", "subir" => "up", "descer" => "down", "soldados" => "soldiers", "coluna" => "pillar", "degraus" => "steps", "patins" => "skate", "rampa" => "ramp", "espiritos" | "espíritos" => "spirits", "brincar" => "snowball"
         "morcegos" => "bats", "lua" => "moon", "foice" => "scythe", "aurora" => "aurora", "boneco" => "snowman", "castelo" => "castle", _ => ""
     }
     if name.is_empty() { return "[confused] Essa magia eu não conheço." }
@@ -668,11 +668,24 @@ fn instant_trick(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str ne
         "sem janela" => "[confused] Não tem janela solta para eu subir. Diminui uma?"
         "já em cima" => "[teasing] Ué, eu já estou em cima."
         "já no chão" => "[teasing] Mas eu já estou no chão."
+        "já deitada" => "[sleepy] Mas eu já estou deitada..."
+        "já de pé" => "[teasing] Ué, eu já estou de pé."
         "no modo grande" => "[embarrassed] Desse tamanho não dá. Me deixa pequena?"
         "agora não" => "[embarrassed] Agora não consigo, me solta primeiro."
         "outra personagem" => "[teasing] Essa magia não é minha. É da outra."
         _ => NO_BODY
     }
+}
+/// A plain order for her body is done before the model is asked. What it is told about it, or nothing when it was none or did not work: then the
+/// answer orders it, and says why it cannot.
+pub fn obeyed(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) -> str needs { World } fails { Stopped } {
+    let what = a.rules.body_order(his)
+    if what.is_empty() { return "" }
+    let why = instant_trick(a, st, me, what)?
+    if !why.is_empty() && !why.contains("já estou") { return "" }
+    locked(a, st) { mut s => s.work.sent.push("magia") }
+    note("companion", "obedeceu na hora: $what")
+    "o seu corpo já está fazendo o que ele acabou de pedir (`$what`): responda só com uma frase curta, sem a etiqueta"
 }
 /// The window he is in.
 fn instant_window(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str needs { World } fails { Stopped } {

@@ -12,12 +12,41 @@ MEDIA = {"pausar": "pause", "tocar": "play", "proxima": "next", "próxima": "nex
 NOTHING_PLAYS = "[confused] Ué, não achei nada tocando aqui."
 NO_PET = "[confused] Não alcancei o som do seu PC agora."
 NO_BODY = "[embarrassed] Isso eu só faço solta na sua área de trabalho."
-TRICKS = {"subir": "up", "descer": "down", "soldados": "soldiers", "coluna": "pillar", "degraus": "steps", "patins": "skate", "rampa": "ramp", "espiritos": "spirits", "espíritos": "spirits", "brincar": "snowball",
+TRICKS = {"deitar": "bed", "levantar": "wake", "subir": "up", "descer": "down", "soldados": "soldiers", "coluna": "pillar", "degraus": "steps", "patins": "skate", "rampa": "ramp", "espiritos": "spirits", "espíritos": "spirits", "brincar": "snowball",
           "morcegos": "bats", "lua": "moon", "foice": "scythe", "aurora": "aurora", "boneco": "snowman", "castelo": "castle"}
 # O que o pet responde quando não dá, e o que ela diz no lugar.
 WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminui uma?", "já em cima": "[teasing] Ué, eu já estou em cima.", "já no chão": "[teasing] Mas eu já estou no chão.",
+           "já deitada": "[sleepy] Mas eu já estou deitada...", "já de pé": "[teasing] Ué, eu já estou de pé.",
            "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
            "outra personagem": "[teasing] Essa magia não é minha. É da outra."}
+_BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz|fa[çc]a|fazer|usa|use|usar|chama|chame|chamar|mostra|mostre|mostrar|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
+           r"|d[aeo]s?|teus?|tuas?|seus?|suas?|magia)\W+)*")
+_AFTER = r"(?:\W+(?:agora|j[áa]|a[íi]|l[áa]|logo|de novo|por favor|pra mim|vai|ent[ãa]o|rika|um pouco|um pouquinho))*\W*$"
+_BED = r"(?:cama|caix[ãa]o)"
+# What her body does the moment he says it, before the model: the whole line has to be the order.
+ORDERS = [(re.compile(f"{_BEFORE}(?:{what}){_AFTER}", re.IGNORECASE), name) for what, name in (
+    (rf"(?:(?:se )?deit(?:a|e|ar)|dorm(?:e|ir)|nanar)(?: (?:n|pr)[ao] (?:tua |sua |teu |seu )?{_BED})?|(?:pr[ao] (?:a |o )?(?:tua |sua |teu |seu )?)?{_BED}", "deitar"),
+    (rf"(?:se )?levant(?:a|e|ar)(?: d[ao] {_BED})?|acord(?:a|e|ar)|sai(?:r)? d[ao] {_BED}", "levantar"),
+    (r"(?:sob(?:e|ir)|pul(?:a|ar)) (?:n[ao]|em|pr[ao]|pra cima d[ao]) (?:uma |minha )?(?:janela|aba)", "subir"),
+    (r"desc(?:e|er)(?: d[ao] (?:janela|aba))?", "descer"),
+    (r"subarus?|soldad(?:o|inho)s?(?: de (?:gelo|sangue))?", "soldados"),
+    (r"patin(?:a|ar|s)|patina[çc][ãa]o", "patins"), ("rampa", "rampa"), ("coluna", "coluna"), ("degraus", "degraus"), ("esp[íi]ritos", "espiritos"),
+    (r"jog(?:a|ar) (?:uma )?bola(?: de neve)?(?: comigo)?|brinc(?:a|ar)(?: comigo)?(?: de bola(?: de neve)?)?", "brincar"),
+    ("morcegos?", "morcegos"), ("lua(?: de sangue)?", "lua"), ("foice", "foice"), ("aurora", "aurora"), ("boneco de neve", "boneco"), ("castelo(?: de gelo)?", "castelo"))]
+
+
+ORDERS.append((re.compile(rf"^\W*(?:(?:rika|rica)\W+(?:(?:vai|vamos|agora|j[áa]|consegue|pode|por favor)\W+)*(?:sob(?:e|ir)|pul(?:a|ar)){_AFTER}|(?:sob(?:e|ir)|pul(?:a|ar))(?:\W+(?:agora|j[áa]|logo))*\W+(?:rika|rica)\W*$)", re.IGNORECASE), "subir"))
+
+
+# "A cama?" is a question; "consegue fazer a lua?" is an order.
+_ASKS = re.compile(r"^(?!.*\b(?:consegue|consegues|pode|podia|poderia|por favor|pra mim|faz|fa[çc]a|mostra|mostre|usa|use|chama|chame|vai|vamos|anda|bora)\b).*\?\W*$", re.IGNORECASE)
+
+
+def body_order(text: str) -> str:
+    text = " ".join(text.split())
+    return "" if _ASKS.search(text) else next((name for rule, name in ORDERS if rule.search(text)), "")
+
+
 # O corpo dela muda a magia: o que o cérebro sabe de cada personagem, a cada fala.
 WHO = {"carmim": ("você está no corpo da Carmim, uma maga de sangue de casaco preto. A sua magia é de sangue, nunca de gelo: a coluna é um jorro, a rampa é um rio, os soldados são ghouls com asas que saem do sangue, "
                   "os espíritos são morcegos, a bola é de sangue, a sua cama é um caixão e o seu assento, um trono. Só suas: `[magia:morcegos]` (você vira um bando de morcegos e reaparece em outro lugar), "

@@ -2,7 +2,31 @@
 namespace cerebro
 
 /// The conversation's expressions, compiled once.
-pub struct Rules { quota: Re, until: Re, greets: Re, digits: Re, pieces: Re, commas: Re, pauses: Re, teach: Re, forget: Re, stop: Re, points: Re, shows: Re, looks: Re, past: Re, part: Re, marks: Re, his: Re, host: Re, ending: Re, app: Re, here: Re, about_games: Re, blip: Re }
+pub struct Rules { quota: Re, until: Re, greets: Re, digits: Re, pieces: Re, commas: Re, pauses: Re, teach: Re, forget: Re, stop: Re, points: Re, shows: Re, looks: Re, past: Re, part: Re, marks: Re, his: Re, host: Re, ending: Re, app: Re, here: Re, about_games: Re, blip: Re, orders: Vec<(Re, str)>, asks: Re, spaces: Re }
+/// What her body does the moment he says it, before the model: the whole line has to be the order. The names are those of `[magia:]`.
+fn body_orders() -> Vec<(Re, str)> fails { Broken } {
+    let before = r"(?i)^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz|fa[çc]a|fazer|usa|use|usar|chama|chame|chamar|mostra|mostre|mostrar|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?|d[aeo]s?|teus?|tuas?|seus?|suas?|magia)\W+)*"
+    let after = r"(?:\W+(?:agora|j[áa]|a[íi]|l[áa]|logo|de novo|por favor|pra mim|vai|ent[ãa]o|rika|um pouco|um pouquinho))*\W*$"
+    let bed = r"(?:cama|caix[ãa]o)"
+    let out: Vec<(Re, str)> = []
+    for (what, name) in [
+        ("(?:(?:se )?deit(?:a|e|ar)|dorm(?:e|ir)|nanar)(?: (?:n|pr)[ao] (?:tua |sua |teu |seu )?$bed)?|(?:pr[ao] (?:a |o )?(?:tua |sua |teu |seu )?)?$bed", "deitar"),
+        ("(?:se )?levant(?:a|e|ar)(?: d[ao] $bed)?|acord(?:a|e|ar)|sai(?:r)? d[ao] $bed", "levantar"),
+        (r"(?:sob(?:e|ir)|pul(?:a|ar)) (?:n[ao]|em|pr[ao]|pra cima d[ao]) (?:uma |minha )?(?:janela|aba)", "subir"),
+        (r"desc(?:e|er)(?: d[ao] (?:janela|aba))?", "descer"),
+        (r"(?:subarus?|soldad(?:o|inho)s?(?: de (?:gelo|sangue))?)", "soldados"),
+        (r"(?:patin(?:a|ar|s)|patina[çc][ãa]o)", "patins"), (r"rampa", "rampa"), (r"coluna", "coluna"), (r"degraus", "degraus"), (r"esp[íi]ritos", "espiritos"),
+        (r"jog(?:a|ar) (?:uma )?bola(?: de neve)?(?: comigo)?|brinc(?:a|ar)(?: comigo)?(?: de bola(?: de neve)?)?", "brincar"), (r"morcegos?", "morcegos"), (r"lua(?: de sangue)?", "lua"), (r"foice", "foice"), (r"aurora", "aurora"), (r"boneco de neve", "boneco"), (r"castelo(?: de gelo)?", "castelo")
+    ] { out.push((Re.new("$before(?:$what)$after")?, name.clone())) }
+    out.push((Re.new("(?i)^\\W*(?:(?:rika|rica)\\W+(?:(?:vai|vamos|agora|j[áa]|consegue|pode|por favor)\\W+)*(?:sob(?:e|ir)|pul(?:a|ar))$after|(?:sob(?:e|ir)|pul(?:a|ar))(?:\\W+(?:agora|j[áa]|logo))*\\W+(?:rika|rica)\\W*$$)")?, "subir"))
+    out
+}
+pub fn Rules.body_order(r: Rules, text: str) -> str {
+    let line = r.spaces.replace(text, " ")
+    if r.asks.has(line) { return "" }
+    for o in r.orders { if o.0.has(line) { return o.1.clone() } }
+    ""
+}
 pub fn Rules.new() -> Rules fails { Broken } {
     let voice = "(?:(?:a )?minha voz|(?:o )?meu jeito|(?:como|quando) eu te cham\\w+|a me (?:ouvir|escutar|reconhecer))"
     Rules {
@@ -29,6 +53,10 @@ pub fn Rules.new() -> Rules fails { Broken } {
         here: Re.new(r"^(?:file://.*|https?://(localhost|127\.0\.0\.1)(:\d+)?)$")?
         about_games: Re.new(r"(?i)\b(jog\w*|partida\w*|placar|revanche|ganh\w*|perd\w*|venc\w*|vit[óo]ria|derrota)\b")?
         blip: Re.new(r"(?i)connection|ECONN|socket|overloaded|\b5\d\d\b")?
+        orders: body_orders()?
+        spaces: Re.new(r"\s+")?
+        // "A cama?" is a question; "consegue fazer a lua?" is an order.
+        asks: Re.new(r"(?i)^(?!.*\b(?:consegue|consegues|pode|podia|poderia|por favor|pra mim|faz|fa[çc]a|mostra|mostre|usa|use|chama|chame|vai|vamos|anda|bora)\b).*\?\W*$")?
     }
 }
 

@@ -108,6 +108,9 @@ pub enum Trick {
     /// Onto a window, any way.
     Up
     Down
+    /// Into her bed, and out of it.
+    Bed
+    Wake
     /// Her soldiers of ice: they take her up, catch her on the way down, or just come.
     Soldiers
     Pillar
@@ -145,6 +148,8 @@ pub fn Trick.read(name: str) -> Option<Trick> {
     match name {
         "up" => .Some(.Up)
         "down" => .Some(.Down)
+        "bed" => .Some(.Bed)
+        "wake" => .Some(.Wake)
         "soldiers" => .Some(.Soldiers)
         "pillar" => .Some(.Pillar)
         "steps" => .Some(.Steps)
@@ -454,6 +459,8 @@ pub struct PetStateMachine {
     priv seat_wait: f32 = 0.0
     /// Where her bed is or was: in the right corner?
     priv bed: bool = true
+    /// He sent her there: talk does not keep her up, and she stays until he touches her or asks for something else.
+    priv sent: bool = false
     priv candidate_window: Option<WindowCandidate> = .None
     /// What he asked for, and how much longer she may take.
     priv wish: Option<(Trick, f32)> = .None
@@ -516,12 +523,27 @@ pub fn PetStateMachine.can_move(s: PetStateMachine) -> bool {
 /// He asks for one of her tricks. Says why when she cannot.
 pub fn PetStateMachine.trick(mut s: PetStateMachine, what: Trick) -> Result<(), str> {
     if s.paused || s.dragging || !(s.behavior is .Auto) { return .Err("agora não") }
-    let up = s.surface is .Window
+    let up = s.surface is .Window && !s.on_bed()
     if what.of_blood() is .Some(b) { if b != s.ice.blood { return .Err("outra personagem") } }
     if what is .Up && up { return .Err("já em cima") }
-    if what is .Down && !up { return .Err("já no chão") }
+    if what is .Down && !(s.surface is .Window) { return .Err("já no chão") }
+    if what is .Bed && s.in_bed() {
+        s.sent = true
+        return .Err("já deitada")
+    }
+    if what is .Wake && !s.sent && !(s.mode is .Sleep) { return .Err("já de pé") }
     if what is .Up | .Pillar | .Steps | .Ramp && !up && s.perch(what).is_none() { return .Err("sem janela") }
     s.notify_user_activity()
+    s.wish = .None
+    s.sent = what is .Bed
+    if what is .Bed {
+        if s.can_move() { s.go_to_bed() }
+        return .Ok(())
+    }
+    if what is .Wake {
+        if s.surface is .Taskbar && s.mode is .Sleep { s.rest() } else if s.on_bed() && s.can_move() { s.begin_fall(.Hop) }
+        return .Ok(())
+    }
     s.wish = .Some((what, WISH_SEC))
     s.pursue()
     .Ok(())
@@ -754,8 +776,8 @@ pub fn PetStateMachine.arrive(mut s: PetStateMachine) {
 pub fn PetStateMachine.set_calm(mut s: PetStateMachine, calm: bool) { s.calm = calm }
 
 pub fn PetStateMachine.set_hold(mut s: PetStateMachine, hold: bool) {
-    s.hold = hold
-    if !hold || !(s.behavior is .Auto) { return }
+    s.hold = hold && !s.sent
+    if !s.hold || !(s.behavior is .Auto) { return }
     s.notify_user_activity()
     if s.walk.is_some() {
         if !s.called { s.stop_walking() }
@@ -1019,7 +1041,7 @@ pub fn PetStateMachine.approach(mut s: PetStateMachine, thing: rika.Rect, touch:
 
 /// He calls: she comes running along the floor, and stops short of `x`.
 pub fn PetStateMachine.come_to(mut s: PetStateMachine, x: f32) {
-    if !(s.behavior is .Auto) || !(s.surface is .Taskbar) || s.dragging || s.paused || !(s.mode is .Idle | .Walk | .Wave | .Stretch | .Sleep) { return }
+    if s.sent || !(s.behavior is .Auto) || !(s.surface is .Taskbar) || s.dragging || s.paused || !(s.mode is .Idle | .Walk | .Wave | .Stretch | .Sleep) { return }
     let away: f32 = x - s.anchor().0
     let far: f32 = away.abs() - 150.0 * s.scale.to_f32()
     if far > 260.0 * s.scale.to_f32() {
@@ -1709,6 +1731,10 @@ priv fn PetStateMachine.pick_next_mode(mut s: PetStateMachine) {
             if s.mode is .Walk { return }
         }
     }
+    if s.sent {
+        s.go_to_bed()
+        return
+    }
     if s.seat is .Some(seat) {
         s.notify_user_activity()
         if s.surface is .Taskbar && s.seat_wait <= 0.0 { s.begin_climb_to_window(seat) } else { s.rest() }
@@ -1878,6 +1904,7 @@ pub fn PetStateMachine.is_paused(s: PetStateMachine) -> bool { s.paused }
 /// His click on her. True when she stops for it and can answer.
 pub fn PetStateMachine.on_click(mut s: PetStateMachine) -> bool {
     if s.paused || s.dragging || !(s.behavior is .Auto) { return false }
+    s.sent = false
     s.notify_user_activity()
     if s.airborne() { return false }
     if s.surface is .Window { s.enter_mode(.Sit, 4.5) } else { s.enter_mode(.Idle, 4.0) }
@@ -1887,6 +1914,7 @@ pub fn PetStateMachine.on_click(mut s: PetStateMachine) -> bool {
 
 pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
     if s.paused || s.dragging || !(s.behavior is .Auto) { return }
+    s.sent = false
     s.notify_user_activity()
     if s.mode is .Sleep {
         if s.surface is .Window { s.enter_mode(.Sit, 4.5) } else { s.enter_mode(.Idle, 3.0) }
@@ -1899,6 +1927,7 @@ pub fn PetStateMachine.on_petting(mut s: PetStateMachine) {
 
 pub fn PetStateMachine.start_drag(mut s: PetStateMachine, screen_x: f32, screen_y: f32) {
     s.notify_user_activity()
+    s.sent = false
     s.dragging = true
     s.drag_offset = (screen_x - s.x, screen_y - s.y)
     s.last_drag_x = .Some(screen_x)
@@ -2133,7 +2162,7 @@ priv fn PetStateMachine.end_stunt(mut s: PetStateMachine) {
         return
     }
     s.y = sit_window_y(win.rect, s.scale).to_f32()
-    s.enter_mode(.Sit, 4.5)
+    s.enter_mode(.Sit, if s.sent { 0.8 } else { 4.5 })
     if win.id == SEAT || win.id == BED { return }
     let often: f32 = if s.last_ice != "" && s.last_ice == s.last_climb { 0.8 } else { 0.2 }
     if s.rng.next_f32() < often {
