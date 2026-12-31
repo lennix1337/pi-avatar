@@ -244,6 +244,17 @@ float reached(float3 at, float3 n, float away, float wide) {
     float4 p = mul(light, float4(at + n * away + key_way() * 0.002, 1));
     float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     float size, h; light_map.GetDimensions(size, h);
+    if (wide <= 1) {
+        // Five by five looks a point apart touch six by six points: nine reads of four, with the weight each point has in all of them.
+        float2 q = uv * size - 0.5, f = frac(q), c = (floor(q) + 1) / size;
+        float3 xa = float3(1 - f.x, 3 - f.x, 1 + f.x), xb = float3(2 - f.x, 2 + f.x, f.x), ya = float3(1 - f.y, 3 - f.y, 1 + f.y), yb = float3(2 - f.y, 2 + f.y, f.y);
+        float s = 0;
+        [unroll] for (int j = 0; j < 3; j++) [unroll] for (int i = 0; i < 3; i++) {
+            float4 g = light_map.GatherCmpRed(nearer, c + float2(i * 2 - 2, j * 2 - 2) / size, p.z);
+            s += (g.w * xa[i] + g.z * xb[i]) * ya[j] + (g.x * xa[i] + g.y * xb[i]) * yb[j];
+        }
+        return smoothstep(0.36, 0.64, s / 81);
+    }
     // Looks far apart would leave steps in the edge: a wide one takes more of them.
     int r = wide > 4 ? 5 : 2;
     float sum = 0, all = (r + 1) * (r + 1), apart = wide * 2 / r / size;

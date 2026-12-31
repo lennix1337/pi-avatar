@@ -94,24 +94,37 @@ fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika
     // Her hair takes at most a tenth of a second at a time: so the picture does not depend on how fast this computer is.
     std.tasks.sleep(std.time.millis(110)) catch { _ => {} }
     let _ = r.render(mut s, w.lib, w.clothes)
-    if c.measure_secs is .Some(n) { soak(mut s, w, mut r, n * 60) }
+    if c.measure_secs is .Some(n) { soak(c, mut s, w, mut r, n * 60) }
     let px: Vec<u8> = Vec.filled((pw * ph * 4).to_u64(), 0u8)
     if rika.Host.read(mut px[0..px.len()]) == 0 || rika.ui.Paint.png(std.bytes.of_str(c.snap ?? ""), pw, ph, px) == 0 { std.sys.Stdio.eprintln("the picture was not written") }
 }
 
+/// Something happens to her every ten seconds: she changes size, speaks, makes a gesture.
+priv fn event(mut s: rika.live.State, w: rika.live.Wires, n: u64) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+    if n % 3 == 0 { s.set_big() }
+    let said = if n % 3 == 1 { "{\"t\":\"say\",\"id\":\"s$n\",\"text\":\"Esta é a frase de número $n.\",\"emotion\":\"happy\"}" } else { "{\"t\":\"gesture\",\"name\":\"${["wave", "sip", "clap", "read"][n / 3 % 4]}\"}" }
+    if n % 3 != 0 { if rika.protocol.parse_line(said, w.lib) is .Some(m) { s.conv.handle(m) } }
+}
+
 /// `--snap file --scene name --measure-secs n`: so many seconds of her life as fast as they go, with no window. Ten times on the way it says what a
 /// frame costs, here and on the card, and how much memory she has: what only grows is a leak.
-priv fn soak(mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer, frames: u64) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+priv fn soak(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer, frames: u64) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     let frame: f32 = 1.0 / 60.0
     let gpu: [f64; 7] = [0.0; 7]
     let part = std.num.max<u64>(frames / 10, 1)
     let (moves, draws) = (0u64, 0u64)
     let (allocs, bytes) = (std.perf.heap_allocs(), std.perf.heap_bytes())
     let _ = rika.Host.time(mut gpu)
+    // A scene that is held still stays so.
+    let lives = c.scene == "idle"
+    if lives { s.forced_preview = false }
+    let pictures = rika.around.Pictures {}
     for i in 1..part * 10 + 1 {
+        if lives && i % 600 == 0 { event(mut s, w, i / 600) }
         let began = std.perf.now_ns()
         let _ = s.step_animation(w, frame, i.to_f64() * frame.to_f64())
         let moved = std.perf.now_ns()
+        for one in pictures.update(s, { slot, a, b, px => { let _ = rika.Host.overlay(slot, a.to_u32(), b.to_u32(), px) } }) { let _ = rika.Host.over(one.slot, one.x, one.y, one.w.to_f32(), one.h.to_f32(), one.opacity) }
         r.last_frame = moved - 16_666_667
         let _ = r.render(mut s, w.lib, w.clothes)
         moves += moved - began
@@ -119,7 +132,7 @@ priv fn soak(mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Re
         if i % part != 0 { continue }
         let _ = rika.Host.time(mut gpu)
         let on = std.text.join(["${std.f64.round(x)}" for x in gpu], " ")
-        std.sys.Stdio.eprintln("${i / 60} s: steps ${moves / part / 1000} us, draws ${draws / part / 1000} us, card $on us, private ${rika.win32.Sys.private_bytes() / 1024} KB, card ${rika.Host.memory() / 1024} KB, allocs ${(std.perf.heap_allocs() - allocs) / part}/frame ${(std.perf.heap_bytes() - bytes) / part} B/frame")
+        std.sys.Stdio.eprintln("${i / 60} s: steps ${moves / part / 1000} us, draws ${draws / part / 1000} us, card $on us, memory ${rika.win32.Sys.working_set() / 1048576} MB of ${rika.win32.Sys.private_bytes() / 1048576}, card ${rika.Host.memory() / 1048576} MB, allocs ${(std.perf.heap_allocs() - allocs) / part}/frame ${(std.perf.heap_bytes() - bytes) / part} B/frame")
         moves = 0
         draws = 0
         allocs = std.perf.heap_allocs()
