@@ -133,6 +133,9 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 
 ### Hair
 - First the big shape, then 5 to 9 medium locks that turn in an S, and finally a few thin loose ones.
+- **The back is one mass.** Its broad locks swing as one wave that travels across her, and are cut short of their ends; about thirty small ones that leave it low down make the hem, each at its own height. Few locks that taper from the shoulders are arms, not hair.
+- **It falls from the back of her head like a plumb line** and rests on her shoulder blades, on what she wears at her waist and on her skirt: 3 to 6 cm from the cloth, never drawn as a cone that opens behind her.
+- **Volume** sits beside her jaw (`full` in `crown`, `scripts/figura.mjs`), not on top of her head: more there makes her look big-headed.
 - A lock starts thin, fattens and ends in a point. Unequal widths, tips at different heights.
 - The inner layer is darker and more saturated.
 - Neighboring locks overlap up to the middle and separate only near the tip: the line rises from the gap and dies there.
@@ -151,7 +154,11 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 #### In motion
 A big game simulates hair strand by strand, and that alone costs more than 9 ms per frame. Here a few locks are simulated and many follow them (`blood-pet/rika/springs.blood`; in the panel, `web/src/cabelo.js`):
 - **A lock keeps the drawn curve** (`DRAWN`): each joint aims for the place where it was drawn, not only at the previous joint. Without this, the tip first goes the opposite way.
-- **A lowered head does not bend the hair:** it follows where she looks, not how much she tilts. The back hair lies on her back.
+- **Nothing is a helmet.** The hair on her skull has bones too (`topHair` in `scripts/topo.mjs`, group `HairTop`): twelve short locks around her head, that slide around it and carry the long ones. Each lock of the fringe goes as one, at a pace of its own: that opens the fringe when she moves and closes it when she stops.
+- **A lock bends in one curve.** The weights along a chain are a quadratic spline (`strand` in `scripts/pano.mjs`), and the rows of its mesh are a few millimetres apart. Weights that go in a straight line from bone to bone fold it at each joint.
+- **A lowered head does not bend the hair:** it follows where she looks, not how much she tilts. The back hair hangs plumb and her back stops it; only when she bows low does it go with her back (`LIES`).
+- **What lies on her obeys her body** as the engine measured it with clothes on, not the balls in the file, which are wider than she is.
+- **The lining has its own material** (`behind`): it is drawn a little further away than it is, so that it never comes through the locks over it when they swing apart.
 - **The back locks hold on** to their neighbors (`HairBack`): near the head they move like a sheet, at the tips they spread.
 - **Each back bone has one that arrives later** (`_late`, by 45 to 130 ms). A lock that weighs more on it lags more: still, the hair is one mass; in motion, it splits into strands. Whoever does not know these bones sees all the hair move together.
 - **A wide sleeve pushes the hair:** the engine measures the mouth of the sleeve where it hangs, and the lock passes outside it.

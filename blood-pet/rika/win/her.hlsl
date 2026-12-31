@@ -70,6 +70,8 @@ VsOut vs_main(VsIn v) {
     // Small as she may be, the line keeps most of a pixel.
     if (PASS == PASS_LINE) world.xyz += o.normal * max(ink.w, 1.1 * pixel.x * dot(view_proj[3], world) / length(view_proj[1].xyz));
     o.pos = mul(view_proj, world);
+    // The lining of her hair stays behind the locks that cover it, however they swing.
+    if (kind == KIND_HAIR && spare.y > 0) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * spare.y, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Of her face only the outer edge has a line: the one of her lips and lids is drawn on it.
     if (PASS == PASS_LINE && kind == KIND_FACE) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * 0.012, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Her brows and lashes come forward through the hair that falls over them, and through nothing thicker. Her eyes only through a clear
@@ -172,7 +174,7 @@ float4 shade(VsOut i, bool front) {
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         // Her face is one tone whatever way she turns, as it is drawn: any edge of shade on it reads as a bone. The shade begins at her neck.
-        key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR && spare.x > 0 ? 0.014 : 0.004, max(1, spare.z))); // the hair right under a clear fringe throws no shade on it
+        key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR ? 0.030 : 0.004, max(1, spare.z))); // locks that lie on each other throw no shade on each other: it would fall in patches
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * pixel.y;
@@ -198,7 +200,7 @@ float4 shade(VsOut i, bool front) {
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
         // On what is dark the thread is brighter, or she would sink into a dark desktop.
         float deep = 1.0 - smoothstep(0.02, 0.12, dot(lit, float3(0.3, 0.59, 0.11)));
-        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06) + 0.16 * deep) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
+        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06) + (kind == KIND_HAIR ? 0.05 : 0.16) * deep) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
     }
     if (kind == KIND_EYE) { c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
     if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;

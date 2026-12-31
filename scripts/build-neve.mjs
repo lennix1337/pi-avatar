@@ -5,13 +5,14 @@
 //
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
-import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
 import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
-import { hair, hairPaint } from "./neve/cabelo.mjs";
+import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
 import { cleavage, crown, figure } from "./figura.mjs";
+import { topHair } from "./topo.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -43,14 +44,6 @@ const springs = springsOf(B).filter((s) => s.name !== "Hair" && s.joints.every((
 
 
 // ---------------------------------------------------------------- generated geometry
-function mixSkins(list) {
-  const total = new Map();
-  for (const [skin, weight] of list) for (const [name, w] of skin) total.set(name, (total.get(name) ?? 0) + w * weight);
-  const top = [...total].sort((a, b) => b[1] - a[1]).slice(0, 4);
-  const sum = top.reduce((s, [, w]) => s + w, 0);
-  return top.map(([name, w]) => [name, w / sum]);
-}
-
 const body = partOf(B, /Body_00_SKIN/);
 const bodyPieces = pieces(body).sort((a, b) => b.pos.length - a.pos.length);
 const torso = bodyPieces[0];
@@ -992,6 +985,7 @@ const shared = {
   hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outline: 0.0005, outlineColour: "#8d83ac" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),
   hairBack: material("HairBack", "hair", { ...HAIR, outlineColour: "#7a7098" }),
+  hairLining: material("HairLining", "hair", { ...HAIR, outlineColour: "#7a7098", behind: 0.030 }),
 };
 // Skin that clothes always cover is left out, with a margin at the edges, so that it can never show through.
 const covers = ([x, y, z]) => {
@@ -1022,15 +1016,16 @@ const meshes = [
     ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.flatMap((s) => [s.lining, s.closing]), "sleeveLining"), ...wear(sleeves.map((s) => s.shadow), "wrist"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
-  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
+  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(locks.lining, "hairLining"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
   // Her chest as it is under the clothes, for the outfits that are cut on it. Nothing draws it.
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
+topHair({ bones, springs, head: HEAD, onHead: (theta, y) => { const p = onHead(theta, Math.asin(clamp((y - SKULL[1]) / 0.127)), 0.006); return [p[0], y, p[2]]; }, heights: [1.516, 1.472, 1.424, 1.372], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair_|(A_)?J_Sec_Hair|Ribbon_(Bow|Flower))/.test(name) });
 const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.024, spread: 0.006, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
-const head = crown({ high: 0.8, wide: 0.93, size: 0.94 });
+const head = crown({ high: 0.83, wide: 0.95, size: 0.94, full: 0.026, under: 1.385 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
-for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^Ribbon_(Bow|Flower)/.test(name) || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
+for (const [name, b] of bones) if (/^(Hair|(A_)?J_Sec_Hair)/.test(name) || /^Ribbon_(Bow|Flower)/.test(name) || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, { form, name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });

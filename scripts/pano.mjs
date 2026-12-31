@@ -78,9 +78,27 @@ export const inside = (part, gap = 0.0005) => ({
 export function mixSkins(list) {
   const total = new Map();
   for (const [skin, weight] of list) for (const [name, w] of skin) total.set(name, (total.get(name) ?? 0) + w * weight);
-  const top = [...total].sort((a, b) => b[1] - a[1]).slice(0, 4).filter(([, w]) => w > 0);
+  const all = [...total].sort((a, b) => b[1] - a[1]);
+  // A point has room for four bones. What the fifth has is taken from each, so that a bone is at nothing when it leaves: cut off, it would leave a corner.
+  const least = all[4]?.[1] ?? 0;
+  const top = all.slice(0, 4).map(([name, w]) => [name, w - least]).filter(([, w]) => w > 0);
+  if (!top.length) top.push(all[0]);
   const sum = top.reduce((s, [, w]) => s + w, 0);
   return top.map(([name, w]) => [name, w / sum]);
+}
+/**
+ * Weights along a chain of bones, by height: `heights` of its joints from the root, `above` what holds the root. Each point has some of the bone before its
+ * own and of the one after, so much that the way the chain points changes evenly from joint to joint: it bends in one curve, and in no place it folds.
+ */
+export function strand(names, heights, y, above) {
+  const last = names.length - 2;
+  if (y >= heights[0]) {
+    const f = 1 - (y - heights[0]) / (heights[0] - heights[1]);
+    return f <= 0 ? [[above, 1]] : [[above, 1 - 0.5 * f * f], [names[0], 0.5 * f * f]];
+  }
+  const k = min(last, heights.findLastIndex((h) => y <= h)), f = clamp((heights[k] - y) / (heights[k] - heights[k + 1]));
+  const before = 0.5 * (1 - f) ** 2, after = k < last ? 0.5 * f * f : 0;
+  return [[names[k], 1 - before - after], [k ? names[k - 1] : above, before], ...(after ? [[names[k + 1], after]] : [])].filter(([, w]) => w > 0);
 }
 /**
  * A free end of cloth that swings by itself: bones along `points`, from `parent`. Gives the skin at a place from 0 to 1 along it. The engine knows it

@@ -16,7 +16,7 @@ const MM = 116; // millimetres in one radian of her head
  * `root`: how much further round her head its first piece begins, where the parting is. `clear`: its tips are see-through. `skin(point)`: its weights.
  */
 export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075, sweep, root = 0, clear = false, skin }) {
-  const [COLUMNS, ROWS] = [10, 26];
+  const [COLUMNS, ROWS] = [10, 48];
   const wide = max(...slits.map(([t]) => abs(t)));
   return slits.slice(1).map((right, i) => {
     const left = slits[i];
@@ -43,12 +43,15 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
       return part;
     };
     const out = (p) => unit([p[0], max(0, p[1] - 1.41), p[2] + 0.022]);
+    const lock = (left[0] + right[0]) / 2;
     const front = finish(make(false), out);
+    front.lock = lock;
     // Light falls on the whole curtain, and only a little on each piece of it.
     front.nor = front.nor.map((n, k) => unit(add(mul(n, 0.35), mul(out(front.pos[k]), 0.65))));
     // The inside only carries the drawn line: a curtain that lets her skin through has none.
     if (clear) return [front];
     const back = finish(make(true), (p) => mul(out(p), -1));
+    back.lock = lock;
     // At its border the inside looks outwards, so that the drawn line shows around every piece.
     const row = COLUMNS + 1;
     back.nor = back.nor.map((n, k) => {

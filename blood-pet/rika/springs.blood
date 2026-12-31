@@ -25,9 +25,12 @@ const LONG_WEIGHT: f32 = 1.5
 const BETWEEN: f32 = 0.008
 const LACE: f32 = 0.3
 /// How much of the radius of a lock is hair that lies on cloth, and what is always between the two.
-const FLAT: (f32, f32) = (0.35, 0.005)
+const FLAT: (f32, f32) = (0.35, 0.010)
 /// Hair that ends over her chin goes with her head; from this far under it, it hangs by itself.
 const HANGS: f32 = 0.15
+/// What hangs behind her falls as a plumb line does, and her back holds it where it meets it. Only when she bows low does it go with her back, or it would
+/// slide off at both sides: from the first of these on, and wholly at the second, as the height of a vector that points up from her chest.
+const LIES: (f32, f32) = (0.90, 0.60)
 /// How far a lock bends where it goes over what she wears, in radians.
 const OVER_BEND: f32 = 0.85
 /// How fast it comes back from there, in radians a second.
@@ -49,6 +52,11 @@ const DRAWN_DRAG: (f32, f32) = (0.20, 0.10)
 const DRAWN_AIR: f32 = 0.18
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
+/// The short locks that lie on her skull carry the long ones. They swing on it like something with a weight of its own: how far each joint bends, and how
+/// much of the breeze they take. The middle of her skull, seen from her head: they slide around it, and never go in.
+const TOP_BEND: f32 = 0.30
+const TOP_AIR: f32 = 0.22
+const SKULL_AT: V3 = V3 { x: 0.0, y: 0.09, z: -0.005 }
 /// Few locks are simulated and many are seen: beside each bone of a long lock there may be one that comes after it, so many seconds late at the root and
 /// at the tip. What is between the two bones comes later the more it has of the second: at rest a lock is one, and in motion it opens into threads.
 const LATE: (f32, f32) = (0.045, 0.130)
@@ -87,6 +95,8 @@ pub struct Joint {
     rest: V3
     root: u32
     drawn: f32
+    /// For a lock on her skull: how far from the middle of it this place was drawn, in metres; 0 for all others.
+    skull: f32 = 0.0
     /// Her chest, for what hangs behind her: it lies on her back when she bends.
     lean: u32
     /// What lies on a skirt: the two places of it that are under this one, and how far over each it was drawn. It never goes in under them.
@@ -338,7 +348,11 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 if j.drawn > 0.0 {
                     if j.root != held.0 || j.lean != held.1 {
                         let way = heading(turns[j.root.to_u64()])
-                        if j.lean != NONE { let chest = turns[j.lean.to_u64()]; way = chest.mul(heading(chest).inv()).mul(way) }
+                        if j.lean != NONE {
+                            let chest = turns[j.lean.to_u64()]
+                            let lies = Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }.slerp(chest.mul(heading(chest).inv()), std.f32.clamp((LIES.0 - chest.turn(Y).y) / (LIES.0 - LIES.1), 0.0, 1.0))
+                            way = lies.mul(way)
+                        }
                         held = (j.root, j.lean, way)
                     }
                     aim = axis.lerp(held.2.turn(j.rest), j.drawn).unit_or(axis)
@@ -347,6 +361,12 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 // The joint first, then what it touches: the other way round each undoes the other, a frame apart.
                 if j.drawn > 0.0 { tip = held_in(head, axis, tip, std.f32.max(j.bend, st.wide[k]), length) }
+                if j.skull > 0.0 {
+                    tip = held_in(head, axis, tip, j.bend, length)
+                    let middle = world[j.root.to_u64()].point(SKULL_AT)
+                    let (away, far) = (tip.sub(middle), j.skull * world[j.root.to_u64()].stretch())
+                    if away.len2() < far * far { tip = head.add(middle.add(away.unit_or(axis).scale(far)).sub(head).unit_or(axis).scale(length)) }
+                }
                 let alone = tip
                 if j.beside[0] != NONE || j.beside[1] != NONE {
                     for side in 0..2u64 {
@@ -399,7 +419,8 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = tip.add(solid.over_clothes(half, r).sub(half).scale(1.2))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
-                let i = j.first.to_u64()
+                // What lies on her as she is needs no balls around her.
+                let i = if j.lies && solid.is_there { j.last.to_u64() } else { j.first.to_u64() }
                 let end = j.last.to_u64()
                 while i < end {
                     if i % FOUR == 0 && i + FOUR <= end {
@@ -558,6 +579,18 @@ priv fn rest_of(nodes: [rika.vrm.VrmNode], node: u32, p: V3) -> V3 {
     at
 }
 
+/// What holds the first bone of a lock: past the locks on her skull it is her head.
+priv fn holder(nodes: [rika.vrm.VrmNode], tops: [u64], node: u64) -> u32 {
+    let up = nodes[node].parent
+    for _ in tops {
+        let own = false
+        for t in tops { own = own || t == up.to_u64() }
+        if up == NONE || !own { break }
+        up = nodes[up.to_u64()].parent
+    }
+    up
+}
+
 /// No bone from it to her feet is turned at rest.
 priv fn upright(nodes: [rika.vrm.VrmNode], node: u32) -> bool {
     let i = node
@@ -591,12 +624,19 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     // Her hair behind, lock by lock from one side of her to the other: where each begins and ends.
     let locks: Vec<(u64, u64)> = []
     let walls: Vec<(Vec<u64>, u64, u64)> = []
+    // The locks on her skull, that others hang from: what holds those is her head all the same.
+    let tops: Vec<u64> = []
+    for strand in 0..springs.len() {
+        let .Some(s) = springs.at_view(strand) else { break }
+        if name_of(s, "name") != "HairTop" { continue }
+        if s.get_view("joints") is .Some(js) { for k in 0..js.len() { if js.at_view(k) is .Some(j) { tops.push(num(j, "node", std.u64.MAX)) } } }
+    }
     // Her head: what her hair hangs from.
     let crown = NONE
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
         if std.text.ascii_lower_str(name_of(s, "name")) != "hairback" { continue }
-        if s.get_view("joints") is .Some(js) { if js.at_view(0) is .Some(j) { let n = num(j, "node", std.u64.MAX); if n < nodes.len() { crown = nodes[n].parent } } }
+        if s.get_view("joints") is .Some(js) { if js.at_view(0) is .Some(j) { let n = num(j, "node", std.u64.MAX); if n < nodes.len() { crown = holder(nodes, tops, n) } } }
         break
     }
     for strand in 0..springs.len() {
@@ -635,7 +675,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         if hair && js.len() > 1 {
             let (from, to) = (if js.at_view(0) is .Some(j) { num(j, "node", std.u64.MAX) } else { std.u64.MAX }, if js.at_view(js.len() - 1) is .Some(j) { num(j, "node", std.u64.MAX) } else { std.u64.MAX })
             if from < nodes.len() && to < nodes.len() && nodes[from].parent != NONE {
-                let under = rest_of(nodes, nodes[from].parent, rika.ZERO).y - rest_of(nodes, to.to_u32(), rika.ZERO).y
+                let under = rest_of(nodes, holder(nodes, tops, from), rika.ZERO).y - rest_of(nodes, to.to_u32(), rika.ZERO).y
                 long *= std.f32.clamp(under / HANGS, 0.0, 1.0)
             }
         }
@@ -683,10 +723,30 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 spin: if skirt { SPIN } else { 0.0 }
             })
         }
+        if name == "hairtop" && js.len() > 1 && out.joints.len() + 1 >= js.len() {
+            let from = out.joints.len() - (js.len() - 1)
+            let root = holder(nodes, tops, out.joints[from].node.to_u64())
+            if root == NONE { continue }
+            for i in from..out.joints.len() {
+                let .Some(own) = js.at_view(i - from) else { break }
+                let j = out.joints[i]
+                j.root = root
+                j.skull = rest_of(nodes, j.node, j.tail).far(rest_of(nodes, root, SKULL_AT))
+                j.stiffness = real(own, "stiffness", 1.0)
+                j.drag = real(own, "dragForce", 0.1)
+                j.rush = 1.0
+                j.bend = TOP_BEND
+                j.gravity = v3(0.0, -real(own, "gravityPower", 0.0), 0.0)
+                j.air = (HAIR_AIR.0 * TOP_AIR, HAIR_AIR.1 * TOP_AIR)
+                j.lies = false
+                out.joints[i] = j
+            }
+            continue
+        }
         // Whose bones are turned at rest keeps the old way: its head would not say where it looks.
         if ((hair && long > 0.0) || ribbon) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
             let from = out.joints.len() - (js.len() - 1)
-            let root = nodes[out.joints[from].node.to_u64()].parent
+            let root = holder(nodes, tops, out.joints[from].node.to_u64())
             if root != NONE && upright(nodes, root) {
                 let neck = nodes[root.to_u64()].parent
                 // What hangs from her head falls on her back.
