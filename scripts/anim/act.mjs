@@ -187,10 +187,11 @@ export function seen(m) {
   }
   return continuous(m);
 }
-/** The sides whose hand hardly leaves where it hangs in `base`: a gesture has no business with that arm. */
+/** The sides whose hand hardly leaves where it hangs in `base` and whose fingers do nothing: a gesture has no business with that arm. */
 export function unused(m, base) {
   const home = world(base, 0), from = (w, side, bone) => w[`${side}Hand`].p.clone().sub(w[bone].p);
-  return SIDES.filter((side) => Array.from({ length: m.n }, (_, i) => world(m, i)).every((w) => Math.min(...["hips", "upperChest"].map((b) => from(w, side, b).distanceTo(from(home, side, b)))) < 0.075));
+  const still = (side) => ["Index", "Middle"].every((f) => m.q[`${side}${f}Proximal`].every((q) => q.angleTo(base.q[`${side}${f}Proximal`][0]) < 0.25));
+  return SIDES.filter((side) => still(side) && Array.from({ length: m.n }, (_, i) => world(m, i)).every((w) => Math.min(...["hips", "upperChest"].map((b) => from(w, side, b).distanceTo(from(home, side, b)))) < 0.075));
 }
 /** Looks before she moves: a head that is keyed with the hands sets out this much sooner, and is back in time before the end. */
 const sooner = (seconds) => (t) => t + 0.32 * ease(t / 0.18) * (1 - ease((t - 0.25) / (seconds * 0.6)));
