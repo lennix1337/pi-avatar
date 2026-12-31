@@ -63,6 +63,10 @@ const PULLS: f32 = 0.92
 const RUBS: f32 = 0.18
 /// And how much more the air takes the faster it goes: at a walk that is a tilt of ten degrees, and not a gale.
 const RUSH: f32 = 0.12
+/// How much of the way of the whole of her a lock is left behind by: with all of it a first step would throw it up behind her.
+const HAIR_LEFT: f32 = 0.45
+/// How much stiffer the long locks beside her face are than those on her back: they stay with it.
+const BESIDE: f32 = 2.5
 /// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
 /// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
 const TRAIN: f32 = 0.45
@@ -70,6 +74,8 @@ const TRAIN_BEND: (f32, f32) = (2.2, 0.60)
 /// Cloth is wide: how much the air holds a train, at any speed and the faster it goes; and how much of `SPIN` it gets, for its own weight opens it already.
 const TRAIN_AIR: (f32, f32) = (0.07, 1.2)
 const TRAIN_SPIN: f32 = 0.12
+/// How much of the way out that it is drawn with is left at its hem.
+const TRAIN_FALLS: f32 = 0.25
 /// How much of her turn it makes with her, at the root and at the hem: left behind it would wind around her legs.
 const TRAIN_TURNS: (f32, f32) = (1.0, 0.85)
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
@@ -517,6 +523,8 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         let past = tip.sub(cloth).dot(runs) / scale
                         if past > HEM { continue }
                         let out = runs.cross(Y.cross(ahead)).unit_or(ahead)
+                        // Standing, her hair hangs before that cloth as it was drawn; sitting, it lies on it.
+                        if j.lean != NONE && runs.y < -0.8 { continue }
                         let short = j.over[n] * scale - tip.sub(cloth).dot(out)
                         if short > 0.0 { tip = tip.add(out.scale(short)) }
                     }
@@ -847,7 +855,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 first: first.to_u32()
                 last: upto.to_u32()
                 phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
-                left: if hair { 0.8 } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
+                left: if hair { HAIR_LEFT } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
                 loose: if hair || ribbon { 0.35 + 0.65 * tip } else if collar { 0.0 } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
@@ -896,8 +904,10 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.root = root
                     j.lean = chest
                     j.rest = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, j.node, rika.ZERO)).unit()
+                    // It is drawn wide, to be cut; it hangs closer, and the more the lower.
+                    if train { let left = mix(1.0, TRAIN_FALLS, down); j.rest = v3(j.rest.x * (0.5 + 0.5 * left), j.rest.y, j.rest.z * left).unit() }
                     j.drawn = mix(DRAWN.0, DRAWN.1, down) * (if hair { std.f32.min(long * 3.0, 1.0) } else { 1.0 })
-                    j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
+                    j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down) * (if hair && !behind { BESIDE } else { 1.0 })
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
                     j.rush = RUSH

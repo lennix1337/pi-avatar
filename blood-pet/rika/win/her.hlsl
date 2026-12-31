@@ -119,7 +119,7 @@ float sunk(float3 p, float3 side) {
     // From the line along the middle of each, to her left.
     float x0 = dot(p - a0 - d0 * clamp(t0, 0, 1.3), side) / size, x1 = dot(p - a1 - d1 * clamp(t1, 0, 1.3), side) / size, half_gap = max((x1 - x0) * 0.5, 0.01);
     float between = saturate(min(-x0, x1) / half_gap), outside = max(max(x0, -x1), 0), left = saturate(x1 / (2 * half_gap)), t = lerp(t1, t0, left);
-    float sag = clamp((half_gap - 0.05) * 0.9, 0.006, 0.070) * smoothstep(0.35, 1, between) + 0.035 * smoothstep(0.075, 0.17, outside) + 0.065 * smoothstep(0.92, 1.30, t);
+    float sag = clamp((half_gap - 0.04) * 1.0, 0.010, 0.080) * smoothstep(0.30, 1, between) + 0.045 * smoothstep(0.065, 0.17, outside) + 0.065 * smoothstep(0.92, 1.30, t);
     return sag * smoothstep(0.1, 0.55, t) * lerp(under[3].w, under[1].w, left) * size;
 }
 
@@ -130,9 +130,15 @@ void lap(inout float3 p, inout float3 normal, float much) {
     float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
     float s = sunk(p, side); const float e = 0.004;
     // Knees that are up carry it: it falls ahead of them, not between them.
-    much *= 1 - smoothstep(0.05, 0.45, ahead.y);
+    much *= 1 - 0.75 * smoothstep(0.05, 0.45, ahead.y);
     float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
     p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
+}
+
+/// Whether a point is on top of her raised thighs, from 0 to 1.
+float on_lap(float3 p) {
+    float3 a = (under[1].xyz + under[3].xyz) * 0.5, d = (under[2].xyz + under[4].xyz) * 0.5 - a; float t = dot(p - a, d) / dot(d, d);
+    return max(under[1].w, under[3].w) * smoothstep(0.10, 0.25, t) * smoothstep(-0.02, 0.02, (p - a - d * t).y / under[0].y);
 }
 
 /// What nobody sees gives way: under a skirt that lies on her lap her thighs are thinner, and never come through it.
@@ -141,7 +147,7 @@ float3 slimmed(float3 p, float leg) {
     float t0 = dot(p - a0, d0) / dot(d0, d0), t1 = dot(p - a1, d1) / dot(d1, d1);
     float3 v0 = p - a0 - d0 * t0, v1 = p - a1 - d1 * t1; bool left = dot(v0, v0) < dot(v1, v1);
     float t = left ? t0 : t1; float3 away = left ? v0 : v1;
-    return p - away * leg * (left ? under[1].w : under[3].w) * smoothstep(0.05, 0.30, t) * lerp(0.40, 0.62, smoothstep(0.6, 0.9, t)) * (1 - smoothstep(1.10, 1.28, t)) * (1 - smoothstep(0.105, 0.155, length(away) / under[0].y))
+    return p - away * leg * (left ? under[1].w : under[3].w) * smoothstep(0.05, 0.30, t) * lerp(0.40, 0.72, smoothstep(0.6, 0.9, t)) * (1 - smoothstep(1.10, 1.28, t)) * (1 - smoothstep(0.140, 0.200, length(away) / under[0].y))
         // Only what is on top: her shins are seen.
         * smoothstep(-0.30, 0.15, away.y / max(length(away), 0.001));
 }
@@ -176,8 +182,10 @@ VsOut vs_main(VsIn v) {
     // Small as she may be, the line keeps most of a pixel.
     if (PASS == PASS_LINE) world.xyz += o.normal * max(ink.w, 1.1 * pixel.x * dot(view_proj[3], world) / length(view_proj[1].xyz));
     o.pos = mul(view_proj, world);
-    // The lining of her hair stays behind the locks that cover it, however they swing.
-    if (kind == KIND_HAIR && spare.y > 0) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * spare.y, 1)); o.pos.z = far.z / far.w * o.pos.w; }
+    // A lining stays behind what covers it, however they swing; and so do her legs under the skirt on her lap.
+    // Of a skirt only what is on top of her lap: seen from within, its lining is what one sees.
+    float hidden = max(kind == KIND_HAIR ? spare.y : spare.y > 0 && under[0].x > 0 ? spare.y * on_lap(world.xyz) : 0, skirt < 0 && under[0].x > 0 ? 0.045 * -skirt * max(under[1].w, under[3].w) : 0);
+    if (hidden > 0) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * hidden, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Of her face only the outer edge has a line: the one of her lips and lids is drawn on it.
     if (PASS == PASS_LINE && kind == KIND_FACE) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * 0.012, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Her brows and lashes come forward through the hair that falls over them, and through nothing thicker. Her eyes only through a clear

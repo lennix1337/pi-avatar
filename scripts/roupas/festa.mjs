@@ -136,7 +136,7 @@ export default async function festa(kit) {
       RibbonAndFlower: [{ keep: (_, v) => ribbons.RibbonAndFlower[v] === "flower" }, { keep: (_, v) => ["back", "plait"].includes(ribbons.RibbonAndFlower[v]), as: "Ribbon" }],
     },
     materials: {
-      Bodice: { map: "bodice", alpha: "OPAQUE", ...COLD }, Veil: { map: "veil", alpha: "OPAQUE", twoSided: false, ...COLD, outline: 0 }, Skirt: { map: "skirt", alpha: "OPAQUE", ...COLD }, SkirtInside: { map: "lining", twoSided: false, outline: 0, shade: "#a7a6de" }, Tulle: { map: "tulle", ...COLD, outline: 0.0004 },
+      Bodice: { map: "bodice", alpha: "OPAQUE", ...COLD }, Veil: { map: "veil", alpha: "OPAQUE", twoSided: false, ...COLD, outline: 0 }, Skirt: { map: "skirt", alpha: "OPAQUE", ...COLD }, SkirtInside: { map: "lining", twoSided: false, outline: 0, behind: 0.022, shade: "#a7a6de" }, Tulle: { map: "tulle", ...COLD, outline: 0.0004 },
       Petal: { map: "petal", ...COLD }, Sash: { map: "sash", alpha: "OPAQUE", ...DEEP }, Ribbon: { map: "ribbon", alpha: "OPAQUE", twoSided: false, ...DEEP }, Crystal: { map: "crystal", ...COLD, outline: 0.0005 }, Gilt: { map: "gilt", ...METAL }, Stone: { map: "ribbon", ...JEWEL, outlineColour: "#0e3f6e" },
       Puff: { map: "puff", alpha: "OPAQUE", twoSided: false, ...COLD }, Glove: { map: "glove", alpha: "OPAQUE", twoSided: false, ...COLD }, Hands: { map: "hands", alpha: "OPAQUE", twoSided: false, ...COLD },
       Stockings: { map: "tights", alpha: "OPAQUE", twoSided: false, ...COLD }, Shoes: { map: "shoes", alpha: "OPAQUE", ...COLD },
