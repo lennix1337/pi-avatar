@@ -318,12 +318,12 @@ const FACE = {
   fangs: [146, 366],
   mouthLine: {
     thick: 1.15, strokes: [[[-12.6, 12.7], [-9.0, 10.2], [-4.6, 9.3], [-1.0, 9.1]], [[1.0, 9.1], [4.6, 9.3], [9.0, 10.2], [12.6, 12.7]]],
-    lip: { colour: "#e2606a", spark: 7.0, shape: "M-9.2 -10.4C-5.6 -9.0 5.6 -9.0 9.2 -10.4C6.4 -6.3 3.2 -5.1 0 -5.1C-3.2 -5.1 -6.4 -6.3 -9.2 -10.4Z" },
+    lip: { colour: "#e2606a", wide: 0.73, high: 4.2 },
   },
   skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
-const TOON = toons(face, targetNames, HEAD);
+const TOON = toons(face, targetNames, HEAD, eyeRim);
 
 // ---------------------------------------------------------------- the coat
 const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
@@ -1109,7 +1109,7 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
-  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, shade: "#f1d2d0" }),
+  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, alpha: "OPAQUE", shade: "#f1d2d0" }),
   toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),

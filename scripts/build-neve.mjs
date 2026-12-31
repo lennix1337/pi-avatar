@@ -120,7 +120,7 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
   }
   for (const [a, b, c] of shell) skin.idx.push(twin.get(a), twin.get(c), twin.get(b));
 }
-const TOON = toons(face, targetNames, HEAD);
+const TOON = toons(face, targetNames, HEAD, eyeRim);
 /** Draws the inside of her ears into the picture of her face: a shade in the hollow and the line of the fold, as they look from her side. */
 async function drawEars(picture) {
   const { skin } = face;
@@ -957,7 +957,7 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
-  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, shade: "#f4d9d2" }),
+  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, alpha: "OPAQUE", shade: "#f4d9d2" }),
   toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),

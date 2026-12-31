@@ -7,12 +7,14 @@ const { PI, sin, cos, min, max, floor, abs, hypot } = Math;
 /** What a sheet covers, in mm over her face: x to both sides, and heights from 1.3 m. */
 const [WIDE, LOW, HIGH] = [80, -8, 112];
 const CELLS = [4, 3];
+/** The middle of her left eye on the drawing, y down. */
+const E = [38, -69];
 export const TOONS = ["Squee", "Shock", "Dizzy", "Starry", "Rage", "Sob", "Blank", "Feral", "Cat"];
 /** Where they wait: in the middle of her head. */
 const FOLDED = [0, 1.385, -0.02];
 
 /** How far ahead her skin is at each place of a grid, with nothing where her eyes and lips open: smoothed over from around. */
-function ahead(skin, columns, rows) {
+export function surface(skin, columns, rows) {
   const at = (c, r) => [lerp(-WIDE, WIDE, c / columns) / 1000, 1.3 + lerp(HIGH, LOW, r / rows) / 1000];
   const z = Array.from({ length: (columns + 1) * (rows + 1) }, () => null);
   const index = (c, r) => r * (columns + 1) + c;
@@ -35,17 +37,23 @@ function ahead(skin, columns, rows) {
     const near = [[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]].filter(([p, q]) => p >= 0 && q >= 0 && p <= columns && q <= rows);
     full[index(c, r)] = near.reduce((s, [p, q]) => s + full[index(p, q)], 0) / near.length;
   }
-  return { at, z: full, index };
+  // A drawing lies on her smoothly: it does not go down into every hollow.
+  for (let pass = 0; pass < 6; pass++) { const was = [...full]; for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) { const near = [[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]].filter(([p, q]) => p >= 0 && q >= 0 && p <= columns && q <= rows); full[index(c, r)] = 0.4 * was[index(c, r)] + (0.6 * near.reduce((t, [p, q]) => t + was[index(p, q)], 0)) / near.length; } }
+  const on = (x, y) => {
+    const u = clamp((x * 1000 + WIDE) / (2 * WIDE)) * (columns - 1e-6), v = clamp((HIGH - (y - 1.3) * 1000) / (HIGH - LOW)) * (rows - 1e-6), [c, r] = [floor(u), floor(v)];
+    return lerp(lerp(full[index(c, r)], full[index(c + 1, r)], u - c), lerp(full[index(c, r + 1)], full[index(c + 1, r + 1)], u - c), v - r);
+  };
+  return { at, z: full, index, on };
 }
 
 /**
  * Adds the shapes to every part of `face` and gives the sheets, to be worn as `toonSkin` and `toonInk`. `names`: the shapes of her face, that get the new ones.
- * `head`: the bone she turns her face with.
+ * `head`: the bone she turns her face with; `rim`: the edges of her left eye.
  */
-export function toons(face, names, head) {
+export function toons(face, names, head, rim) {
   const [COLUMNS, ROWS] = [24, 18];
   const { skin } = face;
-  const field = ahead(skin, COLUMNS, ROWS);
+  const field = surface(skin, COLUMNS, ROWS);
   const were = names.length;
   names.push(...TOONS.map((n) => `Fcl_TON_${n}`));
   // Her own eyes, brows and lips fold away, whichever comes.
@@ -61,13 +69,24 @@ export function toons(face, names, head) {
     }
     return part;
   };
-  // Skin over the places where her eyes and her mouth were, and each drawing on it.
-  return { skin: sheet(TOONS.length, 0.0022, () => true), ink: TOONS.map((_, k) => sheet(k, 0.0034, (n) => n === k)) };
+  // Skin over her mouth, and in each opening of her eyes, from edge to edge: past it a cover would show wherever her face has another shade.
+  const mouth = sheet(TOONS.length, 0.0014, () => true);
+  mouth.idx = mouth.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].every((k) => { const v = all[t + k], [x, y] = field.at(v % (COLUMNS + 1), floor(v / (COLUMNS + 1))); return hypot(x / 0.025, (y - 1.313) / 0.015) < 1; }); });
+  const front = skin.pos.filter((p) => p[2] > 0.0);
+  const lids = [1, -1].map((s) => {
+    const loop = [...rim.upper, ...[...rim.lower].reverse().slice(1, -1)].map(([x, y]) => { const at = [(s * x) / 1000, 1.3 + y / 1000]; return front.reduce((best, p) => (hypot(p[0] - at[0], p[1] - at[1]) < hypot(best[0] - at[0], best[1] - at[1]) ? p : best)); });
+    const middle = loop.reduce((t, p) => add(t, p), [0, 0, 0]).map((x) => x / loop.length);
+    // A little over the edge, and as full as the eye was.
+    const out = [add(middle, [0, 0, 0.004]), ...loop.map((p) => add(p, [(p[0] - middle[0]) * 0.06, (p[1] - middle[1]) * 0.10, 0.0005]))];
+    const idx = loop.flatMap((_, i) => { const [a, b] = [1 + i, 1 + ((i + 1) % loop.length)]; const up = (out[a][0] - out[0][0]) * (out[b][1] - out[0][1]) - (out[a][1] - out[0][1]) * (out[b][0] - out[0][0]) > 0; return up ? [0, a, b] : [0, b, a]; });
+    return { pos: out.map(() => FOLDED), nor: out.map(() => [0, 0, 1]), uv: out.map(() => [((TOONS.length % CELLS[0]) + 0.5) / CELLS[0], (floor(TOONS.length / CELLS[0]) + 0.5) / CELLS[1]]), skin: out.map(() => [[head, 1]]), idx, targetNames: names,
+      targets: names.map((_, k) => ({ pos: out.map((p) => (k >= were ? sub(p, FOLDED) : [0, 0, 0])), nor: out.map(() => [0, 0, 0]) })) };
+  });
+  return { skin: [mouth, ...lids], ink: TOONS.map((_, k) => sheet(k, 0.0050, (n) => n === k)) };
 }
 
 // ---------------------------------------------------------------- the drawings
 const both = (content) => `${content}<g transform="scale(-1 1)">${content}</g>`;
-const E = [38, -69]; // the middle of her left eye on the drawing, y down
 /** `ink`: her line; `iris`: [dark, body, light] of her eyes; `skin`: the colour of her face; `fangs`: 1 or 2. */
 function drawings({ ink, iris: [dark, body, light], skin, fangs }) {
   const line = (d, w = 2.4, more = "") => `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${more}/>`;
@@ -94,8 +113,7 @@ function drawings({ ink, iris: [dark, body, light], skin, fangs }) {
     Feral: both(`<path d="M17 -68Q24 -92 42 -91Q58 -88 60 -70Q52 -52 37 -51Q22 -53 17 -68Z" fill="#fff" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/><circle cx="${E[0]}" cy="-70" r="6" fill="${body}" stroke="${dark}" stroke-width="2"/><circle cx="${E[0]}" cy="-70" r="1.8" fill="${light}"/>${line("M22 -45Q37 -40 53 -47", 1.5, 'stroke-opacity=".55"')}${line("M18 -98L50 -103", 2.6)}`) + blush(-39, 0.7)
       + mouth("M-29 -29Q0 -15 29 -29Q25 2 0 4Q-25 2 -29 -29Z", `<path d="M-30 -30Q0 -16 30 -30L28 -21Q0 -8 -28 -21Z" fill="#fff"/><ellipse cx="2" cy="1" rx="16" ry="10" fill="${TONGUE}"/>${fang(-17, -19, 1.3)}${fang(17, -19, 1.3)}`) + `<path d="M19 -9Q24 -2 22 5Q18 9 17 3Q18 -3 19 -9Z" fill="#dff3ff" stroke="${ink}" stroke-width="1"/>`,
     Cat: both(line("M20 -62Q38 -84 56 -62", 4.4)) + blush(-46, 1) + line("M-15 -20Q-14 -12 -7 -12Q0 -12 0 -19Q0 -12 7 -12Q14 -12 15 -20", 2.4) + star(60, -92, 6, "#fff6b8"),
-    // Over the places where her eyes and her mouth were.
-    skin: both(`<ellipse cx="${E[0]}" cy="${E[1] - 2}" rx="27" ry="24" fill="${skin}"/>`) + `<ellipse cx="0" cy="-13" rx="19" ry="11" fill="${skin}"/>`,
+    skin: `<rect x="${-WIDE}" y="${-HIGH}" width="${2 * WIDE}" height="${HIGH - LOW}" fill="${skin}"/>`,
   };
 }
 
@@ -104,9 +122,5 @@ export async function toonPaint(style) {
   const [w, h] = [2 * WIDE, HIGH - LOW], [W, H] = [2048, Math.round((2048 / CELLS[0]) * CELLS[1] * (h / w))];
   const drawn = drawings(style);
   const cells = [...TOONS, "skin"].map((name, k) => `<svg x="${(k % CELLS[0]) * w}" y="${floor(k / CELLS[0]) * h}" width="${w}" height="${h}" viewBox="${-WIDE} ${-HIGH} ${w} ${h}">${drawn[name].replace(/id="(\w+)"/g, `id="$1${k}"`).replace(/url\(#(\w+)\)/g, `url(#$1${k})`)}</svg>`).join("");
-  const { data, info } = await sharp(svg(W, H, cells, `0 0 ${CELLS[0] * w} ${CELLS[1] * h}`)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  // The skin goes on under its edge, or the edge would show as a ring.
-  const tone = style.skin.match(/\d+/g).map(Number), k = TOONS.length, [x0, y0] = [((k % CELLS[0]) * W) / CELLS[0], Math.round((floor(k / CELLS[0]) * H) / CELLS[1])];
-  for (let y = y0; y < min(H, y0 + H / CELLS[1]); y++) for (let x = x0; x < x0 + W / CELLS[0]; x++) for (let q = 0; q < 3; q++) data[(y * W + x) * info.channels + q] = tone[q];
-  return png(sharp(data, { raw: { width: W, height: H, channels: info.channels } }));
+  return png(sharp(svg(W, H, cells, `0 0 ${CELLS[0] * w} ${CELLS[1] * h}`)));
 }
