@@ -19,7 +19,7 @@ enum Reply { Delta(str), End, Fail(str) }
 /// `long`: the provider remembers the conversation for an hour, not five minutes. `tools`: arguments for the one that has tools. `run`: changes each time the process is opened. `asked`: this process has already received a question.
 pub struct Pi {
     model: str, spare: str, system: str, thinking: str = "off", timeout: f64, long: bool = false, tools: Vec<str> = []
-    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, writing: bool = false, idle: bool = true, held: bool = false, seq: u64 = 0, asked: bool = false
+    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, writers: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0, asked: bool = false
     listening: bool = false, replies: Vec<Reply> = [], answers: Vec<(str, Option<J>)> = [], first_token: Option<f64> = .None, said: str = ""
 }
 
@@ -95,7 +95,7 @@ pub fn S.pi_close(mut s: S, k: u64) needs { World } {
     if s.pis[k].pid == 0 { return }
     s.pis[k].run += 1
     s.pis[k].pid = 0
-    if !s.pis[k].writing && s.pis[k].input >= 0 { std.sys.close_raw(s.pis[k].input) }
+    if s.pis[k].writers == 0 && s.pis[k].input >= 0 { std.sys.close_raw(s.pis[k].input) }
     s.pis[k].input = -1
     s.stir()
 }
@@ -191,15 +191,16 @@ priv fn command(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, cmd: J, seco
         let id = "c${s.pis[k].seq}"
         s.pis[k].answers.push((id.clone(), .None))
         let fd = s.pis[k].input
-        if fd >= 0 { s.pis[k].writing = true }
+        if fd >= 0 { s.pis[k].writers += 1 }
         (id, fd, s.pis[k].run)
     }
     let line = cmd.clone()
     line.set("id", js(id))
     let sent = input >= 0 && feed(input, "${line.loose()}\n", seconds)
     if input >= 0 { locked(a, st) { mut s =>
-        s.pis[k].writing = false
-        if s.pis[k].run != run { std.sys.close_raw(input) }
+        s.pis[k].writers -= 1
+        // Only the last writer closes: two of them closing would hit a descriptor already reused.
+        if s.pis[k].run != run && s.pis[k].writers == 0 { std.sys.close_raw(input) }
     } }
     let got = try { if sent { until<J>(a, st, me, seconds) { mut s =>
         for x in s.pis[k].answers { if x.0 == id { return x.1.clone() } }
