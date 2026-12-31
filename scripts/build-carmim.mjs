@@ -12,7 +12,6 @@ import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
-import { toons, toonPaint } from "./toon.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -322,8 +321,7 @@ const FACE = {
   },
   skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
-const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
-const TOON = toons(face, targetNames, HEAD, eyeRim);
+const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
 
 // ---------------------------------------------------------------- the coat
 const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
@@ -898,7 +896,6 @@ const FLAT = fair([253, 234, 226]);
   const both = (content) => `${content}<g transform="translate(1024 0) scale(-1 1)">${content}</g>`;
   const drawn = await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP);
   Object.assign(paint, drawn);
-  paint.toon = await toonPaint({ ink: "#1f0c12", iris: [FACE.iris.colours.dark, FACE.iris.colours.body, FACE.iris.colours.glow], skin: `rgb(${FLAT.map(Math.round)})`, fangs: 2 });
   paint.hairTips = await png(sharp(svg(64, 256, `<defs>${linearGradient("t", [[0, "#fff"], [0.9, "#fff"], [1, "#222"]])}</defs><rect width="64" height="256" fill="url(#t)"/>`)).removeAlpha());
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
@@ -1109,7 +1106,6 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
-  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, alpha: "OPAQUE", shade: "#f1d2d0" }),
   toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),
@@ -1158,8 +1154,8 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const isHead = (p) => p.skin[0][0][0] === HEAD;
 const meshes = [
   { name: "Face", parts: [
-    ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(TOON.skin, "toonSkin"), ...wear(TOON.ink, "toon"),
+    ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth], "mouth"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(toon, "toon"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band], "linen"), ...wear([...jabot, ...laceCuffs, hemLace, ...stops], "lace"), ...wear(coat.part, "coat"), ...wear(plumes, "plume"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),

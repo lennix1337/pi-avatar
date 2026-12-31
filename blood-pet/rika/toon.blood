@@ -1,9 +1,7 @@
-/// The faces she makes for a second when words are not enough: her eyes and her mouth go and a drawing takes their place, as anime does (`toon.mjs`
-/// draws them). They are worth something only while they are rare: most moments that could bring one do not, none comes soon after another, and the
-/// same one waits much longer.
+/// The faces she makes for a second when words are not enough: her own, taken as far as anime takes it (`toons` in `poses.json`). They are worth something
+/// only while they are rare: most moments that could bring one do not, none comes soon after another, and the same one waits much longer.
 namespace rika.toon
 
-/// By their places after the last feature in `rika.FACES`.
 pub const SQUEE: u64 = 0
 pub const SHOCK: u64 = 1
 pub const DIZZY: u64 = 2
@@ -13,7 +11,7 @@ pub const SOB: u64 = 5
 pub const BLANK: u64 = 6
 pub const FERAL: u64 = 7
 pub const CAT: u64 = 8
-pub const NAMES: [str; 9] = ["Squee", "Shock", "Dizzy", "Starry", "Rage", "Sob", "Blank", "Feral", "Cat"]
+pub const NAMES: [str; 9] = ["squee", "shock", "dizzy", "starry", "rage", "sob", "blank", "feral", "cat"]
 
 /// Between two faces that her feelings bring, between two that something done to her brings, and before the same one comes again, in seconds.
 const REST_SEC: f32 = 240.0

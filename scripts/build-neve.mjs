@@ -15,7 +15,6 @@ import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { topHair } from "./topo.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
-import { toons, toonPaint } from "./toon.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -93,7 +92,7 @@ const FACE = {
   fangs: [366],
   skin: { ink: "#4a3238", nose: 36.3, blush: { colour: "#f9a8a4", much: 0.40, at: [49, 42], size: [20, 15], spark: [52, 49.5] } },
 };
-const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
+const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
 {
   // Pointed ears: the ear islands sit in the corners of the face texture.
   const ear = (i) => { const [u, v] = face.skin.uv[i]; return (v < 0.076 || v > 0.44) && (u < 0.12 || u > 0.38) && abs(face.skin.pos[i][0]) > 0.055 && face.skin.pos[i][1] < 1.41; };
@@ -120,7 +119,6 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
   }
   for (const [a, b, c] of shell) skin.idx.push(twin.get(a), twin.get(c), twin.get(b));
 }
-const TOON = toons(face, targetNames, HEAD, eyeRim);
 /** Draws the inside of her ears into the picture of her face: a shade in the hollow and the line of the fold, as they look from her side. */
 async function drawEars(picture) {
   const { skin } = face;
@@ -722,7 +720,6 @@ const SCALP = rgb("#d3cce1");
   });
   Object.assign(paint, await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP));
   paint.face = await drawEars(paint.face);
-  paint.toon = await toonPaint({ ink: "#33222f", iris: [FACE.iris.colours.dark, FACE.iris.colours.body, FACE.iris.colours.glow], skin: `rgb(${FLAT.map(Math.round)})`, fangs: 1 });
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
@@ -957,7 +954,6 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
-  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, alpha: "OPAQUE", shade: "#f4d9d2" }),
   toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
@@ -1014,8 +1010,8 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"),
-    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(TOON.skin, "toonSkin"), ...wear(TOON.ink, "toon"),
+    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth], "mouth"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(toon, "toon"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),

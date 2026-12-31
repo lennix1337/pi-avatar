@@ -3,7 +3,7 @@
 import { add, clamp, curve, lerp, mul, rgb, smooth, sub, svg, unit } from "./pano.mjs";
 import { drawMouth, mouthOn, shutLips } from "./boca.mjs";
 import { smoothFace } from "./lisura.mjs";
-import { surface } from "./toon.mjs";
+import { ADDED, surface, toonPaint, toons } from "./toon.mjs";
 import { encode, linearGradient, partOf, pieces, png, radialGradient, sharp } from "./vroid.mjs";
 
 const { PI, sin, cos, hypot, min, max, floor, ceil, round, abs, sign } = Math;
@@ -45,14 +45,19 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
  * Gives how far a point of her calm face goes, in mm; `brow`: how far along her brow it is, from the nose, or nothing.
  */
 function acting(name, [x, y], brow) {
-  const out = abs(x) - EYE[0];
-  if (brow !== undefined) return [0, { BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
+  const [side, out] = [sign(x) || 1, abs(x) - EYE[0]];
+  if (brow !== undefined) return [0, { EYE_Wide: 4.2, BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
   const eye = 1 - smooth(1.0, 1.7, hypot(out / 24, (y - EYE[1]) / 16));
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
+  if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all, all * (0.26 * clamp(y - EYE[1], -14, 14) + 0.8)]; }
+  if (name === "EYE_Under") return [0, 4.6 * (1 - lid) * eye * max(0, 1 - (out / 25) ** 2)];
   return [0, 0];
 }
+
+/** Shapes that no VRoid face has: her iris shrinks or goes, her eye opens past what an eye can, her lower lid rises. The mouths are in `boca.mjs`. */
+const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth"].map((n) => `Fcl_${n}`);
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -61,6 +66,10 @@ export function shapeFace(B, style, extra = () => {}) {
   const face = { parts: copy(partOf(B, /FaceMouth/)), iris: copy(iris), shine: copy(iris), skin: copy(partOf(B, /Face_00_SKIN/)) };
   pieces(partOf(B, /EyeHighlight/)).filter((p) => p.u[0] > 0.5).forEach((p, i) => { face[`lid${i}`] = copy(p); });
   const names = face.skin.targetNames;
+  names.push(...MORE, ...ADDED);
+  for (const p of Object.values(face)) { while (p.targets.length < names.length) p.targets.push({ pos: p.pos.map(() => [0, 0, 0]), nor: p.pos.map(() => [0, 0, 0]) }); p.targetNames = names; }
+  /** The middle of her iris. */
+  const heart = (s, z) => [(s * (IRIS[0] + style.eye.apart)) / 1000, 1.3 + (IRIS[1] + style.iris.up) / 1000, z];
   const calm = style.blend.map(([name, w]) => [names.indexOf(name), w]);
   const moved = reshape(style);
   // The iris is larger than the one of the sample: her lids cut it above and nearly touch it below.
@@ -74,6 +83,8 @@ export function shapeFace(B, style, extra = () => {}) {
     const along = high ? far.map((x) => (x - min(...far)) / (max(...far) - min(...far))) : [];
     p.targets.forEach((t, k) => {
       const shape = names[k].replace("Fcl_", "");
+      const less = to === grown && { EYE_Small: 0.55, EYE_Blank: 1 }[shape];
+      if (less) { t.pos = p.pos.map((q) => mul(sub(heart(sign(q[0]), q[2]), q), less)); return; }
       t.pos = t.pos.map((d, i) => {
         const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
         return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000, y / 1000, 0]))), p.pos[i]) : d;
@@ -111,8 +122,14 @@ export function shapeFace(B, style, extra = () => {}) {
   face.parts.idx = inside.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].some((k) => face.parts.pos[all[t + k]][1] > 1.345); });
   const [lips, key] = lipsOf(skin);
   shutLips(skin, lips, key);
-  const ahead = surface(skin, 64, 48);
-  face.mouth = mouthOn(skin.targetNames, ahead.on, style.mouthLine, skin.skin[lips[0][0]]);
+  const grounds = new Map();
+  const ahead = (name) => {
+    const t = skin.targets[names.indexOf(name)], opens = t?.pos.some((d) => hypot(...d) > 1e-5), key = opens ? name : "";
+    if (!grounds.has(key)) grounds.set(key, surface(opens ? { ...skin, pos: skin.pos.map((p, i) => add(p, t.pos[i])) } : skin, 64, 48).on);
+    return grounds.get(key);
+  };
+  face.mouth = mouthOn(names, ahead, style.mouthLine, skin.skin[lips[0][0]]);
+  face.teeth = mouthOn(names, ahead, style.mouthLine, skin.skin[lips[0][0]], true);
   const eyeUv = (cell) => (q) => { const [x, y] = mm(q); return [cell + 0.25 + (x - sign(x) * (IRIS[0] + style.eye.apart)) / (2 * IRIS_BOX), 0.5 - (y - IRIS[1] - style.iris.up) / IRIS_BOX]; };
   face.iris.uv = face.iris.pos.map(eyeUv(0));
   face.shine.uv = face.shine.pos.map(eyeUv(0.5));
@@ -124,7 +141,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 6.4, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
   const rim = openings(skin);
   shutEyes([skin, ...Object.entries(face).filter(([name]) => name.startsWith("lid")).map(([, p]) => p)], names, rim);
-  return { face, targetNames: names, rim: { ...rim, spine } };
+  return { face, targetNames: names, rim: { ...rim, spine }, toon: toons(face, names, "J_Bip_C_Head", heart) };
 }
 
 /**
@@ -360,6 +377,7 @@ export async function paintFace({ face, rim }, style, base, box) {
   const moods = await lay({ data: Buffer.alloc(S * S * 4, 0).map((_, i) => (i % 4 === 3 ? 255 : 0)), w: S, h: S }, face.skin, drawMoods(style), box);
   return {
     mouth,
+    toon: await toonPaint({ ink: style.skin.ink, blush: style.skin.blush.colour }, rim, IRIS_BOX),
     moods: await png(sharp(await encode(moods)).removeAlpha()),
     face: await png(sharp(await encode(await lay(base, face.skin, drawSkin(rim, style), box)))),
     lines: await png(blank(W, W).composite([{ input: lines, left: 0, top: 0 }, { input: whites, left: 0, top: W / 2 }])),

@@ -226,19 +226,30 @@
     "rightLowerArm": [0, 1.05, 0.12],
     "rightHand": [0, 0, -0.12]
   },
+  "toons": {
+    "squee": {"blush": 0.5, "shapes": {"BRW_Joy": 1.5, "EYE_Joy": 0.95, "MTH_Joy": 1.3, "MTH_Large": 0.8, "TON_Flush": 1}},
+    "shock": {"gloom": 1, "shapes": {"BRW_Sorrow": 0.9, "BRW_Surprised": 1.7, "EYE_Wide": 1.25, "EYE_Sorrow": 1.1, "EYE_Blank": 1, "MTH_Yell": 0.95, "TON_Sweat": 1}},
+    "dizzy": {"blush": 0.3, "shapes": {"BRW_Sorrow": 1.3, "BRW_Surprised": 0.6, "EYE_Wide": 0.8, "EYE_Sorrow": 0.9, "EYE_Blank": 1, "TON_Spiral": 1, "MTH_Wave": 1.1, "TON_Sweat": 1}},
+    "starry": {"blush": 0.4, "shapes": {"BRW_Surprised": 1.5, "BRW_Joy": 0.6, "EYE_Wide": 0.8, "TON_Star": 1, "MTH_Joy": 1.3, "MTH_Large": 0.5, "TON_Flush": 1}},
+    "rage": {"gloom": 1, "shapes": {"BRW_Angry": 2.0, "EYE_Angry": 1.8, "EYE_Small": 1.1, "EYE_Wide": 0.5, "MTH_Teeth": 1.1, "TON_Vein": 1}},
+    "sob": {"blush": 0.5, "shapes": {"BRW_Sorrow": 1.9, "EYE_Sorrow": 1.5, "EYE_Under": 0.5, "MTH_Yell": 0.9, "MTH_Angry": 0.5, "TON_Tears": 1, "TON_Flush": 1}},
+    "blank": {"lids": 0.42, "shapes": {"BRW_Sorrow": 0.3, "EYE_Small": 0.7, "MTH_Close": 1, "MTH_Small": 0.6, "MTH_Angry": 0.3, "TON_Sweat": 1}},
+    "feral": {"gloom": 0.4, "blush": 0.6, "shapes": {"BRW_Angry": 0.7, "BRW_Surprised": 0.9, "EYE_Wide": 1.1, "EYE_Small": 1.15, "MTH_Joy": 1.4, "MTH_Large": 1.8, "TON_Flush": 1}},
+    "cat": {"lids": 0.24, "blush": 0.3, "shapes": {"BRW_Joy": 1, "EYE_Fun": 0.8, "EYE_Under": 0.8, "MTH_Cat": 1, "TON_Flush": 1}}
+  },
   "emotions": {
     "neutral": {},
-    "happy": {"expr": [0.85, 0, 0, 0, 0], "lids": 0, "blush": 0.35, "head": [-0.03, 0, 0.04], "chest_pitch": -0.01, "shoulder_lift": 0.02, "shapes": {"BRW_Joy": 1, "EYE_Joy": 0.88, "MTH_Joy": 0.62, "MTH_Fun": 0.3}},
-    "angry": {"expr": [0, 0.8, 0, 0, 0], "lids": 0.04, "blush": 0.1, "gloom": 0.75, "head": [-0.09, 0, 0], "chest_pitch": -0.01, "shoulder_lift": 0.03, "shapes": {"BRW_Angry": 1.35, "EYE_Angry": 1.2, "MTH_Angry": 1.2, "MTH_Joy": 0.6}},
-    "sad": {"expr": [0, 0, 0.85, 0, 0], "lids": 0, "blush": 0.2, "head": [-0.07, 0, 0.09], "chest_pitch": 0.01, "shoulder_lift": -0.02, "shapes": {"BRW_Sorrow": 1.4, "EYE_Sorrow": 1.5, "MTH_Angry": 0.7, "MTH_Down": 0.6}},
-    "relaxed": {"expr": [0, 0, 0, 0.85, 0], "lids": 0.3, "head": [0, 0, 0.04], "chest_pitch": -0.01, "shoulder_lift": -0.01, "shapes": {"BRW_Fun": 1, "EYE_Fun": 0.9, "MTH_Fun": 0.75}},
-    "surprised": {"expr": [0, 0, 0, 0, 0.85], "lids": 0, "blush": 0.15, "head": [-0.06, 0, 0], "chest_pitch": -0.03, "shoulder_lift": 0.04, "shapes": {"BRW_Surprised": 1.4, "EYE_Surprised": 0.65, "EYE_Spread": 0.7, "MTH_Surprised": 0.9}},
-    "smug": {"expr": [0.35, 0, 0, 0.45, 0], "lids": 0.36, "blush": 0.15, "head": [-0.09, 0.1, 0.05], "chest_pitch": -0.02, "shoulder_lift": 0, "shapes": {"BRW_Angry": 0.5, "BRW_Joy": 0.5, "EYE_Fun": 0.5, "MTH_Fun": 1.25, "MTH_Up": 0.3}},
-    "teasing": {"expr": [0.6, 0, 0, 0.1, 0], "lids": 0.06, "blush": 0.4, "head": [-0.02, 0.06, 0.15], "chest_pitch": 0, "shoulder_lift": 0.02, "shapes": {"BRW_Joy": 1.1, "EYE_Fun": 0.7, "EYE_Joy_L": 0.45, "MTH_Joy": 0.42, "MTH_Fun": 0.6}},
-    "embarrassed": {"expr": [0.3, 0, 0.3, 0, 0.1], "lids": 0.02, "blush": 1, "look": [0.04, -0.075], "head": [-0.05, -0.14, 0.08], "chest_pitch": 0, "shoulder_lift": 0.06, "shapes": {"BRW_Sorrow": 1.3, "EYE_Sorrow": 0.9, "MTH_Angry": 0.45, "MTH_Small": 0.4, "MTH_Fun": 0.45}},
-    "bored": {"expr": [0, 0, 0.1, 0.55, 0], "lids": 0.46, "head": [-0.01, 0, 0.07], "chest_pitch": 0.03, "shoulder_lift": -0.02, "shapes": {"BRW_Sorrow": 0.25, "MTH_Angry": 0.6, "MTH_Small": 0.2, "MTH_Down": 0.3}},
-    "excited": {"expr": [0.85, 0, 0, 0, 0.25], "lids": 0, "blush": 0.45, "head": [-0.05, 0, 0], "chest_pitch": -0.02, "shoulder_lift": 0.06, "shapes": {"BRW_Surprised": 1, "BRW_Joy": 0.4, "EYE_Spread": 0.7, "EYE_Surprised": 0.2, "MTH_Joy": 1.05}},
-    "confused": {"expr": [0, 0.22, 0.1, 0, 0.22], "lids": 0, "head": [0, 0.06, 0.16], "chest_pitch": 0, "shoulder_lift": 0.01, "shapes": {"BRW_Sorrow": 0.8, "BRW_Surprised": 0.5, "EYE_Spread": 0.35, "MTH_Small": 0.75, "MTH_Angry": 0.5}},
-    "serious": {"expr": [0, 0.38, 0, 0, 0], "lids": 0.02, "gloom": 0.5, "head": [-0.05, 0, 0], "chest_pitch": 0.03, "shoulder_lift": 0, "shapes": {"BRW_Angry": 0.85, "EYE_Angry": 0.5, "MTH_Angry": 0.62, "MTH_Close": 0.8}}
+    "happy": {"expr": [0.85, 0, 0, 0, 0], "lids": 0, "blush": 0.4, "head": [-0.03, 0, 0.04], "chest_pitch": -0.01, "shoulder_lift": 0.02, "shapes": {"BRW_Joy": 1.25, "EYE_Joy": 0.88, "MTH_Joy": 0.72, "MTH_Fun": 0.3}},
+    "angry": {"expr": [0, 0.8, 0, 0, 0], "lids": 0.04, "blush": 0.1, "gloom": 0.75, "head": [-0.09, 0, 0], "chest_pitch": -0.01, "shoulder_lift": 0.03, "shapes": {"BRW_Angry": 1.7, "EYE_Angry": 1.5, "EYE_Small": 0.35, "MTH_Teeth": 0.62, "MTH_Angry": 0.3}},
+    "sad": {"expr": [0, 0, 0.85, 0, 0], "lids": 0.1, "blush": 0.2, "head": [-0.07, 0, 0.09], "chest_pitch": 0.01, "shoulder_lift": -0.02, "shapes": {"BRW_Sorrow": 1.7, "EYE_Sorrow": 1.5, "EYE_Under": 0.35, "MTH_Angry": 0.85, "MTH_Small": 0.35, "MTH_Down": 0.4}, "look": [0, -0.05]},
+    "relaxed": {"expr": [0, 0, 0, 0.85, 0], "lids": 0.3, "head": [0, 0, 0.04], "chest_pitch": -0.01, "shoulder_lift": -0.01, "shapes": {"BRW_Fun": 1, "BRW_Joy": 0.4, "EYE_Fun": 0.9, "EYE_Under": 0.45, "MTH_Fun": 1.1}},
+    "surprised": {"expr": [0, 0, 0, 0, 0.85], "lids": 0, "blush": 0.15, "head": [-0.06, 0, 0], "chest_pitch": -0.03, "shoulder_lift": 0.04, "shapes": {"BRW_Surprised": 1.6, "EYE_Wide": 0.7, "EYE_Small": 0.4, "MTH_Surprised": 1}},
+    "smug": {"expr": [0.35, 0, 0, 0.45, 0], "lids": 0.3, "blush": 0.15, "head": [-0.09, 0.1, 0.05], "chest_pitch": -0.02, "shoulder_lift": 0, "shapes": {"BRW_Angry": 0.55, "BRW_Joy": 0.7, "EYE_Fun": 0.6, "EYE_Under": 0.7, "MTH_Fun": 1.7, "MTH_Large": 0.3, "MTH_Up": 0.3}},
+    "teasing": {"expr": [0.6, 0, 0, 0.1, 0], "lids": 0.06, "blush": 0.4, "head": [-0.02, 0.06, 0.15], "chest_pitch": 0, "shoulder_lift": 0.02, "shapes": {"BRW_Joy": 1.2, "EYE_Joy_L": 0.95, "MTH_Cat": 0.95}},
+    "embarrassed": {"expr": [0.3, 0, 0.3, 0, 0.1], "lids": 0.02, "blush": 1, "look": [0.04, -0.075], "head": [-0.05, -0.14, 0.08], "chest_pitch": 0, "shoulder_lift": 0.06, "shapes": {"BRW_Sorrow": 1.4, "EYE_Sorrow": 0.8, "EYE_Under": 0.3, "MTH_Wave": 0.85, "MTH_Small": 0.3}},
+    "bored": {"expr": [0, 0, 0.1, 0.55, 0], "lids": 0.46, "head": [-0.01, 0, 0.07], "chest_pitch": 0.03, "shoulder_lift": -0.02, "shapes": {"BRW_Sorrow": 0.3, "MTH_Angry": 0.7, "MTH_Small": 0.3, "MTH_Down": 0.3}},
+    "excited": {"expr": [0.85, 0, 0, 0, 0.25], "lids": 0, "blush": 0.45, "head": [-0.05, 0, 0], "chest_pitch": -0.02, "shoulder_lift": 0.06, "shapes": {"BRW_Surprised": 1.2, "BRW_Joy": 0.6, "EYE_Wide": 0.5, "MTH_Joy": 1.1, "MTH_Large": 0.3}},
+    "confused": {"expr": [0, 0.22, 0.1, 0, 0.22], "lids": 0, "head": [0, 0.06, 0.16], "chest_pitch": 0, "shoulder_lift": 0.01, "shapes": {"BRW_Sorrow": 1.1, "BRW_Surprised": 0.7, "EYE_Wide": 0.25, "EYE_Small": 0.25, "MTH_Wave": 0.6, "MTH_Small": 0.6}},
+    "serious": {"expr": [0, 0.38, 0, 0, 0], "lids": 0.02, "gloom": 0.5, "head": [-0.05, 0, 0], "chest_pitch": 0.03, "shoulder_lift": 0, "shapes": {"BRW_Angry": 1.15, "EYE_Angry": 0.8, "MTH_Angry": 0.5, "MTH_Close": 0.9}}
   }
 }
