@@ -106,7 +106,7 @@ pub fn Sense.look(mut s: Sense, now: f64, look: Look, her: Her) -> Manners {
     let moved = look.cursor.0 != before.cursor.0 || look.cursor.1 != before.cursor.1
     let input = look.input != before.input
     if input || moved { s.lives(now) }
-    // Something was used and it was neither the pointer nor its button: a key.
+    // Something was used and it was neither the pointer nor its button: a key, or the wheel under what he reads.
     if input && !moved && !look.pressed && !before.pressed {
         s.keys.push_back(now)
         s.used_at = .Some(now)
@@ -140,7 +140,7 @@ pub fn Sense.look(mut s: Sense, now: f64, look: Look, her: Her) -> Manners {
     let reaches = if s.over_since is .Some(t) { now - t > REACH_SEC } else { false }
     if reaches { s.glass_until = now + GLASS_SEC }
     let glass = now < s.glass_until && !wanted
-    let covers = typing && over(s.field(look, her.scale), her.body)
+    let covers = typing && s.takes(look, her.scale, her.body)
     Manners {
         glass: glass || (covers && !wanted)
         in_the_way: her.free && !wanted && (glass || covers)
@@ -149,8 +149,6 @@ pub fn Sense.look(mut s: Sense, now: f64, look: Look, her: Her) -> Manners {
         wanted
     }
 }
-
-priv fn over(field: Option<rika.Rect>, body: rika.Rect) -> bool { if field is .Some(f) { meet(f, body) } else { false } }
 
 priv fn Sense.keys_since(s: Sense, now: f64, seconds: f64) -> bool { if s.keys.back() is .Some(t) { now - t < seconds } else { false } }
 
@@ -161,31 +159,31 @@ pub fn Sense.is_typing(s: Sense, now: f64) -> bool {
     n >= 3
 }
 
-/// Where his words go: the caret, or else where he last clicked in this window.
-priv fn Sense.field(s: Sense, look: Look, scale: f32) -> Option<rika.Rect> {
-    let window = look.front?
-    let x: i32 = 0
-    let y: i32 = 0
-    let tall: i32 = 1
-    if look.caret is .Some(c) {
-        x = c.x
-        y = c.y + c.height / 2
-        tall = std.num.max(c.height, 1)
-    } else {
-        let at = s.click?
-        if !inside(window, at.0, at.1, 0) { return .None }
-        x = at.0
-        y = at.1
+/// How much of a window, from its middle, holds what he reads and writes when the program does not say where.
+const PAGE: f32 = 0.64
+
+/// Where his words go: the caret. Browsers and chats do not tell it, and their field takes the keys wherever he clicked:
+/// then it is the middle of the window and around his last click there.
+priv fn Sense.takes(s: Sense, look: Look, scale: f32, body: rika.Rect) -> bool {
+    let .Some(window) = look.front else { return false }
+    if look.caret is .Some(c) { return meet(around(c.x, c.y + c.height / 2, std.num.max(c.height, 1), scale), body) }
+    if s.click is .Some(at) {
+        if inside(window, at.0, at.1, 0) && meet(around(at.0, at.1, 1, scale), body) { return true }
     }
-    let w = (300.0 * scale).to_i32()
-    let h = (46.0 * scale).to_i32() + tall / 2
-    .Some(rika.Rect { x: x - w, y: y - h, width: 2 * w, height: 2 * h })
+    let wide = (window.width.to_f32() * PAGE).to_i32()
+    meet(rika.Rect { x: window.x + (window.width - wide) / 2, y: window.y, width: wide, height: window.height }, body)
 }
 
-/// With her body there he would not see what he types.
+priv fn around(x: i32, y: i32, tall: i32, scale: f32) -> rika.Rect {
+    let w = (300.0 * scale).to_i32()
+    let h = (46.0 * scale).to_i32() + tall / 2
+    rika.Rect { x: x - w, y: y - h, width: 2 * w, height: 2 * h }
+}
+
+/// With her body there he would not see what he types or reads.
 pub fn Sense.covers(s: Sense, body: rika.Rect, scale: f32) -> bool {
     let .Some(look) = s.last else { return false }
-    over(s.field(look, scale), body)
+    s.takes(look, scale, body)
 }
 
 priv fn Sense.leave(mut s: Sense, at: (i32, i32), weight: f32) {
@@ -194,33 +192,32 @@ priv fn Sense.leave(mut s: Sense, at: (i32, i32), weight: f32) {
 }
 
 /// How bad a place is for her to stand.
-priv fn Sense.cost(s: Sense, look: Look, field: Option<rika.Rect>, body: rika.Rect, off: f32, scale: f32) -> f32 {
+priv fn Sense.cost(s: Sense, look: Look, body: rika.Rect, off: f32, scale: f32) -> f32 {
     let trail: f32 = 0.0
     let pad = (24.0 * scale).to_i32()
     for i in 0..s.trail.len() {
         if s.trail.get(i) is .Some(p) { if inside(body, p.x, p.y, pad) { trail += p.weight } }
     }
     let near: f32 = if inside(body, look.cursor.0, look.cursor.1, (60.0 * scale).to_i32()) { 60.0 } else { 0.0 }
-    let words: f32 = if over(field, body) { 200.0 } else { 0.0 }
+    let words: f32 = if s.takes(look, scale, body) { 200.0 } else { 0.0 }
     trail + near + words + off.abs() / scale * 0.012
 }
 
 /// The best place for her to stand: `at(x)` is where her body would be. None when it is no better than here.
 pub fn Sense.room(s: Sense, here: f32, from: f32, to: f32, scale: f32, at: f32 -> rika.Rect) -> Option<f32> {
     let look = s.last?
-    let field = s.field(look, scale)
     let step: f32 = 36.0 * scale
     let best = from
-    let least = s.cost(look, field, at(from), from - here, scale)
+    let least = s.cost(look, at(from), from - here, scale)
     for i in 1..=((to - from) / step).to_u64() {
         let x = from + i.to_f32() * step
-        let c = s.cost(look, field, at(x), x - here, scale)
+        let c = s.cost(look, at(x), x - here, scale)
         if c < least {
             best = x
             least = c
         }
     }
-    if least + 8.0 < s.cost(look, field, at(here), 0.0, scale) { .Some(best) } else { .None }
+    if least + 8.0 < s.cost(look, at(here), 0.0, scale) { .Some(best) } else { .None }
 }
 
 pub fn Sense.made_room(mut s: Sense, now: f64) {
