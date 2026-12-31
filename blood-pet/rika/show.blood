@@ -1,14 +1,19 @@
 /// `show` of `companion/PROTOCOL.md`: she goes to something on his screen and shows it, once, and goes on with her life.
-/// Nothing is clicked, and she stands where she covers neither the thing nor what he types.
+/// Nothing is clicked, and she stands where she covers neither the thing nor what he types. What she draws there and her
+/// lens are of `mark.blood`: they are up at once, wherever she is, and she comes after.
 namespace rika.show
 
 /// To find it, and to get there.
 const FIND_SEC: f32 = 8.0
 const GO_SEC: f32 = 25.0
+/// Her mark is up already: she does not try for long to get beside it.
+const MARK_GO_SEC: f32 = 6.0
 /// She sets off again this many times when she stopped in a bad place.
 const TRIES: u32 = 4
 /// The answer leaves when her hand is there.
 const THERE_SEC: f32 = 0.6
+/// She holds her lens up in this gesture.
+const LENS_CLIP: str = "magnify"
 
 @derive(Copy, Eq)
 pub enum How {
@@ -16,6 +21,10 @@ pub enum How {
     Touch
     Peek
     Look
+    Circle
+    Underline
+    Arrow
+    Lens
 }
 
 pub fn How.read(name: str) -> Option<How> {
@@ -24,9 +33,26 @@ pub fn How.read(name: str) -> Option<How> {
         "touch" => .Some(.Touch)
         "peek" => .Some(.Peek)
         "look" => .Some(.Look)
+        "circle" => .Some(.Circle)
+        "underline" => .Some(.Underline)
+        "arrow" => .Some(.Arrow)
+        "lens" => .Some(.Lens)
         _ => .None
     }
 }
+
+priv fn How.mark(how: How) -> Option<rika.mark.Kind> {
+    match how {
+        .Circle => .Some(.Circle)
+        .Underline => .Some(.Underline)
+        .Arrow => .Some(.Arrow)
+        _ => .None
+    }
+}
+
+/// The one rule of the sizes: what needs her small at the thing itself (to peek she looks over its edge) is a look from
+/// where she is; all the rest she does from where she can.
+priv fn How.in_size(how: How, mode: rika.config.Mode) -> How { if how == .Peek && !mode.roams() { .Look } else { how } }
 
 /// The other hand rests on her waist; to peek, the near one is on the edge she looks over.
 const WAIST: str = r#"{"frame":"hips","wrist":[0.17,0.085,0.03],"points":[-0.35,-0.55,0.75],"palm":[-0.9,-0.1,-0.3],"pole":[1,0.1,-0.35]}"#
@@ -41,9 +67,12 @@ priv fn How.act(how: How, side: u64) -> rika.free.Move {
         .Touch => "{\"at\":0.6,\"torso\":[5,0,0],\"hips\":[0,-1,0]}"
         .Peek => "{\"at\":0.6,\"torso\":[20,0,0],\"look\":[-12,0,0],\"hips\":[0,-13,-4],\"$near\":$EDGE,\"$far\":$EDGE},{\"at\":1.5,\"torso\":[13,0,0],\"look\":[-6,0,0],\"hips\":[0,-7,-2]},{\"at\":2.1,\"torso\":[20,0,0],\"look\":[-12,0,0],\"hips\":[0,-13,-4]}"
         .Look => "{\"at\":0.6,\"torso\":[7,0,0],\"look\":[0,0,5],\"hips\":[0,-1,0]}"
+        .Circle | .Underline | .Arrow | .Lens => "{\"at\":0.42,\"torso\":[4,0,0],\"$far\":$WAIST}"
     }
-    let hand: Option<u64> = if how is .Point | .Touch { .Some(side) } else { .None }
-    rika.free.Move.shows(rika.moves.own("{\"seconds\":3.6,\"in\":0.45,\"out\":0.55,\"keys\":[$keys]}"), hand, how == .Touch)
+    let drawing = how.mark().is_some()
+    let hand: Option<u64> = if how is .Point | .Touch || drawing { .Some(side) } else { .None }
+    let (long, into) = if drawing { ("3.0", "0.35") } else { ("3.6", "0.45") }
+    rika.free.Move.shows(rika.moves.own("{\"seconds\":$long,\"in\":$into,\"out\":0.55,\"keys\":[$keys]}"), hand, how == .Touch)
 }
 
 @derive(Copy)
@@ -51,29 +80,46 @@ priv enum Stage {
     Find
     /// On her way, for the so many-th time.
     Go(u32)
-    /// True when the answer left.
-    There(bool)
+    There
 }
 
 pub struct Show {
     priv id: u64
     priv how: How
     priv hunt: rika.target.Hunt
-    priv stage: Stage
+    priv stage: Stage = .Find
     /// Seconds in this stage.
-    priv t: f32
+    priv t: f32 = 0.0
+    priv answered: bool = false
+    /// What her mark or her lens is on: found once, for a drawing does not follow.
+    priv thing: Option<rika.Rect> = .None
+    /// The lens goes with his pointer.
+    priv follow: bool = false
 }
 
 pub fn show(mut s: rika.live.State, net: rika.companion.Link, hunts: rika.target.Link, id: u64, move to: rika.target.Target, how: How) {
+    // Melted first: a drawing that goes before it was seen was not shown.
+    s.glass.melt()
     end_show(mut s, net, "outro pedido")
-    s.show = .Some(Show { id, how, hunt: rika.target.Hunt.new(move to, hunts), stage: .Find, t: 0.0 })
+    let follow = to is .Cursor
+    s.show = .Some(Show { id, how: how.in_size(s.mode()), hunt: rika.target.Hunt.new(move to, hunts), follow })
 }
 
 /// It ends here, whatever she was at, and she goes on from there.
 pub fn end_show(mut s: rika.live.State, net: rika.companion.Link, why: str) {
     let .Some(show) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
-    if !(show.stage is .There(true)) { rika.companion.send(net, rika.protocol.did_not_line(show.id, why)) }
-    if show.stage is .There(_) { s.blender.free.end() }
+    // What she drew, or her lens, is on his screen whatever became of her: that was shown.
+    let up: bool = !s.stream.away && !s.elsewhere && ((show.how.mark() is .Some(_) && s.glass.standing()) || (show.how is .Lens && s.glass.lens_up() && s.glass.lens_on()))
+    if !show.answered { rika.companion.send(net, if up { rika.protocol.did_line(show.id, true) } else { rika.protocol.did_not_line(show.id, why) }) }
+    if show.stage is .There { s.blender.free.end() }
+}
+
+/// How far into her lens gesture she is, while she holds her lens up.
+pub fn lens_held(s: rika.live.State) -> Option<rika.gait.Cue> {
+    let .Some(show) = s.show else { return .None }
+    if !(show.how is .Lens) || !(show.stage is .There) || !s.glass.lens_on() { return .None }
+    let t: f32 = if show.t < 1.6 { show.t } else { 1.6 + 0.35 * std.f32.sin((show.t - 1.6) * 1.3) }
+    .Some(rika.gait.Cue { clip: LENS_CLIP, t, whole: true })
 }
 
 /// The middle of a place of the desktop, in the world of her body.
@@ -116,57 +162,115 @@ pub fn step_aim(mut s: rika.live.State, hunts: rika.target.Link, dt: f32) needs 
 pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, hunts: rika.target.Link, dt: f32) needs { rika.win32.Sys } {
     let .Some(show) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
     show.t += dt
-    let id = show.id
-    let how = show.how
-    let stage = show.stage
-    let t = show.t
-    let sight = show.hunt.look(s.screen.bounds, hunts)
+    let (id, how, stage, t) = (show.id, show.how, show.stage, show.t)
+    // His pointer is where the rest of her already sees it.
+    let sight = if show.follow { rika.target.dot(s.play.look.cursor.0, s.play.look.cursor.1) } else { show.hunt.look(s.screen.bounds, hunts) }
+    let thing = show.thing
+    let places: Vec<rika.Rect> = if thing is .None && sight is .At(first) { show.hunt.places(first) } else { [] }
     s.show = .Some(show)
     if s.drag_active || s.pet.snapshot().dragging || s.elsewhere || s.stream.away || s.pet.is_paused() || s.manners.in_the_way {
         return end_show(mut s, net, "interrompida")
     }
-    let thing: rika.Rect = match sight {
-        .At(rect) => rect
-        .Looking => {
-            if t < FIND_SEC { return }
-            return end_show(mut s, net, "não achei")
+    if thing is .None {
+        match sight {
+            .At(rect) => {
+                if how is .Lens && !s.may_see { return end_show(mut s, net, "não posso olhar aqui") }
+                thing = .Some(rect)
+                let unit = s.scale.to_f32()
+                if how.mark() is .Some(kind) {
+                    let from = if s.is_big() { ((s.view.frame.x + s.view.frame.width / 2).to_f32(), s.view.frame.bottom().to_f32()) } else { s.pet.anchor() }
+                    s.glass.draw(kind, places.view_of(), unit, s.pet.ice().blood, from, s.screen.work)
+                } else if how is .Lens {
+                    s.glass.look(rect, unit, s.pet.ice().blood)
+                    if s.show is .Some(now) { if now.follow { s.glass.lens_follows() } }
+                }
+            }
+            .Looking => {
+                if t < FIND_SEC { return }
+                return end_show(mut s, net, "não achei")
+            }
+            .Nowhere => return end_show(mut s, net, "não achei")
         }
-        .Nowhere => return end_show(mut s, net, "não achei")
     }
+    let .Some(found) = thing else { return }
+    // What only points goes on following; what she drew stays where it was.
+    let at_it: rika.Rect = if how.mark() is .Some(_) || how is .Lens { found } else if sight is .At(now) { now } else { return end_show(mut s, net, "não achei") }
+    let fixed = how.mark() is .Some(_) || how is .Lens
     let next: Stage = match stage {
         .Find => .Go(0)
-        .Go(tries) => match go_to(mut s, lib, thing, how, tries, t) {
+        .Go(tries) => match go_to(mut s, lib, at_it, how, tries, t) {
             .Going(more) => .Go(if more { tries + 1 } else { tries })
-            .Nowhere => return end_show(mut s, net, "não consegui chegar perto")
-            .There => {
-                let at = shown(s, thing, how)
-                let _ = s.blender.play(how.act(if at.x < 0.0 { 1 } else { 0 }))
-                s.blender.free.aim_at(.Some(at), dt)
-                .There(false)
-            }
+            // Her drawing is there: from here she points at it all the same.
+            .Nowhere => if !fixed { return end_show(mut s, net, "não consegui chegar perto") } else { arrive(mut s, at_it, how, dt) }
+            .There => arrive(mut s, at_it, how, dt)
         }
-        .There(answered) => {
-            if !answered && t >= THERE_SEC { rika.companion.send(net, rika.protocol.did_line(id, true)) }
-            if !s.blender.free.is_playing() {
+        .There => {
+            if how is .Lens {
+                if !s.glass.lens_on() {
+                    if s.show is .Some(now) { if !now.answered { return end_show(mut s, net, "não consegui olhar") } }
+                    s.show = .None
+                    return
+                }
+            } else if !s.blender.free.is_playing() {
                 // Something else took its place, or it is over.
                 if t < THERE_SEC { return end_show(mut s, net, "interrompida") }
+                if s.show is .Some(now) { if !now.answered { rika.companion.send(net, rika.protocol.did_line(id, true)) } }
                 s.show = .None
                 return
+            } else {
+                let at = aim_of(s, at_it, how)
+                s.blender.free.aim_at(.Some(at), dt)
+                // Her finger lands: in her magic, where a finger far from the glass cannot.
+                if how == .Touch && t >= THERE_SEC && t - dt < THERE_SEC {
+                    let inside = std.num.min<i32>(at_it.width / 2, (6.0 * s.scale).to_i32())
+                    let x = std.num.clamp<i32>(s.pet.anchor().0.to_i32(), at_it.x + inside, std.num.max<i32>(at_it.right() - inside, at_it.x + inside))
+                    s.glass.tap((x.to_f32(), (at_it.y + at_it.height / 2).to_f32()), s.scale.to_f32(), s.pet.ice().blood)
+                }
             }
-            let at = shown(s, thing, how)
-            s.blender.free.aim_at(.Some(at), dt)
-            .There(t >= THERE_SEC)
+            .There
         }
     }
+    let done: bool = if how.mark() is .Some(_) { s.glass.drawn() } else if how is .Lens { s.glass.lens_up() } else { stage is .There && t >= THERE_SEC }
     let .Some(now) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
+    if done && !now.answered {
+        rika.companion.send(net, rika.protocol.did_line(id, true))
+        now.answered = true
+    }
     let on = match now.stage {
         .Find => false
         .Go(_) => next is .Go(_)
-        .There(_) => next is .There(_)
+        .There => next is .There
     }
+    now.thing = if fixed { .Some(found) } else { Option<rika.Rect>.None }
     now.stage = next
     if !on { now.t = 0.0 }
     s.show = .Some(now)
+}
+
+/// She is where she shows it from: her hand goes to it. With her lens she holds it up instead: `lens_held`.
+priv fn arrive(mut s: rika.live.State, thing: rika.Rect, how: How, dt: f32) -> Stage {
+    // Her drawing waits for her, when she was far.
+    if how.mark() is .Some(_) { s.glass.linger() }
+    if !(how is .Lens) {
+        let at = aim_of(s, thing, how)
+        let _ = s.blender.play(how.act(if at.x < 0.0 { 1 } else { 0 }))
+        s.blender.free.aim_at(.Some(at), dt)
+    }
+    .There
+}
+
+/// What her hand goes to: the thing, or the pen of the stroke she draws, made wider from afar so that it is seen.
+priv fn aim_of(s: rika.live.State, thing: rika.Rect, how: How) -> rika.V3 {
+    let middle = shown(s, thing, how)
+    if how.mark() is .None { return middle }
+    let .Some((pen, moving)) = s.glass.pen() else { return middle }
+    if !moving { return middle }
+    let (cx, cy) = (thing.x.to_f32() + thing.width.to_f32() * 0.5, thing.y.to_f32() + thing.height.to_f32() * 0.5)
+    let (hx, hy) = rika.play.stand(s)
+    let far = std.f32.hypot(cx - hx, cy - (hy - 1.2 * s.view.k))
+    let size = std.f32.max(std.f32.hypot(thing.width.to_f32(), thing.height.to_f32()) * 0.5, 1.0)
+    let gain = std.f32.clamp(far * 0.2 / size, 1.0, 5.0)
+    in_her_world(s, rika.Rect { x: (cx + (pen.0 - cx) * gain).to_i32(), y: (cy + (pen.1 - cy) * gain).to_i32(), width: 0, height: 0 })
 }
 
 priv fn go_to(mut s: rika.live.State, lib: rika.motion.Library, thing: rika.Rect, how: How, tries: u32, t: f32) -> rika.pet_state.Way {
@@ -174,9 +278,23 @@ priv fn go_to(mut s: rika.live.State, lib: rika.motion.Library, thing: rika.Rect
     // Large, she shows it from where he put her.
     if switching { return .Going(false) }
     if s.is_big() { return .There }
-    if s.pet.is_stepping_aside() || !s.pet.can_move() { return if t < GO_SEC { .Going(false) } else { .Nowhere } }
-    approach(mut s.pet, s.sense, s.scale.to_f32(), thing, how == .Touch, tries < TRIES)
+    let patience = if how.mark() is .Some(_) || how is .Lens { MARK_GO_SEC } else { GO_SEC }
+    if s.pet.is_stepping_aside() || !s.pet.can_move() || t >= patience { return if t < patience { .Going(false) } else { .Nowhere } }
+    // Beside the thing, and beside the lens that is over it.
+    let kept = thing
+    if how is .Lens && s.glass.lens_at(s.play.look.cursor, s.screen.work) is .Some(lens) {
+        let (x, y) = (std.num.min(kept.x, lens.x), std.num.min(kept.y, lens.y))
+        kept = rika.Rect { x, y, width: std.num.max(kept.right(), lens.right()) - x, height: std.num.max(kept.bottom(), lens.bottom()) - y }
+    }
+    approach(mut s.pet, s.sense, s.scale.to_f32(), kept, how == .Touch, tries < TRIES)
 }
+
+/// Toward a place where his PC is being worked, within reach of it and never over it: `follow.blood`. It is her hands
+/// that work the window then, so the rest of the page is nothing to keep off.
+pub fn go_beside(mut s: rika.live.State, thing: rika.Rect, again: bool) -> rika.pet_state.Way { s.pet.approach(thing, true, { _ => true }, again) }
+
+/// A place of the desktop in the world of her body.
+pub fn seen_from_her(s: rika.live.State, at: rika.Rect) -> rika.V3 { in_her_world(s, at) }
 
 priv fn approach(mut pet: rika.pet_state.PetStateMachine, sense: rika.sense.Sense, scale: f32, thing: rika.Rect, touch: bool, again: bool) -> rika.pet_state.Way {
     pet.approach(thing, touch, { body => !sense.covers(body, scale) }, again)

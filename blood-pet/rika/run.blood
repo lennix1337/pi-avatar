@@ -204,10 +204,14 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
                 }
             }
         }
-        if s.through != through {
-            through = s.through
+        // While her brain works his PC, a pointer that was just put somewhere goes through her.
+        let yields = s.through || rika.follow.yields(s)
+        if yields != through {
+            through = yields
             let _ = rika.click_through(through)
         }
+        if s.pet.is_paused() { s.glass.clear() }
+        s.glass.present(window)
         // Dragging and dropping move her between two steps.
         if changed || s.view.canvas != placed {
             if s.last_canvas != Option.Some(s.view.canvas) {

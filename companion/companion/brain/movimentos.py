@@ -20,7 +20,9 @@ KEEP = 30           # movimentos guardados
 IN_PROMPT = 14      # nomes que ela relembra em cada sessão
 OWN_ODDS = 0.22     # entre as vezes em que falaria sozinha, quantas viram um movimento dela
 SHOW_IDS = 1_000_000   # longe da numeração de `sound` e `launch`, que também respondem com `did`
-HOWS = {"apontar": "point", "aponta": "point", "encostar": "touch", "encosta": "touch", "tocar": "touch", "espiar": "peek", "espia": "peek", "olhar": "look", "olha": "look"}
+HOWS = {"apontar": "point", "aponta": "point", "encostar": "touch", "encosta": "touch", "tocar": "touch", "espiar": "peek", "espia": "peek", "olhar": "look", "olha": "look",
+        "circular": "circle", "circula": "circle", "circulo": "circle", "grifar": "underline", "grifa": "underline", "sublinhar": "underline", "sublinha": "underline",
+        "seta": "arrow", "lupa": "lens", "ampliar": "lens", "amplia": "lens"}
 
 
 class Repertoire:

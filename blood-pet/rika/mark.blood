@@ -1,0 +1,925 @@
+/// What she draws on his screen to show him something: a circle, a line under it, an arrow, the ripple of a tap, and her
+/// lens. Each is a small pane of its own over the desktop that lets clicks through, so her own canvas stays as it is.
+/// A line is worked out once, as which pixels it covers and when her hand gets to each; a frame only colours them.
+///
+/// Everything here is in pixels of the desktop; `unit` is one point of its screen.
+namespace rika.mark
+
+/// Points a second of a stroke, and how short and how long one may take.
+const SPEED: f32 = 1500.0
+const STROKE: (f32, f32) = (0.30, 0.55)
+/// From when the thing is found to the first stroke: her hand is on its way up.
+pub const WAIT: f32 = 0.42
+/// It stays this long once drawn, then melts or dries away; after she gets to it, at least this long, and never longer than so.
+const STAYS: f32 = 5.0
+const LINGERS: f32 = 3.0
+const LONGEST_STAY: f32 = 10.0
+const AWAY: f32 = 0.6
+const RIPPLE: f32 = 0.7
+const MOST_MARKS: u64 = 6
+const LENS_SEC: f32 = 8.0
+/// Without a picture of the screen for so long, there is no lens.
+const BLIND_SEC: f32 = 1.5
+/// So often what lies under a mark is looked at again.
+const LOOK_SEC: f32 = 0.15
+/// Pane windows there are: `win/glass.c`.
+const SLOTS: u64 = 16
+
+/// A picture over the desktop: `width * height * 4` bytes of blue, green, red and alpha, multiplied by it.
+pub struct Pane {
+    pub at: rika.Rect = rika.Rect {}
+    pub px: Vec<u8> = []
+    pub alpha: f32 = 1.0
+    /// Over her, as what she holds; else under her, as what she draws.
+    pub over: bool = false
+    /// Not on its window yet.
+    pub changed: bool = false
+    pub slot: u32 = 0
+}
+
+priv fn Pane.sized(mut p: Pane, at: rika.Rect) {
+    if p.at.width != at.width || p.at.height != at.height { p.px = Vec.filled((at.width * at.height * 4).to_u64(), 0u8) }
+    p.at = at
+    p.changed = true
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Circle
+    Underline
+    Arrow
+    /// Where a finger or his pointer lands.
+    Ripple
+}
+
+/// A point of a stroke: where, half how wide, and after how long her hand is there.
+@derive(Copy)
+priv struct Node {
+    x: f32
+    y: f32
+    r: f32
+    when: f32
+    /// No line from the one before.
+    lift: bool = false
+}
+
+/// A pixel a stroke covers: how far outside its edge (negative inside), half the width there, which side of it toward the
+/// light (-1 to 1), and when the pen gets there.
+@derive(Copy)
+priv struct Dot {
+    at: u32
+    e: f32
+    r: f32
+    side: f32
+    when: f32
+}
+
+priv struct Mark {
+    kind: Kind
+    of: rika.Rect
+    blood: bool
+    faint: bool
+    unit: f32
+    /// Since its first stroke may start; under zero she is still on her way to it.
+    t: f32
+    /// How long her hand takes.
+    dur: f32
+    /// When it begins to go, on the same count as `t`.
+    until: f32
+    /// Since it began to go.
+    gone: Option<f32> = .None
+    /// The stroke of her hand first, then what runs from it.
+    path: Vec<Node>
+    main: u64
+    dots: Vec<Dot> = []
+    /// The needles of frost along her ice.
+    frost: Vec<Dot> = []
+    pane: Pane = Pane {}
+    /// What the screen showed where the thing is, in averages: kept only while the mark is there, to see it move.
+    under: Vec<u8> = []
+    looked: f32 = 0.0
+}
+
+priv struct Lens {
+    of: rika.Rect
+    /// It goes with his pointer.
+    follow: bool
+    blood: bool
+    unit: f32
+    /// Across the round picture.
+    disc: i32
+    t: f32 = 0.0
+    gone: Option<f32> = .None
+    rim: Vec<u8> = []
+    pane: Pane = Pane {}
+    /// The piece of the screen in it, and where that is.
+    src: Vec<u8> = []
+    from: rika.Rect = rika.Rect {}
+    from_was: rika.Rect = rika.Rect {}
+    seen: bool = false
+    blind: f32 = 0.0
+}
+
+/// All she has on his screen.
+pub struct Glass {
+    priv marks: Vec<Mark> = []
+    priv lens: Option<Lens> = .None
+    /// Slots whose window goes.
+    priv dropped: Vec<u32> = []
+    priv taken: u32 = 0
+    priv down: bool = true
+    priv clock: f32 = 0.0
+    priv watched: (u64, rika.Rect)
+    priv watch_in: f32 = 0.0
+    /// The screen was read for what is up: the duplicate of it goes with the last of them.
+    priv read: bool = false
+    /// For the captures: a picture to stand for the screen, as wide as it, and how far it was scrolled.
+    pub page: Vec<u8> = []
+    pub page_size: (i32, i32)
+    pub scrolled: i32 = 0
+}
+
+pub fn Glass.new() -> Glass { Glass { watched: (0u64, rika.Rect {}), page_size: (0i32, 0i32) } }
+
+// ------------------------------------------------------------------------------------------------ small things
+
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+priv fn sat(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+@derive(Copy)
+priv struct Rgb { r: f32, g: f32, b: f32 }
+
+priv fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
+priv fn Rgb.to(a: Rgb, b: Rgb, t: f32) -> Rgb { rgb(mix(a.r, b.r, t), mix(a.g, b.g, t), mix(a.b, b.b, t)) }
+
+/// `c` with so much of it, over what the pixel has.
+priv fn lay(mut px: [u8], at: u64, c: Rgb, a: f32) {
+    if !(a > 0.004) { return }
+    let k = sat(a)
+    let rest = 1.0 - k
+    let i = at * 4
+    px[i] = (c.b * k + px[i].to_f32() * rest + 0.5).to_u32().to_u8()
+    px[i + 1] = (c.g * k + px[i + 1].to_f32() * rest + 0.5).to_u32().to_u8()
+    px[i + 2] = (c.r * k + px[i + 2].to_f32() * rest + 0.5).to_u32().to_u8()
+    px[i + 3] = (255.0 * k + px[i + 3].to_f32() * rest + 0.5).to_u32().to_u8()
+}
+
+/// A number from 0 to 1 that stays with a place.
+priv fn grain(x: i32, y: i32) -> f32 { rika.ice.hash((x + 4096).to_u32() * 7919 + (y + 4096).to_u32(), 17) }
+
+// ------------------------------------------------------------------------------------------------ the strokes
+
+priv fn node(x: f32, y: f32, r: f32, when: f32) -> Node { Node { x, y, r, when } }
+priv fn up(x: f32, y: f32, r: f32, when: f32) -> Node { Node { x, y, r, when, lift: true } }
+
+/// How wide the line is at `k` of its way: ice with the pressure of a marker; blood thick where it starts.
+priv fn width(blood: bool, unit: f32, k: f32, far: f32) -> f32 {
+    if blood { unit * 2.3 * (1.0 + 0.95 * std.f32.exp(-far / (22.0 * unit))) * (1.0 - 0.22 * sat((k - 0.7) / 0.3)) } else { unit * (2.1 + 1.1 * std.f32.sin(std.f32.PI * sat(0.08 + 0.84 * k))) }
+}
+
+priv fn seconds(long: f32, unit: f32) -> f32 { std.f32.clamp(long / (SPEED * unit), STROKE.0, STROKE.1) }
+
+/// Where the hand goes for each kind. `from`: the side her hand is on, for the arrow. `more`: what comes after the hand's own.
+priv fn hand(kind: Kind, of: rika.Rect, unit: f32, blood: bool, from: (f32, f32), room: rika.Rect) -> (Vec<Node>, f32) {
+    let out: Vec<Node> = []
+    let (x, y) = (of.x.to_f32(), of.y.to_f32())
+    let (w, h) = (of.width.to_f32(), of.height.to_f32())
+    let (cx, cy) = (x + w * 0.5, y + h * 0.5)
+    let dur: f32 = STROKE.0
+    match kind {
+        .Circle => {
+            let rx = w * 0.56 + 11.0 * unit
+            let ry = h * 0.80 + 6.0 * unit
+            let long = std.f32.PI * (3.0 * (rx + ry) - std.f32.sqrt((3.0 * rx + ry) * (rx + 3.0 * ry))) * 1.08
+            dur = seconds(long, unit)
+            let n = 96u64
+            // Her blood ends low on the right, for its drop to hang clear of the words.
+            let start: f32 = if blood { 0.8 - std.f32.TAU * 1.09 } else { -2.45 }
+            for i in 0..n + 1 {
+                let k = i.to_f32() / n.to_f32()
+                // A little past where it began, a little wider: as a hand does.
+                let a = start + k * std.f32.TAU * 1.09
+                let wide = 0.965 + 0.085 * k + 0.012 * std.f32.sin(a * 2.0 + 0.7)
+                out.push(node(cx + rx * wide * std.f32.cos(a), cy + ry * wide * std.f32.sin(a), width(blood, unit, k, k * long), dur * rika.ramp(k) * 0.5 + dur * k * 0.5))
+            }
+        }
+        .Underline => {
+            let (left, right) = (x - 5.0 * unit, x + w + 7.0 * unit)
+            let base = y + h + 4.0 * unit
+            dur = seconds(right - left, unit)
+            let n = 40u64
+            for i in 0..n + 1 {
+                let k = i.to_f32() / n.to_f32()
+                out.push(node(mix(left, right, k), base + unit * (1.6 * std.f32.sin(k * 4.4) - 1.8 * k + 0.8), width(blood, unit, k, k * (right - left)), dur * k))
+            }
+        }
+        _ => {
+            // Toward it from her side, where the screen has room.
+            let long = 104.0 * unit
+            let side: f32 = if from.0 < cx { -1.0 } else { 1.0 }
+            if cx + side * (w * 0.5 + long) > (room.x + room.width).to_f32() || cx + side * (w * 0.5 + long) < room.x.to_f32() { side = -side }
+            let rise: f32 = if cy + h * 0.5 + long * 0.8 > (room.y + room.height).to_f32() { -1.0 } else { 1.0 }
+            let (dx, dy) = (side * 0.80, rise * 0.60)
+            // The tip stops short of the thing, on the way out from its middle.
+            let out_by = std.f32.min((w * 0.5 + 8.0 * unit) / std.f32.abs(dx), (h * 0.5 + 8.0 * unit) / std.f32.abs(dy))
+            let (tx, ty) = (cx + dx * out_by, cy + dy * out_by)
+            let (sx, sy) = (tx + dx * long, ty + dy * long)
+            let (mx, my) = ((sx + tx) * 0.5 - dy * 18.0 * unit * side * rise, (sy + ty) * 0.5 + dx * 18.0 * unit * side * rise)
+            dur = seconds(long * 1.5, unit)
+            let shaft = dur * 0.68
+            let n = 30u64
+            for i in 0..n + 1 {
+                let k = i.to_f32() / n.to_f32()
+                let a = (1.0 - k) * (1.0 - k)
+                let b = 2.0 * k * (1.0 - k)
+                let c = k * k
+                out.push(node(a * sx + b * mx + c * tx, a * sy + b * my + c * ty, width(blood, unit, k, k * long), shaft * rika.ramp(k) * 0.5 + shaft * k * 0.5))
+            }
+            // The head: the way it came in, turned to both sides.
+            let (vx, vy) = (mx - tx, my - ty)
+            let far = std.f32.max(std.f32.hypot(vx, vy), 1.0)
+            let (ux, uy) = (vx / far, vy / far)
+            for (j, turn) in [(0u64, 0.52f32), (1u64, -0.52f32)] {
+                let (c, s) = (std.f32.cos(turn), std.f32.sin(turn))
+                let (ex, ey) = (tx + (ux * c - uy * s) * 22.0 * unit, ty + (ux * s + uy * c) * 22.0 * unit)
+                let at = shaft + (dur - shaft) * 0.5 * j.to_f32()
+                out.push(up(ex, ey, width(blood, unit, 0.9, long) * 0.8, at))
+                out.push(node(tx, ty, width(blood, unit, 0.5, long) * 1.15, at + (dur - shaft) * 0.5))
+            }
+        }
+    }
+    (out, dur)
+}
+
+/// What her blood does after her hand: it gathers in a drop where the line ends, and runs from it in a few places.
+priv fn runs(mut path: Vec<Node>, main: u64, unit: f32, dur: f32) {
+    let end = path[main - 1]
+    let top = path[0].y
+    let bottom = path[0].y
+    for i in 0..main { top = std.f32.min(top, path[i].y); bottom = std.f32.max(bottom, path[i].y) }
+    path.push(up(end.x, end.y, end.r, dur))
+    path.push(node(end.x + 0.6 * unit, end.y + 5.0 * unit, end.r * 0.85, dur + 0.16))
+    path.push(node(end.x + 0.8 * unit, end.y + 10.0 * unit, end.r * 1.75, dur + 0.42))
+    for (j, k) in [(0u64, 0.34f32), (1u64, 0.58f32)] {
+        let from = path[(k * (main - 1).to_f32()).to_u64()]
+        // Only from what is low: a run over what it marks would hide it.
+        if from.y < mix(top, bottom, 0.7) { continue }
+        let long = (13.0 - 4.0 * j.to_f32()) * unit
+        path.push(up(from.x, from.y, from.r * 0.62, from.when + 0.1))
+        for n in 1..5u64 {
+            let f = n.to_f32() / 4.0
+            path.push(node(from.x, from.y + long * f, from.r * (if n == 4 { 0.85 } else { 0.42 }), from.when + 0.1 + 0.9 * f * (2.0 - f)))
+        }
+    }
+}
+
+/// Needles of frost that stand off her ice, each a little after the pen passed.
+priv fn needles(path: [Node], main: u64, unit: f32) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let gone: f32 = 0.0
+    let count: u32 = 0
+    for i in 1..main {
+        let (a, b) = (path[i - 1], path[i])
+        if b.lift { continue }
+        let (dx, dy) = (b.x - a.x, b.y - a.y)
+        let long = std.f32.hypot(dx, dy)
+        gone += long
+        if gone < 11.0 * unit || long < 0.01 { continue }
+        gone = 0.0
+        count += 1
+        let side: f32 = if rika.ice.hash(count, 3) < 0.5 { -1.0 } else { 1.0 }
+        // Off the line, leaning as far as frost grows: a sixth of a turn.
+        let lean = 0.52 * (if rika.ice.hash(count, 5) < 0.5 { -1.0f32 } else { 1.0 })
+        let (nx, ny) = (-dy / long * side, dx / long * side)
+        let (c, s) = (std.f32.cos(lean), std.f32.sin(lean))
+        let (vx, vy) = (nx * c - ny * s, nx * s + ny * c)
+        let from = b.r + 0.6 * unit
+        let tall = (2.4 + 4.0 * rika.ice.hash(count, 7)) * unit
+        let when = b.when + 0.12 + 0.3 * rika.ice.hash(count, 11)
+        out.push(up(b.x + vx * from, b.y + vy * from, 0.75 * unit, when))
+        out.push(node(b.x + vx * (from + tall), b.y + vy * (from + tall), 0.2 * unit, when))
+        // And its two barbs.
+        let (mx, my) = (b.x + vx * (from + tall * 0.45), b.y + vy * (from + tall * 0.45))
+        for turn in [1.05f32, -1.05f32] {
+            let (tc, ts) = (std.f32.cos(turn), std.f32.sin(turn))
+            out.push(up(mx, my, 0.4 * unit, when))
+            out.push(node(mx + (vx * tc - vy * ts) * tall * 0.38, my + (vx * ts + vy * tc) * tall * 0.38, 0.2 * unit, when))
+        }
+    }
+    out
+}
+
+/// The pixels within `reach` of a path, in a picture at `left, top` of `w` by `h`.
+priv fn raster(path: [Node], left: i32, top: i32, w: i32, h: i32, reach: f32) -> Vec<Dot> {
+    let many = (w * h).to_u64()
+    let all: Vec<Dot> = Vec.filled(many, Dot { at: 0, e: 1.0e9, r: 0.0, side: 0.0, when: 0.0 })
+    for i in 1..path.len() {
+        let b = path[i]
+        if b.lift { continue }
+        let a = path[i - 1]
+        let (dx, dy) = (b.x - a.x, b.y - a.y)
+        let long = dx * dx + dy * dy
+        let pad = std.f32.max(a.r, b.r) + reach
+        let x0 = std.num.max<i32>((std.f32.min(a.x, b.x) - pad).to_i32() - left, 0)
+        let x1 = std.num.min<i32>((std.f32.max(a.x, b.x) + pad).to_i32() - left + 1, w - 1)
+        let y0 = std.num.max<i32>((std.f32.min(a.y, b.y) - pad).to_i32() - top, 0)
+        let y1 = std.num.min<i32>((std.f32.max(a.y, b.y) + pad).to_i32() - top + 1, h - 1)
+        if x1 < x0 || y1 < y0 { continue }
+        for y in y0..y1 + 1 {
+            let py = (top + y).to_f32() + 0.5 - a.y
+            for x in x0..x1 + 1 {
+                let px = (left + x).to_f32() + 0.5 - a.x
+                let t = if long > 0.000001 { sat((px * dx + py * dy) / long) } else { 1.0f32 }
+                let (ox, oy) = (px - dx * t, py - dy * t)
+                let far = std.f32.sqrt(ox * ox + oy * oy)
+                let r = mix(a.r, b.r, t)
+                let e = far - r
+                if e > reach { continue }
+                let at = (y * w + x).to_u64()
+                if e < all[at].e {
+                    let side = std.f32.clamp((-0.5 * ox - 0.85 * oy) / std.f32.max(r, 0.5), -1.0, 1.0)
+                    all[at] = Dot { at: at.to_u32(), e, r, side, when: mix(a.when, b.when, t) }
+                }
+            }
+        }
+    }
+    let out: Vec<Dot> = []
+    for i in 0..many { if all[i].e < 1.0e8 { out.push(all[i]) } }
+    out
+}
+
+// ------------------------------------------------------------------------------------------------ her materials
+
+/// Her ice: deep blue that is light where the sky hits it, a dark edge to be read on white, and frost that shows on black.
+priv fn iced(mut px: [u8], at: u64, d: Dot, x: i32, y: i32, unit: f32, gone: f32) {
+    let e = d.e + gone * d.r * 0.85
+    if gone > 0.0 && grain(x / 3, y / 3) < gone * gone * 1.1 { return }
+    let thaw = gone * gone
+    if e > 1.9 * unit { return }
+    let core = sat(0.5 - e)
+    let edge = sat(0.5 - (e - 1.4 * unit)) - core
+    lay(mut px, at, rgb(8.0, 32.0, 88.0), (edge * 0.94 + core) * (1.0 - thaw))
+    if core <= 0.0 { return }
+    let deep = sat(-e / std.f32.max(d.r, 0.5))
+    let c = rgb(8.0, 84.0, 190.0).to(rgb(48.0, 182.0, 255.0), rika.ramp(d.side * 0.7 + 0.6))
+    c = c.to(rgb(186.0, 236.0, 255.0), deep * deep * 0.55)
+    let n = grain(x / 2, y / 2)
+    c = c.to(rgb(214.0, 246.0, 255.0), if n > 0.82 { 0.45 } else { 0.0 })
+    // The streak of light along it.
+    if d.side > 0.28 && d.side < 0.72 && grain(x / 17, y / 9) > 0.16 { c = c.to(rgb(255.0, 255.0, 255.0), 0.85) }
+    lay(mut px, at, c.to(rgb(176.0, 214.0, 236.0), gone), core * (1.0 - thaw))
+}
+
+/// Her blood: crimson with a wet shine, darker at its edge, and a pale rim to be read on black. It dries as it goes.
+priv fn bled(mut px: [u8], at: u64, d: Dot, x: i32, y: i32, unit: f32, gone: f32) {
+    let e = d.e + gone * d.r * 0.55
+    if gone > 0.0 && grain(x / 2, y / 2) < gone * gone * 0.9 { return }
+    let dried = sat(gone * 1.6)
+    let core = sat(0.5 - e)
+    let rim = sat(0.5 - (e - 1.35 * unit)) - core
+    lay(mut px, at, rgb(255.0, 214.0, 208.0).to(rgb(120.0, 66.0, 52.0), dried), rim * 0.86 * (1.0 - gone))
+    if core <= 0.0 { return }
+    let deep = sat(-e / std.f32.max(d.r, 0.5))
+    let c = rgb(112.0, 0.0, 14.0).to(rgb(206.0, 8.0, 38.0), rika.ramp(deep * 1.7))
+    c = c.to(rgb(232.0, 30.0, 58.0), sat(d.side) * 0.5 * (1.0 - dried))
+    if d.side > 0.36 && d.side < 0.68 && deep > 0.2 && grain(x / 19, y / 9) > 0.18 { c = c.to(rgb(255.0, 168.0, 176.0), 0.85 * (1.0 - dried)) }
+    lay(mut px, at, c.to(rgb(76.0, 22.0, 12.0), dried), core * (1.0 - gone * gone * gone))
+}
+
+/// The gold of the rim of her lens.
+priv fn gilt(mut px: [u8], at: u64, d: Dot, x: i32, y: i32, unit: f32) {
+    let core = sat(0.5 - d.e)
+    let edge = sat(0.5 - (d.e - 1.3 * unit)) - core
+    lay(mut px, at, rgb(36.0, 22.0, 6.0), edge * 0.92 + core)
+    if core <= 0.0 { return }
+    let c = rgb(132.0, 86.0, 20.0).to(rgb(252.0, 204.0, 92.0), rika.ramp(d.side * 0.75 + 0.5))
+    if d.side > 0.3 && d.side < 0.66 && grain(x / 6, y / 6) > 0.18 { c = c.to(rgb(255.0, 246.0, 208.0), 0.8) }
+    lay(mut px, at, c, core)
+}
+
+/// A glint of four points.
+priv fn glint(mut px: [u8], w: i32, h: i32, x: i32, y: i32, long: f32, light: f32) {
+    if light <= 0.02 { return }
+    let n = long.to_i32()
+    for i in -n..n + 1 {
+        let a = light * (1.0 - std.f32.abs(i.to_f32()) / (long + 0.5))
+        if x + i >= 0 && x + i < w && y >= 0 && y < h { lay(mut px, (y * w + x + i).to_u64(), rgb(255.0, 255.0, 255.0), a) }
+        if i != 0 && y + i >= 0 && y + i < h && x >= 0 && x < w { lay(mut px, ((y + i) * w + x).to_u64(), rgb(255.0, 255.0, 255.0), a) }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ one mark
+
+priv fn Mark.frame(path: [Node], unit: f32) -> rika.Rect {
+    let (x0, y0, x1, y1) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32)
+    for n in path {
+        x0 = std.f32.min(x0, n.x - n.r)
+        y0 = std.f32.min(y0, n.y - n.r)
+        x1 = std.f32.max(x1, n.x + n.r)
+        y1 = std.f32.max(y1, n.y + n.r)
+    }
+    let pad = 9.0 * unit
+    let (x, y) = (std.f32.floor(x0 - pad).to_i32(), std.f32.floor(y0 - pad).to_i32())
+    rika.Rect { x, y, width: std.f32.ceil(x1 + pad).to_i32() - x, height: std.f32.ceil(y1 + pad).to_i32() - y }
+}
+
+priv fn Mark.new(kind: Kind, of: rika.Rect, unit: f32, blood: bool, faint: bool, from: (f32, f32), room: rika.Rect) -> Mark {
+    let (path, dur) = hand(kind, of, unit, blood, from, room)
+    let main = path.len()
+    if blood { runs(mut path, main, unit, dur) }
+    let at = Mark.frame(path, unit)
+    let m = Mark { kind, of, blood, faint, unit, t: -WAIT, dur, until: dur + STAYS, path, main }
+    m.dots = raster(m.path.view_of(), at.x, at.y, at.width, at.height, 2.2 * unit)
+    if !blood { m.frost = raster(needles(m.path.view_of(), m.main, unit).view_of(), at.x, at.y, at.width, at.height, 1.0) }
+    m.pane.sized(at)
+    m.pane.alpha = 0.0
+    m
+}
+
+/// The ripple of a tap: a ring that grows, with splinters of ice or thrown drops of blood.
+priv fn ripple(at: (f32, f32), unit: f32, blood: bool, t: f32) -> Vec<Node> {
+    let k = sat(t / RIPPLE)
+    let out_k = 1.0 - (1.0 - k) * (1.0 - k)
+    let r = unit * (5.0 + 27.0 * out_k)
+    let thin = unit * (3.0 * (1.0 - k) + 0.7)
+    let path: Vec<Node> = []
+    let n = 36u64
+    for i in 0..n + 1 {
+        let a = i.to_f32() / n.to_f32() * std.f32.TAU
+        // Ice breaks in six flat sides.
+        let flat: f32 = if blood { 1.0 + 0.03 * std.f32.sin(a * 5.0) } else { 0.94 / std.f32.cos(std.f32.rem_euclid(a, std.f32.TAU / 6.0) - std.f32.PI / 6.0) * 0.98 }
+        path.push(node(at.0 + r * flat * std.f32.cos(a), at.1 + r * flat * std.f32.sin(a), thin, 0.0))
+    }
+    for i in 0..6u64 {
+        let a = (i.to_f32() + 0.5) / 6.0 * std.f32.TAU + if blood { 0.4 * rika.ice.hash(31, i.to_u32()) } else { -std.f32.PI / 6.0 }
+        let (c, s) = (std.f32.cos(a), std.f32.sin(a))
+        if blood {
+            let d = r * (1.28 + 0.3 * rika.ice.hash(37, i.to_u32()))
+            path.push(up(at.0 + d * c, at.1 + d * s + 12.0 * unit * k * k, thin * 1.1, 0.0))
+            path.push(node(at.0 + d * c * 1.05, at.1 + d * s * 1.05 + 12.0 * unit * k * k, thin * 0.7, 0.0))
+        } else {
+            path.push(up(at.0 + r * 1.06 * c, at.1 + r * 1.06 * s, thin, 0.0))
+            path.push(node(at.0 + (r + 11.0 * unit * out_k) * c, at.1 + (r + 11.0 * unit * out_k) * s, 0.2 * unit, 0.0))
+        }
+    }
+    path
+}
+
+/// Colours the pane again for now.
+priv fn Mark.paint(mut m: Mark) {
+    let at = m.pane.at
+    let gone: f32 = if m.gone is .Some(g) { sat(g / AWAY) } else { 0.0 }
+    if m.kind is .Ripple {
+        let centre = (m.of.x.to_f32() + m.of.width.to_f32() * 0.5, m.of.y.to_f32() + m.of.height.to_f32() * 0.5)
+        let path = ripple(centre, m.unit, m.blood, std.f32.max(m.t, 0.0))
+        m.dots = raster(path.view_of(), at.x, at.y, at.width, at.height, 2.4 * m.unit)
+    }
+    for i in 0..m.pane.px.len() { m.pane.px[i] = 0 }
+    for i in 0..m.dots.len() {
+        let d = m.dots[i]
+        if d.when > m.t { continue }
+        let x = at.x + (d.at % at.width.to_u32()).to_i32()
+        let y = at.y + (d.at / at.width.to_u32()).to_i32()
+        if m.blood { bled(mut m.pane.px, d.at.to_u64(), d, x, y, m.unit, gone) } else { iced(mut m.pane.px, d.at.to_u64(), d, x, y, m.unit, gone) }
+    }
+    for i in 0..m.frost.len() {
+        let d = m.frost[i]
+        if d.when > m.t { continue }
+        lay(mut m.pane.px, d.at.to_u64(), rgb(150.0, 206.0, 250.0).to(rgb(236.0, 250.0, 255.0), sat(0.5 - d.e)), sat(1.0 - d.e) * 0.9 * (1.0 - gone) * sat((m.t - d.when) / 0.12))
+    }
+    if !m.blood && !(m.kind is .Ripple) && gone < 0.3 {
+        for (j, k) in [(0u64, 0.16f32), (1u64, 0.55f32), (2u64, 0.88f32)] {
+            let n = m.path[(k * (m.main - 1).to_f32()).to_u64()]
+            if n.when > m.t { continue }
+            let beat = std.f32.max(std.f32.sin(m.t * 3.3 + 2.2 * j.to_f32()), 0.0)
+            let light = beat * beat * beat * beat
+            glint(mut m.pane.px, at.width, at.height, (n.x - 0.3 * n.r).to_i32() - at.x, (n.y - 0.6 * n.r).to_i32() - at.y, 6.5 * m.unit, light * (1.0 - gone))
+        }
+    }
+    let solid: f32 = if m.faint { 0.42 } else { 1.0 }
+    m.pane.alpha = if m.kind is .Ripple { sat((RIPPLE - m.t) / (RIPPLE * 0.45)) } else { solid }
+    m.pane.changed = true
+}
+
+/// Where the pen is, or was last.
+priv fn Mark.pen(m: Mark) -> (f32, f32) {
+    let at = m.path[0]
+    for i in 0..m.main { if m.path[i].when <= m.t { at = m.path[i] } }
+    (at.x, at.y)
+}
+
+/// Whether there is something new to colour: the stroke, what still runs or frosts, a glint, or its going.
+priv fn Mark.lives(m: Mark) -> bool { m.kind is .Ripple || m.gone is .Some(_) || m.t <= m.dur + 1.1 || !m.blood }
+
+// ------------------------------------------------------------------------------------------------ the lens
+
+priv fn Lens.margin(l: Lens) -> i32 { (12.0 * l.unit).to_i32() }
+/// Room for its handle, down and to the right.
+priv fn Lens.handle(l: Lens) -> i32 { (30.0 * l.unit).to_i32() }
+priv fn Lens.side(l: Lens) -> i32 { l.disc + 2 * l.margin() + l.handle() }
+
+/// The rim of her lens, with its handle and what her magic leaves on it. Drawn once.
+priv fn Lens.frame_it(mut l: Lens) {
+    let side = l.side()
+    let u = l.unit
+    let c = (l.margin() + l.disc / 2).to_f32()
+    let r = l.disc.to_f32() * 0.5 + 3.5 * u
+    let ring: Vec<Node> = []
+    let n = 120u64
+    for i in 0..n + 1 {
+        let a = i.to_f32() / n.to_f32() * std.f32.TAU
+        ring.push(node(c + r * std.f32.cos(a), c + r * std.f32.sin(a), 4.6 * u, 0.0))
+    }
+    let d = 0.70710678f32
+    let handle: [Node; 4] = [
+        node(c + (r + 3.0 * u) * d, c + (r + 3.0 * u) * d, 4.0 * u, 0.0),
+        node(c + (r + 12.0 * u) * d, c + (r + 12.0 * u) * d, 4.0 * u, 0.0),
+        node(c + (r + 15.0 * u) * d, c + (r + 15.0 * u) * d, 6.4 * u, 0.0),
+        node(c + (r + 38.0 * u) * d, c + (r + 38.0 * u) * d, 5.6 * u, 0.0),
+    ]
+    l.rim = Vec.filled((side * side * 4).to_u64(), 0u8)
+    // A soft light on the glass, up and to the left.
+    let inner = l.disc.to_f32() * 0.5
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (x.to_f32() + 0.5 - c, y.to_f32() + 0.5 - c)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            if far >= inner { continue }
+            let toward = sat((-0.6 * dx - 0.8 * dy) / std.f32.max(far, 1.0) - 0.55) / 0.45
+            let band = sat(1.0 - std.f32.abs(far - (inner - 13.0 * u)) / (5.0 * u))
+            let shade = sat((far - (inner - 9.0 * u)) / (9.0 * u))
+            lay(mut l.rim, (y * side + x).to_u64(), rgb(18.0, 14.0, 28.0), 0.30 * shade * shade)
+            lay(mut l.rim, (y * side + x).to_u64(), rgb(255.0, 255.0, 255.0), 0.34 * band * toward)
+        }
+    }
+    for path in [ring, handle.to_vec()] {
+        for dot in raster(path.view_of(), 0, 0, side, side, 2.0 * u) {
+            let (x, y) = ((dot.at % side.to_u32()).to_i32(), (dot.at / side.to_u32()).to_i32())
+            gilt(mut l.rim, dot.at.to_u64(), dot, x, y, u)
+        }
+    }
+    // Her magic on it, where the handle joins: a drop of blood hangs there, or two icicles.
+    let j = c + (r + 8.0 * u) * d
+    let hangs: Vec<Node> = if l.blood {
+        [node(j - 2.0 * u, j, 3.0 * u, 0.0), node(j - 3.0 * u, j + 6.0 * u, 1.8 * u, 0.0), node(j - 3.2 * u, j + 11.0 * u, 3.8 * u, 0.0)].to_vec()
+    } else {
+        [node(j - 3.0 * u, j - 1.0 * u, 3.2 * u, 0.0), node(j - 3.6 * u, j + 14.0 * u, 0.2 * u, 0.0), up(j - 10.0 * u, j + 3.0 * u, 2.4 * u, 0.0), node(j - 10.4 * u, j + 12.0 * u, 0.2 * u, 0.0)].to_vec()
+    }
+    for dot in raster(hangs.view_of(), 0, 0, side, side, 2.0 * u) {
+        let (x, y) = ((dot.at % side.to_u32()).to_i32(), (dot.at / side.to_u32()).to_i32())
+        if l.blood { bled(mut l.rim, dot.at.to_u64(), dot, x, y, u * 0.7, 0.0) } else { iced(mut l.rim, dot.at.to_u64(), dot, x, y, u * 0.8, 0.0) }
+    }
+    if !l.blood { glint(mut l.rim, side, side, (c - r * d).to_i32(), (c - r * d).to_i32(), 9.0 * u, 1.0) }
+}
+
+/// Wholly on the screen, and off what it shows.
+priv fn clear_of(r: rika.Rect, from: rika.Rect, bounds: rika.Rect) -> bool { r.x >= bounds.x && r.y >= bounds.y && r.right() <= bounds.right() && r.bottom() <= bounds.bottom() && !touches(r, from) }
+
+/// The piece of the screen it shows, half as wide as its picture, and where the pane goes: beside it, never over it, so
+/// that it cannot see itself.
+priv fn Lens.place(l: Lens, pointer: (i32, i32), bounds: rika.Rect) -> (rika.Rect, rika.Rect) {
+    let take = l.disc / 2
+    let (cx, cy) = if l.follow { pointer } else { (l.of.x + l.of.width / 2, l.of.y + l.of.height / 2) }
+    let from = rika.Rect {
+        x: std.num.max(bounds.x, std.num.min(cx - take / 2, bounds.right() - take))
+        y: std.num.max(bounds.y, std.num.min(cy - take / 2, bounds.bottom() - take))
+        width: take
+        height: take
+    }
+    let side = l.side()
+    let m = l.margin()
+    let gap = (6.0 * l.unit).to_i32()
+    let mid = m + l.disc / 2
+    let (sx, sy) = (from.x + take / 2, from.y + take / 2)
+    if l.follow {
+        // Up and to the right of his pointer, or the other way where the screen ends.
+        let right = from.right() + gap + side <= bounds.right()
+        let above = from.y - gap - side >= bounds.y
+        let x = if right { from.right() + gap } else { from.x - gap - side }
+        let y = if above { from.y - gap - side } else { from.bottom() + gap }
+        return (from, rika.Rect { x, y, width: side, height: side })
+    }
+    for (x, y) in [(sx - mid, from.y - gap - side), (sx - mid, from.bottom() + gap), (from.right() + gap, sy - mid), (from.x - gap - side, sy - mid)] {
+        let at = rika.Rect { x, y, width: side, height: side }
+        if clear_of(at, from, bounds) { return (from, at) }
+    }
+    // Against an edge of the screen: above it or under it, moved inside.
+    let x = std.num.max(bounds.x, std.num.min(sx - mid, bounds.right() - side))
+    (from, rika.Rect { x, y: if from.y - gap - side >= bounds.y { from.y - gap - side } else { from.bottom() + gap }, width: side, height: side })
+}
+
+// ------------------------------------------------------------------------------------------------ all of them
+
+priv fn Glass.slot(mut g: Glass) -> Option<u32> {
+    for i in 0..SLOTS {
+        let bit = 1u32 << i.to_u32()
+        if (g.taken & bit) == 0 {
+            g.taken |= bit
+            return .Some(i.to_u32())
+        }
+    }
+    .None
+}
+
+priv fn Glass.free(mut g: Glass, slot: u32) {
+    g.taken &= ~(1u32 << slot)
+    g.dropped.push(slot)
+}
+
+/// Whether there is anything of hers on his screen.
+pub fn Glass.any(g: Glass) -> bool { !g.marks.is_empty() || g.lens is .Some(_) }
+
+/// Where each thing named `of` is, the first one in full and the others faintly. `from`: where her hand is.
+pub fn Glass.draw(mut g: Glass, kind: Kind, of: [rika.Rect], unit: f32, blood: bool, from: (f32, f32), room: rika.Rect) {
+    g.melt()
+    for i in 0..std.num.min<u64>(of.len(), MOST_MARKS) {
+        let .Some(slot) = g.slot() else { return }
+        let m = Mark.new(kind, of[i], unit, blood, i > 0, from, room)
+        m.pane.slot = slot
+        g.marks.push(move m)
+    }
+}
+
+/// She got to what she drew: it stays for her to show.
+pub fn Glass.linger(mut g: Glass) {
+    for m in mut g.marks { if m.gone is .None && !(m.kind is .Ripple) { m.until = std.f32.min(std.f32.max(m.until, m.t + LINGERS), m.dur + LONGEST_STAY) } }
+}
+
+/// A tap landed there.
+pub fn Glass.tap(mut g: Glass, at: (f32, f32), unit: f32, blood: bool) {
+    let .Some(slot) = g.slot() else { return }
+    let r = (48.0 * unit).to_i32()
+    let of = rika.Rect { x: at.0.to_i32() - 1, y: at.1.to_i32() - 1, width: 2, height: 2 }
+    let m = Mark { kind: .Ripple, of, blood, faint: false, unit, t: 0.0, dur: RIPPLE, until: RIPPLE, path: [], main: 0 }
+    m.pane.sized(rika.Rect { x: of.x + 1 - r, y: of.y + 1 - r, width: 2 * r, height: 2 * r })
+    m.pane.slot = slot
+    m.paint()
+    g.marks.push(move m)
+}
+
+/// Her lens over that place.
+pub fn Glass.look(mut g: Glass, of: rika.Rect, unit: f32, blood: bool) {
+    g.melt()
+    g.close_lens()
+    let .Some(slot) = g.slot() else { return }
+    let wide = std.num.clamp((of.width.to_f32() * 2.0 + 56.0 * unit).to_i32(), (264.0 * unit).to_i32(), (400.0 * unit).to_i32())
+    let l = Lens { of, follow: false, blood, unit, disc: wide - wide % 4 }
+    l.frame_it()
+    l.pane.slot = slot
+    l.pane.over = true
+    g.lens = .Some(move l)
+    g.down = true
+}
+
+/// From now on it goes with his pointer.
+pub fn Glass.lens_follows(mut g: Glass) {
+    let .Some(l) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    l.follow = true
+    g.lens = .Some(move l)
+}
+
+priv fn Glass.close_lens(mut g: Glass) {
+    let .Some(old) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    g.free(old.pane.slot)
+}
+
+/// Its pictures are up: she may say so.
+pub fn Glass.lens_up(g: Glass) -> bool { if g.lens is .Some(l) { l.seen } else { false } }
+/// Still on the screen, or about to be.
+pub fn Glass.lens_on(g: Glass) -> bool { if g.lens is .Some(l) { l.gone is .None } else { false } }
+
+/// Where the lens is, for her to keep beside it.
+pub fn Glass.lens_at(g: Glass, pointer: (i32, i32), bounds: rika.Rect) -> Option<rika.Rect> {
+    let .Some(l) = g.lens else { return .None }
+    .Some(l.place(pointer, bounds).1)
+}
+
+/// The first stroke of the first mark is done.
+pub fn Glass.drawn(g: Glass) -> bool {
+    for m in g.marks { if !(m.kind is .Ripple) { return m.t >= m.dur } }
+    false
+}
+
+/// A drawing of hers is up, or on its way.
+pub fn Glass.standing(g: Glass) -> bool {
+    for m in g.marks { if !(m.kind is .Ripple) && m.gone is .None { return true } }
+    false
+}
+
+/// Where the pen of the first mark is, and whether it still moves.
+pub fn Glass.pen(g: Glass) -> Option<((f32, f32), bool)> {
+    for m in g.marks { if !(m.kind is .Ripple) && m.gone is .None { return .Some((m.pen(), m.t < m.dur)) } }
+    .None
+}
+
+/// Everything melts or dries away.
+pub fn Glass.melt(mut g: Glass) {
+    for m in mut g.marks { if m.gone is .None { m.gone = .Some(0.0) } }
+    let .Some(l) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    if l.gone is .None { l.gone = .Some(0.0) }
+    g.lens = .Some(move l)
+}
+
+/// All of it goes at once: she is not on this screen now.
+pub fn Glass.clear(mut g: Glass) {
+    for i in 0..g.marks.len() { g.free(g.marks[i].pane.slot) }
+    g.marks.clear()
+    g.close_lens()
+}
+
+/// What this frame found of him and of the screen.
+pub struct Around {
+    pub pointer: (i32, i32)
+    /// A button of his is down, and one went down and up since the last frame.
+    pub down: bool
+    pub clicked: bool
+    pub escape: bool
+    /// The window in front and its place.
+    pub front: (u64, rika.Rect)
+    pub bounds: rika.Rect
+    /// The screen may be read: not a private window, not a password, not a game.
+    pub may_see: bool
+}
+
+priv fn touches(a: rika.Rect, b: rika.Rect) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+
+priv fn within(r: rika.Rect, p: (i32, i32), pad: i32) -> bool { p.0 >= r.x - pad && p.0 < r.right() + pad && p.1 >= r.y - pad && p.1 < r.bottom() + pad }
+
+/// The screen there in `out`, blue green red and alpha. 0: it cannot be seen now; 1: as before; 2: new.
+priv fn Glass.screen(mut g: Glass, at: rika.Rect, have: bool, mut out: Vec<u8>) -> i32 needs { rika.win32.Sys } {
+    let many = (at.width * at.height * 4).to_u64()
+    let kept = have && out.len() == many
+    if out.len() != many { out = Vec.filled(many, 0u8) }
+    if g.page.is_empty() {
+        g.read = true
+        return rika.win32.pixels(at, kept, mut out)
+    }
+    let (pw, ph) = g.page_size
+    for y in 0..at.height {
+        let sy = std.num.clamp(at.y + y + g.scrolled, 0, ph - 1)
+        for x in 0..at.width {
+            let from = ((sy * pw + std.num.clamp(at.x + x, 0, pw - 1)) * 4).to_u64()
+            let to = ((y * at.width + x) * 4).to_u64()
+            for c in 0..4u64 { out[to + c] = g.page[from + c] }
+        }
+    }
+    2
+}
+
+/// What is under a thing, as averages of small cells: enough to tell that it moved, and nothing to read.
+priv fn cells(px: [u8], at: rika.Rect, her: (i32, i32) -> bool) -> Vec<u8> {
+    let (w, h) = (at.width, at.height)
+    let (cw, ch) = (std.num.max(w / 48, 4), std.num.max(h / 16, 4))
+    let out: Vec<u8> = []
+    let y: i32 = 0
+    while y + ch <= h {
+        let x: i32 = 0
+        while x + cw <= w {
+            let sum: u32 = 0
+            for j in 0..ch { for i in 0..cw { sum += px[(((y + j) * w + x + i) * 4 + 1).to_u64()].to_u32() } }
+            // Where she is in front of it, there is nothing to say: 0.
+            let under_her = her(at.x + x + cw / 2, at.y + y + ch / 2)
+            out.push(if under_her { 0u8 } else { std.num.max<u32>(sum / (cw * ch).to_u32(), 1).to_u8() })
+            x += cw
+        }
+        y += ch
+    }
+    out
+}
+
+priv fn moved(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let (off, seen) = (0u64, 0u64)
+    for i in 0..a.len() {
+        if a[i] == 0 || b[i] == 0 { continue }
+        seen += 1
+        if (a[i].to_i32() - b[i].to_i32()) > 22 || (b[i].to_i32() - a[i].to_i32()) > 22 { off += 1 }
+    }
+    seen >= 4 && off * 8 > seen
+}
+
+/// One frame of all of it. `her`: whether she is in front of that point of the desktop.
+pub fn Glass.step(mut g: Glass, dt: f32, now: Around, her: (i32, i32) -> bool) needs { rika.win32.Sys } {
+    if !g.any() {
+        g.down = now.down
+        // Which window was in front with nothing drawn says nothing of the next mark.
+        g.watched = (0u64, rika.Rect {})
+        return
+    }
+    g.clock += dt
+    let press = (now.down || now.clicked) && !g.down
+    g.down = now.down
+    // Another window, or this one moved: what was there is not there.
+    let changed = !g.marks.is_empty() && g.watched.0 != 0 && now.front != g.watched
+    g.watched = now.front
+    g.watch_in -= dt
+    let look = g.watch_in <= 0.0
+    if look { g.watch_in = LOOK_SEC }
+    for i in 0..g.marks.len() {
+        let was = g.marks[i].t
+        g.marks[i].t += dt
+        if g.marks[i].gone is .Some(t) { g.marks[i].gone = .Some(t + dt) }
+        if !(g.marks[i].kind is .Ripple) && g.marks[i].gone is .None {
+            let of = g.marks[i].of
+            let seen = g.marks[i].pane.at
+            let off = changed || now.escape || (press && within(seen, now.pointer, 0)) || g.marks[i].t > g.marks[i].until
+            if !off && look && now.may_see {
+                let px: Vec<u8> = []
+                // Short of its bottom, where her line under it may reach.
+                let at = rika.Rect { x: of.x, y: of.y, width: std.num.min(of.width, 640), height: std.num.min(of.height - of.height / 6, 200) }
+                if at.width >= 4 && at.height >= 4 && g.screen(at, false, mut px) != 0 {
+                    let now_under = cells(px.view_of(), at, her)
+                    if g.marks[i].under.is_empty() { g.marks[i].under = now_under } else { off = moved(g.marks[i].under.view_of(), now_under.view_of()) }
+                }
+            }
+            if off { g.marks[i].gone = .Some(0.0) }
+        }
+        if g.marks[i].t < 0.0 {
+            // It may be looked at before the first stroke covers anything.
+            continue
+        }
+        if g.marks[i].lives() || was < 0.0 { g.marks[i].paint() }
+    }
+    let kept: Vec<Mark> = []
+    for m in move std.mem.take(mut g.marks) {
+        let over = if m.kind is .Ripple { m.t >= RIPPLE } else if m.gone is .Some(t) { t >= AWAY } else { false }
+        if over { g.free(m.pane.slot) } else { kept.push(move m) }
+    }
+    g.marks = kept
+    g.step_lens(dt, now, press)
+}
+
+priv fn Glass.step_lens(mut g: Glass, dt: f32, now: Around, press: bool) needs { rika.win32.Sys } {
+    let .Some(l) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    l.t += dt
+    if l.gone is .Some(t) { l.gone = .Some(t + dt) } else if l.t > LENS_SEC || press || now.escape || !now.may_see { l.gone = .Some(0.0) }
+    let gone: f32 = l.gone ?? 0.0
+    // A private window came to the front: not one picture more.
+    if gone >= 0.2 || !now.may_see {
+        g.free(l.pane.slot)
+        return
+    }
+    let (from, at) = l.place(now.pointer, now.bounds)
+    let moves = at != l.pane.at || from != l.from
+    l.from = from
+    let got = if l.gone is .None { g.screen(from, l.seen && from == l.from_was, mut l.src) } else { 0 }
+    l.from_was = from
+    if got == 2 || (got == 1 && (moves || !l.seen)) {
+        if l.pane.at.width != at.width { l.pane.sized(at) }
+        let mid = l.margin() + l.disc / 2
+        rika.win32.magnify(l.src.view_of(), (from.width, from.height), l.rim.view_of(), mut l.pane.px, at.width, (mid, mid), l.disc / 2)
+        l.pane.changed = true
+        l.seen = true
+        l.blind = 0.0
+    } else if got == 0 && !l.seen {
+        l.blind += dt
+        if l.blind > BLIND_SEC {
+            g.free(l.pane.slot)
+            return
+        }
+    }
+    if l.seen {
+        if l.pane.at.x != at.x || l.pane.at.y != at.y {
+            l.pane.at = at
+            l.pane.changed = true
+        }
+        let alpha = sat(l.t / 0.18) * sat(1.0 - gone / 0.2)
+        if alpha != l.pane.alpha {
+            l.pane.alpha = alpha
+            l.pane.changed = true
+        }
+    }
+    g.lens = .Some(move l)
+}
+
+/// Each pane that is new or changed, and the slots whose window goes.
+pub fn Glass.panes(mut g: Glass, show: (Pane) -> (), drop: (u32) -> ()) {
+    for slot in std.mem.take(mut g.dropped) { if (g.taken & (1u32 << slot)) == 0 { drop(slot) } }
+    for m in mut g.marks {
+        if !m.pane.changed || m.t < 0.0 { continue }
+        m.pane.changed = false
+        show(m.pane)
+    }
+    let .Some(l) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    if l.pane.changed && l.seen {
+        l.pane.changed = false
+        show(l.pane)
+    }
+    g.lens = .Some(move l)
+}
+
+/// For the captures: what is on the screen, the ones under her first.
+pub fn Glass.each(g: Glass, show: (Pane) -> ()) {
+    for m in g.marks { if m.t >= 0.0 { show(m.pane) } }
+    if g.lens is .Some(l) { if l.seen { show(l.pane) } }
+}
+
+/// Puts what changed on its windows. `behind`: her own window, that marks go under and the lens over.
+pub fn Glass.present(mut g: Glass, behind: u64) needs { rika.win32.Sys } {
+    // The card keeps nothing of the screen for her once nothing of hers is on it. Who else looks opens it again.
+    if g.read && !g.any() {
+        g.read = false
+        rika.win32.stop_looking()
+    }
+    g.panes({ p => rika.win32.pane(p.slot, p.at, p.px.view_of(), p.alpha, if p.over { 0u64 } else { behind }) }, { slot => rika.win32.pane_drop(slot) })
+}

@@ -174,6 +174,13 @@ pub struct State {
     pub show: Option<rika.show.Show>
     /// What the movement in scene points at.
     pub aim: Option<rika.target.Hunt>
+    /// What she draws on his screen, and her lens.
+    pub glass: rika.mark.Glass
+    /// Where his PC is being worked, while her brain does it.
+    pub follow: rika.follow.Follow
+    /// The window in front may be read: not private, no password, no game. Asked now and then, while it matters.
+    pub may_see: bool
+    priv see_in: f32
     pub play: rika.play.Play
 }
 
@@ -358,7 +365,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, hand: rika.touch.Hand.new(), enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
         card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
-        pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
+        pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed), glass: rika.mark.Glass.new(), follow: rika.follow.Follow.new(), may_see: start.headless, see_in: 0.0,
     }
 }
 
@@ -933,6 +940,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     if !s.stream.away && (s.going is .None) { s.refresh_live_desktop_environment(w, now_sec) }
     s.mind_him(w, now_sec, dt_sec)
     s.watch_with_him(w, dt_sec)
+    s.step_glass(w, dt_sec)
     rika.show.step_show(mut s, w.lib, w.net, w.hunt, dt_sec)
     rika.show.step_aim(mut s, w.hunt, dt_sec)
     rika.play.step_play(mut s, w.lib, w.net, dt_sec, now_sec)
@@ -950,6 +958,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
         let _ = s.harness.poll()
     }
     if s.stream.absent() {
+        s.glass.clear()
         s.conv.leave()
         s.glide(dt_sec)
         // His clicks go through where she was.
@@ -992,14 +1001,15 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.pet.set_feeling(rika.pet_state.Feeling { mood: s.conv.frame().emotion, working, drowsy: s.ambient_drowsiness > 0.4, night })
     let petted = s.delight.holds() && !s.drag_active && !(mode is .Sleep) && !s.play.is_on() && (s.show is .None)
     if petted && (mode is .Wave | .Cheer | .React | .Stretch) { s.pet.stand_still() }
-    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.hand.is_on() || s.hand.can_undo() || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
+    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.follow.busy() || s.hand.is_on() || s.hand.can_undo() || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
     let snap = s.pet.step(dt_sec)
-    let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.blender.free.is_playing() && !petted
+    let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.follow.busy() && !s.blender.free.is_playing() && !petted
     let beat = if s.pretend_beat is .Some(b) { Option<rika.beat.Beat>.Some(b) } else if s.headless { Option<rika.beat.Beat>.None } else { rika.beat.now(w.beat) }
     let dance = s.dancer.step(dt_sec, beat, at_ease, snap.mode is .Sit)
     s.dancing = (dance is .Some(_)) && (snap.mode is .Idle)
     s.dance = dance.clone()
     if snap.cue is .None { snap.cue = dance }
+    if snap.mode is .Idle | .Sit { if rika.show.lens_held(s) is .Some(lens) { snap.cue = .Some(lens) } }
 
     s.note_sec = std.f32.max(s.note_sec - dt_sec, 0.0)
     s.bubble_sec = std.f32.rem_euclid(s.bubble_sec + dt_sec, 11000.0)
@@ -1054,6 +1064,29 @@ pub fn State.on_undo(s: State, x: i32, y: i32) -> bool {
     let .Some(b) = rika.around.undo_box(s) else { return false }
     let (px, py) = s.in_frame(x.to_f64(), y.to_f64())
     px >= b.0 && px <= b.0 + b.2 && py >= b.1 && py <= b.1 + b.3
+}
+
+/// What she has on his screen moves on, after what he does and what the screen does.
+priv fn State.step_glass(mut s: State, w: Wires, dt: f32) needs { rika.win32.Sys } {
+    let working = s.hands() is .Some(_)
+    if !working && !s.glass.any() && (s.show is .None) && !s.follow.busy() {
+        s.see_in = 0.0
+        return
+    }
+    let (down, clicked, escape) = if s.headless { (s.play.look.pressed, false, false) } else { rika.win32.taps() }
+    s.see_in -= dt
+    if s.see_in <= 0.0 && !s.headless {
+        s.see_in = 0.3
+        s.may_see = rika.eyes.may_see(w.eyes)
+    }
+    let front = if s.headless { (1u64, rika.Rect {}) } else { rika.win32.front_spot() }
+    let now = rika.mark.Around { pointer: s.play.look.cursor, down, clicked, escape, front, bounds: s.screen.bounds, may_see: s.may_see }
+    rika.follow.step_follow(mut s, now, dt)
+    // The duplicate of the screen has her in it: what she covers, her finger too, is not a change of the page.
+    let (canvas, (rx, ry, rw, rh)) = (s.view.canvas, s.view.region())
+    let mask = std.mem.replace(mut s.mask, rika.hit_mask.AvatarHitMask {})
+    s.glass.step(dt, now, { x, y => mask.hit_zone(((x - canvas.x).to_f32() - rx) / rw, ((y - canvas.y).to_f32() - ry) / rh) is .Some(_) })
+    s.mask = move mask
 }
 
 /// Where his pointer is for her. Whether he stroked her head. Whether clicks reach her goes to `s.click_through`, which
@@ -1169,6 +1202,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
             if s.elsewhere || s.stream.away || s.pet.is_paused() { rika.show.end_show(mut s, w.net, "não estou na tela") }
         }
         .Stop => {
+            s.glass.melt()
             rika.show.end_show(mut s, w.net, "parada")
             s.blender.free.end()
         }
@@ -1205,6 +1239,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
             if !here && s.card_open { s.toggle_card() }
         }
         .Lost => {
+            s.glass.melt()
             rika.show.end_show(mut s, w.net, "")
             s.blender.free.end()
             s.elsewhere = false

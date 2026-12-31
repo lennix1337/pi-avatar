@@ -113,6 +113,11 @@ int32_t rk_win32_cursor(int32_t *x, int32_t *y) {
     return 1;
 }
 int32_t rk_win32_pressed(void) { return GetAsyncKeyState(VK_LBUTTON) < 0; }
+/// 1: a button is down; 2: one went down since the last call, so that a click shorter than a frame counts; 4: Esc.
+uint32_t rk_win32_taps(void) {
+    SHORT left = GetAsyncKeyState(VK_LBUTTON), right = GetAsyncKeyState(VK_RBUTTON), escape = GetAsyncKeyState(VK_ESCAPE);
+    return (left < 0 || right < 0 ? 1u : 0u) | ((left & 1) || (right & 1) ? 2u : 0u) | (escape != 0 ? 4u : 0u);
+}
 
 // ------------------------------------------------------------------------------- the windows of the desktop
 

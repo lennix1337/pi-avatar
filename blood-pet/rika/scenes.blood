@@ -330,6 +330,12 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         let what = l.1.clone()
                         if what.starts_with("file ") { rika.parcel.give_file(mut s, w.net, [what[5..what.len()].clone()]) }
                         else if what.starts_with("quiet ") { s.pet.tire() }
+                        // Where words are on his screen, `x y w h` of each place, the nearest to his pointer first; and how far the page was scrolled.
+                        else if what.starts_with("words ") {
+                            let n = numbers(what[6..what.len()].clone())
+                            rika.target.Link.pretend(w.hunt, [rika.Rect { x: n[i * 4], y: n[i * 4 + 1], width: n[i * 4 + 2], height: n[i * 4 + 3] } for i in 0..n.len() / 4])
+                        }
+                        else if what.starts_with("scroll ") { s.glass.scrolled = numbers(what[7..what.len()].clone())[0] }
                         else if what.starts_with("over ") { rika.parcel.sees_file(mut s, what == "over 1") }
                         else if what.starts_with("hand ") {}
                         // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`. `touches`: she may take his pointer.
