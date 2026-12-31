@@ -556,7 +556,7 @@ pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Li
 
 /// The window, the tasks, and the loop until he closes her.
 pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
-    rika.characters.cleanup_staged()
+    if !c.test_instance { rika.characters.cleanup_staged() }
     let .Some(first) = move first_character(root, poses.poses, w.lib) else {
         rika.win32.fatal_error("no character to show in models/")
         return

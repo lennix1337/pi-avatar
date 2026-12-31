@@ -33,7 +33,7 @@ test "offline view renders endpoint, error, queue count, retry button, and offli
     assert has_text(root, "Conexão recusada pelo servidor local.")
     assert has_text(root, "1 mensagem na fila para enviar ao reconectar")
     assert has_text(root, "Tentar agora")
-    assert has_text(root, "Sem conexão, Enter envia ao reconectar")
+    assert has_text(root, "Enter põe na fila")
     assert has_press(root, "reconnect")
 
     // Plural queue count

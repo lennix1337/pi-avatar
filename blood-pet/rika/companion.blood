@@ -147,6 +147,7 @@ pub fn reconnect(l: Link, new_addr: str) {
             s.pending = std.VecDeque.new()
         }
         s.last_error = .None
+        l.on.store(false, .Release)
         let _ = l.epoch.fetch_add(1, .AcqRel)
     }
 }
@@ -277,8 +278,8 @@ priv fn dns_error_text(e: std.sys.DnsError) -> str {
     }
 }
 
-priv fn set_error(l: Link, err: Option<str>) {
-    l.state.with { mut s => s.last_error = err.clone() }
+priv fn set_error(l: Link, seen: u64, err: Option<str>) {
+    l.state.with { mut s => if l.epoch.load(.Acquire) == seen { s.last_error = err.clone() } }
 }
 
 /// Where `addr` (`host:port`) is, every way there is to get there.
@@ -321,7 +322,7 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
         let addrs = match places(target) {
             .Ok(list) => list,
             .Err(why) => {
-                set_error(l, .Some(why))
+                set_error(l, seen, .Some(why))
                 wake()
                 continue
             }
@@ -344,9 +345,14 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
                 break
             }
             opened = true
-            set_error(l, .None)
+            let current = l.state.with { mut s =>
+                if l.epoch.load(.Acquire) != seen { return false }
+                s.last_error = .None
+                l.on.store(true, .Release)
+                true
+            }
+            if !current { std.sys.Net.close_quiet(move fd); break }
             on_link(.Connected)
-            l.on.store(true, .Release)
             wake()
             let end_err: Option<str> = .None
             try {
@@ -359,7 +365,7 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
             std.sys.Net.close_quiet(move fd)
             l.on.store(false, .Release)
             on_link(.Disconnected)
-            if !l.done() && l.epoch.load(.Acquire) == seen { set_error(l, end_err) }
+            if !l.done() && l.epoch.load(.Acquire) == seen { set_error(l, seen, end_err) }
             // Whatever the companion was doing stops when it goes away.
             receive(l, .State { listening: false, thinking: false, speaking: false })
             receive(l, .End(""))
@@ -368,7 +374,7 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
             break
         }
         if !opened && !l.done() {
-            set_error(l, last_err)
+            set_error(l, seen, last_err)
             wake()
         }
     }
@@ -435,6 +441,7 @@ priv fn run_session(l: Link, fd: std.os.Fd, lib: rika.motion.Library, audible: (
     while !l.done() && l.epoch.load(.Acquire) == seen {
         ready.clear()
         let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(READ_SLICE))?
+        if l.epoch.load(.Acquire) != seen { return }
         if !ready.is_empty() {
             chunk.clear()
             let n = try { std.sys.Net.recv_upto(fd, mut chunk, 64 * 1024)? } catch {

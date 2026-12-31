@@ -220,7 +220,7 @@ pub fn import(file: str) -> Result<Staged, str> needs { std.sys.Env, std.sys.Fs 
     .Ok(Staged { source_name: raw_name, desired_stem: stem, staged_path })
 }
 
-/// Moves a validated `.importing` file to its final disambiguated `.vrm` path.
+/// Publishes a validated `.importing` file without replacing any existing `.vrm`.
 pub fn commit_staged(root: str, st: Staged) -> Result<(str, str), str> needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else {
         discard_staged(st.staged_path)
@@ -228,12 +228,13 @@ pub fn commit_staged(root: str, st: Staged) -> Result<(str, str), str> needs { s
     }
     let final_stem = next_free_stem(root, st.desired_stem)
     let final_path = std.path.join(dir, "$final_stem.vrm")
-    try { std.sys.Fs.rename(st.staged_path, final_path)? } catch {
+    try { std.sys.Fs.link_os(std.path.OsPath.from_str(st.staged_path), std.path.OsPath.from_str(final_path))? } catch {
         e => {
             discard_staged(st.staged_path)
             return .Err("Não consegui salvar \"${st.source_name}\": $e.")
         }
     }
+    discard_staged(st.staged_path)
     .Ok((final_stem, final_path))
 }
 

@@ -97,10 +97,12 @@ pub struct FrontWindow {
 }
 
 /// Started without a console, what she reports would be lost: it goes to `%APPDATA%/pi-avatar/pet.log`, one per run.
-pub fn keep_errors() needs { Sys, std.sys.Env } {
+pub fn keep_errors() needs { Sys, std.sys.Env, std.sys.Fs } {
     if Sys.no_stderr() == 0 { return }
     let .Some(folder) = std.sys.Env.var("APPDATA") else { return }
-    let _ = Sys.stderr_to("${folder}/pi-avatar/pet.log")
+    let dir = std.path.join(folder, "pi-avatar")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return }
+    let _ = Sys.stderr_to(std.path.join(dir, "pet.log"))
 }
 
 /// Shows a native Windows error dialog.

@@ -155,7 +155,7 @@ fn handle_body(a: App, st: view Shared<Mutex<S>>, id: u64, mut mic: Option<MicSe
         return
     }
     if kind == "mic_off" {
-        if std.mem.replace(mut mic, Option<MicSender>.None) is .Some(sender) { MicSender.close(move sender) } else { locked(a, st) { mut s => s.mic_leaves(a, id) } }
+        if std.mem.replace(mut mic, Option<MicSender>.None) is .Some(sender) { MicSender.close(move sender) }
         return
     }
     locked(a, st) { mut s => s.handle(a, id, msg) }

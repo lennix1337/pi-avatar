@@ -99,7 +99,6 @@ class _MicWorker:
         self.mic = mic
         self.queue = queue
         self.pool = pool
-        self.task: asyncio.Task | None = None
         self.closed = False
 
 
@@ -159,7 +158,8 @@ class RemoteVoice(VoiceIO):
         log.info("voz pronta")
 
     async def close(self) -> None:
-        for task in list(self._tasks):
+        tasks = tuple(self._tasks)
+        for task in tasks:
             task.cancel()
         for worker in list(self._mic_workers.values()):
             worker.closed = True
@@ -169,12 +169,12 @@ class RemoteVoice(VoiceIO):
         self._mouth_pool.shutdown(wait=False, cancel_futures=True)
         self._ear_pool.shutdown(wait=False, cancel_futures=True)
         self._turn_pool.shutdown(wait=False, cancel_futures=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _spawn(self, coro) -> asyncio.Task:
+    def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._done)
-        return task
 
     def _done(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -271,7 +271,7 @@ class RemoteVoice(VoiceIO):
                 pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mic")
                 worker = _MicWorker(mic, queue, pool)
                 self._mic_workers[body] = worker
-                worker.task = self._spawn(self._mic_loop(body, worker))
+                self._spawn(self._mic_loop(body, worker))
             try:
                 worker.queue.put_nowait((rate, msg.get("pcm", ""), msg.get("to_her") is True))
             except asyncio.QueueFull:
