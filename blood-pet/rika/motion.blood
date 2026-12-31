@@ -33,6 +33,9 @@ priv fn Frame.mirror(mut f: Frame) {
     f.hips = rika.v3(-f.hips.x, f.hips.y, f.hips.z)
 }
 
+/// Her skirt goes to her fingers in so long, and leaves them.
+const GRIP_SEC: f32 = 0.25
+
 /// See `Motion.acting`.
 pub struct Acting {
     pub face: Option<rika.protocol.EmotionKind> = .None
@@ -728,5 +731,12 @@ pub fn Motion.pose(m: Motion, lib: Library, added: rika.poses.Pose) -> Option<ri
         }
     }
     out.hips = m.out.hips
+    for playing in [m.body, m.gesture] {
+        let .Some(p) = playing else { continue }
+        let clip: view Clip = lib.clips[p.clip]
+        let (from, to) = clip.grips
+        if to > from { out.grips = std.f32.max(out.grips, rika.ramp((p.t - from) / GRIP_SEC) * rika.ramp((to - p.t) / GRIP_SEC)) }
+        if clip.holds && (clip.looped || p.t < clip.seconds - clip.fade_out) { out.placed = [1.0, 1.0] }
+    }
     .Some(out)
 }
