@@ -138,15 +138,24 @@ fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
     s.hang_up(id)
     // When it reloads, the page says that it hid and only then drops: what counts is where she is, not whether he was still looking.
     s.settle_in(if id == s.bodies.home && s.bodies.all.len() > 0 { RELOAD_S } else { 0.0 })
-    s.mic_leaves(a, id)
+    if s.mic_at(id) is .Some(at) && s.voice.mics[at].worker == 0 { s.mic_leaves(a, id) }
     note("companion.bodies", "$kind saiu")
     s.stir()
 }
 
 /// A message from a body. What has no shape is ignored.
-fn handle_body(a: App, st: view Shared<Mutex<S>>, id: u64, msg: J) needs { World } {
-    if msg.text("t") == "mic" {
-        mic_hears(a, st, id, msg)
+fn handle_body(a: App, st: view Shared<Mutex<S>>, id: u64, mut mic: Option<MicSender>, msg: J) needs { World } {
+    let kind = msg.text("t")
+    if kind == "mic" {
+        if a.vad is .None { return }
+        let rate = (msg.num("rate") ?? MIC_SR.to_f64()).to_i64()
+        if rate < 8000 || rate > 96_000 { return }
+        if mic is .None { if std.mem.replace(mut mic, mic_open(a, st, id)) is .Some(old) { MicSender.close(move old) } }
+        if mic is .Some(sender) { let _ = sender.push(MicChunk { rate: rate.to_u64(), pcm: msg.text("pcm"), to_her: msg.yes("to_her") }) }
+        return
+    }
+    if kind == "mic_off" {
+        if std.mem.replace(mut mic, Option<MicSender>.None) is .Some(sender) { MicSender.close(move sender) }
         return
     }
     locked(a, st) { mut s => s.handle(a, id, msg) }
@@ -273,6 +282,7 @@ fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { 
     }
     let rx = std.bytes.Bytes.new()
     let from: u64 = 0
+    let mic: Option<MicSender> = .None
     if watch_fd(raw, false) is .Some(p) {
         while take_some(a, st, id, raw, mut p, mut rx) {
             while true {
@@ -284,12 +294,13 @@ fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { 
                 let msg = parsed(rx.view_of()[0..end]) ?? .Null
                 rx.consume(end + 1)
                 from = 0
-                if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) }
+                if msg.str_at("t") is .Some(_) { handle_body(a, st, id, mut mic, msg) }
             }
             if rx.len() > MAX_LINE { break }
         }
         let _ = try { std.sys.Poll.close(mut p)? }
     }
+    if move mic is .Some(sender) { MicSender.close(move sender) }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
 fn find_byte(b: [u8], wanted: u8, from: u64) -> u64 {
@@ -422,7 +433,9 @@ fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
         s.bodies.all.push(Peer { id })
         id
     }
-    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) } } }
+    let mic: Option<MicSender> = .None
+    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { handle_body(a, st, id, mut mic, msg) } } }
+    if move mic is .Some(sender) { MicSender.close(move sender) }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
 /// Joins the frames into text messages, answers pings and sends its own every 20 s. Returns when the connection ends. `patience`: how long it waits for a pong.

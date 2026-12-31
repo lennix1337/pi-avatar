@@ -30,7 +30,7 @@ pub struct Cli {
 }
 
 pub fn read_cli(args: Vec<str>) -> Cli needs { std.sys.Env, std.sys.Fs } {
-    let c = Cli { companion: .Some(rika.config.companion() ?? "127.0.0.1:47800") }
+    let c = Cli { companion: .Some(rika.config.companion() ?? rika.config.DEFAULT_COMPANION) }
     let i: u64 = 0
     while i < args.len() {
         let next = if i + 1 < args.len() { Option.Some(args[i + 1].clone()) } else { Option<str>.None }
@@ -100,12 +100,13 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
     }
     menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
-        rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
+        rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }).enabled(s.mode is .Connected),
         rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
         rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
+        rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         .Separator,
         rika.tray.TrayItem.action("quit", "Sair"),
@@ -165,8 +166,10 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             s.touch(w.lib, "hello")
         }
         if std.mem.replace(mut s.open_url, .None) is .Some(url) { open(s, url) }
+        let mode = rika.companion.mode(w.net)
         let state = rika.live.TrayState {
-            paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
+            mode,
+            paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
             outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
@@ -248,13 +251,19 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             s.pet.set_paused(next)
             if !next { s.pacer.reset() }
         }
-        "mic" => rika.audio.toggle_mic(w.voice)
+        "mic" => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
         "eyes" => rika.eyes.set_open(w.eyes, !rika.eyes.open(w.eyes))
         "touches" => {
             s.touches = !s.touches
             rika.config.save_touches(s.touches)
         }
         "mode" => s.set_big()
+        "settings" => {
+            s.card_click = .None
+            s.card_open = true
+            s.card_open_settings = true
+            s.card_toggled = .Some(std.perf.now_ns())
+        }
         "mute" => {
             rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
             let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice)))
@@ -377,23 +386,29 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     let now = std.perf.now_ns()
     if s.card_click is .Some(t) { if now - t >= 250_000_000 { s.toggle_card() } }
     for a in std.mem.take(mut s.acted) { card.acted(a.0, a.1, a.2.clone()) }
-    s.card.connected = rika.companion.connected(w.net)
-    s.card.mic = rika.audio.mic(w.voice)
+    let mode = rika.companion.mode(w.net)
+    s.card.mode = mode
+    s.card.mic = if mode is .Connected { rika.audio.mic(w.voice) } else { .Off }
+    let st = rika.companion.status(w.net)
+    s.card.address = st.address
+    s.card.last_error = st.last_error
+    s.card.queued = st.queued
     if s.card_open {
         s.card.muted = rika.audio.muted(w.voice)
         s.card.volume = rika.audio.volume(w.voice)
-        s.card.mic_error = rika.audio.mic_error(w.voice)
+        s.card.mic_error = if mode is .Connected { rika.audio.mic_error(w.voice) } else { "" }
         s.card.mic_device = rika.audio.mic_device(w.voice)
         s.card.speaker_device = rika.audio.speaker_device(w.voice)
         let devs = rika.audio.devices(w.voice)
         s.card.mic_devices = devs.inputs
         s.card.speaker_devices = devs.outputs
-        s.card.mic_level = if card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
+        s.card.mic_level = if (mode is .Connected) && card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
     }
     s.card.big = s.is_big()
     s.card.outfit = s.wardrobe.selected()
     s.card.blood = s.pet.ice().blood
     s.card.key_taken = rika.keys.taken(w.keys)
+    s.card.key_seq = rika.keys.applied(w.keys)
     let hands = s.hands() is .Some(_)
     rika.keys.set_hands(w.keys, hands)
     rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands)
@@ -409,19 +424,32 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             // It opens on his click on her, so the keys go to the field he will type in.
             card.opened()
             s.place_card()
-        } else { let _ = rika.ui.Paint.card_hide() }
+        } else {
+            let _ = card.cancel_recording()
+            rika.keys.set_paused(w.keys, false)
+            let _ = rika.ui.Paint.card_hide()
+        }
     }
     if !s.card_shown { return }
+    let bring_front = just
+    if s.card_open_settings {
+        s.card_open_settings = false
+        bring_front = true
+        for a in move card.open_settings(false) {
+            if a is .RecordingKey(on) { rika.keys.set_paused(w.keys, on) }
+        }
+    }
     let .Some(at) = s.card_at else { return }
     for a in card.step(w.net, at.scale, now) {
         match a {
             .Character(stem) => s.choose(w, stem, true, false)
+            .Remove(stem) => s.remove_character(w, stem)
             .Outfit(name) => s.wear(name)
             .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Big => s.set_big()
-            .Mic => rika.audio.toggle_mic(w.voice)
+            .Mic => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
             .Mute => {
                 rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
                 let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice)))
@@ -438,14 +466,25 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
                 rika.audio.set_speaker_device(w.voice, id)
                 let _ = w.chores.try_send(.SaveSpeakerDevice(id.clone()))
             }
-            .RetryMic => rika.audio.retry_mic(w.voice)
+            .RetryMic => if rika.companion.mode(w.net) is .Connected { rika.audio.retry_mic(w.voice) }
             .AudioRefresh => { let _ = w.chores.try_send(.RefreshAudio) }
             .Halt => rika.companion.halt(w.net, w.voice)
+            .Reconnect => rika.companion.retry(w.net)
             .Open(url) => open(s, url)
             .Close => { if s.card_open { s.toggle_card() } }
+            .RecordingKey(on) => rika.keys.set_paused(w.keys, on)
+            .SetTalkKey(combo) => {
+                s.card.talk_key = combo.clone()
+                rika.config.save_talk_key(combo)
+                let _ = rika.keys.rebind(w.keys, combo)
+            }
+            .SetCompanion(addr, discard_queued) => if card.change_server(w.net, addr, discard_queued) {
+                s.card.companion = addr.clone()
+                rika.config.save_companion(addr)
+            }
         }
     }
-    if just || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
+    if bring_front || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
         if was == at { return }
         if was.height == at.height && was.scale == at.scale {
             // It goes with her, as it is.
@@ -457,7 +496,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     }
     if card.at is .None {
         card.at = s.card_at
-        if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if just { 1 } else { 0 }) }
+        if card.draw(at.height, at.scale) { let _ = rika.ui.Paint.card_show(at.x, at.y, if bring_front { 1 } else { 0 }) }
     }
 }
 
@@ -516,8 +555,9 @@ pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Li
 
 /// The window, the tasks, and the loop until he closes her.
 pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
+    if !c.test_instance { rika.characters.cleanup_staged() }
     let .Some(first) = move first_character(root, poses.poses, w.lib) else {
-        std.sys.Stdio.eprintln("no character to show in models/")
+        rika.win32.fatal_error("no character to show in models/")
         return
     }
     let (who, model, figure) = move first
@@ -530,7 +570,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let at = s.view.canvas
     s.last_canvas = .Some(at)
     if rika.Host.open(at.x, at.y, at.width, at.height, 0) == 0 {
-        std.sys.Stdio.eprintln("no window")
+        rika.win32.fatal_error("no window")
         return
     }
     rika.win32.apply_tool_window_style(rika.Host.window())
@@ -538,9 +578,15 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     s.pet.set_blood(r.model.blood)
     let online = (c.companion is .Some(_)) || (c.replay is .Some(_))
     let real = (c.companion is .Some(_)) && (c.replay is .None)
+    let initial_mode: rika.companion.Mode = if real { .Disconnected } else { .Standalone }
+    rika.companion.set_enabled(w.net, real)
+    rika.audio.set_mode(w.voice, initial_mode)
+    if real { rika.audio.set_saved_mic(w.voice, rika.config.mic_open()) }
     let addr = c.companion ?? ""
     let replay = c.replay ?? ""
     let combo = rika.config.talk_key()
+    s.card.talk_key = combo.clone()
+    s.card.companion = if addr.len() > 0 { addr.clone() } else { rika.config.companion() ?? rika.config.DEFAULT_COMPANION }
     rika.audio.load_config(w.voice)
     if real { rika.eyes.start(w.eyes) }
     scope {
@@ -559,7 +605,6 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
         let chores = fork { rika.live.run_chores(w.chores, w.net, w.voice) }
         let more = fork { rika.live.run_chores(w.chores, w.net, w.voice) }
         let _ = w.chores.try_send(.RefreshAudio)
-        if real && rika.config.mic_open() { rika.audio.open_mic(w.voice, true) }
         live(c, mut s, w, mut r)
         rika.Host.visible(0)
         rika.companion.Link.stop(w.net)

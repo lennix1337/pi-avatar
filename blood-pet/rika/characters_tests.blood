@@ -1,0 +1,200 @@
+namespace rika.characters
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 0xff).to_u8())
+    out.push(((v >> 8) & 0xff).to_u8())
+    out.push(((v >> 16) & 0xff).to_u8())
+    out.push(((v >> 24) & 0xff).to_u8())
+}
+
+priv fn make_glb_header(magic: u32, chunk_len: u32, chunk_type: u32, json: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let total: u32 = if chunk_len > 0xffff_ffeb { 0xffff_ffff } else { 20 + chunk_len }
+    push_u32_le(mut out, magic)
+    push_u32_le(mut out, 2)
+    push_u32_le(mut out, total)
+    push_u32_le(mut out, chunk_len)
+    push_u32_le(mut out, chunk_type)
+    for b in std.bytes.of_str(json) { out.push(b) }
+    out
+}
+
+priv fn make_vrm_header_only(meta_name: str) -> Vec<u8> {
+    let json = "{\"asset\":{\"version\":\"2.0\"},\"extensions\":{\"VRMC_vrm\":{\"meta\":{\"name\":\"$meta_name\"}}}}"
+    make_glb_header(0x46546c67, json.len().to_u32(), 0x4e4f534a, json)
+}
+
+test "validate_header rejects bad magic, bad chunk type, and forged >16MiB chunk length" {
+    provide { std.sys.MemFs } {
+        // Invalid magic bytes
+        std.sys.Fs.write("/bad-magic.vrm", make_glb_header(0xdeadbeef, 2, 0x4e4f534a, "{}"))?
+        assert validate_header("/bad-magic.vrm") is .Err(_)
+        assert title("/bad-magic.vrm") is .None
+
+        // Invalid JSON chunk type (BIN instead of JSON)
+        std.sys.Fs.write("/bad-type.vrm", make_glb_header(0x46546c67, 2, 0x004e4942, "{}"))?
+        assert validate_header("/bad-type.vrm") is .Err(_)
+        assert title("/bad-type.vrm") is .None
+
+        // Zero chunk length
+        std.sys.Fs.write("/zero-len.vrm", make_glb_header(0x46546c67, 0, 0x4e4f534a, ""))?
+        assert validate_header("/zero-len.vrm") is .Err(_)
+
+        // Forged 4 GiB-ish chunk length (must reject immediately without unbounded read)
+        std.sys.Fs.write("/forged-len.vrm", make_glb_header(0x46546c67, 0xffff_ffff, 0x4e4f534a, "{}"))?
+        assert validate_header("/forged-len.vrm") is .Err(_)
+        assert title("/forged-len.vrm") is .None
+
+        // Forged 16 MiB + 1 chunk length
+        std.sys.Fs.write("/over-cap.vrm", make_glb_header(0x46546c67, 16 * 1024 * 1024 + 1, 0x4e4f534a, "{}"))?
+        assert validate_header("/over-cap.vrm") is .Err(_)
+
+        // Valid GLB header with VRM title
+        std.sys.Fs.write("/good.vrm", make_vrm_header_only("Hana"))?
+        assert validate_header("/good.vrm") is .Ok(_)
+        assert title("/good.vrm") == .Some("Hana")
+    }
+}
+
+test "unique_stem allocates -2, -3 case-insensitively" {
+    let taken: Vec<str> = ["neve", "carmim"]
+    assert unique_stem(taken, "hana") == "hana"
+    assert unique_stem(taken, "neve") == "neve-2"
+    assert unique_stem(taken, "Neve") == "Neve-2"
+
+    let more: Vec<str> = ["neve", "carmim", "neve-2", "neve-3"]
+    assert unique_stem(more, "neve") == "neve-4"
+}
+
+test "list preserves bundled models, ignores .importing, and disambiguates duplicate names" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Fs.make_dir_all("/root/models")?
+        std.sys.Fs.make_dir_all("/appdata/pi-avatar/models")?
+
+        std.sys.Fs.write("/root/models/neve.vrm", make_vrm_header_only("Neve"))?
+        std.sys.Fs.write("/root/models/carmim.vrm", make_vrm_header_only("Carmim"))?
+
+        // A user file with colliding bundled stem must never shadow bundled Neve.
+        std.sys.Fs.write("/appdata/pi-avatar/models/neve.vrm", make_vrm_header_only("Fake Neve"))?
+        // A valid disambiguated user copy with same title "Neve" gets "Neve (2)".
+        std.sys.Fs.write("/appdata/pi-avatar/models/neve-2.vrm", make_vrm_header_only("Neve"))?
+        std.sys.Fs.write("/appdata/pi-avatar/models/hana.vrm", make_vrm_header_only("Hana"))?
+        // A staged .importing file must be ignored.
+        std.sys.Fs.write("/appdata/pi-avatar/models/temp-123.importing", make_vrm_header_only("Temp"))?
+
+        let all = list("/root")
+        assert all.len() == 4
+        assert all[0].stem == "carmim" && all[0].bundled && all[0].name == "Carmim"
+        assert all[1].stem == "neve" && all[1].bundled && all[1].name == "Neve"
+        assert all[2].stem == "hana" && !all[2].bundled && all[2].name == "Hana"
+        assert all[3].stem == "neve-2" && !all[3].bundled && all[3].name == "Neve (2)"
+    }
+}
+
+test "staged import commits disambiguated stem, discards on failure, and cleans up orphans" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Fs.make_dir_all("/root/models")?
+        std.sys.Fs.make_dir_all("/appdata/pi-avatar/models")?
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.Fs.write("/root/models/neve.vrm", make_vrm_header_only("Neve"))?
+
+        // 1. Non-VRM file is rejected before staging and leaves zero files in user models dir.
+        std.sys.Fs.write("/src/notes.txt", std.bytes.of_str("hello"))?
+        assert import("/src/notes.txt") is .Err(_)
+        assert (std.sys.Fs.list("/appdata/pi-avatar/models") ?? []).len() == 0
+
+        // 2. Invalid GLB magic is rejected before staging and leaves zero files.
+        std.sys.Fs.write("/src/broken.vrm", make_glb_header(0x12345678, 2, 0x4e4f534a, "{}"))?
+        assert import("/src/broken.vrm") is .Err(_)
+        assert (std.sys.Fs.list("/appdata/pi-avatar/models") ?? []).len() == 0
+
+        // 3. Valid header stages to .importing (invisible to list()), discard removes it completely.
+        std.sys.Fs.write("/src/corrupt-bin.vrm", make_vrm_header_only("Broken"))?
+        let .Ok(st_bad) = move import("/src/corrupt-bin.vrm") else { assert false; return }
+        assert st_bad.staged_path.ends_with(".importing")
+        assert list("/root").len() == 1
+        discard_staged(st_bad.staged_path)
+        assert (std.sys.Fs.list("/appdata/pi-avatar/models") ?? []).len() == 0
+
+        // 4. Importing neve.vrm commits as neve-2.vrm without hiding bundled neve.vrm.
+        std.sys.Fs.write("/src/neve.vrm", make_vrm_header_only("Neve"))?
+        let .Ok(st_neve) = move import("/src/neve.vrm") else { assert false; return }
+        let .Ok((final_stem, final_path)) = commit_staged("/root", st_neve, { from, to =>
+            try { std.sys.Fs.rename(from, to)?; Result<(), str>.Ok(()) } catch { e => Result<(), str>.Err("$e") }
+        }) else { assert false; return }
+        assert final_stem == "neve-2"
+        assert final_path.ends_with("neve-2.vrm")
+        assert !(std.sys.Fs.exists(st_neve.staged_path) ?? true)
+        let after = list("/root")
+        assert after.len() == 2
+        assert after[0].stem == "neve" && after[0].bundled
+        assert after[1].stem == "neve-2" && !after[1].bundled && after[1].name == "Neve (2)"
+
+        // 5. Startup cleanup removes orphaned .importing files while keeping .vrm files.
+        std.sys.Fs.write("/appdata/pi-avatar/models/orphan-999.importing", make_vrm_header_only("Orphan"))?
+        cleanup_staged()
+        assert !(std.sys.Fs.exists("/appdata/pi-avatar/models/orphan-999.importing") ?? true)
+        assert std.sys.Fs.exists(final_path) ?? false
+    }
+}
+
+test "remove deletes user character and refuses bundled character" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Fs.make_dir_all("/root/models")?
+        std.sys.Fs.make_dir_all("/appdata/pi-avatar/models")?
+        std.sys.Fs.write("/root/models/neve.vrm", make_vrm_header_only("Neve"))?
+        std.sys.Fs.write("/appdata/pi-avatar/models/hana.vrm", make_vrm_header_only("Hana"))?
+
+        // Bundled cannot be removed.
+        assert remove("/root", "neve") is .Err(_)
+        assert std.sys.Fs.exists("/root/models/neve.vrm") ?? false
+
+        // User-imported can be removed.
+        assert remove("/root", "hana") is .Ok(_)
+        assert !(std.sys.Fs.exists("/appdata/pi-avatar/models/hana.vrm") ?? true)
+        let remaining = list("/root")
+        assert remaining.len() == 1 && remaining[0].stem == "neve"
+    }
+}
+
+test "staged corrupt binary VRM fails full read and leaves zero files after discard" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Fs.make_dir_all("/appdata/pi-avatar/models")?
+        std.sys.Fs.make_dir_all("/src")?
+        // Valid JSON header but truncated/missing BIN chunk: passes header check, fails full read().
+        std.sys.Fs.write("/src/corrupt-bin.vrm", make_vrm_header_only("Corrupt"))?
+        let .Ok(st) = move import("/src/corrupt-bin.vrm") else { assert false; return }
+        let res = read(st.staged_path, st.staged_path, rika.poses.PoseMap {}, rika.motion.Library {})
+        assert res is .Err(_)
+        discard_staged(st.staged_path)
+        assert (std.sys.Fs.list("/appdata/pi-avatar/models") ?? []).len() == 0
+
+        // Valid GLB with BIN chunk but missing humanoid head bone: fails read() with clear Portuguese reason.
+        let body = make_vrm_header_only("NoHead")
+        while body.len() % 4 != 0 { body.push(0x20) }
+        let json_len = (body.len() - 20).to_u32()
+        body[12] = (json_len & 0xff).to_u8()
+        body[13] = ((json_len >> 8) & 0xff).to_u8()
+        body[14] = ((json_len >> 16) & 0xff).to_u8()
+        body[15] = ((json_len >> 24) & 0xff).to_u8()
+        push_u32_le(mut body, 4)
+        push_u32_le(mut body, 0x004e4942)
+        push_u32_le(mut body, 0)
+        let total = body.len().to_u32()
+        body[8] = (total & 0xff).to_u8()
+        body[9] = ((total >> 8) & 0xff).to_u8()
+        body[10] = ((total >> 16) & 0xff).to_u8()
+        body[11] = ((total >> 24) & 0xff).to_u8()
+        std.sys.Fs.write("/src/no-head.vrm", body)?
+        let .Ok(st2) = move import("/src/no-head.vrm") else { assert false; return }
+        let res2 = read(st2.staged_path, st2.staged_path, rika.poses.PoseMap {}, rika.motion.Library {})
+        let got_err = match res2 { .Err(why) => why.len() > 0, .Ok(_) => false }
+        assert got_err
+        discard_staged(st2.staged_path)
+        assert (std.sys.Fs.list("/appdata/pi-avatar/models") ?? []).len() == 0
+    }
+}

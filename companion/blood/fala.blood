@@ -7,14 +7,14 @@ priv const FRAME_MS: f64 = 32.0
 /// Silero, with the memory of one microphone.
 pub struct Vad { model: Model, state: Vec<f32>, context: Vec<f32> }
 pub fn Vad.new(model: Model) -> Vad { Vad { model, state: Vec.filled(256, 0.0), context: Vec.filled(64, 0.0) } }
-pub fn Vad.odds(mut v: Vad, frame: [f32]) -> f64 needs { Ort } fails { Broken } {
+pub fn Vad.odds(mut v: Vad, frame: [f32]) -> f64 needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let x = v.context.clone()
     for s in frame { x.push(s) }
     let ask = v.model.ask()
     ask.f32s("input", [1, x.len().to_i64()], x)
     ask.f32s("state", [2, 1, 128], v.state)
     ask.i64s("sr", [], [MIC_SR.to_i64()])
-    ask.run()?
+    ask.run_far()?
     defer ask.end()
     v.state = ask.out("stateN")?.0
     v.context = x.view_of()[x.len() - 64..].to_vec()
