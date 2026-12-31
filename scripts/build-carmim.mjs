@@ -63,7 +63,7 @@ const CROWN = PI / 2;
 /** The fall of her back hair as one surface, to lead the locks: s from -1 to 1 across, t from 0 to 1 down. */
 const HEM = 0.86;
 const backX = [[0.62, 0.182], [HEM, 0.178], [0.93, 0.176], [1.06, 0.168], [1.18, 0.152], [1.27, 0.130], [1.36, 0.108]];
-const backZ = [[0.62, -0.250], [HEM, -0.180], [0.97, -0.120], [1.1, -0.100], [1.2, -0.106], [1.28, -0.128], [1.36, -0.150]];
+const backZ = [[0.62, -0.250], [HEM, -0.158], [0.97, -0.106], [1.1, -0.094], [1.2, -0.104], [1.28, -0.128], [1.36, -0.150]];
 const backCurve = [[HEM, 0.030], [1.0, 0.028], [1.2, 0.034], [1.27, 0.050], [1.36, 0.095]];
 const FALL = [1.36, 1.31, 1.25, 1.18, 1.10, 1.01, 0.92, 0.84, 0.76, 0.72, 0.62];
 const backAt = (s, t) => {
@@ -216,7 +216,7 @@ const CURTAIN = {
     const lift = (u, v) => lerp(-0.004, 0.0110 - 0.0022 * n + 0.0045 * round(u), smooth(0.10, 0.45, v));
     const mine = s + way * aside * wide;
     // They come together towards the tip of the first.
-    wearMane(hair.back, `end${b}_${n}`, lower, { ...wave(s), s: mine, half: half * wide, y: y + higher + 0.012 * sin(b * 2.3 + n), curl: way * curl - 0.35 * way * aside * wide, lift, root: 0.05, flick: 0.012 + 0.004 * n, tail: 0.46, point: 1.35, limit: 1.18, rows: 26, columns: 6, box: hairBox((b + n) % 5), skin: held(mine, 0.35 + 0.15 * n) });
+    wearMane(hair.back, `end${b}_${n}`, lower, { ...wave(s), s: mine, half: half * wide, y: y + higher + 0.012 * sin(b * 2.3 + n), curl: way * curl - 0.35 * way * aside * wide, lift, root: 0.05, flick: 0.003 + 0.002 * n, tail: 0.46, point: 1.35, limit: 1.18, rows: 26, columns: 6, box: hairBox((b + n) % 5), skin: held(mine, 0.35 + 0.15 * n) });
   }));
   // At her sides a few threads leave the shape in one long curve, the last of all to arrive.
   for (let i = 0; i < 6; i++) {
@@ -254,9 +254,9 @@ const CURTAIN = {
   const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
   // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
   const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6, trails: true });
-  wearLock(hair.back, "long0", LONG, { wide: 0.030, thick: 0.0070, root: 0.45, belly: 0.22, tail: 0.24, point: 0.90, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
+  wearLock(hair.back, "long0", LONG, { wide: 0.036, thick: 0.0070, root: 0.45, belly: 0.22, tail: 0.24, point: 0.90, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
   // It is not one ribbon: two smaller locks go with it and part from it over her chest, each to its own height.
-  for (const [n, side, front, from, to, wide] of [[1, -0.0125, 0.002, 0.34, 0.86, 0.017], [2, 0.0115, 0.003, 0.46, 0.93, 0.013]]) {
+  for (const [n, side, front, from, to, wide] of [[1, -0.0095, 0.002, 0.26, 0.82, 0.024], [2, 0.0090, 0.003, 0.40, 0.92, 0.018]]) {
     const own = steps(16, (t) => { const v = lerp(from, to, t); return add(curve(LONG, v), [side * smooth(0, 0.35, t) + side * 0.9 * smooth(0.55, 1, t), 0, front * smooth(0, 0.3, t)]); });
     wearLock(hair.back, `long${n}`, own, { wide, thick: wide * 0.26, root: 0.05, belly: 0.40, tail: 0.45, point: 1.05, twist: 0.2 * sign(side), rows: 34, columns: 6, box: hairBox(5), skin: (y) => late(longSkin(y), (n === 1 ? 0.95 : 0.55) * smooth(1.32, 1.18, y), bones) });
   }

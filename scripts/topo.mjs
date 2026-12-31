@@ -1,11 +1,11 @@
 // The hair that lies on her skull. Without bones of its own it is a helmet: it turns with her head as one piece, and only what hangs from it moves. Here
-// it is twelve short locks around her head, from the crown to the ears and the brows, that swing by themselves and carry the long ones. The engine knows
+// it is short locks around her head, from the crown to the ears and the brows, that swing by themselves and carry the long ones. The engine knows
 // them by the name of their group, `HairTop`, and lets them slide around her skull but never into it.
 import { along, clamp, lerp, mixSkins, smooth, strand } from "./pano.mjs";
 
 const { PI, atan2, min, sin, abs } = Math;
-/** Where they are around her head, 0 in front: close together over her brows, where each is seen. */
-const AROUND = [-2.55, -1.85, -1.20, -0.76, -0.38, 0, 0.38, 0.76, 1.20, 1.85, 2.55, PI];
+/** Where they are around her head, 0 in front and PI behind, but for her brows: there each lock of the fringe has its own. */
+const SIDES = [1.20, 1.85, 2.55];
 /** How fast each joint comes back, and how much the air holds it: [over her brows, at her sides and behind]. */
 const STIFF = [[0.50, 0.36, 0.26], [0.70, 0.56, 0.44]], DRAG = 0.10;
 /** No two of them come back at the same pace: that is what opens a fringe into locks when she moves, and closes it when she stops. */
@@ -16,6 +16,8 @@ const PACE = (i) => 1 + 0.40 * sin(i * 2.4);
  * her hair. A part with `lock`, an angle around her head, is one lock of the fringe: its tip goes as one. Hair that was held by `head` is held by these from now on: the parts of `parts`, but for those that are `still`, and the bones of what hangs.
  */
 export function topHair({ bones, springs, head, onHead, heights, middle, parts, mine }) {
+  const fringe = [...new Set(parts.flatMap((p) => (p.lock === undefined || abs(p.lock) > 1 ? [] : [p.lock])))];
+  const AROUND = [...SIDES.map((a) => -a), ...fringe, ...SIDES, PI].sort((a, b) => a - b);
   const names = AROUND.map((theta, i) => heights.map((y, k) => { const name = `Hair_Top${i}_${k}`; bones.set(name, { parent: k ? `Hair_Top${i}_${k - 1}` : head, at: onHead(theta, y) }); return name; }));
   springs.unshift(...names.map((chain, i) => ({ name: "HairTop", colliderGroups: [], joints: chain.map((node, k) => (k === chain.length - 1 ? { node } : {
     node, hitRadius: 0.005, stiffness: along(STIFF[abs(AROUND[i]) < 1 ? 0 : 1].map((s, n) => [n, s * PACE(i)]), k), gravityPower: 0.05, gravityDir: [0, -1, 0], dragForce: DRAG,

@@ -30,8 +30,8 @@ const within = (k) => COLUMN(5 + (k % 2));
 const FINE = COLUMN(7);
 /** Her fringe, for `fringe` and `fringePaint`. */
 const CURTAIN = {
-  slits: [[-0.90, 0, 0], [-0.66, 0.020, 0.0026], [-0.27, 0.016, 0.0030], [0.10, 0.012, 0.0022], [0.41, 0.018, 0.0030], [0.67, 0.018, 0.0024], [0.90, 0, 0]],
-  ends: [[0.02, -1], [0.02, -0.5], [0.0, -0.3], [0.02, 0.2], [0.0, 0.5], [0.02, 1]],
+  slits: [[-0.90, 0, 0], [-0.66, 0.026, 0.0034], [-0.27, 0.030, 0.0046], [0.10, 0.020, 0.0030], [0.41, 0.034, 0.0050], [0.67, 0.024, 0.0030], [0.90, 0, 0]],
+  ends: [[0.02, -1], [0.03, -0.5], [-0.01, -0.4], [0.045, 0.3], [0.0, 0.5], [0.03, 1]],
   // Round over her brows, and at her temples it comes down and becomes the lock beside her face.
   round: 0.055, hem: (theta) => -0.075 - 0.08 * theta ** 2 - 0.36 * smooth(0.46, 0.92, abs(theta)) ** 1.5, low: -0.62, clear: true,
 };
@@ -310,8 +310,8 @@ export function hair({ bone, springs, lie }) {
     const NAMES = [1, 2, 3].map((k) => `A_J_Sec_Hair${k}_${c}`).concat([4, 5].map((k) => `Hair_Front${c}_${k}`), `A_J_Sec_Hair3_${c}_end`);
     // One piece from her crown to her chest. Its front border lies along her cheek, the other goes past her ear: from the side her eye and her
     // ear both stay free.
-    const over = (theta, list) => [...[1.5, 1.2, 0.9, 0.6].map((rise) => onHead(m * theta, rise, 0.004)), ...list.map(([x, y, z]) => { const a = (1.36 - y) * 17 + (m > 0 ? 0 : 1.1), k = smooth(1.35, 1.24, y); return [m * (x + 0.0085 * k * sin(a)), y, z + 0.005 * k * cos(a)]; })];
-    const tip = m > 0 ? 1.000 : 1.035;
+    const over = (theta, list) => [...[1.5, 1.2, 0.9, 0.6].map((rise) => onHead(m * theta, rise, 0.004)), ...list.map(([x, y, z]) => { const a = (1.36 - y) * 17 + (m > 0 ? 0 : 1.1), k = smooth(1.35, 1.24, y); return [m * (x + 0.0130 * k * sin(a)), y, z + 0.007 * k * cos(a)]; })];
+    const tip = m > 0 ? 0.990 : 1.050;
     const borders = [
       over(0.80, [[0.0835, 1.448, 0.060], [0.0865, 1.412, 0.058], [0.0885, 1.372, 0.046], [0.0890, 1.320, 0.043], [0.0930, 1.275, 0.048], [0.1000, 1.225, 0.060], [0.1010, 1.170, 0.088], [0.0900, 1.110, 0.108], [0.0820, 1.055, 0.110], [0.0900, tip, 0.106]]),
       over(1.59, [[0.1070, 1.462, -0.006], [0.1050, 1.420, 0.004], [0.1060, 1.375, 0.011], [0.1080, 1.325, 0.014], [0.1130, 1.275, 0.020], [0.1250, 1.225, 0.034], [0.1320, 1.170, 0.066], [0.1230, 1.110, 0.092], [0.1080, 1.055, 0.103], [0.0910, tip, 0.105]]),
@@ -322,7 +322,7 @@ export function hair({ bone, springs, lie }) {
     });
     const middle = (t) => mul(add(borders[0](t), borders[1](t)), 0.5);
     const main = Array.from({ length: 40 }, (_, k) => middle(k / 39));
-    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 1.0, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
+    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 0.75, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
     const own = (p) => skin(p[1]);
     const rest = (gap) => (p) => { const k = smooth(1.33, 1.22, p[1]); return k ? add(mul(p, 1 - k), mul(lie(p, gap), k)) : p; };
     front.push(...piece({
