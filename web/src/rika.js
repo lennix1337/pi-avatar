@@ -9,7 +9,8 @@ import { criarEtiqueta } from './etiqueta.js';
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
 const calmo = matchMedia('(prefers-reduced-motion: reduce)'), querSom = () => localStorage.rikaSom !== 'nao';
-let personagem = localStorage.rikaPersonagem ?? 'neve', corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, nasceu = 0, vista, telaAberta = palco.dataset.tela ?? '';
+/** The page says who she is now; what this browser remembers may be from before he changed her on the desktop. */
+let personagem = palco.dataset.personagem || (localStorage.rikaPersonagem ?? 'neve'), corpo, canal, espera = 1000, some, momentos = {}, daPagina = false, nasceu = 0, vista, telaAberta = palco.dataset.tela ?? '';
 
 const enviar = (msg) => { if (canal?.readyState === 1) canal.send(JSON.stringify(msg)); }, ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); olhando = undefined; olhar(); };
 /** Ela é uma só: está aqui enquanto ele olha para o painel, e na área de trabalho no resto do tempo. */
@@ -62,7 +63,16 @@ const etiqueta = criarEtiqueta(); let turma = [];
 function apontar({ clientX, clientY, target }) { const r = tela.getBoundingClientRect(); const x = (clientX - r.left) / r.width * 2 - 1, y = 1 - (clientY - r.top) / r.height * 2, quem = (palco.classList.contains('ausente') ? undefined : corpo?.turma.apontar(x, y)) ?? (target === tela ? lar.apontar(x, y) : undefined); etiqueta.mostrar(quem, r); return quem; }
 /** O orbe acompanha: séria, ele firma e escurece. */
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
-const vestir = () => corpo?.vestir(modelo(personagem)).catch(() => {});
+/** The house and the orb are of whoever she is. */
+const morar = () => { palco.dataset.magia = corpo.magia; lar.casa(corpo.magia); };
+/** He never sees the wrong one: the old one leaves at once, and the new one leaps in when she is ready. */
+let vestindo = false;
+async function vestir() {
+  if (!corpo || vestindo) return;
+  vestindo = true; tela.style.visibility = 'hidden';
+  for (let nome; nome !== personagem;) { nome = personagem; await corpo.vestir(modelo(nome)).catch((erro) => console.warn(`${nome}:`, erro)); }
+  vestindo = false; morar(); corpo.surgir(); tela.style.visibility = '';
+}
 
 /** O que está escrito na página, o cursor, a parte aberta ou um ponto dela: devolve onde fica agora, em pixels, e o elemento, se houver. */
 const meio = (e) => () => { const { left, top, width, height } = e.getBoundingClientRect(); return [left + width / 2, top + height / 2]; };
@@ -152,5 +162,5 @@ conectar();
 const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`), primeira = personagem;
 // Uma personagem que só existe no PC dele não está aqui: fica a de casa.
 criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), roupa: localStorage.rikaRoupa, animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
-  .then((c) => { corpo = c; lar.entrar(c); if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); if (personagem !== primeira) vestir(); })
+  .then(async (c) => { corpo = c; if (personagem === primeira) morar(); else await vestir(); lar.entrar(c); if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); })
   .catch((erro) => console.error('a Rika não apareceu:', erro));
