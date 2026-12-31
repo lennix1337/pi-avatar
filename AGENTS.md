@@ -21,6 +21,7 @@ pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.e
 - Magic: a new shape in `rika/ice.blood` needs a Carmim version in `rika/blood.blood`. Give it another shape, not only another color. Look at both characters, on a dark and on a white background.
 - Performance: `blood-pet/scripts/medir.ps1`, with no game and no build running on the PC. A `rustc` alongside changes every timing.
 - Companion: `uv run pytest` in `companion/`.
+- Web: `npm ci --ignore-scripts && npm run build` in `web/`, then `git diff --exit-code -- web/dist` from the repository root.
 
 ## Writing Blood here
 

@@ -22,3 +22,21 @@ jobs:
         run: uv run --quiet pytest -q tests
       - name: voz (só lógica, sem modelos)
         run: uv run --quiet --with numpy --with scipy --with soundfile pytest -q voice-tests
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+      - name: instalar dependências
+        working-directory: web
+        run: npm ci --ignore-scripts
+      - name: compilar bundle
+        working-directory: web
+        run: npm run build
+      - name: verificar web/dist
+        run: git diff --exit-code -- web/dist
