@@ -704,6 +704,8 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
                 if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(loaded.stem)) }
                 s.next = .Some(loaded)
                 s.stream.leaving = true
+                // What she drew is her magic: it goes with her.
+                s.glass.melt()
             }
             .Err(why) => s.notice(why)
         }
@@ -1071,6 +1073,7 @@ priv fn State.step_glass(mut s: State, w: Wires, dt: f32) needs { rika.win32.Sys
     let working = s.hands() is .Some(_)
     if !working && !s.glass.any() && (s.show is .None) && !s.follow.busy() {
         s.see_in = 0.0
+        s.follow = rika.follow.Follow.new()
         return
     }
     let (down, clicked, escape) = if s.headless { (s.play.look.pressed, false, false) } else { rika.win32.taps() }
@@ -1080,13 +1083,24 @@ priv fn State.step_glass(mut s: State, w: Wires, dt: f32) needs { rika.win32.Sys
         s.may_see = rika.eyes.may_see(w.eyes)
     }
     let front = if s.headless { (1u64, rika.Rect {}) } else { rika.win32.front_spot() }
-    let now = rika.mark.Around { pointer: s.play.look.cursor, down, clicked, escape, front, bounds: s.screen.bounds, may_see: s.may_see }
+    let pointer = s.play.look.cursor
+    let screen = if s.glass.lens_spot(pointer) is .Some(at) { s.screen_at(at.0, at.1) } else { s.screen }
+    let now = rika.mark.Around { pointer, down, clicked, escape, front, screen, may_see: s.may_see }
     rika.follow.step_follow(mut s, now, dt)
     // The duplicate of the screen has her in it: what she covers, her finger too, is not a change of the page.
     let (canvas, (rx, ry, rw, rh)) = (s.view.canvas, s.view.region())
     let mask = std.mem.replace(mut s.mask, rika.hit_mask.AvatarHitMask {})
     s.glass.step(dt, now, { x, y => mask.hit_zone(((x - canvas.x).to_f32() - rx) / rw, ((y - canvas.y).to_f32() - ry) / rh) is .Some(_) })
     s.mask = move mask
+}
+
+/// The monitor that has that point of the desktop; hers when none says.
+pub fn State.screen_at(s: State, x: i32, y: i32) -> rika.stream.Screen needs { rika.win32.Sys } {
+    if s.headless {
+        if s.glass.beside is .Some(m) { if x >= m.bounds.x && x < m.bounds.right() && y >= m.bounds.y && y < m.bounds.bottom() { return m } }
+        return s.screen
+    }
+    if rika.win32.point_monitor(x, y) is .Some(m) { rika.stream.Screen { bounds: m.1, work: m.2, scale: m.3 } } else { s.screen }
 }
 
 /// Where his pointer is for her. Whether he stroked her head. Whether clicks reach her goes to `s.click_through`, which
@@ -1233,8 +1247,9 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         }
         .Home { here } => {
             s.elsewhere = !here
-            // Her card goes with her.
+            // Her card goes with her, and her magic.
             if !here && s.card_open { s.toggle_card() }
+            if !here { s.glass.melt() }
         }
         .Lost => {
             s.glass.melt()

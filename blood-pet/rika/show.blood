@@ -174,14 +174,15 @@ pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.com
     if thing is .None {
         match sight {
             .At(rect) => {
-                if how is .Lens && !s.may_see { return end_show(mut s, net, "não posso olhar aqui") }
+                // Nothing of hers is drawn over a private window, a password or a game.
+                if (how.mark() is .Some(_) || how is .Lens) && !s.may_see { return end_show(mut s, net, "não posso olhar aqui") }
                 thing = .Some(rect)
-                let unit = s.scale.to_f32()
                 if how.mark() is .Some(kind) {
                     let from = if s.is_big() { ((s.view.frame.x + s.view.frame.width / 2).to_f32(), s.view.frame.bottom().to_f32()) } else { s.pet.anchor() }
-                    s.glass.draw(kind, places.view_of(), unit, s.pet.ice().blood, from, s.screen.work)
+                    let on: Vec<rika.stream.Screen> = [s.screen_at(p.x + p.width / 2, p.y + p.height / 2) for p in places]
+                    s.glass.draw(kind, places.view_of(), on.view_of(), s.pet.ice().blood, from)
                 } else if how is .Lens {
-                    s.glass.look(rect, unit, s.pet.ice().blood)
+                    s.glass.look(rect, s.screen_at(rect.x + rect.width / 2, rect.y + rect.height / 2), s.pet.ice().blood)
                     if s.show is .Some(now) { if now.follow { s.glass.lens_follows() } }
                 }
             }
@@ -193,6 +194,8 @@ pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.com
         }
     }
     let .Some(found) = thing else { return }
+    // What she drew went before it was whole: it was not shown.
+    if how.mark() is .Some(_) && !s.glass.standing() { if s.show is .Some(now) { if !now.answered { return end_show(mut s, net, "interrompida") } } }
     // What only points goes on following; what she drew stays where it was.
     let at_it: rika.Rect = if how.mark() is .Some(_) || how is .Lens { found } else if sight is .At(now) { now } else { return end_show(mut s, net, "não achei") }
     let fixed = how.mark() is .Some(_) || how is .Lens
@@ -221,10 +224,11 @@ pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.com
                 let at = aim_of(s, at_it, how)
                 s.blender.free.aim_at(.Some(at), dt)
                 // Her finger lands: in her magic, where a finger far from the glass cannot.
-                if how == .Touch && t >= THERE_SEC && t - dt < THERE_SEC {
+                if how == .Touch && s.may_see && t >= THERE_SEC && t - dt < THERE_SEC {
                     let inside = std.num.min<i32>(at_it.width / 2, (6.0 * s.scale).to_i32())
                     let x = std.num.clamp<i32>(s.pet.anchor().0.to_i32(), at_it.x + inside, std.num.max<i32>(at_it.right() - inside, at_it.x + inside))
-                    s.glass.tap((x.to_f32(), (at_it.y + at_it.height / 2).to_f32()), s.scale.to_f32(), s.pet.ice().blood)
+                    let y = at_it.y + at_it.height / 2
+                    s.glass.tap((x.to_f32(), y.to_f32()), s.screen_at(x, y).scale.to_f32(), s.pet.ice().blood)
                 }
             }
             .There
@@ -282,7 +286,7 @@ priv fn go_to(mut s: rika.live.State, lib: rika.motion.Library, thing: rika.Rect
     if s.pet.is_stepping_aside() || !s.pet.can_move() || t >= patience { return if t < patience { .Going(false) } else { .Nowhere } }
     // Beside the thing, and beside the lens that is over it.
     let kept = thing
-    if how is .Lens && s.glass.lens_at(s.play.look.cursor, s.screen.work) is .Some(lens) {
+    if how is .Lens && s.glass.lens_at(s.play.look.cursor) is .Some(lens) {
         let (x, y) = (std.num.min(kept.x, lens.x), std.num.min(kept.y, lens.y))
         kept = rika.Rect { x, y, width: std.num.max(kept.right(), lens.right()) - x, height: std.num.max(kept.bottom(), lens.bottom()) - y }
     }

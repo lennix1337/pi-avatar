@@ -105,9 +105,11 @@ priv struct Lens {
     /// It goes with his pointer.
     follow: bool
     blood: bool
-    unit: f32
+    /// The monitor it is on: it stays inside it, and is as large as its scale asks.
+    on: rika.stream.Screen
+    unit: f32 = 1.0
     /// Across the round picture.
-    disc: i32
+    disc: i32 = 0
     t: f32 = 0.0
     gone: Option<f32> = .None
     rim: Vec<u8> = []
@@ -137,7 +139,12 @@ pub struct Glass {
     pub page: Vec<u8> = []
     pub page_size: (i32, i32)
     pub scrolled: i32 = 0
+    /// A second monitor the story pretends: the page stands for it then.
+    pub beside: Option<rika.stream.Screen> = .None
 }
+
+/// The corner of the desktop the page of a capture stands for.
+pub fn Glass.origin(g: Glass) -> (i32, i32) { if g.beside is .Some(m) { (m.bounds.x, m.bounds.y) } else { (0i32, 0i32) } }
 
 pub fn Glass.new() -> Glass { Glass { watched: (0u64, rika.Rect {}), page_size: (0i32, 0i32) } }
 
@@ -629,12 +636,13 @@ priv fn Glass.free(mut g: Glass, slot: u32) {
 /// Whether there is anything of hers on his screen.
 pub fn Glass.any(g: Glass) -> bool { !g.marks.is_empty() || g.lens is .Some(_) }
 
-/// Where each thing named `of` is, the first one in full and the others faintly. `from`: where her hand is.
-pub fn Glass.draw(mut g: Glass, kind: Kind, of: [rika.Rect], unit: f32, blood: bool, from: (f32, f32), room: rika.Rect) {
+/// Where each thing named `of` is, the first one in full and the others faintly, each on its own monitor `on`. `from`:
+/// where her hand is.
+pub fn Glass.draw(mut g: Glass, kind: Kind, of: [rika.Rect], on: [rika.stream.Screen], blood: bool, from: (f32, f32)) {
     g.melt()
     for i in 0..std.num.min<u64>(of.len(), MOST_MARKS) {
         let .Some(slot) = g.slot() else { return }
-        let m = Mark.new(kind, of[i], unit, blood, i > 0, from, room)
+        let m = Mark.new(kind, of[i], on[i].scale.to_f32(), blood, i > 0, from, on[i].work)
         m.pane.slot = slot
         g.marks.push(move m)
     }
@@ -657,18 +665,25 @@ pub fn Glass.tap(mut g: Glass, at: (f32, f32), unit: f32, blood: bool) {
     g.marks.push(move m)
 }
 
-/// Her lens over that place.
-pub fn Glass.look(mut g: Glass, of: rika.Rect, unit: f32, blood: bool) {
+/// Her lens over that place, on the monitor it is on.
+pub fn Glass.look(mut g: Glass, of: rika.Rect, on: rika.stream.Screen, blood: bool) {
     g.melt()
     g.close_lens()
     let .Some(slot) = g.slot() else { return }
-    let wide = std.num.clamp((of.width.to_f32() * 2.0 + 56.0 * unit).to_i32(), (264.0 * unit).to_i32(), (400.0 * unit).to_i32())
-    let l = Lens { of, follow: false, blood, unit, disc: wide - wide % 4 }
-    l.frame_it()
+    let l = Lens { of, follow: false, blood, on }
+    l.cut()
     l.pane.slot = slot
     l.pane.over = true
     g.lens = .Some(move l)
     g.down = true
+}
+
+/// Its size for its monitor, and its frame.
+priv fn Lens.cut(mut l: Lens) {
+    l.unit = l.on.scale.to_f32()
+    let wide = std.num.clamp((l.of.width.to_f32() * 2.0 + 56.0 * l.unit).to_i32(), (264.0 * l.unit).to_i32(), (400.0 * l.unit).to_i32())
+    l.disc = wide - wide % 4
+    l.frame_it()
 }
 
 /// From now on it goes with his pointer.
@@ -689,14 +704,20 @@ pub fn Glass.lens_up(g: Glass) -> bool { if g.lens is .Some(l) { l.seen } else {
 pub fn Glass.lens_on(g: Glass) -> bool { if g.lens is .Some(l) { l.gone is .None } else { false } }
 
 /// Where the lens is, for her to keep beside it.
-pub fn Glass.lens_at(g: Glass, pointer: (i32, i32), bounds: rika.Rect) -> Option<rika.Rect> {
+pub fn Glass.lens_at(g: Glass, pointer: (i32, i32)) -> Option<rika.Rect> {
     let .Some(l) = g.lens else { return .None }
-    .Some(l.place(pointer, bounds).1)
+    .Some(l.place(pointer, l.on.bounds).1)
 }
 
-/// The first stroke of the first mark is done.
+/// What the lens is on: its monitor is the one that has this point.
+pub fn Glass.lens_spot(g: Glass, pointer: (i32, i32)) -> Option<(i32, i32)> {
+    let .Some(l) = g.lens else { return .None }
+    .Some(if l.follow { pointer } else { (l.of.x + l.of.width / 2, l.of.y + l.of.height / 2) })
+}
+
+/// The first stroke of the first mark is done. One that is going is of what she showed before.
 pub fn Glass.drawn(g: Glass) -> bool {
-    for m in g.marks { if !(m.kind is .Ripple) { return m.t >= m.dur } }
+    for m in g.marks { if !(m.kind is .Ripple) && m.gone is .None { return m.t >= m.dur } }
     false
 }
 
@@ -736,7 +757,8 @@ pub struct Around {
     pub escape: bool
     /// The window in front and its place.
     pub front: (u64, rika.Rect)
-    pub bounds: rika.Rect
+    /// The monitor of what the lens is on.
+    pub screen: rika.stream.Screen
     /// The screen may be read: not a private window, not a password, not a game.
     pub may_see: bool
 }
@@ -755,10 +777,11 @@ priv fn Glass.screen(mut g: Glass, at: rika.Rect, have: bool, mut out: Vec<u8>) 
         return rika.win32.pixels(at, kept, mut out)
     }
     let (pw, ph) = g.page_size
+    let (ox, oy) = g.origin()
     for y in 0..at.height {
-        let sy = std.num.clamp(at.y + y + g.scrolled, 0, ph - 1)
+        let sy = std.num.clamp(at.y - oy + y + g.scrolled, 0, ph - 1)
         for x in 0..at.width {
-            let from = ((sy * pw + std.num.clamp(at.x + x, 0, pw - 1)) * 4).to_u64()
+            let from = ((sy * pw + std.num.clamp(at.x - ox + x, 0, pw - 1)) * 4).to_u64()
             let to = ((y * at.width + x) * 4).to_u64()
             for c in 0..4u64 { out[to + c] = g.page[from + c] }
         }
@@ -822,8 +845,8 @@ pub fn Glass.step(mut g: Glass, dt: f32, now: Around, her: (i32, i32) -> bool) n
         if !(g.marks[i].kind is .Ripple) && g.marks[i].gone is .None {
             let of = g.marks[i].of
             let seen = g.marks[i].pane.at
-            let off = changed || now.escape || (press && within(seen, now.pointer, 0)) || g.marks[i].t > g.marks[i].until
-            if !off && look && now.may_see {
+            let off = changed || !now.may_see || now.escape || (press && within(seen, now.pointer, 0)) || g.marks[i].t > g.marks[i].until
+            if !off && look {
                 let px: Vec<u8> = []
                 // Short of its bottom, where her line under it may reach.
                 let at = rika.Rect { x: of.x, y: of.y, width: std.num.min(of.width, 640), height: std.num.min(of.height - of.height / 6, 200) }
@@ -859,7 +882,14 @@ priv fn Glass.step_lens(mut g: Glass, dt: f32, now: Around, press: bool) needs {
         g.free(l.pane.slot)
         return
     }
-    let (from, at) = l.place(now.pointer, now.bounds)
+    // His pointer took it to another monitor.
+    let scaled = now.screen.scale != l.on.scale
+    l.on = now.screen
+    if scaled {
+        l.cut()
+        l.seen = false
+    }
+    let (from, at) = l.place(now.pointer, l.on.bounds)
     let moves = at != l.pane.at || from != l.from
     l.from = from
     let got = if l.gone is .None { g.screen(from, l.seen && from == l.from_was, mut l.src) } else { 0 }
