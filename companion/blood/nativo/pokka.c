@@ -1,4 +1,4 @@
-// A voz natural (nativo/pokka, em Rust), aberta em tempo de execução pelo caminho dado.
+// The natural voice (nativo/pokka, in Rust), opened at run time from the given path.
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,7 +11,7 @@ static uint64_t (*start_)(uint64_t, const uint8_t *, size_t, const uint8_t *, si
 static int64_t (*next_)(uint64_t, float *, size_t);
 static void (*stop_)(uint64_t);
 
-// `lib`: o caminho da biblioteca. `dir`: a pasta com os pesos. 0: não deu.
+// `lib`: the path of the library. `dir`: the folder with the weights. 0: it failed.
 uint64_t rk_pokka_open(const uint8_t *lib, size_t lib_n, const uint8_t *dir, size_t dir_n) {
     char *file = malloc(lib_n + 1);
     memcpy(file, lib, lib_n);

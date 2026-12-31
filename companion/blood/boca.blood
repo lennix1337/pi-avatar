@@ -1,22 +1,22 @@
-/// A boca: do som (volume, vozeamento e vogal), das palavras com hora marcada, ou das letras seguidas pelo som.
+/// The mouth: from the sound (volume, voicing and vowel), from timed words, or from the letters followed along the sound.
 namespace cerebro
 
-// Uma boca são cinco pesos: `aa`, `ih`, `ou`, `ee`, `oh`.
+// A mouth is five weights: `aa`, `ih`, `ou`, `ee`, `oh`.
 priv const ORDER: u64 = 18
 priv const FLOOR: f64 = -55.0
 priv const SHUT: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
 priv const ANALYSIS: u64 = 16_000
 priv const WINDOW: u64 = 640        // 40 ms
-/// F1 e F2 típicos de uma voz feminina, na ordem de boca.
+/// Typical F1 and F2 of a female voice, in mouth order.
 priv const VOWELS: [(f64, f64); 5] = [(850.0, 1250.0), (360.0, 2750.0), (430.0, 900.0), (620.0, 2250.0), (550.0, 930.0)]
 
 priv fn bark(f: f64) -> f64 { 26.81 * f / (1960.0 + f) - 0.53 }
 
-/// O que as contas da boca reaproveitam de um quadro para o outro.
+/// What the mouth maths reuses from one frame to the next.
 pub struct Lips { hann: Vec<f64>, fft: Fft, spec: Vec<f64> }
 pub fn Lips.new() -> Lips { Lips { hann: hanning(WINDOW), fft: Fft.new(WINDOW), spec: [] } }
 
-/// Os primeiros formantes de um quadro com voz, em Hz, do menor para o maior.
+/// The first formants of a voiced frame, in Hz, lowest to highest.
 priv fn Lips.formants(l: Lips, frame: [f32]) -> Vec<f64> {
     let n = frame.len()
     if n < ORDER * 2 { return [] }
@@ -61,7 +61,7 @@ priv fn Lips.formants(l: Lips, frame: [f32]) -> Vec<f64> {
     out.sort_by { p, q => if p < q { .Less } else if p > q { .Greater } else { .Equal } }
     out
 }
-/// Quanto cada vogal combina com os dois formantes.
+/// How well each vowel fits the two formants.
 priv fn vowel_odds(f1: f64, f2: f64) -> [f64; 5] {
     let w = SHUT
     let sum: f64 = 0.0
@@ -83,13 +83,13 @@ priv fn root_mean(x: [f32]) -> f64 {
     for v in x { sum += v.to_f64() * v.to_f64() }
     (sum / x.len().to_f64() + 1.0e-12).sqrt()
 }
-/// Quantas vezes o som troca de sinal, por amostra.
+/// How many times the sound changes sign, per sample.
 priv fn crossings(x: [f32]) -> f64 {
     let n: u64 = 0
     for i in 1..x.len() { if (x[i].to_bits() >> 31) != (x[i - 1].to_bits() >> 31) { n += 1 } }
     n.to_f64() / (x.len() - 1).to_f64()
 }
-/// O som em 16 kHz com folga nas pontas, para o quadro `k` ficar centrado em `k / fps`.
+/// The sound at 16 kHz with slack at the ends, so that frame `k` is centred on `k / fps`.
 priv fn padded(audio: [f32], rate: u64) -> (Vec<f32>, u64) {
     let x = resample(audio, rate, ANALYSIS)
     let out: Vec<f32> = Vec.with_capacity(x.len() + WINDOW * 3 / 2)
@@ -100,7 +100,7 @@ priv fn padded(audio: [f32], rate: u64) -> (Vec<f32>, u64) {
 }
 priv fn at_frame(k: u64, rate: u64, fps: u64) -> u64 { (k.to_f64() * (rate.to_f64() / fps.to_f64())).to_u64() }
 
-/// Só pelo som: uma boca a cada 1/fps.
+/// From the sound alone: one mouth every 1/fps.
 pub fn Lips.track(mut l: Lips, audio: [f32], rate: u64, fps: u64) -> Vec<[f64; 5]> {
     let (x, count) = padded(audio, rate)
     let state = SHUT
@@ -151,7 +151,7 @@ priv fn Lips.raw(mut l: Lips, frame: [f32], mut loud: f64) -> [f64; 5] {
             for i in 0..5 { out[i] = open * voiced * sharp[i] / sum }
         }
     }
-    // Chiado (s, f, x): um sorriso pequeno e estreito.
+    // Hiss (s, f, x): a small, narrow smile.
     let hiss = open * (1.0 - voiced) * 0.25
     out[1] = out[1] + hiss
     out[3] = out[3] + hiss * 0.5
@@ -161,7 +161,7 @@ priv fn Lips.raw(mut l: Lips, frame: [f32], mut loud: f64) -> [f64; 5] {
     out
 }
 
-// --- pelas letras
+// --- from the letters
 
 priv const QUIET_LETTER: [f64; 5] = [0.12, 0.08, 0.0, 0.12, 0.0]
 priv fn shape_of(c: u8) -> [f64; 5] {
@@ -179,10 +179,10 @@ priv fn shape_of(c: u8) -> [f64; 5] {
     }
 }
 priv fn is_lips(c: u8) -> bool { c == 'p' || c == 'b' || c == 'm' }
-/// Quanto dura uma vogal, perto de uma letra comum; zero nas consoantes.
+/// How long a vowel lasts, compared with an ordinary letter; zero for consonants.
 priv fn long_of(c: u8) -> f64 { match c { 'a' => 1.5, 'e' => 1.3, 'i' => 1.1, 'o' => 1.4, 'u' => 1.2, _ => 0.0 } }
 
-/// As letras que soam em uma palavra, sem acento.
+/// The letters that sound in a word, without accents.
 pub fn letters(word: str) -> Vec<u8> {
     let plain: Vec<u8> = []
     for c in lower(word).chars() {
@@ -208,10 +208,10 @@ pub fn letters(word: str) -> Vec<u8> {
     out
 }
 
-/// Uma palavra dita: quando começa, quanto dura e o texto.
+/// A spoken word: when it starts, how long it lasts and its text.
 pub struct Said { at: f64, long: f64, text: str }
 
-/// A boca de uma voz que diz a hora das palavras. Nada, quando o texto não é latino: aí a forma vem do som.
+/// The mouth of a voice that gives the time of its words. Nothing when the text is not Latin: then the shape comes from the sound.
 pub fn mouth_of_words(audio: [f32], rate: u64, words: [Said], fps: u64) -> Option<Vec<[f64; 5]>> {
     let any = false
     for w in words { if letters(w.text).len() > 0 { any = true } }
@@ -248,16 +248,16 @@ pub fn mouth_of_words(audio: [f32], rate: u64, words: [Said], fps: u64) -> Optio
     .Some(paint(shape, closed, level, if heard.len() > 0 { percentile(heard, 85.0) } else { 1.0 }, fps))
 }
 
-/// A forma das letras vira movimento: o volume abre, e os lábios fecham onde `closed` diz.
+/// The shape of the letters becomes movement: the volume opens it, and the lips close where `closed` says so.
 priv fn paint(shape: [[f64; 5]], closed: [bool], level: [f64], loud: f64, fps: u64) -> Vec<[f64; 5]> {
-    // A boca já vai para a próxima forma um pouco antes, e não pula de uma vogal para outra.
+    // The mouth moves to the next shape a little early, and does not jump from one vowel to another.
     let wide = hanning(std.num.max(3, (0.07 * fps.to_f64()).round_ties_even().to_u64()) + 2)
     let kernel = wide.view_of()[1..wide.len() - 1].to_vec()
     let sum: f64 = 0.0
     for v in kernel { sum += v }
     let side = kernel.len() / 2
     let n = shape.len()
-    // Com um número par de pontos, o centro da conta fica meio quadro antes, como no `np.convolve(..., "same")`.
+    // With an even number of points, the centre falls half a frame early, as in `np.convolve(..., "same")`.
     let lead = side + (kernel.len() - 1) / 2
     let out: Vec<[f64; 5]> = []
     for k in 0..n {
@@ -278,14 +278,14 @@ priv fn paint(shape: [[f64; 5]], closed: [bool], level: [f64], loud: f64, fps: u
     out
 }
 
-// --- pelas letras, seguidas pelo som enquanto a fala ainda é feita
+// --- from the letters, followed along the sound while the line is still being made
 
 priv const LETTER_S: f64 = 0.068
 priv const QUIET: f64 = 0.008
 priv const NEVER: f64 = -1.0e300
 priv fn gap_of(c: u8) -> f64 { if c == ' ' { 0.03 } else if c == ',' { 0.2 } else { 0.0 } }
 
-/// Segue as letras do texto pelo som. `mouth` recebe cada pedaço, na ordem; `starts` guarda quando cada palavra soou.
+/// Follows the letters of the text along the sound. `mouth` receives each piece, in order; `starts` keeps when each word sounded.
 pub struct Follower {
     rate: u64, fps: u64
     letters: Vec<u8>, owner: Vec<u64>
@@ -379,7 +379,7 @@ pub fn Follower.mouth(mut f: Follower, l: Lips, audio: [f32]) -> Vec<[f64; 5]> {
     f.at += audio.len().to_f64() / f.rate.to_f64()
     paint(shape, closed, level, f.loud * 0.9, f.fps)
 }
-/// A letra que soa em cada quadro deste pedaço.
+/// The letter that sounds in each frame of this piece.
 priv fn Follower.follow(mut f: Follower, level: [f64], voiced: [f64], vowels: [[f64; 5]]) -> Vec<u64> {
     f.loud = std.num.max(f.loud, percentile(level, 90.0))
     let n = f.letters.len()

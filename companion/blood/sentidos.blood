@@ -1,9 +1,9 @@
-/// O que o pet conta do PC dele, as brincadeiras, as reações prontas e os lembretes.
+/// What the pet tells about his PC, the games, the ready reactions and the reminders.
 namespace cerebro
 
-priv const EXPIRES_S: f64 = 600.0    // um aviso velho não é mais notícia
-priv const EARLY_S: f64 = 900.0      // quem abriu a chamada até quinze minutos antes da reunião já está nela
-priv const HUNG_UP_S: f64 = 30.0     // o microfone solto por menos que isso é só uma pausa na mesma chamada
+priv const EXPIRES_S: f64 = 600.0    // an old notice is no longer news
+priv const EARLY_S: f64 = 900.0      // whoever opened the call up to fifteen minutes before the meeting is already in it
+priv const HUNG_UP_S: f64 = 30.0     // a microphone let go for less than this is only a pause in the same call
 priv fn busy_words(busy: str) -> str {
     match busy { "typing" => "digitando", "call" => "em uma chamada", "full" => "com um filme ou uma apresentação em tela cheia", "game" => "jogando", "away" => "longe do PC há mais de dez minutos", _ => "" }
 }
@@ -19,7 +19,7 @@ priv fn notice_words(event: str) -> str {
     }
 }
 pub fn is_notice(kind: str) -> bool { !notice_words(kind).is_empty() }
-/// O nome do executável como ele chama o programa.
+/// The executable's name the way he calls the program.
 priv fn program_name(app: str) -> str {
     match app {
         "code" => "VS Code", "cursor" => "Cursor", "windowsterminal" => "terminal", "explorer" => "Explorador de Arquivos", "msedge" => "Edge", "chrome" => "Chrome", "brave" => "Brave", "firefox" => "Firefox"
@@ -62,16 +62,16 @@ priv fn Sense.call_changed(mut x: Sense, now: f64) {
     }
     x.call_left = now
     let minutes = ((now - x.call_began) / 60.0).floor().to_i64()
-    // Menos que isso não deixa o que anotar; mais que isso é um programa que esqueceu o microfone aberto.
+    // Less than this leaves nothing to note; more than this is a program that forgot the microphone open.
     if minutes >= 10 && minutes <= 240 { x.note("call_over", "$minutes", "", now + HUNG_UP_S) }
 }
-/// `listening`: um painel está com o microfone aberto, e essa chamada é a conversa com ela.
+/// `listening`: a panel has the microphone open, and that call is the conversation with her.
 pub fn Sense.do_not_disturb(x: Sense, listening: bool) -> bool { !x.busy.is_empty() && !(x.busy == "call" && listening) }
 pub fn Sense.playing(x: Sense) -> bool { x.busy == "game" }
 pub fn Sense.here(x: Sense) -> bool { !x.app.is_empty() && x.busy != "away" }
-/// A chamada em que ele está começou perto desta reunião, que começa em `left` segundos.
+/// The call he is in started near this meeting, which starts in `left` seconds.
 pub fn Sense.joining(x: Sense, left: f64, now: f64) -> bool { x.busy == "call" && now - x.call_began <= EARLY_S - left }
-/// Ela já o recebeu. Verdadeiro se ele tinha acabado de voltar.
+/// She has already welcomed him. True if he had just come back.
 pub fn Sense.received(mut x: Sense) -> bool {
     let back = false
     for n in x.notices { if n.1.kind == "back" { back = true } }
@@ -98,7 +98,7 @@ pub fn Sense.context(x: Sense, now: f64) -> Vec<str> {
     out
 }
 
-// --- as brincadeiras no corpo
+// --- the games in the body
 
 priv const PLAY_REST_S: f64 = 600.0
 priv fn file_words(kind: str) -> str {
@@ -107,7 +107,7 @@ priv fn file_words(kind: str) -> str {
         _ => "um arquivo de um tipo que você não conhece"
     }
 }
-/// A chance de falar, o fato e os jeitos de dizer.
+/// The chance to speak, the fact and the ways to say it.
 priv fn tale_of(name: str) -> (f64, str, Vec<str>) {
     match name {
         "hit" => (0.30, "ele acertou uma bola de neve em cheio no seu rosto", ["prometa uma vingança específica", "reclame do que a neve estragou em você", "finja que foi de propósito", "admita, a contragosto, que foi um belo arremesso"])
@@ -119,7 +119,7 @@ priv fn tale_of(name: str) -> (f64, str, Vec<str>) {
     }
 }
 pub struct Playing { holding: str = "", told_at: f64 = LONG_AGO, last: str = "" }
-/// O assunto, se desta vez vale uma fala.
+/// The subject, if this time it is worth a line.
 pub fn Playing.hear(mut p: Playing, msg: J, now: f64, mut d: Dice) -> Option<Trigger> {
     let result = msg.text("result")
     let count = if msg.get("count") is .Int(n) { n } else { 0 }
@@ -144,7 +144,7 @@ pub fn Playing.context(p: Playing) -> Vec<str> {
     ["nos seus braços está ${p.holding} que ele te deu para segurar; você só sabe o tipo, não o nome nem o conteúdo. Se ele pedir, comece com [arquivo:abrir], [arquivo:mostrar] (na pasta) ou [arquivo:devolver]"]
 }
 
-// --- o que ela diz na hora, sem modelo
+// --- what she says on the spot, without a model
 
 priv fn reflex_lines(kind: str) -> Vec<str> {
     match kind {
@@ -159,7 +159,7 @@ priv fn reflex_lines(kind: str) -> Vec<str> {
     }
 }
 pub struct Reflexes { last: Vec<(str, str)> = [] }
-/// Uma fala que não foi a última desse tipo; as que citam o artista só saem quando há um.
+/// A line that was not the last of this kind; the ones that name the artist go out only when there is one.
 pub fn Reflexes.line(mut r: Reflexes, kind: str, artist: str, mut d: Dice) -> Option<str> {
     let who = if chars_in(artist) > 1 && chars_in(artist) <= 30 { artist.clone() } else { "" }
     let before = ""
@@ -174,10 +174,10 @@ pub fn Reflexes.line(mut r: Reflexes, kind: str, artist: str, mut d: Dice) -> Op
     .Some(text.replace("{artist}", who))
 }
 
-// --- os lembretes, que tocam sem modelo
+// --- the reminders, which ring without a model
 
 priv const MAX_REMINDERS: u64 = 40
-/// "+20" (minutos), "18:00", "amanhã 9:00" ou "30/12 9:00" → o instante. Hora que já passou é a de amanhã.
+/// "+20" (minutes), "18:00", "amanhã 9:00" or "30/12 9:00" → the instant. A time that has passed is tomorrow's.
 pub fn when(text: str, now: f64) -> Option<f64> needs { std.sys.Clock } {
     let t = lower(trimmed(text))
     if t.starts_with("+") {
@@ -223,7 +223,7 @@ priv fn Reminders.save(mut r: Reminders) needs { World } {
     for i in r.items { all.push(.Arr([.Num(i.0), js(i.1)])) }
     let _ = write_whole(r.path, J.Arr(all).loose())
 }
-/// `quando|frase` marca; `cancelar|palavras` desmarca. Falso quando não deu para entender.
+/// `quando|frase` sets one; `cancelar|palavras` cancels. False when it could not be understood.
 pub fn Reminders.order(mut r: Reminders, arg: str) -> bool needs { World } {
     let (at_text, rest) = parted(arg, "|")
     let text = cut(squeeze(rest), 200)

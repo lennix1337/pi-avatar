@@ -1,4 +1,4 @@
-/// Os modelos: o ONNX Runtime e a voz natural, por uma ponte em C (`nativo/`).
+/// The models: ONNX Runtime and the natural voice, through a bridge in C (`nativo/`).
 namespace cerebro
 
 shareable extern service Ort {
@@ -23,10 +23,10 @@ shareable extern service Pokka {
     fn stop(stream: u64) = "rk_pokka_stop"
 }
 
-/// Um modelo aberto. Nunca é fechado: vive até o fim do processo.
+/// An open model. It is never closed: it lives until the process ends.
 @derive(Copy)
 pub struct Model { handle: u64 }
-/// Uma chamada ao modelo: as entradas, e depois as saídas.
+/// A call to the model: the inputs, and then the outputs.
 pub struct Asked { model: Model, call: u64, fine: bool }
 pub struct Broken { what: str }
 
@@ -45,14 +45,14 @@ fn Asked.run(mut a: Asked) needs { Ort } fails { Broken } {
         fail Broken { what: "o modelo não respondeu" }
     }
 }
-/// O mesmo, para o que leva muitos milissegundos.
+/// The same, for what takes many milliseconds.
 fn Asked.run_far(mut a: Asked) needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     if !a.fine || done(Heavy.run(a.model.handle, a.call)) == 0 {
         a.end()
         fail Broken { what: "o modelo não respondeu" }
     }
 }
-/// A saída `name`, em fila, e a forma dela.
+/// The output `name`, in a row, and its shape.
 fn Asked.out(a: Asked, name: str) -> (Vec<f32>, [i64; 5]) needs { Ort } fails { Broken } {
     let shape: [i64; 5] = [0; 5]
     let at: u64 = 0
@@ -72,5 +72,5 @@ fn Asked.out_i64(a: Asked, name: str) -> Vec<i64> needs { Ort } fails { Broken }
     out
 }
 fn Asked.end(a: Asked) needs { Ort } { Ort.done(a.call) }
-/// A primeira saída, seja qual for o nome dela.
+/// The first output, whatever its name.
 fn Asked.first(a: Asked) -> Vec<f32> needs { Ort } fails { Broken } { a.out("")?.0 }

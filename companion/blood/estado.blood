@@ -1,7 +1,7 @@
-/// O que o cérebro sabe (`S`), o que não muda enquanto ele corre (`App`), e as tarefas que ele abre.
+/// What the brain knows (`S`), what does not change while it runs (`App`), and the tasks it opens.
 namespace cerebro
 
-/// As expressões da conversa, compiladas uma vez.
+/// The conversation's expressions, compiled once.
 pub struct Rules { quota: Re, until: Re, greets: Re, digits: Re, pieces: Re, commas: Re, pauses: Re, teach: Re, forget: Re, stop: Re, points: Re, shows: Re, looks: Re, past: Re, part: Re, marks: Re, his: Re, host: Re, ending: Re, app: Re, here: Re, about_games: Re, blip: Re }
 pub fn Rules.new() -> Rules fails { Broken } {
     let voice = "(?:(?:a )?minha voz|(?:o )?meu jeito|(?:como|quando) eu te cham\\w+|a me (?:ouvir|escutar|reconhecer))"
@@ -32,12 +32,12 @@ pub fn Rules.new() -> Rules fails { Broken } {
     }
 }
 
-/// O que não muda. `data`: a pasta com personas, vozes e jogos; `models`: a dos modelos; `weights`: a do Hugging Face; `reserve`: a da voz reserva; `env` e `path`: o que os programas filhos recebem.
+/// What does not change. `data`: the folder with personas, voices and games; `models`: the one with the models; `weights`: Hugging Face's; `reserve`: the reserve voice's; `env` and `path`: what child programs receive.
 pub struct App {
     cfg: Config, data: str, models: str, weights: str, reserve: str, path: str, env: Vec<str>, token: str, tls: u64, games_at: str, by_sound: bool
     bells: Vec<std.sync.Semaphore>, rules: Rules, cuts: Cuts, body: Anatomy, tones: Tones, lips: Lips, spoken: Option<Spoken>, vad: Option<Model>, net: Option<NameNet>
 }
-/// Tudo o que muda, atrás de uma tranca só. `talk_writer`: a tarefa em que o modelo escreve a resposta em curso.
+/// Everything that changes, behind a single lock. `talk_writer`: the task where the model writes the answer in progress.
 pub struct S {
     loom: Loom, shop: Shop, bodies: Bodies, voice: Voice, talk: Talk, talk_writer: u64 = 0, dice: Dice
     memory: Memory, initiative: Initiative, life: Life, sense: Sense, playing: Playing, reflexes: Reflexes, reminders: Reminders, moves: Moves, avisos: Avisos
@@ -45,7 +45,7 @@ pub struct S {
 }
 
 pub enum Door { Pet, Panel, Game }
-/// Cada tarefa que pode ser aberta.
+/// Each task that can be opened.
 pub enum Job {
     Listen(str, i64, Door), Serve(Door, i32, str), Writer(u64, i32), SettleLater(f64), Decide(u64, J), ReadPi(u64, u64, Child)
     Ears, Turns, Throat, Mouth, Backup, Record, AskEdge(u64, str, str, str), Talking, Initiative, Board, Playing

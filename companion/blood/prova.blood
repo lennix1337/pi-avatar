@@ -1,11 +1,11 @@
-/// `cerebro --prova`: abre cada modelo e cada biblioteca nesta máquina e confere que respondem. Sem rede, sem perfil e sem porta.
+/// `cerebro --prova`: opens each model and each library on this machine and checks that they answer. No network, no profile and no port.
 namespace cerebro
 
 fn need(ok: bool, what: str) fails { Broken } { if !ok { fail Broken { what: "a prova falhou: $what" } } }
 fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
     let models = std.sys.Env.var_non_empty("PI_AVATAR_MODELS") ?? "$home/.cache/pi-avatar"
     need(Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) != 0, "o ONNX Runtime não abriu")?
-    // Um tom que sobe e desce como uma vogal: não é fala nenhuma, e a mesma conta a cada vez.
+    // A tone that goes up and down like a vowel: it is no speech at all, and the same maths every time.
     let hum: Vec<f32> = [(std.f64.sin(i.to_f64() * 0.05) * 0.2).to_f32() for i in 0u64..OUT_RATE]
     let vad = Vad.new(open_model("$models/silero_vad.onnx", 1, 1)?)
     need(vad.odds(Vec<f32>.filled(FRAME, 0.0))? < 0.5, "o detector ouviu fala no silêncio")?
@@ -16,7 +16,7 @@ fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
     let lips = Lips.new()
     need(lips.track(hum, OUT_RATE, FPS).len() == FPS, "a boca não acompanhou o som")?
     let rate: i64 = 0
-    // -2 é a falta da biblioteca; um arquivo vazio passa por ela toda e dá -1.
+    // -2 is the missing library; an empty file goes all the way through it and gives -1.
     need(Mp3.open([], mut hum, mut rate) == -1, "sem a biblioteca libmpg123 (pacote libmpg123-0t64 ou libmpg123-0)")?
     say("prova: ok")
 }

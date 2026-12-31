@@ -1,5 +1,5 @@
-//! O motor da voz natural (`pokka-core`, em Rust) atrás de uma API em C. O pacote em Python só somava a isto a divisão
-//! do texto, a pausa entre as partes e o corte do silêncio, que estão em `Stream::start`.
+//! The engine of the natural voice (`pokka-core`, in Rust) behind a C API. The Python package only added to this the splitting
+//! of the text, the pause between the parts and the trimming of the silence, which are in `Stream::start`.
 use pokka_core::{chunking, mimi::MimiEncoder, GenParams, PokkaFrontend, PokkaModel, SilenceStopMonitor, StreamSilenceTrimmer};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -45,7 +45,7 @@ fn guarded<T>(fallback: T, run: impl FnOnce() -> Result<T, String>) -> T {
     fallback
 }
 
-/// Abre a voz da pasta; fica aberta até o fim do processo. 0: não deu.
+/// Opens the voice in the folder; it stays open until the process ends. 0: it failed.
 #[no_mangle]
 pub unsafe extern "C" fn rkp_open(dir: *const u8, n: usize) -> u64 {
     let dir = text(dir, n);
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn rkp_open(dir: *const u8, n: usize) -> u64 {
     })
 }
 
-/// O tom de uma gravação a 24 kHz: quantos números escreveu em `out` (32 por quadro), ou -1.
+/// The tone of a recording at 24 kHz: how many numbers it wrote in `out` (32 per frame), or -1.
 #[no_mangle]
 pub unsafe extern "C" fn rkp_encode(engine: u64, audio: *const f32, n: usize, out: *mut f32, room: usize) -> i64 {
     let (e, samples) = (&*(engine as *const Engine), slice(audio, n));
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn rkp_encode(engine: u64, audio: *const f32, n: usize, ou
     })
 }
 
-/// Fala `words` em `lang` (e `variety`, se houver), com o tom `voice`, em pedaços que `emit` recebe; `false` para tudo.
+/// Speaks `words` in `lang` (and `variety`, if any), with the tone `voice`, in pieces that `emit` receives; `false` stops everything.
 fn say(e: &Engine, words: &str, lang: &str, variety: Option<&str>, voice: &[f32], temp: f32, mut emit: impl FnMut(Vec<f32>) -> bool) -> Result<(), String> {
     if voice.is_empty() || voice.len() % 32 != 0 {
         return Err("tom inválido".into());
@@ -113,7 +113,7 @@ fn say(e: &Engine, words: &str, lang: &str, variety: Option<&str>, voice: &[f32]
 pub unsafe extern "C" fn rkp_start(engine: u64, words: *const u8, words_n: usize, lang: *const u8, lang_n: usize, variety: *const u8, variety_n: usize, voice: *const f32, voice_n: usize, temp: f32) -> u64 {
     let e: &'static Engine = &*(engine as *const Engine);
     let (words, lang, variety, voice) = (text(words, words_n), text(lang, lang_n), text(variety, variety_n), slice(voice, voice_n).to_vec());
-    // Um pedaço de folga: o motor não corre à frente de quem ouve, e soltar o canal o faz parar.
+    // One piece of slack: the engine does not run ahead of the listener, and dropping the channel makes it stop.
     let (to, sound) = sync_channel(1);
     let worker = std::thread::spawn(move || {
         let variety = (!variety.is_empty()).then_some(variety.as_str());
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn rkp_start(engine: u64, words: *const u8, words_n: usize
     Box::into_raw(Box::new(Stream { sound: Some(sound), worker: Some(worker), rest: Vec::new() })) as u64
 }
 
-/// Espera o próximo pedaço e escreve até `room` números em `out`. 0: acabou. -1: falhou.
+/// Waits for the next piece and writes up to `room` numbers in `out`. 0: it is over. -1: it failed.
 #[no_mangle]
 pub unsafe extern "C" fn rkp_next(stream: u64, out: *mut f32, room: usize) -> i64 {
     let s = &mut *(stream as *mut Stream);
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn rkp_next(stream: u64, out: *mut f32, room: usize) -> i6
     n as i64
 }
 
-/// Para a fala, se ela ainda corre, e solta tudo dela.
+/// Stops the speech, if it is still running, and lets go of all of it.
 #[no_mangle]
 pub unsafe extern "C" fn rkp_stop(stream: u64) {
     let mut s = Box::from_raw(stream as *mut Stream);

@@ -1,7 +1,7 @@
-/// A voz reserva: o Supertonic, nesta máquina. Só carrega se a voz natural não estiver no ar.
+/// The reserve voice: Supertonic, on this machine. It loads only if the natural voice is not on air.
 namespace cerebro
 
-/// Os quatro modelos dela, as medidas do som e o jeito da voz.
+/// Its four models, the sound's measures and the style of the voice.
 struct Reserve { length: Model, reader: Model, painter: Model, vocoder: Model, index: Vec<i64>, rate: f64, chunk: f64, deep: u64, style: Vec<f32>, style_shape: Vec<i64>, pace: Vec<f32>, pace_shape: Vec<i64> }
 fn flat(j: J, mut out: Vec<f32>) { match j { .Arr(items) => for i in items { flat(i, mut out) }, _ => out.push((j.number() ?? 0.0).to_f32()) } }
 fn style_part(j: J) -> (Vec<f32>, Vec<i64>) {
@@ -24,7 +24,7 @@ fn open_reserve(folder: str, voice: str, threads: i32) -> Reserve needs { Heavy,
         index, rate: c.get("ae").num("sample_rate") ?? 44_100.0, chunk: (c.get("ae").num("base_chunk_size") ?? 512.0) * factor, deep: ((c.get("ttl").num("latent_dim") ?? 24.0) * factor).to_u64(), style, style_shape, pace, pace_shape
     }
 }
-/// O texto como o modelo lê: letra e acento separados, sinais simples, um ponto no fim, e o idioma em volta.
+/// The text as the model reads it: letter and accent apart, simple signs, a full stop at the end, and the language around it.
 fn reserve_text(text: str, lang: str) -> str {
     let out = ""
     for c in text.chars() {
@@ -60,7 +60,7 @@ fn split_letter(c: std.text.Char, mut out: str) {
 }
 fn pace_of(emotion: str) -> f64 { match emotion { "happy" => 1.06, "excited" => 1.15, "angry" | "surprised" => 1.08, "sad" => 0.9, "relaxed" | "embarrassed" => 0.95, "teasing" => 1.03, "bored" => 0.92, "confused" => 0.97, _ => 1.0 } }
 
-/// O som de um trecho, já a 24 kHz.
+/// The sound of a piece, already at 24 kHz.
 fn Reserve.say(r: Reserve, text: str, emotion: str, lang: str, steps: i64, mut d: Dice) -> Vec<f32> needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let ids: Vec<i64> = []
     for u in codes(reserve_text(text, lang)) { if u.to_u64() < r.index.len() { if r.index[u.to_u64()] >= 0 { ids.push(r.index[u.to_u64()]) } } }
@@ -107,7 +107,7 @@ fn Reserve.say(r: Reserve, text: str, emotion: str, lang: str, steps: i64, mut d
     v.end()
     resample(sound, r.rate.to_u64(), OUT_RATE)
 }
-/// A bancada da voz reserva.
+/// The bench of the reserve voice.
 fn backup_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     let voice: Option<Reserve> = .None
     let d = Dice.new()

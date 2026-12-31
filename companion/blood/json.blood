@@ -1,4 +1,4 @@
-/// JSON de qualquer forma, na ordem em que veio. Inteiro e decimal ficam separados: os corpos e os arquivos guardam a diferença.
+/// JSON of any shape, in the order it came. Integer and decimal stay apart: bodies and files keep the difference.
 namespace cerebro
 
 pub enum J { Null, Bool(bool), Int(i64), Num(f64), Str(str), Arr(Vec<J>), Obj(Vec<Pair>) }
@@ -8,7 +8,7 @@ pub fn bytes_of(text: str) -> [u8] from { text } { text }
 pub const BIGGEST: i64 = 1_000_000_000_000_000
 pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
-/// O texto inteiro como um valor, ou nada.
+/// The whole text as one value, or nothing.
 pub fn parsed(text: [u8]) -> Option<J> {
     let c = std.json.Cursor.new(text)
     let value = try {
@@ -48,7 +48,7 @@ priv fn read_value(c: std.json.Cursor, depth: u64) -> J fails { std.json.Bad, st
         }
     }
 }
-/// Uma chave repetida fica no primeiro lugar, com o último valor.
+/// A repeated key stays in the first place, with the last value.
 pub fn put(mut out: Vec<Pair>, key: str, move value: J) {
     for i in 0..out.len() {
         if out[i].key == key {
@@ -72,7 +72,7 @@ pub fn J.at(j: J, key: str) -> Option<view J> from { j } {
 }
 pub fn J.has(j: J, key: str) -> bool { j.at(key) is .Some(_) }
 pub fn J.get(j: J, key: str) -> J { if j.at(key) is .Some(v) { v.to_owned() } else { .Null } }
-/// O texto em `key`; nada quando falta ou não é texto.
+/// The text in `key`; nothing when it is missing or is not text.
 pub fn J.str_at(j: J, key: str) -> Option<str> {
     if j.at(key) is .Some(v) { if v is .Str(s) { return .Some(s.clone()) } }
     .None
@@ -80,13 +80,13 @@ pub fn J.str_at(j: J, key: str) -> Option<str> {
 pub fn J.text(j: J, key: str) -> str { j.str_at(key) ?? "" }
 pub fn J.number(j: J) -> Option<f64> { match j { .Int(n) => .Some(n.to_f64()), .Num(n) => .Some(n), .Bool(b) => .Some(if b { 1.0 } else { 0.0 }), _ => .None } }
 pub fn J.num(j: J, key: str) -> Option<f64> { if j.at(key) is .Some(v) { v.number() } else { .None } }
-/// Um inteiro de fora, longe dos limites da conta: somar um a ele nunca estoura.
+/// An integer from outside, far from the arithmetic limits: adding one to it never overflows.
 pub fn J.whole(j: J, key: str) -> Option<i64> {
     if j.at(key) is .Some(v) { match v { .Int(n) => .Some(std.num.max(-BIGGEST, std.num.min(n, BIGGEST))), .Num(n) => .Some(clip(n, -1.0e15, 1.0e15).to_i64()), _ => .None } } else { .None }
 }
-/// `is True`, e nada parecido.
+/// `is True`, and nothing like it.
 pub fn J.yes(j: J, key: str) -> bool { if j.at(key) is .Some(v) { v is .Bool(true) } else { false } }
-/// O que o Python toma por verdadeiro.
+/// What Python takes as true.
 pub fn J.truth(j: J) -> bool { match j { .Null => false, .Bool(b) => b, .Int(n) => n != 0, .Num(n) => n != 0.0, .Str(s) => !s.is_empty(), .Arr(a) => a.len() > 0, .Obj(o) => o.len() > 0 } }
 pub fn J.truthy(j: J, key: str) -> bool { if j.at(key) is .Some(v) { v.truth() } else { false } }
 pub fn J.items(j: J) -> Vec<J> { if j is .Arr(items) { items.clone() } else { [] } }
@@ -95,16 +95,16 @@ pub fn J.pairs(j: J) -> Vec<Pair> { if j is .Obj(pairs) { pairs.clone() } else {
 pub fn J.is_object(j: J) -> bool { j is .Obj(_) }
 pub fn J.is_list(j: J) -> bool { j is .Arr(_) }
 pub fn J.as_text(j: J) -> str { if j is .Str(s) { s.clone() } else { "" } }
-/// `str(x)` do Python, para o que entra em frase.
+/// Python's `str(x)`, for what goes into a sentence.
 pub fn J.shown(j: J) -> str { match j { .Str(s) => s.clone(), .Null => "None", .Bool(b) => if b { "True" } else { "False" }, _ => j.loose() } }
-/// Os textos de uma lista; o que não é texto vira texto.
+/// The texts of a list; what is not text becomes text.
 pub fn J.texts(j: J, key: str) -> Vec<str> {
     let out: Vec<str> = []
     for v in j.list(key) { out.push(v.shown()) }
     out
 }
 
-/// Um objeto na ordem escrita.
+/// An object in the order it was written.
 pub fn obj(move pairs: Vec<(str, J)>) -> J {
     let out: Vec<Pair> = []
     for pair in move pairs {
@@ -122,7 +122,7 @@ pub fn strs(items: Vec<str>) -> J {
 
 enum Style { Tight, Loose, Lines }
 
-/// Como o `json.dumps` do Python escreve, sem escapar letras: `Tight` sem espaços, `Loose` com eles, `Lines` com uma linha por item.
+/// The way Python's `json.dumps` writes, without escaping letters: `Tight` without spaces, `Loose` with them, `Lines` with one line per item.
 priv fn J.write(j: J, style: Style, depth: u64, mut out: std.bytes.Bytes) {
     match j {
         .Null => out.push_str("null")
@@ -192,12 +192,12 @@ priv fn write_text(t: str, mut out: std.bytes.Bytes) {
     out.push_byte('"')
 }
 
-/// Um decimal como o Python escreve: `8.0`, `0.62`, `1e-05`.
+/// A decimal the way Python writes it: `8.0`, `0.62`, `1e-05`.
 pub fn decimal(n: f64) -> str {
     if n.is_nan() { return "NaN" }
     if n.is_infinite() { return if n > 0.0 { "Infinity" } else { "-Infinity" } }
     if n == n.trunc() && n.abs() < 1.0e15 { return if n == 0.0 && 1.0 / n < 0.0 { "-0.0" } else { "${n.to_i64()}.0" } }
-    // Os algarismos certos, sem ponto nem zeros, e onde o ponto cai.
+    // The right digits, without point or zeros, and where the point falls.
     let raw = ""
     std.text.push_f64_shortest(mut raw, n.abs())
     let digits = std.bytes.Bytes.new()

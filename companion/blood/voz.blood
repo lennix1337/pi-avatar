@@ -1,32 +1,32 @@
-/// A voz: sintetiza aqui, toca no corpo em que ele está; ouve o microfone que o corpo manda.
+/// The voice: made here, played in the body he is at; listens to the microphone that the body sends.
 namespace cerebro
 
 pub const FILLERS: [str; 6] = ["hmm...", "peraí...", "deixa eu ver...", "então...", "ó...", "hum..."]
 pub const FPS: u64 = 60
 pub const OUT_RATE: u64 = 24_000
-priv const LINE_CPS: f64 = 16.0          // ritmo da legenda quando ninguém ouve
-priv const WHILE_SPEAKING: f64 = 0.8     // limiar do detector enquanto ela fala: o eco que sobra não a interrompe
-priv const REPLY_S: f64 = 8.0            // depois que ela responde a ele, o tempo para emendar sem repetir o nome
-priv const ANSWERING_S: f64 = 60.0       // enquanto a resposta não termina, ele ainda está na conversa
-priv const NAME_MS: f64 = 900.0          // sem o ouvido do som, confere com este tanto de fala se a frase começou pelo nome dela
-priv const AGAIN_S: f64 = 8.0            // chamou e ela não ouviu: ele repete dentro deste tempo
-priv const EARLY_MS: f64 = 190.0         // nesse silêncio a transcrição já começa; se ele continuar falando, é refeita no fim
-priv const END_MS: f64 = 450.0           // silêncio que encerra a fala quando não dá para saber se ele terminou
-priv const DONE_MS: f64 = 320.0          // terminou a ideia: ela responde antes
-priv const THINKING_MS: f64 = 1600.0     // parou no meio: ela espera ele achar a palavra
-priv const MIN_PIECE: u64 = 24           // trecho menor que isto soa picado
+priv const LINE_CPS: f64 = 16.0          // pace of the caption when nobody listens
+priv const WHILE_SPEAKING: f64 = 0.8     // threshold of the detector while she speaks: the echo that is left does not interrupt her
+priv const REPLY_S: f64 = 8.0            // after she answers him, the time to follow up without repeating the name
+priv const ANSWERING_S: f64 = 60.0       // while the answer is not over, he is still in the conversation
+priv const NAME_MS: f64 = 900.0          // without the ear for the sound, checks with this much speech whether the sentence started with her name
+priv const AGAIN_S: f64 = 8.0            // he called and she did not hear: he repeats within this time
+priv const EARLY_MS: f64 = 190.0         // at this silence the transcription already starts; if he goes on speaking, it is made again at the end
+priv const END_MS: f64 = 450.0           // the silence that ends the line when it is not possible to know whether he finished
+priv const DONE_MS: f64 = 320.0          // he finished the idea: she answers earlier
+priv const THINKING_MS: f64 = 1600.0     // he stopped in the middle: she waits for him to find the word
+priv const MIN_PIECE: u64 = 24           // a piece shorter than this sounds choppy
 priv const MAX_IMAGE: u64 = 3_145_728
 priv const MAX_TEXT: u64 = 4000
 priv const LOAD_S: f64 = 20.0
 
-/// O que ele disse, já em texto. `image`: o JPEG que ele mostrou junto.
+/// What he said, already in text. `image`: the JPEG he showed with it.
 pub struct Utterance { text: str, image: str = "" }
-/// O microfone aberto de um corpo: quadros de 32 ms → fala. `note`: a maior nota do nome nesta fala, e quando. `named`: nesta fala, ele já chamou por ela. `checked`: a transcrição do começo desta fala já foi pedida. `over`: esta fala começou por cima da dela.
+/// A body's open microphone: frames of 32 ms → speech. `note`: the highest score of the name in this line, and when. `named`: in this line, he has already called her. `checked`: the transcription of this line's start was already asked for. `over`: this line started on top of hers.
 pub struct Mic {
     body: u64, vad: Vad, ear: Option<Ear>, segmenter: Segmenter, note: Option<(f64, f64)> = .None, note_at: f64 = 0.0, rest: Vec<f32> = [], clock: f64 = 0.0
     to_her: bool = false, early: u64 = 0, named: bool = false, checked: bool = false, over: bool = false, patience: f64 = 450.0
 }
-/// Uma fala dela: quem a toca, quem a faz, e os trechos prontos. `asked`: já entrou na fila da voz natural.
+/// A line of hers: who plays it, who makes it, and the pieces that are ready. `asked`: it already joined the natural voice's queue.
 pub struct Speak { task: u64, asked: bool = false, pieces: Vec<Piece> = [], over: bool = false }
 enum Natural { None, Loading, Ready, Gone }
 pub struct Voice {
@@ -34,7 +34,7 @@ pub struct Voice {
     talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, races: Vec<Race> = [], next_race: u64 = 0, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = []
 }
 
-/// Trechos para sintetizar: a voz começa no primeiro, em vez de esperar a frase longa inteira.
+/// Pieces to synthesise: the voice starts on the first, instead of waiting for the whole long sentence.
 fn pieces_of(a: App, text: str) -> Vec<str> {
     let out: Vec<str> = [""]
     for p in a.rules.pauses.split(text) {
@@ -44,19 +44,19 @@ fn pieces_of(a: App, text: str) -> Vec<str> {
     out
 }
 
-// --- ouvir
+// --- listening
 
 fn S.mic_at(s: S, body: u64) -> Option<u64> {
     for i in 0..s.voice.mics.len() { if s.voice.mics[i].body == body { return .Some(i) } }
     .None
 }
-/// Um painel está com o microfone aberto: o programa que escuta é a página dela.
+/// A panel has the microphone open: the program that listens is her page.
 pub fn S.listening(s: S) -> bool {
     for m in s.voice.mics { if s.peer(m.body) is .Some(i) { if s.bodies.all[i].kind == "painel" { return true } } }
     false
 }
 pub fn S.in_talk(s: S, a: App) -> bool needs { std.sys.Clock } { a.spoken is .None || s.lesson.on || mono() < s.voice.talking_until }
-/// Por quanto tempo ele pode falar sem chamar por ela; abaixo de zero, sempre.
+/// For how long he can speak without calling her; below zero, always.
 pub fn S.attending(s: S, a: App) -> J needs { std.sys.Clock } { obj([("t", js("attend")), ("for", if a.spoken is .Some(_) { .Num(rounded(std.num.max(0.0, s.voice.talking_until - mono()), 1)) } else { .Int(-1) })]) }
 fn S.utter(mut s: S, a: App, text: str) needs { World } {
     let image = std.mem.take(mut s.voice.image)
@@ -65,7 +65,7 @@ fn S.utter(mut s: S, a: App, text: str) needs { World } {
     s.voice.heard.push(Utterance { text: text.clone(), image })
     s.stir()
 }
-/// O que um corpo diz à voz.
+/// What a body tells the voice.
 fn S.voice_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
     match msg.text("t") {
         "text" => if !trimmed(msg.text("text")).is_empty() { s.utter(a, cut(trimmed(msg.text("text")), MAX_TEXT)) }
@@ -102,7 +102,7 @@ fn S.mic_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
 }
 struct Glimpse { named: bool, checked: bool, to_her: bool, in_turn: bool, note: Option<(f64, f64)> }
 fn Mic.clone_light(m: Mic) -> Glimpse { Glimpse { named: m.named, checked: m.checked, to_her: m.to_her, in_turn: m.segmenter.in_turn(), note: m.note } }
-/// Passa o som pelo detector de voz e pelo ouvido do nome.
+/// Passes the sound through the voice detector and the ear for the name.
 fn S.mic_push(mut s: S, a: App, at: u64, audio: [f32], threshold: f64) -> Vec<Turn> needs { World } {
     let his: Option<Vec<f64>> = if s.name is .Some(n) { n.his.clone() } else { .None }
     let events: Vec<Turn> = []
@@ -135,7 +135,7 @@ fn S.mic_push(mut s: S, a: App, at: u64, audio: [f32], threshold: f64) -> Vec<Tu
     s.voice.mics[at].rest = s.voice.mics[at].rest.slice(from, s.voice.mics[at].rest.len())
     events
 }
-/// Chamada pelo nome, ela já se vira para ele, sem esperar o fim da frase.
+/// Called by name, she turns to him at once, without waiting for the end of the sentence.
 fn S.turn_to_him(mut s: S, a: App, at: u64) needs { World } {
     s.voice.mics[at].named = true
     if !s.voice.mics[at].to_her && !s.in_talk(a) { s.speech_start(a) }
@@ -146,7 +146,7 @@ fn by_name(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, order: u64) ne
     if !spoken.called(text, .None) { return }
     locked(a, st) { mut s => if s.mic_at(body) is .Some(at) { if s.voice.mics[at].checked && !s.voice.mics[at].named && s.voice.mics[at].segmenter.in_turn() { s.turn_to_him(a, at) } } }
 }
-/// Transcreve na pausa, sem esperar a certeza de que ele terminou.
+/// Transcribes at the pause, without waiting to be sure that he finished.
 fn S.mic_ahead(mut s: S, at: u64) needs { World } {
     if !s.voice.mics[at].segmenter.paused(EARLY_MS) {
         if s.voice.mics[at].early != 0 { s.drop_order(s.voice.mics[at].early) }
@@ -161,13 +161,13 @@ fn S.mic_ahead(mut s: S, at: u64) needs { World } {
         let _ = s.spawn(.Judge(s.voice.mics[at].body, early, odds))
     }
 }
-/// O que ela já entendeu, enquanto ele fala: é a prova de que ela escuta.
+/// What she has already understood, while he speaks: it is the proof that she listens.
 fn S.so_far(mut s: S, a: App, body: u64, text: str) needs { World } {
     let .Some(at) = s.mic_at(body) else { return }
     let hers = s.voice.mics[at].to_her || s.voice.mics[at].named || s.in_talk(a)
     if !text.is_empty() && hers && s.voice.mics[at].segmenter.in_turn() && !s.lesson.on { s.broadcast(obj([("t", js("hearing")), ("text", js(text))])) }
 }
-/// Quanto esperar nesta pausa: a entonação diz se ele terminou. Abaixo da metade, é de quem parou no meio.
+/// How long to wait in this pause: the intonation says whether he finished. Below half, it is that of someone who stopped in the middle.
 fn judge(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, early: u64, order: u64) needs { World } fails { Stopped } {
     let odds: Option<f64> = .None
     while receive(a, st, me, order)? is .Some(m) { if m is .Odds(v) { odds = v } }
@@ -183,7 +183,7 @@ fn S.mic_leaves(mut s: S, a: App, id: u64) needs { World } {
     if early != 0 { s.drop_order(early) }
     if last is .Some(t) { s.mic_event(a, .None, t, to_her) }
 }
-/// O que o detector contou de um microfone; sem ele quando o microfone acabou de fechar.
+/// What the detector told about a microphone; without it when the microphone has just closed.
 fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) needs { World } {
     if s.lesson.on {
         s.in_class(a, at, event)
@@ -210,7 +210,7 @@ fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) nee
             if at is .Some(i) {
                 early = s.voice.mics[i].early
                 if s.voice.mics[i].note is .Some(_) {
-                    // Só o pedaço da fala em que está o nome.
+                    // Only the piece of the line where the name is.
                     let end = clamp(audio.len().to_i64() - ((s.voice.mics[i].clock - s.voice.mics[i].note_at) * MIC_SR.to_f64()).to_i64(), 0, audio.len().to_i64())
                     call = .Some(audio.slice(std.num.max(end - 19_200, 0).to_u64(), std.num.min(audio.len(), end.to_u64() + 3200)))
                 }
@@ -222,7 +222,7 @@ fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) nee
         }
     }
 }
-/// Uma fala que acabou, à espera da transcrição.
+/// A line that ended, waiting for the transcription.
 pub struct Said_ { body: u64, order: u64, seconds: f64, ended: f64, to_her: bool, sound: Option<i64>, call: Option<Vec<f32>> }
 fn transcribe(a: App, st: view Shared<Mutex<S>>, me: u64, x: Said_) needs { World } fails { Stopped } {
     let text = heard_text(a, st, me, x.order)?
@@ -251,7 +251,7 @@ fn transcribe(a: App, st: view Shared<Mutex<S>>, me: u64, x: Said_) needs { Worl
         }
     }
 }
-/// Só o que o som e o texto confirmam juntos vira exemplo; e o que ela perdeu, se ele repetiu logo depois.
+/// Only what sound and text confirm together becomes an example; and what she missed, if he repeated it right after.
 fn S.remember_call(mut s: S, certain: bool, called: bool, x: Said_) needs { World } {
     let missed = s.voice.missed.clone()
     s.voice.missed = .None
@@ -266,7 +266,7 @@ fn S.remember_call(mut s: S, certain: bool, called: bool, x: Said_) needs { Worl
     } else if !called && x.sound == .Some(1) && x.seconds < 3.0 { s.voice.missed = .Some((mono(), call)) }
 }
 
-// --- a aula do nome
+// --- the name lesson
 
 fn S.teach(mut s: S, a: App, line: str) needs { World } {
     s.voice.talking_until = mono() + ANSWERING_S
@@ -281,7 +281,7 @@ fn S.in_class(mut s: S, a: App, at: Option<u64>, event: Turn) needs { World } {
     let over = if at is .Some(i) { s.voice.mics[i].over } else { true }
     match event {
         .Start => {
-            // Por cima do pedido pode ser o eco dela: não conta como tomada, e não a interrompe.
+            // On top of the request it may be her echo: it does not count as a take, and does not interrupt her.
             let echo = s.voice.speaks.len() > 0
             if at is .Some(i) { s.voice.mics[i].over = echo }
             if !echo { s.speech_start(a) }
@@ -307,7 +307,7 @@ fn take_call(a: App, st: view Shared<Mutex<S>>, me: u64, audio: Vec<f32>, over: 
             s.wait_for_him()
             return 0
         }
-        // Mandou parar no meio do pedido: ela se cala antes de responder.
+        // He told her to stop in the middle of the request: she goes quiet before answering.
         if over { s.speech_start(a) }
         s.order(TURN, .Take(audio.clone(), text.clone()))
     }
@@ -318,7 +318,7 @@ fn take_call(a: App, st: view Shared<Mutex<S>>, me: u64, audio: Vec<f32>, over: 
         if line == LEARNED { let _ = s.spawn(.KeepName(true)) }
     }
 }
-/// Ela já pediu: se ele não disser nada, ela repete, e depois dá um tempo.
+/// She has already asked: if he says nothing, she repeats, and then pauses.
 fn S.wait_for_him(mut s: S) { if s.lesson.on && s.voice.speaks.len() == 0 && s.voice.waiting == 0 { s.voice.waiting = s.spawn(.NoTake) } }
 fn no_take(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     rest(a, st, me, WAIT_S)?
@@ -332,9 +332,9 @@ fn no_take(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { S
     }
 }
 
-// --- falar
+// --- speaking
 
-/// A legenda e os gestos esperam o som da mesma frase: a síntese de uma frase longa leva segundos.
+/// The caption and the gestures wait for the sound of the same sentence: making a long sentence takes seconds.
 pub fn S.hold_caption(mut s: S, msg: J) -> bool {
     if msg.text("t") == "say" { s.voice.captions += 1 }
     if s.voice.captions <= s.voice.sounds { return false }
@@ -349,9 +349,9 @@ fn S.speak_at(s: S, id: u64) -> Option<u64> {
     for i in 0..s.voice.speaks.len() { if s.voice.speaks[i].task == id { return .Some(i) } }
     .None
 }
-/// Sai da fila, tenha tocado ou não: a que fica na frente cala todas as outras.
+/// Leaves the queue, whether it played or not: one stuck at the front silences all the others.
 fn S.speak_ends(mut s: S, id: u64) { if s.speak_at(id) is .Some(i) { let _ = try { s.voice.speaks.remove(i)? } } }
-/// Uma fala nova entra na fila; uma toca por vez, na ordem.
+/// A new line joins the queue; one plays at a time, in order.
 pub fn S.speak(mut s: S, text: str, emotion: str, lang: str, laugh: str) -> u64 {
     let id = s.spawn(.Speak(Line { text: text.clone(), emotion: emotion.clone(), lang: lang.clone(), laugh: laugh.clone() }))
     s.voice.speaks.push(Speak { task: id })
@@ -365,7 +365,7 @@ fn speak(a: App, st: view Shared<Mutex<S>>, me: u64, line: Line) needs { World }
         s.stop(maker)
         s.speak_ends(me)
         s.wait_for_him()
-        // Fala que ela puxou não abre a escuta.
+        // A line she started does not open the listening.
         if s.voice.speaks.len() == 0 && mono() < s.voice.talking_until {
             s.voice.talking_until = mono() + REPLY_S
             s.broadcast(s.attending(a))
@@ -391,11 +391,11 @@ fn play(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stop
         }
         ends = std.num.max(ends, mono()) + p.seconds
     }
-    // Sem som, o gesto e a legenda saem assim mesmo.
+    // Without sound, the gesture and the caption go out anyway.
     if ends == 0.0 { locked(a, st) { mut s => s.show_caption() } }
     rest(a, st, me, ends - mono())?
 }
-/// O som vai só para o corpo que toca; os outros mexem a boca.
+/// The sound goes only to the body that plays; the others move the mouth.
 fn S.sound(mut s: S, p: Piece) needs { World } {
     s.voice.ids += 1
     let speaker = if p.pcm.len() > 0 { s.speaker() } else { 0 }
@@ -413,7 +413,7 @@ fn S.sound(mut s: S, p: Piece) needs { World } {
         s.send_to(speaker, msg)
     }
 }
-/// Corta tudo o que ela fala. `but`: a tarefa que pede não corta a si mesma.
+/// Cuts everything she is saying. `but`: the task that asks does not cut itself.
 pub fn S.voice_cancel(mut s: S, but: u64) needs { World } {
     let tasks: Vec<u64> = [x.task for x in s.voice.speaks]
     for t in tasks { if t != but { s.stop(t) } }
@@ -426,12 +426,12 @@ fn S.put_piece(mut s: S, speak: u64, p: Piece) {
     if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].pieces.push(p.clone()) }
     s.stir()
 }
-/// O pedido desta fala já está na fila da voz, ou não vai estar: a próxima pode pedir.
+/// This line's request is already in the voice's queue, or will not be: the next one may ask.
 fn S.speak_asked(mut s: S, speak: u64) {
     if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].asked = true }
     s.stir()
 }
-/// Faz os trechos de uma fala.
+/// Makes the pieces of a line.
 fn make(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
     let done = try { make_all(a, st, me, speak, line)? }
     locked(a, st) { mut s =>
@@ -442,7 +442,7 @@ fn make(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) need
     done?
 }
 fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
-    // Falar antes de carregar sairia com a voz reserva, que não é a dela. Se a carga falhar, a reserva atende.
+    // Speaking before it loads would come out in the reserve voice, which is not hers. If the load fails, the reserve serves.
     let _ = until<bool>(a, st, me, LOAD_S) { mut s => if s.voice.natural is .Loading { .None } else { .Some(true) } } catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => false
@@ -461,7 +461,7 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
         .Some(true)
     } else { .None } }?
     let done = try {
-        // A voz neural é rápida e perde a entonação se a frase for picada.
+        // The neural voice is fast and loses the intonation if the sentence is chopped.
         let texts: Vec<str> = if neural { [line.text.clone()] } else { pieces_of(a, line.text) }
         for text in texts {
             let began = mono()
@@ -472,7 +472,7 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
                 } else { s.order(if neural { MOUTH } else { BACKUP }, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
             }
             if order == 0 { continue }
-            // Sem rede ou com o serviço fora, a voz desta máquina cobre, em vez de ela ficar muda.
+            // Without network or with the service down, this machine's voice covers, instead of her going mute.
             if !say_piece(a, st, me, speak, order, began)? && neural {
                 let again = locked(a, st) { mut s => s.order(BACKUP, .Say(text.clone(), line.emotion.clone(), line.lang.clone())) }
                 let _ = say_piece(a, st, me, speak, again, began)?
@@ -485,7 +485,7 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
     }
     done?
 }
-/// Põe na fala o trecho que a bancada fizer. Falso: ela não fez nenhum.
+/// Puts in the line the piece that the bench makes. False: it made none.
 fn say_piece(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, order: u64, began: f64) -> bool needs { World } fails { Stopped } {
     let some = false
     while receive(a, st, me, order)? is .Some(m) { if m is .Voice(p) {
@@ -495,7 +495,7 @@ fn say_piece(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, order: u64,
     } }
     some
 }
-/// Uma das gravações desse riso, nunca a mesma duas vezes seguidas.
+/// One of the recordings of this laugh, never the same twice in a row.
 fn S.laugh(mut s: S, name: str) -> Vec<f32> {
     let mine: Vec<u64> = []
     for i in 0..s.voice.laughs.len() { if s.voice.laughs[i].0 == name { mine.push(i) } }
@@ -515,9 +515,9 @@ pub fn pcm16(audio: [f32]) -> Vec<u8> {
     }
     out
 }
-/// Falso quando nada saiu: a outra voz diz a frase inteira.
+/// False when nothing came out: the other voice says the whole sentence.
 fn make_natural(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) -> bool needs { World } fails { Stopped } {
-    // As falas entram na fila da voz na ordem em que vão soar.
+    // The lines join the voice's queue in the order they will sound.
     let _ = wait_for<bool>(a, st, me) { mut s =>
         for x in s.voice.speaks {
             if x.task == speak { break }
@@ -526,7 +526,7 @@ fn make_natural(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Li
         .Some(true)
     }?
     let hour = here().hour
-    // De madrugada, o que não pede emoção sai baixinho.
+    // Late at night, what does not ask for emotion comes out softly.
     let tone = if line.emotion == "neutral" && (hour < 6 || hour >= 23) { "relaxed" } else { line.emotion.clone() }
     let order = locked(a, st) { mut s =>
         let order = if s.voice.natural is .Ready && natural_lang(line.lang) && s.speaker() != 0 { s.order(THROAT, .Sing(line.text.clone(), line.lang.clone(), tone.clone())) } else { 0 }

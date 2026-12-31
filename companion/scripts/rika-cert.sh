@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Certificado HTTPS da rede Tailscale para o painel: sem ele o navegador não abre o microfone. Só renova perto do fim.
+# HTTPS certificate of the Tailscale network for the panel: without it the browser does not open the microphone. Renews only near the end.
 set -euo pipefail
 dir="$HOME/.config/pi-avatar/tls"; mkdir -p "$dir"
 name="$(tailscale status --self --peers=false --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["CertDomains"][0])')"

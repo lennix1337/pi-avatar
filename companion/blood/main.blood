@@ -1,7 +1,7 @@
-/// `cerebro --remote`: o cérebro e a voz, para os corpos de outras máquinas. É aqui que o serviço nasce.
+/// `cerebro --remote`: the brain and the voice, for bodies on other machines. The service starts here.
 namespace cerebro
 
-/// O que veio na linha de comando.
+/// What came on the command line.
 struct Options { profile: str = "", data: str = "companion", config: str = "", port: i64 = 0, quiet: bool = false, prove: bool = false, fine: bool = true }
 fn options(args: [str]) -> Options {
     let o = Options {}
@@ -43,7 +43,7 @@ fn options(args: [str]) -> Options {
     o
 }
 
-/// Um modelo sem o qual ela ainda conversa por escrito.
+/// A model without which she still talks in writing.
 fn opened(path: str) -> Option<Model> needs { World } {
     match try { open_model(path, 1, 1)? } {
         .Ok(m) => .Some(m)
@@ -53,7 +53,7 @@ fn opened(path: str) -> Option<Model> needs { World } {
         }
     }
 }
-/// Junta tudo o que o serviço precisa e nunca mais muda.
+/// Gathers everything the service needs and never changes again.
 fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Broken } {
     let profile = if o.profile.is_empty() { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/pi-avatar" } else { o.profile.clone() }
     let c = Config.read(profile, if o.config.is_empty() { "$profile/companion.json" } else { o.config.clone() })?
@@ -64,7 +64,7 @@ fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Brok
     if Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) == 0 { fail Broken { what: "sem o ONNX Runtime em $models/nativo: rode companion/blood/preparar.sh" } }
     let token = (read_json(c.remote.assistant_file) ?? .Null).text("token")
     if token.is_empty() { fail Broken { what: "sem o segredo do serviço em ${c.remote.assistant_file}" } }
-    // Sem os modelos na máquina, ela volta a depender só do texto.
+    // Without the models on the machine, she depends on the text alone again.
     let net: Option<NameNet> = if c.remote.names.len() == 0 { .None } else { match try { open_net("$models/nome", "${o.data}/remote/nome.npz")? } {
         .Ok(n) => .Some(n)
         .Err(e) => {
@@ -80,7 +80,7 @@ fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Brok
         lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: opened("$models/silero_vad.onnx"), net, cfg: c
     }
 }
-/// O que ela sabe ao abrir: a memória do disco e as primeiras tarefas.
+/// What she knows when she opens: the memory on disk and the first tasks.
 fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
     let c = a.cfg
     let memory = "${c.profile}/memory"
@@ -112,7 +112,7 @@ fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
         for i in 0..3 { let _ = s.spawn(.Mouth) }
         let _ = s.spawn(.Record)
     }
-    // A rede mudou desde a aula: as mesmas gravações bastam.
+    // The network changed since the lesson: the same recordings are enough.
     if a.by_sound && s.name is .Some(n) { if n.his is .None && n.takes.len() >= FEWEST { let _ = s.spawn(.KeepName(true)) } }
     s
 }
@@ -128,7 +128,7 @@ fn serve(o: Options, home: str) needs { World, std.sys.Env } fails { Broken } {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys } {
         Heavy.settle()
-        // Um corpo que cai no meio de uma escrita é erro da escrita, não o fim do processo.
+        // A body that drops in the middle of a write is an error of the write, not the end of the process.
         let _ = std.sys.ProcSys.signal(std.sys.SIGPIPE, 1)
         let args = std.os.args()
         let home = std.sys.Env.var_non_empty("HOME") ?? ""

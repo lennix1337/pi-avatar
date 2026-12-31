@@ -1,4 +1,4 @@
-/// A memória dela sobre ele: a janela da conversa, e os fatos, assuntos e histórias que um modelo resume.
+/// Her memory of him: the conversation window, and the facts, subjects and stories that a model summarises.
 namespace cerebro
 
 priv const MAX_LINES: u64 = 12
@@ -12,7 +12,7 @@ pub struct Memory {
 
 pub const SUMMARIZER: str = "Você mantém a memória de longo prazo de uma companheira virtual de desktop. Recebe a memória atual e as mensagens novas de uma conversa e devolve a memória atualizada. Responda SOMENTE com um objeto JSON, sem texto em volta, no formato {\"facts\": [...], \"jokes\": [...], \"own\": [...], \"summary\": \"...\"}. facts: mantenha os fatos duráveis já registrados e acrescente só o que a pessoa disse sobre si (gostos, rotina, projetos, pessoas importantes), em até 40 frases curtas, sem duplicar. Correções mais recentes substituem o fato antigo. Piada, suposição ou fala da companheira não é fato sobre a pessoa: se só a companheira afirmou, mesmo sobre o PC ou o dia dela, fica fora. jokes: só o que a pessoa começou, repetiu ou riu, contado como assunto (\"ele chama a loja de filha\"), no máximo 12. Nunca guarde como piada uma frase da companheira, nem chame uma frase dela de bordão: ela passaria a repetir. Tire da lista atual as que forem isso. own: a vida da própria companheira, no máximo 16 frases curtas na terceira pessoa: gostos e opiniões que ela defendeu, apostas e promessas com a pessoa, coleções, planos e histórias dela em andamento, com o ponto em que pararam. Guarde a ideia, nunca a frase. Atualize a história que avançou em vez de criar outra; se ela mudou de ideia, registre a nova e o motivo. Tire o que terminou, o que nunca voltou e o que a pessoa pediu para parar (a lista avoid, que você só lê). Reação do momento, comentário sobre o trabalho e elogio não entram. summary: até 600 caracteres sobre o andamento do relacionamento e dos assuntos em aberto. Não invente nada que não esteja na conversa."
 
-/// Sem repetir, sem espaço sobrando, os últimos `limit`.
+/// Without repeats or spare spaces, the last `limit`.
 priv fn dedupe(items: Vec<str>, limit: u64) -> Vec<str> {
     let seen: Vec<str> = []
     let out: Vec<str> = []
@@ -65,13 +65,13 @@ pub fn Memory.add(mut m: Memory, role: str, text: str, interrupted: bool) needs 
     m.last_seen = wall()
     m.save()
 }
-/// A fala espontânea e as frases ouvidas inteiras, no mesmo registro.
+/// The spontaneous line and the sentences heard whole, in the same record.
 pub fn Memory.add_own(mut m: Memory, text: str, lines: Vec<str>, interrupted: bool) needs { World } {
     for l in lines { m.lines.push(l.clone()) }
     m.lines = last_of(m.lines, MAX_LINES)
     m.add("companion", text, interrupted)
 }
-/// As palavras do assunto, em partes; e se uma linha fala de alguma delas.
+/// The words of the subject, in parts; and whether a line speaks of any of them.
 priv fn speaks_of(line: str, parts: Vec<Vec<str>>) -> bool {
     let mine = word_runs(folded(line), 5)
     for p in parts {
@@ -81,7 +81,7 @@ priv fn speaks_of(line: str, parts: Vec<Vec<str>>) -> bool {
     }
     false
 }
-/// Ele mandou parar com isto: sai da vida dela agora e não volta. `and`: a expressão que separa os assuntos.
+/// He told her to stop with this: it leaves her life now and does not come back. `and`: the expression that separates the subjects.
 pub fn Memory.drop(mut m: Memory, and: Re, subject: str) needs { World } {
     let parts: Vec<Vec<str>> = []
     for piece in and.split(subject) {
@@ -107,13 +107,13 @@ pub fn Memory.hush(mut m: Memory, minutes: i64) needs { World } {
 }
 pub fn Memory.hushed(m: Memory) -> bool needs { std.sys.Clock } { wall() < m.quiet_until }
 
-// --- o resumo
+// --- the summary
 
 pub fn Memory.summary_prompt(m: Memory) -> str {
     let known = obj([("facts", strs(m.facts)), ("jokes", strs(m.jokes)), ("own", strs(m.own)), ("avoid", strs(m.avoid)), ("summary", js(m.summary))])
     "MEMÓRIA ATUAL\n${known.loose()}\n\nMENSAGENS NOVAS\n${transcript(last_of(m.recent, m.unsummarized.to_u64()), "a pessoa", "a companheira")}"
 }
-/// O objeto que um modelo devolveu, com ou sem texto em volta.
+/// The object a model returned, with or without text around it.
 pub fn object_in(text: str) -> Option<J> {
     let from = text.find("{") catch { _ => return .None }
     let to = text.rfind("}") catch { _ => return .None }
@@ -121,7 +121,7 @@ pub fn object_in(text: str) -> Option<J> {
     let .Some(j) = parsed_text(text[from..to + 1]) else { return .None }
     if j.is_object() { .Some(j) } else { .None }
 }
-/// Junta o resumo à memória. `last`: a hora e o texto da última mensagem que ele leu; as que chegaram depois continuam por resumir.
+/// Joins the summary to the memory. `last`: the time and text of the last message it read; those that arrived later are still to be summarised.
 pub fn Memory.take_summary(mut m: Memory, reply: str, last: (f64, str)) -> bool needs { World } {
     let .Some(j) = object_in(reply) else {
         note("companion.memory", "resumo da memória veio sem JSON válido")
@@ -155,7 +155,7 @@ priv fn bullets(items: Vec<str>) -> str {
     for i in items { out.push("- $i") }
     std.text.join(out, "\n")
 }
-/// O que ela lembra, para o começo de cada sessão do modelo.
+/// What she remembers, for the start of each session of the model.
 pub fn Memory.block(m: Memory) -> str needs { std.sys.Clock } {
     let parts: Vec<str> = []
     if m.facts.len() > 0 { parts.push("O que você sabe dele:\n${bullets(m.facts)}") }
@@ -177,14 +177,14 @@ pub fn Memory.block(m: Memory) -> str needs { std.sys.Clock } {
     std.text.join(parts, "\n\n")
 }
 
-// --- a persona e os pedidos ao modelo
+// --- the persona and the requests to the model
 
 priv const WEEKDAYS: [str; 7] = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
-// A voz natural começa em menos de um segundo: a abertura pode ser dela mesma. A outra demora, e usa frases já gravadas.
+// The natural voice starts in less than a second: the opening can be her own. The other one takes longer, and uses sentences already recorded.
 priv const FRESH: str = "- Comece com uma frase bem curta, de até quatro palavras, que já reage ao que ele disse, e mude sempre. Depois vá direto ao ponto. Escreva como se fala: tava, tô, pra, né, viu."
 priv const RECORDED: str = "- A primeira frase de quase toda resposta é uma destas aberturas, igual à lista, com a mesma etiqueta e pontuação: a voz delas já está gravada e sai na hora. Escolha a que combina com o que vem depois, varie e não repita a anterior. Se nenhuma couber, pule. Depois dela, vá direto ao ponto. Aberturas: "
 
-/// As aberturas já gravadas, com o tom de cada uma.
+/// The openings already recorded, with the tone of each one.
 pub fn openers(user: str) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = [
         ("Oi, {user}!", "happy"), ("Tô aqui!", "happy"), ("Tô ouvindo!", "happy"), ("Fala!", "happy"), ("Oi! Diz aí.", "happy"), ("Deixa eu ver!", "happy"), ("Eita, deixa eu ver!", "surprised"), ("Peraí, tô olhando!", "happy"), ("Já vou!", "happy"), ("Já tô indo atrás disso!", "excited")
@@ -196,7 +196,7 @@ pub fn openers(user: str) -> Vec<(str, str)> {
     for o in all { if !user.is_empty() || !o.0.contains("{user}") { out.push((o.0.replace("{user}", user), o.1.clone())) } }
     out
 }
-/// O texto da persona, com os nomes no lugar. `folder`: onde ficam as que vêm com ela.
+/// The persona's text, with the names in place. `folder`: where the ones that come with her are.
 pub fn load_persona(c: Config, folder: str) -> str needs { std.sys.Fs } fails { Broken } {
     let crew = c.persona_path == "coordenadora"
     let path = if crew { "$folder/persona-coordenadora.md" } else if c.persona_path.is_empty() { "$folder/persona.md" } else { c.persona_path.clone() }
@@ -230,7 +230,7 @@ pub fn initiative_turn(t: Trigger, context: Vec<str>, before: Vec<str>) -> str {
     if before.len() > 0 { all.push("falas espontâneas recentes, não repita nem parafraseie: ${strs(before).loose()}") }
     with_context(all, "[iniciativa: ${t.reason}]")
 }
-// Um caminho por toque, sorteado aqui: deixado ao modelo, ele caía sempre em contar os carinhos.
+// One path per touch, drawn here: left to the model, it always fell into counting the pats.
 pub const POKE_ANGLES: [str; 8] = [
     "só derreta, em duas ou três palavras", "finja que não gostou e se entregue no fim", "devolva o carinho com uma coisa específica que ele fez hoje",
     "você estava concentrada numa tarefa do quadro e perdeu o fio", "peça mais, manhosa", "conte baixinho uma novidade boa do quadro, se houver",

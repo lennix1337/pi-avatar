@@ -1,16 +1,16 @@
-/// Quando ela fala sozinha: silêncio com recuo, madrugada quieta, toques e a hora.
+/// When she speaks on her own: silence with backoff, quiet nights, touches and the time.
 namespace cerebro
 
-pub const NEAR_S: f64 = 120.0    // mexeu ou falou há pouco: ele está aí
-priv const BREATH_S: f64 = 150.0 // entre duas falas que ninguém pediu
+pub const NEAR_S: f64 = 120.0    // moved or spoke a moment ago: he is there
+priv const BREATH_S: f64 = 150.0 // between two lines nobody asked for
 pub const LONG_AGO: f64 = -1.0e18
 
-/// Um motivo para falar. `plain`: o que ela diz quando o modelo falha. `muffled`: só a legenda.
+/// A reason to speak. `plain`: what she says when the model fails. `muffled`: caption only.
 pub struct Trigger { kind: str, reason: str, plain: str = "", muffled: bool = false }
 pub fn trigger(kind: str, reason: str) -> Trigger { Trigger { kind: kind.clone(), reason: reason.clone() } }
 
 pub fn time_of_day(hour: i64) -> str { if hour < 5 { "madrugada" } else if hour < 12 { "manhã" } else if hour < 18 { "tarde" } else { "noite" } }
-/// Compara falas sem caixa, espaços e pontuação.
+/// Compares lines without case, spaces or punctuation.
 pub fn line_key(text: str) -> str { std.text.join(word_runs(folded(text), 1), " ") }
 
 priv const ANGLES: [str; 4] = [
@@ -32,14 +32,14 @@ pub fn Initiative.on_spoke(mut i: Initiative, now: f64, initiated: bool) {
         i.next_at = .None
     }
 }
-/// Ela já respirou desde a última fala.
+/// She has had a pause since the last line.
 pub fn Initiative.rested(i: Initiative, now: f64) -> bool { now - i.last_spoke >= std.num.min(BREATH_S, i.cfg.silence_s) }
 pub fn Initiative.heard_within(i: Initiative, now: f64, seconds: f64) -> bool { now - i.last_user <= seconds }
 priv fn Initiative.interval(i: Initiative, mut d: Dice) -> f64 {
     let base = std.num.min(i.cfg.silence_s * std.f64.pow(i.cfg.backoff, i.unanswered.to_f64()) * i.pace, i.cfg.max_interval_s)
     base * (1.0 + d.between(-i.cfg.jitter, i.cfg.jitter))
 }
-/// Madrugada quieta, a menos que ele esteja conversando.
+/// Quiet night, unless he is talking.
 pub fn Initiative.is_quiet(i: Initiative, hour: i64, now: f64) -> bool {
     let start = i.cfg.quiet_start_hour
     let end = i.cfg.quiet_end_hour
@@ -51,10 +51,10 @@ pub fn Initiative.poke_reply_allowed(mut i: Initiative, now: f64) -> bool {
     i.last_poke = now
     true
 }
-/// Chamada a cada segundo mais ou menos. O bom dia é do trabalho: aqui ela não cumprimenta.
+/// Called about every second. The good morning belongs to the work: she does not greet here.
 pub fn Initiative.check(mut i: Initiative, now: f64, l: Local, mut d: Dice) -> Option<Trigger> {
     if !i.cfg.enabled { return .None }
-    // Acabou de abrir: um reinício não é silêncio dele.
+    // Has just opened: a restart is not silence of his.
     if i.last_own == LONG_AGO { i.last_own = now }
     if i.is_quiet(l.hour, now) { return .None }
     if now - i.last_user <= i.cfg.active_window_s && l.hour >= 1 && l.hour < 5 && i.late_day != l.yday {
@@ -64,7 +64,7 @@ pub fn Initiative.check(mut i: Initiative, now: f64, l: Local, mut d: Dice) -> O
     if i.unanswered >= i.cfg.max_unanswered { return .None }
     if i.next_at is .None { i.next_at = .Some(std.num.max(i.last_user, i.last_own) + i.interval(mut d)) }
     if now < (i.next_at ?? now) { return .None }
-    // Se a fala falhar ou for descartada, não dispara de novo no segundo seguinte.
+    // If the line fails or is dropped, it does not fire again in the next second.
     i.next_at = .Some(now + i.interval(mut d))
     let angle = ANGLES[i.angle].clone()
     i.angle = (i.angle + 1) % ANGLES.len()

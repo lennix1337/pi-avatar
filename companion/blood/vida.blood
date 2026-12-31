@@ -1,9 +1,9 @@
-/// O que dura nela mais que uma fala: o humor de horas, a roupa e as lembranças do quarto (PROTOCOL.md, "Her life").
-/// O humor é conta, não modelo: cada acontecimento empurra cinco sentimentos (alegria, energia, afeto, falta, irritação), e o tempo os devolve ao meio.
+/// What lasts in her longer than a line: the mood of hours, the outfit and the keepsakes in the room (PROTOCOL.md, "Her life").
+/// The mood is maths, not a model: each event pushes five feelings (joy, energy, affection, longing, irritation), and time brings them back to the middle.
 namespace cerebro
 
 priv const HALF_H: [f64; 5] = [2.5, 1.5, 3.0, 2.0, 0.7]
-/// Quanto cada acontecimento empurra, e como ela o diria a si mesma.
+/// How much each event pushes, and how she would say it to herself.
 priv fn event_of(name: str) -> Option<([f64; 5], str)> {
     .Some(match name {
         "venda" => ([0.45, 0.50, 0.0, -0.1, -0.3], "saiu venda")
@@ -22,7 +22,7 @@ priv fn event_of(name: str) -> Option<([f64; 5], str)> {
         _ => return .None
     })
 }
-/// Como cada humor aparece na fala, e quanto muda o intervalo entre as coisas que ela puxa.
+/// How each mood shows in her speech, and how much it changes the interval between the things she brings up.
 priv fn mood_of(name: str) -> Option<(str, f64)> {
     .Some(match name {
         "calma" => ("", 1.0)
@@ -36,15 +36,15 @@ priv fn mood_of(name: str) -> Option<(str, f64)> {
         _ => return .None
     })
 }
-priv const ENOUGH: f64 = 0.26       // o que vira humor
-priv const STAYS: f64 = 0.12        // a vantagem de quem já está
-priv const REST_S: f64 = 600.0      // o mínimo entre duas trocas
-priv const PARTY_S: f64 = 5400.0    // por quanto tempo uma venda a deixa em roupa de festa
+priv const ENOUGH: f64 = 0.26       // what becomes a mood
+priv const STAYS: f64 = 0.12        // the advantage of the one already there
+priv const REST_S: f64 = 600.0      // the minimum between two changes
+priv const PARTY_S: f64 = 5400.0    // for how long a sale leaves her in party clothes
 priv const OUTFITS: [str; 4] = ["padrao", "pijama", "inverno", "festa"]
 priv const KINDS: [str; 7] = ["trofeu", "floco", "livro", "jogo", "quadro", "planta", "presente"]
 priv const SHELF: u64 = 12
 
-/// O que a fala dele faz com ela.
+/// What his words do to her.
 pub struct Tones { praise: Re, scold: Re, not: Re }
 pub fn Tones.new() -> Tones fails { Broken } {
     let her = "(?:rika|rica|voc[êe]|vc)"
@@ -60,7 +60,7 @@ pub fn Tones.of(t: Tones, text: str) -> str {
     "conversou"
 }
 
-/// Vendas de hoje. O cartão escreve "venda" quando é uma e "vendas" quando são mais.
+/// Today's sales. The card writes "venda" when it is one and "vendas" when there are more.
 fn sales_of(board: J, calm: bool) -> Option<i64> {
     let today = board.get("today")
     let value = if calm && today.truthy("note") { "0" } else { "" }
@@ -82,9 +82,9 @@ priv fn new_in(before: J, now: J, key: str) -> bool {
     for x in now.texts(key) { if !old.contains(x) { return true } }
     false
 }
-/// O que mudou no quadro do trabalho e mexe com ela.
+/// What changed on the work board and affects her.
 pub fn happened(before: J, now: J) -> Vec<str> {
-    // Sem sinal, os números somem e voltam: não é notícia.
+    // Without signal, the numbers go away and come back: it is not news.
     if before.text("state") == "sem-sinal" || now.text("state") == "sem-sinal" { return [] }
     let out: Vec<str> = []
     if sales_of(before, true) is .Some(was) { if sales_of(now, true) is .Some(new) { if new > was { out.push("venda") } } }
@@ -129,7 +129,7 @@ priv fn Life.save(l: Life) needs { World } {
     let _ = write_whole(l.path, all.loose())
 }
 
-/// O tempo que passou devolve cada sentimento ao meio.
+/// The time that has passed brings each feeling back to the middle.
 priv fn Life.settle(mut l: Life) needs { std.sys.Clock } {
     let hours = std.num.max(0.0, wall() - l.at) / 3600.0
     for i in 0..5 { l.levels[i] = l.levels[i] * std.f64.pow(0.5, hours / HALF_H[i]) }
@@ -138,7 +138,7 @@ priv fn Life.settle(mut l: Life) needs { std.sys.Clock } {
 pub fn Life.feel(mut l: Life, event: str) needs { World } {
     let .Some((push, why)) = event_of(event) else { return }
     l.settle()
-    // Perto do limite, mais do mesmo quase não muda: dez carinhos não valem dez vezes.
+    // Near the limit, more of the same changes almost nothing: ten pats are not worth ten times one.
     let most: f64 = 0.0
     for i in 0..5 {
         let v = l.levels[i]
@@ -149,7 +149,7 @@ pub fn Life.feel(mut l: Life, event: str) needs { World } {
     if l.turn_to(why, most >= 0.3) || event == "venda" { note("companion.vida", "humor: ${l.mood} ${tenths(l.level)} ($event)") }
     l.save()
 }
-/// Uma vez por minuto: o tempo também muda o humor e a roupa.
+/// Once per minute: time also changes the mood and the outfit.
 pub fn Life.tick(mut l: Life) needs { World } {
     l.settle()
     let before = (l.mood.clone(), l.outfit.clone())
@@ -164,7 +164,7 @@ priv fn is_feast(t: Local) -> bool {
 }
 priv fn Life.turn_to(mut l: Life, why: str, strong: bool) -> bool needs { std.sys.Clock } {
     let t = local(wall())
-    // Cada dia nasce um pouco mais animado ou mais manso que o outro.
+    // Each day starts a little livelier or gentler than the last.
     let day = Twister.of("${t.year}-${t.yday}")
     let joy = l.levels[0] + day.between(-0.05, 0.2)
     let energy = l.levels[1] + day.between(-0.1, 0.15)
@@ -201,7 +201,7 @@ priv fn Life.turn_to(mut l: Life, why: str, strong: bool) -> bool needs { std.sy
     changed
 }
 pub fn Life.pace(l: Life) -> f64 { (mood_of(l.mood) ?? ("", 1.0)).1 }
-/// O humor em uma linha, para o jeito da resposta. Calma não precisa de aviso.
+/// The mood in one line, for the manner of the answer. Calm needs no mention.
 pub fn Life.context(l: Life) -> Vec<str> {
     let how = (mood_of(l.mood) ?? ("", 1.0)).0
     if how.is_empty() { return [] }
@@ -209,7 +209,7 @@ pub fn Life.context(l: Life) -> Vec<str> {
     ["seu humor de fundo agora: ${l.mood}$why. Ele aparece só no jeito de falar ($how); não anuncie nem explique. Assunto sério continua sério"]
 }
 
-/// A roupa que ele pediu vale até a manhã seguinte.
+/// The outfit he asked for holds until the next morning.
 pub fn Life.wear(mut l: Life, name: str) -> bool needs { World } {
     if !among(OUTFITS, name) { return false }
     let now = wall()
@@ -237,7 +237,7 @@ priv fn Life.wear_now(mut l: Life) needs { std.sys.Clock } {
     }
 }
 
-/// Uma lembrança nova na estante. A mais antiga do tipo que mais se repete dá lugar.
+/// A new keepsake on the shelf. The oldest of the most repeated kind gives way.
 pub fn Life.remember(mut l: Life, kind: str, label: str) -> bool needs { World } {
     let text = cut(squeeze(label), 80)
     let now = wall()

@@ -1,4 +1,4 @@
-/// O trabalho pesado, que corre fora das tarefas: quem espera por ele cede a vez.
+/// Heavy work, which runs outside the tasks: whoever waits for it gives way.
 namespace cerebro
 
 shareable extern service Heavy {
@@ -16,7 +16,7 @@ shareable extern service Heavy {
     fn trim() = "rk_trim"
 }
 
-/// Espera até o descritor poder ser lido (ou escrito); falso quando o tempo acaba. `seconds` negativo: sem prazo.
+/// Waits until the descriptor can be read (or written); false when the time runs out. Negative `seconds`: no time limit.
 pub fn ready(fd: i32, write: bool, seconds: f64) -> bool needs { std.sys.Poll } {
     let done = try {
         let p = std.sys.Poll.open()?
@@ -39,7 +39,7 @@ fn done(job: u64) -> u64 needs { Heavy, std.sys.Poll } {
     Heavy.free(job)
     out
 }
-/// Os números que o trabalho deixou; nada quando ele falhou, vazio quando acabou.
+/// The numbers the work left; nothing when it failed, empty when it is over.
 fn numbers(job: u64) -> Option<Vec<f32>> needs { Heavy, std.sys.Poll } {
     let n = finish(job).to_i64()
     let out: Vec<f32> = Vec.filled(std.num.max(n, 0).to_u64(), 0.0)

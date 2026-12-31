@@ -1,4 +1,4 @@
-/// `cerebro`: o cérebro e a voz da Rika, para os corpos de outras máquinas.
+/// `cerebro`: Rika's brain and voice, for bodies on other machines.
 Package {
     name: "cerebro"
     version: "0.1.0"

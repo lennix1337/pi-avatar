@@ -1,17 +1,17 @@
-/// As bancadas: cada modelo pesado tem uma tarefa só dele, que atende os pedidos na ordem em que chegam.
+/// The benches: each heavy model has a task of its own, which serves the requests in the order they arrive.
 namespace cerebro
 
-pub const EAR: u64 = 0      // o que ele disse
-pub const TURN: u64 = 1     // se ele terminou, e a aula do nome
-pub const THROAT: u64 = 2   // a voz natural
-pub const MOUTH: u64 = 3    // a voz neural
-pub const BACKUP: u64 = 4   // a voz reserva
+pub const EAR: u64 = 0      // what he said
+pub const TURN: u64 = 1     // whether he finished, and the name lesson
+pub const THROAT: u64 = 2   // the natural voice
+pub const MOUTH: u64 = 3    // the neural voice
+pub const BACKUP: u64 = 4   // the reserve voice
 
-/// Um trecho pronto para tocar: o som, a boca e quando cada palavra começa.
+/// A piece ready to play: the sound, the mouth and when each word starts.
 pub struct Piece { pcm: Vec<u8>, mouth: Vec<[f64; 5]>, seconds: f64, rate: i64, words: Vec<(i64, f64)> = [] }
 pub enum Work { Hear(Vec<f32>), Ended(Vec<f32>), Take(Vec<f32>, str), Sing(str, str, str), Say(str, str, str) }
 pub enum Made { Text(str), Odds(Option<f64>), Sound(Vec<f32>), Voice(Piece), Fail(str) }
-/// `kept`: alguém ainda vai buscar o resultado, mesmo que quem pediu o largue. `live`: o corpo de quem ainda fala o que se escuta aqui.
+/// `kept`: someone will still fetch the result, even if whoever asked drops it. `live`: the body of the one who is still speaking what is listened to here.
 pub struct Order { id: u64, lane: u64, work: Work, begun: bool = false, dropped: bool = false, kept: bool = false, out: Vec<Made> = [], over: bool = false, live: u64 = 0 }
 pub struct Shop { orders: Vec<Order>, next: u64 }
 pub fn Shop.new() -> Shop { Shop { orders: [], next: 1 } }
@@ -28,7 +28,7 @@ pub fn S.order(mut s: S, lane: u64, move work: Work) -> u64 {
     id
 }
 fn S.forget_order(mut s: S, id: u64) { if s.order_at(id) is .Some(i) { let _ = try { s.shop.orders.remove(i)? } } }
-/// Ninguém mais quer: o que não começou nem começa; o que corre para assim que puder.
+/// Nobody wants it any more: what has not started does not start; what is running stops as soon as it can.
 pub fn S.drop_order(mut s: S, id: u64) {
     let .Some(i) = s.order_at(id) else { return }
     if s.shop.orders[i].kept { return }
@@ -46,7 +46,7 @@ fn S.finish(mut s: S, id: u64) {
     }
     s.stir()
 }
-/// O próximo pedido desta bancada.
+/// The next request of this bench.
 fn next_order(a: App, st: view Shared<Mutex<S>>, me: u64, lane: u64) -> (u64, Work) needs { World } fails { Stopped } {
     wait_for<(u64, Work)>(a, st, me) { mut s =>
         for i in 0..s.shop.orders.len() {
@@ -58,7 +58,7 @@ fn next_order(a: App, st: view Shared<Mutex<S>>, me: u64, lane: u64) -> (u64, Wo
         .None
     }?
 }
-/// O próximo resultado de um pedido; nada quando ele acabou. Parar aqui larga o pedido.
+/// The next result of a request; nothing when it is over. Stopping here drops the request.
 pub fn receive(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> Option<Made> needs { World } fails { Stopped } {
     let got = try { wait_for<Option<Made>>(a, st, me) { mut s =>
         let .Some(i) = s.order_at(id) else { return Option<Option<Made>>.Some(.None) }
@@ -73,14 +73,14 @@ pub fn receive(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> Option<Ma
     } }
     got?
 }
-/// O texto de um pedido de escuta.
+/// The text of a listening request.
 fn heard_text(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> str needs { World } fails { Stopped } {
     let text = ""
     while receive(a, st, me, id)? is .Some(m) { if m is .Text(t) { text = t.clone() } }
     text
 }
 
-// --- a escuta
+// --- listening
 
 fn ear_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     let ear: Option<Listener> = .None
@@ -91,7 +91,7 @@ fn ear_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { 
             note("companion.speech", "escuta pronta")
             ear = .Some(l)
         }
-        // Sem ela, a conversa por escrito e o pet continuam.
+        // Without it, the conversation in writing and the pet go on.
         .Err(e) => note("companion.speech", "sem a escuta: ${e.what}")
     }
     while true {
@@ -132,17 +132,17 @@ fn turn_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails {
     }
 }
 
-// --- a voz natural
+// --- the natural voice
 
-/// Os pesos exatos da voz que ele aprovou. Sem isto, um lançamento do autor troca a voz dela no reinício seguinte.
+/// The exact weights of the voice he approved. Without this, a release by the author changes her voice on the next restart.
 priv const VOICE: str = "hub/models--bgub--pokka/snapshots/1d01f1defb43f71f35869675f0dd00be3a366ed1/pokka-q8"
 pub const NATURAL_RATE: u64 = 24_000
 priv const ROOM: u64 = 48_000
-// O primeiro pedaço sai cedo, e cada um só cresce quando o que já está tocando dá tempo de fazê-lo: com 0,3 e logo 0,6 s, qualquer demora abria um buraco no meio da frase. Os maiores seguem a boca melhor.
+// The first piece goes out early, and each one grows only when what is already playing gives time to make it: with 0.3 and then 0.6 s, any delay opened a hole in the middle of the sentence. The longer ones follow the mouth better.
 priv const PIECES_S: [f64; 4] = [0.3, 0.3, 0.4, 0.6]
 pub fn natural_lang(lang: str) -> bool { among(["pt", "en", "es", "fr", "it", "de"], lang) }
 
-/// Uma gravação FLAC de um canal, em números de -1 a 1.
+/// A single-channel FLAC recording, in numbers from -1 to 1.
 fn read_flac(path: str) -> Vec<f32> needs { std.sys.Fs } fails { Broken } {
     let raw = std.sys.Fs.read(path) catch { _ => fail Broken { what: "sem $path" } }
     let f = flac.decode(raw, 67_108_864) catch { _ => fail Broken { what: "$path não é um FLAC" } }
@@ -169,7 +169,7 @@ fn Throat.tone(t: Throat, name: str) -> Vec<f32> {
     }
     usual
 }
-/// Fala e entrega cada pedaço que o modelo solta. `hear` devolve falso para parar.
+/// Speaks and hands over each piece the model lets go. `hear` returns false to stop.
 fn Throat.stream(t: Throat, text: str, lang: str, emotion: str, hear: Vec<f32> -> bool) needs { World } fails { Broken } {
     let stream = Pokka.start(t.engine, std.bytes.of_str(text), std.bytes.of_str(lang), std.bytes.of_str(if lang == "pt" { "pt-BR" } else { "" }), t.tone(emotion), 0.25)
     if stream == 0 { fail Broken { what: "a voz natural não começou" } }
@@ -192,7 +192,7 @@ fn Throat.whole(t: Throat, text: str) -> Vec<f32> needs { World } fails { Broken
     }?
     out
 }
-/// Cada `.flac` de uma pasta, em ordem.
+/// Each `.flac` of a folder, in order.
 fn flacs_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     for e in std.sys.Fs.list(folder) ?? [] { if e.name.ends_with(".flac") { out.push(e.name[0..e.name.len() - 5].clone()) } }
@@ -206,7 +206,7 @@ fn open_throat(a: App, st: view Shared<Mutex<S>>) -> Throat needs { World } fail
     if engine == 0 { fail Broken { what: "sem a voz natural" } }
     let t = Throat { engine, tones: [], kept: [] }
     for name in flacs_in(folder) {
-        // Ler os tons leva segundos: o resultado fica em disco.
+        // Reading the tones takes seconds: the result stays on disk.
         let raw = std.sys.Fs.read("$folder/$name.flac") catch { _ => fail Broken { what: "sem o tom $name" } }
         let saved = "${a.models}/tons/${hash_name(raw)}.npy"
         if !exists(saved) {

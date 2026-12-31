@@ -1,4 +1,4 @@
-// MP3 em números, pelo libmpg123 do sistema.
+// MP3 to numbers, with the system's libmpg123.
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -30,7 +30,7 @@ static int ready(void) {
     return fine = so && init_ && new_ && param_ && open_feed_ && decode_ && format_ && delete_ && init_() == OK;
 }
 
-// O som de um canal. Devolve quantos números escreveu em `out`, -1 se não deu, ou -2 sem a biblioteca. `rate`: as amostras por segundo.
+// The sound of one channel. Returns how many numbers it wrote in `out`, -1 if it failed, or -2 without the library. `rate`: the samples per second.
 int64_t rk_mp3(const uint8_t *mp3, size_t n, float *out, size_t room, int64_t *rate) {
     if (!ready()) return -2;
     int err = 0, channels = 1, encoding = 0;

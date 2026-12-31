@@ -5,7 +5,7 @@ After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-# Serviço do sistema, e não do usuário: só assim a fatia dela fica acima de tudo, inclusive dos testes do GitHub.
+# A system service, not a user one: only this way does its slice stay above everything, GitHub's tests included.
 User=@USER@
 WorkingDirectory=@HOME@/projetos/pi-avatar/companion
 ExecStartPre=-@HOME@/projetos/pi-avatar/companion/scripts/rika-cert.sh
@@ -13,11 +13,11 @@ ExecStart=@HOME@/projetos/pi-avatar/companion/blood/bin/cerebro --remote
 Environment=PATH=@HOME@/.npm-global/bin:@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin TZ=America/Sao_Paulo
 Restart=always
 RestartSec=5
-# Reabre uma vez por semana: é quando o certificado de 90 dias se renova.
+# Reopens once a week: that is when the 90-day certificate is renewed.
 RuntimeMaxSec=7d
 MemoryMin=3G
 MemoryMax=5G
-# A fatia reservada para a voz: scripts/voz.slice.
+# The slice reserved for the voice: scripts/voz.slice.
 Slice=voz.slice
 UMask=0077
 

@@ -1,17 +1,17 @@
-/// Os corpos dela: TCP com um JSON por linha (o pet) e WebSocket (o painel). O contrato é o PROTOCOL.md.
+/// Her bodies: TCP with one JSON per line (the pet) and WebSocket (the panel). The contract is PROTOCOL.md.
 namespace cerebro
 
 priv const MAX_LINE: u64 = 4_194_304
-priv const MAX_QUEUE: u64 = 8_388_608   // corpo que não lê é solto, em vez de acumular áudio
+priv const MAX_QUEUE: u64 = 8_388_608   // a body that does not read is let go, instead of piling up audio
 priv const STAYS_S: f64 = 4.0
 priv const HIDDEN_S: f64 = 0.8
 priv const RELOAD_S: f64 = 2.5
-/// Som de microfone não conta: aberto o dia todo, ele faria a voz dela sair sempre no mesmo corpo.
+/// Microphone sound does not count: open all day, it would make her voice always come out of the same body.
 priv const HIS_ACTIONS: [str; 7] = ["text", "wrote", "poke", "crewtap", "see", "act", "halt"]
 
-/// Uma conexão aberta: o que falta escrever nela. É de quem escreve fechá-la.
+/// An open connection: what is still to be written to it. Whoever writes it closes it.
 pub struct Link { id: u64, raw: i32, ws: bool, tx: Vec<u8>, sending: u64 = 0, gone: bool = false, over: bool = false }
-/// Um corpo ligado. `used_at`: a última vez em que ele mexeu ali. `seen_at`: desde quando ele olha para este painel; 0, não olha.
+/// A connected body. `used_at`: the last time he used it. `seen_at`: since when he has been looking at this panel; 0, he is not.
 pub struct Peer { id: u64, kind: str = "?", audio: bool = false, used_at: f64 = 0.0, screen: str = "", seen_at: f64 = 0.0 }
 pub struct Bodies { all: Vec<Peer> = [], home: u64 = 0, settling: u64 = 0, ids: u64 = 0, links: Vec<Link> = [] }
 fn S.link(s: S, id: u64) -> Option<u64> {
@@ -19,7 +19,7 @@ fn S.link(s: S, id: u64) -> Option<u64> {
     .None
 }
 fn S.link_gone(s: S, id: u64) -> bool { if s.link(id) is .Some(i) { s.bodies.links[i].gone } else { true } }
-/// Uma conexão nova, com o que mandar primeiro.
+/// A new connection, with what to send first.
 fn S.connect(mut s: S, raw: i32, ws: bool, first: str) -> u64 {
     s.bodies.ids += 1
     let id = s.bodies.ids
@@ -27,7 +27,7 @@ fn S.connect(mut s: S, raw: i32, ws: bool, first: str) -> u64 {
     let _ = s.spawn(.Writer(id, raw))
     id
 }
-/// Quem lia a conexão saiu: quem escreve termina e a fecha.
+/// Whoever read the connection has left: whoever writes finishes and closes it.
 fn S.hang_up(mut s: S, id: u64) {
     if s.link(id) is .Some(i) { s.bodies.links[i].over = true }
     s.stir()
@@ -37,7 +37,7 @@ fn S.peer(s: S, id: u64) -> Option<u64> {
     for i in 0..s.bodies.all.len() { if s.bodies.all[i].id == id { return .Some(i) } }
     .None
 }
-/// O de uso mais recente, entre os que passam; no empate, o primeiro que entrou.
+/// The most recently used among those that pass; on a tie, the first that arrived.
 fn S.latest(s: S, fits: Peer -> bool) -> Option<u64> {
     let best: Option<u64> = .None
     for i in 0..s.bodies.all.len() {
@@ -48,7 +48,7 @@ fn S.latest(s: S, fits: Peer -> bool) -> Option<u64> {
     if best is .Some(b) { .Some(s.bodies.all[b].id) } else { .None }
 }
 pub fn S.connected(s: S) -> bool { s.bodies.all.len() > 0 }
-/// O corpo que toca som: onde ela está; sem som ali, o último em que ele mexeu, entre os que têm.
+/// The body that plays sound: where she is; without sound there, the last one he used among those that have it.
 pub fn S.speaker(s: S) -> u64 {
     if s.peer(s.bodies.home) is .Some(i) && s.bodies.all[i].audio { return s.bodies.home }
     s.latest({ b => b.audio }) ?? 0
@@ -56,7 +56,7 @@ pub fn S.speaker(s: S) -> u64 {
 pub fn S.screen_open(s: S) -> str { if s.latest({ _ => true }) is .Some(id) { if s.peer(id) is .Some(i) { return s.bodies.all[i].screen.clone() } }
     ""
 }
-/// O primeiro pet ligado; 0 sem nenhum.
+/// The first connected pet; 0 without any.
 pub fn S.pet(s: S) -> u64 {
     for b in s.bodies.all { if b.kind == "pet" { return b.id } }
     0
@@ -79,7 +79,7 @@ pub fn S.send_text(mut s: S, id: u64, text: str) needs { World } {
     s.stir()
 }
 pub fn S.send_to(mut s: S, id: u64, msg: J) needs { World } { s.send_text(id, msg.tight()) }
-/// Para todos, menos `but`. Só o corpo em que ela está procura o que mostrar.
+/// To all but `but`. Only the body she is in looks for what to show.
 pub fn S.broadcast_but(mut s: S, msg: J, but: u64) needs { World } {
     let text = msg.tight()
     if msg.text("t") == "show" && s.bodies.home != 0 {
@@ -90,7 +90,7 @@ pub fn S.broadcast_but(mut s: S, msg: J, but: u64) needs { World } {
     for id in ids { if id != but { s.send_text(id, text) } }
 }
 pub fn S.broadcast(mut s: S, msg: J) needs { World } { s.broadcast_but(msg, 0) }
-/// O que acompanha uma fala espera o som dela.
+/// What goes with a line waits for its sound.
 pub fn S.send(mut s: S, msg: J) needs { World } {
     let kind = msg.text("t")
     if kind == "mouth" { return }
@@ -98,7 +98,7 @@ pub fn S.send(mut s: S, msg: J) needs { World } {
     s.broadcast(msg)
 }
 
-/// No painel que ele olha; senão na área de trabalho; sem pet, no painel que houver.
+/// In the panel he is looking at; otherwise on the desktop; without a pet, in whatever panel there is.
 priv fn S.chosen(s: S) -> u64 {
     let best: u64 = 0
     let since: f64 = 0.0
@@ -109,7 +109,7 @@ priv fn S.chosen(s: S) -> u64 {
     if best != 0 { return best }
     s.latest({ b => b.kind == "pet" }) ?? (s.latest({ _ => true }) ?? 0)
 }
-/// Onde ela fica agora, ou daqui a `wait` segundos.
+/// Where she is now, or in `wait` seconds.
 pub fn S.settle_in(mut s: S, wait: f64) needs { World } {
     if s.bodies.settling != 0 {
         s.stop(s.bodies.settling)
@@ -136,14 +136,14 @@ fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
     let kind = s.bodies.all[i].kind.clone()
     let _ = try { s.bodies.all.remove(i)? }
     s.hang_up(id)
-    // Ao recarregar, a página diz que se escondeu e só então cai: vale onde ela está, não se ele ainda olhava.
+    // When it reloads, the page says that it hid and only then drops: what counts is where she is, not whether he was still looking.
     s.settle_in(if id == s.bodies.home && s.bodies.all.len() > 0 { RELOAD_S } else { 0.0 })
     s.mic_leaves(a, id)
     note("companion.bodies", "$kind saiu")
     s.stir()
 }
 
-/// Uma mensagem de um corpo. O que não tem forma é ignorado.
+/// A message from a body. What has no shape is ignored.
 fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
     let .Some(i) = s.peer(id) else { return }
     let kind = msg.text("t")
@@ -157,7 +157,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
             note("companion.bodies", "${s.bodies.all[i].kind} entrou")
             for first in s.greeting(a) { s.send_to(id, first) }
             s.body_came(a)
-            // A página recarregada ainda vai dizer se ele a olha.
+            // The reloaded page has yet to say whether he is looking at it.
             if s.bodies.settling == 0 {
                 s.settle_in(0.0)
                 s.send_to(id, s.home_for(id))
@@ -193,7 +193,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
         _ => s.voice_hears(a, id, msg)
     }
 }
-/// O que cada corpo recebe ao entrar.
+/// What each body receives when it arrives.
 fn S.greeting(s: S, a: App) -> Vec<J> needs { World } {
     let out: Vec<J> = []
     let name = std.sys.Fs.read_text("${a.cfg.profile}/personagem") ?? ""
@@ -207,9 +207,9 @@ fn S.greeting(s: S, a: App) -> Vec<J> needs { World } {
     out
 }
 
-// --- as conexões
+// --- the connections
 
-/// Só um aparelho dele na rede Tailscale, nunca esta máquina: daqui um agente poderia falar como se fosse ele.
+/// Only a device of his on the Tailscale network, never this machine: from here an agent could speak as if it were him.
 fn his_device(a: App, address: str) -> bool needs { World } {
     let me = parsed(output(a, ["tailscale", "status", "--peers=false", "--json"], 5.0)) ?? .Null
     let peer = (parsed(output(a, ["tailscale", "whois", "--json", address.clone()], 5.0)) ?? .Null).get("Node")
@@ -221,12 +221,12 @@ fn listen(host: str, port: i64) -> std.os.Fd needs { World } fails { Broken } {
     let there = std.sys.SocketAddr.parse_ip(host, port.to_u16()) catch { _ => fail Broken { what: "endereço inválido: $host" } }
     std.sys.Net.listen(there, std.sys.ListenOptions {}) catch { _ => fail Broken { what: "a porta $host:$port não abriu" } }
 }
-/// De onde vem a conexão: `endereço:porta`.
+/// Where the connection comes from: `address:port`.
 fn peer_of(raw: i32) -> str needs { std.os.Libc } {
     let a = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
     let n = std.os.SockLen { len: 128 }
     let _ = std.os.Libc.getpeername(raw, mut a, mut n) catch { _ => return "" }
-    // Os dois vêm na ordem da rede, com o primeiro número na ponta mais baixa.
+    // Both come in network order, with the first number at the lowest end.
     "${a.addr & 255}.${(a.addr >> 8) & 255}.${(a.addr >> 16) & 255}.${a.addr >> 24}:${((a.port & 255) << 8) | (a.port >> 8)}"
 }
 fn keep_door(a: App, st: view Shared<Mutex<S>>, host: str, port: i64, what: Door) needs { World } {
@@ -252,7 +252,7 @@ fn keep_door(a: App, st: view Shared<Mutex<S>>, host: str, port: i64, what: Door
     }
 }
 
-/// O pet: uma linha, um JSON.
+/// The pet: one line, one JSON.
 fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { World } {
     if !his_device(a, address) {
         note("companion.bodies", "corpo recusado: $address")
@@ -287,7 +287,7 @@ fn find_byte(b: [u8], wanted: u8, from: u64) -> u64 {
     while i < b.len() && b[i] != wanted { i += 1 }
     i
 }
-/// Lê o que chegou. Falso quando a conexão acabou ou o corpo foi solto.
+/// Reads what arrived. False when the connection ended or the body was let go.
 fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut rx: std.bytes.Bytes) -> bool needs { World } {
     let room: [u8; 65_536] = [0; 65_536]
     while true {
@@ -300,7 +300,7 @@ fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut rx: std.b
     }
     false
 }
-/// Escreve o que se junta para uma conexão, na ordem. É de quem escreve fechar a conexão.
+/// Writes what piles up for a connection, in order. Whoever writes closes the connection.
 fn write_link(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, raw: i32) needs { World } {
     while true {
         let next = try { wait_for<Option<Vec<u8>>>(a, st, me) { mut s =>
@@ -320,7 +320,7 @@ fn write_link(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, raw: i32) nee
         s.stir()
     }
     std.os.Libc.shutdown(raw, 2) ?? 0
-    // Quem lê ainda pode estar no descritor: só fecha quando ele sair.
+    // Whoever reads may still be on the descriptor: it closes only when the reader leaves.
     let _ = try { wait_for<bool>(a, st, me) { mut s =>
         let .Some(i) = s.link(id) else { return Option<bool>.Some(true) }
         if !s.bodies.links[i].over { return .None }
@@ -333,7 +333,7 @@ fn push_all(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, data: [u8]) ->
     let at: u64 = 0
     while at < data.len() {
         if !ready(raw, true, 1.0) {
-            // Quem não lê e já teve o outro lado encerrado não segura a conexão.
+            // One that does not read and whose other side was already ended does not hold the connection.
             if (locked(a, st) { mut s => if s.link(id) is .Some(i) { s.bodies.links[i].gone || s.bodies.links[i].over } else { true } }) { return false }
             continue
         }
@@ -347,7 +347,7 @@ fn push_all(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, data: [u8]) ->
 
 // --- WebSocket
 
-/// O cabeçalho de um pedido e o que veio depois dele. Dez segundos para chegar inteiro.
+/// The header of a request and what came after it. Ten seconds to arrive whole.
 struct Request { line: str, head: str, rest: Vec<u8> }
 fn read_request(raw: i32) -> Option<Request> needs { World } {
     let until = mono() + 10.0
@@ -388,7 +388,7 @@ fn accept_text(key: str) -> str {
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${std.enc.base64_str(hash, .Standard)}\r\n\r\n"
 }
 
-/// O painel, atrás do servidor dele: entra com o segredo do serviço.
+/// The panel, behind its server: it gets in with the service's secret.
 fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
     let .Some(r) = read_request(raw) else {
         std.sys.close_raw(raw)
@@ -407,7 +407,7 @@ fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
     read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } } } }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
-/// Junta os quadros em mensagens de texto, responde aos pings e manda os seus a cada 20 s. Volta quando a conexão acaba. `patience`: quanto espera por um pong.
+/// Joins the frames into text messages, answers pings and sends its own every 20 s. Returns when the connection ends. `patience`: how long it waits for a pong.
 fn read_frames(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, first: [u8], most: u64, patience: f64, hear: str -> ()) needs { World } {
     let rx = std.bytes.Bytes.new()
     rx.push_bytes(first)

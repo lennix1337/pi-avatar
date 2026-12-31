@@ -1,33 +1,33 @@
-/// Assistir junto: ela acompanha o filme ou o jogo dele como quem está no sofá.
+/// Watching together: she follows his film or game like someone on the sofa.
 ///
-/// O pet sente quando algo acontece (corte, clarão, estouro, silêncio) e ela já se assusta ali, sem modelo. Só então o olhar dela recebe os últimos segundos em imagem e diz se vale uma palavra. A fala espera uma brecha no diálogo; se a brecha não vem, fica no gesto. O fio do que viram vai para a memória dela, com as palavras dela; a imagem não é guardada.
+/// The pet senses when something happens (a cut, a flash, a bang, silence) and she is startled right there, without a model. Only then does her gaze get the last seconds as an image and say whether it is worth a word. The line waits for a gap in the dialogue; if the gap does not come, it stays in the gesture. The thread of what they watched goes to her memory, in her words; the image is not kept.
 namespace cerebro
 
-priv const LOUD: f64 = 0.6             // só pelo som, é preciso bem mais para falar
-priv const FILM_LOOKS: u64 = 14        // por hora: cada olhada é uma chamada do modelo rápido, com uma imagem pequena
+priv const LOUD: f64 = 0.6             // from the sound alone, it takes much more to speak
+priv const FILM_LOOKS: u64 = 14        // per hour: each look is a call to the fast model, with a small image
 priv const LOOK_GAP_S: f64 = 20.0
-priv const FIRST_LOOK_S: f64 = 40.0    // logo no começo, para saber o que é
-priv const THREAD_S: f64 = 540.0       // sem nada de marcante, uma olhada para não perder o fio
-priv const WORDS_GAP_S: f64 = 100.0    // entre duas falas; cada uma sem reação dele aumenta o intervalo
+priv const FIRST_LOOK_S: f64 = 40.0    // right at the start, to know what it is
+priv const THREAD_S: f64 = 540.0       // with nothing striking, one look so as not to lose the thread
+priv const WORDS_GAP_S: f64 = 100.0    // between two lines; each one without a reaction from him makes the interval longer
 priv const FILM_GAP_S: f64 = 600.0
-priv const LATE_S: f64 = 6.5           // depois disso a cena já é outra: fica no gesto
-priv const STRONG: f64 = 0.5           // logo depois de uma olhada, só o que é forte; com o tempo, também o que é menor
+priv const LATE_S: f64 = 6.5           // after this the scene is already another: it stays in the gesture
+priv const STRONG: f64 = 0.5           // right after a look, only what is strong; with time, also what is minor
 priv const WEAK: f64 = 0.28
 priv const EASES_S: f64 = 150.0
-priv const SESSION_S: f64 = 600.0      // menos que isso não foi assistir
+priv const SESSION_S: f64 = 600.0      // less than this was not watching
 priv const LONG_S: f64 = 2400.0
-/// Filme que o Windows não mostra a ninguém: ela só ouve, e não finge que viu.
+/// A film Windows shows to nobody: she only listens, and does not pretend she saw.
 priv const HEARD: [(str, str); 4] = [("[surprised] Ai! Esse barulho eu senti daqui.", "Ai! Esse barulho eu senti daqui."), ("[teasing] Só de ouvir já deu medo.", "Só de ouvir já deu medo."), ("[confused] Esse eu só escuto, viu? Me conta depois.", "Esse eu só escuto, viu? Me conta depois."), ("[excited] Eita, que estouro foi esse?", "Eita, que estouro foi esse?")]
 priv const SPOILER: str = "nunca conte o que vem depois, nem dê a entender que sabe"
 
-/// `lull`: o número do momento em curso; `lulls`: os momentos em que a brecha no diálogo já veio. `line`: a fala pronta para sair, e até quando vale.
+/// `lull`: the number of the moment in progress; `lulls`: the moments whose gap in the dialogue has come. `line`: the line ready to go out, and until when it is valid.
 pub struct Sofa {
     on: bool = false, game: bool = false, full: bool = false, hidden: bool = false, title: str = "", invited: bool = false, since: f64 = 0.0, looks: Vec<f64> = [], looked: f64 = -1.0e18, spoke: f64 = -1.0e18, gap: f64 = 100.0
     lines: Vec<str> = [], thread: Vec<str> = [], lull: u64 = 1, lulls: Vec<u64> = [], task: u64 = 0, line: Option<(str, f64)> = .None, over: Option<Trigger> = .None
 }
-/// O mesmo filme, com outro sufixo do navegador ou outra parte.
+/// The same film, with another browser suffix or another part.
 fn title_key(a: App, title: str) -> str { cut(std.text.join(word_runs(a.rules.part.replace(folded(title), " "), 1), " "), 60) }
-/// Um campo do JSON que ainda está chegando; nada até ele fechar.
+/// A field of the JSON that is still arriving; nothing until it closes.
 fn field(text: str, name: str) -> Option<str> {
     let mark = "\"$name\""
     let at = (text.find(mark) catch { _ => return .None }) + mark.len()
@@ -49,7 +49,7 @@ fn field(text: str, name: str) -> Option<str> {
     .Some(text[from..i].clone())
 }
 
-// --- o que o pet conta
+// --- what the pet tells
 
 pub fn S.sofa_sense(mut s: S, a: App, watch: J) needs { World } {
     let w = watch.is_object()
@@ -69,7 +69,7 @@ pub fn S.sofa_sense(mut s: S, a: App, watch: J) needs { World } {
         s.sofa.hidden = watch.yes("hidden")
     }
 }
-/// `moment` e `lull`. Devolve se era com ela.
+/// `moment` and `lull`. Returns whether it was for her.
 pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
     let event = msg.text("event")
     if event == "lull" {
@@ -86,12 +86,12 @@ pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
     true
 }
 
-// --- o que ele pede
+// --- what he asks
 
 fn S.film_muted(s: S, a: App) -> bool { s.memory.watch.texts("muted").contains(title_key(a, s.sofa.title)) }
-/// Com o filme em tela cheia, ela fica no canto, a não ser que ele tenha pedido o contrário.
+/// With the film full screen, she stays in the corner, unless he asked for the opposite.
 pub fn S.sofa_for_body(s: S) -> J { obj([("t", js("watch")), ("sit", .Bool(!(s.memory.watch.get("sits") is .Bool(false))))]) }
-/// `comigo`, `calada` ou `fora`: vale para este título; `fora`, para todo filme em tela cheia, até ele chamar de novo.
+/// `comigo`, `calada` or `fora`: valid for this title; `fora`, for every full-screen film, until he calls her again.
 pub fn S.sofa_order(mut s: S, a: App, said: str) needs { World } {
     let arg = lower(trimmed(said))
     let mine = title_key(a, s.sofa.title)
@@ -116,9 +116,9 @@ pub fn S.sofa_order(mut s: S, a: App, said: str) needs { World } {
 }
 pub fn Sofa.he_reacted(mut f: Sofa) { f.gap = WORDS_GAP_S }
 
-// --- olhar
+// --- looking
 
-/// A cada segundo: saber o que é, e não perder o fio quando nada acontece.
+/// Every second: knowing what it is, and not losing the thread when nothing happens.
 pub fn S.sofa_tick(mut s: S, a: App) needs { World } {
     let now = mono()
     if s.sofa.on && !s.sofa.game && now - s.sofa.since > FIRST_LOOK_S && (s.sofa.looked < s.sofa.since || now - s.sofa.looked > THREAD_S) { s.sofa_look(a, 1.0, "", false) }
@@ -167,7 +167,7 @@ fn film_look(a: App, st: view Shared<Mutex<S>>, me: u64, kind: str, moment_: boo
             fresh
         }) { pi_fresh(a, st, me, SIGHT)? }
         ask(a, st, me, SIGHT, prompt, v.jpeg, mut r)?
-        // A próxima cena não espera por isto.
+        // The next scene does not wait for this.
         pi_fresh(a, st, me, SIGHT)?
         locked(a, st) { mut s => s.eyes.fresh = true }
     }
@@ -190,7 +190,7 @@ fn film_look(a: App, st: view Shared<Mutex<S>>, me: u64, kind: str, moment_: boo
     } }
     note("companion.sofa", "olhei o filme em ${tenths(mono() - began)} s, nota ${field(text, "nota") ?? "None"}")
 }
-/// Uma reação a uma cena: a fala, a nota, o gesto e o momento em que a cena aconteceu.
+/// A reaction to a scene: the line, the score, the gesture and the moment the scene happened.
 pub struct FilmLine { line: str, worth: i64, gesture: str, lull: u64, began: f64 }
 fn film_say(a: App, st: view Shared<Mutex<S>>, me: u64, x: FilmLine) needs { World } fails { Stopped } {
     let now = mono()
@@ -217,7 +217,7 @@ fn film_say(a: App, st: view Shared<Mutex<S>>, me: u64, x: FilmLine) needs { Wor
         s.send(gesture_msg(x.gesture))
     } }
 }
-/// A fala da cena, se ainda é dela. Quem chama já sabe que ela pode falar.
+/// The scene's line, if it is still hers. The caller already knows that she may speak.
 pub fn S.film_line(mut s: S, a: App) -> Option<Trigger> needs { std.sys.Clock } {
     let .Some(l) = s.sofa.line.clone() else { return .None }
     s.sofa.line = .None
@@ -228,14 +228,14 @@ pub fn S.film_line(mut s: S, a: App) -> Option<Trigger> needs { std.sys.Clock } 
     s.sofa.lines = last_of(s.sofa.lines, 6)
     .Some(trigger("film", l.0))
 }
-/// O filme acabou agora: uma palavra sobre ele, uma vez.
+/// The film has just ended: a word about it, once.
 pub fn Sofa.ended(mut f: Sofa) -> Option<Trigger> {
     let out = f.over.clone()
     f.over = .None
     out
 }
 
-// --- o fio
+// --- the thread
 
 fn S.film_record(s: S, a: App, title: str) -> Option<J> {
     for x in s.memory.watch.list("seen") { if x.text("key") == title_key(a, title) { return .Some(x.clone()) } }
@@ -272,7 +272,7 @@ fn S.sofa_end(mut s: S, a: App) needs { World } {
     let .Some(r) = s.film_record(a, title) else { return }
     let marks = r.texts("moments")
     if lasted > LONG_S && marks.len() > 0 && !r.truthy("kept") {
-        // Uma lembrança por obra, não por sessão.
+        // One memory per work, not per session.
         r.set("kept", .Bool(true))
         s.film_mark(r)
         let _ = s.life.remember(if r.yes("game") { "jogo" } else { "quadro" }, "${cut(r.text("title"), 40)}: ${marks[marks.len() - 1]}")
@@ -282,7 +282,7 @@ fn S.sofa_end(mut s: S, a: App) needs { World } {
         s.sofa.over = .Some(trigger("film_over", "vocês acabaram de ${if s.sofa.game { "jogar" } else { "ver" }} ${quoted(title)} (dado). Parou aqui: ${r.get("where").loose()}; o que marcou: ${strs(marks).loose()}. Uma frase curta com a sua opinião de verdade sobre algo que vocês viram, como quem levanta do sofá. Não resuma e $SPOILER. Se não tiver nada bom, responda só [calada]"))
     }
 }
-/// Troca o registro sem mudar o lugar dele na lista.
+/// Replaces the record without changing its place in the list.
 fn S.film_mark(mut s: S, record: J) needs { World } {
     let seen: Vec<J> = []
     for x in s.memory.watch.list("seen") { seen.push(if x.text("key") == record.text("key") { record.clone() } else { x.clone() }) }
