@@ -13,20 +13,25 @@ const { PI, sin, cos, hypot, max, min } = Math, TAU = 2 * PI;
 const MODELS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "models");
 
 // ---------------------------------------------------------------- paint: one sheet for all
-const SHEET = 1024;
+const SHEET = [2048, 1024];
 /** Where each picture is on the sheet, in pixels. */
 const PLACES = {
   cupOut: [0, 0, 1024, 256], cupIn: [0, 256, 1024, 128], bloodOut: [0, 384, 1024, 256], bloodIn: [0, 640, 1024, 128],
   saucer: [0, 768, 256, 256], bloodSaucer: [256, 768, 256, 256], tea: [512, 768, 128, 128], bloodTea: [640, 768, 128, 128],
+  cover: [1024, 0, 384, 256], bloodCover: [1408, 0, 384, 256], page: [1792, 0, 256, 256],
+  dial: [1024, 256, 256, 256], bloodDial: [1280, 256, 256, 256], card: [1536, 256, 192, 256], bloodCard: [1728, 256, 192, 256],
+  phone: [1024, 512, 192, 384], bloodPhone: [1216, 512, 192, 384], ear: [1408, 512, 128, 128], bloodEar: [1536, 512, 128, 128],
+  coin: [1664, 512, 128, 128], bloodCoin: [1792, 512, 128, 128], lid: [1408, 640, 256, 256], bloodLid: [1664, 640, 256, 256],
+  wood: [1024, 896, 512, 128], darkWood: [1536, 896, 512, 128],
 };
 /** A place in a picture, both from 0 to 1. */
-const uvIn = (place, u, v) => { const [x, y, w, h] = PLACES[place]; return [(x + 0.5 + clamp(u) * (w - 1)) / SHEET, (y + 0.5 + clamp(v) * (h - 1)) / SHEET]; };
-const FLATS = { porcelain: "#f2effa", gold: "#e6b95e", goldDeep: "#c8913f", lacquer: "#2c232c", silver: "#cfd8ee", silverDeep: "#9aa3c4", red: "#d01a34" };
-const flat = (name) => [(768 + 16 * Object.keys(FLATS).indexOf(name) + 8) / SHEET, (896 + 8) / SHEET];
+const uvIn = (place, u, v) => { const [x, y, w, h] = PLACES[place]; return [(x + 0.5 + clamp(u) * (w - 1)) / SHEET[0], (y + 0.5 + clamp(v) * (h - 1)) / SHEET[1]]; };
+const FLATS = { porcelain: "#f2effa", gold: "#e6b95e", goldDeep: "#c8913f", lacquer: "#2c232c", silver: "#cfd8ee", silverDeep: "#9aa3c4", red: "#d01a34", violet: "#8272d2", violetDeep: "#4f418f", cream: "#f7f0de", white: "#ffffff", screen: "#232748", wine: "#6d0d1e", wood: "#c4935c", iron: "#4c4656" };
+const flat = (name) => { const i = Object.keys(FLATS).indexOf(name); return [(768 + 16 * (i % 16) + 8) / SHEET[0], (896 + 16 * Math.floor(i / 16) + 8) / SHEET[1]]; };
 const paint = (pictures) => {
   const art = Object.entries(pictures).map(([name, content]) => { const [x, y, w, h] = PLACES[name]; return `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${content}</svg>`; }).join("");
-  const plain = Object.values(FLATS).map((c, i) => `<rect x="${768 + 16 * i}" y="896" width="16" height="16" fill="${c}"/>`).join("");
-  return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${SHEET}" height="${SHEET}">${art}${plain}</svg>`)).flatten({ background: "#808080" }).png({ compressionLevel: 9 }).toBuffer();
+  const plain = Object.values(FLATS).map((c, i) => `<rect x="${768 + 16 * (i % 16)}" y="${896 + 16 * Math.floor(i / 16)}" width="16" height="16" fill="${c}"/>`).join("");
+  return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${SHEET[0]}" height="${SHEET[1]}">${art}${plain}</svg>`)).flatten({ background: "#808080" }).png({ compressionLevel: 9 }).toBuffer();
 };
 
 // ---------------------------------------------------------------- shapes
@@ -86,6 +91,50 @@ const ring = (r, y, { ax = 0, spread = () => 1, steps = 56 } = {}) => Array.from
 const disc = (r, y, ax, place) => lathe([[r, y], [r * 0.66, y], [r * 0.33, y], [0.0001, y]], { ax, around: 48, uv: (x, _, z) => uvIn(place, 0.5 + x / (2 * r), 0.5 + z / (2 * r)) });
 /** The profile with three points where it had one, so that it turns softly. */
 const fine = (points, by = 2) => Array.from({ length: (points.length - 1) * by + 1 }, (_, i) => curve(points, i / ((points.length - 1) * by)));
+
+/** A part turned by `[x, y, z]` degrees, x first, then put at `at`. */
+function move(part, at = [0, 0, 0], [a, b, c] = [0, 0, 0]) {
+  const spin = (p) => {
+    let [x, y, z] = p;
+    [y, z] = [y * cos((a * PI) / 180) - z * sin((a * PI) / 180), y * sin((a * PI) / 180) + z * cos((a * PI) / 180)];
+    [z, x] = [z * cos((b * PI) / 180) - x * sin((b * PI) / 180), z * sin((b * PI) / 180) + x * cos((b * PI) / 180)];
+    [x, y] = [x * cos((c * PI) / 180) - y * sin((c * PI) / 180), x * sin((c * PI) / 180) + y * cos((c * PI) / 180)];
+    return [x, y, z];
+  };
+  return { ...part, pos: part.pos.map((p) => add(spin(p), at)), nor: part.nor.map(spin) };
+}
+const moved = (parts, at, turn) => parts.map(([m, p]) => [m, move(p, at, turn)]);
+/**
+ * A box with rounded edges. `paint(axis, side)` -> a swatch, or a place on the sheet for that face; a picture is upright on it, as seen from outside.
+ */
+function block([w, h, d], round, paint) {
+  const half = [w / 2, h / 2, d / 2], r = min(round, ...half);
+  const steps = (k) => [-half[k], -half[k] + r * 0.3, -half[k] + r, 0, half[k] - r, half[k] - r * 0.3, half[k]];
+  return joined([0, 1, 2].flatMap((axis) => [-1, 1].map((side) => {
+    // Across and up the face, as one who looks at it sees it.
+    const [i, j, flip] = axis === 2 ? [0, 1, side] : axis === 0 ? [2, 1, -side] : [0, 2, -side];
+    const [across, up] = [steps(i), steps(j)], uv = paint(axis, side);
+    return grid(6, 6, (u, v) => {
+      const p = [0, 0, 0];
+      p[axis] = side * half[axis]; p[i] = across[Math.round(u * 6)]; p[j] = up[Math.round(v * 6)];
+      const q = p.map((x, k) => clamp(x, r - half[k], half[k] - r)), n = unit(sub(p, q));
+      return [add(q, mul(n, r)), n, Array.isArray(uv) ? uv : uvIn(uv, 0.5 + (flip * p[i]) / [w, h, d][i], 0.5 - p[j] / [w, h, d][j])];
+    });
+  })));
+}
+const solid = (colour) => () => flat(colour);
+/** A face of its own picture on one side, one colour on the others. */
+const faced = (place, colour, axis = 2, side = 1) => (a, s) => (a === axis && s === side ? place : flat(colour));
+/** A flat ring or disc about +z, `thick` deep: its face takes a picture. */
+function puck(radius, thick, { face, back, rim, spread, around = 40 }) {
+  const bevel = min(0.0025, thick / 3), t = thick / 2;
+  const turned = (profile, how) => move(lathe(profile, { around, spread, ...how }), [0, 0, 0], [90, 0, 0]);
+  const top = turned([[radius - bevel, t], [radius * 0.66, t], [radius * 0.33, t], [0.0001, t]], { uv: (x, _, z) => (face.length === 2 ? face : uvIn(face, 0.5 + x / (2 * radius), 0.5 + z / (2 * radius))) });
+  const side = turned([[0.0001, -t], [radius * 0.5, -t], [radius - bevel, -t], [radius, -t + bevel], [radius, t - bevel], [radius - bevel, t]], { uv: () => back });
+  return [[rim.face ?? rim.material, top], [rim.material, side]];
+}
+/** Short strokes of light on a plane: what glass shows of itself. */
+const glint = (r, from, to, wide, z = 0) => rod(Array.from({ length: 9 }, (_, i) => { const a = ((from + ((to - from) * i) / 8) * PI) / 180; return [r * cos(a), r * sin(a), z]; }), (t) => wide * (0.25 + sin(PI * t)), flat("white"), 6);
 
 // ---------------------------------------------------------------- the cups
 /** The parts of a cup: what its wall is made of by height, its lip, its handle and what is in it. */
@@ -163,6 +212,34 @@ function flake(x, y, r, colour, core) {
   const arms = (wide, ink) => [0, 60, 120, 180, 240, 300].map((a) => `<g transform="rotate(${a})">${arm.map(([a1, b1, c1, d1]) => stroke(`M${a1} ${b1}L${c1} ${d1}`, ink, wide)).join("")}</g>`).join("");
   return `<g transform="translate(${x} ${y}) scale(1 0.9)">${arms(r * 0.17, colour)}${dotAt(0, 0, r * 0.22, colour)}${dotAt(0, 0, r * 0.11, core)}</g>`;
 }
+/** The pictures of the other things. */
+function otherPictures() {
+  const F = FLATS, fill = (w, h, c) => `<rect width="${w}" height="${h}" fill="${c}"/>`;
+  const drop = (x, y, r, colour, light) => `<path d="M${x} ${y - r * 1.5}C${x + r * 0.25} ${y - r * 0.9} ${x + r} ${y - r * 0.2} ${x + r} ${y + r * 0.35}A${r} ${r} 0 0 1 ${x - r} ${y + r * 0.35}C${x - r} ${y - r * 0.2} ${x - r * 0.25} ${y - r * 0.9} ${x} ${y - r * 1.5}Z" fill="${colour}"/>${dotAt(x - r * 0.38, y + r * 0.2, r * 0.22, light)}`;
+  const frame = (w, h, inset, colour, wide) => `<rect x="${inset}" y="${inset}" width="${w - 2 * inset}" height="${h - 2 * inset}" rx="${inset * 0.6}" fill="none" stroke="${colour}" stroke-width="${wide}"/>`;
+  const snow = (x, y, r, colour, core) => flake(x, y, r, colour, core);
+  const ticks = (n, from, to, colour, wide) => Array.from({ length: n }, (_, i) => { const a = (i / n) * TAU; return stroke(`M${128 + from * sin(a)} ${128 - from * cos(a)}L${128 + to * sin(a)} ${128 - to * cos(a)}`, colour, i % (n / 4) ? wide : wide * 1.8); }).join("");
+  const clock = (ground, ink, hand, mark) => `${fill(256, 256, ground)}<circle cx="128" cy="128" r="116" fill="none" stroke="${ink}" stroke-width="5"/>${ticks(12, 90, 108, ink, 7)}${stroke("M128 128L90 96", hand, 13)}${stroke("M128 128L150 56", hand, 9)}${dotAt(128, 128, 11, mark)}`;
+  const lines = (w, y, n, gap, colour) => Array.from({ length: n }, (_, i) => stroke(`M${w * 0.16} ${y + i * gap}L${w * (i % 3 === 2 ? 0.6 : 0.84)} ${y + i * gap}`, colour, 7)).join("");
+  return {
+    cover: `${fill(384, 256, F.violet)}${frame(384, 256, 20, F.gold, 9)}${frame(384, 256, 36, F.goldDeep, 3)}${snow(192, 128, 62, "#fbf9ff", F.gold)}`,
+    bloodCover: `${fill(384, 256, F.lacquer)}${frame(384, 256, 20, F.silver, 8)}${stroke("M60 60L96 96M324 60L288 96M60 196L96 160M324 196L288 160", F.silverDeep, 6)}<circle cx="192" cy="128" r="62" fill="none" stroke="${F.silver}" stroke-width="7"/>${drop(192, 126, 32, F.red, "#ffc0c8")}`,
+    page: `${fill(256, 256, F.cream)}${lines(256, 46, 8, 24, "#8d82a8")}`,
+    dial: clock("#fbf8ff", "#4f418f", "#2a2150", F.goldDeep), bloodDial: clock("#1d141c", F.silver, F.red, F.silver),
+    card: `${fill(192, 256, F.porcelain)}${frame(192, 256, 16, F.violet, 8)}${snow(96, 82, 40, "#6a63c4", "#f4c96a")}${lines(192, 150, 3, 28, "#8d82a8")}`,
+    bloodCard: `${fill(192, 256, F.lacquer)}${frame(192, 256, 16, F.red, 7)}${drop(96, 92, 30, F.red, "#ffc0c8")}${lines(192, 160, 3, 28, F.silverDeep)}`,
+    phone: `${fill(192, 384, F.porcelain)}<path d="M0 270Q96 215 192 250V384H0Z" fill="${F.violet}"/><path d="M0 270Q96 215 192 250" fill="none" stroke="${F.goldDeep}" stroke-width="7"/>${snow(96, 118, 42, "#6a63c4", "#f4c96a")}${stroke("M22 30L22 150", "#ffffff", 9)}`,
+    bloodPhone: `${fill(192, 384, F.lacquer)}${stroke("M0 268L192 214", F.red, 9)}${drop(96, 126, 32, F.red, "#ffc0c8")}${stroke("M24 40L24 150", "#9a8fae", 8)}`,
+    ear: `${fill(128, 128, F.violet)}<circle cx="64" cy="64" r="54" fill="none" stroke="${F.gold}" stroke-width="7"/>${snow(64, 64, 38, "#fbf9ff", F.gold)}`,
+    bloodEar: `${fill(128, 128, F.lacquer)}<circle cx="64" cy="64" r="54" fill="none" stroke="${F.silver}" stroke-width="6"/>${drop(64, 68, 25, F.red, "#ffc0c8")}`,
+    coin: `${fill(128, 128, F.gold)}<circle cx="64" cy="64" r="45" fill="none" stroke="${F.goldDeep}" stroke-width="7"/>${snow(64, 64, 32, "#fff3cc", F.goldDeep)}${stroke("M24 52A42 42 0 0 1 50 24", "#fffbe8", 9)}`,
+    bloodCoin: `${fill(128, 128, F.silver)}<circle cx="64" cy="64" r="45" fill="none" stroke="${F.silverDeep}" stroke-width="7"/>${drop(64, 68, 24, F.red, "#ffc0c8")}${stroke("M24 52A42 42 0 0 1 50 24", "#ffffff", 9)}`,
+    lid: `${fill(256, 256, F.porcelain)}${frame(256, 256, 18, F.violet, 6)}${[[62, 66], [196, 74], [70, 192], [190, 188]].map(([x, y]) => snow(x, y, 26, "#8272d2", "#f4c96a")).join("")}`,
+    bloodLid: `${fill(256, 256, F.lacquer)}${[[78, 70], [186, 80], [66, 178], [178, 190]].map(([x, y]) => drop(x, y, 15, F.red, "#ffc0c8")).join("")}`,
+    wood: `${fill(512, 128, F.wood)}${[0, 43, 86].map((y) => stroke(`M0 ${y}H512`, "#8a5f34", 6)).join("")}${[[40, 20, 130], [250, 24, 90], [120, 64, 160], [330, 70, 120], [30, 108, 90], [280, 106, 170]].map(([x, y, l]) => stroke(`M${x} ${y}q${l / 2} -7 ${l} 0`, "#a5774a", 4)).join("")}`,
+    darkWood: `${fill(512, 128, "#4a2b30")}${[0, 43, 86].map((y) => stroke(`M0 ${y}H512`, "#1e0f14", 6)).join("")}${[[40, 20, 130], [250, 24, 90], [120, 64, 160], [330, 70, 120], [30, 108, 90], [280, 106, 170]].map(([x, y, l]) => stroke(`M${x} ${y}q${l / 2} -7 ${l} 0`, "#6b3f43", 4)).join("")}`,
+  };
+}
 function pictures() {
   const h = heightOn("cup"), b = heightOn("blood_cup");
   const porcelainOut = [
@@ -195,6 +272,7 @@ function pictures() {
     bloodIn: `<rect width="1024" height="128" fill="#251a22"/><rect y="17" width="1024" height="5" fill="${FLATS.red}"/>`,
     saucer: `<rect width="256" height="256" fill="${FLATS.porcelain}"/>${circle(0.0545, "#8f7fd4", 17)}${circle(0.0598, FLATS.goldDeep, 3)}${circle(0.0492, FLATS.goldDeep, 3)}${Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * TAU; return dotAt(128 + 0.0545 * 1984 * cos(a), 128 + 0.0545 * 1984 * sin(a), 3.5, "#f6f2ff"); }).join("")}${circle(0.026, FLATS.goldDeep, 3)}`,
     bloodSaucer: `<rect width="256" height="256" fill="${black}"/><g fill="none" stroke="${FLATS.red}" stroke-width="5">${`<path d="M${Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * TAU - PI / 2, r = 0.054 * 1984; return `${128 + r * cos(a)} ${128 + r * sin(a)}`; }).join("L")}Z"/>`}</g>${circle(0.027, FLATS.silverDeep, 3)}`,
+    ...otherPictures(),
     tea: teaArt("#c4713a", "#8a431f", "#eba45c", "#fff0d2"),
     bloodTea: teaArt("#8e0f26", "#4a0512", "#c4223a", "#ffc4ca"),
   };
@@ -206,6 +284,7 @@ const made = (name, how, shade, outline, outlineColour) => look(name, 0, { made:
 const LOOKS = [
   made("porcelain", "cloth", "#c3b9e2", 0.00045, "#4b3a72"), made("gold", "metal", "#b4793c", 0.0003, "#5c3814"), made("tea", "eye", "#ffffff", 0),
   made("lacquer", "cloth", "#1a1119", 0.0005, "#0b0408"), made("silver", "metal", "#8389b0", 0.0003, "#2a2c46"),
+  made("cloth", "cloth", "#b9aede", 0.00055, "#3b2d68"), made("dark", "cloth", "#6a4a62", 0.0006, "#12060c"), made("ink", "eye", "#ffffff", 0),
 ];
 /** `objects`: name -> [[material, part]], each a node of its own. */
 function write(file, objects, picture) {
@@ -243,8 +322,211 @@ function write(file, objects, picture) {
   console.log(`${path.basename(file)}: ${(fs.statSync(file).size / 1024).toFixed(0)} KB, ${meshes.length} objects, ${triangles} triangles, paint ${(picture.length / 1024).toFixed(0)} KB`);
 }
 
+// ---------------------------------------------------------------- what else she holds
+/** Ear cups and a band over her head; the origin is between her ears. */
+function headphones() {
+  const arc = (rx, ry, from, to, n = 24) => Array.from({ length: n + 1 }, (_, i) => { const a = ((from + ((to - from) * i) / n) * PI) / 180; return [rx * cos(a), ry * sin(a), 0]; });
+  const cup = (s) => moved([
+    ["porcelain", move(lathe([[0.0001, -0.013], [0.028, -0.013], [0.037, -0.006], [0.037, 0.006], [0.031, 0.012], [0.02, 0.014]], { uv: () => flat("porcelain") }), [0, 0, 0], [0, 0, -90])],
+    ["cloth", move(rod(ring(0.025, -0.014), () => 0.0085, flat("violet"), 10), [0, 0, 0], [0, 0, -90])],
+    ...moved(puck(0.022, 0.006, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0.016, 0, 0], [0, 90, 0]),
+    ["gold", move(rod(ring(0.0372, 0), () => 0.0016, flat("gold"), 8), [0, 0, 0], [0, 0, -90])],
+  ].map(([m, p]) => [m, move(p, [0, 0, 0], [0, s < 0 ? 180 : 0, 0])]), [s * 0.119, 0, 0]);
+  return [["porcelain", rod(arc(0.117, 0.132, 6, 174), () => 0.0065, flat("porcelain"), 10)], ["gold", rod(arc(0.1235, 0.1385, 34, 146), () => 0.0022, flat("gold"), 8)], ...cup(1), ...cup(-1)];
+}
+function bloodHeadphones() {
+  const arc = (rx, ry, from, to, n = 24) => Array.from({ length: n + 1 }, (_, i) => { const a = ((from + ((to - from) * i) / n) * PI) / 180; return [rx * cos(a), ry * sin(a), 0]; });
+  const hex = (a) => cos(PI / 6) / cos((((a % (PI / 3)) + PI / 3) % (PI / 3)) - PI / 6);
+  const cup = (s) => moved([
+    ["lacquer", move(lathe([[0.0001, -0.013], [0.028, -0.013], [0.039, -0.006], [0.039, 0.006], [0.031, 0.013], [0.02, 0.015]], { uv: () => flat("lacquer"), spread: hex }), [0, 0, 0], [0, 0, -90])],
+    ["dark", move(rod(ring(0.025, -0.014), () => 0.0085, flat("wine"), 10), [0, 0, 0], [0, 0, -90])],
+    ...moved(puck(0.022, 0.006, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0.017, 0, 0], [0, 90, 0]),
+    ["silver", move(rod(ring(0.0395, 0, { spread: hex, steps: 48 }), () => 0.0016, flat("silver"), 8), [0, 0, 0], [0, 0, -90])],
+  ].map(([m, p]) => [m, move(p, [0, 0, 0], [0, s < 0 ? 180 : 0, 0])]), [s * 0.119, 0, 0]);
+  const thorn = (deg, long) => { const a = (deg * PI) / 180, at = [0.119 * cos(a), 0.134 * sin(a), 0], out = unit([cos(a) / 0.119, sin(a) / 0.134, 0]); return ["silver", rod([at, add(at, mul(out, long * 0.55)), add(at, mul(out, long))], (t) => 0.0042 * (1 - t) + 0.0003, flat("silver"), 8)]; };
+  return [["lacquer", rod(arc(0.117, 0.132, 6, 174), () => 0.006, flat("lacquer"), 10)], ...[[68, 0.022], [81, 0.014], [112, 0.018]].map(([a, l]) => thorn(a, l)), ...cup(1), ...cup(-1)];
+}
+/** Open in her hands: +z is its cover, away from her; the spine is upright through the origin. */
+function book({ cover, coverColour, edge, place, wide, high, thick, corners }) {
+  const leaf = (s) => moved([
+    [cover, block([wide, high, 0.0045], 0.002, (a, side) => (a === 2 && side === 1 ? place : flat(coverColour)))],
+    ["porcelain", move(block([wide - 0.007, high - 0.008, thick], 0.0025, (a, side) => (a === 2 && side === -1 ? "page" : flat("cream"))), [-s * 0.002, 0, -0.0022 - thick / 2])],
+    ...[1, -1].map((y) => [corners, move(block([0.013, 0.013, 0.0062], 0.002, solid(edge)), [s * (wide / 2 - 0.0055), y * (high / 2 - 0.0055), 0])]),
+  ], [0, 0, 0], [0, 0, 0]).map(([m, p]) => [m, move(move(p, [s * (wide / 2 + 0.001), 0, 0]), [0, 0, 0], [0, s * 17, 0])]);
+  return [...leaf(1), ...leaf(-1), [cover, rod([[0, -high / 2, 0.001], [0, 0, 0.0015], [0, high / 2, 0.001]], () => 0.0055, flat(coverColour), 8)]];
+}
+const ribbon = (points, wide, colour, material = "cloth") => [material, rod(points, () => wide, flat(colour), 8)];
+/** A bow of two loops and two tails lying on a lid at height `y`. */
+const bowOn = (y, colour, material, size = 1) => [
+  ...[1, -1].map((s) => ribbon([[0, y, 0], [s * 0.02, y + 0.022, 0.004], [s * 0.043, y + 0.024, 0.004], [s * 0.046, y + 0.01, 0.006], [s * 0.026, y + 0.004, 0.006], [0, y + 0.002, 0]].map((p) => [p[0] * size, y + (p[1] - y) * size, p[2] * size]), 0.0048 * size, colour, material)),
+  ...[1, -1].map((s) => ribbon([[0, y + 0.002, 0.004], [s * 0.02, y + 0.004, 0.035], [s * 0.034, y - 0.004, 0.06], [s * 0.038, y - 0.022, 0.066]], 0.004 * size, colour, material)),
+  [material, move(block([0.018, 0.015, 0.018], 0.007, solid(colour)), [0, y + 0.004, 0])],
+];
+function gift() {
+  return [
+    ["porcelain", block([0.128, 0.082, 0.1], 0.006, solid("porcelain"))],
+    ["porcelain", move(block([0.14, 0.026, 0.112], 0.005, faced("lid", "porcelain", 1, 1)), [0, 0.046, 0])],
+    ["cloth", block([0.022, 0.0832, 0.1016], 0.001, solid("violet"))], ["cloth", block([0.1296, 0.0832, 0.02], 0.001, solid("violet"))],
+    ["cloth", move(block([0.023, 0.0278, 0.1136], 0.001, solid("violet")), [0, 0.046, 0])], ["cloth", move(block([0.1416, 0.0278, 0.021], 0.001, solid("violet")), [0, 0.046, 0])],
+    ["gold", move(rod([[-0.0705, 0, 0.0565], [0, 0, 0.0568], [0.0705, 0, 0.0565]], () => 0.0012, flat("gold"), 6), [0, 0.033, 0])],
+    ...bowOn(0.06, "violet", "cloth"),
+  ];
+}
+/** A six-sided box tied with red. */
+function bloodGift() {
+  const hex = (a) => cos(PI / 6) / cos((((a % (PI / 3)) + PI / 3) % (PI / 3)) - PI / 6);
+  const drum = (r, low, high, place) => [
+    lathe([[0.0001, low], [r - 0.004, low], [r, low + 0.004], [r, high - 0.004], [r - 0.004, high]], { spread: hex, around: 48, uv: () => flat("lacquer") }),
+    lathe([[r - 0.004, high], [r * 0.6, high], [r * 0.3, high], [0.0001, high]], { spread: hex, around: 48, uv: (x, _, z) => (place ? uvIn(place, 0.5 + x / (2 * r), 0.5 + z / (2 * r)) : flat("lacquer")) }),
+  ];
+  return [
+    ["lacquer", joined(drum(0.068, -0.045, 0.036))], ["lacquer", joined(drum(0.074, 0.032, 0.06, "bloodLid"))],
+    ...[0, 1, 2].map((k) => ["dark", move(block([0.015, 0.003, 0.131], 0.001, solid("red")), [0, 0.0605 - k * 0.0001, 0], [0, k * 60, 0])]),
+    ...[0, 1, 2, 3, 4, 5].map((k) => ["dark", move(move(block([0.013, 0.076, 0.003], 0.001, solid("red")), [0, -0.0045, 0.0598]), [0, 0, 0], [0, k * 60, 0])]),
+    ...[0, 1, 2, 3, 4, 5].map((k) => ["silver", move(rod([[0, -0.044, 0.0682], [0, -0.006, 0.0682], [0, 0.031, 0.0682]], () => 0.0017, flat("silver"), 6), [0, 0, 0], [0, k * 60 + 30, 0])]),
+    ["silver", rod(ring(0.0682, -0.043, { spread: hex, steps: 48 }), () => 0.0017, flat("silver"), 6)],
+    ["silver", rod(ring(0.0742, 0.033, { spread: hex, steps: 48 }), () => 0.0015, flat("silver"), 6)],
+    ...bowOn(0.061, "red", "dark"),
+  ];
+}
+/** A small chest of pale wood with gold at its corners. */
+function chest() {
+  const [w, h, d] = [0.25, 0.15, 0.15];
+  return [
+    ["porcelain", block([w, h, d], 0.008, () => "wood")],
+    ...[1, -1].map((s) => ["gold", move(block([0.017, h + 0.004, d + 0.004], 0.003, solid("gold")), [s * 0.078, 0, 0])]),
+    ...[1, -1].flatMap((x) => [1, -1].flatMap((y) => [1, -1].map((z) => ["gold", move(block([0.026, 0.026, 0.026], 0.005, solid("gold")), [x * (w / 2 - 0.009), y * (h / 2 - 0.009), z * (d / 2 - 0.009)])]))),
+    ["gold", move(block([w + 0.004, 0.008, d + 0.004], 0.002, solid("goldDeep")), [0, 0.032, 0])],
+    ...moved(puck(0.021, 0.007, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0, 0.022, d / 2 + 0.003]),
+  ];
+}
+/** A dark coffer with a round lid and bands of iron. */
+function coffer() {
+  const [w, h, d] = [0.24, 0.11, 0.14];
+  const lid = (long, r, colour) => move(lathe([[0.0001, -long / 2], [r - 0.004, -long / 2], [r, -long / 2 + 0.004], [r, long / 2 - 0.004], [r - 0.004, long / 2], [0.0001, long / 2]], { uv: (x, y) => (colour ? flat(colour) : uvIn("darkWood", 0.5 + y / long, 0.5 + x / (3 * r))) }), [0, 0, 0], [0, 0, -90]);
+  return [
+    ["lacquer", move(block([w, h, d], 0.006, () => "darkWood"), [0, -0.022, 0])],
+    ["lacquer", move(lid(w, d / 2 - 0.002), [0, 0.033, 0])],
+    ...[1, -1, 0].flatMap((s) => [["silver", move(lid(0.012, d / 2 + 0.001, "silverDeep"), [s * 0.094, 0.033, 0])], ["silver", move(block([0.012, h + 0.003, d + 0.003], 0.002, solid("silverDeep")), [s * 0.094, -0.022, 0])]]),
+    ["silver", move(block([w + 0.004, 0.01, d + 0.004], 0.002, solid("silver")), [0, 0.033, 0])],
+    ...moved(puck(0.021, 0.007, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0, 0.018, d / 2 + 0.004]),
+  ];
+}
+/** A closed notebook she writes in: +y of it is the written page, the origin under its middle. */
+function notebook({ cover, colour, edge, clasp, line }) {
+  const frame = [[-0.038, -0.054], [0.04, -0.054], [0.04, 0.054], [-0.038, 0.054], [-0.038, -0.054]].flatMap((p, i, all) => (i ? [[(all[i - 1][0] + p[0]) / 2, -0.0004, (all[i - 1][1] + p[1]) / 2], [p[0], -0.0004, p[1]]] : [[p[0], -0.0004, p[1]]]));
+  return [
+    [clasp, rod(frame, () => 0.0015, flat(line), 6)],
+    [cover, move(block([0.104, 0.005, 0.134], 0.002, solid(colour)), [0, 0.0025, 0])],
+    ["porcelain", move(block([0.096, 0.008, 0.126], 0.0015, (a, s) => (a === 1 && s === 1 ? "page" : flat("cream"))), [0, 0.009, 0])],
+    [cover, rod([[-0.052, 0.008, -0.067], [-0.052, 0.008, 0], [-0.052, 0.008, 0.067]], () => 0.0066, flat(colour), 8)],
+    ...[1, -1].map((z) => [clasp, move(block([0.014, 0.0062, 0.014], 0.002, solid(edge)), [0.0455, 0.0025, z * 0.0605])]),
+    ...[-0.04, 0, 0.04].map((z) => [clasp, rod([[-0.0595, 0.004, z], [-0.0585, 0.0145, z], [-0.05, 0.0152, z]], () => 0.0013, flat(edge), 6)]),
+  ];
+}
+/** The nib is at the origin; it rises along +y. */
+const pen = () => [
+  ["gold", rod([[0, 0, 0], [0, 0.009, 0], [0, 0.017, 0]], (t) => 0.0006 + 0.0036 * t, flat("gold"), 8)],
+  ["porcelain", rod([[0, 0.018, 0], [0, 0.05, 0], [0, 0.095, 0]], () => 0.0048, flat("porcelain"), 10)],
+  ["cloth", rod([[0, 0.096, 0], [0, 0.122, 0], [0, 0.148, 0]], (t) => 0.0054 - 0.0012 * t, flat("violet"), 10)],
+  // A small star of ice in gold at its end.
+  ...[0, 60, 120].map((a) => ["gold", move(rod([[0, -0.011, 0], [0, 0, 0], [0, 0.011, 0]], (t) => 0.0006 + 0.0016 * sin(PI * t), flat("gold"), 6), [0, 0.158, 0], [0, 0, a])]),
+  ...[0.019, 0.096].map((y) => ["gold", rod(ring(0.005, y, { steps: 16 }), () => 0.0012, flat("gold"), 6)]),
+  ["gold", rod([[0.0048, 0.145, 0], [0.0068, 0.125, 0], [0.0068, 0.1, 0]], () => 0.0011, flat("gold"), 6)],
+];
+/** A black quill: a shaft of red and a blade of feather on each side of it. */
+function quill() {
+  const spine = (t) => [0.008 * t * t, 0.014 + 0.128 * t, 0];
+  const vane = (s) => { const n = 18, part = grid(n, 3, (u, v) => { const wide = 0.015 * sin(PI * clamp((u - 0.14) / 0.86)) ** 0.7 * (s > 0 ? 1 : 0.72) * (1 - 0.3 * Math.max(0, sin(u * 34)) ** 8), p = spine(u); return [[p[0] + s * wide * v, p[1] - wide * v * 0.55, -0.001 * v], [0, 0, 1], flat("wine")]; }); return part; };
+  const both = (part) => joined([move(part, [0, 0, 0.0007]), { ...move(part, [0, 0, -0.0007]), nor: part.nor.map((n) => mul(n, -1)), idx: part.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) }]);
+  return [
+    ["silver", rod([[0, 0, 0], [0, 0.009, 0], [0, 0.016, 0]], (t) => 0.0006 + 0.0028 * t, flat("silver"), 8)],
+    ["dark", rod(Array.from({ length: 9 }, (_, i) => spine(i / 8)), (t) => 0.0028 * (1 - t) + 0.0007, flat("red"), 8)],
+    ["dark", both(vane(1))], ["dark", both(vane(-1))],
+  ];
+}
+/** +z is its back, away from her ear; the origin in its middle. */
+function phone() {
+  return [
+    ["porcelain", block([0.064, 0.132, 0.0095], 0.0085, faced("phone", "porcelain"))],
+    ["ink", move(block([0.055, 0.118, 0.001], 0.0005, solid("screen")), [0, 0, -0.0048])],
+    ["gold", rod([[0.032, -0.056, 0], [0.032, 0, 0], [0.032, 0.056, 0]], () => 0.0017, flat("gold"), 8)],
+    ...moved(puck(0.0095, 0.003, { face: flat("screen"), back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.015, 0.046, 0.0058]),
+    ["ink", move(glint(0.0055, 100, 165, 0.0009), [-0.015, 0.046, 0.0078])],
+    ["gold", rod([[-0.024, -0.064, 0], [-0.038, -0.078, 0], [-0.041, -0.094, 0]], () => 0.0008, flat("gold"), 6)],
+    ...moved(puck(0.01, 0.004, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.041, -0.104, 0]),
+  ];
+}
+/** Black, its corners cut, with a drop of red on a chain. */
+function bloodPhone() {
+  const w = 0.032, h = 0.067, c = 0.013, outline = [[-w, -h + c], [-w + c, -h], [w - c, -h], [w, -h + c], [w, h - c], [w - c, h], [-w + c, h], [-w, h - c], [-w, -h + c]];
+  return [
+    ["lacquer", prism(outline.slice(0, -1), 0.0095, "bloodPhone", "lacquer")],
+    ["ink", move(block([0.052, 0.11, 0.001], 0.0005, solid("screen")), [0, 0, -0.0049])],
+    ["silver", rod(outline.map(([x, y]) => [x, y, 0.0048]), () => 0.0013, flat("silver"), 6)],
+    ["silver", rod([[-0.022, -0.065, 0], [-0.036, -0.08, 0], [-0.039, -0.094, 0]], () => 0.0008, flat("silver"), 6)],
+    ["dark", rod([[-0.039, -0.094, 0], [-0.0392, -0.106, 0], [-0.039, -0.116, 0]], (t) => 0.001 + 0.0065 * sin(PI * clamp(t * 0.8)) * (0.3 + t), flat("red"), 10)],
+  ];
+}
+/** A convex outline drawn out to `thick`, its front with a picture. */
+function prism(outline, thick, place, colour) {
+  const t = thick / 2, xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1]), [left, low, wide, tall] = [min(...xs), min(...ys), max(...xs) - min(...xs), max(...ys) - min(...ys)];
+  const n = outline.length, ring = (i) => outline[((i % n) + n) % n];
+  const cap = (z) => { const part = grid(n, 1, (u, v) => { const [x, y] = ring(Math.round(u * n)); return [[x * (1 - v), y * (1 - v), z], [0, 0, z], z > 0 ? uvIn(place, (x * (1 - v) - left) / wide, 1 - (y * (1 - v) - low) / tall) : flat(colour)]; }); return part; };
+  const out = (i) => unit([ring(i)[0], ring(i)[1], 0]);
+  const wall = grid(n, 1, (u, v) => { const i = Math.round(u * n); return [[...ring(i), lerp(-t, t, v)], out(i), flat(colour)]; });
+  return joined([cap(t), cap(-t), wall]);
+}
+/** A reading glass: the glass itself is only its light. The origin is in the middle of the glass. */
+function lens({ metal, handle, handleColour, spread, spikes }) {
+  const circle = ring(0.047, 0, { spread, steps: 48 }).map(([x, , z]) => [x, z, 0]);
+  return [
+    [metal, rod(circle, () => 0.0052, flat(metal), 10)], [metal, rod(circle.map(([x, y]) => [x * 1.13, y * 1.13, 0]), () => 0.0016, flat(metal), 6)],
+    ["ink", glint(0.036, 108, 162, 0.0017)], ["ink", glint(0.036, 172, 188, 0.0014)], ["ink", glint(0.034, -48, -24, 0.0012)],
+    [metal, rod([[0, -0.05, 0], [0, -0.058, 0], [0, -0.066, 0]], () => 0.0072, flat(metal), 10)],
+    [handle, rod([[0, -0.067, 0], [0, -0.103, 0], [0, -0.142, 0]], (t) => 0.0064 + 0.0014 * sin(PI * t), flat(handleColour), 12)],
+    [metal, rod([[0, -0.142, 0], [0, -0.148, 0], [0, -0.154, 0]], (t) => 0.0078 - 0.004 * t, flat(metal), 10)],
+    ...(spikes ? [1, -1].map((s) => [metal, rod([[s * 0.008, -0.062, 0], [s * 0.02, -0.058, 0], [s * 0.029, -0.047, 0]], (t) => 0.0042 * (1 - t) + 0.0003, flat(metal), 8)]) : []),
+  ];
+}
+/** A pocket watch, open, its chain below; +z is its face. */
+function watch({ metal, face, inside, spread }) {
+  return [
+    ...puck(0.031, 0.012, { face, back: flat(metal), rim: { material: metal, face: "porcelain" }, spread }),
+    [metal, move(rod(ring(0.031, 0, { spread, steps: 48 }), () => 0.0032, flat(metal), 8), [0, 0, 0.0045], [90, 0, 0])],
+    [metal, rod([[0, 0.032, 0], [0, 0.038, 0], [0, 0.043, 0]], () => 0.0045, flat(metal), 8)],
+    [metal, move(rod(ring(0.0075, 0, { steps: 20 }), () => 0.0014, flat(metal), 6), [0, 0.05, 0], [90, 0, 0])],
+    [metal, rod([[0.006, 0.052, 0], [0.028, 0.05, -0.004], [0.042, 0.026, -0.008], [0.047, -0.012, -0.01], [0.04, -0.05, -0.012]], () => 0.0012, flat(metal), 6)],
+    // The lid, swung open to the far side of her thumb.
+    ...moved(puck(0.031, 0.005, { face: inside, back: flat(metal), rim: { material: metal }, spread }), [-0.057, 0.004, 0.006], [0, 36, 0]),
+  ];
+}
+/** A card of thick paper, its picture toward him. */
+const card = (place, colour, edge) => [
+  ["porcelain", block([0.078, 0.108, 0.0028], 0.0013, (a, s) => (a === 2 ? place : flat(colour)))],
+  [edge === "gold" ? "gold" : "silver", rod([[-0.037, -0.052, 0], [0.037, -0.052, 0], [0.037, 0.052, 0], [-0.037, 0.052, 0], [-0.037, -0.052, 0]].flatMap((p, i, all) => (i ? [all[i - 1].map((v, k) => (v + p[k]) / 2), p] : [p])), () => 0.0012, flat(edge), 6)],
+];
+/** A stack of them. */
+const deck = (place, colour, edge) => [
+  ["porcelain", block([0.078, 0.108, 0.017], 0.0022, (a, s) => (a === 2 && s === 1 ? place : flat(a === 2 ? colour : "cream")))],
+  ...[-0.006, 0, 0.006].map((z) => [edge === "gold" ? "gold" : "silver", rod([[-0.0395, -0.0545, z], [0, -0.0547, z], [0.0395, -0.0545, z]], () => 0.0007, flat(edge), 6)]),
+];
+/** A coin about +z. */
+const coin = (place, metal) => [...puck(0.024, 0.006, { face: place, back: flat(metal), rim: { material: metal, face: metal === "gold" ? "gold" : "silver" } }), [metal, rod(ring(0.023, 0, { steps: 32 }).map(([x, , z]) => [x, z, 0]), () => 0.0028, flat(metal), 8)]];
+
 write(path.join(MODELS, "objects.glb"), {
   cup: porcelain(), blood_cup: blackCup(),
   saucer: saucer("saucer", { material: "porcelain", rim: { material: "gold", wide: 0.0011, uv: flat("gold") }, place: "saucer" }),
   blood_saucer: saucer("blood_saucer", { material: "lacquer", rim: { material: "silver", wide: 0.0014, uv: flat("silver") }, place: "bloodSaucer", spread: octagon }),
+  headphones: headphones(), blood_headphones: bloodHeadphones(),
+  book: book({ cover: "cloth", coverColour: "violet", edge: "gold", corners: "gold", place: "cover", wide: 0.092, high: 0.124, thick: 0.009 }),
+  blood_book: book({ cover: "lacquer", coverColour: "lacquer", edge: "silver", corners: "silver", place: "bloodCover", wide: 0.084, high: 0.136, thick: 0.015 }),
+  gift: gift(), blood_gift: bloodGift(), crate: chest(), blood_crate: coffer(),
+  notebook: notebook({ cover: "cloth", colour: "violet", edge: "gold", clasp: "gold", line: "gold" }), blood_notebook: notebook({ cover: "lacquer", colour: "lacquer", edge: "silver", clasp: "silver", line: "red" }),
+  pen: pen(), blood_pen: quill(), phone: phone(), blood_phone: bloodPhone(),
+  lens: lens({ metal: "gold", handle: "porcelain", handleColour: "porcelain" }), blood_lens: lens({ metal: "silver", handle: "lacquer", handleColour: "lacquer", spread: octagon, spikes: true }),
+  watch: watch({ metal: "gold", face: "dial", inside: "ear" }), blood_watch: watch({ metal: "silver", face: "bloodDial", inside: "bloodEar", spread: octagon }),
+  card: card("card", "porcelain", "gold"), blood_card: card("bloodCard", "lacquer", "silver"),
+  deck: deck("card", "porcelain", "gold"), blood_deck: deck("bloodCard", "lacquer", "silver"),
+  ...Object.fromEntries(["", "_2", "_3", "_4", "_5"].flatMap((n) => [[`coin${n}`, coin("coin", "gold")], [`blood_coin${n}`, coin("bloodCoin", "silver")]])),
 }, await paint(pictures()));
