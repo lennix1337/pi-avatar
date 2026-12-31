@@ -420,10 +420,15 @@ export const sits = (seated) => ({
 
   // On her tummy along the top of the window, chin on her hands, boots in the air behind her.
   sit_prone: rest(["neutral", "happy", "teasing", "bored", "excited"], 0.7, () => {
-    const cup = hand("head", [0.07, -0.1, 0.07], [-0.1, 1, 0.12], [-1, 0.1, -0.3], [0.45, -1, 0.35]);
+    const cup = hand("head", [0.068, -0.122, 0.068], [-0.1, 1, 0.12], [-1, 0.1, -0.3], [0.45, -1, 0.35]);
     // Boots in the air: each shin has its own time, and now and then they stop crossed.
     const swing = { left: M.curve([[0, 62], [1.1, 104], [2.2, 66], [3.3, 108], [4.4, 70], [5.4, 96], [7, 92]], 8.8), right: M.curve([[0, 102], [1.2, 60], [2.3, 98], [3.4, 64], [4.6, 104], [5.6, 84], [7.2, 80]], 8.8) };
     const shin = (side, x, out, t) => { const a = swing[side](t), b = out * RAD; return { x: x + SHIN * sin(b), z: SIT.z + 0.013 - THIGH - SHIN * cos(a * RAD), air: SIT.y - 0.03 + SHIN * sin(a * RAD) * cos(b) - ANKLE, turn: 0, pitch: 90 + a * 0.62, pole: [x * 0.6, -1, -0.8] }; };
-    return seated(8.8, { hips: [[0, 80, 0, 0], [4.4, 80, 0, 2]], torso: [[0, -20, 2, 3], [2.2, -22, -3, -3], [4.4, -19, 3, 4], [6.6, -23, 0, 0]], look: [[0, -44, 0, 9], [2.2, -46, 3, -9], [4.4, -43, -3, 11], [6.6, -47, 5, -3]] }, { left: [[0, cup]], right: [[0, moved(cup, 0, 0.01)]], fingers: { left: [[0, "soft"]], right: [[0, "soft"]] }, feet: (t) => ({ left: shin("left", 0.09, 12, t), right: shin("right", -0.12, -9, t) }) });
+    const m = seated(8.8, { hips: [[0, 80, 0, 0], [4.4, 80, 0, 2]], torso: [[0, -20, 2, 3], [2.2, -22, -3, -3], [4.4, -19, 3, 4], [6.6, -23, 0, 0]], look: [[0, -44, -22, 9], [2.2, -46, -17, -9], [4.4, -43, -27, 11], [6.6, -47, -16, -3]] }, { left: [[0, cup]], right: [[0, moved(cup, 0, 0.01)]], fingers: { left: [[0, "soft"]], right: [[0, "soft"]] }, feet: (t) => ({ left: shin("left", 0.09, 12, t), right: shin("right", -0.12, -9, t) }) });
+    // Seen head on, all of her hides behind her face: she lies across the window, turned about a point under her chest.
+    const turn = M.deg(0, 40, 0), about = M.V(SIT.x, 0, SIT.z + 0.12);
+    m.p.forEach((p) => { p.sub(about).applyQuaternion(turn).add(about); });
+    for (const q of m.q.hips) q.premultiply(turn);
+    return M.continuous(m);
   }, { wide: true }),
 });
