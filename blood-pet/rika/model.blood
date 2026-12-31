@@ -123,6 +123,10 @@ pub struct NodeConstraint {
 @derive(Copy)
 pub enum Goes { Thigh, Knee, Seat }
 
+/// `node` turns as a thigh does; seated it goes with `knee`, the bone that draws her skirt along that thigh, from `off` of it.
+@derive(Copy)
+pub struct Wrap { pub node: u32, pub right: bool, pub knee: u32, pub off: rika.V3 }
+
 /// A skirt bone, the thigh it hangs from and how much of its lift it takes back.
 @derive(Copy)
 pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32, pub goes: Goes }
@@ -157,6 +161,8 @@ pub struct VrmModel {
     /// By their place in `rika.FACES`.
     pub expressions: Vec<Vec<ExpressionBind>>
     pub constraints: Vec<NodeConstraint>
+    /// The bones that carry what of a skirt lies around a thigh, and where each goes instead as she sits.
+    pub wraps: Vec<Wrap> = []
     /// The bones at the point of each elbow and in front of each knee: left arm, right arm, left leg, right leg.
     pub corners: [u32; 4] = [rika.NONE; 4]
     /// Her own file, without what she wears.
@@ -357,6 +363,13 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         }
         skirt.push(Skirt { node: i.to_u32(), right, fall, goes })
     }
+    let wraps: Vec<Wrap> = []
+    for side in ["L", "R"] {
+        let (under, knee) = ("Under_$side", "J_Sec_${side}_SkirtFront_01")
+        let (at, along): (u32, u32) = (std.u32.MAX, std.u32.MAX)
+        for i in 0..names.len() { if names[i] == under { at = i.to_u32() } else if names[i] == knee { along = i.to_u32() } }
+        if at != std.u32.MAX && along != std.u32.MAX { wraps.push(Wrap { node: at, right: side == "R", knee: along, off: stands(nodes, at).sub(stands(nodes, along)) }) }
+    }
     let hair = if rika.list(g.doc, "extensions", "VRMC_springBone") is .Some(s) { rika.Springs.read(s, nodes) } else { rika.Springs {} }
     let expressions = faces_of(g, vrm, count)
 
@@ -480,6 +493,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         expressions
         constraints
         corners
+        wraps
         names
         form
         skin: skin_of
@@ -690,6 +704,16 @@ priv fn skin(g: rika.Glb, v: std.json.Value, count: u64) -> VrmSkin fails { rika
         }
     }
     VrmSkin { room: std.num.max<u64>(joints.len(), 1), joints, inverse }
+}
+
+/// Where a bone stands at rest, in the file: her builders turn none of them.
+priv fn stands(nodes: [VrmNode], node: u32) -> rika.V3 {
+    let (i, at) = (node, rika.ZERO)
+    while i != rika.NONE {
+        at = at.add(nodes[i.to_u64()].at)
+        i = nodes[i.to_u64()].parent
+    }
+    at
 }
 
 priv fn constraint(body: std.json.Value, destination: u32, count: u64) -> Option<NodeConstraint> {
