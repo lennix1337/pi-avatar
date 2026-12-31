@@ -336,6 +336,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
     blender.set_faces(conv.emotions().to_owned())
     blender.free.set_rig(figure.rig)
     let seed: u32 = if start.headless { 7 } else { (std.perf.now_ns() % 1_000_000_000).to_u32() }
+    blender.toon = rika.toon.Toons.seeded(seed)
     let harness = rika.harness.HarnessWatcher.new(start.state_file)
     let _ = harness.poll()
     State {
@@ -442,6 +443,7 @@ priv fn State.gesture(mut s: State, lib: rika.motion.Library, name: str) {
 pub fn State.touch(mut s: State, lib: rika.motion.Library, moment: str) {
     if !s.pet.on_click() || s.conv.is_active() { return }
     if s.moments.touch(lib, moment, s.card.character) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
+    if s.moments.is_fed_up() { s.blender.toon.offer(rika.toon.RAGE, 0.5) }
 }
 
 /// The one of the crew that she looks at, in points of the frame: never so near her head that it would seem a caress.
@@ -953,7 +955,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
         snap = s.pet.snapshot()
         rika.companion.send_poke(w.net, .Pat)
     }
-    if s.delight.take_thanks() && !s.conv.is_active() { if s.moments.thank(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
+    if s.delight.take_thanks() && !s.conv.is_active() { s.blender.toon.offer(rika.toon.CAT, 0.35); if s.moments.thank(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
 
     let (target_pose, mood_expr, eyes_closed, harness_mood) = if mood is .Some(m) { (m.pose.clone(), m.expression.clone(), m.eyes_closed, Option<rika.harness.HarnessMood>.Some(m.mood)) } else { (snap.pose.clone(), snap.expression.clone(), snap.eyes_closed, Option<rika.harness.HarnessMood>.None) }
     let target_expression = if s.delight.happy_boost_sec > 0.0 { "happy" } else { mood_expr }
@@ -1047,6 +1049,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
     // Under his hand only her voice still changes her face.
     if s.delight.holds() && ((msg is .Gesture(_)) || (msg is .Emotion { .. }) && !s.conv.speaking()) { return }
     let is_state = msg is .State { .. }
+    if msg is .Emotion { kind, intensity } { s.blender.toon.feels(kind, intensity) }
     match msg {
         .Say { text, .. } => {
             s.card.said = text.clone()

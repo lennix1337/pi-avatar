@@ -214,6 +214,7 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
         s.play.chase.go(.Reel)
         s.play.stars = if seated { 2.4 } else { 4.4 }
         rika.play.feel(mut s, .Confused)
+        s.blender.toon.offer(rika.toon.DIZZY, 0.7)
         return rika.play.act_play(mut s, rika.moves.reel(round))
     }
     match stage {
@@ -257,6 +258,7 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
                 s.play.chase.held_at = if s.touches && !s.play.look.pressed { .Some(at) } else { .None }
                 s.play.chase.pull = 0.0
                 s.play.chase.go(.Kept)
+                s.blender.toon.offer(rika.toon.FERAL, 0.4)
                 rika.play.feel(mut s, .Excited)
                 rika.play.act_play(mut s, rika.moves.keep(side))
                 for i in 0..9u64 {

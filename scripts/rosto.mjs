@@ -38,20 +38,26 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
   return [x / 1000, y / 1000 + 1.3, pz + deep / 1000];
 };
 
+/** How wide half her face is at a height of the sample, in mm: the outermost skin in front of her ears. */
+function edgeOf(skin) {
+  const widest = Array.from({ length: 16 }, (_, k) => max(10, ...skin.pos.filter((p) => p[2] > 0.0 && abs(mm(p)[1] - (k * 4 - 16)) < 3.5).map((p) => abs(p[0] * 1000))));
+  return (y) => { const at = clamp((y + 16) / 4, 0, 14.999), k = floor(at); return lerp(widest[k], widest[k + 1], at - k); };
+}
 /**
  * What the sample leaves out of its shapes: next to nothing moves in its sad eye, and an open mouth stays as narrow as a calm one.
  * Gives how far a point of her calm face goes, in mm; `brow`: how far along her brow it is, from the nose, or nothing.
  */
-function acting(name, [x, y], brow) {
+function acting(name, [x, y], brow, edge) {
   const [side, out] = [sign(x) || 1, abs(x) - EYE[0]];
   if (brow !== undefined) return [0, { BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
   const eye = 1 - smooth(1.0, 1.7, hypot(out / 24, (y - EYE[1]) / 16));
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
-  // Her cheek takes it in little by little: over a short way the skin would fold over itself, and the fold shows as cracks beside her mouth.
+  // Her cheek takes it in little by little, down to nothing at the edge of her face: over a shorter way the skin would fold over itself, and the fold
+  // shows as cracks beside her mouth; past the edge it would square her jaw.
   const wide = { MTH_Joy: 0.75, MTH_Surprised: 0.40, MTH_A: 0.36, MTH_E: 0.28, MTH_I: 0.22, MTH_O: 0.22 }[name];
-  return wide ? [x * wide * (1 - smooth(7, 27, abs(y - 19))) * (1 - smooth(14, 66, abs(x))), 0] : [side * 0, 0];
+  return wide ? [x * 1.6 * wide * (1 - smooth(7, 27, abs(y - 19))) * max(0, 1 - abs(x) / edge(y)) ** 2, 0] : [side * 0, 0];
 }
 
 const OPENS = { MTH_Joy: 0.8, MTH_Surprised: 0.7, MTH_A: 0.45, MTH_O: 0.4, MTH_E: 0.3 };
@@ -65,6 +71,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const names = face.skin.targetNames;
   const calm = style.blend.map(([name, w]) => [names.indexOf(name), w]);
   const moved = reshape(style);
+  const edge = edgeOf(face.skin);
   // The iris is larger than the one of the sample: her lids cut it above and nearly touch it below.
   const grown = ([x, y, z]) => { const s = sign(x); const [px, py] = mm([x, y]); return [(s * (IRIS[0] + style.eye.apart + (abs(px) - IRIS[0]) * style.iris.wide)) / 1000, 1.3 + (IRIS[1] + style.iris.up + (py - IRIS[1]) * style.iris.high) / 1000, z + (depth(px, py) - 1.2) / 1000]; };
   for (const [name, p] of Object.entries(face)) {
@@ -77,7 +84,7 @@ export function shapeFace(B, style, extra = () => {}) {
     p.targets.forEach((t, k) => {
       const shape = names[k].replace("Fcl_", "");
       t.pos = t.pos.map((d, i) => {
-        const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
+        const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i], edge);
         // An open mouth of the sample is a slit: hers drops further, and her chin with it only a little.
         const [far, high] = [abs(mm(rest[i])[0]), mm(rest[i])[1]];
         const falls = d[1] < 0 ? smooth(-16, 13, high) * (1 - smooth(22, 40, far)) : 0;

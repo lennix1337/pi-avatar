@@ -11,10 +11,11 @@ import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as
 import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { cleavage, crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { topHair } from "./topo.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
+import { toons, toonPaint } from "./toon.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -119,6 +120,7 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
   }
   for (const [a, b, c] of shell) skin.idx.push(twin.get(a), twin.get(c), twin.get(b));
 }
+const TOON = toons(face, targetNames, HEAD);
 /** Draws the inside of her ears into the picture of her face: a shade in the hollow and the line of the fold, as they look from her side. */
 async function drawEars(picture) {
   const { skin } = face;
@@ -720,6 +722,7 @@ const SCALP = rgb("#d3cce1");
   });
   Object.assign(paint, await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP));
   paint.face = await drawEars(paint.face);
+  paint.toon = await toonPaint({ ink: "#33222f", iris: [FACE.iris.colours.dark, FACE.iris.colours.body, FACE.iris.colours.glow], skin: `rgb(${FLAT.map(Math.round)})`, fangs: 1 });
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
@@ -763,7 +766,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     ${cleavage("#f0b09c", "#dd8d79")}
-    ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
+    ${stocking(1)}${stocking(-1)}${kneeShade(NAVY.shade)}${garter(0)}${garter(1554)}
     ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
 }
 
@@ -954,6 +957,8 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
+  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, shade: "#f4d9d2" }),
+  toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
   face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
@@ -1010,7 +1015,7 @@ const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"),
     ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(TOON.skin, "toonSkin"), ...wear(TOON.ink, "toon"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),

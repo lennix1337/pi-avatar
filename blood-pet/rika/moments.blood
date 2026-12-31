@@ -167,6 +167,9 @@ pub fn Moments.touch(mut m: Moments, lib: rika.motion.Library, moment: str, who:
     m.pick(lib, if m.lists.lookup(hers).is_some() { hers } else { what })
 }
 
+/// He clicks on her over and over.
+pub fn Moments.is_fed_up(m: Moments) -> bool { m.touches == 5 }
+
 /// For when she lands.
 pub fn Moments.dropped(mut m: Moments) {
     m.alone = 0.0

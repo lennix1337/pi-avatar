@@ -8,10 +8,11 @@ import { topHair } from "./topo.mjs";
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { cleavage, crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
+import { toons, toonPaint } from "./toon.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
 if (!output) {
@@ -322,6 +323,7 @@ const FACE = {
   skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
+const TOON = toons(face, targetNames, HEAD);
 
 // ---------------------------------------------------------------- the coat
 const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
@@ -896,6 +898,7 @@ const FLAT = fair([253, 234, 226]);
   const both = (content) => `${content}<g transform="translate(1024 0) scale(-1 1)">${content}</g>`;
   const drawn = await paintFace({ face, rim: eyeRim }, FACE, skin, SKIN_CROP);
   Object.assign(paint, drawn);
+  paint.toon = await toonPaint({ ink: "#1f0c12", iris: [FACE.iris.colours.dark, FACE.iris.colours.body, FACE.iris.colours.glow], skin: `rgb(${FLAT.map(Math.round)})`, fangs: 2 });
   paint.hairTips = await png(sharp(svg(64, 256, `<defs>${linearGradient("t", [[0, "#fff"], [0.9, "#fff"], [1, "#222"]])}</defs><rect width="64" height="256" fill="url(#t)"/>`)).removeAlpha());
   paint.faceOutline = await png(sharp(await encode(await cut(B.image("Face_00", "_OutlineWidthTexture"), SKIN_CROP, 128, 128))).removeAlpha());
 }
@@ -913,10 +916,10 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   recolour(image, (p, x, y) => {
     const l = shade[i++ * 4] / 255;
     if (isLeg(x) && y >= 0.485) {
-      // One tone, a little lighter in front.
+      // One tone, a little lighter in front; the light narrows at her knee, so that thigh and shin read as two.
       const turn = ((x > 0.5 ? x : 1 - x) - 0.818) / 0.24;
       const middle = abs(cos(turn * 2 * PI)) ** 1.6;
-      return [...rgb(middle > 0.35 ? "#543e40" : "#3c2b2e"), 255];
+      return [...rgb(middle > 0.35 + 0.5 * Math.exp(-(((y - 0.708) / 0.022) ** 2)) ? "#543e40" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
     if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < (y < 0.27 ? 0.15 : 0.09))) return [...rgb("#1d1719"), 255];
@@ -926,7 +929,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
     return [...fair(p.slice(0, 3)), 255];
   });
   const seam = (x) => `${line(`M${x} 990V2048`, DEEP, 13)}${line(`M${x} 990V2048`, CRIMSON, 8)}`;
-  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${cleavage("#c98289", "#b9606c")}${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
+  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${cleavage("#c98289", "#b9606c")}${kneeShade("#3c2b2e")}${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
 }
 
 // ---- cloth
@@ -1106,6 +1109,8 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#e6d3dc", made: "eye" }),
+  toonSkin: material("ToonSkin", "toon", { made: "face", ...SKIN, shade: "#f1d2d0" }),
+  toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fae6e1", shade: "#f0c9c5", outline: 0.0009 }),
   face: material("Face", "face", { ...SKIN, shade: "#f1d2d0", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
@@ -1154,7 +1159,7 @@ const isHead = (p) => p.skin[0][0][0] === HEAD;
 const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(TOON.skin, "toonSkin"), ...wear(TOON.ink, "toon"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(visibleBody, BODY_CROP), "body"), ...wear(shirtFront, "shirt"), ...wear([band], "linen"), ...wear([...jabot, ...laceCuffs, hemLace, ...stops], "lace"), ...wear(coat.part, "coat"), ...wear(plumes, "plume"), ...wear(collar.outer, "collar"), ...wear(collar.inner, "collarLining"),

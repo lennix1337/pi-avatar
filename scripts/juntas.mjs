@@ -8,6 +8,8 @@ const J = (s, name) => `J_Bip_${s}_${name}`;
 const TIP = [0.004, 0.012];
 /** So much of the arm at both sides of the joint goes with it: the end of a bent elbow is a knuckle, not the point of a blade. */
 const BLUNT = 0.005;
+/** The same for a knee, whose outer side is in front: its corner is a kneecap, broad and flat. */
+const KNEE_BLUNT = 0.012;
 
 /**
  * The arms of the VRoid samples follow the textbook: hanging, the wrist is where the legs begin. She is drawn with shorter ones, about 0.8 of that on the
@@ -22,7 +24,7 @@ const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * cl
  */
 export const LOWERED = 0.052;
 const [HIP, KNEE, ANKLE] = [0.844, 0.501, 0.116];
-const ofLeg = (name) => /^(J_Bip_[LR]_(UpperLeg|LowerLeg)$|Knee_)/.test(name);
+const ofLeg = (name) => /^(J_Bip_[LR]_(UpperLeg|LowerLeg)$|Knee)/.test(name);
 const lowered = (share, [x, y, z]) => [x, y - share * LOWERED * clamp(y < KNEE ? (y - ANKLE) / (KNEE - ANKLE) : (HIP - y) / (HIP - KNEE)), z];
 const share = (skin, of) => skin.reduce((t, [name, w]) => t + (of(name) ? w : 0), 0);
 export const proportioned = (skin, p) => lowered(share(skin, ofLeg), drawnIn(share(skin, ofArm), p));
@@ -36,7 +38,8 @@ export const sampledBone = (name, at) => undone((q) => proportionedBone(name, q)
  * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.
  *
  * An arm turns along its whole length and bends only at its joints: `ArmSwing` and `ForeSwing` go where the limb points and do not turn with it,
- * `ArmHalf` and `ForeHalf` turn by half. `Elbow`, `ShoulderHalf` and `WristHalf` bend by half of what their joint does.
+ * `ArmHalf` and `ForeHalf` turn by half. `Elbow`, `Knee`, `ShoulderHalf` and `WristHalf` bend by half of what their joint does, and so do `ElbowTip` and
+ * `KneeTip`, which the pet also pushes out to where the corner of the bent limb is (`point_joints` in `rig.blood`).
  */
 export function joints(bones) {
   const does = {};
@@ -54,6 +57,7 @@ export function joints(bones) {
     bone(`ElbowTip_${s}`, J(s, "UpperArm"), add(elbow, [x * TIP[0], 0, TIP[1]]), half(`ForeSwing_${s}`));
     bone(`WristHalf_${s}`, J(s, "LowerArm"), wrist, half(J(s, "Hand")));
     bone(`Knee_${s}`, J(s, "UpperLeg"), knee, half(J(s, "LowerLeg")));
+    bone(`KneeTip_${s}`, J(s, "UpperLeg"), add(knee, [0, -TIP[0], -TIP[1]]), half(J(s, "LowerLeg")));
   }
   return does;
 }
@@ -89,11 +93,15 @@ export function jointed(bones, skin, [x, y, z]) {
       const hand = of([J(s, "Hand")]), turns = 2 * min(own, hand);
       if (turns > 0.02 && !of([`WristHalf_${s}`])) out = [...out.map(([n, w]) => [n, limb.includes(n) ? w * (1 - turns / 2 / own) : n === J(s, "Hand") ? w * (1 - turns / 2 / hand) : w]), [`WristHalf_${s}`, turns]];
     }
-    const leg = [J(s, "UpperLeg"), J(s, "LowerLeg"), `Knee_${s}`], stands = of(leg);
+    const leg = [J(s, "UpperLeg"), J(s, "LowerLeg"), `Knee_${s}`, `KneeTip_${s}`], stands = of(leg);
     if (stands && abs(y - knee[1]) < 0.09) {
-      const thick = hypot(x - knee[0], z - knee[2]), wide = clamp(thick * 1.15, 0.045, 0.075);
-      const share = between([[-knee[1] - wide, J(s, "UpperLeg")], [-knee[1], `Knee_${s}`], [-knee[1] + wide, J(s, "LowerLeg")]], -y);
-      swap(leg, share.map(([n, w]) => [n, w * stands]));
+      const thick = hypot(x - knee[0], z - knee[2]), wide = clamp(thick * 1.15, 0.045, 0.075), ahead = (z - knee[2]) / max(thick, 0.01);
+      // In front and at the sides, two straight lines to a corner; behind, thigh and calf keep their fill and cross in a tight crease.
+      const share = bend(between([
+        [-knee[1] - wide, J(s, "UpperLeg")], [-knee[1] - KNEE_BLUNT, `Knee_${s}`, true], [-knee[1] + KNEE_BLUNT, `Knee_${s}`, true], [-knee[1] + wide, J(s, "LowerLeg")],
+      ], -y), `Knee_${s}`, `KneeTip_${s}`, smooth(-0.1, 0.8, ahead));
+      const creased = between([[-knee[1] - KNEE_BLUNT, J(s, "UpperLeg"), true], [-knee[1] + KNEE_BLUNT, J(s, "LowerLeg")]], -y), behind = smooth(0.5, 1, -ahead);
+      swap(leg, mixSkins([[share, 1 - behind], [creased, behind]]).map(([n, w]) => [n, w * stands]));
     }
   }
   return mixSkins([[out.filter(([, w]) => w > 1e-5), 1]]);

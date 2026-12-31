@@ -89,6 +89,8 @@ const FEATURE: u64 = 13
 /// The first feature that is a mouth.
 const FEATURE_MOUTH: u64 = 12
 const EYE_JOY: u64 = FEATURE + 7
+/// The drawn faces of `toon.blood`, after all her features.
+const TOON: u64 = FEATURE + 21
 /// The sine of how far down she looks when her eyes begin to turn and when they have; and how much her brows and her eyes do.
 const BOWS: (f32, f32) = (0.20, 0.55)
 const EASED: (f32, f32) = (0.9, 1.6)
@@ -403,6 +405,8 @@ pub struct PoseBlender {
     priv acting: rika.motion.Acting = rika.motion.Acting {}
     /// What she makes up, over the clips.
     pub free: rika.free.Free = rika.free.Free.new()
+    /// The drawn faces that take the place of her own for a second.
+    pub toon: rika.toon.Toons = rika.toon.Toons.seeded(7)
     priv gestures_seen: u32 = 0
     /// The face on screen has the features of `FEATURES`; without them emotions use the five VRM expressions.
     /// Whoever shows a model sets it from `has_features`.
@@ -524,6 +528,7 @@ pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: Ble
     let dt_sec = std.f32.clamp(input.dt_sec, 0.0, 0.1)
     let dt_ms: f32 = dt_sec * 1000.0
     b.total_time_sec += dt_sec
+    b.toon.step(dt_sec)
 
     if input.target_pose != b.pose_name {
         let max_angle = max_pose_angular_delta(b.pose_current, b.all.or_idle(input.target_pose))
@@ -745,6 +750,8 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         if b.motion.pose(lib, added) is .Some(shown) {
             let done = shown
             b.free.apply(mut done)
+            let (back, shakes) = b.toon.jolt()
+            if back != 0.0 || shakes != 0.0 { done.turns[HEAD] = done.turns[HEAD].mul(rika.Q.about(rika.v3(1.0, 0.0, 0.0), -back)).mul(rika.Q.about(rika.v3(0.0, 0.0, 1.0), shakes)) }
             moved = .Some(done)
         }
     }
@@ -772,6 +779,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
 /// A caress makes her blush too.
 priv fn PoseBlender.mood(b: PoseBlender, live: bool, feels: bool) -> (f32, f32) {
     if !live { return (0.0, 0.0) }
+    if b.toon.worn() is .Some(one) { return (0.0, if one.0 == rika.toon.SHOCK { 1.0 } else if one.0 == rika.toon.RAGE { 0.6 } else { 0.0 }) }
     let clip = b.clip_face_weight
     let own: f32 = if feels { 1.0 - clip } else { 0.0 }
     (clamp01(std.f32.max(b.conv.blush * own + b.clip_face.blush * clip, b.caress.blush)), clamp01(b.conv.gloom * own + b.clip_face.gloom * clip))
@@ -865,6 +873,11 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool, b
     e.w[BLINK_LEFT] = acted[2]
     e.w[BLINK_RIGHT] = acted[3]
     shut_once(mut e, featured)
+    // Her own face rests under a drawn one.
+    if live && featured { if b.toon.worn() is .Some(one) {
+        e = rika.Face {}
+        e.w[TOON + one.0] = one.1
+    } }
     e
 }
 
