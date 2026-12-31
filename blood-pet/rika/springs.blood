@@ -476,7 +476,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         let out = turns[j.limb.to_u64()].turn(j.side)
                         let steep = std.f32.clamp((turns[j.limb.to_u64()].turn(v3(1.0, 0.0, 0.0)).y.abs() - 0.45) / 0.35, 0.0, 1.0)
                         let short = ARM_ROOM * steep * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
-                        if short > 0.0 { tip = tip.add(out.scale(short * (1.0 - solid.grips))) }
+                        if short > 0.0 { tip = tip.add(out.scale(short)) }
                         if solid.is_there {
                             let arm: u64 = if j.way > 0.0 { 0 } else { 1 }
                             tip = solid.wraps(tip, arm, out, j.radius + BETWEEN)
@@ -538,7 +538,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         // Standing, her hair hangs before that cloth as it was drawn; sitting, it lies on it.
                         if j.lean != NONE && runs.y < -0.8 { continue }
                         let short = j.over[n] * scale - tip.sub(cloth).dot(out)
-                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                        if short > 0.0 { tip = tip.add(out.scale(short * (1.0 - solid.grips))) }
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
