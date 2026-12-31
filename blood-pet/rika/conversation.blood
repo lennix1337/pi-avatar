@@ -100,7 +100,7 @@ pub struct ConvFrame {
     /// The part of `expr` that is not the emotion: brows that rise with the voice, a gesture's smile.
     pub accent: [f32; 5] = [0.0; 5]
     /// The emotion in the face's own features, in the order of `FEATURES`.
-    pub features: [f32; 39] = [0.0; 39]
+    pub features: [f32; 41] = [0.0; 41]
     /// Eyelid floor in 0..1 (half-lidded looks); blends with the automatic blink by `max`.
     pub lids: f32 = 0.0
     /// How much she blushes, and how much of the shade of her brow falls on her face.
@@ -191,12 +191,12 @@ pub fn EmotionProfiles.set(mut p: EmotionProfiles, kind: rika.protocol.EmotionKi
 }
 
 /// Brows, eyes and mouths that VRoid faces have apart from the five VRM expressions.
-pub const FEATURES: [str; 39] = [
+pub const FEATURES: [str; 41] = [
     "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised",
     "EYE_Angry", "EYE_Fun", "EYE_Joy", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Spread",
     "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Small", "MTH_Close", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised",
     // What only her own faces have: `rosto.mjs`, `boca.mjs` and `toon.mjs`.
-    "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "TON_Star", "TON_Spiral", "TON_Tears", "TON_Sweat", "TON_Vein", "TON_Flush", "MTH_Huge", "MTH_Skew", "BRW_One", "EYE_Odd",
+    "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "TON_Star", "TON_Spiral", "TON_Tears", "TON_Sweat", "TON_Vein", "TON_Flush", "MTH_Huge", "MTH_Skew", "BRW_One", "EYE_Odd", "MTH_Cry", "MTH_Gape",
 ]
 
 priv fn floats(v: std.json.Value, key: str, mut out: [f32]) -> bool {
@@ -218,11 +218,11 @@ priv fn float(v: std.json.Value, key: str, mut out: f32) -> bool {
 }
 
 /// By name in the file; a name this build does not know is left out.
-priv fn features(v: std.json.Value, mut out: [f32; 39]) -> bool {
+priv fn features(v: std.json.Value, mut out: [f32; 41]) -> bool {
     let .Some(named) = v.get_view("shapes") else { return true }
     let .Object { values, .. } = named else { return false }
     for i in 0..values.len() { if rika.protocol.single(values.get(i)) is .None { return false } }
-    for i in 0..39u64 {
+    for i in 0..41u64 {
         if named.get_view(FEATURES[i]) is .Some(it) { out[i] = rika.protocol.single(it) ?? 0.0 }
     }
     true
@@ -247,7 +247,7 @@ pub fn emotion_profiles(v: std.json.Value) -> Result<EmotionProfiles, str> {
 pub struct EmotionProfile {
     /// `happy, angry, sad, relaxed, surprised`, for a face that has only these.
     pub expr: [f32; 5] = [0.0; 5]
-    pub features: [f32; 39] = [0.0; 39]
+    pub features: [f32; 41] = [0.0; 41]
     pub lids: f32 = 0.0
     pub blush: f32 = 0.0
     pub gloom: f32 = 0.0
@@ -269,7 +269,7 @@ pub fn EmotionProfile.read(v: std.json.Value) -> Option<EmotionProfile> {
 /// What stays on her face for a while after the words: never a feature that at half strength looks broken.
 priv fn EmotionProfile.trace(p: EmotionProfile, k: f32) -> EmotionProfile {
     let out = p.scaled(k)
-    for i in 0..39u64 {
+    for i in 0..41u64 {
         let name = FEATURES[i]
         if name == "EYE_Joy" || name == "EYE_Joy_L" || name == "EYE_Spread" || name == "MTH_Surprised" || i > 20 { out.features[i] = 0.0 }
     }
@@ -279,7 +279,7 @@ priv fn EmotionProfile.trace(p: EmotionProfile, k: f32) -> EmotionProfile {
 priv fn EmotionProfile.scaled(p: EmotionProfile, k: f32) -> EmotionProfile {
     let out = p
     for i in 0..5u64 { out.expr[i] = p.expr[i] * k }
-    for i in 0..39u64 { out.features[i] = p.features[i] * k }
+    for i in 0..41u64 { out.features[i] = p.features[i] * k }
     for i in 0..3u64 { out.head[i] = p.head[i] * k }
     out.lids = p.lids * k
     out.blush = p.blush * k
@@ -292,7 +292,7 @@ priv fn EmotionProfile.scaled(p: EmotionProfile, k: f32) -> EmotionProfile {
 
 pub fn EmotionProfile.approach(mut p: EmotionProfile, goal: EmotionProfile, alpha: f32) {
     for i in 0..5u64 { p.expr[i] = rika.mix(p.expr[i], goal.expr[i], alpha) }
-    for i in 0..39u64 { p.features[i] = rika.mix(p.features[i], goal.features[i], alpha) }
+    for i in 0..41u64 { p.features[i] = rika.mix(p.features[i], goal.features[i], alpha) }
     for i in 0..3u64 { p.head[i] = rika.mix(p.head[i], goal.head[i], alpha) }
     p.lids = rika.mix(p.lids, goal.lids, alpha)
     // Colour comes and goes slower than a look.

@@ -61,7 +61,7 @@ function acting(name, [x, y], brow) {
 }
 
 /** Shapes that no VRoid face has: her iris shrinks or goes, her eye opens past what an eye can, her lower lid rises. The mouths are in `boca.mjs`. */
-const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew", "BRW_One", "EYE_Odd"].map((n) => `Fcl_${n}`);
+const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew", "BRW_One", "EYE_Odd", "MTH_Cry", "MTH_Gape"].map((n) => `Fcl_${n}`);
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {

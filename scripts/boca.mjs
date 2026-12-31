@@ -11,6 +11,8 @@ const SHAPES = {
   Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [1.4, -2.4, 0.2, 0],
   Yell: [3.4, -2.6, 4.2, 20.0, 0.7, (X) => 0.8 * cos(3 * PI * X) * (1 - X * X)], Wave: [0.6, -2.4, 0, 0, 0, (X) => 1.9 * sin(2.5 * PI * X) * (1 - X ** 6)],
   Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [9.5, -6.5, 5.2, 16.0, 0.62],
+  // Crying is a wide square that trembles, with its corners down; a fright is tall and slips to one side.
+  Cry: [12.5, -7.5, 6.5, 23.0, 0.95, (X) => (0.9 * cos(4 * PI * X) + 0.5 * sin(7 * X)) * (1 - X ** 4)], Gape: [2.6, -6.0, 8.5, 31.0, 0.42, (X) => 1.2 * X, -3.4],
   // On top of another: larger all over, and pulled to one side.
   Huge: [13.0, -0.4, 5.5, 14.0, 0.2], Skew: [0, 0, 0, 0, 0, (X) => 2.6 * X, 3.0],
 };
@@ -60,11 +62,11 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
     top.forEach(([x, y], c) => out.push([x, y + taper(c), 2.8], [x, y - taper(c), 2.8]));
     // The line below lies in the one above until she opens it, and then goes around: outwards, whichever way it turns.
     low.forEach(([x, y], c) => {
-      const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? 0.72 * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
+      const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? ({ Fcl_MTH_Huge: 0.4, Fcl_MTH_Cry: 1.55, Fcl_MTH_Gape: 1.55 }[name] ?? 0.95) * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
       out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.8], [x + (dy / l) * w, y - (dx / l) * w, 2.8]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
-    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + ({ Fcl_MTH_Huge: 2.4, Fcl_MTH_Teeth: 2.4, Fcl_MTH_Skew: 1.4, Fcl_MTH_Yell: 0.8 }[name] ?? 0)) / 1000]);
+    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + ({ Fcl_MTH_Huge: 2.4, Fcl_MTH_Teeth: 2.4, Fcl_MTH_Skew: 1.4, Fcl_MTH_Yell: 0.8, Fcl_MTH_Cry: 4.2, Fcl_MTH_Gape: 4.2 }[name] ?? 0)) / 1000]);
   };
   const pos = drawn([0, 0, 0, 0]), idx = [], sheet = (ROWS + 1) * (COLUMNS + 1);
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }

@@ -61,9 +61,9 @@ pub struct Dressed {
 
 /// A face as it was sent last, and how many of the frames in turn still have the one before.
 @derive(Copy)
-struct Shape { sig: [u32; 52], left: u32 }
+struct Shape { sig: [u32; 54], left: u32 }
 const FRAMES: u32 = 3
-priv fn unseen() -> Shape { Shape { sig: [std.u32.MAX; 52], left: FRAMES } }
+priv fn unseen() -> Shape { Shape { sig: [std.u32.MAX; 54], left: FRAMES } }
 
 /// What she is taking off, while the frost climbs.
 struct Before { model: rika.vrm.VrmModel, body: Dressed, frame: rika.vrm.RigFrame, shape: Shape }
@@ -299,10 +299,10 @@ priv fn Renderer.change_clothes(mut r: Renderer, mut w: rika.wardrobe.Wardrobe, 
 pub fn Renderer.bone(r: Renderer, name: str) -> Option<(rika.V3, rika.Q, f32)> { r.model.bone_frame(r.frame, name) }
 
 /// The matrices of a model, and its face when it changed: each of the frames in turn has its own.
-priv fn send(m: rika.vrm.VrmModel, body: u64, frame: rika.vrm.RigFrame, sig: [u32; 52], face: rika.Face, mut shape: Shape, mut morphed: Vec<rika.vrm.VrmVertex>) needs { rika.Host } {
+priv fn send(m: rika.vrm.VrmModel, body: u64, frame: rika.vrm.RigFrame, sig: [u32; 54], face: rika.Face, mut shape: Shape, mut morphed: Vec<rika.vrm.VrmVertex>) needs { rika.Host } {
     for i in 0..frame.skins.len() { let _ = rika.Host.skin(body, i.to_u32(), frame.skins[i]) }
     let same = true
-    for i in 0..52u64 { if sig[i] != shape.sig[i] { same = false } }
+    for i in 0..54u64 { if sig[i] != shape.sig[i] { same = false } }
     if !same {
         shape.sig = sig
         shape.left = FRAMES
@@ -391,8 +391,8 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     }
 
     // Update morphed face vertices only when expression or blink weights actually changed.
-    let sig: [u32; 52] = [0; 52]
-    for i in 0..52u64 { sig[i] = std.f32.round(std.f32.clamp(pose.expressions.w[i], 0.0, 1.5) * 1000.0).to_u32() }
+    let sig: [u32; 54] = [0; 54]
+    for i in 0..54u64 { sig[i] = std.f32.round(std.f32.clamp(pose.expressions.w[i], 0.0, 1.5) * 1000.0).to_u32() }
     send(r.model, r.body.body, r.frame, sig, pose.expressions, mut r.shape, mut r.morphed)
     let before: u64 = 0
     for b in mut r.before {

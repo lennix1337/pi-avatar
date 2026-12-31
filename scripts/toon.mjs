@@ -92,17 +92,18 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const run = (t0, t1, long, sway) => {
     const [a, b] = [arc(t0), arc(t1)], N = 34, sides = [[], []];
     for (let i = 0; i <= N; i++) {
-      const t = i / N, wide = lerp(b[0] - a[0], 3.2, t ** 1.3) + 1.7 * sin(t * 15), x = (a[0] + b[0]) / 2 + sway * sin(t * PI * 1.15) - 5.5 * t * t, y = lerp((a[1] + b[1]) / 2, a[1] + long, t);
-      sides[0].push([x - wide / 2, i ? y : a[1]]); sides[1].push([x + wide / 2, i ? y : b[1]]);
+      const t = i / N, wide = lerp(b[0] - a[0], 8.5, t ** 1.2) + 1.7 * sin(t * 15), x = (a[0] + b[0]) / 2 + sway * sin(t * PI * 1.15) - 5.5 * t * t, y = lerp((a[1] + b[1]) / 2, a[1] + long, t);
+      const near = clamp(1 - t * 5);
+      sides[0].push([x - wide / 2, lerp(y, a[1] + t * long, near)]); sides[1].push([x + wide / 2, lerp(y, b[1] + t * long, near)]);
     }
-    const end = sides[0].at(-1), foot = Array.from({ length: 7 }, (_, i) => { const w = (PI * (i + 1)) / 8; return [end[0] + 1.3 + 2.6 * cos(w), end[1] + 3.4 * sin(w)]; });
-    const path = `M${[...sides[0], ...foot.reverse(), ...sides[1].reverse()].map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L")}`;
+    const top = Array.from({ length: 9 }, (_, i) => arc(lerp(t0, t1, i / 8))), end = sides[0].at(-1), foot = Array.from({ length: 7 }, (_, i) => { const w = (PI * (i + 1)) / 8; return [(end[0] + sides[1].at(-1)[0]) / 2 + ((sides[1].at(-1)[0] - end[0]) / 2) * cos(w), end[1] + 5 * sin(w)]; });
+    const text = (l) => l.map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L"), round = [...sides[0], ...foot.reverse(), ...sides[1].reverse()], path = `M${text(round)}`;
     const light = (k, from, to, w) => stroke([0, 0.33, 0.66, 1].map((q) => { const n = Math.round(lerp(from, to, q) * N), l = sides[0][n], r = sides[1][N - n]; return [lerp(l[0], r[0], k), l[1]]; }), w, LIT);
-    return `<path d="${path}Z" fill="${WATER}"/><path d="${path}" fill="none" stroke="${ink}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>${light(0.30, 0.14, 0.72, 2.6)}${light(0.66, 0.10, 0.44, 1.5)}`;
+    return `<path d="M${text([...round, ...top.reverse()])}Z" fill="${WATER}"/><path d="${path}" fill="none" stroke="${ink}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>${light(0.30, 0.14, 0.72, 2.6)}${light(0.66, 0.10, 0.44, 1.5)}`;
   };
   const fly = (x, y, turn, k) => `<path transform="translate(${x} ${y}) rotate(${turn}) scale(${k})" d="M0 -5C.9 -2.4 2.6 -.8 2.6 1.4A2.6 2.6 0 0 1 -2.6 1.4C-2.6 -.8 -.9 -2.4 0 -5Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.15 / k}" stroke-linejoin="round"/>`;
-  const stream = `${run(0.34, 0.86, 47, 2.6)}${fly(x1 + 6.5, lid.at(-1)[1] - 7, 64, 1.35)}${fly(x1 + 5.5, lid.at(-1)[1] + 6, 100, 1.0)}${fly(x0 + 7, lid[0][1] + 26, 8, 0.95)}`;
-  const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="#fff" stroke="#fff" stroke-width="${3.6 / k}" stroke-linejoin="round"/><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
+  const stream = `${run(0.12, 0.94, 58, 2.4)}${fly(x1 + 6.5, lid.at(-1)[1] - 7, 64, 1.35)}`;
+  const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
   const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
   const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
   const hatch = Array.from({ length: 5 }, (_, i) => stroke([[36 + i * 5.2, -40.5 + (i % 2) * 0.8], [38.6 + i * 5.2, -47.5 + (i % 2) * 0.8]], 1.05, "#dd5f64", { opacity: 0.85 })).join("");
@@ -112,7 +113,7 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const drawn = {
     Tears: both(stream),
     Sweat: drop(66, -113, 2.3, -16),
-    Vein: `<g transform="translate(-52 -114) rotate(-9) scale(1.7)">${[4, 94, 184, 274].map((t) => arm(t, 5.0, "#fff")).join("")}${[4, 94, 184, 274].map((t) => arm(t, 4.0, ink)).join("")}${[4, 94, 184, 274].map((t) => arm(t, 2.7, "#d8304a")).join("")}</g>`,
+    Vein: `<g transform="translate(-52 -114) rotate(-9) scale(1.7)">${[4, 94, 184, 274].map((t) => arm(t, 4.0, ink)).join("")}${[4, 94, 184, 274].map((t) => arm(t, 2.7, "#d8304a")).join("")}</g>`,
     Flush: `<radialGradient id="fl"><stop offset="0" stop-color="${blush}" stop-opacity=".62"/><stop offset=".55" stop-color="${blush}" stop-opacity=".40"/><stop offset="1" stop-color="${blush}" stop-opacity="0"/></radialGradient>${both(`<ellipse cx="45" cy="-43" rx="25" ry="13.5" fill="url(#fl)"/>`)}<ellipse cx="0" cy="-41" rx="30" ry="9" fill="url(#fl)" fill-opacity=".28"/>${both(hatch)}`,
     // The light of her iris turned into a star: it glows into the colour around it.
     Star: `<radialGradient id="sg"><stop offset="0" stop-color="#ffd76a" stop-opacity=".95"/><stop offset=".6" stop-color="#ffb54a" stop-opacity=".55"/><stop offset="1" stop-color="#ffb54a" stop-opacity="0"/></radialGradient><radialGradient id="sf"><stop offset="0" stop-color="#fffef2"/><stop offset=".55" stop-color="#fff0a8"/><stop offset="1" stop-color="#ffc94f"/></radialGradient><ellipse cx="0" cy="0.6" rx="9.6" ry="11.8" fill="url(#sg)"/>${star(0, 0, 9.8, "#e88b32", 4)}${star(0, 0, 8.7, "url(#sf)", 4)}<circle cx="-4.6" cy="-6.2" r="1.7" fill="#fff"/>`,
