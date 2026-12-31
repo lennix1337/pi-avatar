@@ -101,7 +101,7 @@ float3 out_of(uint t, float scale, float3 p) {
     float3 way_out = one * (w.x - across * w.y) + two * (w.y + across * w.x) - along * rises;
     float l = length(way_out), much = deep / l;
     // From near the middle of an arm it would come out now on one side of it and now on the other.
-    much *= (1 - smoothstep(0.35, 0.75, deep / (deep + far))) * smoothstep(0, SHIELD_ENDS, min(up, ROWS - 1.001 - up));
+    much *= (1 - smoothstep(0.50, 0.85, deep / (deep + far))) * smoothstep(0, SHIELD_ENDS, min(up, ROWS - 1.001 - up));
     return turned(turn, way_out * (much * scale / l));
 }
 

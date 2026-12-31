@@ -15,7 +15,7 @@ pub const CHAIN: u64 = 4
 const ROOM: f32 = 0.0025
 /// How far in toward the middle of a tube a point can be and still come out, and from where on it stays: near the middle it would come out now on one side
 /// and now on the other. In between, less and less of it.
-const DEEP: (f32, f32) = (0.35, 0.75)
+const DEEP: (f32, f32) = (0.50, 0.85)
 /// Up to so deep, in metres, less and less of it, it goes out straight from the cloth; what is deeper goes away from the middle, which turns less.
 const STRAIGHT: f32 = 0.020
 /// How much of the way to where it hangs now what swings goes in a frame: a thread that comes into a row or leaves it does not jump.
