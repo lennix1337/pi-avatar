@@ -5,12 +5,12 @@
 // Everything is made here, in units of the creature's own height, and written in metres to models/familiar-<name>.glb.
 // Head and body are implicit surfaces, so limbs, muzzle and cheeks grow out of them without a seam; ears, tail, fur tufts and wings are
 // lofts. The pet (blood-pet/rika/familiar.blood) and the panel (web/src/bichinho.js) move the bones by their names.
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { add, clamp, cross, curve, dot, finish, lerp, mul, sheet, smooth, sub, unit } from "./pano.mjs";
 import { linear, linearGradient, materials, radialGradient, sharp } from "./vroid.mjs";
 import { ink } from "./enfeites.mjs";
+import { addView, writeGlb } from "./glb.mjs";
 
 const { PI, sin, cos, hypot, min, max, abs, floor, sqrt, sign, exp } = Math;
 const MODELS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "models");
@@ -184,17 +184,9 @@ const eyeArt = ({ rim, deep, body, light, pale }) => ({
 /** `bones`: name -> [parent, place]. `meshes`: [material, part]. All in units. */
 function write(name, bones, looks, meshes, picture) {
   const names = Object.keys(bones);
-  const views = [];
+  const state = { views: [], chunks: [], byteLength: 0 };
   const accessors = [];
-  const chunks = [];
-  let size = 0;
-  const view = (typed, target) => {
-    const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-    views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, ...(target && { target }) });
-    chunks.push(bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4));
-    size += bytes.length + chunks.at(-1).length;
-    return views.length - 1;
-  };
+  const view = (typed, target) => addView(state, typed, target);
   const put = (typed, componentType, type, count, more, target = 34962) => accessors.push({ bufferView: view(typed, target), componentType, count, type, ...more }) - 1;
   let [vertices, triangles] = [0, 0];
   const primitives = meshes.map(([material, m]) => {
@@ -218,17 +210,14 @@ function write(name, bones, looks, meshes, picture) {
   nodes.push({ name, mesh: 0, skin: 0 });
   const inverse = put(Float32Array.from(names.flatMap((bone) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(place(bone), -1), 1])), 5126, "MAT4", names.length, {}, undefined);
   const image = view(picture);
-  const json = Buffer.from(JSON.stringify({
+  const file = path.join(MODELS, `familiar-${name}.glb`);
+  const total = writeGlb(file, {
     asset: { version: "2.0", generator: "scripts/build-familiars.mjs" }, extensionsUsed: ["VRMC_materials_mtoon", "KHR_materials_unlit"], scene: 0, scenes: [{ nodes: [0, names.length] }],
     nodes, meshes: [{ name, primitives }], skins: [{ joints: names.map((_, i) => i), skeleton: 0, inverseBindMatrices: inverse }], materials: looks,
     images: [{ name: "coat", mimeType: "image/png", bufferView: image }], textures: [{ sampler: 0, source: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }],
-    accessors, bufferViews: views, buffers: [{ byteLength: size }],
-  }));
-  const text = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, " ")]);
-  const word = (...all) => { const b = Buffer.alloc(all.length * 4); all.forEach((x, i) => b.writeUInt32LE(x, i * 4)); return b; };
-  const file = path.join(MODELS, `familiar-${name}.glb`);
-  fs.writeFileSync(file, Buffer.concat([word(0x46546c67, 2, 28 + text.length + size, text.length, 0x4e4f534a), text, word(size, 0x004e4942), ...chunks]));
-  console.log(`${path.basename(file)}: ${(fs.statSync(file).size / 1024).toFixed(0)} KB, ${vertices} vertices, ${triangles} triangles, ${names.length} bones, paint ${(picture.length / 1024).toFixed(0)} KB`);
+    accessors, bufferViews: state.views, buffers: [{ byteLength: state.byteLength }],
+  }, state.chunks);
+  console.log(`${path.basename(file)}: ${(total / 1024).toFixed(0)} KB, ${vertices} vertices, ${triangles} triangles, ${names.length} bones, paint ${(picture.length / 1024).toFixed(0)} KB`);
 }
 const look = materials(() => ({ index: 0 }));
 /** The coat with all that is soft, metal, and what shines by itself. */

@@ -2,9 +2,9 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/vrm0-to-vrm1.mjs <in.vrm> <out.vrm> <name>
-import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { addView as appendView, readGlb, writeGlb } from "./glb.mjs";
 
 const [input, output, displayName] = process.argv.slice(2);
 if (!displayName) {
@@ -34,29 +34,13 @@ const OVERRIDES = {
   surprised: { overrideMouth: "blend" },
 };
 
-const glb = fs.readFileSync(input);
-if (glb.toString("latin1", 0, 4) !== "glTF") throw new Error("not a GLB file");
-const jsonLength = glb.readUInt32LE(12);
-const src = JSON.parse(glb.toString("utf8", 20, 20 + jsonLength));
-const bin = glb.subarray(28 + jsonLength);
+const { json: src, bin } = readGlb(input);
 const vrm0 = src.extensions?.VRM;
 if (!vrm0) throw new Error("not a VRM 0.x file");
 
-const views = [];
-const chunks = [];
+const state = { views: [], chunks: [], byteLength: 0 };
 const accessors = [];
-let binLength = 0;
-
-function addView(bytes, target) {
-  const padded = Buffer.alloc(Math.ceil(bytes.length / 4) * 4);
-  bytes.copy(padded);
-  views.push({ buffer: 0, byteOffset: binLength, byteLength: bytes.length, ...(target && { target }) });
-  chunks.push(padded);
-  binLength += padded.length;
-  return views.length - 1;
-}
-
-const bytesOf = (array) => Buffer.from(array.buffer, array.byteOffset, array.byteLength);
+const addView = (data, target) => appendView(state, data, target);
 
 function readAccessor(index) {
   const accessor = src.accessors[index];
@@ -120,25 +104,25 @@ function build(index, role) {
     const values = Float32Array.from(moved.flatMap((i) => [...data.subarray(i * 3, i * 3 + 3)]));
     accessor.sparse = {
       count: moved.length,
-      indices: { bufferView: addView(bytesOf(indices)), componentType: wide ? INT : SHORT },
-      values: { bufferView: addView(bytesOf(values)) },
+      indices: { bufferView: addView(indices), componentType: wide ? INT : SHORT },
+      values: { bufferView: addView(values) },
     };
     return accessor;
   }
   if (role === "indices") {
     const wide = data.reduce((a, b) => Math.max(a, b), 0) >= 65535;
     const packed = (wide ? Uint32Array : Uint16Array).from(data);
-    return { bufferView: addView(bytesOf(packed), 34963), componentType: wide ? INT : SHORT, count, type };
+    return { bufferView: addView(packed, 34963), componentType: wide ? INT : SHORT, count, type };
   }
   if (role === "IBM") {
     turnMatrices(data);
-    return { bufferView: addView(bytesOf(data)), componentType: FLOAT, count, type };
+    return { bufferView: addView(data), componentType: FLOAT, count, type };
   }
   if (role === "POSITION" || role === "NORMAL") turnVectors(data, 3);
   if (role === "TANGENT") turnVectors(data, 4);
   const packed = componentType === FLOAT ? data : Uint16Array.from(data);
   return {
-    bufferView: addView(bytesOf(packed), 34962),
+    bufferView: addView(packed, 34962),
     componentType: componentType === FLOAT ? FLOAT : SHORT,
     count,
     type,
@@ -376,25 +360,14 @@ const vrm1 = {
   expressions,
 };
 
-const json = Buffer.from(JSON.stringify({
+const totalBytes = writeGlb(output, {
   asset: { version: "2.0", generator: "pi-avatar vrm0-to-vrm1" },
   extensionsUsed: ["VRMC_vrm", "VRMC_springBone", "VRMC_materials_mtoon", "KHR_materials_unlit"],
   scene: src.scene ?? 0,
   scenes: src.scenes,
   nodes, meshes, skins, materials, textures, images, samplers, accessors,
-  bufferViews: views,
-  buffers: [{ byteLength: binLength }],
+  bufferViews: state.views,
+  buffers: [{ byteLength: state.byteLength }],
   extensions: { VRMC_vrm: vrm1, VRMC_springBone: { specVersion: "1.0", colliders, colliderGroups, springs } },
-}));
-const jsonChunk = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, " ")]);
-const header = Buffer.alloc(20);
-header.write("glTF", 0, "latin1");
-header.writeUInt32LE(2, 4);
-header.writeUInt32LE(28 + jsonChunk.length + binLength, 8);
-header.writeUInt32LE(jsonChunk.length, 12);
-header.write("JSON", 16, "latin1");
-const binHeader = Buffer.alloc(8);
-binHeader.writeUInt32LE(binLength, 0);
-binHeader.write("BIN\0", 4, "latin1");
-fs.writeFileSync(output, Buffer.concat([header, jsonChunk, binHeader, ...chunks]));
-console.log(`${output}: ${(fs.statSync(output).size / 1e6).toFixed(2)} MB, ${images.length} textures, ${springs.length} springs`);
+}, state.chunks);
+console.log(`${output}: ${(totalBytes / 1e6).toFixed(2)} MB, ${images.length} textures, ${springs.length} springs`);
