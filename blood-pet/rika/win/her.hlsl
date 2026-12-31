@@ -119,7 +119,9 @@ float sunk(float3 p, float3 side) {
     // From the line along the middle of each, to her left.
     float x0 = dot(p - a0 - d0 * clamp(t0, 0, 1.3), side) / size, x1 = dot(p - a1 - d1 * clamp(t1, 0, 1.3), side) / size, half_gap = max((x1 - x0) * 0.5, 0.01);
     float between = saturate(min(-x0, x1) / half_gap), outside = max(max(x0, -x1), 0), left = saturate(x1 / (2 * half_gap)), t = lerp(t1, t0, left);
-    float sag = clamp((half_gap - 0.04) * 1.0, 0.010, 0.080) * smoothstep(0.30, 1, between) + 0.045 * smoothstep(0.065, 0.17, outside) + 0.065 * smoothstep(0.92, 1.30, t);
+    // Knees that are up: it goes down beside them more than between them, where her hands are.
+    float up = smoothstep(0.05, 0.45, normalize(d0 + d1).y);
+    float sag = clamp((half_gap - 0.04) * 1.0, 0.010, 0.080) * (1 - 0.55 * up) * smoothstep(0.30, 1, between) + 0.045 * (1 + 0.9 * up) * smoothstep(0.065 - 0.03 * up, 0.17, outside) + 0.065 * (1 - 0.75 * up) * smoothstep(0.92, 1.30, t);
     return sag * smoothstep(0.1, 0.55, t) * lerp(under[3].w, under[1].w, left) * size;
 }
 
@@ -129,8 +131,6 @@ void lap(inout float3 p, inout float3 normal, float much) {
     // Off the thighs, not into them.
     float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
     float s = sunk(p, side); const float e = 0.004;
-    // Knees that are up carry it: it falls ahead of them, not between them.
-    much *= 1 - 0.35 * smoothstep(0.05, 0.45, ahead.y);
     float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
     p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
 }
