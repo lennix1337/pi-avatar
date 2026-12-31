@@ -360,7 +360,8 @@ fn read_request(raw: i32) -> Option<Request> needs { World } {
             let first = text.find("\r\n") ?? text.len()
             return .Some(Request { line: text[0..first].clone(), head: text[first..].clone(), rest: rx.view_of()[end..].to_vec() })
         }
-        if rx.len() > 65_536 || !ready(raw, false, until - mono()) { return .None }
+        let wait = until - mono()
+        if rx.len() > 65_536 || wait <= 0.0 || !ready(raw, false, wait) { return .None }
         let n = std.sys.read_raw(raw, mut room) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { return .None } }
         if n == 0 { return .None }
         rx.push_bytes(room[0..n])
@@ -378,8 +379,15 @@ fn Request.path(r: Request) -> str { words(r.line).get_cloned(1) ?? "/" }
 fn answer_plain(raw: i32, status: str, kind: str, body: str) needs { World } {
     let text = "HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
     let b = bytes_of(text)
+    let until = mono() + 10.0
     let at: u64 = 0
-    while at < b.len() && ready(raw, true, 10.0) { at += (std.os.Libc.write(raw, b[at..]) catch { _ => break }).to_u64() }
+    while at < b.len() {
+        let wait = until - mono()
+        if wait <= 0.0 || !ready(raw, true, wait) { break }
+        let n = std.os.Libc.write(raw, b[at..]) catch { e => if e.code == std.os.EAGAIN || e.code == std.os.EINTR { continue } else { break } }
+        if n <= 0 { break }
+        at += n.to_u64()
+    }
     std.os.Libc.shutdown(raw, 2) ?? 0
     std.sys.close_raw(raw)
 }
