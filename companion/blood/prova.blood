@@ -1,22 +1,51 @@
-/// `cerebro --prova`: opens each model and each library on this machine and checks that they answer. No network, no profile and no port.
+/// `cerebro --prova`: opens each model, each library and the `pi` program on this machine and checks that they answer. No question to a model, no profile and no port.
 namespace cerebro
 
-fn need(ok: bool, what: str) fails { Broken } { if !ok { fail Broken { what: "a prova falhou: $what" } } }
-fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
+priv const PI_S: f64 = 10.0   // the real one answers in half a second to one second
+
+fn need(ok: bool, what: str) fails { Broken } { if !ok { fail Broken { what: "the proof failed: $what" } } }
+/// The process of the conversation, opened as the service opens it, with an invented persona. Asks only for its state, which calls no model.
+fn prove_pi(data: str) needs { World, std.sys.Env } fails { Broken } {
+    let c = Config {}
+    let p = Pi { model: c.model.clone(), spare: "", in_use: c.model.clone(), system: "Você é a Zefa, uma personagem inventada.", thinking: c.thinking.clone(), timeout: PI_S, long: true, folder: "/tmp/pi-companion-${hex_name(8)}" }
+    let child = p.start(c.pi_command, data, places(), variables()) catch { e => {
+        std.sys.Fs.remove_tree(p.folder) ?? ()
+        fail e
+    } }
+    let until = mono() + PI_S
+    let _ = feed(child.input, "{\"id\":\"prova\",\"type\":\"get_state\"}\n", PI_S)
+    let rx = std.bytes.Bytes.new()
+    let answered = false
+    let quit = false
+    while !answered && !quit {
+        let n = sip(child.output, mut rx, until - mono())
+        if n is .None { break }
+        quit = n is .Some(0)
+        for line in std.text.split(text_of(rx.view_of().to_vec()), "\n") { if parsed(bytes_of(line)) is .Some(r) { if r.text("id") == "prova" && r.yes("success") { answered = true } } }
+    }
+    std.sys.close_raw(child.input)
+    std.sys.close_raw(child.output)
+    reap(child.pid, 3.0)
+    let why = why_ended(p.folder, false)
+    std.sys.Fs.remove_tree(p.folder) ?? ()
+    need(answered, "the model process ${if quit { "quit" } else { "did not answer in ${PI_S.to_i64()} s" }}${if why.is_empty() { "" } else { ": $why" }}")?
+}
+fn prove(home: str, data: str) needs { World, std.sys.Env, std.sys.FsSys } fails { Broken } {
+    prove_pi(own_files(data)?)?
     let models = std.sys.Env.var_non_empty("PI_AVATAR_MODELS") ?? "$home/.cache/pi-avatar"
-    need(Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) != 0, "o ONNX Runtime não abriu")?
+    need(Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) != 0, "ONNX Runtime did not open")?
     // A tone that goes up and down like a vowel: it is no speech at all, and the same maths every time.
     let hum: Vec<f32> = [(std.f64.sin(i.to_f64() * 0.05) * 0.2).to_f32() for i in 0u64..OUT_RATE]
     let vad = Vad.new(open_model("$models/silero_vad.onnx", 1, 1)?)
-    need(vad.odds(Vec<f32>.filled(FRAME, 0.0))? < 0.5, "o detector ouviu fala no silêncio")?
-    need(open_listener("$models/parakeet", 3)?.hear(Vec<f32>.filled(MIC_SR, 0.0))?.is_empty(), "a escuta ouviu palavras no silêncio")?
+    need(vad.odds(Vec<f32>.filled(FRAME, 0.0))? < 0.5, "the detector heard speech in silence")?
+    need(open_listener("$models/parakeet", 3)?.hear(Vec<f32>.filled(MIC_SR, 0.0))?.is_empty(), "the transcription heard words in silence")?
     let _ = Ending.new(open_model("$models/smart-turn-v3.2.onnx", 1, 1)?).odds(hum)?
     let engine = done(Heavy.open(std.bytes.of_str("$models/nativo/librika_pokka.so"), std.bytes.of_str("${std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface"}/$VOICE")))
-    need(engine != 0, "a voz natural não abriu")?
+    need(engine != 0, "the natural voice did not open")?
     let lips = Lips.new()
-    need(lips.track(hum, OUT_RATE, FPS).len() == FPS, "a boca não acompanhou o som")?
+    need(lips.track(hum, OUT_RATE, FPS).len() == FPS, "the mouth did not follow the sound")?
     let rate: i64 = 0
     // -2 is the missing library; an empty file goes all the way through it and gives -1.
-    need(Mp3.open([], mut hum, mut rate) == -1, "sem a biblioteca libmpg123 (pacote libmpg123-0t64 ou libmpg123-0)")?
+    need(Mp3.open([], mut hum, mut rate) == -1, "the library libmpg123 is missing (package libmpg123-0t64 or libmpg123-0)")?
     say("prova: ok")
 }

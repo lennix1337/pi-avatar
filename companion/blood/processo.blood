@@ -7,18 +7,24 @@ shareable extern service Folder { fn enter(mut actions: std.sys.SpawnActions, fo
 @derive(Copy)
 pub struct Child { pid: i32, input: i32, output: i32 }
 
+/// The folder of our files, from the root. The model process opens in a folder of its own: a relative path would point nowhere there, and it would quit.
+fn own_files(data: str) -> str needs { std.sys.FsSys } fails { Broken } {
+    if data.starts_with("/") { data.clone() } else { "${std.sys.cwd() catch { e => fail Broken { what: "no current folder: ${e.kind.message()}" } }}/$data" }
+}
+fn variables() -> Vec<str> needs { std.sys.Env } { ["${v.0}=${v.1}" for v in std.sys.Env.vars()] }
+fn places() -> str needs { std.sys.Env } { std.sys.Env.var("PATH") ?? "/usr/bin:/bin" }
 /// The path of a program, as the shell would find it. The name itself when it is not found.
-fn which(a: App, name: str) -> str needs { std.sys.Fs } {
+fn which(path: str, name: str) -> str needs { std.sys.Fs } {
     if name.contains("/") { return name.clone() }
-    for folder in std.text.split(a.path, ":") {
+    for folder in std.text.split(path, ":") {
         let full = "$folder/$name"
         if !folder.is_empty() && exists(full) { return full }
     }
     name.clone()
 }
 
-/// Opens `argv` in `folder`. What it writes outside the normal output is lost. `more`: variables besides the ones from here.
-fn spawn(a: App, argv: Vec<str>, folder: str, more: Vec<str>, talks: bool) -> Child needs { World } fails { Broken } {
+/// Opens `argv` in `folder`, looking for it in `path`. `env`: its variables. `errors`: the file that gets what it writes outside the normal output; empty, that is lost.
+fn spawn(path: str, env: Vec<str>, argv: Vec<str>, folder: str, talks: bool, errors: str) -> Child needs { World } fails { Broken } {
     let gone = Broken { what: "${argv[0]} não abriu" }
     let up = std.sys.PipePair { read: -1, write: -1 }
     let down = std.sys.PipePair { read: -1, write: -1 }
@@ -32,7 +38,8 @@ fn spawn(a: App, argv: Vec<str>, folder: str, more: Vec<str>, talks: bool) -> Ch
     if !folder.is_empty() { provide { std.mem.Arena } { let _ = Folder.enter(mut actions, std.ffi.CStr.from_str(folder) catch { _ => fail gone }) } }
     if talks { let _ = std.sys.ProcSys.actions_dup(mut actions, down.read, 0) } else { let _ = std.sys.ProcSys.actions_open(mut actions, 0, "/dev/null", 0, 0) }
     let _ = std.sys.ProcSys.actions_dup(mut actions, up.write, 1)
-    let _ = std.sys.ProcSys.actions_open(mut actions, 2, "/dev/null", 1, 0)
+    // Write, create and empty; only the owner reads it.
+    let _ = if errors.is_empty() { std.sys.ProcSys.actions_open(mut actions, 2, "/dev/null", 1, 0) } else { std.sys.ProcSys.actions_open(mut actions, 2, errors, 0x241, 0x180) }
     let attrs = std.sys.SpawnAttrs { words: [0; 48] }
     let _ = std.sys.ProcSys.attrs_init(mut attrs)
     let _ = std.sys.ProcSys.attrs_flags(mut attrs, std.sys.SPAWN_SETSIGDEF | std.sys.SPAWN_SETSIGMASK)
@@ -41,10 +48,8 @@ fn spawn(a: App, argv: Vec<str>, folder: str, more: Vec<str>, talks: bool) -> Ch
     let usual = std.sys.SigSet { words: [0; 16] }
     usual.words[0] = 1 << (std.sys.SIGPIPE - 1).to_u64()
     let _ = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut usual)
-    let env = a.env.clone()
-    for m in more { env.push(m.clone()) }
     let pid = std.sys.SpawnPid { value: 0 }
-    let done = try { std.sys.ProcSys.spawn_attrs(mut pid, which(a, argv[0]), .Some(actions), .Some(attrs), argv.clone(), env)? }
+    let done = try { std.sys.ProcSys.spawn_attrs(mut pid, which(path, argv[0]), .Some(actions), .Some(attrs), argv.clone(), env.clone())? }
     let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
     let _ = std.sys.ProcSys.actions_destroy(mut actions)
     std.sys.close_raw(down.read)
@@ -110,7 +115,7 @@ fn reap(pid: i32, seconds: f64) needs { World } {
 }
 /// What a program writes, until it ends or the time passes.
 fn output(a: App, argv: Vec<str>, seconds: f64) -> Vec<u8> needs { World } {
-    let child = spawn(a, argv, "", [], false) catch { _ => return [] }
+    let child = spawn(a.path, a.env, argv, "", false, "") catch { _ => return [] }
     let rx = std.bytes.Bytes.new()
     let until = mono() + seconds
     let whole = false
