@@ -6,6 +6,7 @@ priv const DOWN_S: f64 = 120.0    // the same, when the provider went down or hu
 // `off` only lowers the effort in the newest models, which cannot turn thinking off; asked like this, they did not think in 12 of 12 answers.
 priv const DIRECT: str = "Responda direto, sem pensar antes."
 priv const FIRST_S: f64 = 8.0     // without a single word by now, the provider hung: the normal is about 1 s
+priv const MAX_PI_LINE: u64 = 16_777_216
 
 /// Each conversation has its own Pi.
 pub const CHAT: u64 = 0
@@ -108,10 +109,12 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
     while true {
         let n = sip(child.output, mut rx, 3600.0)
         if n is .Some(0) { break }
+        let big = false
         while true {
             let end = find_byte(rx.view_of(), '\n', from)
             if end == rx.len() {
                 from = end
+                if rx.len() > MAX_PI_LINE { big = true }
                 break
             }
             let line = parsed(rx.view_of()[0..end])
@@ -119,6 +122,7 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
             from = 0
             if line is .Some(rec) { locked(a, st) { mut s => if s.pis[k].run == run { s.pi_heard(a, k, rec) } } }
         }
+        if big { break }
     }
     locked(a, st) { mut s => if s.pis[k].run == run {
         let why = why_ended(s.pis[k].folder, s.pis[k].asked)

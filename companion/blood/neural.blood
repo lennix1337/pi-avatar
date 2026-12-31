@@ -13,6 +13,7 @@ priv const SILENT_UNDER: f32 = 0.01
 priv const MORE_S: f64 = 0.8
 priv const ASKS_MOST: u64 = 6
 priv const GIVE_UP_S: f64 = 6.0
+priv const MAX_MP3: u64 = 4_194_304
 
 /// The identical requests for one line that run together.
 pub struct Race { id: u64, running: u64 = 0, fell: u64 = 0, why: str = "", won: Option<Piece> = .None }
@@ -78,7 +79,7 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
     let target = "/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=$KEY&ConnectionId=${hex_name(32)}&Sec-MS-GEC=${signature(wall(), KEY)}&Sec-MS-GEC-Version=2-$EDGE"
     let c = http.WsClient.connect(HOST, target, nonce, headers, .None, http.WsClientConfig {}) catch { _ => fail lost("pedido sem sentido") }
     let rx = std.bytes.Bytes.new()
-    let mp3: Vec<u8> = []
+    let mp3 = std.bytes.Bytes.new()
     let words: Vec<Said> = []
     let events: Vec<http.WsEvent> = []
     let paths = ""
@@ -105,7 +106,7 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
                     if path == "audio.metadata" { boundaries(t[at + 4..], mut words) }
                     if path == "turn.end" {
                         if mp3.len() == 0 { fail lost("o serviço respondeu sem som") }
-                        return (mp3, words)
+                        return (std.bytes.Bytes.into_vec(move mp3), words)
                     }
                 }
                 .Message(.Binary(b)) => {
@@ -113,7 +114,8 @@ fn talk_edge(cfg: Config, w: Wire, text: str, emotion: str, lang: str, until: f6
                     let top = 2 + (b[0].to_u64() << 8) + b[1].to_u64()
                     if top > b.len() { fail lost("som com cabeçalho torto") }
                     if path_in(text_of(b[2..top])) != "audio" { fail lost("veio outra coisa no lugar do som") }
-                    for v in b[top..] { mp3.push(v) }
+                    if mp3.len() + (b.len() - top) > MAX_MP3 { fail lost("som grande demais") }
+                    mp3.push_bytes(b[top..])
                 }
                 .Closed(_) => fail lost("o serviço fechou antes do fim; veio: $paths")
                 .Ping(_) | .Pong(_) => ()

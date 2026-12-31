@@ -113,6 +113,8 @@ fn reap(pid: i32, seconds: f64) needs { World } {
         std.tasks.sleep(std.time.millis(20)) ?? ()
     }
 }
+priv const MAX_OUTPUT: u64 = 4_194_304
+
 /// What a program writes, until it ends or the time passes.
 fn output(a: App, argv: Vec<str>, seconds: f64) -> Vec<u8> needs { World } {
     let child = spawn(a.path, a.env, argv, "", false, "") catch { _ => return [] }
@@ -122,7 +124,7 @@ fn output(a: App, argv: Vec<str>, seconds: f64) -> Vec<u8> needs { World } {
     while true {
         let n = sip(child.output, mut rx, until - mono())
         if n is .Some(0) { whole = true }
-        if whole || n is .None { break }
+        if whole || n is .None || rx.len() > MAX_OUTPUT { break }
     }
     std.sys.close_raw(child.output)
     reap(child.pid, if whole { 1.0 } else { 0.0 })

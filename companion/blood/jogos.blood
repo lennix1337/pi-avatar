@@ -847,20 +847,28 @@ fn mine_order(a: App, st: view Shared<Mutex<S>>, verb: str, rest_: str) -> str n
 }
 fn read_mine(a: App, st: view Shared<Mutex<S>>, child: Child) needs { World } {
     let rx = std.bytes.Bytes.new()
+    let from: u64 = 0
     while true {
         let n = sip(child.output, mut rx, 3600.0)
         if n is .Some(0) { break }
+        let big = false
         while true {
-            let end = find_byte(rx.view_of(), '\n', 0)
-            if end == rx.len() { break }
+            let end = find_byte(rx.view_of(), '\n', from)
+            if end == rx.len() {
+                from = end
+                if rx.len() > MAX_MESSAGE { big = true }
+                break
+            }
             let line = parsed(rx.view_of()[0..end])
             rx.consume(end + 1)
+            from = 0
             if line is .Some(msg) { locked(a, st) { mut s => if s.games.mine is .Some(m) {
                 let new = m.clone()
                 new.happened(msg)
                 s.games.mine = .Some(new)
             } } }
         }
+        if big { break }
     }
     locked(a, st) { mut s => if s.games.mine is .Some(m) {
         if m.input >= 0 { std.sys.close_raw(m.input) }
