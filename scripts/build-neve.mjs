@@ -7,7 +7,7 @@
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
 import { add, carry, clamp, cross, curve, dice, dot, finish, inBox, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, skinFrom, smooth, standing, sub, svg, swing, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke, swingingBow } from "./enfeites.mjs";
-import { CHAINS, HIPS, RING, WAIST_Y, axisZ, chainDrops, clearance, direction, elbowFolds, hugging, measure as measureOut, measuring, ringAt, smoothRing, spineOut, spineZ } from "./medidas.mjs";
+import { CHAINS, HANGING, HIPS, RING, WAIST_Y, axisZ, chainDrops, clearance, direction, elbowFolds, hugging, measure as measureOut, measuring, ringAt, smoothRing, spineOut, spineZ } from "./medidas.mjs";
 import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
