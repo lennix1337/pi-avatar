@@ -108,16 +108,70 @@ pub fn save_outfit(name: str, headless: bool) needs { std.sys.Env, std.sys.Fs, s
     if !headless { change([("outfit", rika.protocol.json_str(name))]) }
 }
 
-/// The big mode: on or off, height as a fraction of the screen, and where he left her feet line
-/// (bottom centre of the frame, desktop pixels).
+/// Her three sizes.
+@derive(Copy, Eq)
+pub enum Mode {
+    /// Tiny and free on the desktop.
+    Small
+    /// All of her, standing on the taskbar, nearly as tall as the screen.
+    Medium
+    /// From the waist up, up close, behind the bottom of the screen.
+    Big
+}
+
+/// She is seen up close: she neither walks nor stands, and is where he puts her.
+pub fn Mode.near(m: Mode) -> bool { m == .Big }
+
+/// She has room to leave the floor and to put things around her: climbing, being thrown, her magic and her games.
+pub fn Mode.roams(m: Mode) -> bool { m == .Small }
+
+/// The smallest first: as a menu shows them.
+pub const MODES: [Mode; 3] = [Mode.Small, Mode.Medium, Mode.Big]
+
+/// As the companion, the menu and the card name it.
+pub fn Mode.name(m: Mode) -> str {
+    match m {
+        .Small => "small"
+        .Medium => "medium"
+        .Big => "big"
+    }
+}
+
+pub fn Mode.read(name: str) -> Option<Mode> {
+    for m in MODES { if name == m.name() { return .Some(m) } }
+    .None
+}
+
+/// As he reads it.
+pub fn Mode.label(m: Mode) -> str {
+    match m {
+        .Small => "Pequena"
+        .Medium => "Média"
+        .Big => "Grande"
+    }
+}
+
+priv fn Mode.word(m: Mode) -> str {
+    match m {
+        .Small => "pequeno"
+        .Medium => "medio"
+        .Big => "grande"
+    }
+}
+
+/// The size she is in; how high she is in the big one, as a fraction of the screen, and in the medium one, of the work
+/// area; and where he left her feet line in the big one (bottom centre of the frame, desktop pixels).
 @derive(Copy, Eq)
 pub struct Stage {
-    pub big: bool = false
+    pub mode: Mode = .Small
     pub size: f32 = 0.45
+    pub stands: f32 = 0.9
     pub at: Option<(i32, i32)> = .None
 }
 
 pub const SIZES: (f32, f32) = (0.30, 0.80)
+/// Lower, she is no longer the tall one; higher, her hair leaves the screen.
+pub const STANDS: (f32, f32) = (0.5, 0.95)
 
 pub fn Stage.default() -> Stage { Stage {} }
 
@@ -132,13 +186,20 @@ pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
     let s = Stage {}
     if file.get_view("size") is .Some(v) { if v.as_f64() is .Some(x) { s.size = x.to_f32() } }
     s.size = std.f32.clamp(s.size, SIZES.0, SIZES.1)
-    if file.get_view("mode") is .Some(v) { if v.as_str_view() is .Some(mode) { s.big = mode == "grande" } }
+    if file.get_view("stands") is .Some(v) { if v.as_f64() is .Some(x) { s.stands = x.to_f32() } }
+    s.stands = std.f32.clamp(s.stands, STANDS.0, STANDS.1)
+    if file.get_view("mode") is .Some(v) {
+        if v.as_str_view() is .Some(word) { for m in MODES { if word == m.word() { s.mode = m } } }
+    }
     if pixel(file, "x") is .Some(x) { if pixel(file, "y") is .Some(y) { s.at = .Some((x, y)) } }
     s
 }
 
+priv fn thousandths(x: f32) -> str { rika.protocol.json_f64(std.f64.round(x.to_f64() * 1000.0) / 1000.0) }
+
 pub fn Stage.save(s: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let mode = if s.big { "\"grande\"" } else { "\"pequeno\"" }
-    let size = rika.protocol.json_f64(std.f64.round(s.size.to_f64() * 1000.0) / 1000.0)
-    if s.at is .Some(at) { change([("mode", mode), ("size", size), ("x", "${at.0}"), ("y", "${at.1}")]) } else { change([("mode", mode), ("size", size)]) }
+    let mode = rika.protocol.json_str(s.mode.word())
+    let size = thousandths(s.size)
+    let stands = thousandths(s.stands)
+    if s.at is .Some(at) { change([("mode", mode), ("size", size), ("stands", stands), ("x", "${at.0}"), ("y", "${at.1}")]) } else { change([("mode", mode), ("size", size), ("stands", stands)]) }
 }

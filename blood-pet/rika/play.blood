@@ -407,9 +407,6 @@ priv fn from_chest(s: rika.live.State, at: rika.V3) -> rika.V3 {
 
 pub fn her_middle(s: rika.live.State) -> f32 { s.pet.anchor().0 }
 
-/// Whatever can be asked of her feet is only asked in the small mode.
-priv fn is_small(s: rika.live.State) -> bool { !s.stream.stage.big && !s.stream.switching() }
-
 // ------------------------------------------------------------------------------ her acting
 
 pub fn act_play(mut s: rika.live.State, move way: rika.free.Move) { s.play.way = .Some(s.blender.play_on(move way)) }
@@ -425,7 +422,8 @@ pub fn gesture(mut s: rika.live.State, kind: rika.protocol.GestureKind) { s.conv
 
 /// He asked for it, or she did.
 pub fn play_ball(mut s: rika.live.State, net: rika.companion.Link) -> Result<(), str> {
-    if !is_small(s) { return .Err("no modo grande") }
+    // A game needs room around her.
+    if s.no_room() is .Some(why) { return .Err(why) }
     // Asked for, it wins over the quiet he wanted before.
     s.play.hushed = 0.0
     if must_stop(s, std.f64.INFINITY) || s.play.has_him() { return .Err("agora não") }
@@ -453,7 +451,7 @@ pub fn tell(net: rika.companion.Link, what: str, result: str, count: u32) {
 /// He is busy, or she is not there.
 pub fn must_stop(s: rika.live.State, now: f64) -> bool {
     let busy = s.told.busy == "call" || s.told.busy == "full" || s.told.busy == "game" || s.told.busy == "away"
-    busy || s.manners.hide || s.elsewhere || s.stream.away || s.going.is_some() || !is_small(s) || s.drag_active || s.pet.snapshot().dragging
+    busy || s.manners.hide || s.elsewhere || s.stream.away || s.going.is_some() || s.is_big() || s.is_switching() || s.drag_active || s.pet.snapshot().dragging
         || s.pet.is_paused() || s.play.hushed > 0.0 || now - s.typed_at < 0.2
 }
 

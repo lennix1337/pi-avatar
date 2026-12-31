@@ -24,6 +24,8 @@ pub struct Her {
     pub body: rika.Rect = rika.Rect {}
     pub head: (f32, f32) = nowhere()
     pub scale: f32 = 0.0
+    /// How much larger she is than in the small size.
+    pub grown: f32 = 1.0
     /// She can be asked to move: not in his hand, not in the air.
     pub free: bool = false
     /// What is under his pointer is hers too: the ball they play with.
@@ -126,7 +128,7 @@ pub fn Sense.look(mut s: Sense, now: f64, look: Look, her: Her) -> Manners {
     let typing = s.is_typing(now)
     let busy = within(s.used_at, now, BUSY_SEC)
     let speed = std.f64.hypot((look.cursor.0 - before.cursor.0).to_f64(), (look.cursor.1 - before.cursor.1).to_f64()).to_f32()
-    let on_head = std.f32.hypot(look.cursor.0.to_f32() - her.head.0, look.cursor.1.to_f32() - her.head.1) < 34.0 * her.scale
+    let on_head = std.f32.hypot(look.cursor.0.to_f32() - her.head.0, look.cursor.1.to_f32() - her.head.1) < 34.0 * her.scale * her.grown
     // He works in the window behind her, so what is under his pointer is most likely what he is after.
     let behind = if look.front is .Some(w) { inside(w, look.cursor.0, look.cursor.1, 0) } else { false }
     if on_her && within(s.moved_at, now, CHASE_SEC) && now > s.glass_until { s.wanted_until = now + WANTED_SEC }

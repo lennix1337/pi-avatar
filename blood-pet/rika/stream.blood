@@ -1,15 +1,15 @@
-/// Where she is on the screen and through which lens, in the small mode, the big one (from the
-/// waist up, like a streamer's avatar) and anywhere between them, plus the body language that only
-/// the big mode has.
+/// Where she is on the screen and through which lens, in the small mode, the medium one (the small
+/// lens drawn larger), the big one (from the waist up, like a streamer's avatar) and anywhere between
+/// them, plus the body language that only the big mode has.
 ///
 /// The window never changes size when she does: it is a clear canvas with room for the largest
-/// size and the widest pose. Only the lens moves inside it, so nothing is ever cut and the two modes are one
+/// size and the widest pose. Only the lens moves inside it, so nothing is ever cut and the three modes are one
 /// drawing. In the small mode the canvas also stays where it is while she walks, climbs and falls on it: a window
 /// only stands on whole pixels, and it never moves in the same instant as what is drawn in it.
 namespace rika.stream
 
 /// Frame width over height in the big mode; the frame only places texts and the card.
-const ASPECT: f32 = 1.16
+pub const ASPECT: f32 = 1.16
 /// The small window in metres of the model, seen by its 32 degree lens.
 const SMALL_HEIGHT: f32 = 2.207_9
 const SMALL_EYE_Y: f32 = 1.02
@@ -38,6 +38,8 @@ pub struct Figure {
     pub top: f32
     /// Height of her hips at rest: the unit her clips measure ground in.
     pub hips: f32
+    /// From her soles to the top of her head.
+    pub stature: f32
     pub rig: rika.free.Rig
     priv waist: f32
     priv crown: f32
@@ -48,7 +50,7 @@ pub const MARGIN: f32 = 0.14
 
 pub fn Figure.of(hips: f32, crown: f32) -> Figure {
     let torso = crown - hips
-    Figure { half: 1.0, top: crown + 0.4, hips, rig: rika.free.Rig.new({ _ => Option<rika.V3>.None }, (0.0, 0.0)), waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
+    Figure { half: 1.0, top: crown + 0.4, hips, stature: crown, rig: rika.free.Rig.new({ _ => Option<rika.V3>.None }, (0.0, 0.0)), waist: hips + 0.08 * torso, crown: crown + 0.08 * torso }
 }
 
 /// How the model meets the screen: the height at the bottom line, and the eye.
@@ -185,9 +187,15 @@ pub struct Stream {
     /// Where he holds her: cursor minus the frame's bottom centre.
     priv held: Option<(i32, i32)>
     priv save_in: Option<f32>
-    /// 0 small, 1 big; the drawing eases over it.
+    /// 0 small or medium, 1 big; the drawing eases over it.
     priv blend: f32
+    /// 0 small, 1 medium, under `blend`.
+    priv tall: f32
     priv size: f32
+    priv stands: f32
+    /// What is left of the way from where she was in the size before, in pixels, and how much of it, 1 to 0.
+    priv slide: (f32, f32)
+    priv slid: f32
     pub leaving: bool
     /// Not on this desktop now: at the panel, or he fills the screen with something.
     pub away: bool
@@ -232,8 +240,12 @@ pub fn Stream.new(stage: rika.config.Stage, figure: Figure) -> Stream {
     Stream {
         stage
         figure
-        blend: one_if(stage.big)
+        blend: one_if(stage.mode.near())
+        tall: one_if(stage.mode is .Medium)
         size: stage.size
+        stands: stage.stands
+        slide: (0.0, 0.0)
+        slid: 0.0
         presence: 0.0
         leaving: false
         away: false
@@ -246,7 +258,7 @@ pub fn Stream.new(stage: rika.config.Stage, figure: Figure) -> Stream {
         corner: .None
         over: 0.0
         falls: 0.0
-        leans: one_if(stage.big)
+        leans: one_if(stage.mode.near())
         beyond: [0.0, 0.0, 0.0, UNDER]
         clock: 0.0
         cursor: (0, 0)
@@ -267,10 +279,12 @@ pub fn Stream.mix(s: Stream) -> f32 { eased(s.blend) }
 /// For the captures of the transition.
 pub fn Stream.halfway(mut s: Stream, blend: f32) { s.blend = blend }
 
-/// Between the two modes.
-pub fn Stream.switching(s: Stream) -> bool { s.blend > 0.0 && s.blend < 1.0 }
+/// Between two modes.
+pub fn Stream.switching(s: Stream) -> bool { (s.blend > 0.0 && s.blend < 1.0) || (s.blend < 1.0 && s.tall > 0.0 && s.tall < 1.0) }
 
-pub fn Stream.moving(s: Stream) -> bool { s.switching() || (s.size - s.stage.size).abs() > 0.001 || s.presence < 1.0 || (s.shrink - 1.0).abs() > 0.01 }
+pub fn Stream.moving(s: Stream) -> bool {
+    s.switching() || s.slid > 0.0 || (s.size - s.stage.size).abs() > 0.001 || (s.stands - s.stage.stands).abs() > 0.001 || s.presence < 1.0 || (s.shrink - 1.0).abs() > 0.01
+}
 
 /// Nothing of her is left to draw.
 pub fn Stream.absent(s: Stream) -> bool { s.away && s.presence <= 0.0 }
@@ -278,9 +292,21 @@ pub fn Stream.absent(s: Stream) -> bool { s.away && s.presence <= 0.0 }
 /// The other character is ready: true once this one is gone from the screen.
 pub fn Stream.gone(s: Stream) -> bool { s.leaving && s.presence <= 0.0 }
 
-pub fn Stream.toggle(mut s: Stream) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    s.stage.big = !s.stage.big
+pub fn Stream.set_mode(mut s: Stream, mode: rika.config.Mode) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    s.stage.mode = mode
     s.stage.save()
+}
+
+/// Her feet were this far from where they are now: she glides over the difference.
+pub fn Stream.slide_from(mut s: Stream, by: (f32, f32)) {
+    s.slide = by
+    s.slid = 1.0
+}
+
+/// The scale her window and her steps are measured in: the screen's, or as much larger as she stands in the medium size.
+pub fn Stream.her_scale(s: Stream, work: rika.Rect, dpi: f64) -> f64 {
+    if !(s.stage.mode is .Medium) { return dpi }
+    (s.stage.stands * work.height.to_f32() / s.figure.stature * SMALL_HEIGHT / HEIGHT).to_f64()
 }
 
 /// Bottom centre of the big frame. She stands behind the bottom of the screen, wherever he puts her along it; in his hand she goes where it goes.
@@ -298,8 +324,13 @@ priv fn Stream.big_anchor(s: Stream, screen: Screen) -> (f32, f32) {
     (across.to_f32(), down.to_f32())
 }
 
+/// The wheel over her, in the big and in the medium size.
 pub fn Stream.resize(mut s: Stream, notches: f32) {
-    s.stage.size = std.f32.clamp(s.stage.size + notches * 0.025, rika.config.SIZES.0, rika.config.SIZES.1)
+    if s.stage.mode is .Medium {
+        s.stage.stands = std.f32.clamp(s.stage.stands + notches * 0.025, rika.config.STANDS.0, rika.config.STANDS.1)
+    } else {
+        s.stage.size = std.f32.clamp(s.stage.size + notches * 0.025, rika.config.SIZES.0, rika.config.SIZES.1)
+    }
     s.save_in = .Some(SAVE_DELAY_SEC)
 }
 
@@ -366,7 +397,8 @@ priv fn Stream.rest_corner(mut s: Stream, screen: Screen, size: (i32, i32), at: 
         if holds { return c }
     }
     let x = if size.0 >= b.width { b.x + 1 } else { held_in(at.0.to_i32() - size.0 / 2, b.x, b.right() - size.0) }
-    let floor = std.f32.ceil(at.1 + UNDER * k).to_i32()
+    // Never under the screen: tall, what hangs below her floor would push her head off the top.
+    let floor = std.num.min(std.f32.ceil(at.1 + UNDER * k).to_i32(), b.bottom())
     let high = std.num.min(std.num.max(b.y + 1, floor - size.1), b.y + b.height)
     // Tall enough for the whole screen it hangs from the top, else it stands on her floor.
     let y = if high + size.1 >= floor { high } else { floor - size.1 }
@@ -374,9 +406,14 @@ priv fn Stream.rest_corner(mut s: Stream, screen: Screen, size: (i32, i32), at: 
     (x, y)
 }
 
-/// This frame. `small` is the bottom centre of the small mode's window.
-pub fn Stream.view(mut s: Stream, screen: Screen, small: (f32, f32)) -> View {
+/// Between two sizes in pixels per metre: as much larger each moment.
+priv fn between(a: f32, b: f32, t: f32) -> f32 { std.f32.exp(std.f32.ln(a) + (std.f32.ln(b) - std.f32.ln(a)) * t) }
+
+/// This frame. `feet`: where she is on the floor, or on what she sits on, in the small and medium modes, at the bottom
+/// centre of her window.
+pub fn Stream.view(mut s: Stream, screen: Screen, feet: (f32, f32)) -> View {
     let t = s.mix()
+    let u = eased(s.tall)
     let scale = screen.scale.to_f32()
     let near = Lens.small()
     let far = Lens.big(s.figure)
@@ -385,8 +422,15 @@ pub fn Stream.view(mut s: Stream, screen: Screen, small: (f32, f32)) -> View {
     let kb = s.size * tall / far.height * s.shrink
     let goal = std.f32.max(s.stage.size, s.size) * tall / far.height
     let lens = near.mix(far, t)
-    let k = std.f32.exp(std.f32.ln(ks) + (std.f32.ln(kb) - std.f32.ln(ks)) * t) * (0.86 + 0.14 * s.presence)
+    let stature = s.figure.stature
+    let work = screen.work.height.to_f32()
+    // Small or medium, as far as she is from one to the other.
+    let kn = between(ks, s.stands * work / stature * s.shrink, u)
+    let k = between(kn, kb, t) * (0.86 + 0.14 * s.presence)
     let big = s.big_anchor(screen)
+    let slid = eased(s.slid)
+    // The bottom of her window is under her soles by as much as she is large.
+    let small = (feet.0 + s.slide.0 * slid, feet.1 + s.slide.1 * slid + rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * kn * SMALL_HEIGHT / HEIGHT)
     let anchor: (f32, f32) = (small.0 + (big.0 + s.aside - small.0) * t, small.1 + (big.1 - small.1) * t)
 
     if s.last_anchor is .Some(last) { s.drift = s.drift.add(rika.v3((anchor.0 - last.0) / k, (last.1 - anchor.1) / k, 0.0)) }
@@ -396,13 +440,20 @@ pub fn Stream.view(mut s: Stream, screen: Screen, small: (f32, f32)) -> View {
     let now = area(s.figure, beyond, k, lens.floor)
     let a = area(s.figure, beyond, ks, near.floor)
     let b = area(s.figure, beyond, goal, far.floor)
-    let ends: (f32, f32) = if s.switching() { (std.f32.max(a.0, b.0), std.f32.max(a.1, b.1)) } else if s.stage.big { b } else { a }
+    let c = if u > 0.0 || s.stage.mode is .Medium { area(s.figure, beyond, std.f32.max(s.stands, s.stage.stands) * work / stature, near.floor) } else { a }
+    let ends: (f32, f32) = if s.switching() { (std.f32.max(std.f32.max(a.0, b.0), c.0), std.f32.max(std.f32.max(a.1, b.1), c.1)) } else {
+        match s.stage.mode {
+            .Small => a
+            .Medium => c
+            .Big => b
+        }
+    }
     let (width, height) = s.canvas_size(tall, scale)
     let x = std.f32.round(anchor.0).to_i32()
     let y = std.f32.round(anchor.1).to_i32()
     let corner: (i32, i32) = (x - width / 2, y - height)
     if t < 1.0 {
-        let rest = s.rest_corner(screen, (width, height), small, ks)
+        let rest = s.rest_corner(screen, (width, height), small, kn)
         corner = (rest.0 + ((corner.0 - rest.0).to_f32() * t).to_i32(), rest.1 + ((corner.1 - rest.1).to_f32() * t).to_i32())
     }
     let fh = k * lens.height
@@ -430,7 +481,16 @@ priv fn area(figure: Figure, beyond: [f32; 4], k: f32, floor: f32) -> (f32, f32)
 
 /// The movements of the drawing itself: mode, size, a new character, arms near the edge.
 pub fn Stream.glide(mut s: Stream, dt: f32, screen: Screen) {
-    s.blend = toward(s.blend, one_if(s.stage.big), dt / SWITCH_SEC)
+    let mode = s.stage.mode
+    if !mode.near() {
+        // Behind the big one it is not seen: it is where it will be, at once.
+        let goal = one_if(mode is .Medium)
+        s.tall = if s.blend >= 1.0 { goal } else { toward(s.tall, goal, dt / SWITCH_SEC) }
+    }
+    s.blend = toward(s.blend, one_if(mode.near()), dt / SWITCH_SEC)
+    s.slid = toward(s.slid, 0.0, dt / SWITCH_SEC)
+    s.stands += (s.stage.stands - s.stands) * ease(dt, 14.0)
+    if (s.stands - s.stage.stands).abs() < 0.001 { s.stands = s.stage.stands }
     s.presence = toward(s.presence, one_if(!(s.leaving || s.away)), dt / FADE_SEC)
     s.size += (s.stage.size - s.size) * ease(dt, 14.0)
     if (s.size - s.stage.size).abs() < 0.001 { s.size = s.stage.size }
@@ -446,7 +506,7 @@ pub fn Stream.glide(mut s: Stream, dt: f32, screen: Screen) {
             if s.falls > 0.7 * k { s.falls *= -BOUNCE; s.over = 0.5 } else { s.falls = 0.0 }
         }
     }
-    let there = s.stage.big && !s.switching() && (s.held is .None) && s.over < 1.0 && !s.leaving && !s.away
+    let there = mode.near() && !s.switching() && (s.held is .None) && s.over < 1.0 && !s.leaving && !s.away
     s.leans = toward(s.leans, one_if(there), dt / LEANS_SEC)
     let (x, y) = s.big_anchor(screen)
     let left = s.reach[0]
@@ -460,6 +520,11 @@ pub fn Stream.glide(mut s: Stream, dt: f32, screen: Screen) {
     let aside = above(over_left) - above(over_right)
     let tall = (high - lens.floor) * k
     let room = y - b.y.to_f32()
+    // Standing, her head is near the top already: her arms up are what may not fit.
+    if mode is .Medium {
+        tall = high * s.stands * screen.work.height.to_f32() / s.figure.stature
+        room = (screen.work.bottom() - b.y).to_f32()
+    }
     let shrink: f32 = if tall > room { std.f32.max(room / tall, 0.6) } else { 1.0 }
     s.aside += (aside - s.aside) * ease(dt, 9.0)
     s.shrink += (shrink - s.shrink) * ease(dt, 9.0)

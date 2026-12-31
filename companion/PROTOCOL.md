@@ -45,7 +45,7 @@ for every body: one JSON per line over TCP (native pet) or one JSON per text fra
 | `sound` | `id`, `do` (`pause`, `play`, `next`, `previous`, `mute`, `by`, `to`), `value` | pet: changes the PC's sound. `value`: 1 or 0 for `mute`, points for `by`, a percentage for `to`. Answers with `did` |
 | `launch` | `id`, `program` or `site` | pet: opens a Start menu program by name, or the first page of a site (address only, no path). Answers with `did` |
 | `window` | `id`, `do` (`large`, `full`, `before`, `away`) | pet: changes the window he is in. `full` is F11 in a browser and maximise in the others. Answers with `did`; `why` is `desligado`, `jogo`, `sem janela` or `não deixou` |
-| `size` | `id`, `do` (`small`, `big`) | pet: becomes small or big. Answers with `did`; `why` is `já pequena`, `já grande` or `agora não` |
+| `size` | `id`, `do` (`small`, `medium`, `big`) | pet: becomes small (tiny, free on the desktop), medium (all of her, standing on the taskbar) or big (from the waist up). Answers with `did`; `why` is `já pequena`, `já média`, `já grande` or `agora não` |
 | `hearing` | `text` | what she has already understood of a line he has not finished; the body shows the end of it. These are his words: they go to his bodies only, never to a log or a file |
 | `acted` | `id`, `ok` (bool), `text` | the result of an `act`; `text` is the sentence to show |
 
@@ -59,7 +59,7 @@ for every body: one JSON per line over TCP (native pet) or one JSON per text fra
 
 In remote mode there is no separate `mouth`: the mouth comes inside `audio`.
 
-`{"t":"trick","id":7,"name":"soldiers"}`: a feat of the pet that he asked for: `bed` (she stays in it until he touches her or asks for something else), `wake`, `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (a snowball match); Carmim only, `bats`, `moon`, `scythe`; Neve only, `aurora`, `snowman`, `castle`. The pet answers at once with `did`; when it cannot, `why` is `sem janela`, `já em cima`, `já no chão`, `já deitada`, `já de pé`, `no modo grande`, `fora da tela`, `outra personagem` or `agora não`. It can take up to 30 s: sometimes she walks to the window first.
+`{"t":"trick","id":7,"name":"soldiers"}`: a feat of the pet that he asked for: `bed` (she stays in it until he touches her or asks for something else), `wake`, `up`, `down`, `soldiers`, `pillar`, `steps`, `skate`, `ramp`, `spirits`, `snowball` (a snowball match); Carmim only, `bats`, `moon`, `scythe`; Neve only, `aurora`, `snowman`, `castle`. The pet answers at once with `did`; when it cannot, `why` is `sem janela`, `já em cima`, `já no chão`, `já deitada`, `já de pé`, `no modo médio`, `no modo grande`, `fora da tela`, `outra personagem` or `agora não`. It can take up to 30 s: sometimes she walks to the window first.
 
 `{"t":"attend","for":8.0}`: for how many seconds he can speak without calling her by name; `0`, only by name; `-1`, always. The body shows it next to the microphone. In `board`, `brief` is the task in two to four words, for the balloon.
 
