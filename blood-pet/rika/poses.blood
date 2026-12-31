@@ -87,6 +87,9 @@ const FEATURE: u64 = 13
 /// The first feature that is a mouth.
 const FEATURE_MOUTH: u64 = 12
 const EYE_JOY: u64 = FEATURE + 7
+/// The sine of how far down she looks when her eyes begin to turn and when they have; and how much her brows and her eyes do.
+const BOWS: (f32, f32) = (0.20, 0.55)
+const EASED: (f32, f32) = (0.9, 1.6)
 /// The other shapes of her eyes, by their places in `FEATURES`.
 const EYE_SHAPES: [u64; 5] = [5, 6, 9, 10, 11]
 /// Her face in a caress, by its places in `FEATURES`: the brows of joy and a little of shyness, and a smile that stays shut.
@@ -751,7 +754,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         tilt: 0.0
         pivot: rika.v2(0.0, 0.0)
         floor: .None
-        expressions: b.face(live, talks, feels)
+        expressions: b.face(live, talks, feels, bowed(moved))
         mood: b.mood(live, feels)
         props: []
         clouds: []
@@ -771,8 +774,16 @@ priv fn PoseBlender.mood(b: PoseBlender, live: bool, feels: bool) -> (f32, f32) 
     (clamp01(std.f32.max(b.conv.blush * own + b.clip_face.blush * clip, b.caress.blush)), clamp01(b.conv.gloom * own + b.clip_face.gloom * clip))
 }
 
+/// How far her head looks down, 0 to 1.
+priv fn bowed(pose: Option<rika.Pose>) -> f32 {
+    let .Some(p) = pose else { return 0.0 }
+    let turn = rika.ONE
+    for i in [0u64, 9, 10, 11, 12, 13] { turn = turn.mul(p.turns[i]) }
+    smoothstep(BOWS.0, BOWS.1, -turn.turn(rika.v3(0.0, 0.0, 1.0)).y)
+}
+
 /// The weights of her face this frame.
-priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -> rika.Face {
+priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool, bowed: f32) -> rika.Face {
     let e = rika.Face {}
     for i in 0..5u64 { e.w[i] = b.expr_weights[i] }
     if live {
@@ -839,6 +850,14 @@ priv fn PoseBlender.face(b: PoseBlender, live: bool, talks: bool, feels: bool) -
         said_lids = b.conv.lids
     }
     blink = std.f32.max(blink, (said_lids * own + b.clip_face.lids * clip) * (1.0 - glow))
+    // Looking down, the outer corners of her eyes and brows are higher on the screen than the inner ones, and a calm face glares. A drawing turns
+    // them the other way.
+    if featured {
+        e.w[FEATURE] *= 1.0 - 0.7 * bowed
+        e.w[FEATURE + 5] *= 1.0 - 0.7 * bowed
+        e.w[FEATURE + 3] = std.f32.max(e.w[FEATURE + 3], EASED.0 * bowed)
+        e.w[FEATURE + 9] = std.f32.max(e.w[FEATURE + 9], EASED.1 * bowed)
+    }
     e.w[BLINK] = clamp01(blink) * (1.0 - std.f32.max(acted[2], acted[3]))
     e.w[BLINK_LEFT] = acted[2]
     e.w[BLINK_RIGHT] = acted[3]

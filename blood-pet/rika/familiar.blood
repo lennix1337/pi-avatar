@@ -1,16 +1,17 @@
 namespace rika.familiar
 
-// The small creature that keeps her company: a fox of snow for Neve, a round bat for Carmim. It comes and goes as it likes, flies around
-// her, rests on her shoulder and falls asleep there. Drawn flat, with a line around it, like she is.
+// The small creature that keeps her company: a spirit cat for Neve, a round bat for Carmim. It comes and goes as it likes, flies around
+// her, rests on her shoulder and falls asleep there. `scripts/build-familiars.mjs` makes its two models; here is what it does and how its
+// bones move. It is drawn by `renderer.blood` as a second body, with her light, her line and her shade on it.
 
 @derive(Copy, Eq)
-pub enum Kind { Fox, Bat }
+pub enum Kind { Cat, Bat }
 
 @derive(Copy, Eq)
 enum Mode { Away, Flies, Rests, Sleeps, Leaves }
 
-/// From its middle to the tip of its ears, in metres; and what is left of it in the big mode.
-const SIZE: f32 = 0.105
+/// Against its size in the file: small as she lives on the desktop it would be a few points, and near him it would be in her way.
+const IN_SMALL: f32 = 1.4
 const IN_BIG: f32 = 0.66
 /// It stays away and stays with her for so long, in seconds: least, and how much more it may be.
 const GONE: (f32, f32) = (90.0, 240.0)
@@ -18,11 +19,13 @@ const VISIT: (f32, f32) = (70.0, 160.0)
 const COMES: f32 = 0.7
 /// Sitting on her it makes itself small, and leaves her face alone.
 const SMALLER: f32 = 0.74
-const INK_WIDE: f32 = 0.032
-const WHITE: rika.V3 = rika.V3 { x: 1.0, y: 1.0, z: 1.0 }
+/// How high its middle is over its feet in the file, in metres.
+const MIDDLE: f32 = 0.075
+/// Links of the cat's tail.
+const LINKS: u64 = 6
 
 pub struct Familiar {
-    kind: Kind = Kind.Fox
+    kind: Kind = Kind.Cat
     mode: Mode = Mode.Away
     since: f32 = 0.0
     left: f32 = 12.0
@@ -37,27 +40,44 @@ pub struct Familiar {
     right: bool = false
     face: f32 = 1.0
     shoulders: Option<[rika.V3; 2]> = .None
-    big: f32 = 0.0
+    /// 0 in flight, 1 where it sits; 0 awake, 1 asleep.
+    still: f32 = 0.0
+    asleep: f32 = 0.0
+    /// 1 while it watches her, 0 while it looks ahead.
+    minds: f32 = 0.0
+    /// How far each link of its tail is left behind, sideways and up.
+    drag: [[f32; 2]; 6] = [[0.0; 2]; 6]
+    /// It has just come: it still has to grow.
+    fresh: bool = false
+    /// A turn of the whole of it, for pictures.
+    spun: f32 = 0.0
 }
 
-pub fn Familiar.of(blood: bool, seed: u32) -> Familiar { Familiar { kind: if blood { .Bat } else { .Fox }, dice: seed | 1 } }
+pub fn Familiar.of(blood: bool, seed: u32) -> Familiar { Familiar { kind: if blood { .Bat } else { .Cat }, dice: seed | 1 } }
 
+pub fn Familiar.is_bat(f: Familiar) -> bool { f.kind is .Bat }
 pub fn Familiar.is_here(f: Familiar) -> bool { !(f.mode is .Away) }
 
 /// It comes at once.
 pub fn Familiar.calls(mut f: Familiar) { f.left = 0.0 }
 
-/// It is there from the first frame: for pictures.
+/// It is there from the first frame: for pictures. `what` is `how`, or `how degrees clock`, as in `flies 90 5.2`.
 pub fn Familiar.show(mut f: Familiar, blood: bool, what: str) {
-    f.kind = if blood { .Bat } else { .Fox }
-    f.mode = if what == "rests" { .Rests } else if what == "sleeps" { .Sleeps } else { .Flies }
+    let part: Vec<str> = [p.clone() for p in what.split(" ")]
+    let how = part[0].clone()
+    f.kind = if blood { .Bat } else { .Cat }
+    f.mode = if how == "rests" { .Rests } else if how == "sleeps" { .Sleeps } else { .Flies }
     f.visit = 1000.0
     f.left = 1000.0
     f.since = 5.0
-    f.clock = 5.0
+    f.clock = if part.len() > 2 { (std.num.parse_f64(part[2]) ?? 5.0).to_f32() } else { 5.0 }
+    f.spun = if part.len() > 1 { (std.num.parse_f64(part[1]) ?? 0.0).to_f32() * std.f32.PI / 180.0 } else { 0.0 }
     f.at = rika.v3(-0.36, 1.34, 0.16)
     f.goal = f.at
-    f.face = if what == "flies" { 1.0 } else { -1.0 }
+    f.face = if how == "flies" { 1.0 } else { -1.0 }
+    f.still = if how == "flies" { 0.0 } else { 1.0 }
+    f.asleep = if how == "sleeps" { 1.0 } else { 0.0 }
+    f.minds = 0.5
 }
 
 @overflow(wrap)
@@ -72,31 +92,31 @@ priv fn Familiar.turns(mut f: Familiar, mode: Mode, left: f32) {
     f.left = left
 }
 
-pub fn Familiar.feel(mut f: Familiar, bone: str -> Option<(rika.V3, rika.Q, f32)>) {
+/// `big`: 0 as she lives on the desktop, 1 near him.
+pub fn Familiar.feel(mut f: Familiar, big: f32, bone: str -> Option<(rika.V3, rika.Q, f32)>) {
     f.shoulders = .None
     if bone("leftUpperArm") is .Some(l) { if bone("rightUpperArm") is .Some(r) { if bone("neck") is .Some(n) {
         // At the end of her shoulder, before her hair.
         f.shoulders = .Some([l.0.lerp(n.0, 0.10).add(rika.v3(0.0, 0.030, 0.0)), r.0.lerp(n.0, 0.10).add(rika.v3(0.0, 0.030, 0.0))])
     } } }
     if !f.settled() { return }
-    if f.shoulders is .Some(s) { f.at = f.seat(s, f.big) }
+    if f.shoulders is .Some(s) { f.at = f.seat(s, big) }
 }
 
 /// It sits on her: it goes where she goes.
 priv fn Familiar.settled(f: Familiar) -> bool { ((f.mode is .Rests) || (f.mode is .Sleeps)) && (f.since >= 1.2 || (f.mode is .Sleeps)) }
 
-priv fn Familiar.seat(f: Familiar, s: [rika.V3; 2], big: f32) -> rika.V3 { s[if f.right { 1u64 } else { 0u64 }].add(rika.v3((if f.right { -1.0 } else { 1.0 }) * 0.022, size_of(big) * SMALLER * 0.62 - 0.026, 0.13)) }
+priv fn Familiar.seat(f: Familiar, s: [rika.V3; 2], big: f32) -> rika.V3 { s[if f.right { 1u64 } else { 0u64 }].add(rika.v3((if f.right { -1.0 } else { 1.0 }) * mix(0.072 + 0.018 * f.asleep, 0.036, big), size_of(big) * SMALLER * MIDDLE - 0.022 - 0.014 * f.asleep, 0.105)) }
 
-priv fn size_of(mix: f32) -> f32 { SIZE * (1.0 + (IN_BIG - 1.0) * mix) }
+priv fn size_of(mix: f32) -> f32 { IN_SMALL + (IN_BIG - IN_SMALL) * mix }
 
 /// `busy`: he works right there or she does something, and it does not come now.
 pub fn Familiar.step(mut f: Familiar, dt: f32, view: rika.stream.View, blood: bool, busy: bool) {
-    f.kind = if blood { .Bat } else { .Fox }
+    f.kind = if blood { .Bat } else { .Cat }
     f.clock += dt
     f.since += dt
     f.left -= dt
     let big = view.mix
-    f.big = big
     if f.mode is .Away {
         if f.left > 0.0 || busy { return }
         f.right = f.roll() < 0.5
@@ -104,6 +124,9 @@ pub fn Familiar.step(mut f: Familiar, dt: f32, view: rika.stream.View, blood: bo
         f.at = rika.v3(if f.right { -0.42 } else { 0.42 }, mix(1.5, 1.46, big), 0.12)
         f.speed = rika.ZERO
         f.goal = f.at
+        f.still = 0.0
+        f.asleep = 0.0
+        f.fresh = true
         f.turns(.Flies, 9.0 + 8.0 * f.roll())
     }
     f.visit -= dt
@@ -144,6 +167,17 @@ pub fn Familiar.step(mut f: Familiar, dt: f32, view: rika.stream.View, blood: bo
     // It looks where it goes; when it stays, at her.
     let wants: f32 = if (f.at.x - was.x).abs() > 0.12 * dt && !held { if f.at.x > was.x { 1.0 } else { -1.0 } } else if f.at.x > 0.0 { -1.0 } else { 1.0 }
     f.face += (wants - f.face) * (1.0 - std.f32.exp(-dt * 7.0))
+    if f.since > COMES { f.fresh = false }
+    let sits = (f.mode is .Rests) || (f.mode is .Sleeps)
+    f.still += ((if sits { 1.0f32 } else { 0.0f32 }) - f.still) * (1.0 - std.f32.exp(-dt * (if sits { 3.0 } else { 6.0 })))
+    f.asleep += ((if f.mode is .Sleeps { 1.0f32 } else { 0.0f32 }) - f.asleep) * (1.0 - std.f32.exp(-dt * (if f.mode is .Sleeps { 1.6 } else { 5.0 })))
+    f.minds += (rika.ice.smooth((rika.sin(t * 0.47) + 0.45) / 0.5) - f.minds) * (1.0 - std.f32.exp(-dt * 5.0))
+    // The tail is where the body was: each link follows the one before it.
+    let pulled: [f32; 2] = [std.f32.clamp(f.speed.x * 0.55, -0.4, 0.4), std.f32.clamp(-f.speed.y * 0.55, -0.4, 0.4)]
+    for i in 0..LINKS {
+        for c in 0..2u64 { f.drag[i][c] += (pulled[c] - f.drag[i][c]) * (1.0 - std.f32.exp(-dt * 8.0)) }
+        pulled = f.drag[i]
+    }
 }
 
 /// Where it is, while it has just come.
@@ -157,188 +191,137 @@ priv fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
 
 // ------------------------------------------------------------------------------ drawing
 
-/// A sheet of paper before him, on which it is drawn: its middle, how it leans, how large one unit is, and which way it looks.
-@derive(Copy)
-struct Pen { at: rika.V3, lean: (f32, f32), size: f32, face: f32, light: f32, above: f32 }
-
-fn Pen.put(p: Pen, v: rika.V2) -> rika.V3 {
-    let (x, y) = (v.x * p.size, v.y * p.size)
-    rika.v3(p.at.x + x * p.lean.1 + y * p.lean.0, p.at.y - x * p.lean.0 + y * p.lean.1, p.at.z + p.above)
-}
-
-/// A point of a round line through four others.
-fn round(a: rika.V2, b: rika.V2, c: rika.V2, d: rika.V2, t: f32) -> rika.V2 {
-    let (t2, t3) = (t * t, t * t * t)
-    a.scale(0.5 * (2.0 * t2 - t - t3)).add(b.scale(0.5 * (2.0 - 5.0 * t2 + 3.0 * t3))).add(c.scale(0.5 * (t + 4.0 * t2 - 3.0 * t3))).add(d.scale(0.5 * (t3 - t2)))
-}
-
-fn outside(v: rika.V2, middle: rika.V2, by: f32) -> rika.V2 { v.add(v.sub(middle).unit_or(rika.v2(0.0, 1.0)).scale(by)) }
-
-/// A closed shape whose middle sees all of its edge, filled, with a line around it.
-fn Pen.fill(mut p: Pen, mut w: rika.ice.Work, dots: [rika.V2], color: rika.V3, ink: rika.V3, wide: f32) {
-    let n = dots.len()
-    let edge: Vec<rika.V2> = []
-    let middle = rika.V2 {}
-    for i in 0..n {
-        for k in 0..4u64 { edge.push(round(dots[(i + n - 1) % n], dots[i], dots[(i + 1) % n], dots[(i + 2) % n], k.to_f32() / 4.0)) }
-        middle = middle.add(dots[i].scale(1.0 / n.to_f32()))
-    }
-    let m = edge.len()
-    if wide > 0.0 {
-        for i in 0..m {
-            let (a, b) = (edge[i], edge[(i + 1) % m])
-            w.blend([p.put(middle), p.put(outside(a, middle, wide)), p.put(outside(b, middle, wide))], [ink; 3], [p.light; 3])
-        }
-        p.above += 0.0006
-    }
-    for i in 0..m { w.blend([p.put(middle), p.put(edge[i]), p.put(edge[(i + 1) % m])], [color; 3], [p.light; 3]) }
-    p.above += 0.0006
-}
-
-fn Pen.oval(mut p: Pen, mut w: rika.ice.Work, x: f32, y: f32, wide: f32, tall: f32, color: rika.V3, ink: rika.V3, line: f32) {
-    let dots: [rika.V2; 8] = [rika.V2 {}; 8]
-    for i in 0..8u64 {
-        let (s, c) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / 8.0)
-        dots[i] = rika.v2(x + c * wide, y + s * tall)
-    }
-    p.fill(mut w, dots, color, ink, line)
-}
-
-/// A short stroke of ink that bends down in its middle by `belly`.
-fn Pen.stroke(mut p: Pen, mut w: rika.ice.Work, a: rika.V2, b: rika.V2, belly: f32, wide: f32, ink: rika.V3) {
-    let was = a
-    for i in 1..7u64 {
-        let t = i.to_f32() / 6.0
-        let now = rika.v2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t - belly * 4.0 * t * (1.0 - t))
-        let r = wide * (0.45 + 2.2 * t * (1.0 - t))
-        w.blend([p.put(rika.v2(was.x, was.y + r)), p.put(rika.v2(was.x, was.y - r)), p.put(rika.v2(now.x, now.y + r))], [ink; 3], [p.light; 3])
-        w.blend([p.put(rika.v2(was.x, was.y - r)), p.put(rika.v2(now.x, now.y - r)), p.put(rika.v2(now.x, now.y + r))], [ink; 3], [p.light; 3])
-        was = now
-    }
-    p.above += 0.0006
-}
-
 priv fn part(hex: u32, shift: u32) -> f32 {
     let c = ((hex >> shift) & 255).to_f32() / 255.0
     if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
 }
 priv fn rgb(hex: u32) -> rika.V3 { rika.v3(part(hex, 16), part(hex, 8), part(hex, 0)) }
 
-/// Its face, the same for both: large eyes, a small mouth, and where it looks.
-fn Pen.face_of(mut p: Pen, mut w: rika.ice.Work, y: f32, iris: rika.V3, ink: rika.V3, closed: f32, smile: f32) {
-    let x = 0.11 * p.face
-    for s in [-1.0f32, 1.0] {
-        let far = 1.0 - 0.16 * std.f32.max(s * p.face, 0.0)
-        let at = x + 0.27 * s * far
-        p.oval(mut w, at + 0.08 * s, y - 0.21, 0.085, 0.045, rgb(0xf2a0b4), ink, 0.0)
-        if closed > 0.6 {
-            p.stroke(mut w, rika.v2(at - 0.11 * far, y - 0.02), rika.v2(at + 0.11 * far, y - 0.02), 0.055, 0.020, ink)
-            continue
-        }
-        let tall = 0.165 * (1.0 - closed)
-        p.oval(mut w, at, y, 0.112 * far, tall, ink, ink, 0.0)
-        p.oval(mut w, at, y - 0.035 * (1.0 - closed), 0.082 * far, tall * 0.70, iris, ink, 0.0)
-        p.oval(mut w, at, y - 0.01, 0.042 * far, tall * 0.48, ink, ink, 0.0)
-        p.oval(mut w, at - 0.040, y + tall * 0.42, 0.034, 0.042 * (1.0 - closed), WHITE, ink, 0.0)
-        p.oval(mut w, at + 0.042, y - tall * 0.42, 0.017, 0.020 * (1.0 - closed), WHITE, ink, 0.0)
-    }
-    let m = y - 0.22
-    p.stroke(mut w, rika.v2(x * 1.25 - 0.085, m), rika.v2(x * 1.25, m), 0.022 + 0.02 * smile, 0.013, ink)
-    p.stroke(mut w, rika.v2(x * 1.25, m), rika.v2(x * 1.25 + 0.085, m), 0.022 + 0.02 * smile, 0.013, ink)
+/// How much of it is here: it grows out of a spark and goes back into one.
+priv fn Familiar.presence(f: Familiar) -> f32 {
+    if f.mode is .Leaves { return rika.ice.smooth((f.left - 0.15) / 0.5) }
+    if f.fresh { rika.ice.smooth(f.since / COMES) } else { 1.0 }
 }
 
+/// What is light around it: the spark it comes from and goes into, and the bubble of its sleep.
 pub fn Familiar.draw(f: Familiar, view: rika.stream.View, mut out: Vec<rika.props.PropVertex>) {
     if !f.is_here() { return }
+    let here = f.presence()
+    let dozes = (f.mode is .Sleeps) && f.since > 3.0
+    if here >= 1.0 && !dozes { return }
     let work = rika.ice.Work.on(mut out)
-    let coming: f32 = if (f.mode is .Flies) && f.visit > 0.0 && f.since < COMES { rika.ice.smooth(f.since / COMES) } else { 1.0 }
-    let going: f32 = if f.mode is .Leaves { rika.ice.smooth((f.left - 0.15) / 0.5) } else { 1.0 }
-    let here = coming * going
-    let size = size_of(view.mix)
+    let size = size_of(view.mix) * mix(1.0, SMALLER, f.still) * 0.105
     if here < 1.0 {
         let tint = if f.kind is .Bat { rgb(0xff4a5e) } else { rgb(0xa9d4ff) }
         let k = std.f32.sin(std.f32.PI * std.f32.clamp(here, 0.0, 1.0))
         work.glow(f.at, size * (1.2 + 1.2 * k), tint, 0.7 * k)
         work.star(f.at.add(rika.v3(0.0, 0.0, 0.01)), size * 1.6 * k, f.clock, k)
     }
-    if here > 0.02 {
-        let rests = (f.mode is .Rests) || (f.mode is .Sleeps)
-        let lean = std.f32.clamp(f.speed.x * 0.9, -0.5, 0.5) + (if rests { 0.03 * rika.sin(f.clock * 1.4) } else { 0.09 * rika.sin(f.clock * 2.3) })
-        // From one place on her to the other there is no flight: only the first moment is.
-        let still = if f.mode is .Sleeps { 1.0f32 } else if rests { rika.ice.smooth(f.since / 1.1) } else { 0.0f32 }
-        let pen = Pen { at: f.at, lean: std.f32.sin_cos(lean), size: size * (0.3 + 0.7 * here) * mix(1.0, SMALLER, still), face: f.face, light: std.f32.sqrt(here), above: 0.0 }
-        let blink = std.f32.fract(f.clock * 0.29)
-        let closed: f32 = if f.mode is .Sleeps { std.f32.clamp(f.since / 1.5, 0.0, 1.0) } else if blink < 0.035 { 1.0 } else { 0.0 }
-        match f.kind {
-            .Fox => fox(mut pen, mut work, f.clock, still, closed)
-            .Bat => bat(mut pen, mut work, f.clock, still, closed)
+    if dozes {
+        // It grows and shrinks with its breath.
+        let r = size * (0.10 + 0.06 * rika.sin(f.clock * 1.3))
+        let middle = f.at.add(rika.v3((size * 0.14 + r) * f.face, -size * 0.16 - r * 0.3, size * 1.5))
+        let was = rika.v3(1.0, 0.0, 0.0)
+        for i in 1..15u64 {
+            let (s, c) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / 14.0)
+            let now = rika.v3(c, s, 0.0)
+            work.blend([middle, middle.add(was.scale(r)), middle.add(now.scale(r))], [rgb(0xe8f6ff), rgb(0xa8d4f4), rgb(0xa8d4f4)], [0.35, 0.85, 0.85])
+            was = now
         }
-        if (f.mode is .Sleeps) && f.since > 3.0 {
-            // A bubble that grows and shrinks with its breath.
-            let r = 0.10 + 0.07 * rika.sin(f.clock * 1.3)
-            pen.oval(mut work, (0.15 + r) * f.face, -0.05 - 0.4 * r, r, r, rgb(0xd6ecff), rgb(0x8fb4d8), 0.02)
-        }
+        work.glow(middle.add(rika.v3(-r * 0.35, r * 0.4, 0.001)), r * 0.45, rika.v3(1.0, 1.0, 1.0), 1.0)
     }
     work.off(mut out)
 }
 
-fn fox(mut p: Pen, mut w: rika.ice.Work, t: f32, still: f32, closed: f32) {
-    let (fur, shade, tip, ink) = (rgb(0xf7f6ff), rgb(0xcfcdf0), rgb(0x9a86e0), rgb(0x3d3266))
-    let breath = 0.012 * rika.sin(t * 2.2)
-    let away = -p.face
-    // Its tail, larger than itself, swims behind it.
-    let wave = 0.16 * rika.sin(t * mix(3.1, 1.1, still))
-    let up = mix(0.0, 0.22, still)
-    p.fill(mut w, [rika.v2(away * 0.10, -0.62), rika.v2(away * 0.50, -0.78), rika.v2(away * 0.98, -0.52 + wave * 0.5 + up), rika.v2(away * 1.20, 0.02 + wave + up), rika.v2(away * 1.02, 0.46 + wave + up), rika.v2(away * 0.72, 0.14 + wave * 0.6 + up), rika.v2(away * 0.40, -0.30)], fur, ink, INK_WIDE)
-    p.fill(mut w, [rika.v2(away * 0.94, -0.12 + wave * 0.8 + up), rika.v2(away * 1.17, 0.04 + wave + up), rika.v2(away * 1.01, 0.44 + wave + up), rika.v2(away * 0.80, 0.16 + wave * 0.8 + up)], tip, ink, 0.0)
-    // Body and paws.
-    p.fill(mut w, [rika.v2(0.0, -0.10), rika.v2(0.27, -0.28), rika.v2(0.33, -0.60), rika.v2(0.16, -0.80 + breath), rika.v2(-0.16, -0.80 + breath), rika.v2(-0.33, -0.60), rika.v2(-0.27, -0.28)], fur, ink, INK_WIDE)
-    p.oval(mut w, 0.06 * away, -0.68, 0.20, 0.10, shade, ink, 0.0)
-    let paddle = (1.0 - still) * 0.05 * rika.sin(t * 5.0)
-    for s in [-1.0f32, 1.0] { p.oval(mut w, 0.15 * s + 0.05 * p.face, -0.47 + paddle * s, 0.085, 0.11, fur, ink, INK_WIDE * 0.8) }
-    // Ears, then her head over them.
-    for s in [-1.0f32, 1.0] {
-        let flick = 0.05 * std.f32.max(rika.sin(t * 0.9 + s) - 0.93, 0.0) * 14.0
-        p.fill(mut w, [rika.v2(s * (0.10) + 0.05 * p.face, 0.56), rika.v2(s * (0.40 + flick) + 0.05 * p.face, 1.14), rika.v2(s * (0.52 + flick) + 0.05 * p.face, 1.16), rika.v2(s * (0.60) + 0.05 * p.face, 0.40)], fur, ink, INK_WIDE)
-        p.fill(mut w, [rika.v2(s * (0.24) + 0.05 * p.face, 0.60), rika.v2(s * (0.43 + flick) + 0.05 * p.face, 1.00), rika.v2(s * (0.49 + flick) + 0.05 * p.face, 1.00), rika.v2(s * (0.51) + 0.05 * p.face, 0.50)], tip, ink, 0.0)
+/// The turn, the shift and the size of one bone, over how it rests.
+@derive(Copy)
+struct Joint { turn: rika.Q = rika.ONE, shift: rika.V3 = rika.ZERO, size: rika.V3 = rika.V3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+fn put(names: [str], mut all: [Joint], bone: str, joint: Joint) {
+    for i in 0..std.num.min(names.len(), all.len()) { if names[i] == bone { all[i] = joint; return } }
+}
+fn turned(x: f32, y: f32, z: f32) -> Joint { Joint { turn: rika.Q.xyz(x, y, z) } }
+
+// How the tail bends, link by link: across and aside, in flight, where it sits and asleep.
+const TAIL_FLIES: [(f32, f32); 6] = [(0.0, 0.95), (0.40, 0.35), (0.48, 0.05), (0.42, -0.05), (0.2, -0.10), (-0.3, -0.1)]
+const TAIL_RESTS: [(f32, f32); 6] = [(0.25, 0.70), (0.06, 0.80), (0.04, 0.78), (0.04, 0.72), (0.06, 0.62), (0.3, 0.45)]
+const TAIL_SLEEPS: [(f32, f32); 6] = [(-1.35, 0.5), (-0.85, 0.2), (-0.35, 0.0), (0.0, 0.0), (0.05, 0.0), (0.1, 0.0)]
+/// How the fingers of a wing close along the arm.
+const CLOSES: [f32; 3] = [-2.0, -1.64, -1.28]
+
+/// How each of its bones is this moment. The panel has the same numbers in `web/src/bichopose.js`.
+fn Familiar.pose(f: Familiar, names: [str], mut all: [Joint]) {
+    let (t, still, asleep) = (f.clock, f.still, f.asleep)
+    let (fly, awake) = (1.0 - still, 1.0 - asleep)
+    let side = f.face * (0.35 + 0.65 * f.minds)
+    let lean = std.f32.clamp(f.speed.x * 0.9, -0.5, 0.5)
+    let gaze = rika.v2(f.face * f.minds, 0.35 * rika.sin(t * 0.31) + 0.2 * f.minds * still)
+    // Twice in a row now and then.
+    let beat = std.f32.fract(t * 0.29)
+    let blink = std.f32.max(1.0 - (beat - 0.02).abs() / 0.02, if std.f32.fract(t * 0.097) < 0.4 { 1.0 - (beat - 0.075).abs() / 0.02 } else { 0.0 })
+    let shut = std.f32.max(std.f32.clamp(blink * 1.6, 0.0, 1.0), asleep)
+    let breath = rika.sin(t * mix(2.2, 1.3, asleep))
+    let swell = 1.0 + 0.012 * breath
+    let lid = std.f32.clamp(shut * 4.0 - 3.0, 0.0, 1.0)
+    for (s, k) in [("L", 1.0f32), ("R", -1.0f32)] {
+        put(names, mut all, "eye_$s", Joint { shift: rika.v3(0.0, 0.0, -0.012 * lid), size: rika.v3(1.0, std.f32.max(1.0 - shut, 0.02), 1.0) })
+        put(names, mut all, "pupil_$s", Joint { shift: rika.v3(gaze.x * 0.0022, gaze.y * 0.0022, 0.0) })
+        put(names, mut all, "lid_$s", Joint { size: rika.v3(lid, lid, lid) })
     }
-    p.fill(mut w, [rika.v2(0.0, 0.68), rika.v2(0.38, 0.58), rika.v2(0.62, 0.26), rika.v2(0.66, -0.02), rika.v2(0.34, -0.18), rika.v2(0.0, -0.24), rika.v2(-0.34, -0.18), rika.v2(-0.66, -0.02), rika.v2(-0.62, 0.26), rika.v2(-0.38, 0.58)], fur, ink, INK_WIDE)
-    // Tufts of fur between its ears, and a crystal on its brow.
-    for x in [-0.12f32, 0.0, 0.12] { p.stroke(mut w, rika.v2(x + 0.05 * p.face, 0.66), rika.v2(x * 1.3 + 0.05 * p.face, 0.52), -0.01, 0.014, shade) }
-    let gem = rika.v2(0.10 * p.face, 0.42)
-    p.fill(mut w, [gem.add(rika.v2(0.0, 0.105)), gem.add(rika.v2(0.055, 0.0)), gem.add(rika.v2(0.0, -0.105)), gem.add(rika.v2(-0.055, 0.0))], rgb(0x7fd0ff), ink, 0.018)
-    p.face_of(mut w, 0.13, rgb(0x8d6bea), ink, closed, 0.6)
-    p.oval(mut w, 0.137 * p.face, -0.065, 0.030, 0.020, ink, ink, 0.0)
-    // A ribbon of hers at its neck.
-    for s in [-1.0f32, 1.0] { p.fill(mut w, [rika.v2(0.04 * p.face, -0.27), rika.v2(0.04 * p.face + 0.19 * s, -0.18), rika.v2(0.04 * p.face + 0.20 * s, -0.37)], rgb(0x6a51b4), ink, 0.024) }
-    p.oval(mut w, 0.04 * p.face, -0.27, 0.05, 0.05, rgb(0xe9bd59), ink, 0.018)
+    if f.kind is .Cat {
+        put(names, mut all, "body", Joint { turn: rika.Q.xyz(0.10 * fly + 1.12 * asleep + 0.02 * breath * fly, side * mix(0.62, 0.16, asleep), 0.03 * rika.sin(t * 1.7) * fly - lean), size: rika.v3(swell, 1.0, swell) })
+        put(names, mut all, "head", turned(0.025 * breath - 0.06 * fly - 0.94 * asleep, side * 0.22 * awake + gaze.x * 0.12, lean * 0.6 + 0.05 * rika.sin(t * 0.8) * awake + 0.16 * asleep))
+        for (s, k) in [("L", 1.0f32), ("R", -1.0f32)] {
+            let flick = std.f32.max(rika.sin(t * 0.9 + k) - 0.93, 0.0) * 14.0 * awake
+            put(names, mut all, "ear_$s", turned(0.12 * asleep - 0.05 * fly, 0.0, -k * (0.10 * asleep + 0.05 * rika.sin(t * 2.1 + k) * fly + 0.12 * flick)))
+            put(names, mut all, "tip_$s", turned(-0.10 * fly - 0.08 * rika.sin(t * 2.1 + k - 0.8) * fly - 0.25 * asleep, 0.0, -k * (0.18 * asleep + 0.22 * flick)))
+            put(names, mut all, "arm_$s", turned(mix(mix(0.22 * rika.sin(t * 2.6 + k * 0.9) - 0.35, -0.12, still), -1.35, asleep), 0.0, k * mix(mix(0.42 + 0.14 * rika.sin(t * 2.6 + k), -0.12, still), 0.25, asleep)))
+            put(names, mut all, "leg_$s", turned(mix(mix(0.42 + 0.16 * rika.sin(t * 2.1 + k * 1.3), -1.15, still), 0.25, asleep), 0.0, k * mix(mix(0.05, 0.2, still), 0.35, asleep)))
+        }
+        put(names, mut all, "charm", turned(0.10 * fly - 0.75 * asleep + 0.05 * rika.sin(t * 2.3), 0.0, lean * 0.7))
+        // It leaves the body to one side and winds up like a question mark; asleep it hangs over her.
+        let way: f32 = if side < 0.0 { -1.0 } else { 1.0 }
+        for i in 0..LINKS {
+            let wave = rika.sin(t * mix(2.0, 0.9, still) - i.to_f32() * 0.75) * mix(0.15, 0.07, still)
+            let x = mix(mix(TAIL_FLIES[i].0, TAIL_RESTS[i].0, still), TAIL_SLEEPS[i].0, asleep)
+            let y = mix(mix(TAIL_FLIES[i].1, TAIL_RESTS[i].1, still), TAIL_SLEEPS[i].1, asleep)
+            put(names, mut all, "tail_${i + 1}", turned(x + wave * 0.8 + f.drag[i][1], way * y + wave + f.drag[i][0], 0.0))
+        }
+        return
+    }
+    let beat = t * 13.0
+    let late = rika.sin(beat - 0.9) * fly
+    let flap = rika.sin(beat) * fly + 0.05 * rika.sin(t * 1.3) * still
+    put(names, mut all, "body", Joint { turn: rika.Q.xyz(0.14 * fly - 0.05 * still + 0.12 * asleep + 0.02 * breath, side * mix(0.5, 0.14, asleep), 0.05 * rika.sin(t * 1.1) * mix(1.0, 0.4, still) + 0.10 * asleep - lean), size: rika.v3(swell, 2.0 - swell, swell) })
+    for (s, k) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let flick = std.f32.max(rika.sin(t * 0.9 + k * 2.0) - 0.93, 0.0) * 14.0 * awake
+        put(names, mut all, "ear_$s", turned(0.1 * asleep, 0.0, -k * (0.04 * rika.sin(beat - 1.0) * fly + 0.35 * asleep + 0.15 * flick)))
+        put(names, mut all, "tip_$s", turned(-0.2 * asleep, 0.0, -k * (0.06 * late + 0.3 * asleep + 0.25 * flick)))
+        put(names, mut all, "leg_$s", turned(0.35 * fly + 0.1 * rika.sin(t * 3.0 + k) * fly - 0.5 * still, 0.0, 0.0))
+        // Open, it beats from the shoulder and the tips come after; folded, the fingers close along the arm and hang beside it.
+        put(names, mut all, "arm_$s", turned(0.1 * late, k * mix(-0.06 - 0.16 * late, -0.4, still), k * mix(0.06 + 0.55 * flap, -1.35, still)))
+        put(names, mut all, "hand_$s", turned(0.0, k * mix(-0.1 * late, 0.0, still), k * mix(0.22 * late, 2.35, still)))
+        for i in 0..3u64 { put(names, mut all, "finger${i + 1}_$s", turned(0.0, k * mix(-0.12 * late, 0.0, still), k * mix(0.10 * rika.sin(beat - 1.4 - i.to_f32() * 0.2) * fly, CLOSES[i], still))) }
+    }
+    put(names, mut all, "charm", turned(0.12 * fly + 0.06 * rika.sin(t * 2.3), 0.0, lean * 0.8 + 0.08 * rika.sin(t * 2.9) * fly))
 }
 
-fn bat(mut p: Pen, mut w: rika.ice.Work, t: f32, still: f32, closed: f32) {
-    let (fur, belly, skin, ink) = (rgb(0x4b2234), rgb(0x7c3a4c), rgb(0xc22a42), rgb(0x1a0a12))
-    let flap = mix(rika.sin(t * 13.0), -0.25 + 0.05 * rika.sin(t * 1.3), still)
-    // Folded, its wings come around it like a cloak.
-    let open = mix(1.0, 0.52, still)
-    for s in [-1.0f32, 1.0] {
-        let lift = 0.42 * flap
-        p.fill(mut w, [rika.v2(s * (0.40 + (0.0) * open), 0.16 + lift * (0.1)), rika.v2(s * (0.40 + (0.52) * open), 0.66 + lift * (0.9)), rika.v2(s * (0.40 + (1.08) * open), 0.62 + lift * (1.7)), rika.v2(s * (0.40 + (1.30) * open), 0.20 + lift * (2.0)), rika.v2(s * (0.40 + (1.02) * open), 0.00 + lift * (1.4)), rika.v2(s * (0.40 + (0.86) * open), -0.36 + lift * (1.1)), rika.v2(s * (0.40 + (0.58) * open), -0.16 + lift * (0.7)), rika.v2(s * (0.40 + (0.36) * open), -0.42 + lift * (0.4)), rika.v2(s * (0.40 + (0.02) * open), -0.24 + lift * (0.1))], skin, ink, INK_WIDE)
-        for k in [0.62f32, 1.0] { p.stroke(mut w, rika.v2(s * (0.40 + (0.46) * open), 0.52 + lift * (0.8)), rika.v2(s * (0.40 + (0.36 + 0.50 * (k - 0.62) / 0.38) * open), -0.30 + lift * (0.4 + 0.7 * (k - 0.62) / 0.38)), 0.02, 0.018, rgb(0x7a1428)) }
+/// The matrices of its bones, for the one skin of its model. False when there is nothing of it to see.
+pub fn Familiar.skin(f: Familiar, m: rika.vrm.VrmModel, view: rika.stream.View, mut out: Vec<f32>) -> bool {
+    let here = f.presence()
+    if !f.is_here() || here < 0.02 || m.skins.is_empty() { return false }
+    let joints: [Joint; 32] = [Joint {}; 32]
+    f.pose(m.names, mut joints)
+    // It comes and goes in a turn about itself.
+    let spin = f.spun + (1.0 - here) * std.f32.PI * f.face
+    let size = size_of(view.mix) * mix(1.0, SMALLER, f.still) * here
+    let world: Vec<rika.M4> = Vec.filled(m.nodes.len(), rika.M4.of(rika.v3(size, size, size), rika.Q.ry(spin), f.at.sub(rika.v3(0.0, MIDDLE * size, 0.0))))
+    for i in m.topo_order {
+        let (n, j) = (m.nodes[i.to_u64()], if i < 32 { joints[i.to_u64()] } else { Joint {} })
+        world[i.to_u64()] = (if n.parent == rika.NONE { world[i.to_u64()] } else { world[n.parent.to_u64()] }).mul(rika.M4.of(j.size, j.turn, n.at.add(j.shift)))
     }
-    for s in [-1.0f32, 1.0] { p.oval(mut w, 0.17 * s, -0.60, 0.075, 0.075, belly, ink, INK_WIDE * 0.8) }
-    for s in [-1.0f32, 1.0] {
-        let flick = 0.05 * std.f32.max(rika.sin(t * 0.8 + s * 2.0) - 0.93, 0.0) * 14.0
-        p.fill(mut w, [rika.v2(s * (0.08) + 0.05 * p.face, 0.46), rika.v2(s * (0.30 + flick) + 0.05 * p.face, 1.02), rika.v2(s * (0.46 + flick) + 0.05 * p.face, 1.10), rika.v2(s * (0.60) + 0.05 * p.face, 0.70), rika.v2(s * (0.56) + 0.05 * p.face, 0.26)], fur, ink, INK_WIDE)
-        p.fill(mut w, [rika.v2(s * (0.24) + 0.05 * p.face, 0.50), rika.v2(s * (0.36 + flick) + 0.05 * p.face, 0.88), rika.v2(s * (0.44 + flick) + 0.05 * p.face, 0.94), rika.v2(s * (0.51) + 0.05 * p.face, 0.66), rika.v2(s * (0.48) + 0.05 * p.face, 0.36)], rgb(0xd8667c), ink, 0.0)
-    }
-    p.fill(mut w, [rika.v2(0.0, 0.56), rika.v2(0.40, 0.46), rika.v2(0.61, 0.12), rika.v2(0.56, -0.28), rika.v2(0.30, -0.55), rika.v2(0.0, -0.61), rika.v2(-0.30, -0.55), rika.v2(-0.56, -0.28), rika.v2(-0.61, 0.12), rika.v2(-0.40, 0.46)], fur, ink, INK_WIDE)
-    p.fill(mut w, [rika.v2(0.05 * p.face, -0.16), rika.v2(0.26 + 0.05 * p.face, -0.28), rika.v2(0.18 + 0.05 * p.face, -0.50), rika.v2(0.02 * p.face, -0.55), rika.v2(-0.18 + 0.05 * p.face, -0.50), rika.v2(-0.26 + 0.05 * p.face, -0.28)], belly, ink, 0.0)
-    for x in [-0.12f32, 0.0, 0.12] { p.stroke(mut w, rika.v2(x + 0.05 * p.face, 0.55), rika.v2(x * 1.35 + 0.05 * p.face, 0.40), -0.01, 0.015, belly) }
-    p.face_of(mut w, 0.14, rgb(0xff4358), ink, closed, 1.0)
-    for s in [-1.0f32, 1.0] {
-        let x = 0.137 * p.face + 0.055 * s
-        p.fill(mut w, [rika.v2(x - 0.024, -0.095), rika.v2(x + 0.024, -0.095), rika.v2(x, -0.165)], WHITE, ink, 0.010)
-    }
-    // A drop of blood that it carries.
-    let d = rika.v2(0.04 * p.face, -0.36)
-    p.fill(mut w, [d.add(rika.v2(0.0, 0.12)), d.add(rika.v2(0.055, 0.0)), d.add(rika.v2(0.0, -0.06)), d.add(rika.v2(-0.055, 0.0))], rgb(0xf0213c), ink, 0.020)
-    p.oval(mut w, d.x - 0.018, d.y + 0.005, 0.012, 0.018, WHITE, ink, 0.0)
+    let bones: view rika.vrm.VrmSkin = m.skins[0]
+    if out.len() != bones.room * 16 { out = Vec.filled(bones.room * 16, 0.0) }
+    for k in 0..bones.joints.len() { world[bones.joints[k].to_u64()].mul(bones.inverse[k]).write(mut out, k * 16) }
+    true
 }

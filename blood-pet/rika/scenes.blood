@@ -177,7 +177,7 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
     }
     // `RIKA_YAW`: how far she is turned, in degrees.
     if (try std.num.parse_f64(env("RIKA_YAW"))).ok() is .Some(turn) { s.blender.turn_to(turn.to_f32() * std.f32.PI / 180.0) }
-    // `RIKA_FAMILIAR`: its small creature with her, as in `flies`, `rests` or `sleeps`.
+    // `RIKA_FAMILIAR`: its small creature with her, as in `flies`, `rests` or `sleeps`, and how it is turned and when: `flies 90 5.2`.
     if env("RIKA_FAMILIAR").len() > 0 { s.familiar.show(s.pet.ice().blood, env("RIKA_FAMILIAR")) }
     let mix = s.stream.mix()
     s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
@@ -221,6 +221,7 @@ fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64)
     let nothing: Vec<rika.props.PropVertex> = []
     rika.play.draw_with_her(mut s, { b => t.model.bone_frame(t.rig, b) }, mut nothing)
     s.crew.feel({ b => t.model.bone_frame(t.rig, b) })
+    s.familiar.feel(s.view.mix, { b => t.model.bone_frame(t.rig, b) })
     s.feel_floor({ b => t.model.bone_frame(t.rig, b) })
     let v = s.view
     let (rx, ry, rw, rh) = v.region()

@@ -224,12 +224,17 @@ pub fn VrmModel.load_beside(path: str, there: [u64]) -> Result<VrmModel, str> ne
     try { .Ok(read(rika.Glb.open(path)?, there, .Whole, false)?) } catch { rika.Broken { why } => .Err(why) }
 }
 
-/// What to read of a file: all of it, her without what she wears, or only what she wears.
+/// Her small creature: bones, meshes and paint, and nothing of a person.
+pub fn VrmModel.load_familiar(path: str) -> Result<VrmModel, str> needs { std.sys.Fs, std.tasks.Tasks } {
+    try { .Ok(read(rika.Glb.open(path)?, [], .Familiar, false)?) } catch { rika.Broken { why } => .Err(why) }
+}
+
+/// What to read of a file: all of it, her without what she wears, only what she wears, or a model that is no person.
 @derive(Copy)
-pub enum Half { Whole, Her, Clothes }
+pub enum Half { Whole, Her, Clothes, Familiar }
 priv fn Half.takes(h: Half, mesh: str) -> bool {
     match h {
-        .Whole => true
+        .Whole | .Familiar => true
         .Her => mesh != "Body"
         .Clothes => mesh == "Body"
     }
@@ -287,7 +292,9 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
     }
 
     // 2. Parse VRM 1.0 humanoid bones & expressions.
-    let .Some(vrm) = rika.list(g.doc, "extensions", "VRMC_vrm") else { fail rika.Broken { why: "o arquivo não é um VRM" } }
+    let nobody = std.json.Value.parse_bytes(std.bytes.of_str("{\"humanoid\":{\"humanBones\":{}}}")) catch { _ => .Null }
+    let person = if half is .Familiar { Option<view std.json.Value>.Some(nobody) } else { rika.list(g.doc, "extensions", "VRMC_vrm") }
+    let .Some(vrm) = person else { fail rika.Broken { why: "o arquivo não é um VRM" } }
     let .Some(human) = rika.list(vrm, "humanoid", "humanBones") else { fail rika.Broken { why: "formato que ainda não leio: failed to parse glTF JSON: missing field `humanBones`" } }
     let bones: [HumanoidBoneRig; 54] = [HumanoidBoneRig { node: rika.NONE, over: rika.ONE, under: rika.ONE, rest: rika.ONE }; 54]
     for b in 0..rika.N {
