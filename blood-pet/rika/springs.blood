@@ -229,6 +229,19 @@ priv fn pushed(puffs: [Puff], head: V3, at: V3) -> V3 {
     sum
 }
 
+/// Where the tip of a thread of a sleeve ends up on what else she wears: it, and the cloth between it and the next thread.
+priv fn draped(solid: rika.body.Solid, now: [V3], j: Joint, own: V3, head: V3, axis: V3, length: f32, at: V3) -> V3 {
+    let side: u64 = if j.way > 0.0 { 0 } else { 1 }
+    let to = solid.drapes(at, side, 0.0)
+    if j.beside[0] != NONE {
+        let half = to.lerp(now[j.beside[0].to_u64()], 0.5)
+        to = to.add(solid.drapes(half, side, 0.0).sub(half))
+    }
+    // Her own hand stays inside all of it.
+    to = solid.wraps(to, side, own, j.radius + BETWEEN)
+    head.add(to.sub(head).unit_or(axis).scale(length))
+}
+
 /// Takes over the strands that `was` also has, as they were: they are the first ones of both. `state` has settled.
 pub fn Springs.follow(s: Springs, mut state: SpringState, was: Springs, before: SpringState) {
     let most = std.num.min(std.num.min(s.joints.len(), was.joints.len()), std.num.min(state.now.len(), before.now.len()))
@@ -519,6 +532,16 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         if solid.is_there && deep < IN_HAND * scale {
                             let goes = std.f32.clamp((far / scale - HOLDS.0) / (HOLDS.1 - HOLDS.0), 0.0, 1.0)
                             tip = head.add(stays.lerp(tip, goes).sub(head).unit_or(axis).scale(length))
+                        }
+                    }
+                    // Last, so that nothing puts it back: on her clothes and beside the other sleeve. It holds there as it does on her arm.
+                    if solid.is_there {
+                        let free = tip
+                        tip = draped(solid, st.now, j, turns[j.limb.to_u64()].turn(j.side), head, axis, length, tip)
+                        if tip.sub(free).len2() > 0.0000000001 {
+                            speed = ZERO
+                            let stays = head.add(at.add(arm.turn(st.from[k])).sub(head).unit_or(axis).scale(length))
+                            if steps > 0 && !fresh && tip.far(stays) < HOLDS.0 * scale { tip = stays }
                         }
                     }
                     st.from[k] = arm.inv().turn(tip.sub(at))
