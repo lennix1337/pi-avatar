@@ -810,7 +810,7 @@ fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World
 
 priv const MINE_RULES: str = "você tem um corpo no Minecraft dele. Para agir lá, comece a resposta com uma etiqueta: [jogo:entrar], [jogo:sair], [jogo:seguir], [jogo:vir], [jogo:parar], [jogo:pegar madeira 10] (madeira, pedra, terra, areia, carvão, ferro, cobre, ouro, diamante, redstone, flor, trigo, abóbora), [jogo:atacar], [jogo:dar madeira]. Diga junto uma frase curta de quem joga com ele. O resultado chega depois: não diga que já fez"
 /// Her inside his world. `pid`: the body, when it is there.
-pub struct Mine { host: str, port: str, name: str, pid: i32 = 0, input: i32 = -1, state: J = J.Obj([]), news: Vec<Trigger> = [], told_at: f64 = -1.0e18 }
+pub struct Mine { host: str, port: str, name: str, pid: i32 = 0, input: i32 = -1, run: u64 = 0, writers: u64 = 0, state: J = J.Obj([]), news: Vec<Trigger> = [], told_at: f64 = -1.0e18 }
 pub fn Mine.new(address: str, name: str) -> Mine {
     let (host, port) = parted(address, ":")
     let mine = cut(std.text.join(word_runs(name, 1), ""), 16)
@@ -825,23 +825,44 @@ fn mine_order(a: App, st: view Shared<Mutex<S>>, verb: str, rest_: str) -> str n
             note("companion.game", e.what)
             return ""
         } }
-        locked(a, st) { mut s =>
-            s.games.mine = .Some(Mine { pid: child.pid, input: child.input, ..m.clone() })
+        let dup = locked(a, st) { mut s =>
+            let .Some(cur) = s.games.mine.clone() else { return true }
+            if cur.pid != 0 || cur.writers > 0 { return true }
+            s.games.mine = .Some(Mine { pid: child.pid, input: child.input, run: cur.run + 1, writers: 0, ..cur })
             let _ = s.spawn(.ReadMine(child))
+            false
+        }
+        if dup {
+            std.sys.close_raw(child.input)
+            std.sys.close_raw(child.output)
+            reap(child.pid, 0.0)
         }
         return ""
     }
     if m.pid == 0 { return "[confused] Mas eu nem entrei no jogo ainda." }
     if verb == "sair" {
-        locked(a, st) { mut s =>
-            std.sys.close_raw(m.input)
-            s.games.mine = .Some(Mine { input: -1, ..m.clone() })
+        locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+            if cur.input >= 0 && cur.writers == 0 { std.sys.close_raw(cur.input) }
+            s.games.mine = .Some(Mine { input: -1, run: cur.run + 1, ..cur.clone() })
+        } }
+    } else if among(["seguir", "vir", "parar", "pegar", "atacar", "dar", "estado"], verb) {
+        let got = locked(a, st) { mut s =>
+            let .Some(cur) = s.games.mine.clone() else { return (-1i32, 0u64) }
+            if cur.pid == 0 || cur.input < 0 { return (-1i32, 0u64) }
+            s.games.mine = .Some(Mine { writers: cur.writers + 1, ..cur.clone() })
+            (cur.input, cur.run)
         }
-    } else if among(["seguir", "vir", "parar", "pegar", "atacar", "dar", "estado"], verb) && m.input >= 0 {
-        let number = ""
-        let what = ""
-        for w in words(rest_) { if among_numbers(w) && number.is_empty() { number = w.clone() } else { what.push("$w ") } }
-        let _ = feed(m.input, bytes_of("${obj([("do", js(verb)), ("que", js(trimmed(what))), ("n", .Int((std.num.parse_u64(number) ?? 0).to_i64()))]).loose()}\n"), 5.0)
+        if got.0 >= 0 {
+            let number = ""
+            let what = ""
+            for w in words(rest_) { if among_numbers(w) && number.is_empty() { number = w.clone() } else { what.push("$w ") } }
+            let _ = feed(got.0, bytes_of("${obj([("do", js(verb)), ("que", js(trimmed(what))), ("n", .Int((std.num.parse_u64(number) ?? 0).to_i64()))]).loose()}\n"), 5.0)
+            locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+                let left = if cur.writers > 0 { cur.writers - 1 } else { 0 }
+                if left == 0 && cur.run != got.1 { std.sys.close_raw(got.0) }
+                s.games.mine = .Some(Mine { writers: left, ..cur.clone() })
+            } }
+        }
     }
     ""
 }
@@ -870,9 +891,11 @@ fn read_mine(a: App, st: view Shared<Mutex<S>>, child: Child) needs { World } {
         }
         if big { break }
     }
-    locked(a, st) { mut s => if s.games.mine is .Some(m) {
-        if m.input >= 0 { std.sys.close_raw(m.input) }
-        s.games.mine = .Some(Mine { pid: 0, input: -1, state: J.Obj([]), ..m.clone() })
+    locked(a, st) { mut s => if s.games.mine is .Some(cur) {
+        if cur.pid == child.pid {
+            if cur.input >= 0 && cur.writers == 0 { std.sys.close_raw(cur.input) }
+            s.games.mine = .Some(Mine { pid: 0, input: -1, run: cur.run + 1, state: J.Obj([]), ..cur.clone() })
+        }
     } }
     std.sys.close_raw(child.output)
     reap(child.pid, 3.0)
