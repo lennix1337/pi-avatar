@@ -77,6 +77,8 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - What says what: the mouth carries joy, the brow carries sadness and anger, the size of the iris carries fright and fury, the lower lid carries contentment. Move all of them or the face stays calm with a detail on it.
 - **A strong face is her own face taken further, never a drawing put over it** (`toons` in `poses.json`). The eye opens a third more and gets a line below, the iris shrinks to a point or goes, the mouth is half as large again and lopsided. Lashes, brows and line stay hers. Round white eyes and thick arrows pasted on her are a sticker, whatever their quality.
 - A fright or a rage also throws a flat shade with a hard edge from her fringe to under her eyes, violet or red: `gloom` above 1, red when `blush` is above 1 too. It ties the marks to her face.
+- She cries with her eyes: large lights that run together in the iris, brows up at the nose, a square mouth that trembles, and two plain tears. A stream down her cheeks was tried in six forms, and in each of them it looked glued on.
+- Each strong feeling has a mouth of its own (`Cry`, `Gape`, `Teeth`, `Wave`, `Cat` in `boca.mjs`). The same mouth twice makes two feelings one.
 - Marks help and do not act: tears, a drop, a vein, a flush, a star in the iris (`scripts/toon.mjs`). Large enough to read, with the colour of her line, over the hair where they fall on it.
 - It comes in on one frame, a little too large, and leaves on one frame. It stays about a second and a half, and it is rare (`toon.blood`): seen every minute, it is worth nothing.
 - A brow bends as one curve and the fold of the lid goes with the lashes (`oneCurve`). The sample moves them a piece at a time.

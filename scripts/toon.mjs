@@ -7,8 +7,8 @@ import { png, sharp } from "./vroid.mjs";
 const { PI, sin, cos, min, max, floor, abs, hypot } = Math;
 /** What a sheet covers of her face: x to both sides, and heights. */
 const [WIDE, LOW, HIGH] = [80, -16, 134];
-const CELLS = [3, 2];
-const SHEETS = ["Tears", "Sweat", "Vein", "Flush"], IN_EYES = ["Star", "Spiral"];
+const CELLS = [4, 2];
+const SHEETS = ["Tears", "Sweat", "Vein", "Flush"], IN_EYES = ["Star", "Spiral", "Wet"];
 export const ADDED = [...IN_EYES, ...SHEETS].map((n) => `Fcl_TON_${n}`);
 /** Where the sheets wait: in the middle of her head. */
 const FOLDED = [0, 1.385, -0.02];
@@ -67,7 +67,8 @@ export function toons({ skin, iris }, names, head, middle) {
   // In her eyes: on a copy of her iris, that goes where she looks.
   const eyes = IN_EYES.map((name, k) => {
     const heart = iris.pos.map((p) => middle(Math.sign(p[0]), p[2])), part = { ...iris, pos: heart, targetNames: names };
-    part.uv = iris.uv.map(([u, v]) => [(1 + k + clamp(u * 2, 0.004, 0.996)) / CELLS[0], (1 + clamp(v, 0.004, 0.996)) / CELLS[1]]);
+    const cell = SHEETS.length + k;
+    part.uv = iris.uv.map(([u, v]) => [((cell % CELLS[0]) + clamp(u * 2, 0.004, 0.996)) / CELLS[0], (floor(cell / CELLS[0]) + clamp(v, 0.004, 0.996)) / CELLS[1]]);
     part.targets = names.map((n) => ({ pos: n === `Fcl_TON_${name}` ? iris.pos.map((p, i) => sub([p[0], p[1], p[2] + 0.0012], heart[i])) : still(iris), nor: still(iris) }));
     return part;
   });
@@ -86,23 +87,10 @@ const both = (content) => `${content}<g transform="scale(-1 1)">${content}</g>`;
 export async function toonPaint({ ink, blush }, { lower }, box) {
   const flip = (list) => list.map(([x, y]) => [x, -y]);
   const lid = flip(lower), x0 = lid[0][0], x1 = lid.at(-1)[0], under = (t) => curve(lid, t);
-  const [WATER, DEEP, LIT] = ["#cfe9fd", "#3f6fa8", "#ffffff"];
-  // A stream from each shut eye, half as wide as it: it winds over her cheek, thins out towards her jaw and lets drops go. Her lid stays in sight above it.
-  const arc = (t) => { const [x, y] = under(t); return [x, y + 1.4 - 8.4 * sin(PI * t) ** 0.8]; };
-  const run = (t0, t1, long, sway) => {
-    const [a, b] = [arc(t0), arc(t1)], N = 34, sides = [[], []];
-    for (let i = 0; i <= N; i++) {
-      const t = i / N, wide = lerp(b[0] - a[0], 8.5, t ** 1.2) + 1.7 * sin(t * 15), x = (a[0] + b[0]) / 2 + sway * sin(t * PI * 1.15) - 5.5 * t * t, y = lerp((a[1] + b[1]) / 2, a[1] + long, t);
-      const near = clamp(1 - t * 5);
-      sides[0].push([x - wide / 2, lerp(y, a[1] + t * long, near)]); sides[1].push([x + wide / 2, lerp(y, b[1] + t * long, near)]);
-    }
-    const top = Array.from({ length: 9 }, (_, i) => arc(lerp(t0, t1, i / 8))), end = sides[0].at(-1), foot = Array.from({ length: 7 }, (_, i) => { const w = (PI * (i + 1)) / 8; return [(end[0] + sides[1].at(-1)[0]) / 2 + ((sides[1].at(-1)[0] - end[0]) / 2) * cos(w), end[1] + 5 * sin(w)]; });
-    const text = (l) => l.map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L"), round = [...sides[0], ...foot.reverse(), ...sides[1].reverse()], path = `M${text(round)}`;
-    const light = (k, from, to, w) => stroke([0, 0.33, 0.66, 1].map((q) => { const n = Math.round(lerp(from, to, q) * N), l = sides[0][n], r = sides[1][N - n]; return [lerp(l[0], r[0], k), l[1]]; }), w, LIT);
-    return `<path d="M${text([...round, ...top.reverse()])}Z" fill="${WATER}"/><path d="${path}" fill="none" stroke="${ink}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>${light(0.30, 0.14, 0.72, 2.6)}${light(0.66, 0.10, 0.44, 1.5)}`;
-  };
-  const fly = (x, y, turn, k) => `<path transform="translate(${x} ${y}) rotate(${turn}) scale(${k})" d="M0 -5C.9 -2.4 2.6 -.8 2.6 1.4A2.6 2.6 0 0 1 -2.6 1.4C-2.6 -.8 -.9 -2.4 0 -5Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.15 / k}" stroke-linejoin="round"/>`;
-  const stream = `${run(0.12, 0.94, 58, 2.4)}${fly(x1 + 6.5, lid.at(-1)[1] - 7, 64, 1.35)}`;
+  const [WATER, DEEP, LIT] = ["#d9efff", "#5b8fca", "#ffffff"];
+  // Her eyes do the crying (`Wet`): one tear hangs from the outer corner and one is on its way down her cheek.
+  const tear = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -9C.8 -4.8 4.4 -1.2 4.4 2.6A4.4 4.4 0 0 1 -4.4 2.6C-4.4 -1.2 -.8 -4.8 0 -9Z" fill="${WATER}" stroke="${DEEP}" stroke-width="${1.1 / k}" stroke-linejoin="round"/><ellipse cx="-1.5" cy="2.2" rx="1.1" ry="2.0" fill="${LIT}"/></g>`;
+  const [tx, ty] = under(0.86), stream = tear(tx + 4.5, ty + 10, 1.1, -10) + tear(tx - 6.5, ty + 28, 0.95, 4);
   const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
   const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
   const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
@@ -118,6 +106,8 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
     // The light of her iris turned into a star: it glows into the colour around it.
     Star: `<radialGradient id="sg"><stop offset="0" stop-color="#ffd76a" stop-opacity=".95"/><stop offset=".6" stop-color="#ffb54a" stop-opacity=".55"/><stop offset="1" stop-color="#ffb54a" stop-opacity="0"/></radialGradient><radialGradient id="sf"><stop offset="0" stop-color="#fffef2"/><stop offset=".55" stop-color="#fff0a8"/><stop offset="1" stop-color="#ffc94f"/></radialGradient><ellipse cx="0" cy="0.6" rx="9.6" ry="11.8" fill="url(#sg)"/>${star(0, 0, 9.8, "#e88b32", 4)}${star(0, 0, 8.7, "url(#sf)", 4)}<circle cx="-4.6" cy="-6.2" r="1.7" fill="#fff"/>`,
     Spiral: spiral,
+    // Eyes full of tears: large lights that have run together, and a bright rim of water below.
+    Wet: `<ellipse cx="-3.6" cy="-6.4" rx="4.9" ry="5.0" fill="#fff"/><ellipse cx="4.7" cy="2.4" rx="3.0" ry="3.4" fill="#fff"/><ellipse cx="-5.6" cy="4.6" rx="1.7" ry="1.8" fill="#fff"/><path d="M-8.4 7.2Q-6 4.9 -3.6 7Q-1.2 9 1.2 7Q3.6 5 6 7.2Q7.4 8.2 8.2 6.6Q6.4 12.6 0 12.6Q-6.4 12.6 -8.4 7.2Z" fill="#fff" fill-opacity=".72"/>`,
   };
   const [w, h] = [2 * WIDE, HIGH - LOW], [W, H] = [2048, Math.round((2048 / CELLS[0]) * CELLS[1])];
   const order = [...SHEETS, ...IN_EYES], cell = W / CELLS[0];
