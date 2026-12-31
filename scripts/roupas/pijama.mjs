@@ -1,6 +1,6 @@
 // Pyjamas: a wide buttoned shirt and trousers with moons and snowflakes, a night cap that falls to one side and rabbit slippers.
-import { add, along, clamp, cross, curve, dice, dome, inside, lerp, mixSkins, moon, mul, sheet, skinFrom, smooth, star, sub, svg, tube, unit } from "../pano.mjs";
-import { RIBBON, cord, crystal as flake, fold, furBall, furPaint, furRoll, ink, softBow } from "../enfeites.mjs";
+import { add, along, clamp, cross, curve, dice, dome, inside, lerp, mixSkins, moon, mul, sheet, skinFrom, smooth, star, sub, svg, swing, tube, unit } from "../pano.mjs";
+import { RIBBON, cord, crystal as flake, fold, furBall, furPaint, furRoll, ink, softBow, swingingBow } from "../enfeites.mjs";
 
 const { PI, sin, cos, hypot, min, max, abs } = Math;
 // Two flat tones of each cloth and the colour of its lines.
@@ -9,10 +9,13 @@ const SNOW = { lit: "#f6f4fc", shade: "#d3cde6", ink: "#756e96" };
 const PIPE = ["#1f1a4e", "#4a429c", "#7a72c8"];
 
 export default function pijama(kit) {
-  const { sharp, trunk, direction, ringAt, measure, top, sleeve, trouser, pieces, spineZ, keepAt, neckline } = kit;
+  const { sharp, trunk, direction, ringAt, measure, top, sleeve, trouser, pieces, spineZ, keepAt, neckline, HIPS } = kit;
   const random = dice(11);
   const parts = [];
   const wear = (part, material) => parts.push(...[part].flat().map((p) => ({ ...p, material })));
+  const bones = [];
+  const springs = [];
+  const rig = { bone: (name, parent, at) => (bones.push({ name, parent, at }), name), springs };
 
   // ---------------------------------------------------------------- shirt
   const HEM = 0.832;
@@ -29,8 +32,24 @@ export default function pijama(kit) {
       return max(r, lerp(hang, ringAt(hips, theta) + 0.012, smooth(1.12, 0.85, y))) + (0.0035 * sin(theta * 7 + 1) + 0.0022 * sin(theta * 13)) * smooth(1.08, 0.86, y);
     },
   });
-  wear(shirt.part, "Shirt");
-  wear(inside(shirt.part, 0.0015), "ShirtBack");
+  // Its hem swings on four bones, two in front and two behind, and her legs push it.
+  const HEMS = [-2.35, -0.75, 0.75, 2.35];
+  const flaps = HEMS.map((theta, k) => {
+    const tip = shirt.at(theta, HEM);
+    return swing(rig, `Trim_Hem${k}`, HIPS, [shirt.at(theta, 0.93), tip], "hem", { walls: [[tip, direction(theta), 0.04, `J_Bip_${theta > 0 ? "L" : "R"}_UpperLeg`]] });
+  });
+  const hemmed = (part) => ({ ...part, skin: part.skin.map((skin, i) => {
+    const [x, y, z] = part.pos[i];
+    const much = 0.85 * smooth(0.93, 0.845, y);
+    if (!much) return skin;
+    const theta = Math.atan2(x, z - spineZ(y));
+    // The last and the first are neighbours behind her.
+    const k = HEMS.findLastIndex((a) => theta >= a), [a, b] = [(k + HEMS.length) % HEMS.length, (k + 1) % HEMS.length];
+    const f = ((theta - HEMS[a] + 2 * PI) % (2 * PI)) / ((HEMS[b] - HEMS[a] + 2 * PI) % (2 * PI));
+    return mixSkins([[flaps[a](skin, much), 1 - f + 1e-6], [flaps[b](skin, much), f + 1e-6]]);
+  }) });
+  wear(hemmed(shirt.part), "Shirt");
+  wear(hemmed(inside(shirt.part, 0.0015)), "ShirtBack");
 
   // The collar: it stands on the neck, folds over and ends in two points.
   const OPEN = 0.30;
@@ -64,7 +83,7 @@ export default function pijama(kit) {
     const q = shirt.at(0, y + 0.012);
     const normal = unit(cross([1, 0, 0], unit(sub(q, p))));
     const n = normal[2] < 0 ? mul(normal, -1) : normal;
-    wear(dome(add(p, mul(n, 0.001)), n, [0, 1, 0], 0.0082, 0.0082, 0.0042, shirt.skinAt(p, 0), SMALL.button), "Trims");
+    wear(hemmed(dome(add(p, mul(n, 0.001)), n, [0, 1, 0], 0.0082, 0.0082, 0.0042, shirt.skinAt(p, 0), SMALL.button)), "Trims");
   }
 
   const SLEEVE = [0.084, 0.528];
@@ -116,7 +135,9 @@ export default function pijama(kit) {
       const root = at(e * 0.62, 0.82);
       const flop = e * x0 > 0 ? 1 : 0; // one ear falls to the side
       const line = Array.from({ length: 10 }, (_, i) => { const t = i / 9; return { at: add(root, [e * (0.012 * t + flop * 0.034 * t * t), 0.062 * sin(t * (1.5 + flop * 0.9)) - 0.004, -0.018 * t + 0.02 * flop * t * t]), out: [0, 0.1, 1], wide: 0.0132 * sin(PI * (0.14 + 0.84 * t) ** 0.8) + 0.001, high: 0.0052, skin: skinAt(root), v: t }; });
-      wear(tube(line, 12, { box: SMALL.ear }), "Trims");
+      // The ears flop as she steps.
+      const flops = swing(rig, `Trim_Ear${s}${e > 0 ? 1 : 0}`, `J_Bip_${s}_Foot`, [line[0].at, line[7].at], "soft");
+      wear(tube(line.map((p) => ({ ...p, skin: flops(p.skin, smooth(0.05, 0.7, p.v)) })), 12, { box: SMALL.ear }), "Trims");
     }
     const cuff = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * PI; const out = [sin(a), 0, cos(a)]; const p = add([x0 * 0.0675, 0.112, -0.026], mul(out, 0.0585)); return { at: p, out, skin: [[`J_Bip_${s}_Foot`, 0.8], [`J_Bip_${s}_LowerLeg`, 0.2]] }; });
     wear(furRoll(cuff, { thick: 0.012, high: 0.014, tufts: 14 }), "Fluff");
@@ -127,10 +148,13 @@ export default function pijama(kit) {
   wear(cap.cloth, "Cap");
   wear(inside(cap.cloth, 0.003), "ShirtInside");
   wear(cap.fluff, "Fluff");
+  bones.push(...cap.bones);
+  springs.push(...cap.springs);
 
   const knot = shirt.at(0, 1.212);
   {
-    const { cloth, cords } = softBow({ centre: add(knot, [0, 0, 0.008]), normal: unit([0, 0.35, 1]), up: [0, 1, 0], size: 0.038, skin: shirt.skinAt(knot, 0), tails: 1.5, boxes: RIBBON, piped: 0.0008, rest: ([x, y, z]) => [x, y, z + 0.35 * max(0, knot[1] - y)] });
+    const [front, skin] = [unit([0, 0.35, 1]), shirt.skinAt(knot, 0)];
+    const { cloth, cords } = softBow({ centre: add(knot, [0, 0, 0.008]), normal: front, up: [0, 1, 0], size: 0.038, skin, tails: 1.5, boxes: RIBBON, piped: 0.0008, rest: ([x, y, z]) => [x, y, z + 0.35 * max(0, knot[1] - y)], ...swingingBow(rig, "Trim_Night", "J_Bip_C_UpperChest", skin, front) });
     wear(cloth, "RibbonAndFlower");
     wear(cords, "Gold");
   }
@@ -138,7 +162,7 @@ export default function pijama(kit) {
   const Y = (y) => shirt.v(y);
   return {
     under: (theta, y) => { const p = shirt.at(theta, y); return hypot(p[0], p[2] - spineZ(y)); },
-    parts, bones: cap.bones, springs: cap.springs,
+    parts, bones, springs,
     wear: {
       Body: { keep: ([x, y]) => abs(x) > 0.515 || (y > 1.235 && abs(x) < 0.075) },
       ...keepAt("plait"),

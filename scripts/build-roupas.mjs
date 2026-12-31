@@ -273,6 +273,8 @@ async function build(name) {
 
   const meshes = [];
   const skins = [];
+  // The bones that something she still shows hangs from.
+  const worn = new Set(outfit.parts.flatMap((p) => p.skin.flat().map(([joint]) => joint)));
   for (const [m, mesh] of base.meshes.entries()) {
     if (mesh.name === "Chest") continue;
     const joints = base.skins[base.nodes.find((n) => n.mesh === m).skin].joints.map((j) => base.nodes[j].name);
@@ -290,7 +292,8 @@ async function build(name) {
           const idx = part.idx.filter((_, i, all) => { const t = i - (i % 3); return [0, 1, 2].some((k) => keep(part.pos[all[t + k]], all[t + k], part)); });
           if (!idx.length) continue;
           made.indices = shorts(idx, idx.length, "SCALAR", 34963);
-        }
+          for (const v of idx) for (const [joint] of part.skin[v]) worn.add(joint);
+        } else for (const v of pieces[was]?.idx ?? []) for (const [joint] of pieces[was].skin[v]) worn.add(joint);
         // Locks that would run through thicker cloth lie on it, all of them moved by the same smooth amount.
         if (mesh.name === "Hair" && outfit.under && /Front|Lilac/.test(was)) {
           const pos = pieces[was].pos.map((p) => {
@@ -334,10 +337,17 @@ async function build(name) {
     skins.push({ joints: joints.map(nodeOf), skeleton: nodeOf("Root"), inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((j) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(proportionedBone(j, bones.get(j)), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1 });
   }
   // Only what still hangs swings: a skirt that nobody wears would be work for nothing.
-  const worn = new Set(outfit.parts.flatMap((p) => p.skin.flat().map(([joint]) => joint)));
   const physics = structuredClone(base.extensions.VRMC_springBone);
-  physics.springs = physics.springs.filter((s) => !/^(Skirt|Sleeve)/.test(s.name) || s.joints.some((j) => worn.has(base.nodes[j.node].name)));
-  for (const s of outfit.springs ?? []) physics.springs.push({ name: s.name, joints: s.joints.map((j) => ({ ...j, node: nodeOf(j.node) })), ...(s.colliderGroups && { colliderGroups: s.colliderGroups }), center: nodeOf("Root") });
+  physics.springs = physics.springs.filter((s) => !/^(Skirt|Sleeve|Ribbon|Trim|Charm)/.test(s.name) || s.joints.some((j) => worn.has(base.nodes[j.node].name)));
+  for (const s of outfit.springs ?? []) {
+    let { colliderGroups } = s;
+    if (s.walls?.length) {
+      const place = (bone, at) => proportionedBone(bone, at);
+      const walls = s.walls.map((w) => { const on = w.bone ?? outfit.bones.find((b) => b.name === s.joints[0].node).parent; return physics.colliders.push({ node: nodeOf(on), shape: { sphere: { offset: sub(place(on, w.at), place(on, bones.get(on))), radius: w.radius } } }) - 1; });
+      colliderGroups = [physics.colliderGroups.push({ name: `wall_${s.joints[0].node}`, colliders: walls }) - 1];
+    }
+    physics.springs.push({ name: s.name, joints: s.joints.map((j) => ({ ...j, node: nodeOf(j.node) })), ...(colliderGroups && { colliderGroups }), center: nodeOf("Root") });
+  }
 
   // The body it was cut on: `fit.blood` makes it to the measure of another.
   const form = oldAccessor(base.asset.extras.form);
