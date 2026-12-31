@@ -40,12 +40,14 @@ class Spoken:
         self.name = names[0].capitalize()
         self._hers = re.compile(rf"\b{re.escape(names[0])}\b", re.IGNORECASE)
         self._like = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, names)), re.IGNORECASE)
+        # A short call has no context, and the transcription takes it for Russian or Ukrainian: "Гіка.", "Ой, рика.", "Огіка."
+        self._foreign = re.compile(r"[гґхрж][иіїйы]+[кґ]+[аяьо]?\b", re.IGNORECASE)
         self._near = re.compile(r"\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b", re.IGNORECASE)   # Kika, Henrica, Pika, dica: só valem com o som
         self._before = re.compile(rf"(?:^|[,.!?]\s*)(?:{GREETS}\W+)*$", re.IGNORECASE)
 
     def says(self, text: str) -> int:
-        """2: o nome dela. 1: um parecido, no lugar de quem é chamado. -1: a palavra comum ("uma família rica"). 0: nada."""
-        if self._hers.search(text):
+        """2: o nome dela, em qualquer alfabeto. 1: um parecido, no lugar de quem é chamado. -1: a palavra comum ("uma família rica"). 0: nada."""
+        if self._hers.search(text) or self._foreign.search(text):
             return 2
         found = [self._calls(text, m) for m in self._like.finditer(text)]
         return 0 if not found else 1 if any(found) else -1
@@ -57,12 +59,12 @@ class Spoken:
     def called(self, text: str, sound: int | None) -> bool:
         """O texto e o som juntos. Sem o ouvido do som (`sound` None), basta qualquer uma das palavras no texto."""
         if sound is None:
-            return bool(self._like.search(text))
+            return bool(self._like.search(text) or self._foreign.search(text))
         says = self.says(text)
         return says == 2 or (says == 1 and sound != 0) or (says == 0 and (sound == 2 or sound == 1 and any(self._calls(text, m) for m in self._near.finditer(text))))
 
     def named(self, text: str) -> str:
-        """O som ouviu o nome e a transcrição, não: "Henrica, que horas são?" chega como "Rika, que horas são?"."""
+        """Ele chamou e a transcrição escreveu outra coisa: "Henrica, que horas são?" chega como "Rika, que horas são?"."""
         if self._hers.search(text):
             return text
         words = re.findall(r"\w+", text)
@@ -167,7 +169,7 @@ class Name:
             self._save()
 
     def _save(self) -> None:
-        if not self.file or not (self.takes or self.talk):
+        if not self.file or not (self.takes or self.talk or self.calls):
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(self.file.parent, 0o700)

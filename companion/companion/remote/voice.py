@@ -266,8 +266,8 @@ class RemoteVoice(VoiceIO):
         log.info("ouvi %.1f s em %.2f s", audio.size / MIC_SR, time.monotonic() - ended_at)
         called = bool(self._called) and self._called.called(text, sound)
         if self.by_sound:
-            self._remember(called and sound == 2 and self._called.says(text) == 2, called, sound, call, audio.size / MIC_SR)
-        if called and sound == 2:
+            self._remember(called and sound == 2 and self._called.says(text) > 0, called, sound, call, audio.size / MIC_SR)
+        if called:
             text = self._called.named(text)
         if len(text) < 2 or not (to_her or called):
             self._nothing()
@@ -290,7 +290,7 @@ class RemoteVoice(VoiceIO):
     def _remember(self, certain: bool, called: bool, sound: int | None, call: np.ndarray | None, seconds: float) -> None:
         """Só o que o som e o texto confirmam juntos vira exemplo; e o que ela perdeu, se ele repetiu logo depois."""
         missed, self._missed = self._missed, None
-        if self.name.his is None or call is None:
+        if call is None:
             return
         if certain:
             ready = self.name.confirm(call)

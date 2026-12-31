@@ -208,11 +208,15 @@ fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) nee
     }
     let mine = to_her || s.in_talk(a)
     let sound: Option<i64> = .None
+    let heard: Option<(f64, f64)> = .None
     let body: u64 = 0
     if at is .Some(i) {
         body = s.voice.mics[i].body
         if s.voice.mics[i].named && !a.by_sound { mine = true }
-        if a.by_sound { sound = .Some(name_heard(s.voice.mics[i].note)) }
+        if a.by_sound {
+            heard = s.voice.mics[i].note
+            sound = .Some(name_heard(heard))
+        }
         if !(event is .Start) {
             s.voice.mics[i].named = false
             s.voice.mics[i].checked = false
@@ -235,20 +239,22 @@ fn S.mic_event(mut s: S, a: App, at: Option<u64>, event: Turn, to_her: bool) nee
             let seconds = audio.len().to_f64() / MIC_SR.to_f64()
             let order = if early != 0 { early } else { s.order(EAR, .Hear(audio.clone())) }
             if s.order_at(order) is .Some(k) { s.shop.orders[k].kept = true }
-            let _ = s.spawn(.Transcribe(Said_ { body, order, seconds, ended: mono(), to_her: mine, sound, call }))
+            let _ = s.spawn(.Transcribe(Said_ { body, order, seconds, ended: mono(), to_her: mine, sound, note: heard, call }))
         }
     }
 }
 /// A line that ended, waiting for the transcription.
-pub struct Said_ { body: u64, order: u64, seconds: f64, ended: f64, to_her: bool, sound: Option<i64>, call: Option<Vec<f32>> }
+pub struct Said_ { body: u64, order: u64, seconds: f64, ended: f64, to_her: bool, sound: Option<i64>, note: Option<(f64, f64)>, call: Option<Vec<f32>> }
 fn transcribe(a: App, st: view Shared<Mutex<S>>, me: u64, x: Said_) needs { World } fails { Stopped } {
     let text = heard_text(a, st, me, x.order)?
-    note("companion.remote", "ouvi ${tenths(x.seconds)} s em ${cents(mono() - x.ended)} s")
     let called = if a.spoken is .Some(n) { n.called(text, x.sound) } else { false }
-    let certain = if a.spoken is .Some(n) { called && x.sound == .Some(2) && n.says(text) == 2 } else { false }
+    // Only numbers: what he said stays out of the log.
+    let score = if x.note is .Some(n) { ", nome pelo som ${tenths(std.num.max(n.0, n.1))}" } else { "" }
+    note("companion.remote", "ouvi ${tenths(x.seconds)} s em ${cents(mono() - x.ended)} s$score${if called { ", me chamou" } else { "" }}")
+    let certain = if a.spoken is .Some(n) { called && x.sound == .Some(2) && n.says(text) > 0 } else { false }
     locked(a, st) { mut s =>
         if a.by_sound { s.remember_call(certain, called, x) }
-        if called && x.sound == .Some(2) && a.spoken is .Some(n) { text = n.named(text) }
+        if called && a.spoken is .Some(n) { text = n.named(text) }
         if chars_in(text) < 2 || !(x.to_her || called) {
             s.nothing_said(a)
             return
@@ -274,7 +280,6 @@ fn S.remember_call(mut s: S, certain: bool, called: bool, x: Said_) needs { Worl
     s.voice.missed = .None
     let .Some(n) = s.name.clone() else { return }
     let .Some(call) = x.call.clone() else { return }
-    if n.his is .None { return }
     if certain {
         let ready_ = n.confirm(call)
         if missed is .Some(m) && mono() - m.0 < AGAIN_S { ready_ = n.confirm(m.1) }
