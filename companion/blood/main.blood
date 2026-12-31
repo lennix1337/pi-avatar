@@ -132,7 +132,7 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var_non_empty("HOME") ?? ""
         let o = options(args)
         if o.prove {
-            prove(home, o.data) catch { e => {
+            prove(home) catch { e => {
                 std.sys.Stdio.eprintln(e.what)
                 return 1
             } }

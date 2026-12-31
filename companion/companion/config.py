@@ -45,9 +45,9 @@ class RemoteConfig:
     name_by_sound: bool = False     # reconhece o nome também pelo som, com o jeito que ele ensinou; desligado, só pela transcrição
     natural_voice: str = ""         # pasta de remote/vozes, ex.: "rika": voz no processador desta máquina; vazio = só a neural
     hands_host: str = ""            # nome SSH do PC em que ela mexe; vazio = sem mãos
-    hands_model: str = "anthropic/claude-haiku-5-5"
+    hands_model: str = "anthropic/haiku"
     hands_extensions: list = field(default_factory=lambda: ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"])
-    eyes_model: str = "anthropic/claude-haiku-5-5"   # olha a tela dele pelo pet e decide se vale comentar; vazio = sem olhos
+    eyes_model: str = "anthropic/haiku"   # olha a tela dele pelo pet e decide se vale comentar; vazio = sem olhos
     game_server: str = ""           # mundo do Minecraft em que ela entra, ex.: "100.115.59.64:25565"; vazio = não joga. Precisa de `npm install` em companion/jogo
     games_port: int = 0             # porta em que os jogos feitos para a Neuro falam com ela (games/README.md), ex.: 47802; 0 = não joga
     neural_voice: str = ""          # voz da Microsoft (ex.: pt-BR-ThalitaMultilingualNeural); vazio = só a local, nada sai da máquina
@@ -65,7 +65,7 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 47800
     pi_command: str = "pi"
-    model: str = "anthropic/claude-sonnet-5-5"
+    model: str = "anthropic/sonnet"
     spare_model: str = ""           # de outro provedor, para quando a cota do primeiro acaba; vazio = nenhum
     summarizer_model: str = ""      # vazio = o mesmo modelo da conversa
     thinking: str = "off"

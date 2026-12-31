@@ -5,11 +5,11 @@ pub struct Pace { enabled: bool = true, silence_s: f64 = 300.0, backoff: f64 = 2
 pub struct Remote {
     host: str = "127.0.0.1", ws_port: i64 = 47801, board_url: str = "", assistant_file: str = "", profile_dir: str = ""
     names: Vec<str> = ["rika", "rica", "ricka", "hika", "erika"], name_by_sound: bool = false, natural_voice: str = ""
-    hands_host: str = "", hands_model: str = "anthropic/claude-haiku-5-5", hands_extensions: Vec<str> = ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"]
-    eyes_model: str = "anthropic/claude-haiku-5-5", game_server: str = "", games_port: i64 = 0, neural_voice: str = "", pitch: i64 = 0, rate: i64 = 0, voice: str = "F1", steps: i64 = 5, threads: i64 = 2
+    hands_host: str = "", hands_model: str = "anthropic/haiku", hands_extensions: Vec<str> = ["~/projetos/pi-agent-desktop", "~/projetos/pi-browser-harness"]
+    eyes_model: str = "anthropic/haiku", game_server: str = "", games_port: i64 = 0, neural_voice: str = "", pitch: i64 = 0, rate: i64 = 0, voice: str = "F1", steps: i64 = 5, threads: i64 = 2
 }
 pub struct Config {
-    name: str = "Jujuba", user_name: str = "", port: i64 = 47800, pi_command: str = "pi", model: str = "anthropic/claude-sonnet-5-5", spare_model: str = "", summarizer_model: str = "", thinking: str = "off"
+    name: str = "Jujuba", user_name: str = "", port: i64 = 47800, pi_command: str = "pi", model: str = "anthropic/sonnet", spare_model: str = "", summarizer_model: str = "", thinking: str = "off"
     persona_path: str = "", profile: str = "", history_window: i64 = 30, summarize_after: i64 = 16, reset_session_after: i64 = 60, filler_after_s: f64 = 1.2, llm_timeout_s: f64 = 40.0
     initiative: Pace = Pace {}, remote: Remote = Remote {}
 }
