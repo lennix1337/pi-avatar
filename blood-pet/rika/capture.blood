@@ -22,6 +22,16 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
             notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
+    } else if c.scene == "card-offline" {
+        s.show(rika.card.CardData {
+            connected: false,
+            address: "127.0.0.1:47800",
+            last_error: .Some("Conexão recusada pelo servidor local."),
+            queued: 1,
+            characters: [who("carmim", "Carmim"), who("neve", "Neve")],
+            character: "neve",
+            heard: .Some("oi Rika, pode revisar o PR?"),
+        })
     } else {
         let b = board(FULL)
         // The sections below the fold of `card-full`.

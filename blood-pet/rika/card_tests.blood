@@ -1,0 +1,101 @@
+namespace rika.card
+
+priv fn has_text(e: rika.ui.El, needle: str) -> bool {
+    if e.kind is .Text && e.words.contains(needle) { return true }
+    if e.kind is .Input && e.hint.contains(needle) { return true }
+    for kid in e.kids {
+        if has_text(kid, needle) { return true }
+    }
+    false
+}
+
+priv fn has_press(e: rika.ui.El, id: str) -> bool {
+    if e.press == id { return true }
+    for kid in e.kids {
+        if has_press(kid, id) { return true }
+    }
+    false
+}
+
+test "offline view renders endpoint, error, queue count, retry button, and offline hint" {
+    let s = CardState {}
+    s.show(CardData {
+        connected: false,
+        address: "127.0.0.1:47800",
+        last_error: .Some("Conexão recusada pelo servidor local."),
+        queued: 1,
+        heard: .Some("oi Rika"),
+    })
+    let root = view_of(s)
+    assert has_text(root, "sem conexão")
+    assert has_text(root, "CONEXÃO")
+    assert has_text(root, "Servidor: 127.0.0.1:47800")
+    assert has_text(root, "Conexão recusada pelo servidor local.")
+    assert has_text(root, "1 mensagem na fila para enviar ao reconectar")
+    assert has_text(root, "Tentar agora")
+    assert has_text(root, "Sem conexão, Enter envia ao reconectar")
+    assert has_press(root, "reconnect")
+
+    // Plural queue count
+    s.show(CardData {
+        connected: false,
+        address: "127.0.0.1:47800",
+        last_error: .Some("timeout"),
+        queued: 3,
+    })
+    let root2 = view_of(s)
+    assert has_text(root2, "3 mensagens na fila para enviar ao reconectar")
+
+    // Connected view omits offline diagnostics block and uses normal hint
+    s.show(CardData {
+        connected: true,
+        address: "127.0.0.1:47800",
+        last_error: .None,
+        queued: 0,
+    })
+    let online = view_of(s)
+    assert !has_text(online, "CONEXÃO")
+    assert !has_press(online, "reconnect")
+    assert has_text(online, "Escreva para a Rika")
+}
+
+test "offline send queues message and preserves heard preview across show" {
+    let net = rika.companion.Link.new()
+    let s = CardState {}
+    s.draft.insert("oi Rika, pode revisar o PR?")
+    send(mut s, net)
+
+    assert s.draft.text == ""
+    assert s.data.heard == .Some("oi Rika, pode revisar o PR?")
+    assert s.data.queued == 1
+    assert rika.companion.status(net).queued == 1
+
+    // Simulating step_card syncing status without a companion-echoed heard yet
+    s.show(CardData { connected: false, address: "127.0.0.1:47800", queued: 1 })
+    assert s.data.heard == .Some("oi Rika, pode revisar o PR?")
+
+    rika.companion.Link.release(move net)
+}
+
+test "offline act records error note and reconnect press asks Reconnect" {
+    let net = rika.companion.Link.new()
+    let s = CardState {}
+    let todo = rika.protocol.Todo { id: "t1", key: "k1", what: "Aprovar deploy?", next: "", choices: [] }
+    s.show(CardData { connected: false, board: .Some(rika.protocol.Board { todo: [todo] }) })
+
+    act(mut s, net, 0, "feito", .None)
+    assert s.acts.len() == 1
+    assert s.acts[0].0 == "t1"
+    let got_offline_err = match s.acts[0].1 {
+        .Done { ok, text } => !ok && text.contains("Sem conexão")
+        .Sending => false
+    }
+    assert got_offline_err
+
+    let asked: Vec<Ask> = []
+    press(mut s, net, "reconnect", mut asked)
+    assert asked.len() == 1
+    assert asked[0] is .Reconnect
+
+    rika.companion.Link.release(move net)
+}

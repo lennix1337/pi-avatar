@@ -33,7 +33,8 @@ static WCHAR *widen(const uint8_t *s, size_t n) {
 
 // ------------------------------------------------------------------------------- the process
 
-int32_t rk_win32_no_stderr(void) { return GetStdHandle(STD_ERROR_HANDLE) == NULL; }
+static int32_t redirected_stderr;
+int32_t rk_win32_no_stderr(void) { return redirected_stderr || GetStdHandle(STD_ERROR_HANDLE) == NULL; }
 /// Both the handle of the process and the one of the C library, where the drawing reports.
 int32_t rk_win32_stderr_to(const uint8_t *path, size_t n) {
     WCHAR *w = widen(path, n);
@@ -41,7 +42,14 @@ int32_t rk_win32_stderr_to(const uint8_t *path, size_t n) {
     free(w);
     if (!f) return 0;
     setvbuf(f, NULL, _IONBF, 0);
-    return SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(f)));
+    int32_t ok = SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(f)));
+    if (ok) redirected_stderr = 1;
+    return ok;
+}
+void rk_win32_error_box(const uint8_t *title, size_t tn, const uint8_t *msg, size_t mn) {
+    WCHAR *wt = widen(title, tn), *wm = widen(msg, mn);
+    MessageBoxW(NULL, wm ? wm : L"", wt ? wt : L"Rika", MB_OK | MB_ICONERROR);
+    free(wt); free(wm);
 }
 void rk_win32_dpi_aware(void) { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
 int32_t rk_win32_timer_begin(void) { return timeBeginPeriod(1) == TIMERR_NOERROR; }
