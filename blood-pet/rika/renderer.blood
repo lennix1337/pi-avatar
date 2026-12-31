@@ -256,8 +256,9 @@ priv fn Renderer.take_up(mut r: Renderer, pose: rika.poses.EvaluatedPose, root: 
                 if !names_it(shown.prop.shape, t.model.names[i], r.model.blood) { continue }
                 let .Some((place, turn, scale)) = r.model.bone_frame(r.frame, shown.prop.bone) else { continue }
                 let key = rika.props.at_time(shown.prop.keys, shown.t)
-                // An object is solid: it comes and goes by its size.
-                let size = key[4] * std.f32.clamp(key[5] * shown.weight, 0.0, 1.0) * scale
+                // An object is solid: it is there at its own size or not at all.
+                if key[5] * shown.weight < 0.5 { continue }
+                let size = key[4] * scale
                 if size <= large { continue }
                 large = size
                 let own = if shown.prop.turn is .Some(q) { turn.mul(q) } else { rika.ONE }

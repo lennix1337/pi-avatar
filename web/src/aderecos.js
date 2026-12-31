@@ -67,7 +67,8 @@ export function criarAderecos({ grupo = new Group(), formas, osso, camera, sangu
           if (turn === 'camera') coisa.quaternion.identity(); else coisa.quaternion.copy(giro).multiply(giro.setFromEuler(euler.set(...turn.map((g) => g * GRAU))));
           // A coin turns about its own upright, showing its edge.
           if (spin) coisa.rotateY(spin * tempo * GRAU);
-          coisa.scale.setScalar(tamanho * min(1, forca * peso)); coisa.visible = true; continue;
+          // An object is solid: it is there at its own size or not at all.
+          coisa.scale.setScalar(tamanho); coisa.visible = forca * peso >= 0.5; continue;
         }
         const shape = sangue() && formas()[dela] ? dela : pedida, tracos = formas()[shape];
         if (!tracos) continue;

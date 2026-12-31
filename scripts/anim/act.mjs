@@ -29,6 +29,8 @@ const SHAPES = {
   // Palm up under a saucer, which rests on the thumb and on the tips.
   saucer: { Index: [7, 9, 9], Middle: [6, 10, 9], Ring: [7, 13, 12], Little: [9, 15, 12], Thumb: [8, 11, 17, -2], spread: 2 },
   // Round the handle of a glass, and a card between the thumb and the first finger.
+  // Flat under a load, the finger tips turned up over its front edge.
+  hook: { Index: [14, 52, 38], Middle: [16, 56, 40], Ring: [18, 56, 40], Little: [22, 52, 36], Thumb: [6, 8, 10, -4], spread: 3 },
   handle: { Index: [56, 70, 42], Middle: [62, 76, 46], Ring: [66, 78, 48], Little: [68, 78, 48], Thumb: [24, 22, 24, 24], spread: 0 },
   card: { Index: [24, 26, 14], Middle: [30, 34, 18], Ring: [40, 44, 26], Little: [46, 50, 30], Thumb: [20, 8, 8, 30], spread: 0 },
   heart: { Index: [39, 32, 38], Middle: [43, 36, 42], Ring: [49, 38, 42], Little: [55, 38, 40], Thumb: [-20, -20, -20, 90], spread: 0 },
