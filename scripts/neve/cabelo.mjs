@@ -284,7 +284,7 @@ export function hair({ bone, springs, lie }) {
     const INNER = 5;
     for (let i = 0; i < INNER; i++) {
       const s = lerp(-0.68, 0.68, i / (INNER - 1));
-      const lining = lock({ line: longLine(s, 0.765 + 0.07 * abs(s) + [0, 0.05, 0.02][i % 3], { lift: -0.024, from: 0.60, wave: 0.014, phase: s * 1.6 + 0.6 }), wide: 0.064, full: 0.52, root: 0.7, taper: 1.1, rows: 20, columns: 3, box: within(i), inner: within(i + 1), skin: backSkin(s), thick: 0.007, band: false });
+      const lining = lock({ line: longLine(s, 0.765 + 0.07 * abs(s) + [0, 0.05, 0.02][i % 3], { lift: -0.024, from: 0.60, wave: 0.014, phase: s * 1.6 + 0.6 }), wide: 0.064, full: 0.52, root: 0.7, taper: 1.1, rows: 20, columns: 3, box: within(i), inner: within(i + 1), skin: lockSkin(s, () => 1), thick: 0.007, band: false });
       lining.pos = lining.pos.map(inside(0.014));
       linings.push(lining);
     }
@@ -297,7 +297,8 @@ export function hair({ bone, springs, lie }) {
       linings.push(...piece({
         // It ends in a point: when her hair flies, its end is seen.
         at: (u, v) => { const w = u * (1 - 0.97 * smooth(0.58, 1, v) ** 1.3) + 0.45 * smooth(0.58, 1, v) ** 1.3; const p = add(mul(border(v), 1 - w), mul(behindIt(v), w)); return inside(0.012)([m * p[0], p[1], p[2]]); },
-        body: (v) => 0.004 * smooth(0, 0.2, v) * smooth(1, 0.8, v), free: () => 1, box: within(m > 0 ? 0 : 1), inner: within(0), skin: backSkin(m * 0.9),
+        body: (v) => 0.004 * smooth(0, 0.2, v) * smooth(1, 0.8, v), free: () => 1, box: within(m > 0 ? 0 : 1), inner: within(0), skin: lockSkin(m * 0.9, () => 1), // on one chain: held by two it would be a wing between them when she spins
+       
         rows: 30, columns: 8,
       }));
     }
@@ -322,7 +323,7 @@ export function hair({ bone, springs, lie }) {
     });
     const middle = (t) => mul(add(borders[0](t), borders[1](t)), 0.5);
     const main = Array.from({ length: 40 }, (_, k) => middle(k / 39));
-    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 0.75, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
+    const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 1.0, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
     const own = (p) => skin(p[1]);
     const rest = (gap) => (p) => { const k = smooth(1.33, 1.22, p[1]); return k ? add(mul(p, 1 - k), mul(lie(p, gap), k)) : p; };
     front.push(...piece({
@@ -366,7 +367,7 @@ export function hair({ bone, springs, lie }) {
 export async function hairPaint() {
   const [W, H, C] = [256 * COLUMNS, 2048, 256];
   const [LIT, SHADE, INK] = ["#e7e4f1", "#c5b9de", "#6c6388"];
-  const [INNER] = ["#d3cce1"];
+  const [INNER] = ["#cfc5e6"];
   const column = (k, content) => `<svg x="${k * C}" y="0" width="${C}" height="${H}" viewBox="0 0 ${C} ${H}">${content}</svg>`;
   const line = (wide, ...points) => ink(points, wide, INK, { belly: 0.45, blunt: 0.25 });
   // One or two lines for each lock, from the tip upwards or from the parting down. The middle stays empty.
@@ -377,6 +378,8 @@ export async function hairPaint() {
     [line(8, [134, 2010], [112, 1720], [126, 1420]), line(9, [16, 380], [10, 860], [24, 1400]), line(7, [172, 340], [186, 700], [164, 1100])],
     [line(8, [126, 2020], [94, 1860], [96, 1690]), line(6, [112, 0], [120, 150], [116, 300]), line(9, [238, 460], [246, 960], [234, 1420]), line(7, [92, 560], [76, 900], [96, 1260])],
   ].map((list) => list.join(""));
+  // The inside is hair too: when it flies it is all that is seen of a lock.
+  const inside = [[line(8, [60, 2010], [84, 1500], [70, 700]), line(7, [168, 1900], [190, 1200], [176, 300]), line(6, [120, 1300], [132, 900], [118, 420])], [line(8, [150, 2010], [120, 1400], [138, 560]), line(7, [44, 1800], [30, 1100], [50, 260]), line(6, [206, 1500], [196, 1000], [210, 500])]].map((list) => `<path d="M150 0Q190 ${H * 0.4} 120 ${H}H200Q236 ${H * 0.4} 196 0Z" fill="#b9abd8"/><rect y="1560" width="${C}" height="488" fill="url(#e)"/>${list.join("")}`);
   // One shade in each piece, in the shape of an S: out from a border, back, and wide over one side of the end.
   const under = [[0, 700, 0.30], [1, 1150, 0], [0, 520, 0.24], [1, 820, 0.36], [0, 1240, 0]].map(([right, y, wide], k) => {
     const x = (part) => C * (right ? 1 - part : part);
@@ -384,7 +387,7 @@ export async function hairPaint() {
     return `<path d="M${x(0)} ${y - 230}C${x(0.02)} ${y - 60} ${wide ? `${x(wide)} ${y - 40} ${x(wide)} ${y + 170}S${x(0.04)} ${y + 420} ${x(0.09)} ${y + 0.5 * (H - y)}` : `${x(0.03)} ${y} ${x(0.09)} ${y + 0.3 * (H - y)}`}${end}" fill="${SHADE}"/>`;
   });
   const picture = svg(W, H, `<defs>${linearGradient("e", [[0, "#c3aef0", 0], [0.55, "#c6b4f2", 0.75], [1, "#aad3f7"]])}</defs><rect width="${W}" height="${H}" fill="${LIT}"/>
-    <rect x="${C * 5}" width="${C * 2}" height="${H}" fill="${INNER}"/>
+    <rect x="${C * 5}" width="${C * 2}" height="${H}" fill="${INNER}"/>${inside.map((content, k) => column(5 + k, content)).join("")}
     ${locks.map((list, k) => column(k, `${under[k]}<rect y="1560" width="${C}" height="488" fill="url(#e)"/>${list}`)).join("")}<rect x="${C * 7}" y="1560" width="${C}" height="488" fill="url(#e)"/>`);
   const y = BAND_AT * H;
   const oval = (x, up, wide, high) => `<ellipse cx="${x}" cy="${y + up}" rx="${wide}" ry="${high}" transform="rotate(14 ${x} ${y + up})"/>`;
