@@ -253,6 +253,12 @@ float reached(float3 at, float3 n, float away, float wide) {
 
 // As it is painted for a drawing: a light tone and a shade tone with a clean edge between them, never grey, what stands
 // before the light throws its own shade, and a thread of light on the side it comes from.
+// Goes away where the picture on her has a hole.
+void cut(float2 uv, float3 normal, bool front) {
+    float a = base_tex.SampleBias(wrap8, uv, kind == KIND_FACE || kind == KIND_EYE || kind == KIND_LASH ? -0.8 : 0).a;
+    if (kind == KIND_HAIR && spare.x > 0) { if (!front) discard; a = lerp(1, a, smoothstep(0.55, 0.80, saturate(dot(normalize(normal), pixel_eye())))); }
+    if (a * base_color.a < alpha_cutoff) discard;
+}
 float4 shade(VsOut i, bool front) {
     float3 n = normalize(i.normal);
     if (!front) n = -n;
@@ -288,7 +294,9 @@ float4 shade(VsOut i, bool front) {
         float feather = max(0.012, 0.16 * (1.0 - shading_toony));
         float turned = smoothstep(-feather, feather, ndl + shading_shift);
         // Her face is one tone whatever way she turns, as it is drawn: any edge of shade on it reads as a bone. The shade begins at her neck.
-        key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR ? 0.030 : 0.004, max(1, spare.z))); // locks that lie on each other throw no shade on each other: it would fall in patches
+        key = 1;
+        // What is turned from the light is dark whatever stands before it.
+        [branch] if (kind != KIND_FACE) { key = turned; [branch] if (turned > 0) key = min(turned, reached(i.at, n, kind == KIND_HAIR ? 0.030 : 0.004, max(1, spare.z))); } // locks that lie on each other throw no shade on each other: it would fall in patches
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
             float red = glow.r * min(pixel.y, 1);
@@ -330,6 +338,11 @@ float4 shade(VsOut i, bool front) {
 }
 [RootSignature(ROOT)]
 float4 fs_main(VsOut i, bool front : SV_IsFrontFace) : SV_Target { return float4(shade(i, front).rgb, 1); }
+// Her depth alone, first: then only what is seen of her is painted, once. It leaves out exactly what `shade` leaves out.
+[RootSignature(ROOT)]
+void fs_depth(VsOut i, bool front : SV_IsFrontFace) { cut(i.uv, i.normal, front); if (frost.y > 0.0) climb(i.at); }
+[RootSignature(ROOT)] [earlydepthstencil]
+float4 fs_seen(VsOut i, bool front : SV_IsFrontFace) : SV_Target { return float4(shade(i, front).rgb, 1); }
 // BLEND materials (iris, eye highlight), premultiplied for the transparent window.
 [RootSignature(ROOT)]
 float4 fs_blend(VsOut i, bool front : SV_IsFrontFace) : SV_Target { float4 c = shade(i, front); return float4(c.rgb * c.a, c.a); }

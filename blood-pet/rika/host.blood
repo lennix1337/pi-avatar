@@ -48,6 +48,8 @@ pub shareable extern service Host {
     fn size(mut w: i32, mut h: i32) = "rk_size"
     /// Bytes of the graphics card in use.
     fn memory() -> u64 = "rk_memory"
+    /// Only for `--time-draw`: see `rk_time`.
+    fn time(mut out: [f64]) -> i32 = "rk_time"
 
     fn lost() -> i32 = "rk_lost"
     fn recover() -> i32 = "rk_recover"
