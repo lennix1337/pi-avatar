@@ -77,7 +77,10 @@ const MAX_PUFFS: u64 = 12
 const SPIN: f32 = 0.075
 const SPIN_LAG: f32 = 0.10
 /// And her long hair, at its tips: it flies out around her, and does not wind itself around her neck.
-const HAIR_SPIN: f32 = 0.055
+const HAIR_SPIN: f32 = 0.030
+/// How much of her own turn her long hair makes with her, at the root and at the tip. All of the rest is left behind: with nothing of it her face would turn
+/// into the locks beside it.
+const HAIR_TURNS: (f32, f32) = (1.0, 0.55)
 const SPIN_MOST: f32 = 9.0
 
 @derive(Copy)
@@ -132,6 +135,8 @@ pub struct Joint {
     left: f32
     air: (f32, f32)
     spin: f32
+    /// How much of her turn it makes with her.
+    turns: f32 = 0.0
 }
 
 @derive(Copy)
@@ -260,7 +265,17 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
     }
     let front = level(hips.1.turn(v3(0.0, 0.0, 1.0))).unit_or(v3(0.0, 0.0, 1.0))
     if dt > 0.0 && !fresh {
-        let speed = std.f32.atan2(st.front.cross(front).y, st.front.dot(front)) / dt
+        let turn = std.f32.atan2(st.front.cross(front).y, st.front.dot(front))
+        let speed = turn / dt
+        if turn.abs() > 0.0001 {
+            for i in 0..s.joints.len() {
+                if s.joints[i].turns == 0.0 { continue }
+                let half = turn * s.joints[i].turns * 0.5
+                let with = Q { x: 0.0, y: sin(half), z: 0.0, w: std.f32.cos(half) }
+                st.before[i] = hips.0.add(with.turn(st.before[i].sub(hips.0)))
+                st.now[i] = hips.0.add(with.turn(st.now[i].sub(hips.0)))
+            }
+        }
         st.turning += (std.f32.clamp(speed, -SPIN_MOST, SPIN_MOST) - st.turning) * (1.0 - std.f32.exp(-dt / SPIN_LAG))
     }
     st.front = front
@@ -738,6 +753,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 j.stiffness = real(own, "stiffness", 1.0)
                 j.drag = real(own, "dragForce", 0.1)
                 j.rush = 1.0
+                j.turns = HAIR_TURNS.0
                 j.bend = TOP_BEND
                 j.gravity = v3(0.0, -real(own, "gravityPower", 0.0), 0.0)
                 j.air = (HAIR_AIR.0 * TOP_AIR, HAIR_AIR.1 * TOP_AIR)
@@ -766,7 +782,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
                     j.rush = 5.0
-                    if hair { j.spin = HAIR_SPIN * down }
+                    if hair { j.spin = HAIR_SPIN * down; j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
                     if i > from { j.bend = DRAWN_BEND }
                     j.gravity = v3(0.0, -DRAWN_WEIGHT, 0.0)
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
