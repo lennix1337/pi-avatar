@@ -1127,7 +1127,7 @@ const shared = {
   plume: material("Plumes", "plume", { ...CLOTH, alpha: "OPAQUE", shade: "#9a7fb0", outlineColour: "#1b0a26" }),
   collarLining: material("CollarLining", "collarLining", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
   panels: material("CoatSkirt", "panels", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
-  lining: material("CoatLining", "lining", { ...CRIMSON_CLOTH, alpha: "OPAQUE", twoSided: false }),
+  lining: material("CoatLining", "lining", { ...CRIMSON_CLOTH, alpha: "OPAQUE", twoSided: false, behind: 0.050 }),
   under: material("PleatedSkirt", "under", { ...PALE, alpha: "OPAQUE" }),
   sash: material("Sash", "sash", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
   tails: material("SashEnds", "tails", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),

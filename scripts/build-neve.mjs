@@ -962,7 +962,7 @@ const shared = {
   bodice: material("Bodice", "bodice", { ...CLOTH, alpha: "MASK" }),
   corset: material("Corset", "corset", { ...DARK, twoSided: false }),
   collar: material("Collar", "collar", { ...DARK, soft: 4 }),
-  frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK" }),
+  frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK", behind: 0.070 }), // on her lap it stays under the white one
   whiteSkirt: material("WhiteSkirt", "whiteSkirt", { ...CLOTH, twoSided: false }),
   tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false, outline: 0 }), // its cord of gold is its line
   lining: material("BackPanelLining", "lining", { ...DARK, twoSided: false, outline: 0 }),
