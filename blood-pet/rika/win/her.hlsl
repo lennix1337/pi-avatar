@@ -183,7 +183,9 @@ float4 shade(VsOut i, bool front) {
         }
         float3 dark = lit * shade_color.rgb;
         // Where the edge runs over skin the blood shows through it.
-        if (kind == KIND_SKIN || kind == KIND_FACE) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
+        if (kind == KIND_SKIN) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
+        // The shade of her brow is a mood, not the sun: cool, and half as deep.
+        if (kind == KIND_FACE) dark = lerp(lit, dark * float3(0.92, 0.94, 1.06), 0.7);
         // A second, deeper tone far from the light, where nothing comes back from around her.
         dark *= lerp(0.86, 1.0, smoothstep(-0.62, -0.50, ndl + 0.35 * n.y));
         c = lerp(dark, lit, key);
