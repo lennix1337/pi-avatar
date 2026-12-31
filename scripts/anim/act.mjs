@@ -171,7 +171,7 @@ export function passing(m, side, W = Array.from({ length: m.n }, (_, i) => world
   for (let i = 0; i < m.n; i += 1) if (at[i]) { let j = i; while (j < m.n && at[j]) j += 1; if (j - i < PASSES * FPS && !(m.loop && (i === 0 || j === m.n))) out.fill(true, i, j); i = j; }
   return out;
 }
-/** On its way a forearm comes in instead of pointing at him, as far as its own half of her: swung out to its side, the whole arm would open. */
+/** On its way a forearm that points at him tips up or down, and further in if it leans in already: pushed out to its side, the whole arm would open. */
 export function seen(m) {
   for (const side of SIDES) {
     if (m.held?.[side]) continue;
@@ -179,7 +179,7 @@ export function seen(m) {
     const trial = clone(m), at = (l, i) => l[m.loop ? ((i % m.n) + m.n) % m.n : clamp(i, 0, m.n - 1)];
     const need = hides.map((yes, i) => {
       const sum = V(); if (!yes) return sum;
-      for (let round = 0; round < 14; round += 1) { const w = world(trial, i), way = w[`${side}Hand`].p.clone().sub(w[`${side}LowerArm`].p).normalize(); if (way.z < HIDDEN - 0.04) break; const mine = w[`${side}Hand`].p.x * sign(side) > 0.07, push = V(mine ? -0.008 * sign(side) : 0, way.y * 0.010, 0); sum.add(push); nudge(trial, i, side, push, w, 0.8); }
+      for (let round = 0; round < 14; round += 1) { const w = world(trial, i), way = w[`${side}Hand`].p.clone().sub(w[`${side}LowerArm`].p).normalize(); if (way.z < HIDDEN - 0.04) break; const mine = w[`${side}Hand`].p.x * sign(side) > 0.12 && way.x * sign(side) < 0, push = V(mine ? -0.008 * sign(side) : 0, way.y * 0.010, 0); sum.add(push); nudge(trial, i, side, push, w, 0.8); }
       return sum;
     });
     const wide = need.map((_, i) => [-3, -2, -1, 0, 1, 2, 3].map((d) => at(need, i + d)).reduce((a, b) => (b.length() > a.length() ? b : a)));
