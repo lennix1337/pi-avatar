@@ -754,8 +754,8 @@ priv fn step_clear(mut s: rika.live.State, r: rika.Rect) needs { rika.win32.Sys 
     let body = if big { s.view.frame } else { s.pet.body_at(s.pet.floor().0) }
     if !covers(body, body.x, core) { return }
     let (_, work) = screen_of(s, r)
-    // Beside the window where the screen has room, else at the nearest end of it.
-    let room: [i32; 4] = [r.x - body.width - 8, r.right() + 8, work.x, work.right() - body.width]
+    // Just off the middle, on either side; where she does not fit there, the end of the screen, which covers least.
+    let room: [i32; 4] = [core.x - body.width, core.right(), work.x, work.right() - body.width]
     let best: Option<i32> = .None
     for i in 0..4u64 {
         let x = room[i]
@@ -763,8 +763,9 @@ priv fn step_clear(mut s: rika.live.State, r: rika.Rect) needs { rika.win32.Sys 
         let nearer = if best is .Some(b) { (x - body.x).abs() < (b - body.x).abs() } else { true }
         if nearer { best = .Some(x) }
     }
+    if best is .None { best = .Some(if body.x + body.width / 2 < r.x + r.width / 2 { work.x } else { work.right() - body.width }) }
     let .Some(x) = best else { return }
-    if big { s.stream.step_by((x - body.x).to_f32()) } else {
+    if big { s.stream.step_by((x - body.x).to_f32()) } else if s.pet.is_ready() { s.pet.dash(s.pet.anchor().0 + (x - body.x).to_f32()) } else {
         let (at, lo, hi) = s.pet.floor()
         s.pet.step_aside(std.f32.clamp(at + (x - body.x).to_f32(), lo, hi))
     }

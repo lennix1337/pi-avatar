@@ -992,7 +992,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.pet.set_feeling(rika.pet_state.Feeling { mood: s.conv.frame().emotion, working, drowsy: s.ambient_drowsiness > 0.4, night })
     let petted = s.delight.holds() && !s.drag_active && !(mode is .Sleep) && !s.play.is_on() && (s.show is .None)
     if petted && (mode is .Wave | .Cheer | .React | .Stretch) { s.pet.stand_still() }
-    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.hand.is_on() || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
+    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.hand.is_on() || s.hand.can_undo() || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
     let snap = s.pet.step(dt_sec)
     let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.blender.free.is_playing() && !petted
     let beat = if s.pretend_beat is .Some(b) { Option<rika.beat.Beat>.Some(b) } else if s.headless { Option<rika.beat.Beat>.None } else { rika.beat.now(w.beat) }
