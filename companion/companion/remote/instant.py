@@ -19,7 +19,7 @@ WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminu
            "já deitada": "[sleepy] Mas eu já estou deitada...", "já de pé": "[teasing] Ué, eu já estou de pé.",
            "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
            "outra personagem": "[teasing] Essa magia não é minha. É da outra."}
-_BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|anda|bora|pode|consegue|por favor|faz\w*|usa\w*|chama\w*|mostra\w*|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
+_BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz\w*|usa\w*|chama\w*|mostra\w*|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
            r"|d[aeo]s?|teus?|tuas?|seus?|suas?|magia)\W+)*")
 _AFTER = r"(?:\W+(?:agora|j[áa]|a[íi]|l[áa]|logo|de novo|por favor|pra mim|vai|ent[ãa]o|rika|um pouco|um pouquinho))*\W*$"
 _BED = r"(?:cama|caix[ãa]o)"
@@ -31,11 +31,16 @@ ORDERS = [(re.compile(f"{_BEFORE}(?:{what}){_AFTER}", re.IGNORECASE), name) for 
     (r"desc(?:e|er)(?: d[ao] (?:janela|aba))?", "descer"),
     (r"subarus?|soldad(?:o|inho)s?(?: de (?:gelo|sangue))?", "soldados"),
     (r"patin(?:a|ar|s)|patina[çc][ãa]o", "patins"), ("rampa", "rampa"), ("coluna", "coluna"), ("degraus", "degraus"), ("esp[íi]ritos", "espiritos"),
+    (r"jog(?:a|ar) (?:uma )?bola(?: de neve)?(?: comigo)?|brinc(?:a|ar)(?: comigo)?(?: de bola(?: de neve)?)?", "brincar"),
     ("morcegos?", "morcegos"), ("lua(?: de sangue)?", "lua"), ("foice", "foice"), ("aurora", "aurora"), ("boneco de neve", "boneco"), ("castelo(?: de gelo)?", "castelo"))]
 
 
+# "A cama?" is a question; "consegue fazer a lua?" is an order.
+_ASKS = re.compile(r"^(?!.*\b(?:consegue|pode|faz\w*|mostra\w*|usa\w*|chama\w*|vai|vamos)\b).*\?\W*$", re.IGNORECASE)
+
+
 def body_order(text: str) -> str:
-    return next((name for rule, name in ORDERS if rule.search(text)), "")
+    return "" if _ASKS.search(text) else next((name for rule, name in ORDERS if rule.search(text)), "")
 
 
 # O corpo dela muda a magia: o que o cérebro sabe de cada personagem, a cada fala.

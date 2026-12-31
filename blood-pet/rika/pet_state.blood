@@ -527,7 +527,10 @@ pub fn PetStateMachine.trick(mut s: PetStateMachine, what: Trick) -> Result<(), 
     if what.of_blood() is .Some(b) { if b != s.ice.blood { return .Err("outra personagem") } }
     if what is .Up && up { return .Err("já em cima") }
     if what is .Down && !(s.surface is .Window) { return .Err("já no chão") }
-    if what is .Bed && s.in_bed() { return .Err("já deitada") }
+    if what is .Bed && s.in_bed() {
+        s.sent = true
+        return .Err("já deitada")
+    }
     if what is .Wake && !s.sent && !(s.mode is .Sleep) { return .Err("já de pé") }
     if what is .Up | .Pillar | .Steps | .Ramp && !up && s.perch(what).is_none() { return .Err("sem janela") }
     s.notify_user_activity()

@@ -1054,11 +1054,11 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         }
         .Heard(text) => {
             s.card.heard = .Some(text.clone())
-            let by_name = std.text.lower(text).contains("rika")
+            let line = std.text.lower(text)
             // Her name alone already rang.
-            if !s.headless && !s.test_instance && !(by_name && text.trim().split(" ").len() == 1) { rika.audio.got(w.voice) }
+            if !s.headless && !s.test_instance && !["rika", "rika.", "rika!", "rika?"].contains(line.trim()) { rika.audio.got(w.voice) }
             // Called by her name, she comes.
-            if by_name { s.come_to_cursor() }
+            if line.contains("rika") { s.come_to_cursor() }
         }
         .Board(board) => {
             let (before, said) = if s.card.board is .Some(b) { (waiting(b), b.said.clone()) } else { (0u32, "") }
