@@ -73,7 +73,7 @@ VsOut vs_main(VsIn v) {
     // The lining of her hair stays behind the locks that cover it, however they swing.
     if (kind == KIND_HAIR && spare.y > 0) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * spare.y, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Of her face only the outer edge has a line: the one of her lips and lids is drawn on it.
-    if (PASS == PASS_LINE && kind == KIND_FACE) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * 0.022, 1)); o.pos.z = far.z / far.w * o.pos.w; }
+    if (PASS == PASS_LINE && kind == KIND_FACE) { float4 far = mul(view_proj, float4(world.xyz - pixel_eye() * 0.012, 1)); o.pos.z = far.z / far.w * o.pos.w; }
     // Her brows and lashes come forward through the hair that falls over them, and through nothing thicker. Her eyes only through a clear
     // fringe, which leaves no depth behind: a lid lies nearer to them than any hair.
     if (PASS == PASS_THROUGH && kind != KIND_EYE) { float4 near = mul(view_proj, float4(world.xyz + pixel_eye() * 0.035, 1)); o.pos.z = near.z / near.w * o.pos.w; }

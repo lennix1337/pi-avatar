@@ -49,8 +49,9 @@ function acting(name, [x, y], brow) {
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
+  // Her cheek takes it in little by little: over a short way the skin would fold over itself, and the fold shows as cracks beside her mouth.
   const wide = { MTH_Joy: 0.75, MTH_Surprised: 0.40, MTH_A: 0.36, MTH_E: 0.28, MTH_I: 0.22, MTH_O: 0.22 }[name];
-  return wide ? [x * wide * (1 - smooth(7, 15, abs(y - 19))) * (1 - smooth(20, 34, abs(x))), 0] : [side * 0, 0];
+  return wide ? [x * wide * (1 - smooth(7, 27, abs(y - 19))) * (1 - smooth(14, 66, abs(x))), 0] : [side * 0, 0];
 }
 
 const OPENS = { MTH_Joy: 0.8, MTH_Surprised: 0.7, MTH_A: 0.45, MTH_O: 0.4, MTH_E: 0.3 };
@@ -79,7 +80,7 @@ export function shapeFace(B, style, extra = () => {}) {
         const [x, y] = to === grown ? [0, 0] : acting(shape, mm(rest[i]), along[i]);
         // An open mouth of the sample is a slit: hers drops further, and her chin with it only a little.
         const [far, high] = [abs(mm(rest[i])[0]), mm(rest[i])[1]];
-        const falls = d[1] < 0 ? smooth(2, 13, high) * (1 - smooth(22, 40, far)) : 0;
+        const falls = d[1] < 0 ? smooth(-16, 13, high) * (1 - smooth(22, 40, far)) : 0;
         const drop = (OPENS[shape] ?? 0) * falls * (1 - 0.45 * smooth(3, 13, far)) * d[1];
         const round = OPENS[shape] ? -0.2 * falls * smooth(0, 0.006, -d[1]) * rest[i][0] : 0;
         return hypot(...d, x, y) > 1e-7 ? sub(to(add(rest[i], add(d, [x / 1000 + round, y / 1000 + drop, 0]))), p.pos[i]) : d;
