@@ -66,7 +66,7 @@ const RUSH: f32 = 0.12
 /// How much of the way of the whole of her a lock is left behind by: with all of it a first step would throw it up behind her.
 const HAIR_LEFT: f32 = 0.45
 /// How much stiffer the long locks beside her face are than those on her back: they stay with it.
-const BESIDE: f32 = 2.5
+const BESIDE: f32 = 4.0
 /// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
 /// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
 const TRAIN: f32 = 0.45

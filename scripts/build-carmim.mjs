@@ -251,10 +251,10 @@ const CURTAIN = {
     if (n) hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.06, 0, 0], [-0.70, 0, 0]], ends: [[0.50, -1]], round: 0.54, sweep: () => -0.05, root: 0, lift: 0.0075, at: onHead, skin: still }));
   }
   // The long one in front of her right shoulder.
-  const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.105, 1.060, 0.130], [-0.100, 1.010, 0.119], [-0.090, 0.965, 0.110]];
+  const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.092, 1.275, 0.030], [-0.082, 1.215, 0.054], [-0.086, 1.160, 0.096], [-0.094, 1.110, 0.116], [-0.097, 1.060, 0.110], [-0.094, 1.010, 0.098], [-0.086, 0.965, 0.088]];
   // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
   const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6, trails: true });
-  wearLock(hair.back, "long0", LONG, { wide: 0.041, thick: 0.0085, root: 0.45, belly: 0.22, tail: 0.24, point: 0.90, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
+  wearLock(hair.back, "long0", LONG, { wide: 0.047, thick: 0.0100, root: 0.45, belly: 0.30, tail: 0.17, point: 0.70, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
   // It is not one ribbon: two smaller locks go with it and part from it over her chest, each to its own height.
   for (const [n, side, front, from, to, wide] of [[1, -0.0095, 0.002, 0.26, 0.82, 0.024], [2, 0.0090, 0.003, 0.40, 0.92, 0.018]]) {
     const own = steps(16, (t) => { const v = lerp(from, to, t); return add(curve(LONG, v), [side * smooth(0, 0.35, t) + side * 0.9 * smooth(0.55, 1, t), 0, front * smooth(0, 0.3, t)]); });
@@ -275,7 +275,7 @@ function drop(centre, up, front, wide, high, skin, box, columns = 14, rows = 12)
 }
 // What still runs from the ends of her hair.
 const drips = [];
-for (const [name, length, wide] of [["back2", 0.038, 0.0050], ["back5", 0.044, 0.0054], ["long0", 0.030, 0.0038]]) {
+for (const [name, length, wide] of [["back2", 0.038, 0.0050], ["back5", 0.044, 0.0054]]) {
   const { at: start, skin } = hair.tips[name];
   drips.push(sheet(10, 11, (u, v) => {
     const a = u * 2 * PI;

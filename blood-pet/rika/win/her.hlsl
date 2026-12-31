@@ -130,7 +130,7 @@ void lap(inout float3 p, inout float3 normal, float much) {
     float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
     float s = sunk(p, side); const float e = 0.004;
     // Knees that are up carry it: it falls ahead of them, not between them.
-    much *= 1 - 0.75 * smoothstep(0.05, 0.45, ahead.y);
+    much *= 1 - 0.35 * smoothstep(0.05, 0.45, ahead.y);
     float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
     p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
 }
