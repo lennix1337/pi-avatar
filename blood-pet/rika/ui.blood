@@ -34,7 +34,7 @@ pub enum Align { Start, Center, End }
 
 /// The strokes of the marks, in a square of 16.
 @derive(Copy, Eq)
-pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Big, Small, Down, Up, Cross, Gear }
+pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Down, Up, Cross, Gear }
 
 @derive(Copy, Eq)
 pub enum Kind { Box, Text, Icon, Input }
@@ -439,18 +439,6 @@ priv fn strokes(x: f32, y: f32, k: f32, icon: Icon, ink: rika.Color) needs { Pai
             stroke(x, y, k, 1.4, ink, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5])
             stroke(x, y, k, 1.4, ink, [13.5, 2.5, 7.5, 8.5])
             stroke(x, y, k, 1.4, ink, [12.0, 9.5, 12.0, 13.5, 2.5, 13.5, 2.5, 4.0, 6.5, 4.0])
-        }
-        .Big => {
-            stroke(x, y, k, 1.4, ink, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5])
-            stroke(x, y, k, 1.4, ink, [13.5, 2.5, 9.5, 6.5])
-            stroke(x, y, k, 1.4, ink, [6.5, 13.5, 2.5, 13.5, 2.5, 9.5])
-            stroke(x, y, k, 1.4, ink, [2.5, 13.5, 6.5, 9.5])
-        }
-        .Small => {
-            stroke(x, y, k, 1.4, ink, [13.5, 6.5, 9.5, 6.5, 9.5, 2.5])
-            stroke(x, y, k, 1.4, ink, [9.5, 6.5, 13.5, 2.5])
-            stroke(x, y, k, 1.4, ink, [2.5, 9.5, 6.5, 9.5, 6.5, 13.5])
-            stroke(x, y, k, 1.4, ink, [6.5, 9.5, 2.5, 13.5])
         }
         .Down => stroke(x, y, k, 1.5, ink, [4.0, 6.5, 8.0, 10.5, 12.0, 6.5])
         .Up => stroke(x, y, k, 1.5, ink, [4.0, 9.5, 8.0, 5.5, 12.0, 9.5])

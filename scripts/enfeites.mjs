@@ -1,5 +1,5 @@
 // Trims and cloth drawn by hand: piping, soft bows, set gems, and the strokes that make a fold.
-import { add, clamp, cross, curve, lerp, mixSkins, mul, sheet, smooth, sub, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, lerp, mixSkins, mul, sheet, smooth, sub, unit, swing } from "./pano.mjs";
 
 const { PI, sin, cos, hypot, min, max, floor, abs, sqrt } = Math;
 
@@ -132,7 +132,7 @@ export function pendant(top, normal, up, wide, long, skin, box = [0, 0, 1, 1]) {
  * shows; it is gathered at the knot and full at the end. `boxes`: { loop, lining, tail, knot }; `piped`: the cord on its edges, or with no `hems` on its ends alone; `rest(p)`:
  * keeps the tails off what is under them.
  */
-export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p, hang }) {
+export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p, hang, loops }) {
   const place0 = frameOf(centre, normal, up);
   const place = (x, y, z) => place0(x * size, y * size, z * size);
   const [cloth, cords] = [[], []];
@@ -146,11 +146,14 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
       const lean = rise * x - 0.10 * x ** 3 + s * tilt * x;
       return place(s * (0.03 + x * (1 - 0.13 * w * w)), w * half * (1 - 0.06 * behind) + lean - 0.12 * behind * x, 0.04 + z);
     };
+    // `loops(side, root, turn)`: a bone of its own for this loop, and the skin so far from the knot (0) to where it turns (1).
+    const turns = loops?.(s, at(0, 0), at(0.5, 0));
+    const wears = (t) => (turns ? turns((1 - cos(2 * PI * t)) / 2) : skin);
     const outward = (p, i) => { const t = floor(i / 7) / 20; const [a, b] = [at(max(0, t - 0.02), 0), at(min(1, t + 0.02), 0)]; return mul(cross(sub(b, a), sub(place(0, 1, 0), place(0, 0, 0))), s); };
-    const loop = sheet(6, 20, (u, v) => ({ pos: at(v, u * 2 - 1), uv: [lerp(boxes.loop[0], boxes.loop[2], 0.01 + 0.98 * v), lerp(boxes.loop[1], boxes.loop[3], 0.99 - 0.98 * u)], skin }), outward);
+    const loop = sheet(6, 20, (u, v) => ({ pos: at(v, u * 2 - 1), uv: [lerp(boxes.loop[0], boxes.loop[2], 0.01 + 0.98 * v), lerp(boxes.loop[1], boxes.loop[3], 0.99 - 0.98 * u)], skin: wears(v) }), outward);
     cloth.push(loop);
     cloth.push({ ...loop, pos: loop.pos.map((p, i) => sub(p, mul(loop.nor[i], size * 0.012))), nor: loop.nor.map((n) => mul(n, -1)), uv: loop.uv.map(([a, b]) => [lerp(boxes.lining[0], boxes.lining[2], (a - boxes.loop[0]) / (boxes.loop[2] - boxes.loop[0])), lerp(boxes.lining[1], boxes.lining[3], (b - boxes.loop[1]) / (boxes.loop[3] - boxes.loop[1]))]), idx: loop.idx.flatMap((_, i, all) => (i % 3 ? [] : [all[i], all[i + 2], all[i + 1]])) });
-    if (piped) for (const w of hems) cords.push(piping(Array.from({ length: 19 }, (_, i) => { const t = 0.02 + (i / 18) * 0.72; return { at: at(t, w), out: normal, skin }; }), piped, { around: 4 }));
+    if (piped) for (const w of hems) cords.push(piping(Array.from({ length: 19 }, (_, i) => { const t = 0.02 + (i / 18) * 0.72; return { at: at(t, w), out: normal, skin: wears(t) }; }), piped, { around: 4 }));
     if (tails) {
       const tail = (v, x) => {
         const w = lerp(0.07, 0.19, smooth(0, 0.7, v)) ;
@@ -175,6 +178,17 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
     return { pos: place(sin(a) * r * (1 + 0.12 * w * w), w * 0.15, 0.05 + 0.115 * cos(a) * sqrt(max(0.05, 1 - 0.5 * w ** 4))), uv: [lerp(boxes.knot[0], boxes.knot[2], 0.03 + 0.94 * u), lerp(boxes.knot[1], boxes.knot[3], 0.03 + 0.94 * v)], skin };
   }, () => normal));
   return { cloth, cords };
+}
+/**
+ * Bones for the loops and the ends of a bow (`softBow`), on `parent`: the loops are stiff and the ends hang. `rig`: { bone, springs }; `skin`:
+ * what holds the bow; `front`: the way out of what is behind it.
+ */
+export function swingingBow(rig, name, parent, skin, front) {
+  const piece = (kind, side, from, to, made) => swing(rig, `${name}${kind}${side > 0 ? "L" : "R"}`, parent, [from, to], made, { walls: [[to, front]] });
+  return {
+    loops: (side, root, turn) => { const go = piece("Loop", side, root, turn, "loop"); return (x) => go(skin, smooth(0.05, 0.75, x)); },
+    hang: (side, points) => { const go = piece("Tie", side, points[0], points.at(-1), "tie"); return (v) => go(skin, smooth(0, 0.7, v)); },
+  };
 }
 export const steps = (n) => Array.from({ length: n + 1 }, (_, i) => i / n);
 

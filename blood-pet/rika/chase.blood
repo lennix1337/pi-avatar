@@ -1,16 +1,22 @@
-/// He teases her with his pointer: she sees it, stalks it and strikes. When he lets her (`touches`) she really has it then: it goes
-/// with her hand for a moment, and a pull of his takes it back. Else she only looks as if she had. Circles make her dizzy, and she tires of it.
+/// He shakes his pointer around her: she sees it, stalks it and strikes. Only while she may touch his mouse (`touches`): she has it
+/// then, it goes with her hand for a moment, and a pull of his takes it back. Circles make her dizzy, and she tires of it.
 namespace rika.chase
 
-/// To and fro this many times in so many seconds, each this long: nobody works like that.
-const TURNS: u64 = 4
-const TURNS_SEC: f32 = 1.25
-const SWING: f32 = 42.0
-/// How near her, in points.
-const NEAR: f32 = 60.0
-const FAR: f32 = 330.0
+/// Shaken: in this long it turns back this many times on one axis, two and a half to and fro, or in circles, which turn
+/// on both, this many times on each: a little over one round a second. On its way somewhere a pointer turns back once at
+/// most, and one that follows two lines of text and comes back, four times on one axis and hardly on the other.
+const TURNS: u64 = 5
+const TURNS_ROUND: u64 = 3
+const TURNS_SEC: f32 = 1.2
+/// What it ran before a turn counts when it is this long, in points, and was this fast, in points a second: a hand that
+/// trembles runs less, and one that reads or aims is slower.
+const SWING: f32 = 48.0
+const BRISK: f32 = 350.0
+/// Around her is as far from her body as she is high; standing tall, no farther than this, in points.
+const AROUND: f32 = 420.0
 const TYPED_SEC: f64 = 8.0
-const REST_SEC: f32 = 170.0
+/// After a chase she is not up for another one this long.
+const REST_SEC: f32 = 60.0
 const LONGEST_SEC: f32 = 24.0
 /// Rounds about her head before it goes on without her, and how many she forgets in a second.
 const ROUNDS: f32 = 2.3
@@ -51,9 +57,11 @@ pub struct Chase {
     priv pull: f32 = 0.0
     /// Until she feels like it again.
     priv rest: f32 = 0.0
-    priv turns: Vec<f32> = []
+    /// When it turned back, and on which axis.
+    priv turns: Vec<(f32, u64)> = []
     priv going: [f32; 2] = [0.0; 2]
     priv swing: [f32; 2] = [0.0; 2]
+    priv since: [f32; 2] = [0.0; 2]
     priv last: Option<(f32, f32)> = .None
     priv angle: Option<f32> = .None
     priv rounds: f32 = 0.0
@@ -88,8 +96,8 @@ priv fn Chase.go(mut c: Chase, stage: Stage) {
     c.t = 0.0
 }
 
-/// Counts the times his pointer turned back, in points.
-pub fn Chase.feel(mut c: Chase, dt: f32, at: (f32, f32)) {
+/// Counts the times his pointer turned back, in points. `around`: it is by her now.
+pub fn Chase.feel(mut c: Chase, dt: f32, at: (f32, f32), around: bool) {
     c.clock = (c.clock + dt) % 36_000.0
     let last = c.last ?? at
     c.last = .Some(at)
@@ -97,23 +105,31 @@ pub fn Chase.feel(mut c: Chase, dt: f32, at: (f32, f32)) {
     for axis in 0..2u64 {
         let by = moved[axis]
         if by * c.going[axis] < 0.0 {
-            if c.swing[axis] > SWING { c.turns.push(c.clock) }
+            let took = c.clock - dt - c.since[axis]
+            if around && c.swing[axis] > SWING && c.swing[axis] > BRISK * took { c.turns.push((c.clock, axis)) }
             c.swing[axis] = 0.0
         }
         if by != 0.0 {
+            if c.swing[axis] == 0.0 { c.since[axis] = c.clock - dt }
             c.going[axis] = by
             c.swing[axis] += by.abs()
         }
     }
     let now = c.clock
-    c.turns.retain({ t => t <= now && now - t < TURNS_SEC })
+    c.turns.retain({ t => t.0 <= now && now - t.0 < TURNS_SEC })
 }
 
-/// How far round her head he has gone.
-pub fn Chase.circle(mut c: Chase, dt: f32, from_head: (f32, f32)) {
+priv fn Chase.shaken(c: Chase) -> bool {
+    let n: [u64; 2] = [0; 2]
+    for t in c.turns { n[t.1] += 1 }
+    std.num.max(n[0], n[1]) >= TURNS || std.num.min(n[0], n[1]) >= TURNS_ROUND
+}
+
+/// How far round her head he has gone, no farther from it than `out`.
+pub fn Chase.circle(mut c: Chase, dt: f32, from_head: (f32, f32), out: f32) {
     c.rounds -= std.f32.clamp(c.rounds, -FORGETS * dt, FORGETS * dt)
     let far = std.f32.hypot(from_head.0, from_head.1)
-    if !(far >= 18.0 && far < 240.0) {
+    if !(far >= 18.0 && far < out) {
         c.angle = .None
         return
     }
@@ -140,14 +156,25 @@ priv fn chase_is_over(mut s: rika.live.State, net: rika.companion.Link) {
 }
 
 pub fn mind_pointer(mut s: rika.live.State, lib: rika.motion.Library, net: rika.companion.Link, dt: f32, now: f64) needs { rika.win32.Sys } {
+    // His hand is measured by the screen, her body by her size.
     let scale = s.scale.to_f32()
+    let hers = s.pet.scale().to_f32()
     let at = s.play.pointer()
     let body = s.play.body
-    let head = if body.seen { rika.play.to_screen(s, rika.play.on_bone(body.head, rika.v3(0.0, 0.1, 0.0))) } else { (rika.play.her_middle(s), rika.play.stand(s).1 - rika.play.HEAD * scale) }
+    let head = if body.seen { rika.play.to_screen(s, rika.play.on_bone(body.head, rika.v3(0.0, 0.1, 0.0))) } else { (rika.play.her_middle(s), rika.play.stand(s).1 - rika.play.HEAD * hers) }
+    let floor = rika.play.stand(s).1 - rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * hers
+    let high = s.stream.figure.stature * s.view.k
+    let reach = std.f32.min(high, AROUND * scale)
+    let around = std.f32.hypot(at.0 - rika.play.her_middle(s), at.1 - std.f32.clamp(at.1, floor - high, floor)) < reach
     s.play.chase.rest = std.f32.max(s.play.chase.rest - dt, 0.0)
-    s.play.chase.feel(dt, (at.0 / scale, at.1 / scale))
-    s.play.chase.circle(dt, ((at.0 - head.0) / scale, (at.1 - head.1) / scale))
-    let teased = s.play.chase.turns.len() >= TURNS || s.play.chase.rounds.abs() > ROUNDS - 0.6
+    s.play.chase.feel(dt, (at.0 / scale, at.1 / scale), around)
+    s.play.chase.circle(dt, ((at.0 - head.0) / scale, (at.1 - head.1) / scale), reach / scale)
+    // Dragging something or writing, he is not playing.
+    if s.play.look.pressed || now - s.typed_at <= TYPED_SEC {
+        s.play.chase.turns.clear()
+        s.play.chase.rounds = 0.0
+    }
+    let teased = s.play.chase.shaken() || s.play.chase.rounds.abs() > ROUNDS - 0.6
     if s.play.chase.is_on() { return chase(mut s, net, dt, head) }
     if s.delight.holds() {
         // On her head it is a caress, not a tease.
@@ -156,8 +183,7 @@ pub fn mind_pointer(mut s: rika.live.State, lib: rika.motion.Library, net: rika.
         return
     }
     if !teased { return }
-    let far: f32 = std.f32.hypot(at.0 - rika.play.her_middle(s), at.1 - (rika.play.stand(s).1 - 115.0 * scale)) / scale
-    let here = far >= NEAR && far < FAR && !s.play.look.pressed && now - s.typed_at > TYPED_SEC && s.told.busy.is_empty()
+    let here = s.touches && around && s.told.busy.is_empty()
     let free = !s.play.has_game() && !s.play.over && s.play.parcel.is_none() && (s.pet.is_ready() || s.pet.is_seated()) && !s.conv.is_active() && !s.card_shown
     if !here || !free || rika.play.must_stop(s, now) || s.show.is_some() { return }
     s.play.chase.turns.clear()
@@ -181,7 +207,8 @@ pub fn mind_pointer(mut s: rika.live.State, lib: rika.motion.Library, net: rika.
 }
 
 priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (f32, f32)) needs { rika.win32.Sys } {
-    let scale = s.scale.to_f32()
+    let scale = s.pet.scale().to_f32()
+    let his = s.scale.to_f32()
     let at = s.play.pointer()
     let middle = rika.play.her_middle(s)
     let dx: f32 = (at.0 - middle) / scale
@@ -204,8 +231,9 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
     let stage = s.play.chase.stage
     let t = s.play.chase.t
     // He went elsewhere with it.
-    if dx.abs() > 900.0 || (s.play.chase.age > LONGEST_SEC && stage == .Stalk) {
-        if dx.abs() > 900.0 || seated { return chase_is_over(mut s, net) }
+    let gone = (at.0 - middle).abs() > 900.0 * his
+    if gone || (s.play.chase.age > LONGEST_SEC && stage == .Stalk) {
+        if gone || seated { return chase_is_over(mut s, net) }
         s.play.chase.breath = 0
     }
     if s.play.chase.rounds.abs() > ROUNDS && stage is .Notice | .Stalk | .Strike | .Gone {
@@ -252,13 +280,13 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
             let off: f32 = std.f32.hypot(hand.0 - at.0, hand.1 - at.1) / scale
             let speed = s.play.hand_speed()
             let there: f32 = 0.2 + (if over_head > 34.0 && !seated { rika.sport.rise_sec(over_head - 22.0) * 0.6 } else { 0.0 })
-            if t > there && off < 40.0 && std.f32.hypot(speed.0, speed.1) < 520.0 * scale {
+            if t > there && off < 40.0 && std.f32.hypot(speed.0, speed.1) < 520.0 * his {
                 s.play.chase.grabs += 1
                 s.play.chase.kept_at = at
                 s.play.chase.held_at = if s.touches && !s.play.look.pressed { .Some(at) } else { .None }
                 s.play.chase.pull = 0.0
                 s.play.chase.go(.Kept)
-                s.blender.toon.offer(rika.toon.FERAL, 0.4)
+                s.blender.toon.offer(rika.toon.CAT, 0.6)
                 rika.play.feel(mut s, .Excited)
                 rika.play.act_play(mut s, rika.moves.keep(side))
                 for i in 0..9u64 {
@@ -272,8 +300,8 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
         .Kept => {
             if s.play.chase.held_at is .Some(put) {
                 // What is not where she left it is him, pulling.
-                let his = (at.0 - put.0, at.1 - put.1)
-                let pull = s.play.chase.pull * std.f32.exp(-dt * 4.0) + std.f32.hypot(his.0, his.1) / scale
+                let moved = (at.0 - put.0, at.1 - put.1)
+                let pull = s.play.chase.pull * std.f32.exp(-dt * 4.0) + std.f32.hypot(moved.0, moved.1) / his
                 s.play.chase.pull = pull
                 if pull > PULL || s.play.look.pressed || t > HELD_SEC {
                     s.play.chase.held_at = .None
@@ -283,7 +311,7 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
                 }
                 let hand = rika.play.to_screen(s, s.play.body.palms[s.play.chase.side])
                 // It gives a little when he pulls.
-                let goal = (hand.0 + his.0 * 0.4, hand.1 + his.1 * 0.4)
+                let goal = (hand.0 + moved.0 * 0.4, hand.1 + moved.1 * 0.4)
                 let k = 1.0 - std.f32.exp(-dt * 22.0)
                 let to = (rika.mix(put.0, goal.0, k), rika.mix(put.1, goal.1, k))
                 let now_at = rika.play.carry_pointer(mut s, to)
@@ -291,7 +319,7 @@ priv fn chase(mut s: rika.live.State, net: rika.companion.Link, dt: f32, head: (
                 return
             }
             let from = s.play.chase.kept_at
-            let left: f32 = std.f32.hypot(from.0 - at.0, from.1 - at.1) / scale
+            let left: f32 = std.f32.hypot(from.0 - at.0, from.1 - at.1) / his
             if left > 58.0 || t > KEPT_SEC {
                 s.play.chase.go(.Gone)
                 rika.play.feel(mut s, .Surprised)

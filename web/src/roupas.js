@@ -70,8 +70,9 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     const vindos = new Set(), osso = (o) => { if (dela.has(o.name) && !(deOutra && PANO.test(o.name))) return dela.get(o.name); if (vindos.has(o)) return o; vindos.add(o); const pai = osso(o.parent); if (o.parent !== pai) { ossos.push([pai, o]); } return o; };
     if (deOutra) await medir(nova, pecas[0], dela);
     for (const p of pecas) p.traverse((m) => { if (m.isSkinnedMesh) m.bind(new Skeleton(m.skeleton.bones.map(osso), m.skeleton.boneInverses), m.bindMatrix); });
-    const grupos = dono.springBoneManager.colliderGroups, delas = nova.springBoneManager.colliderGroups;
-    for (const j of nova.springBoneManager.joints) if (vindos.has(j.bone)) { const nossa = new VRMSpringBoneJoint(j.bone, j.child, j.settings, j.colliderGroups.map((g) => grupos[delas.indexOf(g)]).filter(Boolean)); nossa.center = dela.get(j.center?.name) ?? null; juntas.push(nossa); }
+    // Um grupo de colisores que ela tem com esse nome é o dela; a parede que só a roupa traz passa para os ossos dela.
+    const grupos = dono.springBoneManager.colliderGroups, grupo = (g) => grupos.find((meu) => meu.name === g.name) ?? (ossos.push(...g.colliders.filter((c) => dela.has(c.parent?.name)).map((c) => [dela.get(c.parent.name), c])), g);
+    for (const j of nova.springBoneManager.joints) if (vindos.has(j.bone)) { const nossa = new VRMSpringBoneJoint(j.bone, j.child, j.settings, j.colliderGroups.map(grupo)); nossa.center = dela.get(j.center?.name) ?? null; juntas.push(nossa); }
     // O que copia um osso dela passa a copiar o que está em cena.
     for (const e of nova.nodeConstraintManager?.constraints ?? []) if (vindos.has(e.destination)) { e.source = osso(e.source); elos.push(e); }
     for (const p of pecas) p.removeFromParent();

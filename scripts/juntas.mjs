@@ -16,7 +16,7 @@ const KNEE_BLUNT = 0.012;
  * sheets she is measured against; this is a little more than half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
  */
 const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
-const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
+const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_|Trim_(Fringe|Cuff)_)/.test(name);
 const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
 /**
  * Her knees too: on the samples they are at a third of her height, and on the sheets, where the thigh is as long as the shin, at three tenths. All
@@ -72,7 +72,7 @@ const between = (stops, x) => {
 const bend = (skin, middle, tip, back) => skin.flatMap(([name, w]) => (name === middle ? [[middle, w * (1 - back)], [tip, w * back]] : [[name, w]]));
 
 /** Shares what a point has of an arm or a leg among the bones along it, by where on the limb it is. The rest of its weights stay. */
-export function jointed(bones, skin, [x, y, z]) {
+export function jointed(bones, skin, [x, y, z], kneeBlunt = KNEE_BLUNT) {
   let out = skin;
   for (const s of ["L", "R"]) {
     const of = (names) => out.filter(([n]) => names.includes(n)).reduce((t, [, w]) => t + w, 0);
@@ -98,7 +98,7 @@ export function jointed(bones, skin, [x, y, z]) {
       const thick = hypot(x - knee[0], z - knee[2]), wide = clamp(thick * 1.15, 0.045, 0.075), ahead = (z - knee[2]) / max(thick, 0.01);
       // In front and at the sides, two straight lines to a corner; behind, thigh and calf keep their fill and cross in a tight crease.
       const share = bend(between([
-        [-knee[1] - wide, J(s, "UpperLeg")], [-knee[1] - KNEE_BLUNT, `Knee_${s}`, true], [-knee[1] + KNEE_BLUNT, `Knee_${s}`, true], [-knee[1] + wide, J(s, "LowerLeg")],
+        [-knee[1] - wide, J(s, "UpperLeg")], [-knee[1] - kneeBlunt, `Knee_${s}`, true], [-knee[1] + kneeBlunt, `Knee_${s}`, true], [-knee[1] + wide, J(s, "LowerLeg")],
       ], -y), `Knee_${s}`, `KneeTip_${s}`, smooth(-0.1, 0.8, ahead));
       const creased = between([[-knee[1] - KNEE_BLUNT, J(s, "UpperLeg"), true], [-knee[1] + KNEE_BLUNT, J(s, "LowerLeg")]], -y), behind = smooth(0.5, 1, -ahead);
       swap(leg, mixSkins([[share, 1 - behind], [creased, behind]]).map(([n, w]) => [n, w * stands]));

@@ -153,7 +153,7 @@ pub fn sees_file(mut s: rika.live.State, over: bool) {
     if s.play.over {
         rika.play.end_play(mut s)
         s.pet.stand_still()
-        if s.pet.is_ready() || s.pet.is_seated() || s.stream.stage.big { rika.play.act_play(mut s, rika.moves.receive()) }
+        if s.pet.is_ready() || s.pet.is_seated() || s.is_big() { rika.play.act_play(mut s, rika.moves.receive()) }
     } else if rika.play.acts(s) {
         s.blender.free.end()
     }

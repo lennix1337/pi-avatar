@@ -99,13 +99,15 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         for o in s.outfits { menu.push(.Choice { id: "outfit:${o.0}", label: o.1.clone(), on: o.0 == s.outfit }) }
     }
     menu.push(.Separator)
+    menu.push(rika.tray.TrayItem.action("", "Tamanho").enabled(false))
+    for m in rika.config.MODES { menu.push(.Choice { id: "size:${m.name()}", label: m.label(), on: m == s.size }) }
+    menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
         rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }).enabled(s.mode is .Connected),
         rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
-        rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         .Separator,
@@ -130,7 +132,7 @@ fn emit_measurement_report(c: Cli, m: rika.renderer.RenderMetrics, print: bool) 
 pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     s.refresh_characters()
     s.touches = !s.test_instance && rika.config.touches()
-    if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) }
+    if s.mode() != .Small { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) }
     let window = rika.Host.window()
     let pixels: Vec<u8> = Vec.filled(4096, 0u8)
     let _ = rika.ui.Paint.icon(mut pixels[0..4096])
@@ -169,7 +171,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let mode = rika.companion.mode(w.net)
         let state = rika.live.TrayState {
             mode,
-            paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
+            paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, size: s.mode(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
             outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
@@ -257,7 +259,6 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             s.touches = !s.touches
             rika.config.save_touches(s.touches)
         }
-        "mode" => s.set_big()
         "settings" => {
             s.card_click = .None
             s.card_open = true
@@ -270,7 +271,9 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
         }
         "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
         "quit" => return true
-        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) } else if id.starts_with("outfit:") { s.wear(id[7..].clone()) }
+        _ => if id.starts_with("size:") {
+            if rika.config.Mode.read(id[5..]) is .Some(mode) { s.set_mode(mode) }
+        } else if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) } else if id.starts_with("outfit:") { s.wear(id[7..].clone()) }
     }
     false
 }
@@ -329,7 +332,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
                 if wa != s.pet.work_area() || std.f64.abs(scale - s.scale) > 0.0001 {
                     s.scale = scale
-                    s.pet.set_environment(wa, scale)
+                    s.ground(wa, scale)
                 }
                 s.pet.move_drag(px, py)
             }
@@ -347,7 +350,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             } else if was_drag {
                 let (wa, scale) = rika.win32.monitor_work_area_and_scale_at(x, y)
                 s.scale = scale
-                s.pet.set_environment(wa, scale)
+                s.ground(wa, scale)
                 s.cached_candidates = rika.win32.find_sit_candidates(s.my_pid, s.pet.work_area(), s.pet.scale())
                 s.pet.sync_window_candidates(s.cached_candidates)
                 s.pet.end_drag_with_candidates(s.cached_candidates)
@@ -404,7 +407,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
         s.card.speaker_devices = devs.outputs
         s.card.mic_level = if (mode is .Connected) && card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
     }
-    s.card.big = s.is_big()
+    s.card.size = s.mode()
     s.card.outfit = s.wardrobe.selected()
     s.card.blood = s.pet.ice().blood
     s.card.key_taken = rika.keys.taken(w.keys)
@@ -448,7 +451,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
-            .Big => s.set_big()
+            .Size(mode) => s.set_mode(mode)
             .Mic => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
             .Mute => {
                 rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
@@ -566,6 +569,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let s = rika.live.State.new(start, poses.clone(), figure, w)
     // Where the first frame will put it: she must not appear elsewhere first.
     if rika.win32.point_monitor(work.x + work.width / 2, work.bottom() - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work, scale } }
+    s.ground(work, scale)
     s.place()
     let at = s.view.canvas
     s.last_canvas = .Some(at)

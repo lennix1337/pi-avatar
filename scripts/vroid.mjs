@@ -224,7 +224,7 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
  * `shared`: the materials by name; `paint`: the pictures by name, in order; `extras`: what the pet reads about her;
  * `follows`: name -> [bone whose turn it copies, how much of it]. A mesh that stands `apart` is in the file and in no scene.
  */
-export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {} }) {
+export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {}, kneeBlunt }) {
   const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(long) };
   const bones = new Map([...long].map(([name, bone]) => [name, { ...bone, at: proportionedBone(name, bone.at) }]));
   const at = (name) => bones.get(name).at;
@@ -266,7 +266,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
       const used = [...new Set(p.idx)];
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
-        const skin = jointed(long, p.skin[v], p.pos[v]);
+        const skin = jointed(long, p.skin[v], p.pos[v], kneeBlunt);
         g.pos.push(proportioned(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }
@@ -330,10 +330,14 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
     { name: "upper", colliders: groupsSource.filter((g) => !/Leg/.test(g.name)).flatMap((g) => g.colliders) },
     { name: "legs", colliders: groupsSource.filter((g) => /Leg/.test(g.name)).flatMap((g) => g.colliders) },
   ];
+  // The sample's balls on a thigh end halfway down it: cloth on her lap, or on her as she lies, would fall through the rest.
   for (const s of ["L", "R"]) {
-    const [knee, foot] = [`J_Bip_${s}_LowerLeg`, `J_Bip_${s}_Foot`];
-    colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(knee), shape: { capsule: { offset: [0, 0, 0], radius: 0.055, tail: sub(at(foot), at(knee)) } } }) - 1);
+    const [thigh, knee, foot] = [`J_Bip_${s}_UpperLeg`, `J_Bip_${s}_LowerLeg`, `J_Bip_${s}_Foot`];
+    for (const [from, to, radius] of [[thigh, knee, 0.062], [knee, foot, 0.055]]) colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(from), shape: { capsule: { offset: [0, 0, 0], radius, tail: sub(at(to), at(from)) } } }) - 1);
   }
+  // Her seat, from hip to hip and a little behind: as she lies on her front the back of a skirt rests on it, and would fall through her.
+  const [seat, left, right] = ["J_Bip_C_Hips", "J_Bip_L_UpperLeg", "J_Bip_R_UpperLeg"];
+  colliderGroups[1].colliders.push(colliders.push({ node: names.indexOf(seat), shape: { capsule: { offset: add(sub(at(left), at(seat)), [0, 0, -0.02]), radius: 0.085, tail: add(sub(at(right), at(seat)), [0, 0, -0.02]) } } }) - 1);
   // Her forearm and hand, for the cloth of a sleeve that hangs from them.
   for (const side of ["L", "R"]) {
     const [elbow, wrist, finger] = ["LowerArm", "Hand", "Middle2"].map((part) => `J_Bip_${side}_${part}`);
@@ -344,6 +348,13 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   // Her skull and her jaw, for a collar that stands around her neck.
   const head = names.indexOf("J_Bip_C_Head");
   if (head >= 0) colliderGroups.push({ name: "head", colliders: [[[0, 0.104, -0.014], 0.100], [[0, 0.052, 0.022], 0.056]].map(([offset, radius]) => colliders.push({ node: head, shape: { sphere: { offset, radius } } }) - 1) });
+  // What swings against her on walls of its own (`swing`).
+  for (const s of springs) {
+    if (!s.walls?.length) continue;
+    const name = `wall_${s.joints[0].node}`;
+    colliderGroups.push({ name, colliders: s.walls.map((w) => { const on = w.bone ?? bones.get(s.joints[0].node).parent; return colliders.push({ node: names.indexOf(on), shape: { sphere: { offset: sub(proportionedBone(on, w.at), at(on)), radius: w.radius } } }) - 1; }) });
+    s.colliderGroups = [name, ...(s.colliderGroups ?? [])];
+  }
   const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {
@@ -365,7 +376,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   };
 
   // Her skin under all she wears, for clothes that were made on another body (`fit.blood`): a few points of the sample, always the same ones.
-  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p), p)])), "VEC3", true);
+  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p, kneeBlunt), p)])), "VEC3", true);
 
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
   const size = writeGlb(output, {

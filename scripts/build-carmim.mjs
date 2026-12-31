@@ -3,7 +3,7 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
-import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, strand, sub, svg, unit } from "./pano.mjs";
+import { add, along, carry, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, strand, sub, svg, swing, unit } from "./pano.mjs";
 import { topHair } from "./topo.mjs";
 import { CHAINS, HANGING, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineOut, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
@@ -417,7 +417,16 @@ for (const side of [1, -1]) silver.push(piping(steps(40, (v) => { const p = lape
 pipes.push(piping(steps(32, (t) => { const theta = lerp(-VEE[0], VEE[0], t), y = veeAt(theta), p = shirt.at(theta, y); return { at: add(p, mul(direction(theta), 0.0008)), out: direction(theta), skin: shirt.skinAt(p, theta) }; }), 0.0012, 5));
 
 // ---- the jabot: three falls of lace on the front of the shirt, each longest in the middle
-const jabot = [[1.118, 0.070, 0.027, 0.0030, 6], [1.132, 0.050, 0.022, 0.0064, 5], [1.144, 0.032, 0.016, 0.0096, 4]].map(([y, long, wide, out, folds]) => calm(sheet(folds * 8, 7, (u, v) => {
+// Its lower edges lift and fall on two bones, one at each side, the three falls together.
+const [frillR, frillL] = [-1, 1].map((side) => {
+  const [root, tip] = [[0.16, 1.135, 0.008], [0.22, 1.082, 0.014]].map(([theta, y, out]) => add(shirt.at(side * theta, y), mul(direction(side * theta), out)));
+  return swing({ bone, springs }, `Trim_Jabot${side > 0 ? "L" : "R"}`, CHEST, [root, tip], "lace", { walls: [[tip, [0, 0.1, 1]]] });
+});
+const rippling = (part) => ({ ...part, skin: part.skin.map((skin, i) => {
+  const w = 0.75 * smooth(0.15, 1, part.uv[i][1]), left = smooth(-0.012, 0.012, part.pos[i][0]);
+  return mixSkins([[frillR(skin, w), 1 - left + 1e-6], [frillL(skin, w), left + 1e-6]]);
+}) });
+const jabot = [[1.118, 0.070, 0.027, 0.0030, 6], [1.132, 0.050, 0.022, 0.0064, 5], [1.144, 0.032, 0.016, 0.0096, 4]].map(([y, long, wide, out, folds]) => rippling(calm(sheet(folds * 8, 7, (u, v) => {
   const x = u * 2 - 1;
   const a = u * folds * 2 * PI;
   const open = 0.0088 * v ** 1.1 * (1 - 0.3 * abs(x));
@@ -426,7 +435,7 @@ const jabot = [[1.118, 0.070, 0.027, 0.0030, 6], [1.132, 0.050, 0.022, 0.0064, 5
   const theta = (x * wide * lerp(0.45, 1.30, v ** 0.8) + open * 0.40 * sin(2 * a)) / 0.085;
   const p = shirt.at(theta, y - down);
   return { pos: add(p, mul(unit([sin(theta) * 0.8, 0.15, cos(theta)]), 0.0025 + out * lerp(1, 0.72, v) * (1 - 0.30 * x * x) + open * (0.5 + 0.5 * cos(a)))), uv: [(u * folds) / 2, 0.004 + 0.992 * v], skin: shirt.skinAt(p, theta) };
-}, spineOut), 0.55, (p) => unit(spineOut(p))));
+}, spineOut), 0.55, (p) => unit(spineOut(p)))));
 
 // In front, right under her sash, the skirts turn at the crease of the hip and not at the joint inside it, or a raised thigh would push them into
 // her belly. Further down they are the front chains' alone.
@@ -489,7 +498,17 @@ const panelAt = (side, u, v, extra = 0) => {
   const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d) + (side > 0 ? 0.0065 * smooth(0.80, 0.91, u) - 0.0015 * smooth(0.95, 1, u) : -0.0040 * smooth(0.84, 0.92, u)) * smooth(0.02, 0.10, d) - slim(theta, d, 0.014);
   return { theta, d, pos: skirtPoint(theta, d, 0.0078 + 0.004 * smooth(0, 0.06, d) + fold + extra, FLARE) };
 };
-const panelSkin = (p) => lapSkin(p.theta, p.d);
+// What lies around a thigh: at its hip joint and turning whole with it, so on her feet it stays around the thigh as drawn; seated, the engine
+// takes it where the front chains are drawn from.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Under_${s}`, HIPS, [x, 0.844, 0.001])] = [`J_Bip_${s}_UpperLeg`, 1];
+/** Down her front, where the coat is open, the petticoat ends halfway down her thigh and goes with it from the hip joint, and the edges
+ *  of the coat with it: hung from the chains alone they stay half behind a raised knee, or are drawn on past it. */
+const underSkin = (theta, d) => {
+  const worn = 0.95 * smooth(0.20, 0.65, cos(theta)) * smooth(0.03, 0.17, d);
+  const left = smooth(-0.2, 0.2, sin(theta));
+  return mixSkins([[lapSkin(theta, d), 1 - worn], [[["Under_L", left], ["Under_R", 1 - left]], worn + 1e-6]]);
+};
+const panelSkin = (p) => underSkin(p.theta, p.d);
 const outwards = (p) => [p[0], 0.0, p[2]];
 const panels = [1, -1].map((side) => {
   const make = (extra, way) => sheet(54, 14, (u, v) => { const p = panelAt(side, u, v, extra); return { pos: p.pos, uv: [side > 0 ? 0.5 + u / 2 : 0.5 - u / 2, 0.004 + 0.992 * v], skin: panelSkin(p) }; }, (p) => mul(outwards(p), way));
@@ -511,10 +530,10 @@ const under = sheet(PLEATS * 5, 6, (u, v, c) => {
   const turn = (floor(c / 5) + f) / PLEATS;
   const pleat = f < 0.79 ? f / 0.78 : 1 - (f - 0.78) / 0.22;
   const at = c === PLEATS * 5 ? theta : (turn + 0.5) * 2 * PI;
-  return { pos: underAt(at, d, c === PLEATS * 5 ? 0 : pleat), uv: [c === PLEATS * 5 ? 1 : turn, 0.004 + 0.992 * v], skin: lapSkin(at, d) };
+  return { pos: underAt(at, d, c === PLEATS * 5 ? 0 : pleat), uv: [c === PLEATS * 5 ? 1 : turn, 0.004 + 0.992 * v], skin: underSkin(at, d) };
 }, outwards);
 // Full in front; under the coat it lies flat.
-const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: lapSkin(theta, d + 0.03) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
+const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: underSkin(theta, d + 0.03) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
 
 // ---- the sash: four turns of cloth, each over the one below, drawn together by the knot
 const KNOT = 0.80;
@@ -591,17 +610,29 @@ const petals = [];
   }
 }
 // ---- and a chain from the sash over her right hip, with a drop of blood
+const DROP_AT = (() => { const q = skirtPoint(-0.835, WAIST_Y - 0.872, 0.022, FLARE); return [q[0], 0.856, q[2]]; })();
+let chainDrop; // the skin of the drop, that hangs from the lower swag
 {
-  const swag = (from, to, sag, turn, n) => steps(n, (t) => {
-    const theta = lerp(from, to, t);
-    const drop = sag * (1 - (2 * t - 1) ** 2);
-    const top = sashAt(theta, turn);
-    const d = max(0, WAIST_Y - (top[1] - drop));
-    const q = skirtPoint(theta, d, 0.0235, FLARE);
-    return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [lapSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
-  });
-  const links = (r) => (r % 2 ? 0.0017 : 0.0009);
-  silver.push(piping(swag(-0.42, -1.25, 0.050, 3.85, 44), links, 4), piping(swag(-0.42, -1.25, 0.082, 3.85, 56), links, 4));
+  const swag = (name, from, to, sag, turn, n, under) => {
+    const point = (t) => {
+      const theta = lerp(from, to, t);
+      const drop = sag * (1 - (2 * t - 1) ** 2);
+      const top = sashAt(theta, turn);
+      const d = max(0, WAIST_Y - (top[1] - drop));
+      const q = skirtPoint(theta, d, 0.0235, FLARE);
+      return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [underSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
+    };
+    // Its ends stay on the sash, and its belly swings; a drop under it swings on from there.
+    const [ends, belly] = [mul(add(point(0).at, point(1).at), 0.5), point(0.5).at];
+    // It hangs from where the sash is, and lies on the coat wherever that goes: hung from the front of the coat, which goes on along her thigh
+    // when she sits, it would be drawn out into a rod between there and the sash.
+    const hangs = swing({ bone, springs }, name, "Lap_R", [ends, belly, ...(under ? [under] : [])], "chain", { walls: [[under ?? belly, direction((from + to) / 2)]] });
+    springs.at(-1).colliderGroups = ["legs"];
+    silver.push(piping(steps(n, (t) => { const p = point(t); return { ...p, skin: hangs(p.skin, 0.7 * (1 - (2 * t - 1) ** 2)) }; }), (r) => (r % 2 ? 0.0017 : 0.0009), 4));
+    return hangs;
+  };
+  chainDrop = swag("Trim_ChainUp", -0.42, -1.25, 0.050, 3.85, 44, DROP_AT)(underSkin(-0.835, 0.13), 1, 1);
+  swag("Trim_ChainLow", -0.42, -1.25, 0.082, 3.85, 56);
 }
 
 // ---- sleeves: a high shoulder, then close to the arm, with cloth to spare at the elbow
@@ -640,6 +671,17 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
     const p = armWay(x0, out, a, sleeveRadius(out, a) + lift + 0.0030 * v + 0.0016);
     return { at: p.at, way: p.way, skin: shoulderSkin(s, p.at, out) };
   };
+  // The plumes ripple on three bones around her shoulder, from under the cap: behind, over and in front.
+  const AROUND = 1.37;
+  const flutters = [-AROUND, 0, AROUND].map((a, k) => {
+    const from = 0.093 + 0.086 * (1 - abs(a / 2.05) ** 1.25) - 0.012;
+    const [root, tip] = [[from, 0.004], [from + 0.040, 0.006]].map(([out, lift]) => armWay(x0, out, a, sleeveRadius(out, a) + lift));
+    return swing({ bone, springs }, `Trim_Fringe_${s}${k}`, `J_Bip_${s}_UpperArm`, [root.at, tip.at], "feather", { walls: [[tip.at, tip.way, 0.025]] });
+  });
+  const flutter = (skin, a, much) => {
+    const k = a < 0 ? 0 : 1, f = clamp(a / AROUND + 1 - k);
+    return mixSkins([[flutters[k](skin, much), 1 - f + 1e-6], [flutters[k + 1](skin, much), f + 1e-6]]);
+  };
   const cap = (more, lift, from, rows) => sheet(24, rows, (u, t) => { const v = lerp(from, 1, t); const p = capAt(u, v, more, lift); return { pos: p.at, uv: [u, 0.004 + 0.992 * v], skin: p.skin }; }, armOut);
   caps.push(cap(0, 0.0022, 0, 9));
   underCaps.push(cap(0.013, 0, 0.55, 3));
@@ -649,7 +691,7 @@ for (const [s, x0] of [["L", 1], ["R", -1]]) {
     plumes.push(calm(sheet(5, 7, (u, v) => {
       const x = (u - 0.5) * 2, out = from + full * v, wide = 0.0125 * sin(PI * min(1, v * 0.76 + 0.24)) ** 0.7 * (v > 0.98 ? 0.2 : 1);
       const q = armWay(x0, out, a + (x * wide) / 0.045 + slant * v * v, sleeveRadius(out, a) + lift + 0.0050 * v - 0.0016 * x * x + 0.0010 * (i % 2));
-      return { pos: q.at, uv: [0.03 + 0.94 * u, 0.01 + 0.98 * v], skin: shoulderSkin(s, q.at, out) };
+      return { pos: q.at, uv: [0.03 + 0.94 * u, 0.01 + 0.98 * v], skin: flutter(shoulderSkin(s, q.at, out), a, 0.9 * smooth(0.05, 0.9, v)) };
     }, armOut), 0.6, (p) => unit(armOut(p))));
   }
   silver.push(piping(steps(24, (u) => { const p = capAt(u, 1, 0, 0.0022); return { at: p.at, out: p.way, skin: p.skin }; }), 0.0012, 4));
@@ -663,11 +705,26 @@ const cuffLinings = cuffs.map((c) => inside(c, 0.0016));
 for (const [s, x0] of [["L", 1], ["R", -1]]) for (const v of [0, 1]) silver.push(piping(steps(36, (t) => { const { at, way, out } = cuffAt(x0, t * 2 * PI, v); return { at, out: way, skin: armSkin(s, out) }; }), 0.0013, 4));
 // Lace falls from inside them over her hands.
 const handSkin = (s, out) => { const t = 0.55 * smooth(0.515, 0.565, out); return mixSkins([[armSkin(s, out), 1 - t], [[[`J_Bip_${s}_Hand`, 1]], t + 1e-6]]); };
-const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => [[0.500, 0.0262, 0.050, 11], [0.504, 0.0240, 0.063, 10]].map(([out, r, long, folds]) => ruffle(folds, (u) => {
-  const a = u * 2 * PI + PI;
-  const { at, way } = armWay(x0, out, a, r);
-  return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
-}, { long, deep: 0.0082, rows: 4, each: 6 })));
+const laceCuffs = [["L", 1], ["R", -1]].flatMap(([s, x0]) => {
+  // It ripples sector by sector, on three bones around her wrist.
+  const THIRD = (2 * PI) / 3;
+  const flutters = [0, 1, 2].map((k) => {
+    const [root, tip] = [[0.502, 0.025], [0.556, 0.028]].map(([out, r]) => armWay(x0, out, k * THIRD, r));
+    return swing({ bone, springs }, `Trim_Cuff_${s}${k}`, `J_Bip_${s}_LowerArm`, [root.at, tip.at], "lace", { walls: [[tip.at, tip.way, 0.02]] });
+  });
+  return [[0.500, 0.0262, 0.050, 11], [0.504, 0.0240, 0.063, 10]].map(([out, r, long, folds]) => {
+    const lace = ruffle(folds, (u) => {
+      const a = u * 2 * PI + PI;
+      const { at, way } = armWay(x0, out, a, r);
+      return { at, out: way, down: unit([x0, way[1] * 0.12, way[2] * 0.12]), side: [0, -sin(a), cos(a)], skin: handSkin(s, out + long * 0.6) };
+    }, { long, deep: 0.0082, rows: 4, each: 6 });
+    return { ...lace, skin: lace.skin.map((skin, i) => {
+      const [y, z] = armPoint(abs(lace.pos[i][0]));
+      const f = ((Math.atan2(lace.pos[i][2] - z, lace.pos[i][1] - y) / THIRD) % 3 + 3) % 3, k = floor(f) % 3, much = 0.75 * lace.uv[i][1];
+      return mixSkins([[flutters[k](skin, much), 1 - (f - floor(f)) + 1e-6], [flutters[(k + 1) % 3](skin, much), f - floor(f) + 1e-6]]);
+    }) };
+  });
+});
 // And no light goes past the wrist.
 const stops = ["L", "R"].map((s) => sleeve(s, { from: 0.5075, to: 0.508, rows: 1, columns: 24, radius: (out) => lerp(0.0278, 0.006, (out - 0.5075) / 0.0005) })).map((p) => ({ ...p, uv: p.uv.map(([u]) => [u, 0.05]) }));
 
@@ -748,10 +805,12 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
   silver.push(piping(steps(24, (t) => { const a = t * 2 * PI; return { at: add(stone, [cos(a) * 0.0098, sin(a) * 0.0114, 0.0004]), out: [0, 0, 1], skin }; }), 0.0018, 5));
   for (const [a, far] of [[0.35, 0.024], [PI - 0.35, 0.024], [-0.45, 0.019], [PI + 0.45, 0.019]]) silver.push(thorn(add(stone, [cos(a) * 0.010, sin(a) * 0.011, 0]), add(stone, [cos(a) * far, sin(a) * far * 1.2, -0.003]), 0.0021, [0, 0.003, 0.002], skin));
   const p = [0, 1.092, max(shirt.at(0, 1.080)[2], shirt.at(0, 1.110)[2]) + 0.0195];
-  small.push(drop(p, unit([0, 1, -0.10]), [0, 0, 1], 0.0125, 0.042, skin, SMALL.vial, 20, 16));
+  // The vial swings on its lace from under the stone.
+  const dangles = swing({ bone, springs }, "Trim_Vial", CHEST, [add(stone, [0, -0.010, 0]), p], "charm", { walls: [[p, [0, 0, 1]]], hung: 1.12 })(skin);
+  small.push(drop(p, unit([0, 1, -0.10]), [0, 0, 1], 0.0125, 0.042, dangles, SMALL.vial, 20, 16));
   const neck = add(p, [0, 0.0205, -0.0020]);
-  silver.push(sheet(12, 6, (u, v, _, r) => { const [h, w] = [[0.0062, 0], [0.0062, 0.0036], [0.0036, 0.0050], [0.0012, 0.0036], [-0.0020, 0.0044], [-0.0060, 0.0050], [-0.0085, 0.0062]][r]; const a = u * 2 * PI; return { pos: add(neck, [cos(a) * w, h, sin(a) * w]), uv: [0.5, 0.5], skin }; }, (q) => sub(q, neck)));
-  silver.push(piping(steps(14, (t) => { const y = lerp(stone[1] - 0.010, neck[1] + 0.006, t); return { at: [0, y, lerp(max(stone[2], shirt.at(0, y)[2] + 0.0185), neck[2], t ** 3)], out: [0, 0, 1], skin }; }), (r) => (r % 2 ? 0.0016 : 0.0009), 5));
+  silver.push(sheet(12, 6, (u, v, _, r) => { const [h, w] = [[0.0062, 0], [0.0062, 0.0036], [0.0036, 0.0050], [0.0012, 0.0036], [-0.0020, 0.0044], [-0.0060, 0.0050], [-0.0085, 0.0062]][r]; const a = u * 2 * PI; return { pos: add(neck, [cos(a) * w, h, sin(a) * w]), uv: [0.5, 0.5], skin: dangles }; }, (q) => sub(q, neck)));
+  silver.push(piping(steps(14, (t) => { const y = lerp(stone[1] - 0.010, neck[1] + 0.006, t); return { at: [0, y, lerp(max(stone[2], shirt.at(0, y)[2] + 0.0185), neck[2], t ** 3)], out: [0, 0, 1], skin: dangles }; }), (r) => (r % 2 ? 0.0016 : 0.0009), 5));
   for (const p of [...silver.slice(silverFrom), ...small.slice(smallFrom)]) p.hung = 1.12;
   // Drops for buttons, down both sides of the coat, each on a clasp of silver.
   for (const side of [1, -1]) for (const [theta, h] of [[0.86, 1.112], [0.72, 1.082], [0.60, 1.052]]) {
@@ -768,8 +827,7 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
   // Two on her back, where the tails begin.
   for (const side of [1, -1]) { const q = panelAt(side, 0.90, 0.13, 0.003); setDrop(q.pos, direction(q.theta), 0.0062, 0.0185, panelSkin(q), 10, 8, false); }
   // And the one on the chain.
-  const q = skirtPoint(-0.835, WAIST_Y - 0.872, 0.022, FLARE);
-  setDrop([q[0], 0.856, q[2]], direction(-0.835), 0.0078, 0.026, lapSkin(-0.835, 0.13), 12, 10);
+  setDrop(DROP_AT, direction(-0.835), 0.0078, 0.026, chainDrop, 12, 10);
 }
 {
   // Over her left temple a branch of silver thorns, half a crown, holds three drops.
@@ -788,7 +846,13 @@ const setDrop = (centre, front, wide, high, skin, columns = 14, rows = 12, claw 
     const [a, b] = [on(bx, by, 0.006), on(bx + x, by + y, 0.0085)];
     silver.push(thorn(a.at, b.at, wide, mul(side, -x * 0.25), skin));
   }
-  for (const [x, y, wide, high] of [[0.004, -0.024, 0.0132, 0.047], [-0.022, -0.010, 0.0078, 0.029], [0.029, -0.036, 0.0086, 0.033]]) { const { at, n } = on(x, y, 0.0105); setDrop(at, unit([n[0], 0, n[2]]), wide, high, skin, 16, 14); }
+  // Each drop swings from its claw.
+  for (const [i, [x, y, wide, high]] of [[0.004, -0.024, 0.0132, 0.047], [-0.022, -0.010, 0.0078, 0.029], [0.029, -0.036, 0.0086, 0.033]].entries()) {
+    const { at, n } = on(x, y, 0.0105);
+    const front = unit([n[0], 0, n[2]]);
+    const dangles = swing({ bone, springs }, `Charm_Temple${i}`, HEAD, [add(at, [0, high * 0.56, 0]), at], "charm", { walls: [[at, front]] });
+    setDrop(at, front, wide, high, dangles(skin), 16, 14);
+  }
 }
 
 // ---------------------------------------------------------------- paint
@@ -1126,7 +1190,7 @@ const shared = {
   plume: material("Plumes", "plume", { ...CLOTH, alpha: "OPAQUE", shade: "#9a7fb0", outlineColour: "#1b0a26" }),
   collarLining: material("CollarLining", "collarLining", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
   panels: material("CoatSkirt", "panels", { ...CLOTH, alpha: "OPAQUE", twoSided: false }),
-  lining: material("CoatLining", "lining", { ...CRIMSON_CLOTH, alpha: "OPAQUE", twoSided: false }),
+  lining: material("CoatLining", "lining", { ...CRIMSON_CLOTH, alpha: "OPAQUE", twoSided: false, behind: 0.050 }),
   under: material("PleatedSkirt", "under", { ...PALE, alpha: "OPAQUE" }),
   sash: material("Sash", "sash", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
   tails: material("SashEnds", "tails", { ...CRIMSON_CLOTH, alpha: "OPAQUE" }),
@@ -1155,7 +1219,7 @@ const hidden = (v) => {
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
-const isHead = (p) => p.skin[0][0][0] === HEAD;
+const isHead = (p) => p.skin[0][0][0] === HEAD || p.skin[0][0][0].startsWith("Charm_Temple");
 const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"), ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth, face.under], "mouth"),
@@ -1172,16 +1236,20 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-topHair({ bones, springs, head: HEAD, onHead: (theta, y) => onHead(theta, (y - SKULL[1]) / HAIR.up > 0 ? Math.asin(clamp((y - SKULL[1]) / HAIR.up)) : (y - SKULL[1]) / HAIR.up, 0.006), heights: [1.500, 1.460, 1.415, 1.365], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => name.startsWith("Hair_") });
+topHair({ bones, springs, head: HEAD, onHead: (theta, y) => onHead(theta, (y - SKULL[1]) / HAIR.up > 0 ? Math.asin(clamp((y - SKULL[1]) / HAIR.up)) : (y - SKULL[1]) / HAIR.up, 0.006), heights: [1.500, 1.460, 1.415, 1.365], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair|Charm)_/.test(name) });
 const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.12, ankles: 0.88, knees: 0.96, waist: 0.99, bust: 0.034, spread: 0.009, arm: bareArm });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.90, wide: 0.90, size: 0.96, full: 0.026 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
 for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
+// What swings goes with its mesh: the drops on her temple with her hair, the rest with her body.
+carry(springs, bones, (at, hung, node) => (node.startsWith("Charm_Temple") ? head.point(at) : shaped([{ pos: [at], hung }])[0].pos[0]));
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, {
   form,
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
   extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },
+  // Nothing covers her knees when she draws them up: a broader kneecap ends them, without a knob on top.
+  kneeBlunt: 0.028,
 });

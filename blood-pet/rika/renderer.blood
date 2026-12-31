@@ -288,14 +288,14 @@ pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
     r.strip = (0, 0)
 }
 
-/// While she grows or shrinks the targets only grow, so they are not remade every frame.
-priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool) needs { rika.Host } {
+/// While she grows or shrinks the targets only grow, so they are not remade every frame. `more`: nobody knows yet how large they have to be.
+priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool, more: bool) needs { rika.Host } {
     let (w, h) = r.out_size
     let fresh = w == 0
     let small = w < size.0 || h < size.1
     if !small && !(exact && (w != size.0 || h != size.1)) { return }
-    // In strides: what grows a little will grow more.
-    r.out_size = if exact || fresh { size } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
+    // In strides: what grows a little will grow more. A change of size asks for all of it at once.
+    r.out_size = if exact || fresh { size } else if !more { (std.num.max(w, size.0), std.num.max(h, size.1)) } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
     let k: u32 = if r.supersampled() { 2 } else { 1 }
     let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k)
 }
@@ -401,7 +401,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     r.room((
         std.f32.max(std.f32.min(std.f32.ceil(view.reserve.0 * ratio), wide.to_f32()), rw).to_u32(),
         std.f32.max(std.f32.min(std.f32.ceil(view.reserve.1 * ratio), tall.to_f32()), rh).to_u32(),
-    ), !s.is_gliding() && !s.ice_moves())
+    ), !s.is_gliding() && !s.ice_moves(), s.ice_moves())
 
     let pose = s.evaluate_frame_pose(lib)
     r.change_clothes(mut s.wardrobe, clothes, pose)

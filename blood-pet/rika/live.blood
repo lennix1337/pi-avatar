@@ -26,7 +26,7 @@ pub struct TrayState {
     pub mic: bool = false
     pub muted: bool = false
     pub panel: bool = false
-    pub big: bool = false
+    pub size: rika.config.Mode = .Small
     pub eyes: bool = false
     pub touches: bool = false
     /// File and name of each one he can choose, and the file of the one who is here.
@@ -383,7 +383,7 @@ pub fn State.active_mood(s: State) -> Option<rika.harness.MoodPresentation> {
 /// What is going on, in words, with what is being done for it now.
 pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
     // The conversation owns the bubble (subtitles), and the open card says it all.
-    if s.conv.is_active() || s.card_shown || s.is_big() { return .None }
+    if s.conv.is_active() || s.card_shown || s.mode() != .Small { return .None }
     if s.active_mood() is .Some(m) { return .Some((m.bubble_text.clone(), m.detail.clone(), m.accent_rgb)) }
     if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [78u8, 70u8, 63u8])) }
     .None
@@ -391,7 +391,7 @@ pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
 
 /// Subtitle of the current utterance, if the companion is talking.
 pub fn State.subtitle(s: State) -> Option<rika.conversation.SubtitleView> {
-    if s.card_shown && !s.is_big() { .None } else { s.conv.subtitle_view() }
+    if s.card_shown && s.mode() == .Small { .None } else { s.conv.subtitle_view() }
 }
 
 /// What she is doing on his PC, while she does it.
@@ -399,9 +399,20 @@ pub fn State.hands(s: State) -> Option<rika.protocol.Hands> {
     if s.card.board is .Some(b) { b.hands.clone() } else { .None }
 }
 
-pub fn State.is_big(s: State) -> bool { s.stream.stage.big }
+pub fn State.mode(s: State) -> rika.config.Mode { s.stream.stage.mode }
 
-/// Neither mode's texts fit while she is between the two.
+pub fn State.is_big(s: State) -> bool { s.mode().near() }
+
+/// Why nothing that needs room around her or under her feet can be done in this size.
+pub fn State.no_room(s: State) -> Option<str> {
+    match s.mode() {
+        .Medium => .Some("no modo médio")
+        .Big => .Some("no modo grande")
+        .Small => if s.is_switching() { .Some("no modo grande") } else { .None }
+    }
+}
+
+/// Neither mode's texts fit while she is between two.
 pub fn State.is_switching(s: State) -> bool { s.stream.switching() }
 
 /// Where on the floor she slides: on her feet, or on what she sits on, behind her.
@@ -470,7 +481,7 @@ priv fn State.crew_catches(s: State) -> Option<(f32, f32)> {
     let k = s.view.k / s.scale.to_f32()
     let (width, height) = s.window_size()
     let (x, y) = s.as_small(width * 0.5 + at.x * k, height - (at.y - s.view.lens.floor) * k)
-    let head = if s.is_big() { SMALL_HEAD } else { s.head }
+    let head = if s.mode() == .Small { s.head } else { SMALL_HEAD }
     let off = rika.v2(x - head.0, y - head.1)
     let out = off.unit_or(rika.v2(1.0, 0.0)).scale(std.f32.max(off.length(), far))
     .Some((head.0 + out.x, head.1 + out.y))
@@ -537,29 +548,48 @@ pub fn State.magnification(s: State) -> f32 { s.view.k / s.scale.to_f32() / (rik
 
 /// A point of the frame as the small one would have it, relative to her head.
 pub fn State.as_small(s: State, x: f32, y: f32) -> (f32, f32) {
-    if !s.is_big() { return (x, y) }
+    if s.mode() == .Small { return (x, y) }
     let k = s.magnification()
     ((x - s.head.0) / k + SMALL_HEAD.0, (y - s.head.1) / k + SMALL_HEAD.1)
 }
 
-pub fn State.set_big(mut s: State) needs { std.sys.Host } {
-    s.stream.toggle()
+/// Where she is on the floor, or on what she sits on, at the bottom centre of her window.
+pub fn State.feet(s: State) -> (f32, f32) {
+    let (x, y) = s.pet.anchor()
+    (x, y - rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * s.pet.scale().to_f32())
+}
+
+/// Her floor, and how large she is on it: the taller she stands, the faster she walks and falls.
+pub fn State.ground(mut s: State, work: rika.Rect, dpi: f64) {
+    s.pet.set_grounded(!s.mode().roams())
+    s.pet.set_environment(work, s.stream.her_scale(work, dpi))
+}
+
+pub fn State.set_mode(mut s: State, mode: rika.config.Mode) needs { std.sys.Host } {
+    if mode == s.mode() { return }
+    rika.play.end_play(mut s)
+    let (was_near, before) = (s.is_big(), s.feet())
+    s.stream.set_mode(mode)
     s.card_at = .None
-    if s.is_big() { s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2) } else {
-        s.pet.stand()
-        s.conv.set_subtitle_room(rika.conversation.SUBTITLE_WIDTH_PT, rika.conversation.SUBTITLE_MAX_LINES)
+    if mode == .Small { s.conv.set_subtitle_room(rika.conversation.SUBTITLE_WIDTH_PT, rika.conversation.SUBTITLE_MAX_LINES) } else {
+        s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2)
     }
+    if mode.near() { return }
+    s.ground(s.screen.work, s.screen.scale)
+    s.pet.stand()
+    let after = s.feet()
+    if !was_near { s.stream.slide_from((before.0 - after.0, before.1 - after.1)) }
 }
 
 /// One step of what moves her on the screen, then the window goes where she is.
 priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys } {
-    let (x, y) = s.pet.anchor()
+    let (x, y) = s.feet()
     let at = (x.to_i32(), y.to_i32())
     if s.is_big() { if s.stream.stage.at is .Some(there) { at = there } }
     if !s.headless {
         if rika.win32.point_monitor(at.0, at.1 - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work: m.2, scale: m.3 } }
         let wheel = rika.win32.take_ctrl_wheel()
-        if wheel != 0.0 && s.is_big() { s.stream.resize(wheel) }
+        if wheel != 0.0 && s.mode() != .Small { s.stream.resize(wheel) }
     }
     s.stream.reach = s.mask.reach
     let switching = s.is_switching()
@@ -601,7 +631,7 @@ pub fn State.place(mut s: State) {
         std.f32.max(std.f32.max(std.f32.max(ice[0], crew[0]), swing[0] - s.view.half), wide), std.f32.max(std.f32.max(std.f32.max(ice[1], crew[1]), swing[1] - s.view.half), wide),
         std.f32.max(std.f32.max(ice[2], crew[2]), if swing[2] > 0.0 { HEAD_JOINT + swing[2] - s.view.top } else { 0.0 }), std.f32.max(ice[3], crew[3]),
     ])
-    s.view = s.stream.view(s.screen, s.pet.anchor())
+    s.view = s.stream.view(s.screen, s.feet())
     s.scale = s.screen.scale
 }
 
@@ -631,7 +661,7 @@ pub fn State.do_trick(mut s: State, w: Wires, what: rika.pet_state.Trick) -> Res
     let ball = what is .Snowball
     if !ball { rika.play.end_play(mut s) }
     if s.elsewhere || s.stream.away { return .Err("fora da tela") }
-    if s.is_big() || s.is_switching() { return .Err("no modo grande") }
+    if s.no_room() is .Some(why) { return .Err(why) }
     if ball { rika.play.play_ball(mut s, w.net) } else { s.pet.trick(what) }
 }
 
@@ -763,7 +793,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
 
 /// The bubble as a part of the area she is drawn in, for the click-through mask.
 pub fn State.bubble_rect(s: State) -> Option<[f32; 4]> {
-    if s.is_big() { return .None }
+    if s.mode() != .Small { return .None }
     let bottom = if s.subtitle() is .Some(v) { rika.bubble.subtitle_bubble_height(v.lines.len()) / rika.pet_state.PET_WINDOW_HEIGHT } else if s.bubble_text() is .Some(_) { 0.15f32 } else { return .None }
     let (frame, canvas) = (s.view.frame, s.view.canvas)
     let (x, y, w, h) = s.view.region()
@@ -784,7 +814,7 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
     if s.headless || s.is_big() { return }
     if s.act is .Some(what) {
         let act = what.clone()
-        s.pet.set_environment(s.screen.work, s.screen.scale)
+        s.ground(s.screen.work, s.screen.scale)
         if (s.pet.snapshot().mode is .Idle) && now_sec > s.next_act {
             s.next_act = now_sec + 1.0
             s.do_act(act)
@@ -797,7 +827,7 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
     if !s.drag_active && now_sec - s.last_env_poll_t >= 0.25 {
         s.last_env_poll_t = now_sec
         let (wa, scale) = (s.floor_of(w, s.screen), s.screen.scale)
-        s.pet.set_environment(wa, scale)
+        s.ground(wa, scale)
         let tracked = s.pet.tracked_window_id()
         if tracked is .Some(id) {
             if s.pet.has_frost() {
@@ -842,6 +872,7 @@ priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.w
         body: rika.Rect { x: first.x + here.to_i32(), ..first },
         head: (s.view.frame.x.to_f32() + s.head.0 * scale, s.view.frame.y.to_f32() + s.head.1 * scale),
         scale,
+        grown: (s.pet.scale() / s.scale).to_f32(),
         free: s.pet.can_move() && !s.is_big() && !s.card_shown && !s.drag_active && (s.press_origin_px is .None) && !s.stream.away && !s.play.is_on(),
         toy: s.play.takes(look.cursor.0, look.cursor.1, scale),
     }
@@ -936,7 +967,7 @@ priv fn State.lends_a_hand(mut s: State, w: Wires, told: Told) {
 
 /// He watches a film that fills this screen, and she is with him.
 priv fn State.beside_film(s: State, w: Wires) -> bool {
-    if rika.sofa.scene(w.sofa) is .Some(f) { f.full && f.sits() && f.rect == s.screen.bounds } else { false }
+    if rika.sofa.scene(w.sofa) is .Some(f) { f.full && f.sits() && f.rect == s.screen.bounds && s.mode() != .Medium } else { false }
 }
 
 /// Her seat by the film, and where she looks from it.
@@ -948,7 +979,7 @@ priv fn State.watch_with_him(mut s: State, w: Wires, dt: f32) needs { rika.win32
     let screen = rika.stream.Screen { work: s.floor_of(w, s.screen), ..s.screen }
     // On the edge of a window she already has a good place.
     let perched = (s.pet.tracked_window_id() is .Some(_)) && !s.pet.on_seat()
-    let at_it = if !big && !perched && !s.drag_active { scene } else { Option<rika.sofa.Scene>.None }
+    let at_it = if s.mode().roams() && !big && !perched && !s.drag_active { scene } else { Option<rika.sofa.Scene>.None }
     let seat = s.couch.seat(at_it, screen, s.pet.anchor().0, if s.headless { .None } else { rika.win32.cursor_position_px() })
     s.pet.set_seat(seat)
     let head = (s.view.frame.x.to_f32() + s.head.0 * scale, s.view.frame.y.to_f32() + s.head.1 * scale)
@@ -1059,8 +1090,8 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.bubble_sec = std.f32.rem_euclid(s.bubble_sec + dt_sec, 11000.0)
     s.glide(dt_sec)
     s.step_crew(w.lib, dt_sec, free)
+    if s.mode() != .Small || s.is_switching() { s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness()) }
     if big || s.is_switching() {
-        s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness())
         s.pacer.set_pace(rika.pacing.TARGET_FPS)
     } else {
         s.pacer.set_pace(if (snap.mode is .Fall) || s.play.is_fast() { FAST_FPS } else { rika.pacing.TARGET_FPS })
@@ -1108,8 +1139,11 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
 pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pet_state.PetSnapshot) -> bool needs { rika.win32.Sys } {
     if s.headless {
         let at = s.crew_catches()
-        if at is .None { if s.pretend is .Some(l) { at = .Some(s.in_frame(l.cursor.0.to_f64(), l.cursor.1.to_f64())) } }
-        return (at is .Some(_)) && s.delight.update(dt_sec, at, s.head, s.may_stroke(snap))
+        if at is .None { if s.pretend is .Some(l) {
+            let here = s.in_frame(l.cursor.0.to_f64(), l.cursor.1.to_f64())
+            at = .Some(s.as_small(here.0, here.1))
+        } }
+        return (at is .Some(_)) && s.delight.update(dt_sec, at, if s.mode() == .Small { s.head } else { SMALL_HEAD }, s.may_stroke(snap))
     }
     // Through her, as if she were not there.
     let cursor = if s.manners.glass || s.stream.away { Option<(i32, i32)>.None } else { rika.win32.cursor_position_px() }
@@ -1146,7 +1180,7 @@ pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pe
         }
     }
     s.passing = passing
-    let center = if s.is_big() { SMALL_HEAD } else { s.head }
+    let center = if s.mode() == .Small { s.head } else { SMALL_HEAD }
     let at: Option<(f32, f32)> = .None
     if rel is .Some(r) { if !s.is_big() || s.stream.watches() { at = .Some(s.as_small(r.0, r.1)) } }
     if s.crew_catches() is .Some(c) { at = .Some(c) }
@@ -1231,9 +1265,15 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         .Hush(seconds) => { s.play.hushed = seconds }
         .Attend(seconds) => s.ear.attend(seconds)
         .Hearing(text) => s.ear.understands(text)
-        .Size(id, big) => {
-            let why = if s.is_switching() { "agora não" } else if s.is_big() == big { if big { "já grande" } else { "já pequena" } } else { "" }
-            if why == "" { s.set_big() }
+        .Size(id, mode) => {
+            let why = if s.is_switching() { "agora não" } else if s.mode() != mode { "" } else {
+                match mode {
+                    .Small => "já pequena"
+                    .Medium => "já média"
+                    .Big => "já grande"
+                }
+            }
+            if why == "" { s.set_mode(mode) }
             rika.companion.send(w.net, if why == "" { rika.protocol.did_line(id, true) } else { rika.protocol.did_not_line(id, why) })
         }
         .Home { here } => {

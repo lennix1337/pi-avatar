@@ -147,6 +147,28 @@ priv fn Gait.part(g: Gait, part: Part, left: bool) -> u64 {
     }]
 }
 
+/// Skating is not steps: the window goes by what her pushes give and the floor takes. In hip heights and seconds.
+@derive(Copy)
+priv struct Floor {
+    /// How hard a push is at its strongest, and for which share of its half of the cycle.
+    push: f32
+    long: f32
+    /// What the floor takes: a part of her speed, and a part that does not care how fast she goes.
+    drag: f32
+    rub: f32
+    /// How long she takes to stop, in the clip's seconds.
+    brake: f32
+    /// How fast her strokes go.
+    pace: f32
+}
+
+/// A sharp push and a long glide.
+const ON_ICE: Floor = Floor { push: 3.3, long: 0.45, drag: 0.42, rub: 0.1, brake: 0.65, pace: 1.0 }
+/// Blood holds her blade: she pushes longer and slower, and it takes the speed sooner.
+const ON_BLOOD: Floor = Floor { push: 3.5, long: 0.55, drag: 0.8, rub: 0.04, brake: 0.95, pace: 0.82 }
+/// The speed she goes on at when she comes to it running.
+const CRUISE: f32 = 1.5
+
 /// A walk under way.
 @derive(Copy)
 pub struct Walk {
@@ -161,6 +183,11 @@ pub struct Walk {
     priv left: f32
     priv stopping: bool
     priv skating: bool
+    /// On skates: how fast she goes the way she faces, in hip heights a second, and on what.
+    priv speed: f32 = 0.0
+    priv liquid: bool = false
+    /// A blade pushed in this step.
+    pub kicked: bool = false
     /// Her steps are this much longer than the clip's, for the last one to end where she wants it. Too little to be seen.
     pub stretch: f32
 }
@@ -181,6 +208,61 @@ pub fn Walk.stop(mut w: Walk) { w.stopping = true }
 pub fn Walk.already(mut w: Walk, moves: Moves) {
     w.t = moves.all[w.gait.part(.Start, w.facing < 0)].from
     w.part = .Go
+    w.speed = CRUISE
+}
+
+/// Blood under her blades, not ice.
+pub fn Walk.on_liquid(mut w: Walk, liquid: bool) { w.liquid = liquid }
+
+priv fn Walk.floor(w: Walk) -> Floor { if w.liquid { ON_BLOOD } else { ON_ICE } }
+
+/// How fast she skates across the screen, in hip heights a second: less than nothing to the left.
+pub fn Walk.velocity(w: Walk) -> f32 { w.speed * w.facing.to_f32() }
+
+/// She is stopping her speed or turning on it: her blades are across the way.
+pub fn Walk.brakes(w: Walk) -> bool { w.part is .Stop || (w.part is .Turn && w.speed > 0.0) }
+
+priv fn crossed(a: f32, b: f32, at: f32) -> bool { a < at && b >= at }
+
+/// The ground her blades cover from `w.t` on, for `dt` of the clip that lasts `seconds`.
+priv fn Walk.coast(mut w: Walk, dt: f32, seconds: f32) -> f32 {
+    let f = w.floor()
+    let gone: f32 = 0.0
+    let at = w.t
+    let left = dt
+    while left > 0.000001 {
+        let step: f32 = std.f32.min(left, 1.0 / 120.0)
+        let real: f32 = step / f.pace
+        let next: f32 = at + step
+        match w.part {
+            .Start => {
+                // One push off, on the way to her first glide.
+                if at > 0.2 && at < 0.68 { w.speed += 5.0 * rika.sin(std.f32.PI * (at - 0.2) / 0.48) * real }
+                if crossed(at, next, 0.4) { w.kicked = true }
+            }
+            .Go => {
+                let half: f32 = seconds * 0.5
+                let u: f32 = std.f32.rem_euclid(at, half) / half
+                if u < f.long { w.speed += f.push * rika.sin(std.f32.PI * u / f.long) * real }
+                if crossed(u, u + step / half, f.long * 0.5) { w.kicked = true }
+                w.speed -= (f.rub + f.drag * w.speed) * real
+            }
+            .Turn => {
+                // She checks, spins, and pushes away: by the flip she goes as fast backwards of the way she faced.
+                if at < 0.65 {
+                    w.speed -= w.speed * std.f32.min(step / (0.65 - at), 1.0)
+                } else if at > 0.75 && at < 1.25 {
+                    w.speed -= 3.6 * rika.sin(std.f32.PI * (at - 0.75) / 0.5) * real
+                }
+                if crossed(at, next, 1.0) { w.kicked = true }
+            }
+            .Stop => { if at < f.brake { w.speed -= w.speed * std.f32.min(step / (f.brake - at), 1.0) } else { w.speed = 0.0 } }
+        }
+        gone += w.speed * real
+        at = next
+        left -= step
+    }
+    gone
 }
 
 pub fn Walk.name(w: Walk, moves: Moves) -> str { moves.names[w.gait.parts[0]].clone() }
@@ -197,7 +279,8 @@ pub fn Walk.cue(w: Walk, moves: Moves) -> Cue {
 /// edge of her floor is on the left and on the right.
 pub fn Walk.step(mut w: Walk, moves: Moves, dt: f32, space: [f32; 2]) -> (f32, bool) {
     let moved: f32 = 0.0
-    let left_over: f32 = dt
+    w.kicked = false
+    let left_over: f32 = if w.skating { dt * w.floor().pace } else { dt }
     let room: [f32; 2] = [space[0], space[1]]
     while true {
         let clip = w.gait.part(w.part, w.facing < 0)
@@ -205,13 +288,28 @@ pub fn Walk.step(mut w: Walk, moves: Moves, dt: f32, space: [f32; 2]) -> (f32, b
         // A cycle is left only where it begins: the other parts are made to meet it there.
         let end: f32 = if w.part is .Go { (w.rounds + 1.0) * seconds } else { seconds }
         let now = std.f32.min(left_over, end - w.t)
-        let ground: f32 = moves.all[clip].root(w.t + now)[0] - moves.all[clip].root(w.t)[0]
-        let step: f32 = ground * w.facing.to_f32() * w.stretch
+        let ground: f32 = if w.skating { w.coast(now, seconds) } else { moves.all[clip].root(w.t + now)[0] - moves.all[clip].root(w.t)[0] }
+        let step: f32 = ground * w.facing.to_f32() * (if w.skating { 1.0 } else { w.stretch })
         moved += step
         w.left -= ground
         room = [room[0] + step, room[1] - step]
         w.t += now
         left_over -= now
+        // On skates she does not wait for the end of a stroke: she brakes where the floor left says she must.
+        if w.skating && w.part is .Go {
+            let ahead = if w.facing > 0 { room[1] } else { room[0] }
+            let braking: f32 = w.speed * w.floor().brake / w.floor().pace * 0.5
+            if w.stopping || w.left <= braking {
+                w.part = .Stop
+                w.t = 0.0
+                continue
+            }
+            if ahead < braking + 0.45 {
+                w.part = .Turn
+                w.t = 0.0
+                continue
+            }
+        }
         if w.t < end - 0.00001 { return (moved, true) }
         match w.part {
             .Stop => { return (moved, false) }
@@ -222,12 +320,14 @@ pub fn Walk.step(mut w: Walk, moves: Moves, dt: f32, space: [f32; 2]) -> (f32, b
             }
             .Turn => {
                 w.facing = -w.facing
+                w.speed = -w.speed
                 w.part = .Go
                 w.t = 0.0
                 w.rounds = 0.0
             }
             .Go => {
                 w.rounds += 1.0
+                if w.skating { continue }
                 let stop = moves.all[w.gait.part(.Stop, w.facing < 0)].reach()
                 let ahead = if w.facing > 0 { room[1] } else { room[0] }
                 if w.stopping || w.left < stop {

@@ -20,6 +20,16 @@ pwsh blood-pet/scripts/compilar.ps1    # blood-pet/target/pi-avatar.exe
 
 `--test-instance` opens a second one, without touching the one in use.
 
+## Her sizes
+
+Chosen in the tray menu, on the card or by the companion's `size` message. Ctrl and the wheel over her resize the two large ones.
+
+- **Small:** tiny and free on the desktop. She walks, climbs windows, is thrown, does her magic and plays.
+- **Medium:** all of her, standing on the taskbar, 90% of the work area high (50 to 95%). It is the small lens drawn larger, so her pace, her fall and her drag follow her height. She has only the floor and her own body there: no climbing, no throws, no magic, no games (`PetStateMachine.set_grounded`, `State.no_room`).
+- **Big:** from the waist up, behind the bottom of the screen.
+
+Shake the pointer around her, small or medium, and she tries to catch it. Only while she may touch the mouse. The rule and its numbers are at the top of `rika/chase.blood`.
+
 ## Measured against the Rust pet
 
 Both complete pets, on the same PC (Ryzen 7 9800X3D, RTX 4070 SUPER, 160 Hz), in alternating 10 s runs, with no game and no build. Median.

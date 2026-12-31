@@ -15,6 +15,9 @@ const ROOT_BEND: f32 = 1.92
 const BEND: f32 = 0.61
 /// And a skirt at each of its joints: more would crumple its hem.
 const CLOTH_BEND: f32 = 0.55
+/// A piece sewn on her or hung from her, a bow or a jewel: the most it swings from how it was made, so that a leap does not turn it over,
+/// and how much of the breeze it takes.
+const SEWN: (f32, f32) = (1.2, 0.2)
 /// A sleeve at its two joints: it hangs from an arm held out, and never turns inside out over one that is up.
 const SLEEVE_BEND: [f32; 2] = [0.62, 0.55]
 /// From the middle of a forearm that stands up to the cloth around it, in metres; on one that is level it lies close.
@@ -33,6 +36,9 @@ const HANGS: f32 = 0.15
 const LIES: (f32, f32) = (0.90, 0.60)
 /// How far a lock bends where it goes over what she wears, in radians.
 const OVER_BEND: f32 = 0.85
+/// How near a skirt what lies on it was drawn, in metres: the end of a sash, and what is sewn on a piece.
+const ON_SASH: f32 = 0.22
+const ON_SKIRT: f32 = 0.12
 /// What lies on her skirt lies on it up to so far past the joint of it that is nearest, in metres: a little before it there is only the hem, that falls.
 const HEM: f32 = -0.02
 /// How far over her train the middle of a lock is, in metres.
@@ -150,6 +156,8 @@ pub struct Joint {
     way: f32
     /// It stands around her neck: her head pushes it aside.
     collar: bool = false
+    /// It is sewn on her or hung from her, a bow or a jewel: she is measured with it where it hangs from.
+    pub sewn: bool = false
     /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
     lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
@@ -800,6 +808,25 @@ pub fn Springs.waist(s: Springs, nodes: [rika.vrm.VrmNode], hips: u32) -> Option
 }
 
 /// Joints on nodes that do not exist are left out.
+/// The joint with the two places of a skirt under it, those of the joints before `from` whose tips are within `near`, and how far over each it was
+/// drawn: from the middle of her, not from her hips' own place in the file, for a sash goes all around.
+priv fn on_skirt(nodes: [rika.vrm.VrmNode], joints: [Joint], from: u64, joint: Joint, near: f32) -> Joint {
+    let j = joint
+    let at = rest_of(nodes, j.node, j.tail)
+    for n in 0..2u64 {
+        let best = near
+        for k in 0..from {
+            if joints[k].spin == 0.0 || joints[k].drawn > 0.0 || (n == 1 && k.to_u32() == j.under[0]) { continue }
+            let far = rest_of(nodes, joints[k].node, joints[k].tail).far(at)
+            if far < best { best = far; j.under[n] = k.to_u32() }
+        }
+        if j.under[n] == NONE { continue }
+        let cloth = rest_of(nodes, joints[j.under[n].to_u64()].node, joints[j.under[n].to_u64()].tail)
+        j.over[n] = std.f32.max(at.sub(cloth).dot(level(cloth).unit()), 0.0)
+    }
+    j
+}
+
 pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     let out = Springs {}
     let .Some(springs) = v.get_view("springs") else { return out }
@@ -849,6 +876,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         let collar = name == "collar"
         // The free ends of a sash or a bow: cloth that hangs like a lock.
         let ribbon = name == "ribbon"
+        let sewn = name == "trim" || name == "charm"
         if behind { locks.push((out.joints.len(), 0)) }
         let least: f32 = if hair || skirt { FALL } else { 0.0 }
         let .Some(js) = s.get_view("joints") else { continue }
@@ -875,6 +903,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             out.joints.push(Joint {
                 beside: [NONE; 2]
                 collar
+                sewn
                 lies: hair && long > 0.0 && link > 0
                 gaps: [0.0; 2]
                 near: 0.0
@@ -895,14 +924,14 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 // Without any drag it would ring for ever.
                 drag: if hair { mix(0.36, 0.17, long) } else { std.f32.clamp(real(j, "dragForce", 0.5), 0.12, 1.0) }
                 rush: if hair { 3.0 } else { 0.0 }
-                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else if skirt { CLOTH_BEND } else if cloth { SLEEVE_BEND[std.num.min<u64>(link, 1)] } else if collar { 1.3 } else { std.f32.PI }
+                bend: if bent { if link == 0 { ROOT_BEND } else { BEND } } else if skirt { CLOTH_BEND } else if cloth { SLEEVE_BEND[std.num.min<u64>(link, 1)] } else if collar { 1.3 } else if sewn { SEWN.0 } else { std.f32.PI }
                 gravity: if bent { v3(0.0, -std.f32.max(power, least) * LONG_WEIGHT, 0.0) } else if power < least { v3(0.0, -least, 0.0) } else { vec3(j, "gravityDir", v3(0.0, -1.0, 0.0)).scale(power) }
                 radius: real(j, "hitRadius", 0.0)
                 first: first.to_u32()
                 last: upto.to_u32()
                 phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
                 left: if hair { HAIR_LEFT } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
-                loose: if hair || ribbon { 0.35 + 0.65 * tip } else if collar { 0.0 } else { 0.7 }
+                loose: if hair || ribbon { 0.35 + 0.65 * tip } else if collar { 0.0 } else if sewn { SEWN.1 } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
             })
@@ -927,6 +956,11 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 out.joints[i] = j
             }
             continue
+        }
+        // What is sewn over a skirt stays on it, wherever that goes: a chain on her hip is on her lap when she sits.
+        if sewn && js.len() > 1 && out.joints.len() + 1 >= js.len() {
+            let from = out.joints.len() - (js.len() - 1)
+            for i in from..out.joints.len() { out.joints[i] = on_skirt(nodes, out.joints, from, out.joints[i], ON_SKIRT) }
         }
         // Whose bones are turned at rest keeps the old way: its head would not say where it looks.
         let train = false
@@ -964,21 +998,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.gravity = v3(0.0, -WEIGHT, 0.0)
                     j.hangs = i > from
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
-                    if ribbon && root != crown {
-                        // From the middle of her, not from her hips' own place in the file: a sash goes all around.
-                        let at = rest_of(nodes, j.node, j.tail)
-                        for n in 0..2u64 {
-                            let best = 0.22f32
-                            for k in 0..from {
-                                if out.joints[k].spin == 0.0 || out.joints[k].drawn > 0.0 || (n == 1 && k.to_u32() == j.under[0]) { continue }
-                                let far = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(at)
-                                if far < best { best = far; j.under[n] = k.to_u32() }
-                            }
-                            if j.under[n] == NONE { continue }
-                            let cloth = rest_of(nodes, out.joints[j.under[n].to_u64()].node, out.joints[j.under[n].to_u64()].tail)
-                            j.over[n] = std.f32.max(at.sub(cloth).dot(level(cloth).unit()), 0.0)
-                        }
-                    }
+                    if ribbon && root != crown { j = on_skirt(nodes, out.joints, from, j, ON_SASH) }
                     out.joints[i] = j
                 }
                 // From the tip up: what pulls at each joint as it was drawn, and so what has to hold it there.

@@ -56,6 +56,10 @@ void rk_win32_dpi_aware(void) { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONT
 int32_t rk_win32_timer_begin(void) { return timeBeginPeriod(1) == TIMERR_NOERROR; }
 void rk_win32_timer_end(void) { timeEndPeriod(1); }
 uint32_t rk_win32_pid(void) { return GetCurrentProcessId(); }
+uint64_t rk_win32_private_bytes(void) {
+    PROCESS_MEMORY_COUNTERS_EX m = {.cb = sizeof m};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&m, sizeof m) ? m.PrivateUsage : 0;
+}
 uint64_t rk_win32_working_set(void) {
     PROCESS_MEMORY_COUNTERS m = {.cb = sizeof m};
     return K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m) ? m.WorkingSetSize : 0;

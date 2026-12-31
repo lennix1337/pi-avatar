@@ -95,7 +95,9 @@ test "card standalone view keeps local controls and disables chat and mic" {
     assert has_icon(root, .MicCut)
     assert !has_input(root)
     assert !has_press(root, "mic")
-    assert has_press(root, "mode")
+    assert has_press(root, "size:small")
+    assert has_press(root, "size:medium")
+    assert has_press(root, "size:big")
     assert has_press(root, "choose")
     assert has_press(root, "close")
 }
@@ -120,7 +122,9 @@ test "card disconnected view queues chat and disables mic and todo actions" {
     assert !has_press(root, "choice:0:0")
     assert !has_press(root, "feito:0")
     assert !has_press(root, "retirar:0")
-    assert has_press(root, "mode")
+    assert has_press(root, "size:small")
+    assert has_press(root, "size:medium")
+    assert has_press(root, "size:big")
     assert has_press(root, "choose")
     assert has_press(root, "todo:0")
 }

@@ -22,7 +22,7 @@ pub enum Ask {
     Trick(rika.pet_state.Trick)
     Add
     Folder
-    Big
+    Size(rika.config.Mode)
     Mic
     Mute
     Volume(f32, bool)
@@ -61,6 +61,7 @@ pub struct CardData {
     pub queued: u64 = 0
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
+    pub size: rika.config.Mode = .Small
     pub muted: bool = false
     pub volume: f32 = 1.0
     pub mic_level: f32 = 0.0
@@ -69,7 +70,6 @@ pub struct CardData {
     pub speaker_device: str = ""
     pub mic_devices: Vec<rika.audio.Device> = []
     pub speaker_devices: Vec<rika.audio.Device> = []
-    pub big: bool = false
     pub characters: Vec<rika.characters.Character> = []
     /// The one showing, by its file name.
     pub character: str = ""
@@ -521,17 +521,34 @@ priv fn available_tricks(blood: bool) -> Vec<(str, str)> {
 /// Folded, it is one line with how many tricks are available for this character.
 priv fn trick_section(s: CardState) -> rika.ui.El {
     let tricks = available_tricks(s.data.blood)
-    let summary = if s.data.big { "no modo grande" } else { "${tricks.len()} disponíveis" }
+    let summary = match s.data.size {
+        .Small => "${tricks.len()} disponíveis"
+        .Medium => "no modo médio"
+        .Big => "no modo grande"
+    }
     let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
         rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-trick")
             .child(rika.ui.text("Truques").style(BODY).color(rika.theme.MUTED))
             .child(rika.ui.text(summary).style(SMALL).color(rika.theme.MUTED).truncate().grows())
             .child(rika.ui.icon(if s.choosing_trick { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing_trick { return section }
-    let ink = if s.data.big { rika.theme.MUTED } else { rika.theme.ACCENT }
+    let ink = if s.data.size.roams() { rika.theme.ACCENT } else { rika.theme.MUTED }
     let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
     for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, ink)) }
     section.child(list)
+}
+
+/// Her three sizes side by side, the one she is in marked.
+priv fn size_section(s: CardState) -> rika.ui.El {
+    let row = rika.ui.row().w_full().px(10.0).py(6.0).apart(6.0).items_center().radius(3.0).filled(rika.theme.PANE)
+        .child(rika.ui.text("Tamanho").style(BODY).color(rika.theme.MUTED).grows())
+    for m in rika.config.MODES {
+        let on = m == s.data.size
+        let choice = small_button("size:${m.name()}", m.label(), if on { rika.theme.WARN } else { rika.theme.ACCENT })
+        if on { choice = choice.border(1.0, rika.theme.WARN.alpha(0.45)) }
+        row = row.child(choice)
+    }
+    row
 }
 
 /// In-card settings drawer: push-to-talk hotkey capture and companion server address.
@@ -691,7 +708,6 @@ fn view_of(s: CardState) -> rika.ui.El {
         },
     }
     let actions = rika.ui.row().items_center().apart(4.0)
-        .child(header_button("mode", if s.data.big { .Small } else { .Big }, false))
     if board.panel.len() > 0 { actions = actions.child(header_button("panel", .Panel, false)) }
     actions = actions.child(header_button("settings", .Gear, s.settings_open))
         .child(header_button("close", .Cross, false))
@@ -721,6 +737,7 @@ fn view_of(s: CardState) -> rika.ui.El {
         inside = inside.child(diag)
     }
     if s.data.notice is .Some(notice) { inside = inside.child(rika.ui.text(notice).style(BODY).color(rika.theme.WARN).wrapped(3)) }
+    inside = inside.child(size_section(s))
     if s.data.characters.len() > 0 { inside = inside.child(character_section(s)) }
     if s.data.outfits.len() > 0 { inside = inside.child(outfit_section(s)) }
     if s.data.characters.len() > 0 || s.data.outfits.len() > 0 { inside = inside.child(trick_section(s)) }
@@ -1114,7 +1131,7 @@ pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mu
     let part: Vec<str> = [p.clone() for p in what.split(":")]
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
-        "mode" => asked.push(.Big)
+        "size" => { if rika.config.Mode.read(what[5..]) is .Some(mode) { asked.push(.Size(mode)) } }
         "close" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             asked.push(.Close)

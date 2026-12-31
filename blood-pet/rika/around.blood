@@ -2,22 +2,52 @@ namespace rika.around
 
 // What is drawn around her: her words, what she does, whether she hears him, the sparkles. It comes and goes with her.
 
+/// Where the large words go, in points of her frame, as `left, top, width, height`: all of it from up close. Standing
+/// tall her frame is higher than the screen, so they go in one as large as the big mode's is at first, on her floor and
+/// inside the screen.
+priv fn large_room(s: rika.live.State) -> (f32, f32, f32, f32) {
+    let (width, height) = s.window_size()
+    if s.mode() != .Medium { return (0.0, 0.0, width, height) }
+    let scale = s.scale.to_f32()
+    let (frame, work) = (s.view.frame, s.screen.work)
+    let tall = rika.config.Stage.default().size * s.screen.bounds.height.to_f32() / scale
+    let wide = std.f32.min(tall * rika.stream.ASPECT, work.width.to_f32() / scale)
+    let left = std.f32.max(std.f32.min((width - wide) * 0.5, (work.right() - frame.x).to_f32() / scale - wide), (work.x - frame.x).to_f32() / scale)
+    let floor = height - rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * s.magnification()
+    let top = std.f32.max(std.f32.min(floor, (work.bottom() - frame.y).to_f32() / scale) - tall, (work.y - frame.y).to_f32() / scale)
+    (left, top, wide, tall)
+}
+
+/// By her head, for the mark of the microphone when she stands tall: to the right of it, and inside the screen.
+priv fn by_head(s: rika.live.State, size: f32) -> (f32, f32) {
+    let (width, height) = s.window_size()
+    let metre = s.view.k / s.scale.to_f32()
+    let right = (s.screen.work.right() - s.view.frame.x).to_f32() / s.scale.to_f32()
+    let x = std.f32.min(width * 0.5 + 0.2 * metre, right - 40.0 * size)
+    let y = height - rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * s.magnification() - (s.stream.figure.stature - 0.12) * metre
+    (x, std.f32.max(y, (s.screen.work.y - s.view.frame.y).to_f32() / s.scale.to_f32()))
+}
+
 /// Every group is a picture of its own, so that one that moves does not make the others be drawn again. In points of her frame.
 pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
     let out: Vec<rika.ui.El> = []
     // What is drawn around her comes and goes with her.
     if s.view.presence <= 0.0 { return out }
     let (width, height) = s.window_size()
-    let big = s.is_big()
+    // Larger than in the small mode, where the words are large too.
+    let big = s.mode() != .Small
+    let (left, top, wide, tall) = large_room(s)
     // Live subtitles of the companion, then (only when it is silent) the harness mood bubble, above the head.
     let words = rika.ui.el().size(width, height)
     if s.is_switching() {
-        // Between the two modes she goes alone.
+        // Between two modes she goes alone.
     } else if big {
         // In the place of her words, until there are some.
-        if s.subtitle() is .Some(v) { words = words.child(rika.bubble.big_subtitle(v, width, height)) }
-        else if s.crew.label() is .Some(l) { words = words.child(rika.bubble.big_label(l.0, l.1, width, height)) }
-        else if s.ear.bubble(std.f32.max(height * 0.027 / 11.5, 1.4)) is .Some(e) { words = words.child(rika.ui.col().absolute(0.0, height * 0.87).wide(width).items_center().child(e)) }
+        let room = rika.ui.el().absolute(left, top).size(wide, tall)
+        if s.subtitle() is .Some(v) { room = room.child(rika.bubble.big_subtitle(v, wide, tall)) }
+        else if s.crew.label() is .Some(l) { room = room.child(rika.bubble.big_label(l.0, l.1, wide, tall)) }
+        else if s.ear.bubble(std.f32.max(tall * 0.027 / 11.5, 1.4)) is .Some(e) { room = room.child(rika.ui.col().absolute(0.0, tall * 0.87).wide(wide).items_center().child(e)) }
+        words = words.child(room)
     } else if s.subtitle() is .Some(v) { words = words.child(rika.bubble.subtitle_bubble(v)) }
     else if s.ear.bubble(1.0) is .Some(e) { words = words.child(rika.ui.col().w_full().items_center().pt(8.0).child(e)) }
     else if s.crew.label() is .Some(l) { words = words.child(rika.bubble.work_bubble(l.0, "", l.1, 1.0, false)) }
@@ -27,24 +57,29 @@ pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
     }
     out.push(words)
 
-    // Over the headroom of the big frame, under her feet in the small one.
-    let chips = rika.ui.col().wide(width).items_center().apart(4.0)
-    let font = if big { std.f32.max(height * 0.023, 12.0) } else { 11.0f32 }
-    if s.hands() is .Some(hands) { chips = chips.child(rika.bubble.chip("mexendo no PC: ${if hands.step.len() == 0 { hands.task.clone() } else { hands.step.clone() }}", font, width - 12.0, true)) }
+    // Over the headroom of the large room, under her feet in the small one.
+    let chips = rika.ui.col().wide(wide).items_center().apart(4.0)
+    let font = if big { std.f32.max(tall * 0.023, 12.0) } else { 11.0f32 }
+    if s.hands() is .Some(hands) { chips = chips.child(rika.bubble.chip("mexendo no PC: ${if hands.step.len() == 0 { hands.task.clone() } else { hands.step.clone() }}", font, wide - 12.0, true)) }
     if big && s.note_sec > 0.0 {
         if s.card.board is .Some(b) {
             let n = std.num.max(b.pending, b.todo.len().to_u32())
-            chips = chips.child(rika.bubble.chip(if n == 1 { "1 coisa espera você" } else { "$n coisas esperam você" }, font, width - 12.0, false).seen_as(std.f32.min(s.note_sec, 1.0)))
+            chips = chips.child(rika.bubble.chip(if n == 1 { "1 coisa espera você" } else { "$n coisas esperam você" }, font, wide - 12.0, false).seen_as(std.f32.min(s.note_sec, 1.0)))
         }
     }
-    if s.card.notice is .Some(n) { chips = chips.child(rika.bubble.chip(n, font, width - 12.0, false)) }
-    out.push(rika.ui.el().size(width, height).child(chips.absolute(0.0, if big { height * 0.012 } else { height - 26.0 })))
+    if s.card.notice is .Some(n) { chips = chips.child(rika.bubble.chip(n, font, wide - 12.0, false)) }
+    out.push(rika.ui.el().size(width, height).child(chips.absolute(left, if big { top + tall * 0.012 } else { height - 26.0 })))
 
     // Whether she hears him, always in the same place by her head.
-    let k = if big { std.f32.clamp(height / 300.0, 1.8, 3.2) } else { 1.0f32 }
+    let k = if big { std.f32.clamp(tall / 300.0, 1.8, 3.2) } else { 1.0f32 }
     let ear = rika.ui.el().size(width, height)
     if !s.is_switching() {
-        if s.ear.mark(k) is .Some(m) { ear = ear.child(if big { m.absolute(width * 0.74, height * 0.32) } else { m.absolute(width - 72.0, 60.0) }) }
+        let (x, y) = match s.mode() {
+            .Small => (width - 72.0, 60.0f32)
+            .Medium => by_head(s, k)
+            .Big => (width * 0.74, height * 0.32)
+        }
+        if s.ear.mark(k) is .Some(m) { ear = ear.child(m.absolute(x, y)) }
     }
     out.push(ear)
 

@@ -15,6 +15,7 @@ shareable extern service Sys {
     fn timer_end() = "rk_win32_timer_end"
     fn pid() -> u32 = "rk_win32_pid"
     fn working_set() -> u64 = "rk_win32_working_set"
+    fn private_bytes() -> u64 = "rk_win32_private_bytes"
     fn only_one(name: [u8], show: [u8]) -> i32 = "rk_win32_only_one"
     fn asked() -> i32 = "rk_win32_asked"
     fn system_dpi() -> u32 = "rk_win32_system_dpi"

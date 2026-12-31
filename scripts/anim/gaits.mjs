@@ -14,20 +14,23 @@ const gauss = (x, w) => exp(-((x / w) ** 2));
 // ---------------------------------------------------------------------------------------------------- the gaits
 
 /**
- * seconds, stride (metres of a whole cycle); duty: part of the cycle a foot is down; lane: how far each foot is from the line;
- * strike, push: how much the toes are up when it lands and the heel when it leaves; tip: always on her toes; lift: height of the swing;
+ * seconds, stride (metres of a whole cycle); duty: part of the cycle a foot is down; mid: part of that travel a foot lands ahead of
+ * the hips, the rest is behind them; lane: how far each foot is from the line; strike, push: how much the toes are up when it lands
+ * (less than nothing: she lands on the ball) and the heel when it leaves, for `roll` of a cycle; tip: always on her toes; lift: height of the swing, highest earlier the smaller `kick` is;
  * drop, bounce, sway: hips; list, twist: pelvis; counter: shoulders against it; face, chest, look: how much each turns to the camera;
- * arms: [forward swing, middle, away from the body, elbow, elbow swing, lag of the hands]; hang: head and trunk pitch.
+ * arms: [forward swing, middle, away from the body, elbow, elbow swing, lag of the hands]; beat: how long after the legs the arms
+ * turn, in cycles; trunk: lean the way she goes; head: pitch of her face, held whatever the body does.
  */
-const WALK = { duty: 0.62, lane: 0.034, strike: 17, push: 46, tip: 0, lift: 0.045, drop: 0.016, bounce: 0.013, sway: 0.021, list: 4.6, twist: 7, counter: 7, face: -35, chest: -56, look: -63, trunk: 2, head: 0, nod: 1.6, tilt: 2, arms: [24, 1, 9.5, 8, 9, 0.07], shoulders: 0, hands: "relaxed", steps: 2, start: 1.15, stop: 1, foot: -11 };
+const WALK = { duty: 0.61, mid: 0.41, lane: 0.034, strike: 19, push: 50, tip: 0, lift: 0.04, kick: 0.85, roll: 0.27, drop: 0.006, bounce: 0.01, sway: 0.022, list: 4.6, twist: 6, counter: 6, face: -30, chest: -48, look: -58, trunk: 5, head: 1, nod: 1.2, tilt: 2, arms: [22, -3, 9.5, 15, 13, 0.11], beat: 0, shoulders: 0, hands: "relaxed", steps: 2, start: 1.15, stop: 1, foot: -11 };
 export const GAITS = {
-  stroll: { ...WALK, seconds: 1.2, stride: 0.74 },
-  happy: { ...WALK, seconds: 1, stride: 0.86, duty: 0.58, strike: 20, push: 54, lift: 0.062, drop: 0.012, bounce: 0.024, sway: 0.024, list: 5.5, twist: 9, counter: 10, chest: -60, look: -66, trunk: -2, head: -4, nod: 2.6, tilt: 5, arms: [32, 3, 14, 13, 16, 0.09], hands: "soft" },
-  skip: { ...WALK, seconds: 0.9, stride: 1.12, contacts: [{ at: 0, long: 0.17, s: 0 }, { at: 0.31, long: 0.26, s: 0.2, lift: 0.055 }], strike: 8, push: 52, lift: 0.12, drop: 0.022, height: [[0, -0.012], [0.07, -0.03], [0.17, 0.05], [0.24, 0.078], [0.31, 0.02], [0.38, -0.02]], sway: 0.016, list: 5, twist: 8, counter: 10, trunk: -1, head: -5, nod: 3, tilt: 6, arms: [38, 6, 24, 34, 18, 0.06], hands: "soft", emotion: "excited", knees: 1, start: 1.1 },
-  tiptoe: { ...WALK, seconds: 1.5, stride: 0.56, duty: 0.66, strike: 0, push: 12, tip: 36, lift: 0.075, drop: 0.012, bounce: 0.008, sway: 0.026, list: 3, twist: 4, counter: 3, chest: -60, look: -68, trunk: 7, head: -3, nod: 1, tilt: 3, arms: [9, 12, 26, 52, 6, 0.1], shoulders: 7, hands: "soft", emotion: "embarrassed", start: 1.35, stop: 1.15 },
-  run: { ...WALK, seconds: 0.6, stride: 1.26, duty: 0.4, strike: 3, push: 60, lift: 0.15, drop: 0.045, height: [[0, -0.006], [0.1, -0.026], [0.28, 0.006], [0.42, 0.022]], sway: 0.01, list: 4, twist: 11, counter: 12, face: -30, chest: -50, look: -55, trunk: 11, head: -10, nod: 2, tilt: 3, arms: [36, 6, 22, 78, 14, 0.03], hands: "soft", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
-  drag: { ...WALK, seconds: 1.7, stride: 0.54, duty: 0.7, lane: 0.045, strike: 3, push: 24, lift: 0.012, drop: 0.035, bounce: 0.008, sway: 0.032, list: 5, twist: 5, counter: 3, chest: -52, look: -58, trunk: 13, head: 11, nod: 3, tilt: 7, arms: [11, 11, 8, 8, 6, 0.14], shoulders: -4, emotion: "bored", start: 1.5, stop: 1.3 },
-  firm: { ...WALK, seconds: 1, stride: 0.96, duty: 0.6, strike: 23, push: 48, lift: 0.04, drop: 0.026, bounce: 0.013, sway: 0.014, list: 3.2, twist: 9, counter: 10, face: -30, chest: -48, look: -52, trunk: 4, head: -2, nod: 0.8, tilt: 0.6, arms: [31, 0, 15, 34, 16, 0.03], hands: "fist", emotion: "serious" },
+  stroll: { ...WALK, seconds: 1.2, stride: 0.94 },
+  happy: { ...WALK, seconds: 1, stride: 1.08, duty: 0.59, strike: 21, push: 56, lift: 0.055, bounce: 0.015, sway: 0.024, list: 5.5, twist: 7, counter: 8, chest: -52, look: -62, trunk: 4, head: -4, nod: 2.2, tilt: 5, arms: [30, -1, 14, 20, 18, 0.12], hands: "soft" },
+  skip: { ...WALK, seconds: 0.9, stride: 1.12, contacts: [{ at: 0, long: 0.17, s: 0 }, { at: 0.31, long: 0.26, s: 0.2, lift: 0.055 }], strike: 6, push: 52, lift: 0.14, kick: 0.7, drop: 0.018, height: [[0, -0.012], [0.07, -0.03], [0.17, 0.05], [0.24, 0.078], [0.31, 0.02], [0.38, -0.02]], sway: 0.016, list: 5, twist: 7, counter: 9, trunk: 4, head: -5, nod: 3, tilt: 6, arms: [38, 2, 24, 34, 18, 0.08], hands: "soft", emotion: "excited", start: 1.1 },
+  tiptoe: { ...WALK, seconds: 1.5, stride: 0.56, duty: 0.66, mid: 0.42, strike: 0, push: 12, tip: 36, lift: 0.075, drop: 0.01, bounce: 0.008, sway: 0.026, list: 3, twist: 4, counter: 3, chest: -55, look: -64, trunk: 8, head: -3, nod: 1, tilt: 3, arms: [9, 12, 26, 52, 6, 0.1], shoulders: 7, hands: "soft", emotion: "embarrassed", start: 1.35, stop: 1.15 },
+  // A light run: she lands on the ball, the heel kicks up behind, the knee drives forward and the other arm with it.
+  run: { ...WALK, seconds: 0.66, stride: 1.42, duty: 0.3, mid: 0, strike: -14, push: 57, lift: 0.29, kick: 0.55, roll: 0.15, drop: 0, height: [[0, -0.008], [0.18, -0.034], [0.32, 0], [0.43, 0.042]], sway: 0.01, list: 4, twist: 9, counter: 11, face: -16, chest: -28, look: -42, trunk: 23, head: 3, nod: 1.6, tilt: 2, arms: [42, -6, 17, 86, 14, 0.04], beat: -0.12, hands: "fist", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
+  drag: { ...WALK, seconds: 1.7, stride: 0.54, duty: 0.7, mid: 0.42, lane: 0.045, strike: 3, push: 24, lift: 0.012, drop: 0.024, bounce: 0.008, sway: 0.032, list: 5, twist: 5, counter: 3, chest: -48, look: -56, trunk: 12, head: 11, nod: 3, tilt: 7, arms: [11, 9, 8, 8, 6, 0.16], shoulders: -4, emotion: "bored", start: 1.5, stop: 1.3 },
+  firm: { ...WALK, seconds: 1, stride: 1.16, duty: 0.6, strike: 24, push: 52, bounce: 0.01, sway: 0.014, list: 3.2, twist: 7, counter: 9, face: -26, chest: -42, look: -50, trunk: 7, head: -2, nod: 0.8, tilt: 0.6, arms: [31, -3, 15, 34, 16, 0.05], hands: "fist", emotion: "serious" },
 };
 
 // ---------------------------------------------------------------------------------------------------- the feet
@@ -40,7 +43,8 @@ function down(c, t, side) {
   let angle = c.tip, along = 0, up = 0;
   const [az, ay] = roll(c.tip, -ball, low); along += ball + az; up += ay - low;
   const into = t - c.a, out = c.b - t;
-  if (c.strike && into < c.in) { angle = -c.strike * (1 - smooth(into / c.in)); const [z, y] = roll(angle, HEEL, high); along = z - HEEL; up = y - high; }
+  // On the heel, or on the ball when `strike` is less than nothing.
+  if (c.strike && into < c.in) { angle = -c.strike * (1 - smooth(into / c.in)); const heel = angle < 0, [z, y] = roll(angle, heel ? HEEL : -ball, heel ? high : low); along = z + (heel ? -HEEL : ball); up = y - (heel ? high : low); }
   if (c.push && out < c.out) { angle = c.tip + c.push * (1 - max(0, out) / c.out) ** 1.7; const [z, y] = roll(angle, -ball, low); along = ball + z; up = y - low; }
   const yaw = c.yaw * RAD;
   return { x: c.x + along * sin(yaw), y: high + up, s: c.s + along * cos(yaw), angle, yaw: c.yaw, toes: -max(0, angle) };
@@ -51,32 +55,38 @@ function footAt(plan, side, t) {
   if (on) return { ...down(on, t, side), carries: true };
   const next = list.find((c) => c.a > t), from = list[list.indexOf(next) - 1], d = next.a - from.b, u = (t - from.b) / d, p0 = down(from, from.b, side), p1 = down(next, next.a, side), e = 1e-3;
   const b0 = down(from, from.b - e, side), a1 = down(next, next.a + e, side), speed = (k) => [((p0[k] - b0[k]) / e) * d, ((a1[k] - p1[k]) / e) * d];
-  const go = (k) => hermite(p0[k], p1[k], ...speed(k), u), lift = (next.lift ?? 0.04) * sin(PI * u ** 0.85) ** 2;
+  const go = (k) => hermite(p0[k], p1[k], ...speed(k), u), lift = next.lift * sin(PI * u ** next.kick) ** 2;
   const angle = M.curve([[0, p0.angle], [0.12, p0.angle * 1.05], [0.5, mix(p0.angle, p1.angle, 0.65)], [0.82, p1.angle - 3 * (next.strike ? 1 : 0)], [1, p1.angle]])(u);
   return { x: go("x"), y: go("y") + lift, s: go("s"), angle, yaw: mix(p0.yaw, p1.yaw, smooth(u)), toes: mix(p0.toes, p1.toes, smooth(u / 0.7)), carries: false };
 }
 
 // ---------------------------------------------------------------------------------------------------- the body
 
-/** Everything above the feet at phase `f`, `k` strong: local turns, and where the hips are around the line. */
-function body(g, f, k, yaw) {
+// How her weight rides a step: it drops as a foot takes it and rises as she passes over that leg.
+const WEIGHT = M.curve([[0, -0.35], [0.09, -1], [0.29, 0.85], [0.38, 0.9]], 0.5);
+
+/** Everything above the feet at phase `f`, `k` strong: local turns, and where the hips are around the line. `lean`: forward, in degrees. */
+function body(g, f, k, yaw, lean) {
   const q = {}, [swing, middle, away, elbow, bend, lag] = g.arms, half = ((f % 0.5) + 0.5) % 0.5;
   const twist = -g.twist * cowave(f - 0.02) * k, list = g.list * wave(f + 0.02) * k, counter = g.counter * cowave(f - 0.05) * k;
-  const pelvis = yaw.hips + twist, chest = yaw.chest + counter, head = yaw.head + counter * 0.12;
-  q.hips = M.deg(0, pelvis, 0).multiply(M.deg(g.trunk * 0.3 * k, 0, 0)).multiply(M.deg(0, 0, list));
-  const nod = g.nod * cowave(2 * f - 0.16) * k, torso = [g.trunk * 0.7 * k + nod * 0.5, chest - pelvis, -list * 1.35 + 0.8 * wave(f - 0.1) * k];
+  const pelvis = yaw.hips + twist, chest = yaw.chest + counter;
+  // She leans the way she goes, however she is turned to the camera.
+  q.hips = M.deg(lean, 0, 0).multiply(M.deg(0, pelvis, 0)).multiply(M.deg(0, 0, list));
+  const nod = g.nod * cowave(2 * f - 0.35) * k, torso = [nod * 0.5, chest - pelvis, -list * 1.35 + 0.8 * wave(f - 0.1) * k];
   M.SPINE.forEach((b, i) => { const s = [0.3, 0.35, 0.35][i]; q[b] = M.deg(torso[0] * s, torso[1] * s, torso[2] * s); });
-  const look = [g.head * k - g.trunk * 0.75 * k - nod * 0.9, head - chest, list * 0.25 + g.tilt * wave(f - 0.12) * k];
-  q.neck = M.deg(look[0] * 0.4, look[1] * 0.45, look[2] * 0.4); q.head = M.deg(look[0] * 0.6, look[1] * 0.55, look[2] * 0.6);
+  // Her head stays level and on its way while the body works under it.
+  const under = M.SPINE.reduce((a, b) => a.multiply(q[b]), q.hips.clone());
+  const look = under.invert().multiply(M.deg(0, yaw.head + counter * 0.12, 0).multiply(M.deg(g.head * k - nod * 0.4 + lean * 0.2, 0, g.tilt * wave(f - 0.12) * k)));
+  q.neck = new M.Quaternion().slerp(look, 0.4); q.head = q.neck.clone().invert().multiply(look);
   for (const side of SIDES) {
-    const s = side === "left" ? 1 : -1, p = side === "left" ? f - 0.5 : f, fore = cowave(p - lag * 0.4), late = cowave(p - lag - 0.05), hand = wave(p - lag - 0.12);
+    const s = side === "left" ? 1 : -1, p = (side === "left" ? f - 0.5 : f) - g.beat, fore = cowave(p - lag * 0.4), late = cowave(p - lag - 0.05), hand = wave(p - lag - 0.12);
     const raise = middle + swing * fore * (fore > 0 ? 1 : 0.8);
     q[`${side}Shoulder`] = M.deg(0, -s * 4 * fore, s * (g.shoulders + 1.5 * cowave(2 * f)));
     q[`${side}UpperArm`] = M.deg(-raise, 0, 0).multiply(M.deg(0, 0, -s * (90 - away))).multiply(M.deg(-14 - 6 * late, 0, 0));
     q[`${side}LowerArm`] = M.deg(0, -s * (elbow + bend * late), 0);
     q[`${side}Hand`] = M.deg(4 + 4 * hand, -s * (2 + 6 * hand), -s * (g.hands === "fist" ? 0 : 3 - 3 * hand));
   }
-  const height = g.height ? M.curve(g.height, 0.5)(half) : -g.bounce * cowave(2 * f - 0.06);
+  const height = g.height ? M.curve(g.height, 0.5)(half) : g.bounce * WEIGHT(half);
   return { q, x: g.sway * wave(f + 0.03) * k, y: -g.drop * k + height * k, s: 0.006 * wave(2 * f) * k };
 }
 
@@ -85,7 +95,7 @@ function perform(seconds, loop, plan, at, g, still) {
   const n = Math.round(seconds * FPS) + (loop ? 0 : 1), m = M.still(n); m.loop = loop;
   const hip = M.rest().world.hips, feet = [], drop = [];
   for (let i = 0; i < n; i += 1) {
-    const t = i / FPS, now = at(t), way = now.way ?? 1, b = body(g, now.f, now.k, now.yaw), base = still(t), w = now.idle ?? 0;
+    const t = i / FPS, now = at(t), way = now.way ?? 1, b = body(g, now.f, now.k, now.yaw, g.trunk * now.k * way + (now.lean ?? 0)), base = still(t), w = now.idle ?? 0;
     for (const bone of M.BONES) if (b.q[bone]) m.q[bone][i].copy(b.q[bone]); else if (!M.LEGS.includes(bone)) m.q[bone][i].copy(base.q[bone]);
     if (w > 0) for (const bone of M.UPPER) if (!M.isFinger(bone)) m.q[bone][i].slerp(base.q[bone], w);
     if (w > 0) m.q.hips[i].slerp(M.deg(0, now.yaw.hips, 0).multiply(base.q.hips), w);
@@ -95,7 +105,7 @@ function perform(seconds, loop, plan, at, g, still) {
   // A leg never has to stretch: where a step asks for more, the hips come down in time.
   for (let i = 0; i < n; i += 1) {
     let need = 0; const w = M.world(m, i);
-    for (const side of SIDES) { const f = feet[i][side], h = w[`${side}UpperLeg`].p, r = M.rest().local, reach = (r[`${side}LowerLeg`].length() + r[`${side}Foot`].length()) * (f.carries ? 0.992 : 0.997), flat = Math.hypot(h.x - f.x, h.z - f.s); need = max(need, h.y - f.y - Math.sqrt(max(0.01, reach * reach - flat * flat))); }
+    for (const side of SIDES) { const f = feet[i][side], h = w[`${side}UpperLeg`].p, r = M.rest().local, reach = (r[`${side}LowerLeg`].length() + r[`${side}Foot`].length()) * (f.carries ? 0.996 : 0.998), flat = Math.hypot(h.x - f.x, h.z - f.s); need = max(need, h.y - f.y - Math.sqrt(max(0.01, reach * reach - flat * flat))); }
     drop.push(need);
   }
   const around = (i) => (loop ? drop[((i % n) + n) % n] : drop[M.clamp(i, 0, n - 1)]);
@@ -103,7 +113,7 @@ function perform(seconds, loop, plan, at, g, still) {
   for (let i = 0; i < n; i += 1) { let a = 0, b = 0; for (let d = -4; d <= 4; d += 1) { const w = exp(-(d * d) / 6); a += at5(i + d) * w; b += w; } m.p[i].y -= a / b; }
   for (let i = 0; i < n; i += 1) for (const side of SIDES) {
     const f = feet[i][side], facing = 2 * Math.atan2(m.q.hips[i].y, m.q.hips[i].w) / RAD, knee = mix(f.yaw, facing, 0.4) * RAD, out = side === "left" ? 0.05 : -0.05;
-    M.plant(m, i, side, M.V(f.x, f.y, f.s), M.deg(0, f.yaw, 0).multiply(M.deg(f.angle, 0, 0)), M.V(sin(knee) + out * cos(knee), 0, cos(knee) - out * sin(knee)), 0.993);
+    M.plant(m, i, side, M.V(f.x, f.y, f.s), M.deg(0, f.yaw, 0).multiply(M.deg(f.angle, 0, 0)), M.V(sin(knee) + out * cos(knee), 0, cos(knee) - out * sin(knee)), 0.997);
     m.q[`${side}Toes`][i].copy(M.deg(f.toes, 0, 0));
   }
   M.continuous(m); fingers(m, { left: [[0, g.hands]], right: [[0, g.hands]] });
@@ -115,9 +125,8 @@ function perform(seconds, loop, plan, at, g, still) {
 
 // ---------------------------------------------------------------------------------------------------- the clips
 
-const MID = 0.44; // the ankle lands this part of the stance ahead of the hips
 function steps(g) {
-  const duty = g.duty, lands = g.stride * duty * MID, make = (a, long, s, side, more = {}) => ({ a, b: a + long, s, x: side === "left" ? g.lane : -g.lane, yaw: side === "left" ? 5 + g.foot : -5 + g.foot, strike: g.strike, push: g.push, tip: g.tip, lift: g.lift, in: 0.1 * g.seconds, out: 0.27 * g.seconds, ...more });
+  const duty = g.duty, lands = g.stride * duty * g.mid, make = (a, long, s, side, more = {}) => ({ a, b: a + long, s, x: side === "left" ? g.lane : -g.lane, yaw: side === "left" ? 5 + g.foot : -5 + g.foot, strike: g.strike, push: g.push, tip: g.tip, lift: g.lift, kick: g.kick, in: 0.1 * g.seconds, out: g.roll * g.seconds, ...more });
   return { lands, make };
 }
 /** The footfalls of the steady gait around t = 0, where the left foot lands with the hips at 0. */
@@ -152,7 +161,7 @@ function start(g, still) {
   const finish = land[last] - lands, hold = held(g);
   // The last two footfalls are the gait's own.
   const own = cycle(g, -1, 2, end - 0.5 * T, finish - 0.5 * g.stride);
-  for (const side of SIDES) plan[side].push({ a: -9, b: side === "left" ? lead - 0.36 * min(1, T) * (N === 2 ? 1 : 0.8) : times[0] + max(0.03, hold * T * 0.8), x: still.place(side).x, s: still.place(side).s, yaw: still.place(side).yaw, in: 0.1, out: 0.22, ...rest });
+  for (const side of SIDES) plan[side].push({ a: -9, b: side === "left" ? lead - 0.36 * min(1, T) * (N === 2 ? 1 : 0.8) : times[0] + max(0.03, hold * T * 0.8), x: still.place(side).x, s: still.place(side).s, yaw: still.place(side).yaw, in: 0.1, out: 0.22, kick: g.kick, ...rest });
   land.forEach((at, i) => {
     const side = i % 2 ? "right" : "left"; if (i >= last - 1) return;
     plan[side].push(make(times[i], times[i + 1] - times[i] + hold * T, at, side, { strike: g.strike * 0.5, push: g.push * 0.8 }));
@@ -162,8 +171,8 @@ function start(g, still) {
   const shift = plan.left.find((c) => c.a > times[last - 1] - 0.3 * T); shift.a = min(shift.a, times[last - 1]); plan.left[0].b = min(plan.left[0].b, shift.a - 0.24);
   const at0 = (i) => land[i] - lands * grow(i), root = M.curve([[-1, 0], [0, 0], [plan.left[0].b, 0.012], ...times.slice(0, -1).map((t, i) => [t, i === last - 1 ? min(at0(i), finish - 0.42 * g.stride) : at0(i)]), [end - 0.08 * T, finish - 0.08 * g.stride], [end, finish], [end + T, finish + g.stride]]);
   const f = M.curve([[-1, -0.4], [0, -0.4], ...times.slice(0, -1).map((t, i) => [t, 0.5 * (i - last + 1)]), [end - 0.08 * T, 0.42], [end, 0.5], [end + T, 1.5]]);
-  const lean = plan.left[0].b;
-  const at = (t) => ({ root: root(t), f: f(t), k: smooth((t - lean * 0.5) / (end - lean) / 0.8), idle: 1 - smooth((t - 0.02) / (times[0] * 0.95)), yaw: between(facing, steady(g), (late) => smooth((t - 0.06 - late) / (lean + 0.42 * (times[0] - lean) + 0.18))), y: -0.016 * gauss(t - lean, 0.16) });
+  const goes = plan.left[0].b, into = 3 + g.trunk * 0.5;
+  const at = (t) => ({ root: root(t), f: f(t), k: smooth((t - goes * 0.5) / (end - goes) / 0.8), idle: 1 - smooth((t - 0.02) / (times[0] * 0.95)), yaw: between(facing, steady(g), (late) => smooth((t - 0.06 - late) / (goes + 0.42 * (times[0] - goes) + 0.18))), y: -0.016 * gauss(t - goes, 0.16), lean: into * gauss(t - times[0], 0.45 * (end - times[0])) * smooth(t / times[0]) });
   return { ...perform(end, false, plan, at, g, still.at), from: 0.5 * T };
 }
 
@@ -172,7 +181,9 @@ function stop(g, still) {
   const times = Array.from({ length: N }, (_, i) => mix(0.52 * T, g.stop, i / (N - 1))), goal = { left: still.place("left"), right: still.place("right") };
   plan.right = plan.right.filter((c) => c.a < 0);
   let s = lands; for (let i = 0; i < N - 2; i += 1) s += g.stride * 0.5 * mix(0.8, 0.45, i / N);
-  const finish = s - 0.04, set = (side, a, b, more) => ({ a, b, s: finish + goal[side].s, x: goal[side].x, yaw: goal[side].yaw, strike: g.strike * 0.3, push: 0, tip: 0, lift: g.lift * 0.7, in: 0.12, out: 0.2, ...more });
+  // She loses her speed little by little, over ground enough for it, and never comes back from where she got to.
+  const pace = g.stride / T, finish = max(s - 0.04, min(pace * g.stop / 2.6, lands + 0.34 * g.stride)), fade = max(1, (pace * g.stop) / finish - 1);
+  const set = (side, a, b, more) => ({ a, b, s: finish + goal[side].s, x: goal[side].x, yaw: goal[side].yaw, strike: g.strike * 0.3, push: 0, tip: 0, lift: min(g.lift * 0.5, 0.035), kick: g.kick, in: 0.12, out: 0.2, ...more });
   let from = lands; const land = [];
   for (let i = 0; i < N; i += 1) {
     const side = i % 2 ? "left" : "right";
@@ -181,9 +192,9 @@ function stop(g, still) {
     plan[side].push(make(times[i], times[i + 1] - times[i] + max(0.02, hold * T), from, side, { strike: g.strike * 0.6, push: g.push * 0.6 }));
   }
   leaveInTime(plan, 0.26 * min(1, T + 0.2));
-  const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], ...times.slice(0, -1).map((t, i) => [t, mix(land[i] - lands * 0.5, finish, i === N - 2 ? 0.55 : 0.1)]), [g.stop, finish - 0.004], [g.stop + 0.12, finish], [99, finish]]);
+  const root = (t) => (t <= 0 ? pace * t : finish * (1 - (1 - min(1, t / g.stop)) ** (fade + 1)));
   const f = M.curve([[-T, -1], [0, 0], [0.08 * T, 0.08], ...times.map((t, i) => [t, 0.5 * (i + 1)]), [end + 1, 0.5 * N + 0.12]]), turn = times[N - 2];
-  const at = (t) => ({ root: root(t), f: f(t), k: 1 - smooth((t - 0.12 * T) / (g.stop - 0.05)), idle: smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.55 - late) / (g.stop - turn * 0.55 + 0.12))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14) });
+  const at = (t) => ({ root: root(t), f: f(t), k: 1 - smooth((t - 0.12 * T) / (g.stop - 0.05)), idle: smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.8 - late) / (g.stop - turn * 0.8 + 0.2))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14), lean: -(3 + g.trunk * 0.5) * gauss(t - turn, 0.24) * smooth(t / times[0]) });
   return perform(end, false, plan, at, g, (t) => still.at(t - end));
 }
 
@@ -201,7 +212,7 @@ function turn(g, still) {
   const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], [times[0], pivot - 0.08], [times[0] + 0.35 * pace, pivot - 0.045], [times[1], mix(first.s + lands * 0.4, first.s, 0.5)], [end - 0.08 * T, finish + 0.08 * g.stride], [end, finish], [end + T, finish - g.stride]]);
   const f = M.curve([[-T, -1], [0, 0], [0.08 * T, 0.08], [times[0], 0.5], [times[1], 1], [end - 0.08 * T, 1.42], [end, 1.5], [end + T, 2.5]]), away = { hips: -180 - g.face, chest: -180 - g.chest, head: -180 - g.look }, middle = times[0] + 0.15 * pace;
   const round = (t) => smooth((t - 0.12 * T) / (end - 0.2 * T));
-  const at = (t) => ({ root: root(t), f: f(t), k: 1 - 0.55 * gauss(t - middle, 0.3), way: cos(PI * round(t)), yaw: between(steady(g), away, (late) => round(t - late)), y: -0.018 * gauss(t - middle, 0.2) });
+  const at = (t) => ({ root: root(t), f: f(t), k: 1 - 0.55 * gauss(t - middle, 0.3), way: cos(PI * round(t)), yaw: between(steady(g), away, (late) => round(t - late)), y: -0.018 * gauss(t - middle, 0.2), lean: -4 * gauss(t - times[0], 0.2) * smooth(t / times[0]) - 4 * gauss(t - times[1], 0.2) * smooth((end - t) / 0.2) });
   return perform(end, false, plan, at, g, still.at);
 }
 
