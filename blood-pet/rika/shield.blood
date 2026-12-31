@@ -140,53 +140,64 @@ const GAP: f32 = 13.0
 
 /// Her skirt and her wide sleeves as they hang now, over what was measured.
 pub fn hang(tubes: [Tube], threads: [Thread], mut out: Vec<f32>) {
+    // At each row: where around it a thread passes, and how far from the middle, in order around her.
+    let rows: [(f32, f32); 1792] = [(0.0, 0.0); 1792]
     for t in 0..tubes.len() {
         let (at, tube): (u64, view Tube) = (HEAD + t * TUBE, tubes[t])
+        let count: [u32; 56] = [0; 56]
         let some = false
-        for th in threads { some = some || th.tube == t }
-        if !some { continue }
-        for i in 0..WAYS * ROWS { out[at + 176 + i] = tube.worn[i] }
-        // At each row: where around it a thread passes, and how far from the middle.
-        let rows: Vec<Vec<(f32, f32)>> = [[] for _ in 0..ROWS]
         for th in threads {
             if th.tube != t { continue }
-            let one: [(f32, f32); 56] = [(0.0, 0.0); 56]
+            some = true
+            let (one, way): ([(f32, f32); 56], [(f32, f32); 56]) = ([(0.0, 0.0); 56], [(0.0, 0.0); 56])
+            let (first, last) = (ROWS, 0u64)
             let was = local(out, at, th.at[0]).sub(tube.from)
             for k in 1..th.count {
                 let now = local(out, at, th.at[k]).sub(tube.from)
                 let (a, b) = (was.dot(tube.along) / tube.row - 0.5, now.dot(tube.along) / tube.row - 0.5)
                 let (low, high) = (std.f32.max(std.f32.floor(std.f32.min(a, b)), 0.0), std.f32.min(std.f32.ceil(std.f32.max(a, b)), ROWS.to_f32() - 1.0))
                 if high >= low {
+                    // Across the tube it goes straight from one to the other.
+                    let (x0, z0, x1, z1) = (was.dot(tube.one), was.dot(tube.two), now.dot(tube.one), now.dot(tube.two))
+                    let each = if (b - a).abs() < 0.01 { 0.0 } else { 1.0 / (b - a) }
+                    first = std.num.min<u64>(first, low.to_u64())
+                    last = std.num.max<u64>(last, high.to_u64() + 1)
                     for row in low.to_u64()..high.to_u64() + 1 {
-                        let q = was.lerp(now, if (b - a).abs() < 0.01 { 1.0 } else { std.f32.clamp((row.to_f32() - a) / (b - a), 0.0, 1.0) })
-                        let (x, z) = (q.dot(tube.one) - tube.middle[row].0, q.dot(tube.two) - tube.middle[row].1)
-                        let d = std.f32.hypot(x, z) + LINEN
-                        if d > one[row].1 { one[row] = ((std.f32.atan2(x, z) / std.f32.TAU + 1.0) * WAYS.to_f32(), d) }
+                        let u = if each == 0.0 { 1.0 } else { std.f32.clamp((row.to_f32() - a) * each, 0.0, 1.0) }
+                        let (x, z) = (rika.mix(x0, x1, u) - tube.middle[row].0, rika.mix(z0, z1, u) - tube.middle[row].1)
+                        let d = x * x + z * z
+                        if d > one[row].1 { one[row] = (0.0, d); way[row] = (x, z) }
                     }
                 }
                 was = now
             }
-            for row in 0..ROWS {
-                if one[row].1 == 0.0 { continue }
-                // In order around her.
-                let i = rows[row].len()
-                rows[row].push(one[row])
-                while i > 0 && rows[row][i - 1].0 > one[row].0 { rows[row][i] = rows[row][i - 1]; i -= 1 }
-                rows[row][i] = one[row]
+            for row in first..last {
+                if one[row].1 == 0.0 || count[row] >= 32 { continue }
+                let p = ((std.f32.atan2(way[row].0, way[row].1) / std.f32.TAU + 1.0) * WAYS.to_f32(), std.f32.min(std.f32.sqrt(one[row].1) + LINEN, FAR))
+                let i = count[row].to_u64()
+                while i > 0 && rows[row * 32 + i - 1].0 > p.0 { rows[row * 32 + i] = rows[row * 32 + i - 1]; i -= 1 }
+                rows[row * 32 + i] = p
+                count[row] += 1
             }
         }
+        if !some { continue }
         for row in 0..ROWS {
-            let n = rows[row].len()
+            let line = at + 176 + row * WAYS
+            let n = count[row].to_u64()
+            for i in 0..WAYS { out[line + i] = tube.worn[row * WAYS + i] }
             if n < 3 { continue }
             for i in 0..n {
-                let (a, b) = (rows[row][i], rows[row][(i + 1) % n])
+                let (a, b) = (rows[row * 32 + i], rows[row * 32 + (if i + 1 == n { 0u64 } else { i + 1 })])
                 let wide = b.0 - a.0 + (if i + 1 == n { WAYS.to_f32() } else { 0.0 })
                 if wide > GAP { continue }
-                let steps = std.f32.ceil(wide).to_u64() + 1
-                for s in 0..steps + 1 {
-                    let u = s.to_f32() / steps.to_f32()
-                    let cell = at + 176 + row * WAYS + std.f32.round(a.0 + wide * u).to_u64() % WAYS
-                    out[cell] = std.f32.max(out[cell], std.f32.min(rika.mix(a.1, b.1, u), FAR))
+                let from = std.f32.ceil(a.0)
+                let each = (b.1 - a.1) / std.f32.max(wide, 0.001)
+                let d = a.1 + (from - a.0) * each
+                let cell = from.to_u64() % WAYS
+                for _ in 0..(std.f32.floor(a.0 + wide) - from + 1.0).to_u64() {
+                    if out[line + cell] < d { out[line + cell] = d }
+                    d += each
+                    cell = if cell + 1 == WAYS { 0 } else { cell + 1 }
                 }
             }
         }
@@ -257,4 +268,14 @@ pub fn over(o: [f32], from: rika.V3) -> rika.V3 {
     let n = o[0].to_u64()
     for i in 0..n * 2 { p = p.add(out_of(o, HEAD + (n - 1 - i % n) * TUBE, p)) }
     p
+}
+
+/// An arm grows out of her shoulder: from the first of these from its joint on it lies over her trunk, and wholly at the second, in metres.
+const GROWS: (f32, f32) = (0.05, 0.13)
+
+/// How far a point of what lies over her trunk has to go to be out of it.
+pub fn off_trunk(o: [f32], p: rika.V3) -> rika.V3 {
+    if o.is_empty() { return rika.ZERO }
+    let near = std.f32.min(p.far(get(o, HEAD + TUBE + 32)), p.far(get(o, HEAD + TUBE * 2 + 32))) / o[1]
+    out_of(o, HEAD, p).scale(rika.ramp((near - GROWS.0) / (GROWS.1 - GROWS.0)))
 }

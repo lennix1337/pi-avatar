@@ -293,6 +293,20 @@ pub fn shields_of(m: rika.vrm.VrmModel) -> Vec<rika.shield.Tube> {
     out
 }
 
+/// Her arms in their sleeves lie over her trunk. Her hands keep their shape.
+pub fn outer_of(m: rika.vrm.VrmModel) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(m.nodes.len(), 0.0)
+    if m.shields.is_empty() { return out }
+    for side in 0..2u64 {
+        let (arm, fore, hand) = (m.bones[ARMS[side]].node, m.bones[ARMS[side] + 1].node, m.bones[ARMS[side] + 2].node)
+        let copies: Vec<u32> = [arm]
+        for c in m.constraints { if c.source == arm || c.source == fore { copies.push(c.destination) } }
+        for i in 0..m.nodes.len() { if hangs(m.nodes, i.to_u32(), copies) && !hangs(m.nodes, i.to_u32(), [hand]) { out[i] = 1.0 } }
+    }
+    for j in m.hair.joints { if j.limb != rika.NONE { out[j.node.to_u64()] = 1.0 } }
+    out
+}
+
 /// The bones of what is under her hair, this frame.
 pub fn Solid.tubes(s: Solid) -> rika.shield.All {
     let out = rika.shield.All { scale: s.scale }
@@ -1113,7 +1127,8 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
             out.collar.sees(collar, t)
             out.sleeve.sees(sleeve, t)
             if i % 6 == 0 {
-                let seen = m.cloth_in_cloth(s.world, mut skins)
+                m.lay(stands, hangs, s.world, mut under)
+                let seen = m.cloth_in_cloth(s.world, mut skins, under)
                 for k in 0..rika.vrm.PASSES {
                     out.passes[k].sees(seen[k].0, t)
                     if seen[k].1 > 0 { out.shows[k] += 1.0; out.points[k] += seen[k].1.to_f32() }
@@ -1202,6 +1217,42 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
     let parts: Vec<str> = []
     for w in 0..5u64 { parts.push("${rika.vrm.TANGLED_IN[w]} ${std.text.fmt_f64_fixed((by[w] / count * 100.0).to_f64(), 2)}%") }
     std.sys.Stdio.eprintln("what is left, in: ${std.text.join(parts, ", ")}")
+}
+
+/// `--check-sleeves model.vrm [clip ...]`: what `cloth_in_cloth` counts, before and after `shield`.
+pub fn check_sleeves(root: str, file: str, only: [str], lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
+    let m = match rika.vrm.VrmModel.load_dressed(file.clone(), std.sys.Env.var("RIKA_OUTFIT") ?? file.clone(), []) {
+        .Ok(m) => move m,
+        .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
+    }
+    let s = rika.vrm.RigScratch {}
+    let names: Vec<str> = []
+    if only.is_empty() { lib.names.for_each { name, _ => names.push(name.clone()) } }
+    for name in only { names.push(name.clone()) }
+    let (was, now, looks): ([f32; 5], [f32; 5], f32) = ([0.0; 5], [0.0; 5], 0.0)
+    for name in names {
+        let .Some(i) = lib.names.lookup(name) else { continue }
+        let clip = lib.clips[i]
+        let (f, pose, give, swings, skins, under): (rika.motion.Frame, rika.Pose, Yield, rika.SpringState, Vec<Vec<f32>>, Vec<f32>) = (rika.motion.Frame {}, rika.Pose {}, Yield {}, rika.SpringState {}, [], [])
+        pose.has = clip.has
+        for k in 0..std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1) {
+            clip.at(k.to_f32() / 60.0, mut f)
+            pose.turns = f.turns
+            pose.hips = f.hips
+            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None)
+            m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
+            let hips = m.bones[HIPS].node.to_u64()
+            let stands = m.body.stand(m, s)
+            m.hair.step(m.nodes, s.draped, (s.world[hips].at(), s.turns[hips]), stands, mut swings, mut s.world, mut s.turns, 1.0 / 60.0, rika.ZERO, .None)
+            if k % 45 != 44 { continue }
+            let one = m.cloth_in_cloth(s.world, mut skins, [])
+            m.lay(stands, swings, s.world, mut under)
+            let two = m.cloth_in_cloth(s.world, mut skins, under)
+            for w in 0..rika.vrm.PASSES { was[w] += one[w].1.to_f32(); now[w] += two[w].1.to_f32() }
+            looks += 1.0
+        }
+    }
+    for w in 0..rika.vrm.PASSES { std.sys.Stdio.eprintln("${rika.vrm.PASS_NAMES[w]}: ${std.text.fmt_f64_fixed((was[w] / looks).to_f64(), 2)} -> ${std.text.fmt_f64_fixed((now[w] / looks).to_f64(), 2)} points") }
 }
 
 /// `--check-body model.vrm`: one line for each clip with something wrong, and what they add up to.

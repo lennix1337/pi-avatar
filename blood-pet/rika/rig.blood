@@ -289,7 +289,11 @@ priv fn VrmModel.skin_from_world(m: VrmModel, world: [rika.M4], mut out: Vec<Vec
     for s in 0..m.skins.len() {
         let joints: [u32] = m.skins[s].joints
         let inverse: [rika.M4] = m.skins[s].inverse
-        for k in 0..joints.len() { world[joints[k].to_u64()].mul(inverse[k]).write(mut out[s], k * 16) }
+        for k in 0..joints.len() {
+            world[joints[k].to_u64()].mul(inverse[k]).write(mut out[s], k * 16)
+            // The last row of a matrix is always the same: the card finds there what lies over her trunk.
+            if joints[k].to_u64() < m.outer.len() { out[s][k * 16 + 3] = m.outer[joints[k].to_u64()] }
+        }
     }
 }
 
@@ -414,7 +418,7 @@ priv fn VrmModel.cloth_of(m: VrmModel) -> Vec<u8> {
 
 /// How deep each arm, in its sleeve, and each hand are in what else she has on, this frame, and at how many points: vertex by vertex, against the
 /// surfaces as they are drawn. See `PASS_NAMES`. Slow; only for the checks.
-pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>) -> [(f32, u32); 5] {
+pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>, over: [f32]) -> [(f32, u32); 5] {
     m.skin_from_world(world, mut skins)
     let kinds = m.cloth_of()
     let shoulders = [world[m.bones[LEFT_ARM].node.to_u64()].at(), world[m.bones[RIGHT_ARM].node.to_u64()].at()]
@@ -435,12 +439,16 @@ pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec
             let kind = kinds[joint[v.joints[best].to_u64()].to_u64()]
             if kind == HEAD_ALL { continue }
             let p = placed(v, skins[part.skin])
+            let still = p
+            let much: f32 = 0.0
+            for c in 0..4u64 { much += v.weights[c] * m.outer[joint[v.joints[c].to_u64()].to_u64()] }
+            if much > 0.0 { p = p.add(rika.shield.off_trunk(over, p).scale(much)) }
             let .Some(c) = boxed(p) else { continue }
             let arm = kind == ARM_CLOTH || kind == ARM_CLOTH + 1
             if (arm || kind >= HAND_SKIN) && n % 2 == 0 { probes.push((p, kind)) }
             let tip = v
             for i in 0..3u64 { tip.position[i] += v.normal[i] * 0.01 }
-            let normal = placed(tip, skins[part.skin]).sub(p).unit()
+            let normal = placed(tip, skins[part.skin]).sub(still).unit()
             // The inside of a sleeve faces her arm: only its outside is something to be in.
             if arm {
                 let line = arms[(kind - ARM_CLOTH).to_u64()]
@@ -627,6 +635,8 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             let solid = m.body.stand(m, out.scratch)
             m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, 1.0 / 60.0, rika.ZERO, .None)
             let t4 = std.perf.now_ns()
+            m.lay(solid, out.hair, out.scratch.world, mut out.under)
+            spent[5] += std.perf.now_ns() - t4
             m.finish_frame(mut out)
             let t5 = std.perf.now_ns()
             spent[0] += t1 - t0
@@ -644,6 +654,7 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
         sum += us
         std.sys.Stdio.eprintln("${what[k]}: ${std.text.fmt_f64_fixed(us.to_f64(), 1)}")
     }
+    std.sys.Stdio.eprintln("of that, what her hair lies on: ${std.text.fmt_f64_fixed((spent[5].to_f32() / all).to_f64(), 1)}")
     std.sys.Stdio.eprintln("quadro: ${std.text.fmt_f64_fixed(sum.to_f64(), 1)} µs, ${m.hair.joints.len()} molas, ${m.nodes.len()} ossos")
     // Her hair behind: she goes 10 cm to one side in a quarter of a second and stops.
     let still = rika.motion.Frame {}

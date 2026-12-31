@@ -114,10 +114,17 @@ struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; floa
 [RootSignature(ROOT)]
 VsOut vs_main(VsIn v) {
     float4x4 m = joints[v.joints.x].m * v.weights.x + joints[v.joints.y].m * v.weights.y + joints[v.joints.z].m * v.weights.z + joints[v.joints.w].m * v.weights.w;
+    // The last row says how much of this point lies over her trunk: her forearms and their sleeves do.
+    float over_her = m[3][0]; m[3] = float4(0, 0, 0, 1);
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
     if (kind == KIND_HAIR) world.xyz = over_clothes(world.xyz);
+    else if (over_her > 0 && under[0].x > 0) {
+        // It grows out of her shoulder.
+        float near = min(distance(world.xyz, under[1 + TUBE + 8].xyz), distance(world.xyz, under[1 + 2 * TUBE + 8].xyz)) / under[0].y;
+        world.xyz += out_of(1, under[0].y, world.xyz) * over_her * smoothstep(0.05, 0.13, near);
+    }
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.
         if (kind == KIND_FACE) world.xyz -= key_way() * 0.048;
