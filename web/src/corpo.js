@@ -13,7 +13,7 @@ import { criarMagia } from './magia.js';
 import { criarMovimentos } from './movimentos.js';
 import { NA_FRENTE } from './morar.js';
 import { criarPresenca, mola } from './presenca.js';
-import { criarRoupas } from './roupas.js';
+import { criarRoupas, respiro } from './roupas.js';
 import { criarSolido } from './solido.js';
 import { CABECA } from './quarto.js';
 import { criarTurma } from './turma.js';
@@ -57,9 +57,9 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   const bichinho = criarBichinho({ grupo: aderecos.grupo, osso: (nome) => osso(nome), sangue: () => vrm?.magia === 'blood', cabeca: () => cabeca, carregar: async (nome) => { const { scene } = await carregador.loadAsync(new URL(nome, modelo).href); arrumar(scene); await aquecer([scene]); return scene; } });
   const turma = criarTurma({ grupo: aderecos.grupo, osso: (nome) => osso(nome), camera, altura: () => pintor.domElement.height, cabeca: () => cabeca, gesto: (nome) => { if (vinda.aqui && !(estado.speaking || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo))) { morada?.chamar(); movimentos.gesto(nome); } } });
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe) && !casa.longe, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
-  const carregar = async (endereco) => { const { userData: { vrm: dela }, asset, parser } = await carregador.loadAsync(endereco), { magic: magia, form: forma } = asset.extras ?? {}; return Object.assign(dela, { magia, forma: forma === undefined ? undefined : await parser.getDependency('accessor', forma) }); }, aCada = () => new Promise(requestAnimationFrame);
+  const carregar = async (endereco) => { const { userData: { vrm: dela }, asset, parser } = await carregador.loadAsync(endereco), { magic: magia, form: forma } = asset.extras ?? {}; return Object.assign(dela, { magia, forma: forma === undefined ? undefined : await parser.getDependency('accessor', forma) }); };
   /** Uma textura por quadro e os programas fora da linha principal: a página não trava quando a roupa entra. */
-  async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); if (!document.hidden) await aCada(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
+  async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); await respiro(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
   const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
   /** Nada dela some na beira da tela, e recortes ficam lisos. */
   function arrumar(raiz) { raiz.traverse((o) => { o.frustumCulled = false; for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); pintura.vestir(raiz); }
@@ -236,6 +236,10 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   catalogo.then(async (f) => { for (const n of Object.keys(f).filter((o) => f[o].kind === 'talk' || o === 'listen' || o === 'think')) await movimentos.trazer(n).catch(() => {}); for (const n of Object.keys(f)) { if (!['gesture', 'orb', 'idle', 'rest', 'move'].includes(f[n].kind)) continue; await folga(); await movimentos.trazer(n).catch(() => {}); } });
   return {
     vestir,
+    /** Do que é a magia dela: `gelo` ou `sangue`. */
+    get magia() { return vrm.magia === 'blood' ? 'sangue' : 'gelo'; },
+    /** She leaps in again, as when she comes from the desktop. */
+    surgir() { if (vinda.aqui) Object.assign(vinda, { lugar: 0, espera: 0 }); },
     /** O nome de uma roupa de models/roupas/index.json: ela troca quando estiver livre, girando sob uma geada. */
     roupa: (nome) => { roupas.querer(nome); morada?.chamar(); },
     /** O bichinho dela vem agora. */
