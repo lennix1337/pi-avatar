@@ -616,9 +616,44 @@ priv fn State.dress(mut s: State, w: Wires, dt: f32, free: bool) needs { std.sys
 }
 
 pub fn State.add_character(mut s: State, w: Wires, file: str) needs { std.sys.Host } {
-    match rika.characters.import(file) {
-        .Ok(stem) => s.choose(w, stem, true, true)
-        .Err(why) => s.notice(why)
+    match move rika.characters.import(file) {
+        .Ok(staged) => {
+            s.chosen_here = true
+            rika.characters.load_staged(w.who, move staged, s.blender.all)
+        }
+        .Err(why) => s.set_import_feedback(false, why)
+    }
+}
+
+pub fn State.set_import_feedback(mut s: State, ok: bool, words: str) {
+    s.card.import_feedback = .Some(rika.card.ImportFeedback { ok, text: words.clone() })
+}
+
+pub fn State.remove_character(mut s: State, w: Wires, stem: str) needs { std.sys.Host } {
+    if rika.characters.remove(s.root, stem) is .Err(why) {
+        s.set_import_feedback(false, why)
+        return
+    }
+    s.card.import_feedback = .None
+    s.refresh_characters()
+    let cancel_next = if s.next is .Some(pending) { pending.stem == stem } else { false }
+    if cancel_next {
+        s.next = .None
+        s.stream.leaving = false
+    }
+    if s.card.character == stem {
+        let fallback = ""
+        for c in s.card.characters {
+            if c.bundled && c.stem == "neve" {
+                fallback = c.stem.clone()
+                break
+            }
+            if c.bundled && fallback.is_empty() { fallback = c.stem.clone() }
+        }
+        if !fallback.is_empty() {
+            rika.config.save_character(fallback)
+            s.choose(w, fallback, true, false)
+        }
     }
 }
 
@@ -628,16 +663,43 @@ pub fn State.notice(mut s: State, words: str) {
 }
 
 pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys } {
-    if rika.characters.take(w.who) is .Some(answer) {
-        match answer {
+    for answer in move rika.characters.take_all(w.who) {
+        match move answer {
             .Ok(loaded) => {
-                s.card.character = loaded.stem.clone()
-                rika.config.save_character(loaded.stem)
-                if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(loaded.stem)) }
-                s.next = .Some(loaded)
-                s.stream.leaving = true
+                let rika.characters.Loaded { stem, next, figure, staged } = move loaded
+                if staged is .Some(st) {
+                    match rika.characters.commit_staged(s.root, st) {
+                        .Ok((final_stem, final_path)) => {
+                            next.path = final_path
+                            s.refresh_characters()
+                            let display = final_stem.clone()
+                            for c in s.card.characters { if c.stem == final_stem { display = c.name.clone(); break } }
+                            s.set_import_feedback(true, "Personagem \"$display\" importado.")
+                            s.card.character = final_stem.clone()
+                            rika.config.save_character(final_stem)
+                            if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(final_stem)) }
+                            s.next = .Some(rika.characters.Loaded { stem: final_stem, next, figure, staged: .None })
+                            s.stream.leaving = true
+                        }
+                        .Err(why) => s.set_import_feedback(false, why)
+                    }
+                } else {
+                    s.card.character = stem.clone()
+                    rika.config.save_character(stem)
+                    if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(stem)) }
+                    s.next = .Some(rika.characters.Loaded { stem, next, figure, staged: .None })
+                    s.stream.leaving = true
+                }
             }
-            .Err(why) => s.notice(why)
+            .Err(err) => {
+                let rika.characters.LoadError { message, staged } = move err
+                if staged is .Some(st) {
+                    rika.characters.discard_staged(st.staged_path)
+                    s.set_import_feedback(false, message)
+                } else {
+                    s.notice(message)
+                }
+            }
         }
     }
     if s.notice_until is .Some(t) {

@@ -10,18 +10,32 @@ pub struct Character {
     /// Her own file, and the one to read: that, or what she wears.
     pub own: str
     pub path: str
+    /// Came with the program; cannot be removed from the card.
+    pub bundled: bool = false
+}
+
+pub struct Staged {
+    pub source_name: str
+    pub desired_stem: str
+    pub staged_path: str
 }
 
 pub struct Loaded {
     pub stem: str
     pub next: rika.renderer.NextModel
     pub figure: rika.stream.Figure
+    pub staged: Option<Staged> = .None
 }
 
-struct Job { who: Character, poses: rika.poses.PoseMap }
+pub struct LoadError {
+    pub message: str
+    pub staged: Option<Staged> = .None
+}
+
+struct Job { who: Character, poses: rika.poses.PoseMap, staged: Option<Staged> = .None }
 
 /// Who to read, and the answers for the pet to pick up.
-pub struct Link { priv asked: std.sync.Channel<Job>, priv ready: std.sync.Channel<Result<Loaded, str>> }
+pub struct Link { priv asked: std.sync.Channel<Job>, priv ready: std.sync.Channel<Result<Loaded, LoadError>> }
 
 pub fn Link.new() -> Link { Link { asked: std.sync.Channel.unbounded(), ready: std.sync.Channel.unbounded() } }
 /// The task leaves once it has read what it is reading.
@@ -31,6 +45,10 @@ pub fn Link.release(move l: Link) {
     std.sync.Channel.release(move asked)
     std.sync.Channel.release(move ready)
 }
+
+const GLB_MAGIC: u32 = 0x46546c67
+const GLB_JSON_CHUNK: u32 = 0x4e4f534a
+const MAX_JSON_CHUNK: u64 = 16 * 1024 * 1024
 
 pub fn folder() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let .Some(home) = std.sys.Env.var("APPDATA") else { return .None }
@@ -56,12 +74,29 @@ pub fn file_stem(path: str) -> str {
 }
 pub fn is_vrm(path: str) -> bool { std.text.ascii_lower_str(file_name(path)).ends_with(".vrm") && file_name(path).len() > 4 }
 
+priv fn le32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
 /// What the header of a file says, without the rest of it.
 priv fn document(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
     let head = head_of(path, 0, 20) ?? return .None
-    let long = head[12].to_u64() | head[13].to_u64() << 8 | head[14].to_u64() << 16 | head[15].to_u64() << 24
+    if le32(head, 0) != GLB_MAGIC || le32(head, 16) != GLB_JSON_CHUNK { return .None }
+    let long = le32(head, 12).to_u64()
+    if long == 0 || long > MAX_JSON_CHUNK { return .None }
     let json = head_of(path, 20, long) ?? return .None
     try { .Some(std.json.Value.parse_bytes(json)?) } catch { _ => .None }
+}
+
+/// Fast header check before staging a file for full VRM loading.
+pub fn validate_header(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    let head = head_of(path, 0, 20) ?? return .Err("o arquivo não é um VRM")
+    if le32(head, 0) != GLB_MAGIC { return .Err("o arquivo não é um VRM") }
+    let long = le32(head, 12).to_u64()
+    if le32(head, 16) != GLB_JSON_CHUNK || long == 0 || long > MAX_JSON_CHUNK { return .Err("o arquivo está cortado") }
+    let json = head_of(path, 20, long) ?? return .Err("o arquivo está cortado")
+    try { let _ = std.json.Value.parse_bytes(json)? } catch { _ => return .Err("o arquivo não é um VRM válido") }
+    .Ok(())
 }
 
 /// Her body has the measures that clothes of another are fitted by.
@@ -89,35 +124,144 @@ priv fn head_of(path: str, at: u64, n: u64) -> Option<Vec<u8>> needs { std.sys.F
     if got < n { .None } else { .Some(out.into_vec()) }
 }
 
+priv fn same_ci(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+
+priv fn has_stem(taken: [str], candidate: str) -> bool {
+    for t in taken { if same_ci(t, candidate) { return true } }
+    false
+}
+
+/// Allocates a stem that does not collide with `taken`, appending `-2`, `-3`, ... as needed.
+pub fn unique_stem(taken: [str], desired: str) -> str {
+    if !has_stem(taken, desired) { return desired.clone() }
+    let n: u64 = 2
+    loop {
+        let candidate = "$desired-$n"
+        if !has_stem(taken, candidate) { return candidate }
+        n += 1
+    }
+}
+
+priv fn unique_display_name(existing: [Character], base: str) -> str {
+    let taken = false
+    for c in existing { if same_ci(c.name, base) { taken = true; break } }
+    if !taken { return base.clone() }
+    let n: u64 = 2
+    loop {
+        let candidate = "$base ($n)"
+        let used = false
+        for c in existing { if same_ci(c.name, candidate) { used = true; break } }
+        if !used { return candidate }
+        n += 1
+    }
+}
+
+priv fn vrm_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { if is_vrm(e.name) { found.push(e.name.clone()) } }
+    found.sort()
+    found
+}
+
 pub fn list(root: str) -> Vec<Character> needs { std.sys.Env, std.sys.Fs } {
     let all: Vec<Character> = []
-    let dirs: Vec<str> = [std.path.join(root, "models")]
-    if folder() is .Some(dir) { dirs.push(dir) }
-    for dir in dirs {
-        let found: Vec<str> = []
-        for e in std.sys.Fs.list(dir) ?? [] { if is_vrm(e.name) { found.push(e.name.clone()) } }
-        found.sort()
-        for name in found {
+    let bundled_dir = std.path.join(root, "models")
+    for name in vrm_names(bundled_dir) {
+        let path = std.path.join(bundled_dir, name)
+        let stem = file_stem(name)
+        all.push(Character { name: title(path) ?? stem.clone(), stem, own: path.clone(), path, bundled: true })
+    }
+    if folder() is .Some(dir) {
+        for name in vrm_names(dir) {
             let path = std.path.join(dir, name)
             let stem = file_stem(name)
-            // His own file wins over a bundled one of the same name.
-            all.retain { c => c.stem != stem }
-            all.push(Character { name: title(path) ?? stem.clone(), stem, own: path.clone(), path })
+            // User files never shadow bundled characters with the same stem.
+            let shadows_bundled = false
+            for c in all { if c.bundled && same_ci(c.stem, stem) { shadows_bundled = true; break } }
+            if shadows_bundled { continue }
+            let base_name = title(path) ?? stem.clone()
+            let display = unique_display_name(all, base_name)
+            all.push(Character { name: display, stem, own: path.clone(), path, bundled: false })
         }
     }
     all
 }
 
-/// Copies a file he picked or dropped into his folder. Gives its stem.
-pub fn import(file: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
-    let stem = file_stem(file)
-    if !is_vrm(file) { return .Err("\"$stem\" não é um arquivo .vrm.") }
-    let .Some(dir) = folder() else { return .Err("Não achei a pasta de personagens.") }
-    let target = std.path.join(dir, "$stem.vrm")
-    if std.path.normalize(file) != std.path.normalize(target) {
-        try { let _ = std.sys.Fs.copy_file_with(file, target, std.sys.CopyOptions {})? } catch { e => return .Err("Não consegui copiar \"$stem\": $e.") }
+/// Allocates the next free stem against both bundled models and existing user models.
+pub fn next_free_stem(root: str, desired: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let taken: Vec<str> = []
+    for name in vrm_names(std.path.join(root, "models")) { taken.push(file_stem(name)) }
+    if folder() is .Some(dir) {
+        for name in vrm_names(dir) { taken.push(file_stem(name)) }
     }
-    .Ok(stem)
+    unique_stem(taken, desired)
+}
+
+/// Validates headers and stages a picked/dropped `.vrm` into a temporary `.importing` file.
+pub fn import(file: str) -> Result<Staged, str> needs { std.sys.Env, std.sys.Fs } {
+    let raw_name = file_name(file)
+    let stem = file_stem(file)
+    if !is_vrm(file) { return .Err("Não consegui importar \"$raw_name\": o arquivo não é um .vrm. Nenhum arquivo foi salvo.") }
+    if validate_header(file) is .Err(why) { return .Err("Não consegui importar \"$raw_name\": $why. Nenhum arquivo foi salvo.") }
+    let .Some(dir) = folder() else { return .Err("Não achei a pasta de personagens.") }
+    let stamp = std.perf.now_ns()
+    let staged_path = std.path.join(dir, "$stem-$stamp.importing")
+    let attempt: u64 = 1
+    while std.sys.Fs.exists(staged_path) ?? false {
+        staged_path = std.path.join(dir, "$stem-$stamp-$attempt.importing")
+        attempt += 1
+    }
+    try { let _ = std.sys.Fs.copy_file_with(file, staged_path, std.sys.CopyOptions {})? } catch {
+        e => {
+            discard_staged(staged_path)
+            return .Err("Não consegui copiar \"$raw_name\": $e.")
+        }
+    }
+    .Ok(Staged { source_name: raw_name, desired_stem: stem, staged_path })
+}
+
+/// Moves a validated `.importing` file to its final disambiguated `.vrm` path.
+pub fn commit_staged(root: str, st: Staged) -> Result<(str, str), str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else {
+        discard_staged(st.staged_path)
+        return .Err("Não achei a pasta de personagens.")
+    }
+    let final_stem = next_free_stem(root, st.desired_stem)
+    let final_path = std.path.join(dir, "$final_stem.vrm")
+    try { std.sys.Fs.rename(st.staged_path, final_path)? } catch {
+        e => {
+            discard_staged(st.staged_path)
+            return .Err("Não consegui salvar \"${st.source_name}\": $e.")
+        }
+    }
+    .Ok((final_stem, final_path))
+}
+
+/// Removes a temporary `.importing` file after a failed or cancelled import.
+pub fn discard_staged(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) ?? () }
+
+/// Cleans up orphaned `.importing` files left behind by a prior crash.
+pub fn cleanup_staged() needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if std.text.ascii_lower_str(e.name).ends_with(".importing") {
+            std.sys.Fs.remove(std.path.join(dir, e.name)) ?? ()
+        }
+    }
+}
+
+/// Deletes a user-imported character `.vrm` from `%APPDATA%/pi-avatar/models`. Refuses bundled models.
+pub fn remove(root: str, stem: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    let all = list(root)
+    let target: Option<Character> = .None
+    for c in all { if c.stem == stem { target = .Some(c.clone()); break } }
+    let .Some(who) = target else { return .Err("Personagem não encontrado.") }
+    if who.bundled { return .Err("Personagens incluídos não podem ser removidos.") }
+    let .Some(dir) = folder() else { return .Err("Não achei a pasta de personagens.") }
+    let expected = std.path.normalize(std.path.join(dir, file_name(who.own)))
+    if std.path.normalize(who.own) != expected { return .Err("Personagens incluídos não podem ser removidos.") }
+    try { std.sys.Fs.remove(who.own)? } catch { e => return .Err("Não consegui remover \"${who.name}\": $e.") }
+    .Ok(())
 }
 
 pub fn read(own: str, path: str, poses: rika.poses.PoseMap, lib: rika.motion.Library) -> Result<(rika.vrm.VrmModel, rika.stream.Figure), str> needs { std.sys.Fs, std.tasks.Tasks } {
@@ -134,27 +278,42 @@ pub fn clothes(own: str, path: str, there: [u64]) -> Result<rika.vrm.VrmModel, s
     .Ok(move model)
 }
 
-/// Asks for a character, that `run` reads; `take` has the answer.
-pub fn load(l: Link, move who: Character, poses: rika.poses.PoseMap) { let _ = l.asked.send(Job { who, poses: poses.clone() }) }
+/// Asks for a character, that `run` reads; `take_all` has the answers.
+pub fn load(l: Link, move who: Character, poses: rika.poses.PoseMap) { let _ = l.asked.send(Job { who, poses: poses.clone(), staged: .None }) }
 
-/// The last answer.
-pub fn take(l: Link) -> Option<Result<Loaded, str>> {
-    let last: Option<Result<Loaded, str>> = .None
-    while l.ready.try_recv() is .Ok(answer) { last = .Some(answer) }
-    last
+/// Asks `run` to validate and load a staged `.importing` file before committing it.
+pub fn load_staged(l: Link, move staged: Staged, poses: rika.poses.PoseMap) {
+    let who = Character {
+        stem: staged.desired_stem.clone(),
+        name: staged.source_name.clone(),
+        own: staged.staged_path.clone(),
+        path: staged.staged_path.clone(),
+        bundled: false,
+    }
+    let _ = l.asked.send(Job { who, poses: poses.clone(), staged: .Some(move staged) })
+}
+
+/// All completed answers ready since the last poll.
+pub fn take_all(l: Link) -> Vec<Result<Loaded, LoadError>> {
+    let out: Vec<Result<Loaded, LoadError>> = []
+    while l.ready.try_recv() is .Ok(answer) { out.push(move answer) }
+    out
 }
 
 /// Reads the characters he asks for, until `Link.stop`.
 pub fn run(l: Link, lib: rika.motion.Library) needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
     loop {
         let job = l.asked.recv() catch { _ => break }
-        let Job { who, poses } = move job
-        let answer: Result<Loaded, str> = match move read(who.own, who.path, poses, lib) {
+        let Job { who, poses, staged } = move job
+        let answer: Result<Loaded, LoadError> = match move read(who.own, who.path, poses, lib) {
             .Ok(got) => {
                 let (model, figure) = move got
-                Result.Ok(Loaded { stem: who.stem.clone(), next: rika.renderer.NextModel { path: who.path.clone(), model }, figure })
+                Result.Ok(Loaded { stem: who.stem.clone(), next: rika.renderer.NextModel { path: who.path.clone(), model }, figure, staged: move staged })
             }
-            .Err(why) => Result.Err("Não consegui usar \"${who.name}\": $why.")
+            .Err(why) => {
+                let message = if staged is .Some(st) { "Não consegui importar \"${st.source_name}\": $why. Nenhum arquivo foi salvo." } else { "Não consegui usar \"${who.name}\": $why." }
+                Result.Err(LoadError { message, staged: move staged })
+            }
         }
         let _ = l.ready.send(move answer)
         rika.Host.wake()

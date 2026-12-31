@@ -14,6 +14,7 @@ const ANSWER: str = "answer"
 /// What he asked for on it; the pet answers.
 pub enum Ask {
     Character(str)
+    Remove(str)
     Add
     Folder
     Big
@@ -31,6 +32,12 @@ const SMALL: rika.ui.TextStyle = rika.ui.TextStyle { size: 11.5, weight: 500.0 }
 const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 16.0, weight: 700.0, mono: true }
 
 @derive(Eq)
+pub struct ImportFeedback {
+    pub ok: bool = false
+    pub text: str = ""
+}
+
+@derive(Eq)
 pub struct CardData {
     pub connected: bool = false
     pub board: Option<rika.protocol.Board> = .None
@@ -39,6 +46,8 @@ pub struct CardData {
     pub characters: Vec<rika.characters.Character> = []
     /// The one showing, by its file name.
     pub character: str = ""
+    /// Inline feedback inside the expanded character picker.
+    pub import_feedback: Option<ImportFeedback> = .None
     /// Something went wrong, in one sentence.
     pub notice: Option<str> = .None
     /// The talk key belongs to another program.
@@ -98,6 +107,7 @@ pub fn CardState.show(mut s: CardState, move data: CardData) {
         s.answer.clear()
         s.in_answer = false
     }
+    if data.import_feedback != s.data.import_feedback && (data.import_feedback is .Some(_)) { s.choosing = true }
     s.data = move data
     s.dirty = true
 }
@@ -275,6 +285,25 @@ priv fn sections(s: CardState, board: rika.protocol.Board) -> Vec<rika.ui.El> {
     out
 }
 
+priv fn character_chip(c: rika.characters.Character, active: bool) -> rika.ui.El {
+    if c.bundled {
+        let fill = if active { rika.theme.WARN.alpha(0.12) } else { rika.theme.LINE }
+        let edge_color = if active { rika.theme.WARN.alpha(0.45) } else { rika.theme.LINE }
+        let ink = if active { rika.theme.WARN } else { rika.theme.ACCENT }
+        return rika.ui.row().px(10.0).py(5.0).most_w(CARD_WIDTH - 80.0).radius(2.0).filled(fill).border(1.0, edge_color).over(rika.theme.BACK).on_press("who:${c.stem}")
+            .child(rika.ui.text(c.name).style(NAME).color(ink).truncate())
+    }
+    let fill = if active { rika.theme.WARN.alpha(0.12) } else { rika.theme.LINE }
+    let edge_color = if active { rika.theme.WARN.alpha(0.45) } else { rika.theme.LINE }
+    let ink = if active { rika.theme.WARN } else { rika.theme.INK }
+    rika.ui.row().items_center().radius(2.0).filled(fill).border(1.0, edge_color)
+        .child(rika.ui.row().px(9.0).py(5.0).most_w(CARD_WIDTH - 110.0).radius(2.0).over(rika.theme.BACK).on_press("who:${c.stem}")
+            .child(rika.ui.text(c.name).style(NAME).color(ink).truncate()))
+        .child(rika.ui.el().size(1.0, 14.0).filled(rika.theme.MUTED.alpha(0.35)))
+        .child(rika.ui.row().px(6.0).py(5.0).center().radius(2.0).over(rika.theme.BACK).on_press("remove:${c.stem}")
+            .child(rika.ui.text("×").style(SMALL).color(rika.theme.MUTED)))
+}
+
 /// Folded, it is one line with her name.
 priv fn character_section(s: CardState) -> rika.ui.El {
     let name = ""
@@ -285,10 +314,20 @@ priv fn character_section(s: CardState) -> rika.ui.El {
             .child(rika.ui.text(name).style(NAME).color(rika.theme.INK).truncate().grows())
             .child(rika.ui.icon(if s.choosing { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing { return section }
-    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
-    for c in s.data.characters { list = list.child(small_button("who:${c.stem}", c.name, if c.stem == s.data.character { rika.theme.WARN } else { rika.theme.ACCENT })) }
-    list = list.child(small_button("who-add", "Adicionar arquivo .vrm…", rika.theme.INK)).child(small_button("who-folder", "Abrir pasta", rika.theme.INK))
-    section.child(list)
+    let body = rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0)
+    let chips = rika.ui.row().w_full().flex_wrap().apart(6.0)
+    for c in s.data.characters { chips = chips.child(character_chip(c, c.stem == s.data.character)) }
+    body = body.child(chips)
+    if s.data.import_feedback is .Some(fb) {
+        let tone = if fb.ok { rika.theme.GOOD } else { rika.theme.WARN }
+        body = body.child(
+            rika.ui.row().w_full().padding(8.0).apart(6.0).radius(3.0).filled(rika.theme.BACK).border(1.0, tone.alpha(0.55))
+                .child(rika.ui.text(fb.text).style(SMALL).color(tone).wrapped(4).grows()))
+    }
+    let actions = rika.ui.row().w_full().flex_wrap().apart(6.0)
+        .child(small_button("who-add", "Adicionar arquivo .vrm…", rika.theme.INK))
+        .child(small_button("who-folder", "Abrir pasta", rika.theme.INK))
+    section.child(body.child(actions))
 }
 
 priv fn view_of(s: CardState) -> rika.ui.El {
@@ -470,7 +509,8 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
         "link" => { if s.data.board is .Some(b) { if i < b.links.len() { asked.push(.Open(b.links[i].url.clone())) } } }
         "choose" => { s.choosing = !s.choosing }
-        "who" => asked.push(.Character(what[4..what.len()].clone()))
+        "who" => { if what.len() > 4 { asked.push(.Character(what[4..what.len()].clone())) } }
+        "remove" => { if what.len() > 7 { asked.push(.Remove(what[7..what.len()].clone())) } }
         "who-add" => asked.push(.Add)
         "who-folder" => asked.push(.Folder)
         "todo" => {
@@ -489,4 +529,60 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "retirar" => s.act(net, i, "retirar", .None)
         _ => {}
     }
+}
+
+priv fn collect_presses(e: rika.ui.El, mut out: Vec<str>) {
+    if e.press.len() > 0 { out.push(e.press.clone()) }
+    for kid in e.kids { collect_presses(kid, mut out) }
+}
+
+priv fn collect_texts(e: rika.ui.El, mut out: Vec<str>) {
+    if e.kind is .Text { out.push(e.words.clone()) }
+    for kid in e.kids { collect_texts(kid, mut out) }
+}
+
+test "character picker renders remove controls only on user chips and auto-expands on import feedback" {
+    let s = CardState {}
+    assert !s.choosing
+    let feedback_msg = "Não consegui importar \"broken.vrm\": o arquivo não tem um corpo humano. Nenhum arquivo foi salvo."
+    s.show(CardData {
+        characters: [
+            rika.characters.Character { stem: "neve", name: "Neve", own: "neve.vrm", path: "neve.vrm", bundled: true },
+            rika.characters.Character { stem: "carmim", name: "Carmim", own: "carmim.vrm", path: "carmim.vrm", bundled: true },
+            rika.characters.Character { stem: "hana", name: "Hana", own: "hana.vrm", path: "hana.vrm", bundled: false },
+            rika.characters.Character { stem: "neve-2", name: "Neve (2)", own: "neve-2.vrm", path: "neve-2.vrm", bundled: false },
+        ],
+        character: "neve",
+        import_feedback: .Some(ImportFeedback { ok: false, text: feedback_msg.clone() }),
+    })
+    assert s.choosing
+
+    let tree = view_of(s)
+    let presses: Vec<str> = []
+    let texts: Vec<str> = []
+    collect_presses(tree, mut presses)
+    collect_texts(tree, mut texts)
+
+    assert presses.contains("who:neve")
+    assert presses.contains("who:carmim")
+    assert !presses.contains("remove:neve")
+    assert !presses.contains("remove:carmim")
+    assert presses.contains("who:hana")
+    assert presses.contains("remove:hana")
+    assert presses.contains("who:neve-2")
+    assert presses.contains("remove:neve-2")
+    assert presses.contains("who-add")
+    assert presses.contains("who-folder")
+    assert texts.contains(feedback_msg)
+}
+
+test "pressing remove emits Ask.Remove with character stem" {
+    let s = CardState {}
+    let net = rika.companion.Link.new()
+    let asked: Vec<Ask> = []
+    s.press(net, "remove:neve-2", mut asked)
+    assert asked.len() == 1
+    let ok = match asked[0] { .Remove(stem) => stem == "neve-2", _ => false }
+    assert ok
+    rika.companion.Link.release(move net)
 }
