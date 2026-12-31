@@ -5,13 +5,14 @@
 //
 // AvatarSample_B gives the skeleton, face, body and shoes; AvatarSample_A gives the fair skin. The hair (neve/cabelo.mjs), the
 // outfit, the ornaments and the ears are made here, and every texture is repainted: flat colours, one shade, thin lines.
-import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
+import { add, clamp, cross, curve, dice, dot, finish, lerp, looseEnd, mix, mixSkins, mul, nearest, rgb, sheet, smooth, standing, sub, svg, unit } from "./pano.mjs";
 import { GOLDEN, JEWEL, METAL, RIBBON, VIOLET, box, cord, crystal, fold, gem, ink, line, onPart, pendant, piping, ribbonPaint, setting, softBow, steps, stroke } from "./enfeites.mjs";
-import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
-import { hair, hairPaint } from "./neve/cabelo.mjs";
+import { HANGING, axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as ringOn, spineZ } from "./medidas.mjs";
+import { SKULL, hair, hairPaint, onHead } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { cleavage, crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
+import { topHair } from "./topo.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -43,14 +44,6 @@ const springs = springsOf(B).filter((s) => s.name !== "Hair" && s.joints.every((
 
 
 // ---------------------------------------------------------------- generated geometry
-function mixSkins(list) {
-  const total = new Map();
-  for (const [skin, weight] of list) for (const [name, w] of skin) total.set(name, (total.get(name) ?? 0) + w * weight);
-  const top = [...total].sort((a, b) => b[1] - a[1]).slice(0, 4);
-  const sum = top.reduce((s, [, w]) => s + w, 0);
-  return top.map(([name, w]) => [name, w / sum]);
-}
-
 const body = partOf(B, /Body_00_SKIN/);
 const bodyPieces = pieces(body).sort((a, b) => b.pos.length - a.pos.length);
 const torso = bodyPieces[0];
@@ -93,13 +86,13 @@ const FACE = {
     hairs: [[0.02, 0.8, -3.4, 1.5, 2.6], [0.06, 1.8, -3.8, 1.5, 0.9], [0.12, 3.4, -3.2, 1.3], [0.20, 4.6, -1.6, 1.1], [0.86, 3.4, 2.6, 1.1], [0.93, 2.8, 4.2, 1.2]],
     fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#7d6f92", thick: 1.7, arch: 2.4, tilt: -2.2 },
+  brow: { colour: "#4b3e63", thick: 3.3, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
   mouthLine: { thick: 1.1, strokes: [[[-11.6, 12.9], [-7.8, 10.6], [-3.4, 9.8], [-0.1, 9.6]], [[0.1, 9.6], [3.4, 9.8], [7.8, 10.6], [11.6, 12.9]]] },
   fangs: [366],
   skin: { ink: "#4a3238", nose: 36.3, blush: { colour: "#f9a8a4", much: 0.40, at: [49, 42], size: [20, 15], spark: [52, 49.5] } },
 };
-const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
+const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
 {
   // Pointed ears: the ear islands sit in the corners of the face texture.
   const ear = (i) => { const [u, v] = face.skin.uv[i]; return (v < 0.076 || v > 0.44) && (u < 0.12 || u > 0.38) && abs(face.skin.pos[i][0]) > 0.055 && face.skin.pos[i][1] < 1.41; };
@@ -111,7 +104,8 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
     if (!ear(i)) return q;
     const pull = 0.82 * clamp((abs(q[0]) - reach + 0.030) / 0.018) * smooth(lerp(low, high, 0.3), lerp(low, high, 1.02), q[1]) ** 1.6;
     if (pull > 0.12) pointed.add(i);
-    const tip = [sign(q[0]) * (reach + 0.046), high + 0.016, -0.040];
+    // It points back along her hair, as in the sheets: pointed outwards it is a thorn when she is seen from the front.
+    const tip = [sign(q[0]) * (reach + 0.018), high + 0.018, -0.066];
     return q.map((x, k) => lerp(x, tip[k], pull));
   });
   // The official ear is a shell without a back: the pointed part gets one, just inside it.
@@ -271,35 +265,36 @@ const chainTheta = (c) => ((c + 0.5) / CHAINS) * 2 * PI;
 const isBack = (c) => cos(chainTheta(c)) < 0;
 const chainDrops = (c) => (isBack(c) ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
 const chainName = (c, k) => `${isBack(c) ? "Skirt" : "SkirtFront"}_${c}_${k}`;
-// The front turns with her thigh at the crease of the hip, and so it covers her lap when she sits.
 const follows = {};
-// At her sides it turns less, and falls over the outside of her thighs.
-for (const [s, x] of [["L", 0.068], ["R", -0.068]]) for (const [name, much] of [["Lap", 0.80], ["LapSide", 0.45]]) follows[bone(`${name}_${s}`, HIPS, [x, 0.925, 0.075])] = [`J_Bip_${s}_UpperLeg`, much];
+// Her outfits hang part of their hems from these, which turn with her thigh at the crease of the hip.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Lap_${s}`, HIPS, [x, 0.925, 0.075])] = [`J_Bip_${s}_UpperLeg`, 0.80];
 // The back hangs from her hips down to the seat and folds there, away from her. The pet turns a bone with one of these names back by half of
 // what the thigh of its side is lifted, so that two of them, one in the other, make a whole turn.
 const SEAT = 0.19;
 for (const names of [["Skirt_0_0", "Skirt_1_0"], ["Skirt_7_0", "Skirt_6_0"]]) names.forEach((name, k) => bone(name, k ? names[0] : HIPS, [names[0] === "Skirt_0_0" ? 0.07 : -0.07, WAIST_Y - SEAT, -0.075]));
-for (let c = 0; c < CHAINS; c++) {
-  const left = chainTheta(c) < PI;
-  const root = isBack(c) ? HIPS : `${cos(chainTheta(c)) > 0.5 ? "Lap" : "LapSide"}_${left ? "L" : "R"}`;
-  chainDrops(c).forEach((d, k) => bone(chainName(c, k), isBack(c) && k === 1 ? (left ? "Skirt_1_0" : "Skirt_6_0") : k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
-  const swinging = chainDrops(c).map((_, k) => k).slice(isBack(c) ? 1 : 0);
-  springs.push({
-    name: "Skirt",
-    colliderGroups: ["legs"],
-    joints: swinging.map((k, i, all) => (i === all.length - 1 ? { node: chainName(c, k) } : {
-      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, stiffness: 1.8, gravityPower: isBack(c) && k > 1 ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45,
-    })),
-  });
-}
 // Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
-// turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
+// turns with the thigh and the pet turns the inner one back, for its name: in full when the thigh is level, and what is left is a way of the length
+// between them; less at a step, and what is left turns the cloth at the crease of the hip as her knee takes it along.
 const OVER_KNEE = [0, -0.190 - LOWERED, -0.096];
 const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
   follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
   overKnee[s] = bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, OVER_KNEE));
+}
+for (let c = 0; c < CHAINS; c++) {
+  const left = chainTheta(c) < PI;
+  // The front chains hang whole from what goes over her knees.
+  const root = isBack(c) ? HIPS : overKnee[left ? "L" : "R"];
+  chainDrops(c).forEach((d, k) => bone(chainName(c, k), isBack(c) && k === 1 ? (left ? "Skirt_1_0" : "Skirt_6_0") : k ? chainName(c, k - 1) : root, skirtPoint(chainTheta(c), d, 0.01)));
+  const swinging = chainDrops(c).map((_, k) => k).slice(isBack(c) ? 1 : 0);
+  springs.push({
+    name: "Skirt",
+    colliderGroups: ["legs"],
+    joints: swinging.map((k, i, all) => (i === all.length - 1 ? { node: chainName(c, k) } : {
+      node: chainName(c, k), hitRadius: isBack(c) && k > 1 ? 0.055 : 0.02, ...HANGING,
+    })),
+  });
 }
 const heldAt = new Map();
 /** The skin of the corset at a place on the waist: the belt has it, and all that begins under the belt. */
@@ -328,10 +323,8 @@ function skirtSkin(theta, d, lap = true) {
   const front = lap ? smooth(-0.80, 0, cos(theta)) : 0;
   if (!front) return swings;
   const carried = min(1, max(0, d - 0.045) / 0.16);
-  const left = smooth(-0.55, 0.55, sin(theta));
   const hips = smooth(0.03, 0.07, d);
-  const sway = 0.2 * smooth(0.12, 0.22, d);
-  const over = mixSkins([[held, (1 - carried) * (1 - hips) + 1e-6], [[[HIPS, 1]], (1 - carried) * hips], [[[overKnee.L, left], [overKnee.R, 1 - left]], carried * (1 - sway)], [swings, carried * sway]]);
+  const over = mixSkins([[held, (1 - carried) * (1 - hips) + 1e-6], [[[HIPS, 1]], (1 - carried) * hips], [swings, carried]]);
   return front === 1 ? over : mixSkins([[over, front], [swings, 1 - front]]);
 }
 const fromAxis = (p) => [p[0], 0, p[2]];
@@ -356,7 +349,7 @@ const ring = (columns, rows, length, extra, wave) => sheet(columns, rows, (u, v)
   return { pos: skirtPoint(theta, d, extra(d) + wave(u, v, d)), skin: skirtSkin(theta, d) };
 }, fromAxis);
 // The hem is higher in front, and goes up and down in slow waves that never repeat.
-const skirtLength = (theta) => 0.303 + 0.008 * sin(theta - 0.25) - 0.033 * cos(theta) + 0.0035 * sin(theta * 5 + 0.6) + 0.0025 * sin(theta * 8 + 2);
+const skirtLength = (theta) => 0.303 + 0.008 * sin(theta - 0.25) - 0.033 * cos(theta) + 0.030 * max(0, cos(theta)) + 0.0035 * sin(theta * 5 + 0.6) + 0.0025 * sin(theta * 8 + 2);
 const pleatedLength = (theta, u) => {
   const [k, f] = pleatAt(u);
   return skirtLength(theta) + lerp(pleatDrop[k], pleatDrop[(k + 1) % PLEATS], smooth(0.75, 1, f));
@@ -401,7 +394,7 @@ const wings = [1, -1].map((side) => {
   bones.get(fold).turn = turn;
   const drops = [0.24, 0.40, 0.58, 0.76];
   const names = drops.map((d, k) => bone(`Tail_${s}_${k}`, k ? `Tail_${s}_${k - 1}` : fold, on(0.78, d)));
-  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: k ? 0.055 : 0.02, stiffness: 1.8, gravityPower: k ? 0.45 : 0.12, gravityDir: [0, -1, 0], dragForce: 0.45 })) });
+  springs.push({ name: "Skirt", colliderGroups: ["legs"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: k ? 0.055 : 0.02, ...HANGING })) });
   return (d) => { const k = min(names.length - 2, max(0, drops.findLastIndex((at) => d >= at))); const t = min(1, max(0, (d - drops[k]) / (drops[k + 1] - drops[k]))); const next = k < names.length - 2 ? 0.5 * smooth(0.5, 1, t) : 0; const before = k ? 0.5 * (1 - smooth(0, 0.5, t)) : 0; return [[names[k], 1 - next - before], ...(next ? [[names[k + 1], next]] : []), ...(before ? [[names[k - 1], before]] : [])]; };
 });
 const tailSkin = (theta, d) => {
@@ -769,7 +762,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     ${cleavage("#f0b09c", "#dd8d79")}
-    ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
+    ${stocking(1)}${stocking(-1)}${kneeShade(NAVY.shade)}${garter(0)}${garter(1554)}
     ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
 }
 
@@ -960,6 +953,7 @@ const shared = {
   iris: material("Iris", "eyes", { alpha: "BLEND", twoSided: false, shade: "#ffffff", queue: -2 }),
   shine: material("EyeHighlight", "eyes", { alpha: "BLEND", shade: "#ffffff", queue: -1 }),
   whites: material("EyeWhites", "lines", { twoSided: false, shade: "#d9d0ea", made: "eye" }),
+  toon: material("Toon", "toon", { made: "lash", alpha: "BLEND", shade: "#ffffff" }),
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
   face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
@@ -992,6 +986,7 @@ const shared = {
   hairLilac: material("HairLilac", "hair", { ...HAIR, shade: "#d2cbe4", outline: 0.0005, outlineColour: "#8d83ac" }),
   plait: material("Plait", "plait", { ...HAIR, light: undefined }),
   hairBack: material("HairBack", "hair", { ...HAIR, outlineColour: "#7a7098" }),
+  hairLining: material("HairLining", "hair", { ...HAIR, outlineColour: "#7a7098", behind: 0.030 }),
 };
 // Skin that clothes always cover is left out, with a margin at the edges, so that it can never show through.
 const covers = ([x, y, z]) => {
@@ -1014,23 +1009,24 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"),
-    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear(face.mouth, "mouth"),
-    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"),
+    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth, face.under], "mouth"),
+    ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(toon, "toon"),
   ] },
   { name: "Body", parts: [
     ...wear(crop(subset(visibleBody, (tri) => !inTights(tri)), BODY_CROP), "body"), ...wear(crop(subset(visibleBody, inTights), BODY_CROP), "tights"), ...wear(bodice, "bodice"), ...wear(corset, "corset"), ...wear(collar, "collar"), ...wear(frillSkirt, "frillSkirt"), ...wear(whiteSkirt, "whiteSkirt"),
     ...wear(tailOuter, "tail"), ...wear(tailInner, "lining"), ...wear(belt, "belt"), ...wear(sleeves.map((s) => s.outer), "sleeves"), ...wear(sleeves.flatMap((s) => [s.lining, s.closing]), "sleeveLining"), ...wear(sleeves.map((s) => s.shadow), "wrist"), ...wear(shoes, "shoes"),
     ...wear(sleeves.map((s) => s.veil), "veil"), ...wear(shafts, "shaft"), ...wear(small, "small"), ...wear(petals, "petals"), ...wear(gold, "gold"), ...wear(gems, "gems"),
   ] },
-  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
+  { name: "Hair", parts: [...wear(locks.curtain, "fringe"), ...wear(locks.front, "hairFront"), ...wear(locks.inner, "hairLilac"), ...wear(locks.lining, "hairLining"), ...wear(plaits, "plait"), ...wear(hairGold, "hairGold"), ...wear(snow, "snow"), ...wear(hairGems, "hairGems"), ...wear(locks.back, "hairBack")] },
   // Her chest as it is under the clothes, for the outfits that are cut on it. Nothing draws it.
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
+topHair({ bones, springs, head: HEAD, onHead: (theta, y) => { const p = onHead(theta, Math.asin(clamp((y - SKULL[1]) / 0.127)), 0.006); return [p[0], y, p[2]]; }, heights: [1.516, 1.472, 1.424, 1.372], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair_|(A_)?J_Sec_Hair|Ribbon_(Bow|Flower))/.test(name) });
 const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.024, spread: 0.006, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
-const head = crown({ high: 0.8, wide: 0.93, size: 0.94 });
+const head = crown({ high: 0.83, wide: 0.95, size: 0.94, full: 0.026, under: 1.385 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
-for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^Ribbon_(Bow|Flower)/.test(name) || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
+for (const [name, b] of bones) if (/^(Hair|(A_)?J_Sec_Hair)/.test(name) || /^Ribbon_(Bow|Flower)/.test(name) || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, { form, name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });

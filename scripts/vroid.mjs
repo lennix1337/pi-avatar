@@ -191,12 +191,13 @@ export const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v
  * `airy`: lace, that throws no shade: its edge would tear the shade of the hem it hangs from.
  * `soft`: over how many millimetres the edge of a shade on it is smoothed.
  * `clear`: for hair, that its see-through tips show her face and nothing else.
+ * `behind`: for the lining of hair, how many metres further from us it is taken to be, so that it never comes through what covers it.
  * `light`: a picture, black where there is nothing, of the light on hair; it shows where the key light reaches and fades to the sides.
  */
-export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, airy, soft, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
+export const materials = (texture) => function material(name, map, { alpha = "MASK", tint = "#ffffff", shade = "#d9d0ea", twoSided = true, outline = 0, outlineColour = "#3d2f63", outlineMap, normal, made, clear, behind, airy, soft, light, moods, queue = 0, shift = -0.05, toony = 0.6 } = {}) {
   return {
     name,
-    ...((made || airy || soft) && { extras: { ...(made && { made }), ...(soft && { soft }), ...(clear && { clear }), ...(airy && { airy: 1 }) } }),
+    ...((made || airy || soft) && { extras: { ...(made && { made }), ...(soft && { soft }), ...(clear && { clear }), ...(behind && { behind }), ...(airy && { airy: 1 }) } }),
     ...((light ?? moods) && { emissiveTexture: texture(light ?? moods) }),
     alphaMode: alpha,
     ...(alpha === "MASK" && { alphaCutoff: 0.5 }),

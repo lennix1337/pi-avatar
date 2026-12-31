@@ -159,6 +159,8 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
     s.preview_motion = true
     if kind == "walk" { s.pet.set_forced_behavior(.ForceWalk) }
     if kind == "gesture" { if rika.protocol.parse_line("{\"t\":\"gesture\",\"name\":\"$name\"}", w.lib) is .Some(g) { s.conv.handle(g) } }
+    // `toon`: one of the drawn faces, by its name.
+    if kind == "toon" { for i in 0..9u64 { if rika.toon.NAMES[i] == name { s.blender.toon.show(i, 60.0) } } }
     let speaks = kind == "lip" || kind == "talk"
     if speaks || kind == "listen" || kind == "think" {
         if rika.protocol.EmotionKind.from_name(name) is .Some(e) { s.conv.handle(.Emotion { kind: e, intensity: 1.0 }) }
@@ -326,6 +328,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                             s.pet.move_drag(x + rika.live.number(p, 1, 0).to_f32(), y - 150.0 + rika.live.number(p, 2, 0).to_f32())
                         }
                         else if what.starts_with("comes down ") { s.pet.comes_down = what[11..what.len()].clone() }
+                        else if what.starts_with("toon ") { for k in 0..9u64 { if what.ends_with(rika.toon.NAMES[k]) { s.blender.toon.show(k, 1.8) } } }
                         else if what == "drop" { s.drag_active = false; s.pet.end_drag_with_candidates([]) }
                         else if what == "busy typing" { s.typed_at = now.to_f64() }
                         else if what.starts_with("busy ") { s.told.busy = if what == "busy call" { "call" } else { "full" } }

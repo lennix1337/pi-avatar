@@ -60,7 +60,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The outline is a single arc, from cheek to chin, with no corner and no straight stretch. A corner at the cheek with a straight line to the chin reads as a skull.
 - Very wide round eyes and a big white highlight also turn into a doll.
 - From the eye to the top of the hair is 1.95 times the distance between the pupils. Above that, the forehead becomes a wall. `crown(...)`, in `scripts/figura.mjs`, makes this adjustment.
-- The open mouth has a closed outline, teeth on top, a dark back and a tongue below (`mouthOf`, in `scripts/rosto.mjs`). In joy it takes up a quarter of the face.
+- The mouth is a drawing that lies on her face (`scripts/boca.mjs`): one closed line, teeth on top, a dark back and a tongue below. Her own lips stay shut under it. A mouth that is a hole in the mesh drags the cheeks, and they fold: the folds show as cracks around it. Each shape is five numbers: width, corners, middle, opening, how square.
 - At the size in use, only the iris color, the lash line and the mouth line survive. The shader reinforces all three.
 - The eyes sit in the lower half of the head.
 - The iris is tall and small in its white, about half of the eye's width; the upper lid cuts it and the lower lid almost touches it. A larger one is a doll's.
@@ -73,9 +73,19 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The blush is wide and faint, with two or three thin strokes.
 
 ### Expression
+- Her face is where every feeling comes from, so each one must be read in a second, without its name. Test it blind (`docs/judge.md`).
+- What says what: the mouth carries joy, the brow carries sadness and anger, the size of the iris carries fright and fury, the lower lid carries contentment. Move all of them or the face stays calm with a detail on it.
+- **A strong face is her own face taken further, never a drawing put over it** (`toons` in `poses.json`). The eye opens a third more and gets a line below, the iris shrinks to a point or goes, the mouth is half as large again and lopsided. Lashes, brows and line stay hers. Round white eyes and thick arrows pasted on her are a sticker, whatever their quality.
+- A fright or a rage also darkens her face from her fringe down: `gloom` above 1. A fright is violet, fades above her eyes and has thin strokes in it (`TON_Gloom`); a rage is red (`blush` above 1 too) and ends on a hard edge under her eyes. It ties the marks to her face.
+- An open mouth moves her jaw: down with a scream, wide with clenched teeth (`JAW` in `boca.mjs`). It narrows with her jaw, or its corners hang in the air when she turns. Look at every strong face from the side too.
+- A mark has its own part of the picture, no larger than itself (`BOXES` in `toon.mjs`): a line softer than those of her face is a sticker.
+- She cries with her eyes: large lights that run together in the iris, brows up at the nose, a square mouth that trembles. The water runs over her lower lid with no line between it and her eye, in one long round tear and a short one. A band down her cheeks, and drops that float on them, were tried: both look glued on.
+- Each strong feeling has a mouth of its own (`Cry`, `Gape`, `Teeth`, `Wave`, `Cat` in `boca.mjs`). The same mouth twice makes two feelings one.
+- Marks help and do not act: tears, a drop, a vein, a flush, a star in the iris (`scripts/toon.mjs`). Large enough to read, with the colour of her line, over the hair where they fall on it.
+- It comes in on one frame, a little too large, and leaves on one frame. It stays about a second and a half, and it is rare (`toon.blood`): seen every minute, it is worth nothing.
+- A brow bends as one curve and the fold of the lid goes with the lashes (`oneCurve`). The sample moves them a piece at a time.
 - In sadness, the outer corner of the eye drops and the brow rises near the nose. In anger it is the opposite. The VRoid base barely does this: the shapes are in `acting`, in `scripts/rosto.mjs`.
 - The head lowers only a little: from above you see only hair.
-- The brow and the eyelid say almost everything. The mouth changes little, except in joy and fright.
 - The face has color: it blushes with shame, joy and affection; the shadow comes down from the forehead in anger and seriousness. These are the `blush` and `gloom` of each emotion in `poses.json`, painted in the face's `moods` image.
 - The color arrives more slowly than the gaze.
 
@@ -86,6 +96,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The knee is at three tenths of her height, so that thigh and shin are about as long. The VRoid sample has it at a third. `LOWERED` in `scripts/juntas.mjs` lowers bones, mesh and clothes together; then run `build-anim.mjs` and `build-roupas.mjs`.
 - She is about seven heads tall. `size` in `crown(...)` makes the head smaller, hair and expressions included.
 - Seated, the cloth goes with the thigh to the knee (`OVER_KNEE` in `build-neve.mjs`). A knee higher than her hip tips it up by half as much (`LEVEL` in `blood-pet/rika/model.blood`).
+- A skirt has weight: it keeps part of the shape it was drawn with and hangs the rest of the way (`HANGING` in `scripts/medidas.mjs`). Down her front too the cloth is on spring chains, which hang from the bone over her knee. That bone goes with the thigh little at a step and in full once it is level; the fold behind moves only when both thighs are up (`Goes` in `model.blood`). Judge cloth in motion with the `film` scene: a still frame shows it already at rest.
 
 - From the side, the forehead, the tip of the nose and the chin are almost in a straight line, with the mouth inside it. `depth` in `scripts/rosto.mjs` handles the depth. If you change only the front, a muzzle appears when she looks up.
 - Check the jaw in five views: front, three quarters, profile, head lowered and head raised.
@@ -100,13 +111,14 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - Her head is as round as her face and the hair on it, measured in 128 directions. The whole arm is kept out of it, upper arm and elbow too, and the neck gives 40% of the way.
 - A collar that stands has bones of its own (`Collar_*`, `standing` in `scripts/pano.mjs`): cloth pinned to her neck goes through her jaw as soon as she turns.
 - Several things shut her eyes at once: a smile, the eyes of joy, a blink, a gesture. Each brings the lid all the way down, so their sum is held at one (`shut_once` in `poses.blood`).
-- A wide sleeve is cloth, not a bell. Its strands (`Sleeve_*`) go around the mouth, tied to each other; they fall and hit the arm (`springs.blood`). Each strand stays on its own side of the hand, or a bent wrist cuts through the cloth. A bell pinned to one bone merges one sleeve into the other. The lining closes around the arm near the mouth. So with a bent arm, what is behind (the sleeve itself, a lock) does not show inside it.
+- A wide sleeve is cloth, not a bell. Its strands (`Sleeve_*`) go around the mouth, tied to each other; they fall and hit the arm (`springs.blood`). Each strand stays on its own side of the hand, or a bent wrist cuts through the cloth. The strands also lie on what else she wears, and two sleeves that meet lie flat on the face between the arms, so that neither goes into the other. A bell pinned to one bone merges one sleeve into the other. The lining closes around the arm near the mouth. So with a bent arm, what is behind (the sleeve itself, a lock) does not show inside it.
 - Compare the whole outline, overlaid on the sheet, never a single width. These are half width by height below the eyes, all in pupil distances: 0.50 → 0.78; 0.62 → 0.73; 0.72 → 0.65; 0.86 → 0.49; 0.94 → 0.38; 1.02 → 0.25; 1.10 → 0.08; the chin ends at 1.14. Five percent narrower all around already looks like bone. `cheeks` in each `build-*.mjs` shapes the curve: near 1 or above, because the base model is already round.
 - The arm is not a tube and is never the same on both sides. Its sheet is in `ARM`, in `scripts/braco.mjs`: how far it measures up, down, forward and back at each height.
   - A full shoulder that ends higher on the outside; thinner just before the elbow.
   - A forearm thickest a palm below the elbow, higher on the thumb side; a flattened wrist, 0.7 of the thickest part.
   - The skin takes this shape, and the sleeve states only how much room it leaves around it. Change the arm in the sheet, never in the sleeve.
-- A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_elbows` in `blood-pet/rika/rig.blood`).
+- A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_joints` in `blood-pet/rika/rig.blood`).
+- A bent knee is the same: thigh and shin are two straight lines, and the kneecap is the corner in front. Behind, thigh and calf cross in a tight crease and keep their fill (`jointed` in `scripts/juntas.mjs`). Straight, the kneecap stands a little ahead (`figure`). Her tights keep a shadow under it and one in the fold (`kneeShade`).
 - The clips have 30 frames per second, and the screen shows more. `Clip.at` (in the panel, `Curva`) runs a curve through them; with straight lines, the speed changes in steps and she shakes.
 - Motion limits belong to the engine, measured on the model, never to the animation. The thigh rises up to the waist of the skirt she wears (`Shape.lap`). Past that, the hip goes higher and the feet stay where they are (`Shape.crouch`). An outfit change measures again.
 - Hanging from his hand, she is not a plank: the body is one pendulum, the legs are another, hinged at the hip, and the head tries to stay upright.
@@ -116,7 +128,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - Arm bent behind the head: the hand goes to the top of the head, not to the nape. With the wrist at shoulder height, the two bones overlap and become a flipper.
 - The panel follows the same rules in `web/src/solido.js`, the clothing ones in `web/src/medida.js` and the movement of the small creatures in `web/src/bichinho.js` and `web/src/bichopose.js`. If you change a number in the pet, change it there too.
 - In a one-handed gesture, the other hand stays where it was: the clip does not carry that arm (`unused` in `scripts/anim/act.mjs`). Passing in front of the body, the forearm opens to the side; pointed at the viewer, it disappears behind the hand (`seen`).
-- Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the tip outward at the elbow. Every mesh goes through `jointed`, and the elbow bends only forward.
+- Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the corner outward at both. Every mesh goes through `jointed`, and the elbow bends only forward.
 
 ### Small creatures
 - They are drawn by the same light, line and shade as she is, from models of their own (`scripts/build-familiars.mjs`). A flat drawing beside her looks like a sticker.
@@ -133,6 +145,9 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 
 ### Hair
 - First the big shape, then 5 to 9 medium locks that turn in an S, and finally a few thin loose ones.
+- **The back is one mass.** Its broad locks swing as one wave that travels across her, and are cut short of their ends; about thirty small ones that leave it low down make the hem, each at its own height. Few locks that taper from the shoulders are arms, not hair.
+- **It falls from the back of her head like a plumb line** and rests on her shoulder blades, on what she wears at her waist and on her skirt: 3 to 6 cm from the cloth, never drawn as a cone that opens behind her.
+- **Volume** sits beside her jaw (`full` in `crown`, `scripts/figura.mjs`), not on top of her head: more there makes her look big-headed.
 - A lock starts thin, fattens and ends in a point. Unequal widths, tips at different heights.
 - The inner layer is darker and more saturated.
 - Neighboring locks overlap up to the middle and separate only near the tip: the line rises from the gap and dies there.
@@ -151,7 +166,11 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 #### In motion
 A big game simulates hair strand by strand, and that alone costs more than 9 ms per frame. Here a few locks are simulated and many follow them (`blood-pet/rika/springs.blood`; in the panel, `web/src/cabelo.js`):
 - **A lock keeps the drawn curve** (`DRAWN`): each joint aims for the place where it was drawn, not only at the previous joint. Without this, the tip first goes the opposite way.
-- **A lowered head does not bend the hair:** it follows where she looks, not how much she tilts. The back hair lies on her back.
+- **Nothing is a helmet.** The hair on her skull has bones too (`topHair` in `scripts/topo.mjs`, group `HairTop`): twelve short locks around her head, that slide around it and carry the long ones. Each lock of the fringe goes as one, at a pace of its own: that opens the fringe when she moves and closes it when she stops.
+- **A lock bends in one curve.** The weights along a chain are a quadratic spline (`strand` in `scripts/pano.mjs`), and the rows of its mesh are a few millimetres apart. Weights that go in a straight line from bone to bone fold it at each joint.
+- **A lowered head does not bend the hair:** it follows where she looks, not how much she tilts. The back hair hangs plumb and her back stops it; only when she bows low does it go with her back (`LIES`).
+- **What lies on her obeys her body** as the engine measured it with clothes on, not the balls in the file, which are wider than she is.
+- **The lining has its own material** (`behind`): it is drawn a little further away than it is, so that it never comes through the locks over it when they swing apart.
 - **The back locks hold on** to their neighbors (`HairBack`): near the head they move like a sheet, at the tips they spread.
 - **Each back bone has one that arrives later** (`_late`, by 45 to 130 ms). A lock that weighs more on it lags more: still, the hair is one mass; in motion, it splits into strands. Whoever does not know these bones sees all the hair move together.
 - **A wide sleeve pushes the hair:** the engine measures the mouth of the sleeve where it hangs, and the lock passes outside it.

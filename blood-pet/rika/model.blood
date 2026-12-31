@@ -114,9 +114,14 @@ pub enum ConstraintKind {
 @derive(Copy)
 pub struct NodeConstraint { pub destination: u32, pub source: u32, pub weight: f32, pub kind: ConstraintKind }
 
+/// What a skirt bone goes by: its thigh; that thigh, little at a step and in full once it is level; or the same of the lower of the two, which is
+/// how far she sits.
+@derive(Copy)
+pub enum Goes { Thigh, Knee, Seat }
+
 /// A skirt bone, the thigh it hangs from and how much of its lift it takes back.
 @derive(Copy)
-pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32 }
+pub struct Skirt { pub node: u32, pub right: bool, pub fall: f32, pub goes: Goes }
 
 pub struct VrmModel {
     pub parts: Vec<VrmPart>
@@ -148,8 +153,8 @@ pub struct VrmModel {
     /// By their place in `rika.FACES`.
     pub expressions: Vec<Vec<ExpressionBind>>
     pub constraints: Vec<NodeConstraint>
-    /// The bones at the point of each elbow, left and right.
-    pub elbows: [u32; 2] = [rika.NONE; 2]
+    /// The bones at the point of each elbow and in front of each knee: left arm, right arm, left leg, right leg.
+    pub corners: [u32; 4] = [rika.NONE; 4]
     /// Her own file, without what she wears.
     pub own: str = ""
     /// The bones by their names in the file, for clothes that were made on someone else.
@@ -319,19 +324,28 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
 
     let wide = if outfit { LAP_FALL } else { WIDE_SKIRT_FALL }
     let skirt: Vec<Skirt> = []
-    let elbows: [u32; 2] = [rika.NONE; 2]
+    let corners: [u32; 4] = [rika.NONE; 4]
     for i in 0..count {
         let .Some(v) = g.one("nodes", i) else { break }
-        let (right, fall): (bool, f32) = match rika.name_of(v, "name") {
-            "J_Sec_L_SkirtFront_01" | "J_Sec_L_SkirtSide_01" => (false, SKIRT_FALL)
-            "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL)
-            "Skirt_0_0" | "Skirt_1_0" => (false, wide)
-            "Skirt_6_0" | "Skirt_7_0" => (true, wide)
-            "ElbowTip_L" => { elbows[0] = i.to_u32(); continue }
-            "ElbowTip_R" => { elbows[1] = i.to_u32(); continue }
+        let (right, fall, goes): (bool, f32, Goes) = match rika.name_of(v, "name") {
+            // Over the knees of her dresses, against the bone that follows the thigh.
+            "J_Sec_L_SkirtFront_01" => (false, SKIRT_FALL, .Knee)
+            "J_Sec_R_SkirtFront_01" => (true, SKIRT_FALL, .Knee)
+            // The same in her outfits, whose front goes with each thigh.
+            "LapWay_L" => (false, SKIRT_FALL, .Thigh)
+            "LapWay_R" => (true, SKIRT_FALL, .Thigh)
+            // Behind, the bones that fold her dress on the seat; in an outfit the first four are in front.
+            "J_Sec_L_SkirtSide_01" => (false, SKIRT_FALL, .Seat)
+            "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL, .Seat)
+            "Skirt_0_0" | "Skirt_1_0" => (false, wide, if outfit { .Thigh } else { .Seat })
+            "Skirt_6_0" | "Skirt_7_0" => (true, wide, if outfit { .Thigh } else { .Seat })
+            "ElbowTip_L" => { corners[0] = i.to_u32(); continue }
+            "ElbowTip_R" => { corners[1] = i.to_u32(); continue }
+            "KneeTip_L" => { corners[2] = i.to_u32(); continue }
+            "KneeTip_R" => { corners[3] = i.to_u32(); continue }
             _ => continue
         }
-        skirt.push(Skirt { node: i.to_u32(), right, fall })
+        skirt.push(Skirt { node: i.to_u32(), right, fall, goes })
     }
     let hair = if rika.list(g.doc, "extensions", "VRMC_springBone") is .Some(s) { rika.Springs.read(s, nodes) } else { rika.Springs {} }
     let expressions = faces_of(g, vrm, count)
@@ -454,7 +468,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         bones
         expressions
         constraints
-        elbows
+        corners
         names
         form
         skin: skin_of
@@ -565,7 +579,7 @@ priv fn target_names(v: std.json.Value) -> Vec<str> {
 
 priv fn faces_of(g: rika.Glb, vrm: std.json.Value, count: u64) -> Vec<Vec<ExpressionBind>> {
     let out: Vec<Vec<ExpressionBind>> = []
-    for f in 0..34u64 {
+    for f in 0..56u64 {
         let binds: Vec<ExpressionBind> = []
         if rika.list(vrm, "expressions", "preset") is .Some(presets) {
             if presets.get_view(rika.FACES[f]) is .Some(e) {
@@ -586,7 +600,7 @@ priv fn faces_of(g: rika.Glb, vrm: std.json.Value, count: u64) -> Vec<Vec<Expres
         if names.is_empty() {
             if mesh.get_view("primitives") is .Some(prims) { if prims.at_view(0) is .Some(p) { names = target_names(p) } }
         }
-        for f in FIRST_FEATURE..34 {
+        for f in FIRST_FEATURE..56 {
             for k in 0..names.len() {
                 if names[k].ends_with("Fcl_${rika.FACES[f]}") {
                     out[f].push(ExpressionBind { node: i.to_u32(), morph: k, weight: 1.0 })
@@ -617,7 +631,7 @@ priv fn kind_of(m: std.json.Value) -> u32 {
 }
 
 priv fn material(m: std.json.Value) -> VrmMaterial {
-    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0, ink: [0.0; 4], kind: kind_of(m), spare: [if m.get_view("extras") is .Some(e) { rika.real(e, "clear", 0.0) } else { 0.0 }, if m.get_view("extras") is .Some(e) { rika.real(e, "airy", 0.0) } else { 0.0 }, if m.get_view("extras") is .Some(e) { rika.real(e, "soft", 1.0) } else { 1.0 }] }
+    let u = Material { base_color: [1.0, 1.0, 1.0, 1.0], shade_color: [0.85, 0.85, 0.9, 1.0], emissive: [0.0, 0.0, 0.0, 1.0], shading_toony: 0.9, shading_shift: -0.05, has_emissive_tex: 0, alpha_cutoff: 0.0, ink: [0.0; 4], kind: kind_of(m), spare: [if m.get_view("extras") is .Some(e) { rika.real(e, "clear", 0.0) } else { 0.0 }, if m.get_view("extras") is .Some(e) { rika.real(e, "behind", rika.real(e, "airy", 0.0)) } else { 0.0 }, if m.get_view("extras") is .Some(e) { rika.real(e, "soft", 1.0) } else { 1.0 }] }
     let base: Option<u64> = .None
     if m.get_view("pbrMetallicRoughness") is .Some(p) {
         if p.get_view("baseColorFactor") is .Some(c) { if c.len() == 4 { u.base_color = [rika.item(c, 0), rika.item(c, 1), rika.item(c, 2), rika.item(c, 3)] } }
@@ -809,7 +823,7 @@ pub fn VrmModel.apply_morphs(m: VrmModel, part: u64, weights: rika.Face, mut out
     let p: view VrmPart = m.parts[part]
     out.clear()
     out.append_copy(p.vertices)
-    for f in 0..34u64 {
+    for f in 0..56u64 {
         let w = weights.w[f]
         if w <= 0.0001 { continue }
         for b in m.expressions[f] {

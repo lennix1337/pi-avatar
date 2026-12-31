@@ -14,9 +14,11 @@ const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`)
 const LINHA = `vec3 rumo = normalize(mvPosition.xyz); float vem = 0.;
   #ifdef OUTLINE
     mvPosition.xyz += normalize(normalMatrix * objectNormal) * max(outlineWidthFactor, 1.1 * ponto * gl_Position.w / projectionMatrix[1].y);
-    gl_Position = projectionMatrix * mvPosition; vem = FEITO == FACE ? .012 : 0.;
+    gl_Position = projectionMatrix * mvPosition; vem = FEITO == FACE ? .012 : ATRAS;
   #elif defined(ATRAVES)
     vem = -.035;
+  #else
+    vem = ATRAS;
   #endif
   if (vem != 0.) { vec4 la = projectionMatrix * vec4(mvPosition.xyz + rumo * vem, 1.); gl_Position.z = la.z / la.w * gl_Position.w; }
 `;
@@ -51,8 +53,11 @@ const TINTA = `
     else if (luz > 0.) luz = min(luz, chega(vMundo + n * (FEITO == HAIR && LIVRE > 0. ? .014 : .004) + luzVem * .002));
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
-      clara = mix(clara, clara * vec3(1., .52, .5), figura.r * humor.x); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * .75);
-      luz = min(luz, 1. - .75 * smoothstep(0., 1., figura.g * humor.y * 1.25));
+      clara = mix(clara, clara * vec3(1., .52, .5), figura.r * min(humor.x, 1.)); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * step(humor.x, 1.) * .75);
+      luz = min(luz, 1. - .75 * smoothstep(0., 1., figura.g * min(humor.y, 1.) * 1.25));
+      // A strong feeling is a flat shade with an edge: violet for a fright, red where she also burns.
+      float forte = clamp(humor.y - 1., 0., 1.) * smoothstep(.02, mix(.75, .05, clamp(humor.x - 1., 0., 1.)), figura.g);
+      clara = mix(clara, clara * mix(vec3(.56, .58, .92), vec3(.93, .5, .48), clamp(humor.x - 1., 0., 1.)), forte); luz = mix(luz, 1., forte);
     #endif
     vec3 escura = clara * shadeColorFactor;
     // Na beira da sombra, o sangue aparece sob a pele.
@@ -93,7 +98,7 @@ export function criarLuz(luz) {
   /** Duas malhas podem ter o mesmo material: ele aprende uma vez só. */
   function pintar(m, feito, mais) {
     if ('FEITO' in m.defines) return;
-    Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito), LIVRE: (m.userData.clear ?? 0).toFixed(3) }, mais);
+    Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito), LIVRE: (m.userData.clear ?? 0).toFixed(3), ATRAS: (m.userData.behind ?? 0).toFixed(3) }, mais);
     m.vertexShader = DECLARA + m.vertexShader.replace(/#ifdef OUTLINE\s[\s\S]*?magic\s+#endif/, LINHA).replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vMundo = (modelMatrix * vec4(transformed, 1.)).xyz;');
     m.fragmentShader = DECLARA + m.fragmentShader.replace('// == main procedure', `${SOMBRA}// == main procedure`).replace(/\/\/ #include <emissivemap_fragment>[\s\S]*(?=#ifdef OPAQUE)/, TINTA);
     m.shadowSide = 2; m.needsUpdate = true;
@@ -108,7 +113,7 @@ export function criarLuz(luz) {
         if (feito === 'lash' || feito === 'eye') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 2; pintar(outra.material, feito, feito === 'lash' ? { ATRAVES: '' } : undefined); o.parent.add(outra); }
         for (const m of todos) pintar(m, feito);
         if (feito === 'hair' && todos[0].transparent) o.renderOrder = 1; // a franja clara: depois dos olhos, antes da sobrancelha
-        o.castShadow = !todos[0].transparent && !todos[0].userData.airy; if (feito === 'face') o.customDepthMaterial = recuado;
+        o.castShadow = !todos[0].transparent && !todos[0].userData.airy && !todos[0].userData.behind; if (feito === 'face') o.customDepthMaterial = recuado;
         // A linha não faz sombra: a vez dela no mapa passa em branco.
         o.onBeforeShadow = (...[, , , , malha, , grupo]) => { if (grupo?.materialIndex) malha.setDrawRange(0, 0); }; o.onAfterShadow = (...[, , , , malha]) => malha.setDrawRange(0, Infinity);
       }

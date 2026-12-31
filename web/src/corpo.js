@@ -7,6 +7,7 @@ import { envolver, ossosDoAbraco } from './abraco.js';
 import { chaves, criarAderecos } from './aderecos.js';
 import { criarBichinho } from './bichinho.js';
 import { criarCabelo } from './cabelo.js';
+import { FORTES, criarCaras } from './caras.js';
 import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js';
 import { criarLuz } from './luz.js';
 import { criarMagia } from './magia.js';
@@ -20,7 +21,7 @@ import { criarTurma } from './turma.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math, limitar = (x, teto) => max(0, min(x, teto));
 /** Os traços do rosto que os modelos do VRoid têm à parte (sobrancelha, olho, boca), os que as emoções usam. */
-const TRACOS = [...new Set(Object.values(poses.emotions).flatMap((e) => Object.keys(e.shapes ?? {})))];
+const TRACOS = [...new Set([...Object.values(poses.emotions).flatMap((e) => Object.keys(e.shapes ?? {})), ...FORTES])];
 const VOGAIS = ['aa', 'ih', 'ou', 'ee', 'oh'], CARAS = ['happy', 'angry', 'sad', 'relaxed', 'surprised'], NEUTRA = { expr: [0, 0, 0, 0, 0], shapes: {}, lids: 0, blush: 0, gloom: 0, head: [0, 0, 0], chest_pitch: 0 };
 /** Saia larga: quanto abrir os braços caídos, em radianos, para as mãos não entrarem no tecido. */
 const ABRE_BRACOS = { Neve: 0.2, Carmim: 0.1 };
@@ -52,7 +53,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   const alvo = new Object3D(), baixa = new Vector3(), nuca = new Vector3(), frente = new Vector3(), giro = new Quaternion(), dedo = new Vector3(), daJanela = new Color(), cabelo = criarCabelo(), solido = criarSolido(), presenca = criarPresenca(); cena.add(alvo);
   /** Onde ela está no quarto (`morar.js`): longe da frente, solta o orbe e o corpo todo muda de lugar. */
   let casa = NA_FRENTE, fundo = false, morada, servico;
-  let vrm, osso, tracos = {}, cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO], presa = {};
+  let vrm, osso, tracos = {}, caras = criarCaras(), cabeca, abre = 0, fichas = {}, formas = {}, afasta = 1, direita = 0, gelo = 0; const orbe = new Vector3(), luzDele = [...PARADO], presa = {};
   const aderecos = criarAderecos({ formas: () => formas, sangue: () => vrm?.magia === 'blood', osso: (nome) => osso(nome) ?? osso('chest'), camera }), vao = furo(), magia = criarMagia({ sangue: () => vrm?.magia === 'blood', grupo: aderecos.grupo, osso: (nome) => osso(nome) ?? osso('chest'), camera, altura: () => pintor.domElement.height }); cena.add(aderecos.grupo, vao);
   const bichinho = criarBichinho({ grupo: aderecos.grupo, osso: (nome) => osso(nome), sangue: () => vrm?.magia === 'blood', cabeca: () => cabeca, carregar: async (nome) => { const { scene } = await carregador.loadAsync(new URL(nome, modelo).href); arrumar(scene); await aquecer([scene]); return scene; } });
   const turma = criarTurma({ grupo: aderecos.grupo, osso: (nome) => osso(nome), camera, altura: () => pintor.domElement.height, cabeca: () => cabeca, gesto: (nome) => { if (vinda.aqui && !(estado.speaking || movimentos.emCena().some((c) => c.papel === 'gesto' && !c.saindo))) { morada?.chamar(); movimentos.gesto(nome); } } });
@@ -129,7 +130,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     some('chest', 0, pescoco.x * 0.055, 0); some('spine', 0, pescoco.x * 0.03, 0);
     if (!quieto) { const c = presenca.corpo(agora, dt, estado.speaking); some('head', c.x, c.y, c.z); some('neck', c.x * 0.4, c.y * 0.4, c.z * 0.5); some('chest', 0, c.peito, c.tomba); }
     carinho = suave(carinho, agora - afago < 0.45 && !estado.speaking ? 1 : 0, agora - afago < 0.45 ? 2.2 : 1.6); if (carinho > 0.01) { some('head', 0.07 * carinho, 0, -lado * 0.13 * carinho); some('neck', 0.03 * carinho, 0, -lado * 0.06 * carinho); }
-    if (carinho > 0.8 && agora - mimada > 25) { mimada = agora; aoCarinho(); }
+    if (carinho > 0.8 && agora - mimada > 25) { mimada = agora; aoCarinho(); caras.talvez('cat', 0.35); }
 
     const visemas = boca(), fala = visemas.reduce((a, b) => a + b, 0), rosto = vrm.expressionManager, [aberta, redonda, esquerdo, direito] = expressao(emCena, fala);
     // A cabeça acentua as sílabas fortes da própria voz.
@@ -155,10 +156,12 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     const riso = min(1, cara.expr[0] * (fala > 0.05 ? 0.55 : 0.8)), alegre = limitar((cara.shapes.EYE_Joy ?? 0) * (1 - abs(esquerdo - direito)), 1 - riso), alegreE = limitar((cara.shapes.EYE_Joy_L ?? 0) * (1 - abs(esquerdo - direito)), 1 - riso - alegre);
     const palpebra = limitar(max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0) * (1 - max(esquerdo, direito)), 1 - riso - alegre - alegreE), ambos = riso + alegre + palpebra, fechaE = limitar(esquerdo, 1 - ambos - alegreE), fechaD = limitar(direito, 1 - ambos), aberto = 1 - min(1, ambos + min(alegreE + fechaE, fechaD));
     // A sobrancelha sobe na sílaba forte, menos quando o rosto está fechado.
-    const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : t === 'BRW_Angry' || t === 'EYE_Angry' ? cara.shapes[t] * (1 - 0.7 * curvada) : t === 'BRW_Sorrow' ? max(cara.shapes[t], 0.9 * curvada) : t === 'EYE_Sorrow' ? max(cara.shapes[t], 1.6 * curvada) * aberto : t === 'EYE_Joy' ? alegre : t === 'EYE_Joy_L' ? alegreE : cara.shapes[t] * (t.startsWith('MTH') ? cede : t.startsWith('EYE') ? aberto : 1);
+    const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : t === 'BRW_Angry' || t === 'EYE_Angry' ? cara.shapes[t] * (1 - 0.7 * curvada) : t === 'BRW_Sorrow' ? max(cara.shapes[t], 0.9 * curvada) : t === 'EYE_Sorrow' ? max(cara.shapes[t], 1.6 * curvada) * aberto : t === 'EYE_Joy' ? alegre : t === 'EYE_Joy_L' ? alegreE : cara.shapes[t] * (t.startsWith('MTH') ? cede : t.startsWith('EYE') && t !== 'EYE_Small' ? aberto : 1);
     rosto.setValue('blink', palpebra); rosto.setValue('blinkLeft', fechaE); rosto.setValue('blinkRight', fechaD);
+    // A strong face takes the place of all that.
+    const forte = tracos.EYE_Wide && caras.mover(dt); if (forte) { const { cara: outra, quanto } = forte; for (const nome of [...CARAS, ...VOGAIS, 'blinkLeft', 'blinkRight']) rosto.setValue(nome, 0); rosto.setValue('blink', outra.lids ?? 0); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = (outra.shapes[t] ?? 0) * quanto; some('head', forte.recuo, 0, forte.treme); }
     const geada = roupas.mover(dt, vinda.lugar === 1 && !casa.longe && !estado.speaking && !estado.thinking && !emCena.some((c) => c.papel === 'gesto'), cabeca, () => { if (quieto || !fichas.twirl) return false; movimentos.gesto('twirl'); return true; });
-    vrm.update(dt); solido.mangas(); solido.cotovelos(); pintura.mover(osso('hips').getWorldPosition(nuca), cara.blush, cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); bichinho.mover(dt, Boolean(estado.speaking || estado.thinking) || emCena.some((c) => c.papel === 'gesto'), casa.longe > 0.2 || !vinda.aqui, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
+    vrm.update(dt); solido.mangas(); solido.pontas(); pintura.mover(osso('hips').getWorldPosition(nuca), forte ? forte.cara.blush ?? 0 : cara.blush, forte ? forte.cara.gloom ?? 0 : cara.gloom); morada?.acompanhar(dt); turma.mover(dt, quieto); bichinho.mover(dt, Boolean(estado.speaking || estado.thinking) || emCena.some((c) => c.papel === 'gesto'), casa.longe > 0.2 || !vinda.aqui, quieto); enquadrar(emCena, suave); aderecos.mostrar(emCena); magia.mostrar([...emCena, ...(quieto ? [] : [...discretos(dt, suave), vinda.neve, ...flocosDaTroca(geada, dt)])]);
     return vinda.lugar < 1 || roupas.trocando() || fala > 0 || emCena.some((c) => c.papel !== 'casa') || segue || carinho > 0.02 || casa.andando || agora - perto < PERTO_S;
   }
   /** Magia do dia a dia, bem pequena: espíritos em volta do orbe enquanto ela pensa ou de vez em quando, e geada de madrugada. */
@@ -269,7 +272,9 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
       ligar();
     },
     // Quem muda de expressão pisca no meio.
-    humor: (nome) => { if (nome !== 'neutral' && piscar > 0.3) piscar = 0; presenca.humor(nome, relogio()); movimentos.humor(nome); },
+    humor: (nome) => { if (nome !== 'neutral' && piscar > 0.3) piscar = 0; presenca.humor(nome, relogio()); movimentos.humor(nome); caras.humor(nome); },
+    /** One of the strong faces, by its name. */
+    cara: (nome) => caras.mostrar(nome),
     animo: (nome, forca) => { presenca.animo(nome, forca); movimentos.descansar(nome); },
     turma,
     acenar: (forca) => { morada?.chamar(); presenca.acenar(relogio(), forca); },

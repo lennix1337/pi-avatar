@@ -1,7 +1,7 @@
 // Her figure: the body of the sample, and everything worn on it, moved together to the measures of an anime character sheet. Bones stay
 // where they are. What lies further out moves as much as the skin under it, so that cloth keeps its distance.
 import { reshapeArm } from "./braco.mjs";
-import { along, smooth } from "./pano.mjs";
+import { along, lerp, smooth } from "./pano.mjs";
 
 const { hypot, min, max, exp, abs, sign } = Math;
 
@@ -30,8 +30,12 @@ export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, wai
     if (legs && py > 0.06) {
       const [ax, az] = [sign(px) * 0.073, along([[0.06, -0.03], [0.36, -0.042], [0.5, -0.012], [0.8, 0.0]], py)];
       const r = hypot(px - ax, pz - az) || 1e-6;
-      const push = (along(leg, py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
+      const own = legs * smooth(0.125, 0.085, r);
+      const push = (along(leg, py) - 1) * min(r, 0.062) * own;
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
+      // From the side her leg is a shallow S: the kneecap a little ahead of the line from thigh to shin, the calf full behind, high enough to show over a boot.
+      const [kneecap, calf] = [0.005 * exp(-(((py - 0.503) / 0.022) ** 2)), 0.006 * exp(-(((py - 0.405) / 0.040) ** 2))];
+      z += (kneecap * (max(0, pz - az) / r) ** 2 - calf * (max(0, az - pz) / r) ** 2) * own;
       if (sign(x) !== sign(px)) x = 0;
     }
     // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
@@ -50,18 +54,27 @@ export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, wai
   return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => limb((p.hung ? carried(p.hung) : move)(q))) }));
 }
 
+/** The shadows her tights or stockings keep at a knee, on the picture of her skin (2048 wide): one under the kneecap and one in the fold behind it. */
+export const kneeShade = (shade) => [(d) => d, (d) => 2048 - d].map((x) => `<path d="M${x(1646)} 1444Q${x(1676)} 1480 ${x(1708)} 1446Q${x(1682)} 1508 ${x(1646)} 1444ZM${x(1884)} 1454Q${x(1920)} 1466 ${x(1958)} 1450Q${x(1922)} 1486 ${x(1884)} 1454Z" fill="${shade}"/>`).join("");
+
 const EYES = 1.37;
 /**
  * Her head next to her face. The sample has a tall skull, and hair over it makes a wall of a forehead: on a sheet, from her eyes to the
  * top of her hair there are 1.95 times what there is between her pupils. `high`: what is left of the height above her brows; `wide`: of
  * the width of her hair; `size`: of her whole head, that of the sample being a sixth and a half of her height and that of a grown woman on a sheet
- * less. Moves a mesh by its name, a point, and the ball that keeps hair out of her head.
+ * less; `full`: how far her hair stands off at her cheeks, in metres, and `under` which height it begins to: on a sheet it is half as wide again as her face or more, and
+ * hair that lies on the skull is a wig. Moves a mesh by its name, a point, and the ball that keeps hair out of her head.
  */
-export function crown({ high, wide, size = 1 }) {
+export function crown({ high, wide, size = 1, full: volume = 0, under = 1.480 }) {
   const SKULL = [0, 1.318, -0.02];
   const from = { Face: [1.395, 1.43], Hair: [1.12, 1.25], Body: [1.33, 1.37] };
   const point = ([x, y, z], [low, full] = from.Hair) => {
-    const up = max(0, y - EYES - 0.015), less = 1 - (1 - size) * (from.Hair[0] === low ? smooth(1.16, 1.30, y) : smooth(1.262, 1.300, y));
+    const up = max(0, y - EYES - 0.015), hair = from.Hair[0] === low;
+    // It is widest at her jaw and lies down again on her shoulders; what frames her face stays where it is.
+    const off = hair ? volume * smooth(under, under - 0.135, y) * lerp(0.30, 1, smooth(0.95, 1.24, y)) : 0;
+    x += sign(x) * off * smooth(0.040, 0.085, abs(x)) * smooth(0.048, -0.004, z);
+    z -= off * 0.45 * smooth(-0.055, -0.130, z);
+    const less = 1 - (1 - size) * (hair ? smooth(1.16, 1.30, y) : smooth(1.262, 1.300, y));
     return [x * (1 - (1 - wide) * smooth(low, full, y)), y - (1 - high) * up * smooth(0, 0.045, up), z].map((v, k) => SKULL[k] + (v - SKULL[k]) * less);
   };
   return { point, parts: (name, parts) => parts.map((p) => ({

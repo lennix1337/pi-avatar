@@ -77,44 +77,48 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
     }
 }
 
-/// What stands out behind a bent elbow, in metres of her file: the bone there, with what she wears on it.
-const ELBOW: f32 = 0.026
-/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
+/// A thigh's lift as her dress takes it: little for a step, and in full once it is level.
+priv fn eased(lift: f32) -> f32 { lift * std.f32.min(lift / LEVEL, 1.0) }
+
+/// What stands out behind a bent elbow and in front of a bent knee, in metres of her file: the bone there, with what she wears on it.
+const CAP: f32 = 0.026
+/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `CAP`.
 const CORNER: f32 = 0.7
 const CORNER_MOST: f32 = 0.40
 /// The bone shows as soon as she begins to bend it.
 const EARLY: f32 = 0.34
-/// How much narrower than the arm it is, bent.
+/// How much narrower than the arm an elbow is, bent. A knee stays as wide as her leg.
 const POINTED: f32 = 0.32
 
-/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
-/// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
-priv fn VrmModel.point_elbows(m: VrmModel, mut s: RigScratch) {
-    for side in 0..2u64 {
-        let tip = m.elbows[side]
-        let arm = if side == 0 { LEFT_ARM } else { RIGHT_ARM }
-        if tip == rika.NONE || m.bones[arm].node == rika.NONE || m.bones[arm + 1].node == rika.NONE || m.bones[arm + 2].node == rika.NONE { continue }
-        let elbow = s.world[m.bones[arm + 1].node.to_u64()].at()
-        let u = elbow.sub(s.world[m.bones[arm].node.to_u64()].at()).unit()
-        let f = s.world[m.bones[arm + 2].node.to_u64()].at().sub(elbow).unit()
+/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and an elbow or a
+/// knee comes out round like the end of a sock: the bone on its outer side goes out to where the corner is.
+priv fn VrmModel.point_joints(m: VrmModel, mut s: RigScratch) {
+    let limbs = [LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG]
+    for k in 0..4u64 {
+        let tip = m.corners[k]
+        let top = limbs[k]
+        if tip == rika.NONE || m.bones[top].node == rika.NONE || m.bones[top + 1].node == rika.NONE || m.bones[top + 2].node == rika.NONE { continue }
+        let joint = s.world[m.bones[top + 1].node.to_u64()].at()
+        let u = joint.sub(s.world[m.bones[top].node.to_u64()].at()).unit()
+        let f = s.world[m.bones[top + 2].node.to_u64()].at().sub(joint).unit()
         // Half of the angle between them.
         let c = std.f32.sqrt(std.f32.clamp((1.0 + u.dot(f)) * 0.5, 0.01, 1.0))
         let out = u.sub(f)
         if out.len2() < 0.0004 { continue }
         let s2 = std.f32.sqrt(1.0 - c * c)
-        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * ELBOW * m.fit.0
-        // It is a point from the side and from the front: the bone behind is a third as wide as the arm.
+        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * CAP * m.fit.0
+        // An elbow is a point from the side and from the front: the bone behind is a third as wide as the arm.
         let n = u.cross(f).unit()
-        let p = POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0)
-        let by = n.scale(p * n.dot(elbow)).add(out.unit().scale(far))
+        let p = if k < 2 { POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0) } else { 0.0 }
+        let by = n.scale(p * n.dot(joint)).add(out.unit().scale(far))
         let squeeze = rika.M4.from([
             1.0 - p * n.x * n.x, 0.0 - p * n.x * n.y, 0.0 - p * n.x * n.z, 0.0
             0.0 - p * n.y * n.x, 1.0 - p * n.y * n.y, 0.0 - p * n.y * n.z, 0.0
             0.0 - p * n.z * n.x, 0.0 - p * n.z * n.y, 1.0 - p * n.z * n.z, 0.0
             by.x, by.y, by.z, 1.0
         ])
-        let k = tip.to_u64()
-        s.world[k] = squeeze.mul(s.world[k])
+        let at = tip.to_u64()
+        s.world[at] = squeeze.mul(s.world[at])
     }
 }
 
@@ -166,7 +170,12 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
 
     // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
     for k in m.skirt {
-        let lifted = lift_of[if k.right { 1u64 } else { 0u64 }]
+        let thigh = lift_of[if k.right { 1u64 } else { 0u64 }]
+        let lifted = match k.goes {
+            .Thigh => thigh
+            .Knee => eased(thigh)
+            .Seat => eased(std.f32.min(lift_of[0], lift_of[1]))
+        }
         // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
         let falls = if k.fall < SKIRT_FALL { lifted } else { std.f32.min(lifted, 0.5 * (lifted + LEVEL)) }
         let turn = rika.Q.rx((if m.turned { -falls } else { falls }) * k.fall)
@@ -205,7 +214,7 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         s.local[dst] = dst_rest.slerp(target, c.weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
-    m.point_elbows(mut s)
+    m.point_joints(mut s)
 }
 
 /// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation
@@ -338,6 +347,127 @@ pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<
         }
     }
     (inside.to_f32() / std.num.max<u64>(all, 1).to_f32(), worst)
+}
+
+/// What can pass through what when she wears wide sleeves, as `cloth_in_cloth` counts them.
+pub const PASSES: u64 = 5
+pub const PASS_NAMES: [str; 5] = ["manga na manga", "mão na manga", "manga no tronco", "manga na saia", "mão na roupa"]
+
+// What a vertex is part of, by the bone that moves it most.
+const TRUNK_CLOTH: u8 = 0
+const SKIRT_CLOTH: u8 = 1
+const ARM_CLOTH: u8 = 2
+const HAND_SKIN: u8 = 4
+const HEAD_ALL: u8 = 6
+/// Around her shoulder a sleeve goes into what she wears on her chest: that is how it is sewn on.
+const SEWN: f32 = 0.09
+
+priv fn VrmModel.cloth_of(m: VrmModel) -> Vec<u8> {
+    let skirt: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for j in m.hair.joints { if j.spin > 0.0 { skirt[j.node.to_u64()] = true } }
+    // The bones that copy a part of her upper arm or forearm carry the top of a sleeve, from beside the arm.
+    let copies: Vec<u8> = Vec.filled(m.nodes.len(), TRUNK_CLOTH)
+    for c in m.constraints {
+        for side in 0..2u64 {
+            for k in 0..2u64 { if c.source == m.bones[[LEFT_ARM, RIGHT_ARM][side] + k].node { copies[c.destination.to_u64()] = ARM_CLOTH + (if side == 0 { 0u8 } else { 1u8 }) } }
+        }
+    }
+    let out: Vec<u8> = Vec.filled(m.nodes.len(), TRUNK_CLOTH)
+    for i in m.topo_order {
+        let k = i.to_u64()
+        let up = m.nodes[k].parent
+        if up != rika.NONE { out[k] = out[up.to_u64()] }
+        if i == m.bones[HEAD].node { out[k] = HEAD_ALL }
+        if copies[k] != TRUNK_CLOTH { out[k] = copies[k] }
+        for side in 0..2u64 {
+            if i == m.bones[[LEFT_ARM, RIGHT_ARM][side]].node { out[k] = ARM_CLOTH + (if side == 0 { 0u8 } else { 1u8 }) }
+            if i == m.bones[[LEFT_ARM, RIGHT_ARM][side] + 2].node { out[k] = HAND_SKIN + (if side == 0 { 0u8 } else { 1u8 }) }
+        }
+        if skirt[k] { out[k] = SKIRT_CLOTH }
+    }
+    out
+}
+
+/// How deep each arm, in its sleeve, and each hand are in what else she has on, this frame, and at how many points: vertex by vertex, against the
+/// surfaces as they are drawn. See `PASS_NAMES`. Slow; only for the checks.
+pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>) -> [(f32, u32); 5] {
+    m.skin_from_world(world, mut skins)
+    let kinds = m.cloth_of()
+    let shoulders = [world[m.bones[LEFT_ARM].node.to_u64()].at(), world[m.bones[RIGHT_ARM].node.to_u64()].at()]
+    let arms: [[rika.V3; 3]; 2] = [[rika.ZERO; 3]; 2]
+    for side in 0..2u64 { for k in 0..3u64 { arms[side][k] = world[m.bones[[LEFT_ARM, RIGHT_ARM][side] + k].node.to_u64()].at() } }
+    let (side, tall) = (30u64, 44u64)
+    let first: Vec<u32> = Vec.filled(side * side * tall, rika.NONE)
+    let next: Vec<u32> = []
+    let cloth: Vec<(rika.V3, rika.V3, u8)> = []
+    let probes: Vec<(rika.V3, u8)> = []
+    for part in m.parts {
+        if m.materials[part.material].u.kind == 3 { continue }
+        let joint: [u32] = m.skins[part.skin].joints
+        for n in 0..part.vertices.len() {
+            let v = part.vertices[n]
+            let best: u64 = 0
+            for c in 1..4u64 { if v.weights[c] > v.weights[best] { best = c } }
+            let kind = kinds[joint[v.joints[best].to_u64()].to_u64()]
+            if kind == HEAD_ALL { continue }
+            let p = placed(v, skins[part.skin])
+            let .Some(c) = boxed(p) else { continue }
+            let arm = kind == ARM_CLOTH || kind == ARM_CLOTH + 1
+            if (arm || kind >= HAND_SKIN) && n % 2 == 0 { probes.push((p, kind)) }
+            let tip = v
+            for i in 0..3u64 { tip.position[i] += v.normal[i] * 0.01 }
+            let normal = placed(tip, skins[part.skin]).sub(p).unit()
+            // The inside of a sleeve faces her arm: only its outside is something to be in.
+            if arm {
+                let line = arms[(kind - ARM_CLOTH).to_u64()]
+                let k: u64 = if p.far(line[2]) < p.far(line[0]) { 1 } else { 0 }
+                let along = line[k + 1].sub(line[k])
+                let on = line[k].add(along.scale(std.f32.clamp(p.sub(line[k]).dot(along) / std.f32.max(along.len2(), 0.000001), 0.0, 1.2)))
+                if normal.dot(p.sub(on)) < 0.0 { continue }
+            }
+            let i = c.0 + side * (c.2 + side * c.1)
+            next.push(first[i])
+            first[i] = cloth.len().to_u32()
+            cloth.push((p, normal, kind))
+        }
+    }
+    let out: [(f32, u32); 5] = [(0.0, 0); 5]
+    for probe in probes {
+        let (p, kind) = probe
+        let .Some(c) = boxed(p) else { continue }
+        let (near, deep): ([f32; 6], [f32; 6]) = ([0.04; 6], [0.0; 6])
+        for i in 0..27u64 {
+            let k = first[c.0 + i % 3 - 1 + side * (c.2 + i / 3 % 3 - 1 + side * (c.1 + i / 9 - 1))]
+            while k != rika.NONE {
+                let q = cloth[k.to_u64()]
+                let far = q.0.far(p)
+                let x = q.2.to_u64()
+                if q.2 != kind && far < near[x] {
+                    near[x] = far
+                    let under = q.0.sub(p).dot(q.1)
+                    // Under that face, and not off the edge of an open one.
+                    deep[x] = if under > 0.6 * far { under } else { 0.0 }
+                }
+                k = next[k.to_u64()]
+            }
+        }
+        let arm = kind == ARM_CLOTH || kind == ARM_CLOTH + 1
+        let own = (if arm { kind - ARM_CLOTH } else { kind - HAND_SKIN }).to_u64()
+        let hits: [f32; 5] = [0.0; 5]
+        if arm {
+            hits[0] = deep[(ARM_CLOTH + 1).to_u64() - own]
+            hits[1] = std.f32.max(deep[HAND_SKIN.to_u64()], deep[HAND_SKIN.to_u64() + 1])
+            if p.far(shoulders[own]) > SEWN * m.fit.0 {
+                hits[2] = deep[TRUNK_CLOTH.to_u64()]
+                hits[3] = deep[SKIRT_CLOTH.to_u64()]
+            }
+        } else {
+            hits[1] = deep[(ARM_CLOTH + 1).to_u64() - own]
+            hits[4] = std.f32.max(deep[TRUNK_CLOTH.to_u64()], deep[SKIRT_CLOTH.to_u64()])
+        }
+        for i in 0..PASSES { if hits[i] > rika.body.GIVES * m.fit.0 { out[i] = (std.f32.max(out[i].0, hits[i] / m.fit.0), out[i].1 + 1) } }
+    }
+    out
 }
 
 /// Any model stands as tall as the window was laid out for, soles on the taskbar line.

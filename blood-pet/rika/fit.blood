@@ -169,7 +169,7 @@ pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } 
         m.constraints.push(x)
     }
     m.skirt = []
-    for x in c.skirt { if brought[x.node.to_u64()] { m.skirt.push(Skirt { node: mine[x.node.to_u64()], right: x.right, fall: x.fall }) } }
+    for x in c.skirt { if brought[x.node.to_u64()] { m.skirt.push(Skirt { node: mine[x.node.to_u64()], right: x.right, fall: x.fall, goes: x.goes }) } }
     // Her own skirt is in the wardrobe: only her hair still swings, and what they bring.
     let hers: Vec<bool> = []
     for name in m.names { hers.push(!is_cloth(name)) }

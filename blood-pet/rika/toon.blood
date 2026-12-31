@@ -1,0 +1,105 @@
+/// The faces she makes for a second when words are not enough: her own, taken as far as anime takes it (`toons` in `poses.json`). They are worth something
+/// only while they are rare: most moments that could bring one do not, none comes soon after another, and the same one waits much longer.
+namespace rika.toon
+
+pub const SQUEE: u64 = 0
+pub const SHOCK: u64 = 1
+pub const DIZZY: u64 = 2
+pub const STARRY: u64 = 3
+pub const RAGE: u64 = 4
+pub const SOB: u64 = 5
+pub const BLANK: u64 = 6
+pub const FERAL: u64 = 7
+pub const CAT: u64 = 8
+pub const NAMES: [str; 9] = ["squee", "shock", "dizzy", "starry", "rage", "sob", "blank", "feral", "cat"]
+
+/// Between two faces that her feelings bring, between two that something done to her brings, and before the same one comes again, in seconds.
+const REST_SEC: f32 = 240.0
+const TOUCHED_REST_SEC: f32 = 45.0
+const SAME_SEC: f32 = 1200.0
+/// How often a strong feeling brings one, when one may come.
+const FELT: f32 = 0.35
+/// How long it stays, and up to how much longer.
+const STAYS: (f32, f32) = (1.3, 0.7)
+/// It comes in larger than it is, and settles: how much, how fast, and how her head goes with it, in radians.
+const POPS: f32 = 0.10
+const SETTLES: f32 = 13.0
+const SWINGS: f32 = 34.0
+const JOLT: f32 = 0.11
+
+pub struct Toons {
+    priv which: Option<u64> = .None
+    priv t: f32 = 0.0
+    priv lasts: f32 = 0.0
+    /// Since the last one of any kind, and of each. She does not begin with one.
+    priv rest: f32 = 120.0
+    priv since: [f32; 9] = [SAME_SEC; 9]
+    priv dice: u32 = 2463534242
+}
+
+pub fn Toons.seeded(seed: u32) -> Toons { Toons { dice: seed | 1 } }
+
+priv fn Toons.rand(mut t: Toons) -> f32 {
+    t.dice ^= t.dice << 13
+    t.dice ^= t.dice >> 17
+    t.dice ^= t.dice << 5
+    (t.dice % 10000).to_f32() / 10000.0
+}
+
+/// Shows it now, for `lasts` seconds.
+pub fn Toons.show(mut t: Toons, which: u64, lasts: f32) {
+    t.which = .Some(which)
+    t.t = 0.0
+    t.lasts = lasts
+    t.rest = 0.0
+    t.since[which] = 0.0
+}
+
+/// Something was done to her that may bring it; `chance`: how often.
+pub fn Toons.offer(mut t: Toons, which: u64, chance: f32) {
+    if t.rest < TOUCHED_REST_SEC || t.since[which] < SAME_SEC * 0.25 || t.rand() > chance { return }
+    let more = t.rand()
+    t.show(which, STAYS.0 + STAYS.1 * more)
+}
+
+/// A feeling came over her.
+pub fn Toons.feels(mut t: Toons, kind: rika.protocol.EmotionKind, intensity: f32) {
+    if intensity < 0.6 || t.rest < REST_SEC { return }
+    let which: u64 = match kind {
+        .Happy => SQUEE
+        .Excited => STARRY
+        .Surprised => SHOCK
+        .Angry => RAGE
+        .Sad => SOB
+        .Bored => BLANK
+        .Confused => DIZZY
+        .Smug | .Teasing => CAT
+        _ => return
+    }
+    if t.since[which] < SAME_SEC || t.rand() > FELT { return }
+    let more = t.rand()
+    t.show(which, STAYS.0 + STAYS.1 * more)
+}
+
+pub fn Toons.step(mut t: Toons, dt: f32) {
+    t.rest += dt
+    for i in 0..9u64 { t.since[i] += dt }
+    if t.which is .Some(_) {
+        t.t += dt
+        if t.t >= t.lasts { t.which = .None }
+    }
+}
+
+/// The one she wears and how far it is out: 1 is its place, and a little more while it settles.
+pub fn Toons.worn(t: Toons) -> Option<(u64, f32)> {
+    let .Some(which) = t.which else { return .None }
+    .Some((which, 1.0 + POPS * std.f32.exp(-t.t * SETTLES) * std.f32.cos(t.t * SWINGS)))
+}
+
+/// How far her head goes back with it, in radians; anger and hunger shake it for as long as they last.
+pub fn Toons.jolt(t: Toons) -> (f32, f32) {
+    let .Some(which) = t.which else { return (0.0, 0.0) }
+    let back = JOLT * std.f32.exp(-t.t * 7.0) * std.f32.sin(t.t * 21.0)
+    let shakes: f32 = if which == RAGE || which == FERAL { 0.014 * std.f32.sin(t.t * 74.0) } else if which == SOB { 0.010 * std.f32.sin(t.t * 40.0) } else { 0.0 }
+    (back, shakes)
+}
