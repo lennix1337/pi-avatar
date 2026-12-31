@@ -22,7 +22,7 @@ pub fn is_emotion(name: str) -> bool { among(EMOTIONS, name) }
 /// A spoken sentence, without tags, with what it asked for.
 pub struct Segment { id: u64 = 0, text: str = "", emotion: Option<str> = .None, gestures: Vec<str> = [], lang: str = "", laugh: str = "", moves: Vec<str> = [], show: str = "", commands: Vec<(str, str)> = [] }
 
-priv const COMMANDS: str = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir"
+priv const COMMANDS: str = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|pagina|tamanho|magia|arquivo|roupa|assistir"
 /// The expressions for sentences and tags.
 pub struct Cuts { end: Re, tag_only: Re, alone: Re, abbreviation: Re, open_tag: Re, tag: Re, body: Re, command: Re, stray: Re, cut: Re }
 pub fn Cuts.new() -> Cuts fails { Broken } {

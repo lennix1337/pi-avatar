@@ -130,15 +130,16 @@ extern "C" void rk_hand_place(uint64_t h, int32_t x, int32_t y, int32_t w, int32
 
 extern "C" void rk_hand_show(uint64_t h, int32_t how) { ShowWindowAsync(window_of(h), how); }
 
-/// Out of maximised straight into this place, without the focus. `WINDOWPLACEMENT` counts from the work area.
-extern "C" void rk_hand_unmax(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t ht) {
+/// Sets where it goes when it is not maximised, and how it is shown: out of maximised without the focus, or maximised
+/// keeping the size it had. `WINDOWPLACEMENT` counts from the work area.
+extern "C" void rk_hand_set(uint64_t h, int32_t x, int32_t y, int32_t w, int32_t ht, int32_t how) {
     WINDOWPLACEMENT p = {sizeof p};
     MONITORINFO m = {sizeof m};
     RECT to = {x, y, x + w, y + ht};
     if (!GetWindowPlacement(window_of(h), &p) || !GetMonitorInfoW(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST), &m)) return;
     OffsetRect(&to, m.rcMonitor.left - m.rcWork.left, m.rcMonitor.top - m.rcWork.top);
     p.rcNormalPosition = to;
-    p.showCmd = SW_SHOWNOACTIVATE;
+    p.showCmd = how;
     p.flags |= WPF_ASYNCWINDOWPLACEMENT;
     SetWindowPlacement(window_of(h), &p);
 }

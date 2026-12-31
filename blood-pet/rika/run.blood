@@ -294,7 +294,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
         }
         rika.EV_PRESS => {
             if s.on_undo(x, y) {
-                if rika.touch.undo(mut s, w) is .Err(why) { s.notice(notice_text(why)) }
+                if rika.touch.undo(mut s, w) is .Err(why) { s.notice(rika.touch.said(why)) }
                 return
             }
             over_sheet = false
@@ -429,8 +429,8 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Character(stem) => s.choose(w, stem, true, false)
             .Outfit(name) => s.wear(name)
             .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
-            .Hand(order) => { if rika.touch.ask(mut s, w, order) is .Err(why) { s.notice(notice_text(why)) } }
-            .Undo => { if rika.touch.undo(mut s, w) is .Err(why) { s.notice(notice_text(why)) } }
+            .Hand(order) => { if rika.touch.ask(mut s, w, order) is .Err(why) { s.notice(rika.touch.said(why)) } }
+            .Undo => { if rika.touch.undo(mut s, w) is .Err(why) { s.notice(rika.touch.said(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Size(mode) => s.set_mode(mode)

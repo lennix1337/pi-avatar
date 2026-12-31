@@ -302,6 +302,7 @@ pub fn Stream.gone(s: Stream) -> bool { s.leaving && s.presence <= 0.0 }
 
 pub fn Stream.set_mode(mut s: Stream, mode: rika.config.Mode) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     s.stage.mode = mode
+    s.steps_to = 0.0
     s.stage.save()
 }
 
