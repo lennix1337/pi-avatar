@@ -164,17 +164,20 @@ priv fn hunt(hunts: Link, eyes: rika.eyes.Link) needs { Sys, rika.win32.Sys, rik
 /// The places closest to his pointer come first.
 priv fn nearest_first(move places: Vec<rika.Rect>) -> Vec<rika.Rect> needs { rika.win32.Sys } {
     let .Some(p) = rika.win32.cursor_position_px() else { return places }
-    let out: Vec<rika.Rect> = []
-    let far: Vec<f32> = []
-    for at in places {
-        let d = std.f32.hypot((at.x + at.width / 2 - p.0).to_f32(), (at.y + at.height / 2 - p.1).to_f32())
-        let i: u64 = 0
-        while i < far.len() && far[i] <= d { i += 1 }
-        far.insert(i, d) catch { _ => {} }
-        out.insert(i, at) catch { _ => {} }
+    let out = places
+    for i in 1..out.len() {
+        let j = i
+        while j > 0 && away(out[j], p) < away(out[j - 1], p) {
+            let nearer = out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = nearer
+            j -= 1
+        }
     }
     out
 }
+
+priv fn away(at: rika.Rect, p: (i32, i32)) -> f32 { std.f32.hypot((at.x + at.width / 2 - p.0).to_f32(), (at.y + at.height / 2 - p.1).to_f32()) }
 
 /// Where these words are in a window: by the names the program gives its parts, else by its picture.
 priv fn find(w: rika.win32.FrontWindow, text: str, hunts: Link) -> Vec<rika.Rect> needs { Sys, rika.win32.Sys, rika.reading.Sys } {

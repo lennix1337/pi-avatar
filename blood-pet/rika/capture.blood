@@ -95,7 +95,10 @@ pub fn her(c: rika.run.Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.li
 fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.renderer.Renderer, pw: i32, ph: i32) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     // `RIKA_PAGE`: a screen for her to draw on, as raw blue, green, red and alpha of the size of the screen of the stories.
     if std.sys.Env.var("RIKA_PAGE") is .Some(path) {
-        s.glass.page = std.sys.Fs.read(path) catch { _ => [] }
+        s.glass.page = std.sys.Fs.read(path) catch { e => {
+            std.sys.Stdio.eprintln("$path: ${e.kind}")
+            []
+        } }
         s.glass.page_size = (rika.scenes.SCENE_SCREEN.width, rika.scenes.SCENE_SCREEN.height)
         if s.glass.page.len() != (s.glass.page_size.0 * s.glass.page_size.1 * 4).to_u64() { s.glass.page.clear() }
     }

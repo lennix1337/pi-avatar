@@ -178,8 +178,8 @@ pub fn step_show(mut s: rika.live.State, lib: rika.motion.Library, net: rika.com
                     let from = if s.is_big() { ((s.view.frame.x + s.view.frame.width / 2).to_f32(), s.view.frame.bottom().to_f32()) } else { s.pet.anchor() }
                     s.glass.draw(kind, places.view_of(), unit, s.pet.ice().blood, from, s.screen.work)
                 } else if how is .Lens {
-                    let follow = if s.show is .Some(now) { now.follow } else { false }
-                    s.glass.look(rect, follow, unit, s.pet.ice().blood)
+                    s.glass.look(rect, unit, s.pet.ice().blood)
+                    if s.show is .Some(now) { if now.follow { s.glass.lens_follows() } }
                 }
             }
             .Looking => {

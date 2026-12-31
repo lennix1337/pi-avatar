@@ -45,10 +45,10 @@ priv fn let_go(mut s: rika.live.State) {
     s.follow.walk = .None
 }
 
-/// `down`, `clicked`: of his buttons, this frame.
-pub fn step_follow(mut s: rika.live.State, down: bool, clicked: bool, dt: f32) needs { rika.win32.Sys } {
-    let press = (down && !s.follow.down) || (clicked && !down && !s.follow.down)
-    s.follow.down = down
+/// `now`: what this frame found of him.
+pub fn step_follow(mut s: rika.live.State, now: rika.mark.Around, dt: f32) needs { rika.win32.Sys } {
+    let press = (now.down || now.clicked) && !s.follow.down
+    s.follow.down = now.down
     s.follow.since += dt
     s.follow.trip += dt
     s.follow.jumped += dt

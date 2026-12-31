@@ -657,18 +657,25 @@ pub fn Glass.tap(mut g: Glass, at: (f32, f32), unit: f32, blood: bool) {
     g.marks.push(move m)
 }
 
-/// Her lens over that place, or with his pointer.
-pub fn Glass.look(mut g: Glass, of: rika.Rect, follow: bool, unit: f32, blood: bool) {
+/// Her lens over that place.
+pub fn Glass.look(mut g: Glass, of: rika.Rect, unit: f32, blood: bool) {
     g.melt()
     g.close_lens()
     let .Some(slot) = g.slot() else { return }
     let wide = std.num.clamp((of.width.to_f32() * 2.0 + 56.0 * unit).to_i32(), (264.0 * unit).to_i32(), (400.0 * unit).to_i32())
-    let l = Lens { of, follow, blood, unit, disc: wide - wide % 4 }
+    let l = Lens { of, follow: false, blood, unit, disc: wide - wide % 4 }
     l.frame_it()
     l.pane.slot = slot
     l.pane.over = true
     g.lens = .Some(move l)
     g.down = true
+}
+
+/// From now on it goes with his pointer.
+pub fn Glass.lens_follows(mut g: Glass) {
+    let .Some(l) = std.mem.replace(mut g.lens, Option<Lens>.None) else { return }
+    l.follow = true
+    g.lens = .Some(move l)
 }
 
 priv fn Glass.close_lens(mut g: Glass) {
@@ -715,7 +722,6 @@ pub fn Glass.clear(mut g: Glass) {
 }
 
 /// What this frame found of him and of the screen.
-@derive(Copy)
 pub struct Around {
     pub pointer: (i32, i32)
     /// A button of his is down, and one went down and up since the last frame.
@@ -790,7 +796,7 @@ pub fn Glass.step(mut g: Glass, dt: f32, now: Around) needs { rika.win32.Sys } {
         return
     }
     g.clock += dt
-    let press = (now.down && !g.down) || (now.clicked && !g.down && !now.down)
+    let press = (now.down || now.clicked) && !g.down
     g.down = now.down
     // Another window, or this one moved: what was there is not there.
     let changed = !g.marks.is_empty() && g.watched.0 != 0 && now.front != g.watched
