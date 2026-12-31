@@ -194,7 +194,9 @@ float4 shade(VsOut i, bool front) {
             c = c * lerp(0.62, 1.0, smoothstep(-0.25, 0.05, m)) + lit * 0.9 * smoothstep(0.80, 0.88, m) * (0.3 + 0.7 * key);
         }
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
-        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06)) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
+        // On what is dark the thread is brighter, or she would sink into a dark desktop.
+        float deep = 1.0 - smoothstep(0.02, 0.12, dot(lit, float3(0.3, 0.59, 0.11)));
+        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06) + 0.16 * deep) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
     }
     if (kind == KIND_EYE) { c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
     if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;

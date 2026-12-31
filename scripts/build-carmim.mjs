@@ -294,7 +294,7 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.10, high: 0.93, slant: 0.04, brow: 0.6, apart: 1.3 },
+  eye: { wide: 1.10, high: 0.82, slant: 0.04, brow: 0.6, apart: 1.3 },
   mouth: { narrow: 0.70, down: 6 },
   short: -0.12,
   full: 1.6,
@@ -302,7 +302,7 @@ const FACE = {
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.08], [1.045], [1.045], [1.015], [1.0], [0.985], [1]],
   iris: {
-    wide: 1.1, high: 1.25, up: 0.3, size: [10.6, 12.8], pupil: 0.14, shade: 0.12, line: 1.6, gap: 30,
+    wide: 1.1, high: 1.25, up: 0.9, size: [10.6, 12.8], pupil: 0.14, shade: 0.12, line: 1.6, gap: 30,
     colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffb3a3", heart: "#ff8f7d" },
     // The light in her eye is a drop.
     light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
