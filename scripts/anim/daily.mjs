@@ -176,7 +176,8 @@ export const idles = (pose) => ({
 
   // Counts something on her fingers, loses it, asks the ceiling, counts again and gives up.
   idle_count: idle(["neutral", "confused", "serious", "bored"], 0.7, () => {
-    const open = hand("chest", [0.125, 0.03, 0.2], [-0.05, 1, 0.2], [-0.45, 0.1, -0.9], [0.8, -1, -0.2]), tap = (i) => hand("chest", [0.03 - i * 0.012, 0.1 + [0, 0.012, 0.008, -0.01][i], 0.24], [-0.9, 0.25, 0], [-0.1, -0.7, -0.6], [0.95, -0.85, 0]), hit = (t, i) => [[t - 0.16, moved(tap(i), 0.02, 0.03, 0.02)], [t, tap(i)]];
+    // Each tap lands on a finger tip of the open hand, from the little finger to the index.
+    const open = hand("chest", [0.125, 0.03, 0.2], [-0.05, 1, 0.2], [-0.45, 0.1, -0.9], [0.8, -1, -0.2]), tap = (i) => hand("chest", [[0.023, 0.086, 0.239], [0.009, 0.101, 0.24], [-0.008, 0.109, 0.237], [-0.024, 0.109, 0.231]][i], [-0.9, 0.25, 0], [-0.1, -0.7, -0.6], [0.95, -0.85, 0]), hit = (t, i) => [[t - 0.16, moved(tap(i), 0.02, 0.03, 0.02)], [t, tap(i)]];
     const lip = hand("head", [0.05, -0.1, 0.135], [-0.35, 1, -0.05], [-0.5, 0, -0.85], [0.8, -1, 0.15]);
     return pose(8.4, {
       left: arm(8.4, [0.8, open], [5.8, open], [6.6, palmUp(0.24, -0.02, 0.18)], [7.2, palmUp(0.23, -0.04, 0.18)]), right: arm(8.4, [0.8, moved(tap(0), 0.04, 0.03, 0.02)], ...hit(1.2, 0), ...hit(1.65, 1), ...hit(2.15, 2), [2.7, moved(tap(3), 0.03, 0.03, 0.01)], [3.3, lip], [4.3, lip], ...hit(4.8, 0), ...hit(5.05, 1), ...hit(5.3, 2), ...hit(5.55, 3), [6.55, palmUp(0.25, 0.0, 0.18)], [7.2, palmUp(0.24, -0.02, 0.18)]),
