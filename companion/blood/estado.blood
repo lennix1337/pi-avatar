@@ -17,7 +17,7 @@ fn body_orders() -> Vec<(Re, str)> fails { Broken } {
         (r"(?:subarus?|soldad(?:o|inho)s?(?: de (?:gelo|sangue))?)", "soldados"),
         (r"(?:patin(?:a|ar|s)|patina[çc][ãa]o)", "patins"), (r"rampa", "rampa"), (r"coluna", "coluna"), (r"degraus", "degraus"), (r"esp[íi]ritos", "espiritos"),
         (r"morcegos?", "morcegos"), (r"lua(?: de sangue)?", "lua"), (r"foice", "foice"), (r"aurora", "aurora"), (r"boneco de neve", "boneco"), (r"castelo(?: de gelo)?", "castelo")
-    ] { out.push((Re.new("$before(?:$what)$after")?, name)) }
+    ] { out.push((Re.new("$before(?:$what)$after")?, name.clone())) }
     out
 }
 pub fn Rules.body_order(r: Rules, text: str) -> str {

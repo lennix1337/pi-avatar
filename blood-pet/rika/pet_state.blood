@@ -2159,7 +2159,7 @@ priv fn PetStateMachine.end_stunt(mut s: PetStateMachine) {
         return
     }
     s.y = sit_window_y(win.rect, s.scale).to_f32()
-    s.enter_mode(.Sit, 4.5)
+    s.enter_mode(.Sit, if s.sent { 0.8 } else { 4.5 })
     if win.id == SEAT || win.id == BED { return }
     let often: f32 = if s.last_ice != "" && s.last_ice == s.last_climb { 0.8 } else { 0.2 }
     if s.rng.next_f32() < often {
