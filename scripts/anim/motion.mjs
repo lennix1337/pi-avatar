@@ -1,8 +1,8 @@
 // Humanoid motion toolkit: glTF retargeting, pose authoring, clean-up and VRMA output.
 // A motion is { fps, n, loop, p: Vector3[] (hips), q: { bone: Quaternion[] } } in VRM normalized local space.
-import fs from "node:fs";
 import { Euler, Matrix4, Quaternion, Vector3 } from "../../web/node_modules/three/build/three.module.js";
 import { MeshoptDecoder } from "../../web/node_modules/three/examples/jsm/libs/meshopt_decoder.module.js";
+import { readGlb as readGlbFile, writeGlb } from "../glb.mjs";
 
 await MeshoptDecoder.ready;
 export { Quaternion, Vector3 };
@@ -39,12 +39,12 @@ export const UPPER = BONES.filter((b) => b !== "hips" && !LEGS.includes(b));
 
 /** Reads a GLB into its JSON and an accessor reader. */
 export function readGlb(file) {
-  const b = fs.readFileSync(file), length = b.readUInt32LE(12), json = JSON.parse(b.toString("utf8", 20, 20 + length)), start = 28 + length;
+  const { json, bin } = readGlbFile(file);
   const views = json.bufferViews.map((v) => {
     const c = v.extensions?.EXT_meshopt_compression;
-    if (!c) return b.subarray(start + (v.byteOffset ?? 0), start + (v.byteOffset ?? 0) + v.byteLength);
-    const out = new Uint8Array(c.count * c.byteStride), at = start + (c.byteOffset ?? 0);
-    MeshoptDecoder.decodeGltfBuffer(out, c.count, c.byteStride, b.subarray(at, at + c.byteLength), c.mode, c.filter);
+    if (!c) return bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength);
+    const out = new Uint8Array(c.count * c.byteStride), at = c.byteOffset ?? 0;
+    MeshoptDecoder.decodeGltfBuffer(out, c.count, c.byteStride, bin.subarray(at, at + c.byteLength), c.mode, c.filter);
     return out;
   });
   const read = (index) => {
@@ -315,9 +315,5 @@ export function writeVrma(file, m, name, bones = BONES, tight = 0.25) {
   if (bones.includes("hips")) channel(0, "translation", hips, floats(hips.values, "VEC3"));
   BONES.forEach((b, i) => { if (!bones.includes(b)) return; const k = thin(times, times.flatMap((_, f) => at(m.q[b], f).toArray()), 4, angleError((isFinger(b) ? 1 : tight) * RAD)); channel(i, "rotation", k, turns(k.values)); });
   json.buffers = [{ byteLength: size }];
-  const text = Buffer.from(JSON.stringify(json)), pad = (b, c) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4, c)]), head = pad(text, 32), body = pad(Buffer.concat(chunks), 0), out = Buffer.alloc(20);
-  out.write("glTF", 0, "latin1"); out.writeUInt32LE(2, 4); out.writeUInt32LE(28 + head.length + body.length, 8); out.writeUInt32LE(head.length, 12); out.write("JSON", 16, "latin1");
-  const second = Buffer.alloc(8); second.writeUInt32LE(body.length, 0); second.write("BIN\0", 4, "latin1");
-  fs.writeFileSync(file, Buffer.concat([out, head, second, body]));
-  return 28 + head.length + body.length;
+  return writeGlb(file, json, chunks);
 }

@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
 import { LOWERED, jointed, sampled, sampledBone, proportioned, proportionedBone } from "./juntas.mjs";
 import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { addView as appendView, readGlb, writeGlb } from "./glb.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
 const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -20,17 +21,14 @@ const models = path.join(here, "../models");
 const BASE = "neve.vrm";
 
 // ---------------------------------------------------------------- the body she already has
-const file = fs.readFileSync(path.join(models, BASE));
-const jsonLength = file.readUInt32LE(12);
-const base = JSON.parse(file.toString("utf8", 20, 20 + jsonLength));
-const START = 28 + jsonLength;
+const { json: base, bin: baseBin, binOffset: START, byteLength: baseLength } = readGlb(path.join(models, BASE));
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 function rows(index) {
   const a = base.accessors[index];
   const width = WIDTH[a.type];
   const [size, read] = { 5126: [4, "readFloatLE"], 5123: [2, "readUInt16LE"] }[a.componentType];
-  const from = START + base.bufferViews[a.bufferView].byteOffset + (a.byteOffset ?? 0);
-  return Array.from({ length: a.count }, (_, i) => Array.from({ length: width }, (_, k) => file[read](from + (i * width + k) * size)));
+  const from = (base.bufferViews[a.bufferView].byteOffset ?? 0) + (a.byteOffset ?? 0);
+  return Array.from({ length: a.count }, (_, i) => Array.from({ length: width }, (_, k) => baseBin[read](from + (i * width + k) * size)));
 }
 const parentOf = [];
 base.nodes.forEach((node, i) => node.children?.forEach((c) => { parentOf[c] = i; }));
@@ -142,7 +140,7 @@ const RIBBONS = Object.fromEntries(["RibbonAndFlower", "Petals", "Gold", "Gems",
 const keepAt = (...places) => Object.fromEntries(Object.entries(RIBBONS).map(([name, at]) => [name, { keep: (_, v) => places.includes(at[v]) }]));
 
 /** A picture of neve.vrm, by its name. */
-const picture = (name) => { const v = base.bufferViews[base.images.find((i) => i.name === name).bufferView]; return file.subarray(START + v.byteOffset, START + v.byteOffset + v.byteLength); };
+const picture = (name) => { const v = base.bufferViews[base.images.find((i) => i.name === name).bufferView]; return baseBin.subarray(v.byteOffset, v.byteOffset + v.byteLength); };
 
 const linear = (hex) => rgb(hex).map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
 const kit = { sharp, base, pieces, bones: baseBones, chest, trunk, upper, direction, ringAt, measure, waistRing, WAIST_Y, HIPS, skirtPoint, skirtSkin, top, sleeve, trouser, armAt, legAt, armSkin, legSkin, reachOf, crown, HEAD, spineZ, clearance, ribbons: RIBBONS, keepAt, neckline, calf, skinNear: (p) => skinFrom(trunk, p), picture };
@@ -209,20 +207,11 @@ async function build(name) {
     paint[key] = { type: solid ? "image/jpeg" : "image/png", bytes: await (solid ? sharp(drawn).jpeg({ quality: 90, chromaSubsampling: "4:4:4", mozjpeg: true }) : (await unseen(drawn)).png({ compressionLevel: 9, adaptiveFiltering: true })).toBuffer() };
   }
 
-  const views = [];
-  const chunks = [];
-  let own = 0;
-  const addView = (bytes, target) => {
-    const padded = Buffer.alloc(Math.ceil(bytes.byteLength / 4) * 4);
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).copy(padded);
-    views.push({ buffer: 0, byteOffset: own, byteLength: bytes.byteLength, ...(target && { target }) });
-    chunks.push(padded);
-    own += padded.length;
-    return views.length - 1;
-  };
+  const state = { views: [], chunks: [], byteLength: 0 };
+  const addView = (bytes, target) => appendView(state, bytes, target);
   // What stays as it is in neve.vrm is pointed at, not copied.
   const once = (copy) => { const done = new Map(); return (i) => { if (!done.has(i)) done.set(i, copy(i)); return done.get(i); }; };
-  const oldView = once((i) => { const v = base.bufferViews[i]; return views.push({ ...v, buffer: 1, byteOffset: START + v.byteOffset }) - 1; });
+  const oldView = once((i) => { const v = base.bufferViews[i]; return state.views.push({ ...v, buffer: 1, byteOffset: START + v.byteOffset }) - 1; });
   const accessors = [];
   const oldAccessor = once((i) => {
     const a = structuredClone(base.accessors[i]);
@@ -351,19 +340,16 @@ async function build(name) {
 
   // The body it was cut on: `fit.blood` makes it to the measure of another.
   const form = oldAccessor(base.asset.extras.form);
-  const json = Buffer.from(JSON.stringify({
-    asset: { version: "2.0", generator: "pi-avatar build-roupas", extras: { form } },
-    extensionsUsed: base.extensionsUsed, scene: 0, scenes: base.scenes, nodes, meshes, skins, materials, images,
-    textures: images.map((_, i) => ({ sampler: 0, source: i })), samplers: base.samplers, accessors, bufferViews: views,
-    buffers: [{ byteLength: own }, { uri: `../${BASE}`, byteLength: file.length }],
-    extensions: { VRMC_vrm: base.extensions.VRMC_vrm, VRMC_springBone: physics },
-  }));
-  const text = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, " ")]);
-  const word = (...n) => { const b = Buffer.alloc(n.length * 4); n.forEach((x, i) => b.writeUInt32LE(x, i * 4)); return b; };
   const out = path.join(models, "roupas", `${name}.glb`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, Buffer.concat([word(0x46546c67, 2, 28 + text.length + own, text.length, 0x4e4f534a), text, word(own, 0x004e4942), ...chunks]));
-  console.log(`${name}: ${(fs.statSync(out).size / 1e6).toFixed(2)} MB, pictures ${(Object.values(paint).reduce((s, p) => s + p.bytes.length, 0) / 1e6).toFixed(2)} MB, ${physics.springs.length} springs`);
+  const size = writeGlb(out, {
+    asset: { version: "2.0", generator: "pi-avatar build-roupas", extras: { form } },
+    extensionsUsed: base.extensionsUsed, scene: 0, scenes: base.scenes, nodes, meshes, skins, materials, images,
+    textures: images.map((_, i) => ({ sampler: 0, source: i })), samplers: base.samplers, accessors, bufferViews: state.views,
+    buffers: [{ byteLength: state.byteLength }, { uri: `../${BASE}`, byteLength: baseLength }],
+    extensions: { VRMC_vrm: base.extensions.VRMC_vrm, VRMC_springBone: physics },
+  }, state.chunks);
+  console.log(`${name}: ${(size / 1e6).toFixed(2)} MB, pictures ${(Object.values(paint).reduce((s, p) => s + p.bytes.length, 0) / 1e6).toFixed(2)} MB, ${physics.springs.length} springs`);
 }
 const all = Object.keys(JSON.parse(fs.readFileSync(path.join(models, "roupas/index.json"), "utf8"))).filter((n) => fs.existsSync(path.join(here, "roupas", `${n}.mjs`)));
 for (const name of process.argv.length > 2 ? process.argv.slice(2) : all) await build(name);

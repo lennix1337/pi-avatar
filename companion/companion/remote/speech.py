@@ -29,12 +29,16 @@ class SileroOnnx:
 
     CONTEXT = 64
 
-    def __init__(self, path: Path | None = None):
+    @staticmethod
+    def load_session(path: Path | None = None):
         import onnxruntime as ort
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
-        self._session = ort.InferenceSession(str(path or models_dir() / "silero_vad.onnx"), opts, providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(path or models_dir() / "silero_vad.onnx"), opts, providers=["CPUExecutionProvider"])
+
+    def __init__(self, path: Path | None = None, session=None):
+        self._session = session if session is not None else self.load_session(path)
         self.reset()
 
     def reset(self) -> None:
