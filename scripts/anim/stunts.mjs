@@ -228,24 +228,50 @@ export function stunts(standing, sitting, take) {
       face: "surprised", mouth: [[0, 0.6, 0.2], [0.5, 0.3, 0.5], [0.9, 0, 0.2], [1.3, 0, 0]], eyes: [[0.3, 0, 0], [0.42, 1, 1], [0.6, 1, 1], [0.76, 0, 0]],
     }),
 
-    // Skating: `GLIDE` metres a second, half a cycle on each blade.
+    // Skating: half a cycle on each blade, a push out and back with the other. The pet gives the speed (`gait.blood`), so
+    // `root` only says about how far each part goes.
     ...(() => {
-      const C = 48 / FPS, GLIDE = 1.35, side = 58, low = SOLE + 0.02;
-      const blade = [[0, 0.055, low, 0.05, 0], [C * 0.3, 0.05, low, 0.03, 0], [C * 0.46, 0.09, low, -0.05, 0], [C * 0.6, 0.2, low + 0.015, -0.26, 14], [C * 0.7, 0.22, low + 0.1, -0.34, 34], [C * 0.84, 0.1, low + 0.12, -0.16, 26], [C * 0.95, 0.06, low + 0.03, 0.03, 6], [C, 0.055, low, 0.05, 0]];
-      const later = (keys, by) => { const moved = keys.slice(0, -1).map(([t, ...v]) => [(t + by) % C, ...v]).sort((a, b) => a[0] - b[0]); const [a, z] = [moved[0], moved.at(-1)], k = (C - z[0]) / (C - z[0] + a[0]); const wrap = a[0] < 1e-6 ? a.slice(1) : z.slice(1).map((v, i) => v + (a[i + 1] - v) * k); return [[0, ...wrap], ...moved.filter((q) => q[0] > 1e-6), [C, ...wrap]]; };
-      const arm = (y, z) => hand("chest", [0.31, y, z], [0.6, -0.55, 0.3], [-0.3, -0.7, 0.2], [0.6, -0.4, -1]);
-      const swing = (a, b) => [[0, a], [C * 0.5, b]], cycle = { hips: [[0, 2.4, -6, 0], [C * 0.25, 3.2, -9, 0], [C * 0.5, -2.4, -6, 0], [C * 0.75, -3.2, -9, 0]], turns: { hips: [[0, 12, -5, 3], [C * 0.5, 12, 5, -3]], torso: [[0, 10, 9 - 16, -3], [C * 0.5, 10, -9 - 16, 3]], look: [[0, -14, -14, 0], [C * 0.5, -14, -10, 0]] } };
-      const at0 = { hips: [2.4, -6, 0], hipTurn: [12, -5, 3], torso: [10, -7, -3], look: [-14, -14, 0] }, foot0 = { left: blade[0].slice(1), right: later(blade, C / 2)[0].slice(1) }, stand0 = { left: floor("left", 0).slice(1), right: floor("right", 0).slice(1) };
-      const go = stunt(C, { loop: true, root: [[0, 0, 0], [C, GLIDE * C, 0]], yaw: [[0, side]], left: swing(arm(-0.16, -0.12), arm(-0.1, 0.16)), right: swing(arm(-0.1, 0.16), arm(-0.16, -0.12)), fingers: same("soft"), feet: { left: blade, right: later(blade, C / 2) }, ...cycle, face: "happy" });
-      const start = stunt(0.95, { root: [[0, 0, 0], [0.25, 0.01, 0], [0.5, 0.14, 0], [0.75, 0.4, 0], [0.95, 0.4 + 0.2 * GLIDE, 0]], yaw: [[0, 0], [0.12, 0], [0.5, side], [0.95, side]], left: [[0, 0], [0.45, arm(-0.1, 0.14)], [0.95, arm(-0.16, -0.12)]], right: [[0, 0], [0.45, arm(-0.14, -0.1)], [0.95, arm(-0.1, 0.16)]], fingers: shapes([0, "relaxed"], [0.4, "soft"]), feet: { left: [[0, ...stand0.left], [0.2, ...stand0.left], [0.4, 0.06, low + 0.03, 0.04, 0], [0.55, ...foot0.left], [0.95, ...foot0.left]], right: [[0, ...stand0.right], [0.38, 0.12, low, -0.06, 10], [0.62, 0.2, low + 0.02, -0.24, 26], [0.95, ...foot0.right]] },
-        hips: [[0, 0, 0, 0], [0.3, 0, -7, 0], [0.95, ...at0.hips]], turns: { hips: [[0, 0, 0, 0], [0.4, 14, 0, 0], [0.95, ...at0.hipTurn]], torso: [[0, 0, 0, 0], [0.4, 14, -8, 0], [0.95, ...at0.torso]], look: [[0, 0, 0, 0], [0.4, -12, -10, 0], [0.95, ...at0.look]] } });
-      const stop = stunt(1.15, { root: [[0, 0, 0], [0.12, 0.12 * GLIDE, 0], [0.35, 0.4, 0], [0.6, 0.56, 0], [0.85, 0.61, 0], [1.15, 0.61, 0]], yaw: [[0, side], [0.3, 14], [0.7, -6], [1.15, 0]], left: [[0, arm(-0.16, -0.12)], [0.35, wide(0.06, 0.36, 0.1)], [0.95, 0], [1.15, 0]], right: [[0, arm(-0.1, 0.16)], [0.35, wide(0.0, 0.36, 0.1)], [0.95, 0], [1.15, 0]], fingers: shapes([0, "soft"], [1, "relaxed", 0.4]), feet: { left: [[0, ...foot0.left], [0.3, 0.17, SOLE, 0.05, 0], [0.75, 0.12, SOLE, 0, 0], [1.02, ...stand0.left], [1.15, ...stand0.left]], right: [[0, ...foot0.right], [0.3, 0.12, SOLE, 0, 0], [0.75, 0.09, SOLE, 0.01, 0], [1.15, ...stand0.right]] },
-        hips: [[0, ...at0.hips], [0.3, -5, -9, 0], [0.7, -2, -3, 0], [0.95, 0, 0.3, 0], [1.15, 0, 0, 0]], turns: { hips: [[0, ...at0.hipTurn], [0.3, 3, 0, 8], [0.75, 0, 0, 1], [1.15, 0, 0, 0]], torso: [[0, ...at0.torso], [0.35, 6, 0, 3], [0.8, -2, 0, 0], [1.15, 0, 0, 0]], look: [[0, ...at0.look], [0.4, 2, 0, 0], [0.8, -4, 0, 5], [1.15, 0, 0, 0]] } });
-      // A turn on one blade with the arms drawn in, and away again to the other side.
-      
-      const turn = stunt(1.35, { root: [[0, 0, 0], [0.12, 0.12 * GLIDE, 0], [0.4, 0.4, 0], [0.68, 0.48, 0], [0.96, 0.38, 0], [1.23, 0.38 - 0.27 * GLIDE + 0.06, 0], [1.35, 0.44 - 0.39 * GLIDE, 0]], yaw: [[0, side], [0.2, side + 10], [0.95, -side - 330], [1.35, -side - 360]], left: [[0, arm(-0.16, -0.12)], [0.2, wide(0.12, 0.38, 0.06)], [0.55, { ...heart, at: [0.05, 0.02, 0.165] }], [0.8, heart], [1.1, wide(0.06, 0.38, 0.06)], [1.35, arm(-0.1, 0.16)]], right: [[0, arm(-0.1, 0.16)], [0.2, wide(0.12, 0.38, 0.06)], [0.55, heart], [0.8, heart], [1.1, wide(0.06, 0.38, 0.06)], [1.35, arm(-0.16, -0.12)]], fingers: shapes([0, "soft"], [0.2, "open"], [0.55, "soft"]), feet: { left: [[0, ...foot0.left], [0.3, 0.02, low, 0, 0], [1.05, 0.02, low, 0, 0], [1.35, ...foot0.right]], right: [[0, ...foot0.right], [0.35, 0.05, low + 0.16, 0.1, 34], [0.85, 0.05, low + 0.2, 0.08, 36], [1.1, 0.08, low + 0.06, 0.02, 10], [1.35, ...foot0.left]] },
-        hips: [[0, ...at0.hips], [0.35, 2, -2, 0], [0.8, 2, -1, 0], [1.1, 0, -7, 0], [1.35, -2.4, -6, 0]], turns: { hips: [[0, ...at0.hipTurn], [0.35, 0, 0, 0], [0.85, 0, 0, 0], [1.35, 12, 5, -3]], torso: [[0, ...at0.torso], [0.35, -3, -14, 0], [0.85, -3, 8, 0], [1.35, 10, 7, 3]], look: [[0, ...at0.look], [0.4, -4, -30, 0], [0.85, -4, 22, 0], [1.35, -14, 14, 0]] }, face: "excited" });
-      return { walk_skate: go, walk_skate_start: start, walk_skate_start_l: start, walk_skate_stop: stop, walk_skate_stop_l: stop, walk_skate_turn: turn };
+      const C = 66 / FPS, H = C / 2, GLIDE = 1.4, side = 58, low = SOLE + 0.02;
+      // A foot through a whole cycle: first half it pushes, out and back, and comes home through the air; then it carries her.
+      const stroke = [[0, 0.06, low, 0.02, 0], [0.16, 0.12, low, -0.04, 0], [0.32, 0.22, low, -0.17, 4], [0.46, 0.27, low + 0.01, -0.29, 14], [0.6, 0.2, low + 0.13, -0.33, 36], [0.77, 0.09, low + 0.11, -0.16, 22], [0.92, 0.055, low + 0.04, -0.01, 6],
+        [1, 0.045, low, 0.02, 0], [1.2, 0.02, low, 0.05, 0], [1.55, 0.012, low, 0.06, 0], [1.85, 0.03, low, 0.045, 0]].map(([u, ...v]) => [u * H, ...v]);
+      // The same, `by` seconds later.
+      const later = (keys, by) => keys.map(([t, ...v]) => [(t + by) % C, ...v]).sort((a, b) => a[0] - b[0]);
+      const closedAt = (keys) => (keys[0][0] > 1e-6 ? [[0, ...keys.at(-1).slice(1).map((v, i) => M.curve(keys.map((k) => [k[0], k[i + 1]]), C)(0))], ...keys, [C, ...keys.at(-1).slice(1).map((v, i) => M.curve(keys.map((k) => [k[0], k[i + 1]]), C)(0))]] : [...keys, [C, ...keys[0].slice(1)]]);
+      const right = closedAt(stroke), left = closedAt(later(stroke, H));
+      // Keys of one half, and the same leaning the other way for the other one.
+      const twice = (keys, flip) => [...keys.map(([u, ...v]) => [u * H, ...v]), ...keys.map(([u, ...v]) => [u * H + H, ...v.map((x, i) => x * flip[i])])];
+      // Over the blade that carries her, sinking into the push and rising as she glides on.
+      const hips = twice([[0, 0, -10, 0], [0.22, 3.2, -14, 0], [0.45, 5.4, -12, 0], [0.75, 4.6, -7.5, 0]], [-1, 1, 1]);
+      const turns = {
+        hips: twice([[0, 16, 0, 0], [0.3, 19, -7, -4], [0.75, 14, -4, -5]], [1, -1, -1]),
+        torso: twice([[0, 14, -16, 0], [0.3, 19, -8, 3], [0.75, 11, -9, 4]], [1, 1, -1]).map(([t, x, y, z]) => [t, x, t >= H && t < C ? -32 - y : y, z]),
+        look: twice([[0, -20, -14, 0], [0.45, -23, -11, 0]], [1, 1, 1]),
+      };
+      // Arms out for balance, each going forward as the leg of its side pushes back, with a small catch at the end of the glide.
+      const fore = hand("chest", [0.21, -0.08, 0.25], [0.35, -0.25, 0.9], [-0.3, -0.9, -0.2], [0.8, -0.6, -0.3]), mid = hand("chest", [0.31, -0.18, 0.06], [0.45, -0.82, 0.35], [-0.75, -0.45, 0], [0.6, -0.5, -0.8]), aft = hand("chest", [0.33, -0.12, -0.17], [0.55, -0.45, -0.6], [-0.35, -0.85, 0], [0.5, -0.4, -1]);
+      const catches = (shape, up) => ({ ...shape, at: [shape.at[0] + 0.02, shape.at[1] + up, shape.at[2]] });
+      const arm = [[0, mid], [0.42, fore], [0.72, catches(fore, 0.045)], [1, mid], [1.42, aft], [1.72, catches(aft, 0.035)]].map(([u, k]) => [u * H, k]);
+      const other = [[0, mid], [0.42, aft], [0.72, catches(aft, 0.035)], [1, mid], [1.42, fore], [1.72, catches(fore, 0.045)]].map(([u, k]) => [u * H, k]);
+      const at = (keys) => keys[0].slice(1), now = { hips: at(hips), turn: at(turns.hips), torso: at(turns.torso), look: at(turns.look) };
+      const foot0 = { left: at(left), right: at(right) }, stand0 = { left: floor("left", 0).slice(1), right: floor("right", 0).slice(1) };
+      const go = stunt(C, { loop: true, root: [[0, 0, 0], [C, GLIDE * C, 0]], yaw: [[0, side]], right: arm, left: other, fingers: same("soft"), feet: { left, right }, hips, turns, face: "happy" });
+      // Off the right blade, thrown forward over the left.
+      const S = 1.1, start = stunt(S, { root: [[0, 0, 0], [0.25, 0.01, 0], [0.5, 0.12, 0], [0.8, 0.45, 0], [S, 0.45 + 0.3 * GLIDE, 0]], yaw: [[0, 0], [0.1, 0], [0.45, side], [S, side]],
+        left: [[0, 0], [0.45, aft], [0.75, catches(aft, 0.03)], [S, mid]], right: [[0, 0], [0.45, fore], [0.75, catches(fore, 0.04)], [S, mid]], fingers: shapes([0, "relaxed"], [0.4, "soft"]),
+        feet: { left: [[0, ...stand0.left], [0.18, ...stand0.left], [0.32, 0.055, low + 0.04, 0.06, 0], [0.45, 0.04, low, 0.07, 0], [S, ...foot0.left]], right: [[0, ...stand0.right], [0.25, 0.09, low, -0.04, 4], [0.46, 0.22, low, -0.19, 12], [0.62, 0.25, low + 0.03, -0.3, 30], [0.85, 0.11, low + 0.11, -0.12, 16], [S, ...foot0.right]] },
+        hips: [[0, 0, 0, 0], [0.22, -1, -9, -2], [0.45, 4, -13, 2], [0.75, 4, -9, 0], [S, ...now.hips]], turns: { hips: [[0, 0, 0, 0], [0.32, 22, -4, -3], [0.7, 22, -5, -4], [S, ...now.turn]], torso: [[0, 0, 0, 0], [0.35, 24, -10, 2], [0.7, 18, -12, 3], [S, ...now.torso]], look: [[0, 0, 0, 0], [0.4, -24, -10, 0], [S, ...now.look]] }, face: "excited" });
+      // Blades turned across the way, knees deep and all of her back against it, until it is spent.
+      const P = 1.4, brake = stunt(P, { root: [[0, 0, 0], [0.12, 0.12 * GLIDE, 0], [0.4, 0.42, 0], [0.65, 0.53, 0], [P, 0.55, 0]], yaw: [[0, side], [0.22, 6], [0.8, -6], [P, 0]],
+        left: [[0, mid], [0.28, wide(0.02, 0.4, 0.12)], [0.75, wide(-0.08, 0.36, 0.14)], [1.15, 0], [P, 0]], right: [[0, mid], [0.28, wide(0.14, 0.36, -0.02)], [0.75, wide(0.02, 0.34, 0.06)], [1.15, 0], [P, 0]], fingers: shapes([0, "soft"], [0.2, "open"], [1.2, "relaxed", 0.4]),
+        feet: { left: [[0, ...foot0.left], [0.22, 0.24, SOLE, 0.05, 0], [0.9, 0.21, SOLE, 0.03, 0], [1.1, 0.12, SOLE + 0.03, 0, 0], [1.25, ...stand0.left], [P, ...stand0.left]], right: [[0, ...foot0.right], [0.22, 0.08, SOLE, -0.02, 0], [0.9, 0.09, SOLE, -0.01, 0], [P, ...stand0.right]] },
+        hips: [[0, ...now.hips], [0.28, -8, -16, -1], [0.75, -6, -12, -1], [1.1, -1, -2, 0], [1.25, 0, 0.5, 0], [P, 0, 0, 0]], turns: { hips: [[0, ...now.turn], [0.28, 10, 0, 21], [0.75, 8, 0, 17], [1.15, 0, 0, -1], [P, 0, 0, 0]], torso: [[0, ...now.torso], [0.3, 14, 4, -7], [0.8, 8, 2, -5], [1.2, -3, 0, 1], [P, 0, 0, 0]], look: [[0, ...now.look], [0.35, -4, 6, -8], [0.8, -6, 0, -5], [1.15, 0, 0, 4], [P, 0, 0, 0]] }, face: "happy" });
+      // She checks her speed, spins on one blade with the arms drawn in, and pushes away the other way.
+      const T = 1.35, turn = stunt(T, { root: [[0, 0, 0], [0.12, 0.12 * GLIDE, 0], [0.4, 0.4, 0], [0.68, 0.48, 0], [0.96, 0.38, 0], [1.23, 0.38 - 0.27 * GLIDE + 0.06, 0], [T, 0.44 - 0.39 * GLIDE, 0]], yaw: [[0, side], [0.2, side + 10], [0.95, -side - 330], [T, -side - 360]],
+        left: [[0, mid], [0.2, wide(0.12, 0.38, 0.06)], [0.55, { ...heart, at: [0.05, 0.02, 0.165] }], [0.8, heart], [1.1, wide(0.06, 0.38, 0.06)], [T, mid]], right: [[0, mid], [0.2, wide(0.12, 0.38, 0.06)], [0.55, heart], [0.8, heart], [1.1, wide(0.06, 0.38, 0.06)], [T, mid]], fingers: shapes([0, "soft"], [0.2, "open"], [0.55, "soft"]),
+        feet: { left: [[0, ...foot0.left], [0.3, 0.02, low, 0, 0], [1.05, 0.02, low, 0, 0], [T, ...foot0.right]], right: [[0, ...foot0.right], [0.35, 0.05, low + 0.16, 0.1, 34], [0.85, 0.05, low + 0.2, 0.08, 36], [1.1, 0.08, low + 0.06, 0.02, 10], [T, ...foot0.left]] },
+        hips: [[0, ...now.hips], [0.35, 2, -3, 0], [0.8, 2, -1, 0], [1.1, 0, -10, 0], [T, ...now.hips]], turns: { hips: [[0, ...now.turn], [0.35, 0, 0, 0], [0.85, 0, 0, 0], [T, ...now.turn]], torso: [[0, ...now.torso], [0.35, -3, -14, 0], [0.85, -3, 8, 0], [T, ...now.torso]], look: [[0, ...now.look], [0.4, -4, -30, 0], [0.85, -4, 22, 0], [T, ...now.look]] }, face: "excited" });
+      return { walk_skate: go, walk_skate_start: start, walk_skate_start_l: start, walk_skate_stop: brake, walk_skate_stop_l: brake, walk_skate_turn: turn };
     })(),
 
     // ------------------------------------------------------------ the soldiers of ice

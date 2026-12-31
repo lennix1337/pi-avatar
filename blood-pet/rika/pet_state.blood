@@ -868,6 +868,7 @@ priv fn PetStateMachine.begin_walk(mut s: PetStateMachine, name: str, facing: i8
     s.last_walk = walk.name(s.moves)
     s.facing = walk.facing
     s.enter_mode(.Walk, 99_999.0)
+    walk.on_liquid(s.ice.blood)
     s.walk = .Some(walk)
     if name == "happy" || name == "skip" || name == "run" { s.expression = "happy" }
     true
@@ -1337,7 +1338,8 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
             let older: f32 = 99.0
             if s.ice.last_trail() is .Some(t) { if t < 0.5 { older = t } }
             let fast: f32 = gone / std.f32.max(dt, 0.001) / s.hips_px()
-            let spray: f32 = if s.is_doing("ice_brake") { std.f32.min(fast / 2.5, 1.0) } else { 0.0 }
+            let brakes = if s.walk is .Some(w) { w.skates() && w.brakes() } else { false }
+            let spray: f32 = if s.is_doing("ice_brake") || brakes { std.f32.min(fast / (if brakes { 1.0f32 } else { 2.5 }), 1.0) } else { 0.0 }
             let to = if s.is_doing("land_sit") { s.deep.1 } else { s.deep.0 }
             if older > 1.0 { s.trail_deep = to }
             // It bends after her, and never jumps.
@@ -1348,6 +1350,14 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
         }
     } else {
         s.skated = 0.0
+    }
+    // Where her blade pushes off, behind the way she goes: a cut and flakes on her ice, rings and drops on her blood.
+    if s.walk is .Some(w) {
+        if w.skates() && w.kicked && s.surface is .Taskbar {
+            let left = w.velocity() < 0.0
+            let back: f32 = if left { 0.22 } else { -0.22 }
+            s.ice.add(rika.ice.Piece.new(.Push, (her.0 + back * s.hips_px(), her.1 - sole), 0.0, if s.ice.blood { 1.6 } else { 1.0 }).mirrored(left))
+        }
     }
     s.visit -= dt
     if s.visit < 0.0 && s.mode is .Idle | .Sit {
