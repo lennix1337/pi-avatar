@@ -19,10 +19,10 @@ const gauss = (x, w) => exp(-((x / w) ** 2));
  * drop, bounce, sway: hips; list, twist: pelvis; counter: shoulders against it; face, chest, look: how much each turns to the camera;
  * arms: [forward swing, middle, away from the body, elbow, elbow swing, lag of the hands]; hang: head and trunk pitch.
  */
-const WALK = { duty: 0.62, lane: 0.034, strike: 17, push: 46, tip: 0, lift: 0.045, drop: 0.016, bounce: 0.013, sway: 0.021, list: 4.6, twist: 7, counter: 7, face: -35, chest: -56, look: -63, trunk: 2, head: 0, nod: 1.6, tilt: 2, arms: [21, 2, 15, 20, 13, 0.07], shoulders: 0, hands: "relaxed", steps: 2, start: 1.15, stop: 1, foot: -11 };
+const WALK = { duty: 0.62, lane: 0.034, strike: 17, push: 46, tip: 0, lift: 0.045, drop: 0.016, bounce: 0.013, sway: 0.021, list: 4.6, twist: 7, counter: 7, face: -35, chest: -56, look: -63, trunk: 2, head: 0, nod: 1.6, tilt: 2, arms: [24, 1, 9.5, 8, 9, 0.07], shoulders: 0, hands: "relaxed", steps: 2, start: 1.15, stop: 1, foot: -11 };
 export const GAITS = {
   stroll: { ...WALK, seconds: 1.2, stride: 0.74 },
-  happy: { ...WALK, seconds: 1, stride: 0.86, duty: 0.58, strike: 20, push: 54, lift: 0.062, drop: 0.012, bounce: 0.024, sway: 0.024, list: 5.5, twist: 9, counter: 10, chest: -60, look: -66, trunk: -2, head: -4, nod: 2.6, tilt: 5, arms: [30, 4, 21, 26, 20, 0.09], hands: "soft" },
+  happy: { ...WALK, seconds: 1, stride: 0.86, duty: 0.58, strike: 20, push: 54, lift: 0.062, drop: 0.012, bounce: 0.024, sway: 0.024, list: 5.5, twist: 9, counter: 10, chest: -60, look: -66, trunk: -2, head: -4, nod: 2.6, tilt: 5, arms: [32, 3, 14, 13, 16, 0.09], hands: "soft" },
   skip: { ...WALK, seconds: 0.9, stride: 1.12, contacts: [{ at: 0, long: 0.17, s: 0 }, { at: 0.31, long: 0.26, s: 0.2, lift: 0.055 }], strike: 8, push: 52, lift: 0.12, drop: 0.022, height: [[0, -0.012], [0.07, -0.03], [0.17, 0.05], [0.24, 0.078], [0.31, 0.02], [0.38, -0.02]], sway: 0.016, list: 5, twist: 8, counter: 10, trunk: -1, head: -5, nod: 3, tilt: 6, arms: [38, 6, 24, 34, 18, 0.06], hands: "soft", emotion: "excited", knees: 1, start: 1.1 },
   tiptoe: { ...WALK, seconds: 1.5, stride: 0.56, duty: 0.66, strike: 0, push: 12, tip: 36, lift: 0.075, drop: 0.012, bounce: 0.008, sway: 0.026, list: 3, twist: 4, counter: 3, chest: -60, look: -68, trunk: 7, head: -3, nod: 1, tilt: 3, arms: [9, 12, 26, 52, 6, 0.1], shoulders: 7, hands: "soft", emotion: "embarrassed", start: 1.35, stop: 1.15 },
   run: { ...WALK, seconds: 0.6, stride: 1.26, duty: 0.4, strike: 3, push: 60, lift: 0.15, drop: 0.045, height: [[0, -0.006], [0.1, -0.026], [0.28, 0.006], [0.42, 0.022]], sway: 0.01, list: 4, twist: 11, counter: 12, face: -30, chest: -50, look: -55, trunk: 11, head: -10, nod: 2, tilt: 3, arms: [36, 6, 22, 78, 14, 0.03], hands: "soft", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
@@ -74,7 +74,7 @@ function body(g, f, k, yaw) {
     q[`${side}Shoulder`] = M.deg(0, -s * 4 * fore, s * (g.shoulders + 1.5 * cowave(2 * f)));
     q[`${side}UpperArm`] = M.deg(-raise, 0, 0).multiply(M.deg(0, 0, -s * (90 - away))).multiply(M.deg(-14 - 6 * late, 0, 0));
     q[`${side}LowerArm`] = M.deg(0, -s * (elbow + bend * late), 0);
-    q[`${side}Hand`] = M.deg(10 + 6 * hand, -s * (4 + 9 * hand), -s * (g.hands === "fist" ? 0 : 6 - 5 * hand));
+    q[`${side}Hand`] = M.deg(4 + 4 * hand, -s * (2 + 6 * hand), -s * (g.hands === "fist" ? 0 : 3 - 3 * hand));
   }
   const height = g.height ? M.curve(g.height, 0.5)(half) : -g.bounce * cowave(2 * f - 0.06);
   return { q, x: g.sway * wave(f + 0.03) * k, y: -g.drop * k + height * k, s: 0.006 * wave(2 * f) * k };
