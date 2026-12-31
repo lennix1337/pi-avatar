@@ -145,7 +145,7 @@ export const MADE = {
   chain: { stiffness: 0.06, gravityPower: 0.163, dragForce: 0.2 }, // its links rub on each other
   lace: { stiffness: 0.55, gravityPower: 0.07, dragForce: 0.25 },
   feather: { stiffness: 0.6, gravityPower: 0.05, dragForce: 0.18 },
-  soft: { stiffness: 0.3, gravityPower: 0.04, dragForce: 0.13 }, // fur and stuffing: it bounces
+  soft: { stiffness: 0.75, gravityPower: 0.04, dragForce: 0.14 }, // fur and stuffing: it bounces
   hem: { stiffness: 0.3, gravityPower: 0.12, dragForce: 0.3 }, // heavy cloth
 };
 /** How far a swinging bone stays from what is behind it: its own size, and the room it has at rest. */
