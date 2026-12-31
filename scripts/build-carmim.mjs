@@ -5,7 +5,7 @@
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
 import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, strand, sub, svg, unit } from "./pano.mjs";
 import { topHair } from "./topo.mjs";
-import { CHAINS, HANGING, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
+import { CHAINS, HANGING, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineOut, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
 import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
@@ -324,7 +324,6 @@ const FACE = {
 const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
 
 // ---------------------------------------------------------------- the coat
-const spineOut = (p) => [p[0], 0.02, p[2] - spineZ(p[1])];
 const shoulders = (theta, y, r) => {
   if (y >= 1.13) return y > 1.24 && cos(theta) > 0.4 ? min(r, lerp(0.078, 0.054, smooth(1.24, 1.275, y))) : min(r, 0.2 - 0.096 * smooth(0.8, 0.97, abs(sin(theta))));
   return r;
