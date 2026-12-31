@@ -62,6 +62,8 @@ pub struct EvaluatedPose {
     pub pivot: rika.V2
     /// How high the ground or the bed is that she lies on: her skirt and hair lie on it too.
     pub floor: Option<f32>
+    /// What she leans on in the big mode, in metres of the world.
+    pub ledge: Option<rika.stream.Ledge>
     pub expressions: rika.Face
     /// How much she blushes, and how much shade falls from her brow.
     pub mood: (f32, f32)
@@ -754,6 +756,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         tilt: 0.0
         pivot: rika.v2(0.0, 0.0)
         floor: .None
+        ledge: .None
         expressions: b.face(live, talks, feels, bowed(moved))
         mood: b.mood(live, feels)
         props: []

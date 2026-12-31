@@ -10,6 +10,8 @@ const ARRASTO = 0.12;
 const SOPRO_S = 1.1;
 /** A mecha comprida guarda a curva em que foi desenhada (como em `springs.blood`): da raiz à ponta, quanto ela mira nessa curva, a rigidez, o arrasto e o peso. */
 const DESENHO = [0.8, 0.6], RIGIDEZ = [0.7, 0.18], SOLTURA = [0.2, 0.1], PESO = 0.12, PRESSA = 2, VENTO = 0.18;
+/** What ends above her chin tilts with her head, as her fringe does; only what goes this far below it, in metres, hangs by itself. */
+const PENDE = 0.15;
 /** Ao lado de cada osso das mechas de trás há um que chega depois, em segundos na raiz e na ponta: parado o cabelo é um só, em movimento se abre em fios. */
 const DEPOIS = [0.045, 0.13];
 /** Grossura da manga larga no cotovelo, em metros. */
@@ -61,13 +63,15 @@ export function criarCabelo() {
       if (dono.has(pai) || !(fita || (/hair/i.test(raiz.bone.name) && pai === cabeca))) continue;
       const fila = []; for (let j = raiz; j?.child; j = dono.get(j.child)) fila.push(j);
       if (fila.length < 3) continue;
+      const pende = fita ? 1 : min(1, max(0, -onde(fila.at(-1)).y / PENDE));
+      if (!pende) { fila.forEach(({ settings: s }, i) => { s.stiffness /= misto(1, misto(0.85, 0.34, min(1, (fila.length - 2) / 3)), i / (fila.length - 1)); s.dragForce = 0.36; }); continue; }
       const atras = !/Long/.test(raiz.bone.name) && fila[0].bone.children.some((o) => o.name.endsWith('_late')), nasCostas = atras || (fita && pai === cabeca);
       if (pai !== cabeca && !donos.has(pai)) donos.set(pai, new Quaternion());
       const olha = nasCostas ? dasCostas : pai === cabeca ? daCabeca : donos.get(pai);
       const elos = fila.map((junta, i) => {
         const r = i / (fila.length - 1), s = junta.settings, ponta = onde(junta), longa = min(1, (fila.length - 2) / 3), antiga = fita ? 1 : misto(1, misto(0.85, 0.34, longa), r);
         s.stiffness = (s.stiffness / antiga) * misto(...RIGIDEZ, r); s.dragForce = misto(...SOLTURA, r);
-        const e = { junta, ponta, r, atras, mira: ponta.clone().sub(junta.bone.getWorldPosition(new Vector3()).applyMatrix4(paraCabeca)).normalize(), quanto: misto(...DESENHO, r), solta: s.dragForce, sopro: new Vector3(0, -PESO, 0), lados: [], sobre: [] };
+        const e = { junta, ponta, r, atras, mira: ponta.clone().sub(junta.bone.getWorldPosition(new Vector3()).applyMatrix4(paraCabeca)).normalize(), quanto: misto(...DESENHO, r) * (fita ? 1 : min(1, pende * (fila.length - 2))), solta: s.dragForce, sopro: new Vector3(0, -PESO, 0), lados: [], sobre: [] };
         const passo = junta.update.bind(junta);
         junta.update = (dt) => {
           for (const [outro, vao, perto, longe] of e.lados) {

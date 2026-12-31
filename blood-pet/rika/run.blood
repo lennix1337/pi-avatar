@@ -323,7 +323,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             s.press_origin_px = .None
             s.drag_active = false
             if was_drag && s.is_big() {
-                s.stream.drop()
+                s.stream.drop(s.screen)
                 rika.companion.send_poke(w.net, .Drop)
                 if !s.pet.is_thrown() { s.moments.dropped() }
             } else if was_drag {

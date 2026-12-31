@@ -24,6 +24,10 @@ const LONG_WEIGHT: f32 = 1.5
 /// so much of the length of that bone.
 const BETWEEN: f32 = 0.008
 const LACE: f32 = 0.3
+/// How much of the radius of a lock is hair that lies on cloth, and what is always between the two.
+const FLAT: (f32, f32) = (0.35, 0.005)
+/// Hair that ends over her chin goes with her head; from this far under it, it hangs by itself.
+const HANGS: f32 = 0.15
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
 /// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves. Its weight is little, because that curve hangs by itself.
 const DRAWN: (f32, f32) = (0.8, 0.6)
@@ -360,7 +364,11 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
                 if j.lies && solid.is_there {
-                    tip = solid.lies(tip, j.radius)
+                    let r = j.radius * FLAT.0 + FLAT.1
+                    tip = solid.over_clothes(tip, r)
+                    // And what is between two of its joints.
+                    let half = head.lerp(tip, 0.5)
+                    tip = tip.add(solid.over_clothes(half, r).sub(half).scale(1.2))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
                 let i = j.first.to_u64()
@@ -559,6 +567,14 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         let last: f32 = if js.len() < 2 { 0.0 } else { (js.len() - 2).to_f32() }
         // A short fringe stays firm, away from her face; a long strand gives at the tip and takes longer to stop.
         let long = std.f32.clamp((last - 1.0) / 3.0, 0.0, 1.0)
+        // What frames her face tilts and bows with it; only what goes on under her chin hangs.
+        if hair && js.len() > 1 {
+            let (from, to) = (if js.at_view(0) is .Some(j) { num(j, "node", std.u64.MAX) } else { std.u64.MAX }, if js.at_view(js.len() - 1) is .Some(j) { num(j, "node", std.u64.MAX) } else { std.u64.MAX })
+            if from < nodes.len() && to < nodes.len() && nodes[from].parent != NONE {
+                let under = rest_of(nodes, nodes[from].parent, rika.ZERO).y - rest_of(nodes, to.to_u32(), rika.ZERO).y
+                long *= std.f32.clamp(under / HANGS, 0.0, 1.0)
+            }
+        }
         for link in 0..std.num.max<u64>(js.len(), 1) - 1 {
             let .Some(j) = js.at_view(link) else { break }
             let .Some(next) = js.at_view(link + 1) else { break }
@@ -618,7 +634,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.root = root
                     j.lean = chest
                     j.rest = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, j.node, rika.ZERO)).unit()
-                    j.drawn = mix(DRAWN.0, DRAWN.1, down)
+                    j.drawn = mix(DRAWN.0, DRAWN.1, down) * (if hair { std.f32.min(long * 3.0, 1.0) } else { 1.0 })
                     j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     j.rush = 2.0

@@ -37,5 +37,6 @@ Read `blood-pet/.blood/share/blood/skill` and `guide/traps.md` before your first
 ## Owner's rules
 
 - She walks on the floor of the taskbar and climbs onto windows: both stay.
+- In the big mode she stands behind the bottom of the screen and rests her free arms on the top of the taskbar, or on the edge where there is none: `Stream.ledge` says where it is, `Shape.lean_on` puts her on it.
 - She never takes focus, and never takes his clicks outside her body.
 - The repository is public: no names, personal paths or conversations in code, text or images.
