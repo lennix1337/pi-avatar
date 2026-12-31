@@ -1071,6 +1071,7 @@ priv fn palm(bone: (rika.V3, rika.Q, f32), side: f32, r: f32) -> rika.V3 {
 /// What of the game goes with her body: seen by the renderer, and by the captures that trace it. It keeps where her hands
 /// are: hence `mut`.
 pub fn draw_with_her(mut s: rika.live.State, bone: str -> Option<(rika.V3, rika.Q, f32)>, mut out: Vec<rika.props.PropVertex>) {
+    if s.hand.is_on() { rika.touch.feel(mut s, bone) }
     if !s.play.is_on() && s.play.parcel.is_none() && s.play.stars <= 0.0 && s.play.snow_on_face <= 0.0 {
         s.play.sheet = .None
         return
@@ -1098,6 +1099,7 @@ pub fn draw_with_her(mut s: rika.live.State, bone: str -> Option<(rika.V3, rika.
 
 /// What of it flies about the desktop, wherever that is.
 pub fn draw_far(s: rika.live.State, mut out: Vec<rika.props.PropVertex>) {
+    rika.touch.draw(s, mut out)
     let scale = s.scale.to_f32()
     let k = s.view.k
     if s.play.game is .Some(g) {
@@ -1142,7 +1144,7 @@ priv fn snowball(s: rika.live.State, g: Game, at: rika.V3, round: bool) -> rika.
 }
 
 pub fn draws_far(s: rika.live.State) -> bool {
-    if !s.play.bits.is_empty() { return true }
+    if !s.play.bits.is_empty() || s.hand.draws() { return true }
     if s.play.game is .Some(g) { if g.whole && !g.hers { return true } }
     if s.play.parcel is .Some(p) { p.flies() } else { false }
 }

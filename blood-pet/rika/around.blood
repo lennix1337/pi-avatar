@@ -28,6 +28,23 @@ priv fn by_head(s: rika.live.State, size: f32) -> (f32, f32) {
     (x, std.f32.max(y, (s.screen.work.y - s.view.frame.y).to_f32() / s.scale.to_f32()))
 }
 
+/// "Desfazer", by her, for a few seconds after she changed something of his: `left, top, width, height` in points of her frame.
+pub fn undo_box(s: rika.live.State) -> Option<(f32, f32, f32, f32)> {
+    if !s.hand.can_undo() || s.is_switching() || s.view.presence < 1.0 { return .None }
+    let (width, height) = s.window_size()
+    let k: f32 = if s.mode() == .Small { 1.0 } else { 1.8 }
+    let (w, h) = (84.0 * k, 24.0 * k)
+    let (x, y) = match s.mode() {
+        .Small => (width * 0.5 + 24.0, 150.0f32)
+        .Medium => {
+            let (at, head) = by_head(s, k)
+            (at, head + 44.0 * k)
+        }
+        .Big => (width * 0.72, height * 0.32 + 62.0 * k)
+    }
+    .Some((std.f32.clamp(x, 0.0, width - w), y, w, h))
+}
+
 /// Every group is a picture of its own, so that one that moves does not make the others be drawn again. In points of her frame.
 pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
     let out: Vec<rika.ui.El> = []
@@ -82,6 +99,12 @@ pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
         if s.ear.mark(k) is .Some(m) { ear = ear.child(m.absolute(x, y)) }
     }
     out.push(ear)
+
+    let undo = rika.ui.el().size(width, height)
+    if undo_box(s) is .Some(b) {
+        undo = undo.child(rika.ui.col().absolute(b.0, b.1).size(b.2, b.3).center().child(rika.bubble.chip("Desfazer", b.3 * 0.5, b.2, false)))
+    }
+    out.push(undo)
 
     // Delightful touch: floating pastel sparkles on head-pat / joyful double-click.
     let sparkles = rika.ui.el().size(width, height)

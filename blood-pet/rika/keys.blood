@@ -22,12 +22,13 @@ pub struct Link {
     priv want_seq: std.sync.Atomic<u64>
     priv applied_seq: std.sync.Atomic<u64>
     priv over: std.sync.Atomic<bool>
+    priv stopped: std.sync.Atomic<bool>
 }
 
 pub fn Link.new() -> Link {
     Link {
         armed: std.sync.Atomic.new(false), hands: std.sync.Atomic.new(false), taken: std.sync.Atomic.new(false), paused: std.sync.Atomic.new(false),
-        want: std.sync.Mutex.new(""), want_seq: std.sync.Atomic.new(0u64), applied_seq: std.sync.Atomic.new(0u64), over: std.sync.Atomic.new(false),
+        want: std.sync.Mutex.new(""), want_seq: std.sync.Atomic.new(0u64), applied_seq: std.sync.Atomic.new(0u64), over: std.sync.Atomic.new(false), stopped: std.sync.Atomic.new(false),
     }
 }
 
@@ -37,6 +38,9 @@ pub fn Link.release(move l: Link) {
     let Link { want, .. } = move l
     let _ = std.sync.Mutex.into_inner(move want)
 }
+
+/// Esc came twice since the last call.
+pub fn stopped(l: Link) -> bool { l.stopped.swap(false, .Relaxed) }
 
 /// She speaks or is using the PC, so Esc twice means "stop".
 pub fn set_armed(l: Link, on: bool) { l.armed.store(on, .Relaxed) }
@@ -232,7 +236,10 @@ pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link
         for _ in 0..escapes {
             let last = last_escape
             last_escape = .None
-            if last is .Some(t) && std.perf.now_ns() - t <= TWICE { rika.companion.halt(net, voice) } else { last_escape = .Some(std.perf.now_ns()) }
+            if last is .Some(t) && std.perf.now_ns() - t <= TWICE {
+                l.stopped.store(true, .Relaxed)
+                rika.companion.halt(net, voice)
+            } else { last_escape = .Some(std.perf.now_ns()) }
         }
         escape_down = now
     }

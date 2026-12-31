@@ -205,6 +205,11 @@ pub struct Stream {
     priv shrink: f32
     /// Leftmost, rightmost and highest reach of her hands, in metres.
     pub reach: [f32; 3]
+    /// Large, how far she went from where he put her to get off what he looks at, and where that ends; small, a place of
+    /// the desktop her canvas has to reach, across.
+    priv stepped: f32
+    priv steps_to: f32
+    pub keeps: Option<f32>
     priv last_anchor: Option<(f32, f32)>
     /// Left top corner of the canvas in the small mode.
     priv corner: Option<(i32, i32)>
@@ -254,6 +259,9 @@ pub fn Stream.new(stage: rika.config.Stage, figure: Figure) -> Stream {
         save_in: .None
         aside: 0.0
         reach: [0.0; 3]
+        stepped: 0.0
+        steps_to: 0.0
+        keeps: .None
         last_anchor: .None
         corner: .None
         over: 0.0
@@ -294,6 +302,7 @@ pub fn Stream.gone(s: Stream) -> bool { s.leaving && s.presence <= 0.0 }
 
 pub fn Stream.set_mode(mut s: Stream, mode: rika.config.Mode) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     s.stage.mode = mode
+    s.steps_to = 0.0
     s.stage.save()
 }
 
@@ -334,7 +343,13 @@ pub fn Stream.resize(mut s: Stream, notches: f32) {
     s.save_in = .Some(SAVE_DELAY_SEC)
 }
 
+/// Large, so many pixels to one side of where he put her. It is not kept.
+pub fn Stream.step_by(mut s: Stream, pixels: f32) { s.steps_to += pixels }
+
 pub fn Stream.grab(mut s: Stream, x: i32, y: i32, frame: rika.Rect) {
+    // In his hand she is where he holds her.
+    s.stepped = 0.0
+    s.steps_to = 0.0
     s.held = .Some((x - frame.x - frame.width / 2, y - frame.bottom()))
     // From where she is, not from where he last let her go.
     s.drag(x, y)
@@ -394,9 +409,12 @@ priv fn Stream.rest_corner(mut s: Stream, screen: Screen, size: (i32, i32), at: 
             && std.f32.min(at.0 + half, b.right().to_f32()) <= (c.0 + size.0).to_f32()
             && std.f32.max(at.1 - tall, b.y.to_f32() + 1.0) >= c.1.to_f32()
             && std.f32.min(at.1 + UNDER * k, b.bottom().to_f32()) <= (c.1 + size.1).to_f32()
+        && s.reaches(c.0, size.0, b)
         if holds { return c }
     }
-    let x = if size.0 >= b.width { b.x + 1 } else { held_in(at.0.to_i32() - size.0 / 2, b.x, b.right() - size.0) }
+    // Between her and what she has to reach, as far as she stays on it.
+    let middle = if s.keeps is .Some(x) { std.f32.clamp((at.0 + x) * 0.5, at.0 - (size.0.to_f32() * 0.5 - half), at.0 + (size.0.to_f32() * 0.5 - half)) } else { at.0 }
+    let x = if size.0 >= b.width { b.x + 1 } else { held_in(middle.to_i32() - size.0 / 2, b.x, b.right() - size.0) }
     // Never under the screen: tall, what hangs below her floor would push her head off the top.
     let floor = std.num.min(std.f32.ceil(at.1 + UNDER * k).to_i32(), b.bottom())
     let high = std.num.min(std.num.max(b.y + 1, floor - size.1), b.y + b.height)
@@ -404,6 +422,14 @@ priv fn Stream.rest_corner(mut s: Stream, screen: Screen, size: (i32, i32), at: 
     let y = if high + size.1 >= floor { high } else { floor - size.1 }
     s.corner = .Some((x, y))
     (x, y)
+}
+
+/// What it has to reach is on a canvas that begins there, or no canvas would hold it.
+priv fn Stream.reaches(s: Stream, left: i32, width: i32, screen: rika.Rect) -> bool {
+    let .Some(x) = s.keeps else { return true }
+    let inset: i32 = 40
+    let at = held_in(x.to_i32(), screen.x + inset, screen.right() - inset)
+    at >= left + inset && at <= left + width - inset
 }
 
 /// Between two sizes in pixels per metre: as much larger each moment.
@@ -431,7 +457,7 @@ pub fn Stream.view(mut s: Stream, screen: Screen, feet: (f32, f32)) -> View {
     let slid = eased(s.slid)
     // The bottom of her window is under her soles by as much as she is large.
     let small = (feet.0 + s.slide.0 * slid, feet.1 + s.slide.1 * slid + rika.pet_state.FOOT_BOTTOM_MARGIN_DIP * kn * SMALL_HEIGHT / HEIGHT)
-    let anchor: (f32, f32) = (small.0 + (big.0 + s.aside - small.0) * t, small.1 + (big.1 - small.1) * t)
+    let anchor: (f32, f32) = (small.0 + (big.0 + s.aside + s.stepped - small.0) * t, small.1 + (big.1 - small.1) * t)
 
     if s.last_anchor is .Some(last) { s.drift = s.drift.add(rika.v3((anchor.0 - last.0) / k, (last.1 - anchor.1) / k, 0.0)) }
     s.last_anchor = .Some(anchor)
@@ -528,6 +554,7 @@ pub fn Stream.glide(mut s: Stream, dt: f32, screen: Screen) {
     let shrink: f32 = if tall > room { std.f32.max(room / tall, 0.6) } else { 1.0 }
     s.aside += (aside - s.aside) * ease(dt, 9.0)
     s.shrink += (shrink - s.shrink) * ease(dt, 9.0)
+    s.stepped += (s.steps_to - s.stepped) * ease(dt, 6.0)
 }
 
 priv fn Stream.rand(mut s: Stream) -> f32 {

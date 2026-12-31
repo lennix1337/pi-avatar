@@ -234,6 +234,8 @@ class Work:
             return await self.instant.size(arg) if self.instant else NO_BODY
         elif name == "janela":
             return await self.instant.window(arg) if self.instant else NO_BODY
+        elif name == "pagina":
+            return await self.instant.page(arg) if self.instant else NO_BODY
         elif name == "magia":
             return await self.instant.trick(arg) if self.instant else NO_BODY
         elif name == "arquivo":

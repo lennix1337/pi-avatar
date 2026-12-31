@@ -10,7 +10,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["rk_*"]
         windows: Link {
-            c_sources: ["win/host.c", "win/win32.c", "win/keys.c", "win/tray.c", "win/paint.cpp", "win/audio.cpp", "win/sound.cpp", "win/launch.cpp", "win/target.cpp", "win/parcel.cpp", "win/eyes.cpp", "win/film.cpp", "win/look.cpp"]
+            c_sources: ["win/host.c", "win/win32.c", "win/keys.c", "win/hand.cpp", "win/tray.c", "win/paint.cpp", "win/audio.cpp", "win/sound.cpp", "win/launch.cpp", "win/target.cpp", "win/parcel.cpp", "win/eyes.cpp", "win/film.cpp", "win/look.cpp", "win/glass.c"]
             include_dirs: ["win"]
             c_flags: ["-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-O2", "-Wno-unused-parameter", "-Wno-c23-extensions"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

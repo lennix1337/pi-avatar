@@ -138,7 +138,7 @@ priv fn Moves.show(mut m: Moves, text: str) -> J {
     let (what, how) = parted(text, "|")
     what = unquoted(what)
     let to = match plain(what) { "cursor" | "mouse" => obj([("cursor", .Bool(true))]), "janela" => obj([("window", .Bool(true))]), _ => obj([("text", js(cut(what, 80)))]) }
-    let way = match plain(unquoted(how)) { "encostar" | "encosta" | "tocar" => "touch", "espiar" | "espia" => "peek", "olhar" | "olha" => "look", _ => "point" }
+    let way = match plain(unquoted(how)) { "encostar" | "encosta" | "tocar" => "touch", "espiar" | "espia" => "peek", "olhar" | "olha" => "look", "circular" | "circula" | "circulo" => "circle", "grifar" | "grifa" | "sublinhar" | "sublinha" => "underline", "seta" => "arrow", "lupa" | "ampliar" | "amplia" => "lens", _ => "point" }
     m.ids += 1
     m.shown = .Some((SHOW_IDS + m.ids, cut(what, 80)))
     obj([("t", js("show")), ("id", .Int(SHOW_IDS + m.ids)), ("to", to), ("how", js(way))])

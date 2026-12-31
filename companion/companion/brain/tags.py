@@ -13,7 +13,7 @@ _TAG = re.compile(r"\[\s*([A-Za-zçÇãÃ_]+)\s*(?::\s*([A-Za-z_]+)\s*)?\]")
 # qualquer colchete curto que sobrar (ex.: "[risos]") também não deve ser lido em voz alta
 # O corpo inventado e o que ela mostra (corpo.py). Sem os dois-pontos, ou cortado no meio, também não é lido em voz alta.
 _BODY = re.compile(r"\[\s*(corpo|mostrar)\b\s*:?\s*(?:([^\[\]]*)\]|([^\[\].!?\n]*))", re.IGNORECASE)
-_COMMANDS = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir"
+_COMMANDS = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|pagina|tamanho|magia|arquivo|roupa|assistir"
 _COMMAND = re.compile(rf"\[\s*({_COMMANDS})\s*(?::\s*([^\[\]]*?)\s*)?\]", re.IGNORECASE)
 _STRAY = re.compile(r"\[[^\[\]\n]{1,30}\]")
 # A resposta pode acabar no meio de uma etiqueta: o pedaço não é ordem nem fala.

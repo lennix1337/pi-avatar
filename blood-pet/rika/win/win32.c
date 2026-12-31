@@ -123,19 +123,6 @@ uint32_t rk_win32_hour(void) { SYSTEMTIME t; GetLocalTime(&t); return t.wHour; }
 /// Hundreds of nanoseconds since 1601, as the registry keeps them.
 uint64_t rk_win32_file_time(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime; }
 int32_t rk_win32_carry_cursor(int32_t x, int32_t y) { return SetCursorPos(x, y); }
-/// 1 as large as its screen, 2 as it was, 3 away; 4 is F11, only for the window that has his keys.
-int32_t rk_win32_window_do(uint64_t h, int32_t what) {
-    HWND w = (HWND)(uintptr_t)h;
-    if (!IsWindow(w)) return 0;
-    if (what == 4) {
-        if (GetForegroundWindow() != w) return 0;
-        INPUT keys[2] = {{.type = INPUT_KEYBOARD, .ki = {.wVk = VK_F11}}, {.type = INPUT_KEYBOARD, .ki = {.wVk = VK_F11, .dwFlags = KEYEVENTF_KEYUP}}};
-        return SendInput(2, keys, sizeof *keys) == 2;
-    }
-    if (what == 1 && !(GetWindowLongW(w, GWL_STYLE) & WS_MAXIMIZEBOX)) return 0;
-    ShowWindowAsync(w, what == 1 ? SW_MAXIMIZE : what == 2 ? SW_RESTORE : SW_MINIMIZE);
-    return 1;
-}
 int32_t rk_win32_cursor(int32_t *x, int32_t *y) {
     POINT p;
     if (!GetCursorPos(&p)) return 0;
@@ -143,6 +130,11 @@ int32_t rk_win32_cursor(int32_t *x, int32_t *y) {
     return 1;
 }
 int32_t rk_win32_pressed(void) { return GetAsyncKeyState(VK_LBUTTON) < 0; }
+/// 1: a button is down; 2: one went down since the last call, so that a click shorter than a frame counts; 4: Esc.
+uint32_t rk_win32_taps(void) {
+    SHORT left = GetAsyncKeyState(VK_LBUTTON), right = GetAsyncKeyState(VK_RBUTTON), escape = GetAsyncKeyState(VK_ESCAPE);
+    return (left < 0 || right < 0 ? 1u : 0u) | ((left & 1) || (right & 1) ? 2u : 0u) | (escape != 0 ? 4u : 0u);
+}
 
 // ------------------------------------------------------------------------------- the windows of the desktop
 
