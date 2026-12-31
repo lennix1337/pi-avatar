@@ -324,6 +324,19 @@ pub fn Solid.tubes(s: Solid) -> rika.shield.All {
     out
 }
 
+/// The bone each one counts as when she is measured: what is sewn on her as the bone that it hangs from.
+priv fn counted(m: rika.vrm.VrmModel) -> Vec<u32> {
+    let sewn: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for j in m.hair.joints { if j.sewn { sewn[j.node.to_u64()] = true } }
+    let out: Vec<u32> = []
+    for i in 0..m.nodes.len() {
+        let k = i.to_u32()
+        while k != rika.NONE && sewn[k.to_u64()] { k = m.nodes[k.to_u64()].parent }
+        out.push(k)
+    }
+    out
+}
+
 /// Measured where she stands with her arms out.
 pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     let out = Shape {}
@@ -342,8 +355,9 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     let tips: Vec<f32> = []
     let rings: Vec<Vec<f32>> = [[], [], [], [], [], [], []]
     let hips = at_rest(m, s)
+    let as_one = counted(m)
     for part in m.parts {
-        let joint: [u32] = m.skins[part.skin].joints
+        let joint: Vec<u32> = [as_one[j.to_u64()] for j in m.skins[part.skin].joints]
         let kind = m.materials[part.material].u.kind
         for v in part.vertices {
             let best: u64 = 0

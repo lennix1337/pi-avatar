@@ -153,6 +153,8 @@ pub struct Joint {
     way: f32
     /// It stands around her neck: her head pushes it aside.
     collar: bool = false
+    /// It is sewn on her or hung from her, a bow or a jewel: she is measured with it where it hangs from.
+    pub sewn: bool = false
     /// A long lock comes down over her chest: it lies on it as it is, not on the balls of the file.
     lies: bool
     /// How much more the air holds it the faster it goes, so that a whip of the head does not crack it.
@@ -879,6 +881,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             out.joints.push(Joint {
                 beside: [NONE; 2]
                 collar
+                sewn
                 lies: hair && long > 0.0 && link > 0
                 gaps: [0.0; 2]
                 near: 0.0
