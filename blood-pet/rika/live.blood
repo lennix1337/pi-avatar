@@ -685,6 +685,8 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
         }
         return
     }
+    let tracked_candidate: Option<rika.pet_state.WindowCandidate> = .None
+    let tracked_queried = false
     // Periodically refresh per-monitor work area / DPI and sit candidates (4 Hz).
     if !s.drag_active && now_sec - s.last_env_poll_t >= 0.25 {
         s.last_env_poll_t = now_sec
@@ -693,7 +695,10 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
         let tracked = s.pet.tracked_window_id()
         if tracked is .Some(id) {
             if s.pet.has_frost() {
-                if rika.win32.edge_in_sight(id, s.my_pid, s.pet.sit_anchor_center_x()) is .Some(e) {
+                let (cand, edge) = rika.win32.query_window_candidate_and_edge(id, s.my_pid, s.pet.sit_anchor_center_x())
+                tracked_candidate = cand
+                tracked_queried = true
+                if edge is .Some(e) {
                     // Nor beyond where she can be drawn.
                     let c = s.view.canvas
                     s.pet.see_edge(id, std.num.max(e.0, c.x), std.num.min(e.1, c.right()))
@@ -706,7 +711,13 @@ priv fn State.refresh_live_desktop_environment(mut s: State, w: Wires, now_sec: 
     }
     // Verify the active sit/climb target window on EVERY frame (exists, visible, not minimized,
     // not cloaked, not occluded, current rect) so closed/minimized windows never hold the pet.
-    let tracked = if s.pet.tracked_window_id() is .Some(id) { rika.win32.query_window_candidate(id, s.my_pid, .Some(s.pet.sit_anchor_center_x())) } else { Option<rika.pet_state.WindowCandidate>.None }
+    let tracked = if tracked_queried {
+        tracked_candidate
+    } else if s.pet.tracked_window_id() is .Some(id) {
+        rika.win32.query_window_candidate(id, s.my_pid, .Some(s.pet.sit_anchor_center_x()))
+    } else {
+        Option<rika.pet_state.WindowCandidate>.None
+    }
     s.pet.sync_window_targets(tracked, if s.cached_candidates.len() > 0 { .Some(s.cached_candidates[0]) } else { .None })
 }
 
