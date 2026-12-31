@@ -54,7 +54,7 @@ fn opened(path: str) -> Option<Model> needs { World } {
     }
 }
 /// Junta tudo o que o serviço precisa e nunca mais muda.
-fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Broken } {
+fn build(o: Options, home: str) -> App needs { World, std.sys.Env, std.sys.FsSys } fails { Broken } {
     let profile = if o.profile.is_empty() { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/pi-avatar" } else { o.profile.clone() }
     let c = Config.read(profile, if o.config.is_empty() { "$profile/companion.json" } else { o.config.clone() })?
     if !o.profile.is_empty() { c.profile = o.profile.clone() }
@@ -72,10 +72,12 @@ fn build(o: Options, home: str) -> App needs { World, std.sys.Env } fails { Brok
             .None
         }
     } }
+    // The model process opens in a folder of its own: a relative path to our files would point nowhere there, and it would quit.
+    let data = if o.data.starts_with("/") { o.data.clone() } else { "${std.sys.cwd() catch { e => fail Broken { what: "no current folder: ${e.kind.message()}" } }}/${o.data}" }
     let env: Vec<str> = []
     for v in std.sys.Env.vars() { env.push("${v.0}=${v.1}") }
     App {
-        token, tls: tls_roots(), data: o.data.clone(), models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
+        token, tls: tls_roots(), data, models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
         path: std.sys.Env.var("PATH") ?? "/usr/bin:/bin", env, games_at: "http://${c.remote.host}:${c.remote.games_port}", by_sound: c.remote.name_by_sound && net is .Some(_), bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
         lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: opened("$models/silero_vad.onnx"), net, cfg: c
     }
@@ -116,7 +118,7 @@ fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
     if a.by_sound && s.name is .Some(n) { if n.his is .None && n.takes.len() >= FEWEST { let _ = s.spawn(.KeepName(true)) } }
     s
 }
-fn serve(o: Options, home: str) needs { World, std.sys.Env } fails { Broken } {
+fn serve(o: Options, home: str) needs { World, std.sys.Env, std.sys.FsSys } fails { Broken } {
     let a = build(o, home)?
     let first = wake_up(a, home)?
     let state = std.sync.Shared.new(std.sync.Mutex.new(first))
@@ -126,7 +128,7 @@ fn serve(o: Options, home: str) needs { World, std.sys.Env } fails { Broken } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
         Heavy.settle()
         // Um corpo que cai no meio de uma escrita é erro da escrita, não o fim do processo.
         let _ = std.sys.ProcSys.signal(std.sys.SIGPIPE, 1)
