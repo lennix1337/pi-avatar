@@ -9,6 +9,8 @@ const { PI, sin, cos, min, max, floor, abs, hypot } = Math;
 const [WIDE, LOW, HIGH] = [80, -16, 134];
 const CELLS = [4, 2];
 const SHEETS = ["Tears", "Sweat", "Vein", "Flush"], IN_EYES = ["Star", "Spiral", "Wet"];
+/** How much larger than her iris. */
+const GROWN = { Spiral: 1.45, Star: 1.12, Wet: 1.0 };
 export const ADDED = [...IN_EYES, ...SHEETS].map((n) => `Fcl_TON_${n}`);
 /** Where the sheets wait: in the middle of her head. */
 const FOLDED = [0, 1.385, -0.02];
@@ -67,9 +69,9 @@ export function toons({ skin, iris }, names, head, middle) {
   // In her eyes: on a copy of her iris, that goes where she looks.
   const eyes = IN_EYES.map((name, k) => {
     const heart = iris.pos.map((p) => middle(Math.sign(p[0]), p[2])), part = { ...iris, pos: heart, targetNames: names };
-    const cell = SHEETS.length + k;
+    const cell = SHEETS.length + k, centre = [-1, 1].map((side) => { const own = iris.pos.filter((p) => p[0] * side > 0); return [0, 1].map((q) => (min(...own.map((p) => p[q])) + max(...own.map((p) => p[q]))) / 2); });
     part.uv = iris.uv.map(([u, v]) => [((cell % CELLS[0]) + clamp(u * 2, 0.004, 0.996)) / CELLS[0], (floor(cell / CELLS[0]) + clamp(v, 0.004, 0.996)) / CELLS[1]]);
-    part.targets = names.map((n) => ({ pos: n === `Fcl_TON_${name}` ? iris.pos.map((p, i) => sub([p[0], p[1], p[2] + 0.0012], heart[i])) : still(iris), nor: still(iris) }));
+    part.targets = names.map((n) => ({ pos: n === `Fcl_TON_${name}` ? iris.pos.map((p, i) => { const q = GROWN[name] ?? 1, mid = centre[p[0] > 0 ? 1 : 0]; return sub([lerp(mid[0], p[0], q), lerp(mid[1], p[1], q), p[2] + 0.0012], heart[i]); }) : still(iris), nor: still(iris) }));
     return part;
   });
   return [...eyes, ...sheets];
@@ -89,8 +91,8 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const lid = flip(lower), x0 = lid[0][0], x1 = lid.at(-1)[0], under = (t) => curve(lid, t);
   const [WATER, DEEP, LIT] = ["#d9efff", "#5b8fca", "#ffffff"];
   // Her eyes do the crying (`Wet`): one tear hangs from the outer corner and one is on its way down her cheek.
-  const tear = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -9C.8 -4.8 4.4 -1.2 4.4 2.6A4.4 4.4 0 0 1 -4.4 2.6C-4.4 -1.2 -.8 -4.8 0 -9Z" fill="${WATER}" stroke="${DEEP}" stroke-width="${1.1 / k}" stroke-linejoin="round"/><ellipse cx="-1.5" cy="2.2" rx="1.1" ry="2.0" fill="${LIT}"/></g>`;
-  const [tx, ty] = under(0.86), stream = tear(tx + 4.5, ty + 10, 1.1, -10) + tear(tx - 6.5, ty + 28, 0.95, 4);
+  const tear = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -9C.8 -4.8 4.4 -1.2 4.4 2.6A4.4 4.4 0 0 1 -4.4 2.6C-4.4 -1.2 -.8 -4.8 0 -9Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.2 / k}" stroke-linejoin="round"/><ellipse cx="-1.5" cy="2.2" rx="1.1" ry="2.0" fill="${LIT}"/></g>`;
+  const [tx, ty] = under(0.86), stream = tear(tx + 1.5, ty + 7.5, 1.5, -8) + tear(tx - 5.5, ty + 31, 1.05, 4);
   const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
   const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
   const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
@@ -100,7 +102,7 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const star = (x, y, r, fill, turn = 0) => `<path transform="translate(${x} ${y}) rotate(${turn})" d="${Array.from({ length: 10 }, (_, i) => { const a = (i * PI) / 5 - PI / 2, q = i % 2 ? r * 0.5 : r; return `${i ? "L" : "M"}${(q * cos(a)).toFixed(2)} ${(q * sin(a)).toFixed(2)}`; }).join("")}Z" fill="${fill}" stroke="${fill}" stroke-width="1.2" stroke-linejoin="round"/>`;
   const drawn = {
     Tears: both(stream),
-    Sweat: drop(66, -113, 2.3, -16),
+    Sweat: drop(67, -104, 1.9, -18),
     Vein: `<g transform="translate(-52 -114) rotate(-9) scale(1.7)">${[4, 94, 184, 274].map((t) => arm(t, 4.0, ink)).join("")}${[4, 94, 184, 274].map((t) => arm(t, 2.7, "#d8304a")).join("")}</g>`,
     Flush: `<radialGradient id="fl"><stop offset="0" stop-color="${blush}" stop-opacity=".62"/><stop offset=".55" stop-color="${blush}" stop-opacity=".40"/><stop offset="1" stop-color="${blush}" stop-opacity="0"/></radialGradient>${both(`<ellipse cx="45" cy="-43" rx="25" ry="13.5" fill="url(#fl)"/>`)}<ellipse cx="0" cy="-41" rx="30" ry="9" fill="url(#fl)" fill-opacity=".28"/>${both(hatch)}`,
     // The light of her iris turned into a star: it glows into the colour around it.
