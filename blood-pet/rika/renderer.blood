@@ -240,12 +240,13 @@ priv fn Renderer.is_object(r: Renderer, shape: str) -> bool {
 
 /// Puts each object that a clip brings on its bone, and hides the others; 0 when she holds nothing.
 priv fn Renderer.take_up(mut r: Renderer, pose: rika.poses.EvaluatedPose, root: str) -> u64 needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
-    if pose.props.is_empty() { return 0 }
+    // Read with her, so that the first move that holds something does not wait for the file.
     if r.things.is_empty() {
         let model = match move rika.vrm.VrmModel.load_familiar(std.path.join(root, "models/objects.glb")) { .Ok(m) => move m, .Err(_) => return 0 }
         let body = dress(mut model, [])
         r.things.push(Things { model, body })
     }
+    if pose.props.is_empty() { return 0 }
     let held: u64 = 0
     for t in r.things {
         for i in 0..std.num.min(t.model.skins.len(), t.model.names.len()) {
