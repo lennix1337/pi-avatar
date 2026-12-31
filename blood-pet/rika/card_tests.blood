@@ -74,6 +74,13 @@ test "offline send queues message and preserves heard preview across show" {
     s.show(CardData { mode: .Disconnected, address: "127.0.0.1:47800", queued: 1 })
     assert s.data.heard == .Some("oi Rika, pode revisar o PR?")
 
+    for i in 1..rika.companion.PENDING_CAP { assert rika.companion.send_or_queue(net, "m$i") }
+    s.draft.insert("a mensagem que não coube")
+    send(mut s, net)
+    assert s.draft.text == "a mensagem que não coube"
+    assert s.data.heard == .Some("oi Rika, pode revisar o PR?")
+    assert has_text(view_of(s), "Limite de 16 mensagens atingido")
+
     rika.companion.Link.release(move net)
 }
 

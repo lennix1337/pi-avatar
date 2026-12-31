@@ -121,7 +121,9 @@ test "staged import commits disambiguated stem, discards on failure, and cleans 
         // 4. Importing neve.vrm commits as neve-2.vrm without hiding bundled neve.vrm.
         std.sys.Fs.write("/src/neve.vrm", make_vrm_header_only("Neve"))?
         let .Ok(st_neve) = move import("/src/neve.vrm") else { assert false; return }
-        let .Ok((final_stem, final_path)) = commit_staged("/root", st_neve) else { assert false; return }
+        let .Ok((final_stem, final_path)) = commit_staged("/root", st_neve, { from, to =>
+            try { std.sys.Fs.rename(from, to)?; Result<(), str>.Ok(()) } catch { e => Result<(), str>.Err("$e") }
+        }) else { assert false; return }
         assert final_stem == "neve-2"
         assert final_path.ends_with("neve-2.vrm")
         assert !(std.sys.Fs.exists(st_neve.staged_path) ?? true)

@@ -221,20 +221,17 @@ pub fn import(file: str) -> Result<Staged, str> needs { std.sys.Env, std.sys.Fs 
 }
 
 /// Publishes a validated `.importing` file without replacing any existing `.vrm`.
-pub fn commit_staged(root: str, st: Staged) -> Result<(str, str), str> needs { std.sys.Env, std.sys.Fs } {
+pub fn commit_staged(root: str, st: Staged, publish: (str, str) -> Result<(), str>) -> Result<(str, str), str> needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else {
         discard_staged(st.staged_path)
         return .Err("Não achei a pasta de personagens.")
     }
     let final_stem = next_free_stem(root, st.desired_stem)
     let final_path = std.path.join(dir, "$final_stem.vrm")
-    try { std.sys.Fs.link_os(std.path.OsPath.from_str(st.staged_path), std.path.OsPath.from_str(final_path))? } catch {
-        e => {
-            discard_staged(st.staged_path)
-            return .Err("Não consegui salvar \"${st.source_name}\": $e.")
-        }
+    if publish(st.staged_path, final_path) is .Err(why) {
+        discard_staged(st.staged_path)
+        return .Err("Não consegui salvar \"${st.source_name}\": $why.")
     }
-    discard_staged(st.staged_path)
     .Ok((final_stem, final_path))
 }
 

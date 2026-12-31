@@ -317,7 +317,7 @@ pub fn set_speaker_device(l: Link, id: str) {
 pub fn retry_mic(l: Link) needs { Sys } {
     if !(mode(l) is .Connected) { return }
     set_mic_error(l, "")
-    l.want_open.store(true, .Relaxed)
+    l.want_open.store(true, .Release)
     set_mic(l, .On)
     l.level.store(0, .Relaxed)
     sounded(l)
@@ -494,7 +494,7 @@ pub fn set_mode(l: Link, next: rika.companion.Mode) needs { Sys } {
         if l.saved_mic.load(.Relaxed) { open_mic(l, true) }
     } else {
         l.held.with { mut held => held = .None }
-        l.want_open.store(false, .Relaxed)
+        l.want_open.store(false, .Release)
         set_mic_error(l, "")
         set_mic(l, .Off)
         l.level.store(0, .Relaxed)
@@ -507,7 +507,7 @@ pub fn set_mode(l: Link, next: rika.companion.Mode) needs { Sys } {
 /// Opens or closes the microphone. The indicator lights before the device opens.
 pub fn open_mic(l: Link, on: bool) needs { Sys } {
     if on && !(mode(l) is .Connected) { return }
-    l.want_open.store(on, .Relaxed)
+    l.want_open.store(on, .Release)
     set_mic(l, if on { .On } else { .Off })
     if !on { set_mic_error(l, "") }
     l.level.store(0, .Relaxed)
@@ -607,6 +607,10 @@ pub fn time_mic() needs { Sys, std.sys.Env, std.sys.Fs } {
 /// `std::env::temp_dir()`
 pub fn temp_dir() -> str needs { std.sys.Env } { std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? std.sys.Env.var("USERPROFILE") ?? "." }
 
+priv fn wants_capture(l: Link, net: rika.companion.Link) -> bool {
+    rika.companion.connected(net) && (mode(l) is .Connected) && l.want_open.load(.Acquire)
+}
+
 /// His microphone: until `Link.stop`.
 pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
     let open = false
@@ -630,8 +634,15 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
             Sys.in_close()
             open = false
         }
-        if want && !open {
-            if Sys.in_open(std.bytes.of_str(mic_device(l))) != 0 {
+        if !open && wants_capture(l, net) {
+            let device = std.bytes.of_str(mic_device(l))
+            if !wants_capture(l, net) { continue }
+            let opened = Sys.in_open(device) != 0
+            if !wants_capture(l, net) || l.reopen_mic.load(.Acquire) {
+                if opened { Sys.in_close() }
+                continue
+            }
+            if opened {
                 open = true
                 looked = std.perf.now_ns()
                 gate = Gate {}
@@ -651,14 +662,14 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
         }
         if open {
             Sys.in_wait(100)
-            if rika.companion.connected(net) && (mode(l) is .Connected) && l.want_open.load(.Relaxed) && !l.reopen_mic.load(.Acquire) {
+            if wants_capture(l, net) && !l.reopen_mic.load(.Acquire) {
                 forward(l, net, mut gate, mut waiting)
             }
             match l.wanted.try_recv() {
                 .Ok(_) => {}
                 .Err(.Closed) => break
                 .Err(.Empty) => {
-                    if !rika.companion.connected(net) || !(mode(l) is .Connected) || !l.want_open.load(.Relaxed) { continue }
+                    if !wants_capture(l, net) { continue }
                     if Sys.in_broken() != 0 {
                         // The device went away or changed: refresh endpoints and reopen/fall back.
                         Sys.in_close()
@@ -671,7 +682,7 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
                     }
                 }
             }
-        } else if want {
+        } else if wants_capture(l, net) {
             match l.wanted.recv_timeout(MIC_RETRY) {
                 .Ok(_) => {}
                 .Err(.Timeout) => {}

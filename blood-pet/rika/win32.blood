@@ -9,6 +9,7 @@ shareable extern service Sys {
     fn no_stderr() -> i32 = "rk_win32_no_stderr"
     fn stderr_to(path: [u8]) -> i32 = "rk_win32_stderr_to"
     fn error_box(title: [u8], msg: [u8]) = "rk_win32_error_box"
+    fn move_new_file(from: [u8], to: [u8]) -> u32 = "rk_win32_move_new_file"
     fn dpi_aware() = "rk_win32_dpi_aware"
     fn timer_begin() -> i32 = "rk_win32_timer_begin"
     fn timer_end() = "rk_win32_timer_end"
@@ -103,6 +104,14 @@ pub fn keep_errors() needs { Sys, std.sys.Env, std.sys.Fs } {
     let dir = std.path.join(folder, "pi-avatar")
     try { std.sys.Fs.make_dir_all(dir)? } catch { _ => return }
     let _ = Sys.stderr_to(std.path.join(dir, "pet.log"))
+}
+
+/// Renames a file on the same volume without replacing a destination, including on exFAT.
+pub fn move_new_file(from: str, to: str) -> Result<(), str> needs { Sys } {
+    let error = Sys.move_new_file(std.bytes.of_str(from), std.bytes.of_str(to))
+    if error == 0 { return .Ok(()) }
+    if error == 80 || error == 183 { return .Err("já existe um personagem com esse nome") }
+    .Err("o Windows não moveu o arquivo (erro $error)")
 }
 
 /// Shows a native Windows error dialog.

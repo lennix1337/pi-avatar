@@ -41,6 +41,12 @@ int32_t rk_win32_stderr_to(const uint8_t *path, size_t n) {
     if (ok) redirected_stderr = 1;
     return ok;
 }
+uint32_t rk_win32_move_new_file(const uint8_t *from, size_t fn, const uint8_t *to, size_t tn) {
+    WCHAR *a = rk_utf8_to_wide_alloc(from, fn), *b = rk_utf8_to_wide_alloc(to, tn);
+    DWORD err = !a || !b ? ERROR_INVALID_NAME : MoveFileExW(a, b, 0) ? ERROR_SUCCESS : GetLastError();
+    free(a); free(b);
+    return err;
+}
 void rk_win32_error_box(const uint8_t *title, size_t tn, const uint8_t *msg, size_t mn) {
     WCHAR *wt = rk_utf8_to_wide_alloc(title, tn), *wm = rk_utf8_to_wide_alloc(msg, mn);
     MessageBoxW(NULL, wm ? wm : L"", wt ? wt : L"Rika", MB_OK | MB_ICONERROR);

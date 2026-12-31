@@ -703,13 +703,13 @@ pub fn State.notice(mut s: State, words: str) {
     s.notice_until = .Some(std.perf.now_ns() + 12 * SEC)
 }
 
-pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys } {
+pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys, rika.win32.Sys } {
     for answer in move rika.characters.take_all(w.who) {
         match move answer {
             .Ok(loaded) => {
                 let rika.characters.Loaded { stem, next, figure, staged } = move loaded
                 if staged is .Some(st) {
-                    match rika.characters.commit_staged(s.root, st) {
+                    match rika.characters.commit_staged(s.root, st, { from, to => rika.win32.move_new_file(from, to) }) {
                         .Ok((final_stem, final_path)) => {
                             next.model.own = final_path.clone()
                             next.path = final_path

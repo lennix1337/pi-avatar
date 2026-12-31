@@ -205,7 +205,7 @@ pub fn drain(l: Link) -> Vec<rika.protocol.Incoming> { l.inbox.with { mut i => i
 
 pub fn set_enabled(l: Link, enabled: bool) { l.enabled.store(enabled, .Relaxed) }
 
-pub fn connected(l: Link) -> bool { l.on.load(.Relaxed) }
+pub fn connected(l: Link) -> bool { l.on.load(.Acquire) }
 
 pub fn mode(l: Link) -> Mode {
     if !l.enabled.load(.Relaxed) { .Standalone } else if connected(l) { .Connected } else { .Disconnected }
@@ -224,10 +224,11 @@ pub fn retry(l: Link) { let _ = l.epoch.fetch_add(1, .AcqRel) }
 pub fn send(l: Link, line: str) { if connected(l) { let _ = l.outbox.try_send(line.clone()) } }
 
 /// Keeps user text in the bounded FIFO until it is written to the companion.
-pub fn send_or_queue(l: Link, line: str) {
+pub fn send_or_queue(l: Link, line: str) -> bool {
     l.state.with { mut s =>
-        if s.pending.len() >= PENDING_CAP { let _ = s.pending.pop_front() }
+        if s.pending.len() >= PENDING_CAP { return false }
         s.pending.push_back(line.clone())
+        true
     }
 }
 
@@ -356,7 +357,7 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
             wake()
             let end_err: Option<str> = .None
             try {
-                run_session(l, fd, lib, audible, on_msg, wake, target, seen)?
+                run_session(l, fd, lib, audible, on_msg, wake, seen)?
                 end_err = .Some("conexão encerrada pelo servidor")
             } catch {
                 std.sys.IoError { kind, path } => { end_err = .Some(io_error_text(std.sys.IoError { kind, path })) }
@@ -405,35 +406,31 @@ priv fn put(l: Link, fd: std.os.Fd, text: str, seen: u64) needs { std.sys.Net, s
     }
 }
 
-/// Flushes queued user messages in FIFO order. Re-queues at the front if a write fails mid-flush.
-priv fn flush_pending(l: Link, fd: std.os.Fd, wake: () -> (), target: str, seen: u64) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
+/// Leaves the current message in the FIFO until the write finishes, so it still counts against capacity.
+priv fn flush_pending(l: Link, fd: std.os.Fd, wake: () -> (), seen: u64) needs { std.sys.Net, std.tasks.Tasks } fails { Gone } {
     let sent_any = false
     loop {
-        let next = l.state.with { mut s => if l.epoch.load(.Acquire) == seen { s.pending.pop_front() } else { Option<str>.None } }
-        let .Some(line) = next else { break }
-        try {
-            put(l, fd, line, seen)?
-            sent_any = true
-        } catch {
-            Gone {} => {
-                l.state.with { mut s => if s.address == target && s.pending.len() < PENDING_CAP { s.pending.push_front(line.clone()) } }
-                fail Gone {}
-            }
+        let next = l.state.with { mut s =>
+            if l.epoch.load(.Acquire) == seen && s.pending.front() is .Some(line) { Option<str>.Some(line.to_owned()) } else { Option<str>.None }
         }
+        let .Some(line) = next else { break }
+        put(l, fd, line, seen)?
+        l.state.with { mut s => if l.epoch.load(.Acquire) == seen { let _ = s.pending.pop_front() } }
+        sent_any = true
     }
     if sent_any { wake() }
 }
 
 /// Serves one connection until it drops: `hello`, then read lines into the inbox and write the
 /// lines queued by the UI and the microphone.
-priv fn run_session(l: Link, fd: std.os.Fd, lib: rika.motion.Library, audible: () -> bool, on_msg: (move rika.protocol.Incoming) -> (), wake: () -> (), target: str, seen: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Gone, std.sys.IoError } {
+priv fn run_session(l: Link, fd: std.os.Fd, lib: rika.motion.Library, audible: () -> bool, on_msg: (move rika.protocol.Incoming) -> (), wake: () -> (), seen: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Gone, std.sys.IoError } {
     std.sys.Net.set_nonblocking(fd, true)?
     let poller = std.sys.Poll.open()?
     defer close_poller(mut poller)
     std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let standing = l.standing.with { mut s => s.clone() }
     put(l, fd, "${rika.protocol.hello_line(audible())}$standing", seen)?
-    flush_pending(l, fd, wake, target, seen)?
+    flush_pending(l, fd, wake, seen)?
     let lines = LineBuffer.default()
     let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
     let ready: Vec<std.sys.PollEvent> = []
@@ -458,7 +455,7 @@ priv fn run_session(l: Link, fd: std.os.Fd, lib: rika.motion.Library, audible: (
             }
             if any { wake() }
         }
-        flush_pending(l, fd, wake, target, seen)?
+        flush_pending(l, fd, wake, seen)?
         while l.outbox.try_recv() is .Ok(line) {
             put(l, fd, line, seen)?
             last_write = std.perf.now_ns()

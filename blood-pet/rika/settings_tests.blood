@@ -56,21 +56,21 @@ test "conflict banner Alterar atalho opens settings and focuses recorder, Esc ca
 
     // Modifier-only key does not end recording or set an error.
     let mod_asked: Vec<rika.card.Ask> = []
-    s.handle_recording_key(0x11, rika.keys.MOD_CONTROL.to_i32(), mut mod_asked)
+    s.handle_recording_key(0x11, rika.keys.MOD_CONTROL.to_i32(), 29, mut mod_asked)
     assert s.recording_key
     assert s.key_feedback is .None
     assert mod_asked.is_empty()
 
     // Unmodified key shows inline error and keeps recording active.
     let bad_asked: Vec<rika.card.Ask> = []
-    s.handle_recording_key(0x4b, 0, mut bad_asked)
+    s.handle_recording_key(0x4b, 0, 37, mut bad_asked)
     assert s.recording_key
     assert s.key_feedback is .Some(_)
     assert bad_asked.is_empty()
 
     // Esc cancels recording without closing the card.
     let esc_asked: Vec<rika.card.Ask> = []
-    s.handle_recording_key(27, 0, mut esc_asked)
+    s.handle_recording_key(27, 0, 1, mut esc_asked)
     assert !s.recording_key
     assert esc_asked == [.RecordingKey(false)]
 }
@@ -83,13 +83,22 @@ test "recording valid combo, saving server address, and restoring defaults" {
     assert open_asked == [.RecordingKey(true)]
 
     let rec_asked: Vec<rika.card.Ask> = []
-    s.handle_recording_key(0x4b, (rika.keys.MOD_CONTROL | rika.keys.MOD_SHIFT).to_i32(), mut rec_asked)
+    s.handle_recording_key(0x41, rika.keys.MOD_SHIFT.to_i32(), 30, mut rec_asked)
     assert !s.recording_key
-    assert s.data.talk_key == "Ctrl+Shift+K"
-    assert rec_asked == [.SetTalkKey("Ctrl+Shift+K"), .RecordingKey(false)]
+    assert s.data.talk_key == "Shift+A"
+    assert rec_asked == [.SetTalkKey("Shift+A"), .RecordingKey(false)]
+    s.type_scalar(30, 65, 0)
+    assert s.draft.text == ""
+    s.focus = .Server
+    s.type_scalar(30, 65, 0)
+    assert s.companion_input.text == "127.0.0.1:47800"
+    s.focus = .Draft
+    s.type_scalar(48, 98, 0)
+    assert s.draft.text == "b"
+
 
     // Keys thread reports successful registration.
-    s.show(rika.card.CardData { mode: .Connected, key_taken: false, key_seq: 1, talk_key: "Ctrl+Shift+K", companion: "127.0.0.1:47800" })
+    s.show(rika.card.CardData { mode: .Connected, key_taken: false, key_seq: 1, talk_key: "Shift+A", companion: "127.0.0.1:47800" })
     assert s.key_feedback == .Some((true, "Atalho ativo."))
 
     // Invalid companion address shows error and does not emit SetCompanion.
@@ -123,10 +132,10 @@ test "config save_talk_key and save_companion preserve unknown JSON fields" {
         std.sys.Fs.make_dir_all("/tmp")?
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"character\":\"neve\"}")?
 
-        rika.config.save_talk_key("Ctrl+Shift+K")
+        rika.config.save_talk_key("Shift+A")
         rika.config.save_companion("10.0.0.5:48000")
 
-        assert rika.config.talk_key() == "Ctrl+Shift+K"
+        assert rika.config.talk_key() == "Shift+A"
         assert rika.config.companion() == .Some("10.0.0.5:48000")
         assert rika.config.character() == .Some("neve")
         let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?

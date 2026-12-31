@@ -234,11 +234,13 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         int mods = (GetKeyState(VK_MENU) < 0 ? 1 : 0) | (GetKeyState(VK_CONTROL) < 0 ? 2 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 4 : 0) | ((GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) ? 8 : 0);
-        did.push_back({5, mods, (l & (1 << 30)) != 0, (int)w});
+        // Use the same scan code in the key and text events, including repeats and surrogate pairs.
+        const int scan = (l >> 16) & 0x1ff;
+        did.push_back({5, mods, scan * 2 + (int)((l >> 30) & 1), (int)w});
         return 0;
     }
     case WM_SYSCHAR: return 0;
-    case WM_CHAR: if (w >= 32 && w != 127) did.push_back({6, 0, 0, (int)w}); return 0;
+    case WM_CHAR: if (w >= 32 && w != 127) did.push_back({6, (int)((l >> 16) & 0x1ff), 0, (int)w}); return 0;
     case WM_KILLFOCUS: did.push_back({8}); return 0;
     case WM_SETCURSOR: SetCursor(cursor_ == 1 ? hand : cursor_ == 2 ? beam : arrow); return TRUE;
     }

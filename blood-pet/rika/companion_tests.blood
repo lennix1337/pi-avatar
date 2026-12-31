@@ -44,7 +44,7 @@ priv fn start_test_client(l: Link, addr: str, lib: rika.motion.Library) needs { 
 test "offline queue caps at PENDING_CAP" {
     let l = Link.new()
     for i in 0..(PENDING_CAP + 4) {
-        send_or_queue(l, "msg-$i\n")
+        assert send_or_queue(l, "msg-$i\n") == (i < PENDING_CAP)
     }
     let st = status(l)
     assert !st.connected
@@ -141,10 +141,10 @@ test "bounded offline queue flushes after hello and standing on reconnect" {
         let lib = rika.motion.Library {}
 
         stand(l, "{\"t\":\"standing\"}\n")
-        // Push PENDING_CAP + 2 lines while offline so the oldest 2 are dropped.
+        // Push PENDING_CAP + 2 lines while offline so the newest 2 are rejected.
         let total = PENDING_CAP + 2
         for i in 0..total {
-            send_or_queue(l, "{\"t\":\"text\",\"text\":\"m$i\"}\n")
+            assert send_or_queue(l, "{\"t\":\"text\",\"text\":\"m$i\"}\n") == (i < PENDING_CAP)
         }
         let queued_before = status(l).queued
 
@@ -170,7 +170,7 @@ test "bounded offline queue flushes after hello and standing on reconnect" {
         assert got[0].contains("\"t\":\"hello\"")
         assert got[1] == "{\"t\":\"standing\"}"
         for i in 0..PENDING_CAP {
-            let expected = "{\"t\":\"text\",\"text\":\"m${i + 2}\"}"
+            let expected = "{\"t\":\"text\",\"text\":\"m$i\"}"
             assert got[2 + i] == expected
         }
         assert flushed
