@@ -711,6 +711,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
                 if staged is .Some(st) {
                     match rika.characters.commit_staged(s.root, st) {
                         .Ok((final_stem, final_path)) => {
+                            next.model.own = final_path.clone()
                             next.path = final_path
                             s.refresh_characters()
                             let display = final_stem.clone()
@@ -725,7 +726,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
                         }
                         .Err(why) => s.set_import_feedback(false, why)
                     }
-                } else {
+                } else if (s.card.characters.any { c => c.stem == stem }) {
                     s.card.character = stem.clone()
                     s.refresh_outfits()
                     rika.config.save_character(stem)

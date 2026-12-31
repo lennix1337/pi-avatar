@@ -26,7 +26,10 @@ static void put(const RECT *r, int32_t *out) { out[0] = r->left; out[1] = r->top
 // ------------------------------------------------------------------------------- the process
 
 static int32_t redirected_stderr;
-int32_t rk_win32_no_stderr(void) { return redirected_stderr || GetStdHandle(STD_ERROR_HANDLE) == NULL; }
+int32_t rk_win32_no_stderr(void) {
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    return redirected_stderr || err == NULL || err == INVALID_HANDLE_VALUE;
+}
 /// Both the handle of the process and the one of the C library, where the drawing reports.
 int32_t rk_win32_stderr_to(const uint8_t *path, size_t n) {
     WCHAR *w = rk_utf8_to_wide_alloc(path, n);
