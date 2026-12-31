@@ -776,7 +776,7 @@ pub fn PetStateMachine.arrive(mut s: PetStateMachine) {
 pub fn PetStateMachine.set_calm(mut s: PetStateMachine, calm: bool) { s.calm = calm }
 
 pub fn PetStateMachine.set_hold(mut s: PetStateMachine, hold: bool) {
-    s.hold = hold && !s.sent
+    s.hold = hold && !s.sent && s.wish.is_none()
     if !s.hold || !(s.behavior is .Auto) { return }
     s.notify_user_activity()
     if s.walk.is_some() {
