@@ -17,7 +17,14 @@ pub fn Loom.new() -> Loom {
     let free: Vec<u64> = []
     // Bell 0 belongs to whoever opens the tasks.
     for i in 1..CROWD { free.push(CROWD - i) }
-    Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false, crowd: 0 }
+    Loom { threads: [], next: 1, jobs: Vec.new_linear<(u64, Job)>(), fresh: [], waiting: [], free, stirred: false, crowd: 0 }
+}
+pub fn Loom.release(move l: Loom) {
+    let Loom { jobs, .. } = move l
+    Vec.drain_with(move jobs) { move item =>
+        let (_, job) = move item
+        Job.release(move job)
+    }
 }
 pub fn bells() -> Vec<std.sync.Semaphore> {
     let out: Vec<std.sync.Semaphore> = []
@@ -174,15 +181,17 @@ pub fn settle(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { st
 priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
     let job: Option<Job> = locked(a, st) { mut s =>
         for i in 0..s.loom.jobs.len() { if s.loom.jobs[i].0 == id {
-            let one = s.loom.jobs.remove(i) catch { _ => return .None }
-            if !s.asked_to_stop(id) { return .Some(one.1.clone()) }
+            let one = Vec.swap_remove(mut s.loom.jobs, i) catch { _ => return Option<Job>.None }
+            let (_, j) = move one
+            if !s.asked_to_stop(id) { return .Some(move j) }
             // What the opener kept for it leaves here, since the body will not run.
-            if one.1 is .Speak(_) { s.speak_ends(id) }
+            if j is .Speak(_) { s.speak_ends(id) }
+            Job.release(move j)
             return .None
         } }
         .None
     }
-    let done: Result<(), Stopped> = if job is .Some(j) { try { run_job(a, st, id, j)? } } else { .Err(Stopped {}) }
+    let done: Result<(), Stopped> = if move job is .Some(j) { try { run_job(a, st, id, move j)? } } else { .Err(Stopped {}) }
     locked(a, st) { mut s =>
         if s.thread(id) is .Some(i) {
             s.loom.threads[i].over = true
