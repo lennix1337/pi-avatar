@@ -109,7 +109,7 @@ export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
  */
 function girdle(side, w) {
   const way = w[`${side}LowerArm`].p.clone().sub(w[`${side}UpperArm`].p).normalize().applyQuaternion(w.upperChest.q.clone().invert()), raised = (Math.acos(clamp(-way.y, -1, 1)) * 180) / Math.PI, ahead = ease((way.z - 0.25) / 0.65);
-  return { up: 14 * ease((raised - 25) / 115), back: 14 * ease((raised - 85) / 60) * (1 - ahead) - 9 * ahead };
+  return { up: 25 * ease((raised - 25) / 115), back: 14 * ease((raised - 85) / 60) * (1 - ahead) - 9 * ahead };
 }
 /** What she takes up, the wider of the two bodies: [half her width, half her depth, how far before the bone its middle is, from, to], in metres (`--check-body` prints them). */
 const SOLID = { hips: [0.114, 0.106, 0.02, -0.08, 0.13], spine: [0.068, 0.068, 0.018, 0, 0.103], chest: [0.085, 0.08, 0.014, 0, 0.098], upperChest: [0.07, 0.084, 0.032, 0, 0.118], head: [0.09, 0.1, 0, 0, 0.2] };

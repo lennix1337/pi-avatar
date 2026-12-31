@@ -128,9 +128,11 @@ float reached(float3 at, float3 n, float away, float wide) {
     float4 p = mul(light, float4(at + n * away + key_way() * 0.002, 1));
     float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     float size, h; light_map.GetDimensions(size, h);
-    float sum = 0;
-    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) sum += (3 - abs(x)) * (3 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) * wide / size, p.z);
-    return smoothstep(0.36, 0.64, sum / 81.0);
+    // Looks far apart would leave steps in the edge: a wide one takes more of them.
+    int r = wide > 4 ? 5 : 2;
+    float sum = 0, all = (r + 1) * (r + 1), apart = wide * 2 / r / size;
+    [loop] for (int y = -r; y <= r; y++) [loop] for (int x = -r; x <= r; x++) sum += (r + 1 - abs(x)) * (r + 1 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) * apart, p.z);
+    return smoothstep(0.36, 0.64, sum / (all * all));
 }
 
 // As it is painted for a drawing: a light tone and a shade tone with a clean edge between them, never grey, what stands

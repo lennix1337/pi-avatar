@@ -173,6 +173,8 @@ fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.wi
         // `dance` holds the clip by its name to a beat of 120 in a minute.
         let cue = s.pet.step(FRAME).cue
         if (cue is .None) && kind == "dance" { cue = rika.beat.on_beat(name, i.to_f32() / 30.0) }
+        // `clip` holds any clip by its name.
+        if kind == "clip" { cue = .Some(rika.gait.Cue { clip: name.clone(), t: i.to_f32() / 60.0, whole: true }) }
         s.blender.step(w.lib, rika.poses.BlenderInput { dt_sec: FRAME, target_pose: if kind == "pose" { name.clone() } else { "idle" }, target_expression: "neutral", walking: kind == "walk", cue })
     }
     // `RIKA_YAW`: how far she is turned, in degrees.

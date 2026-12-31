@@ -6,15 +6,16 @@ import { along, smooth } from "./pano.mjs";
 const { hypot, min, max, exp, abs, sign } = Math;
 
 /**
- * `shape`: `hips` and `thighs`, how much wider at the fullest place; `calves`; `ankles`; `knees`, what is left of them; `waist`; `bust`: how far forward, in metres;
+ * `shape`: `hips` and `thighs`, how much wider at the fullest place; `lower`, the half of the thigh over the knee; `calves`; `ankles`; `knees`; `waist`; `bust`: how far forward, in metres;
+ * `spread`: how far it rounds out past her ribs, seen from the front, in metres;
  * `arm`: what her arm measures now (`measured`), and `sheet` what it has to, when it is not the common one.
  * Gives a function that moves the parts of a mesh.
  */
-export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust, arm, sheet }) {
+export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, waist, bust, spread = 0, arm, sheet }) {
   const limb = arm ? reshapeArm(arm, sheet) : (p) => p;
   const round = [[0.74, hips], [0.86, hips], [0.95, 1 + (hips - 1) * 0.45], [1.03, waist], [1.09, 1], [1.14, 1]];
-  const leg = [[0.06, 1], [0.13, ankles], [0.36, calves], [0.50, 1 + (thighs - 1) * 0.15], [0.70, thighs], [0.80, thighs]];
-  const knee = (y) => 1 - (1 - knees) * exp(-(((y - 0.495) / 0.060) ** 2));
+  // A drawn thigh stays full to its middle and comes down to the knee in one long line; the calf is full too, a third of the way under the knee.
+  const leg = [[0.06, 1], [0.13, ankles], [0.21, 1 + (calves - 1) * 0.9], [0.30, calves], [0.37, calves], [0.44, 1 + (calves - 1) * 0.6], [0.51, 1.16 * knees], [0.565, 1.38 * lower], [0.62, 1.34 * lower], [0.68, 1.22 * lower], [0.74, thighs], [0.80, thighs]];
   const move = ([x, y, z]) => {
     const [px, py, pz] = [x, y, z];
     // Around the trunk, down to where the legs part.
@@ -29,7 +30,7 @@ export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust, a
     if (legs && py > 0.06) {
       const [ax, az] = [sign(px) * 0.073, along([[0.06, -0.03], [0.36, -0.042], [0.5, -0.012], [0.8, 0.0]], py)];
       const r = hypot(px - ax, pz - az) || 1e-6;
-      const push = (along(leg, py) * knee(py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
+      const push = (along(leg, py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
       if (sign(x) !== sign(px)) x = 0;
     }
@@ -40,7 +41,9 @@ export function figure({ hips, thighs, calves, ankles, knees = 1, waist, bust, a
     // The middle stays as it is, so that what hangs there is not squeezed.
     const together = 0.012 * smooth(0.012, 0.040, across) * exp(-((max(0, across - 0.034) / 0.045) ** 2)) * high;
     const side = breast * 0.55 * smooth(0.040, 0.075, across);
-    return [x + sign(px) * (side - together), y - breast * 0.16, z + breast * 0.92];
+    // On the sheets it is wider than the ribs under it and turns in below: that line is what says it is round.
+    const past = spread * exp(-(((py - 1.108) / (py < 1.108 ? 0.034 : 0.050)) ** 2)) * smooth(-0.035, 0.015, pz) * smooth(0.050, 0.088, across);
+    return [x + sign(px) * (side + past - together), y - breast * 0.16, z + breast * 0.92];
   };
   // A jewel is hard: it goes forward and down with the chest at its height (`hung`), only made wider so it still reads.
   const carried = (hung) => { const [, y, z] = move([0.012, hung, 0.1]); return ([px, py, pz]) => [px * 1.3, py + y - hung, pz + z - 0.1]; };
@@ -51,15 +54,20 @@ const EYES = 1.37;
 /**
  * Her head next to her face. The sample has a tall skull, and hair over it makes a wall of a forehead: on a sheet, from her eyes to the
  * top of her hair there are 1.95 times what there is between her pupils. `high`: what is left of the height above her brows; `wide`: of
- * the width of her hair. Moves a mesh by its name, a point, and the ball that keeps hair out of her head.
+ * the width of her hair; `size`: of her whole head, that of the sample being a sixth and a half of her height and that of a grown woman on a sheet
+ * less. Moves a mesh by its name, a point, and the ball that keeps hair out of her head.
  */
-export function crown({ high, wide }) {
+export function crown({ high, wide, size = 1 }) {
+  const SKULL = [0, 1.318, -0.02];
   const from = { Face: [1.395, 1.43], Hair: [1.12, 1.25], Body: [1.33, 1.37] };
   const point = ([x, y, z], [low, full] = from.Hair) => {
-    const up = max(0, y - EYES - 0.015);
-    return [x * (1 - (1 - wide) * smooth(low, full, y)), y - (1 - high) * up * smooth(0, 0.045, up), z];
+    const up = max(0, y - EYES - 0.015), less = 1 - (1 - size) * (from.Hair[0] === low ? smooth(1.16, 1.30, y) : smooth(1.262, 1.300, y));
+    return [x * (1 - (1 - wide) * smooth(low, full, y)), y - (1 - high) * up * smooth(0, 0.045, up), z].map((v, k) => SKULL[k] + (v - SKULL[k]) * less);
   };
-  return { point, parts: (name, parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => point(q, from[name])) })) };
+  return { point, parts: (name, parts) => parts.map((p) => ({
+    ...p, pos: p.pos.map((q) => point(q, from[name])),
+    ...(p.targets && { targets: p.targets.map((t) => ({ ...t, pos: t.pos.map((q) => q.map((v) => v * size)) })) }),
+  })) };
 }
 
 /** Where her breasts meet, on the picture of her skin (2048 wide): a soft shade that opens upwards, and a line that ends in a point. */

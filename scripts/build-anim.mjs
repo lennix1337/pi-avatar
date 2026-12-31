@@ -214,7 +214,7 @@ const CLIPS = {
   shake: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["sad", "angry", "neutral"], weight: 1, in: 0.15, out: 0.3, make: () => pose(1.7, { turns: { look: [[0, 0, 0, 0], [0.12, 2, -4, 0], [0.36, 3, 20, 2], [0.66, 4, -19, -2], [0.95, 3, 14, 1], [1.22, 2, -7, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.42, 1, -3, 0], [0.75, 1, 3, 0], [1.05, 1, -2, 0], [1.5, 0, 0, 0], [1.7, 0, 0, 0]] } }) },
   tilt: { kind: "gesture", body: "upper", bones: TRUNK, emotions: ["confused", "teasing", "happy"], weight: 1, in: 0.2, out: 0.35, make: () => pose(2.4, { hips: [[0, 0, 0, 0], [0.6, -0.8, 0, 0], [1.7, -0.7, 0, 0], [2.4, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.16, 0, 0, -3], [0.55, -1, 4, 19], [0.8, 0, 4, 17], [1.6, -1, 5, 18], [2.1, 1, 0, -1], [2.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.6, 2, -2, 3.5], [1.7, 2, -2, 3], [2.4, 0, 0, 0]] } }) },
   laugh: {
-    kind: "gesture", body: "upper", emotions: ["happy", "teasing", "excited"], weight: 1, in: 0.25, out: 0.45,
+    kind: "gesture", body: "upper", emotions: ["happy", "teasing", "excited"], weight: 1, in: 0.25, out: 0.45, face: "happy",
     make: () => {
       const mouth = hand("head", [0.045, -0.06, 0.145], [-0.75, 0.65, -0.05], [-0.25, -0.15, -1], [0.8, -1, 0.1]), belly = hand("chest", [-0.01, -0.125, 0.168], [-1, 0.05, 0.1], [0, 0.1, -1], [1, -0.5, -0.1]);
       const giggle = (a, b) => swing(0.7, 9, 0.17, (s, k) => [a + s * b * k, 0, s * 0.6]).map(([t, v]) => [t, ...v]);

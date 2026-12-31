@@ -10,7 +10,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { add, along, cross, dot, lerp, mixSkins, mul, rgb, sheet, skinFrom, smooth, sub, unit } from "./pano.mjs";
-import { jointed, longerArm, longerBone, shorterArm, shorterBone } from "./juntas.mjs";
+import { LOWERED, jointed, sampled, sampledBone, proportioned, proportionedBone } from "./juntas.mjs";
 import { RING, HIPS, WAIST_Y, armSkin, axisZ, clearance, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 
 const { PI, sin, cos, exp, hypot, min, max, floor, round, abs } = Math;
@@ -35,7 +35,7 @@ function rows(index) {
 const parentOf = [];
 base.nodes.forEach((node, i) => node.children?.forEach((c) => { parentOf[c] = i; }));
 const world = (i) => (i === undefined ? [0, 0, 0] : add(world(parentOf[i]), base.nodes[i].translation ?? [0, 0, 0]));
-const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, longerBone(n.name, world(i))]] : [])));
+const baseBones = new Map(base.nodes.flatMap((n, i) => (n.mesh === undefined ? [[n.name, sampledBone(n.name, world(i))]] : [])));
 /** Every piece of her by the name of its material, in the order of the file; and her chest under the clothes, which no node shows. */
 const pieces = {};
 for (const [m, mesh] of base.meshes.entries()) {
@@ -43,7 +43,7 @@ for (const [m, mesh] of base.meshes.entries()) {
   for (const primitive of mesh.primitives) {
     const [pos, nor, uv, js, ws] = ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"].map((name) => rows(primitive.attributes[name]));
     const skin = js.map((j, v) => j.map((x, k) => [joints[x], ws[v][k]]).filter(([, w]) => w > 0));
-    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = { pos: pos.map((p, v) => longerArm(skin[v], p)), nor, uv, idx: rows(primitive.indices).flat(), skin, primitive, mesh: mesh.name };
+    pieces[mesh.name === "Chest" ? "Chest" : base.materials[primitive.material].name] = { pos: pos.map((p, v) => sampled(skin[v], p)), nor, uv, idx: rows(primitive.indices).flat(), skin, primitive, mesh: mesh.name };
   }
 }
 const join = (...parts) => ({ pos: parts.flatMap((p) => p.pos), nor: parts.flatMap((p) => p.nor), skin: parts.flatMap((p) => p.skin) });
@@ -168,7 +168,7 @@ const hangs = (skin) => skin.some(([joint]) => FRONT.test(joint));
  * Behind her the cloth folds on the seat: her outfits have the bones for it, which the pet turns by less than a quarter of the thigh each.
  */
 function coverLap(outfit) {
-  const { way: [up, forward], from, to } = outfit.lap;
+  const { way: [up, reach], from, to } = outfit.lap, forward = reach + LOWERED;
   const between = [0, -(up + forward) / 2, (up - forward) / 2];
   outfit.bones ??= [];
   for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
@@ -262,7 +262,7 @@ async function build(name) {
   for (const [bone, follows] of Object.entries(outfit.follows ?? {})) Object.assign(nodes.find((n) => n.name === bone), turnsWith(follows));
   for (const { name: bone, parent, at, follows } of outfit.bones ?? []) {
     (nodes.find((n) => n.name === parent).children ??= []).push(nodes.length);
-    nodes.push({ name: bone, translation: sub(shorterBone(bone, at), shorterBone(parent, bones.get(parent))), ...(follows && turnsWith(follows)) });
+    nodes.push({ name: bone, translation: sub(proportionedBone(bone, at), proportionedBone(parent, bones.get(parent))), ...(follows && turnsWith(follows)) });
     bones.set(bone, at);
   }
   const skeleton = new Map([...bones].map(([bone, at]) => [bone, { at }]));
@@ -313,7 +313,7 @@ async function build(name) {
         groups.set(part.material, g);
         const from = g.pos.length;
         for (const k of ["nor", "uv"]) for (const x of part[k]) g[k].push(x);
-        part.skin.forEach((skin, i) => { const own = jointed(skeleton, skin, part.pos[i]); g.skin.push(own); g.pos.push(shorterArm(own, part.pos[i])); });
+        part.skin.forEach((skin, i) => { const own = jointed(skeleton, skin, part.pos[i]); g.skin.push(own); g.pos.push(proportioned(own, part.pos[i])); });
         for (const v of part.idx) g.idx.push(v + from);
       }
       for (const [key, g] of groups) {
@@ -331,7 +331,7 @@ async function build(name) {
       }
     }
     meshes.push({ ...structuredClone(mesh), primitives });
-    skins.push({ joints: joints.map(nodeOf), skeleton: nodeOf("Root"), inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((j) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(shorterBone(j, bones.get(j)), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1 });
+    skins.push({ joints: joints.map(nodeOf), skeleton: nodeOf("Root"), inverseBindMatrices: accessors.push({ bufferView: addView(Float32Array.from(joints.flatMap((j) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...mul(proportionedBone(j, bones.get(j)), -1).map((x) => x + 0), 1]))), componentType: 5126, count: joints.length, type: "MAT4" }) - 1 });
   }
   // Only what still hangs swings: a skirt that nobody wears would be work for nothing.
   const worn = new Set(outfit.parts.flatMap((p) => p.skin.flat().map(([joint]) => joint)));

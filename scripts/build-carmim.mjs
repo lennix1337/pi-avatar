@@ -8,6 +8,7 @@ import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legS
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
 import { cleavage, crown, figure } from "./figura.mjs";
+import { LOWERED } from "./juntas.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -293,32 +294,32 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.12, high: 1.24, slant: 0.03, brow: 0.6, apart: 1.3 },
+  eye: { wide: 1.10, high: 0.93, slant: 0.04, brow: 0.6, apart: 1.3 },
   mouth: { narrow: 0.70, down: 6 },
-  short: -0.07,
+  short: -0.12,
   full: 1.6,
   chin: 3.5,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.08], [1.045], [1.045], [1.015], [1.0], [0.985], [1]],
   iris: {
-    wide: 1.1, high: 1.25, up: 0.5, size: [12.8, 15.9], pupil: 0.17,
-    colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffa79a" },
+    wide: 1.1, high: 1.25, up: 0.3, size: [10.6, 12.8], pupil: 0.14, shade: 0.12, line: 1.6, gap: 30,
+    colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffb3a3", heart: "#ff8f7d" },
     // The light in her eye is a drop.
     light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#1d1013", thick: 2.5, wing: [5.4, -1.8], outer: 0.55, points: [0.30, 0.38, 0.46],
-    hairs: [[0.14, 4.8, -1.9, 1.05], [0.23, 4.6, -0.8, 0.95], [0.83, 4.8, 2.2, 1.0], [0.91, 4.6, 3.8, 1.05], [0.98, 3.0, 4.8, 1.0]],
+    colour: "#1d1013", thick: 4.7, lid: 3.3, wing: [6.4, -1.6], outer: 0.55, points: [0.30, 0.38, 0.46],
+    hairs: [[0.02, 0.8, -3.6, 1.6, 2.8], [0.06, 1.8, -4.4, 1.6, 0.8], [0.13, 4.2, -3.4, 1.4], [0.24, 5.6, -1.2, 1.3], [0.80, 5.6, 2.0, 1.4], [0.89, 5.0, 4.0, 1.4], [0.96, 3.0, 5.6, 1.3]],
     fold: [0.28, 0.74, 5.8],
   },
   brow: { colour: "#2c1a20", thick: 2.3, arch: 1.4, tilt: 0.6 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
   fangs: [146, 366],
   mouthLine: {
-    thick: 1.15, strokes: [[[-12.6, 14.3], [-9.0, 11.8], [-4.6, 10.9], [-1.0, 10.7]], [[1.0, 10.7], [4.6, 10.9], [9.0, 11.8], [12.6, 14.3]]],
-    lip: { colour: "#e2606a", spark: 8.6, shape: "M-9.2 -12.0C-5.6 -10.6 5.6 -10.6 9.2 -12.0C6.4 -7.9 3.2 -6.7 0 -6.7C-3.2 -6.7 -6.4 -7.9 -9.2 -12.0Z" },
+    thick: 1.15, strokes: [[[-12.6, 12.7], [-9.0, 10.2], [-4.6, 9.3], [-1.0, 9.1]], [[1.0, 9.1], [4.6, 9.3], [9.0, 10.2], [12.6, 12.7]]],
+    lip: { colour: "#e2606a", spark: 7.0, shape: "M-9.2 -10.4C-5.6 -9.0 5.6 -9.0 9.2 -10.4C6.4 -6.3 3.2 -5.1 0 -5.1C-3.2 -5.1 -6.4 -6.3 -9.2 -10.4Z" },
   },
-  skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.50, at: [48, 42], size: [14, 12], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
+  skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 
@@ -443,7 +444,7 @@ const freeSkin = (theta, d) => {
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
   follows[bone(`LapOver_${s}`, HIPS, crease)] = [`J_Bip_${s}_UpperLeg`, 1];
-  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.160, -0.110]));
+  bone(`J_Sec_${s}_SkirtFront_01`, `LapOver_${s}`, add(crease, [0, -0.183 - LOWERED, -0.100]));
 }
 /** Under the sash, and a little below it, the cloth goes with the sash: on its own it would come through it. */
 const waistSkin = (theta, d, p) => mixSkins([[skinFrom(torso, p, 8), 0.55], [[[HIPS, 1]], 0.25], [freeSkin(theta, d), 0.20]]);
@@ -452,7 +453,7 @@ const hangSkin = (theta, d) => {
   return free === 1 ? freeSkin(theta, d) : mixSkins([[waistSkin(theta, d, skirtPoint(theta, d, 0, FLARE)), 1 - free], [freeSkin(theta, d), free + 1e-6]]);
 };
 const lapSkin = (theta, d) => {
-  const over = smooth(-0.15, 0.55, cos(theta)) * min(1, max(0, d - 0.045) / 0.16) * (1 - 0.2 * smooth(0.12, 0.22, d));
+  const over = smooth(-0.50, 0.35, cos(theta)) * min(1, max(0, d - 0.038) / 0.14) * (1 - 0.2 * smooth(0.12, 0.22, d));
   const left = smooth(-0.55, 0.55, sin(theta));
   return over ? mixSkins([[hangSkin(theta, d), 1 - over + 1e-6], [[["J_Sec_L_SkirtFront_01", left], ["J_Sec_R_SkirtFront_01", 1 - left]], over]]) : hangSkin(theta, d);
 };
@@ -900,6 +901,8 @@ const FLAT = fair([253, 234, 226]);
 }
 // ---- skin of the body, and her stockings
 const BODY_CROP = [0, 0.5, 0.5, 1];
+/** Her nails, two columns of the picture: one colour each, for the sample has stars painted on them that would be scraps in hers. */
+const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
 {
   const image = await cut(A.image("Body_00", "_MainTex"), BODY_CROP, 2048, 2048);
   const isLeg = (x) => x < 0.241 || x > 0.759;
@@ -916,8 +919,10 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
       return [...rgb(middle > 0.35 ? "#543e40" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
-    if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < 0.09)) return [...rgb("#1d1719"), 255];
-    if (y > 0.79 && p[0] - p[2] < 16) return [...NAIL(min(l, 0.6)), 255];
+    if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < (y < 0.27 ? 0.15 : 0.09))) return [...rgb("#1d1719"), 255];
+    if (nail(x, y)) return [...NAIL(0.58), 255];
+    // Her arms and her trunk are one tone, as a drawing has them: the sample fades at the edges of its clothes in bands.
+    if (y < 0.44) return [...mix(rgb("#fde8e0"), fair(p.slice(0, 3)), 0.12), 255];
     return [...fair(p.slice(0, 3)), 255];
   });
   const seam = (x) => `${line(`M${x} 990V2048`, DEEP, 13)}${line(`M${x} 990V2048`, CRIMSON, 8)}`;
@@ -1141,7 +1146,7 @@ const hidden = (v) => {
   if (y > 1.1 && abs(x) > 0.061 && !torsoOwn.has(body.pos[v].join())) return abs(x) < 0.492;
   if (y < BOOT_TOP - 0.03) return true;
   const theta = Math.atan2(x, body.pos[v][2] - spineZ(y));
-  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245 && !(abs(theta) < VEE[0] + 0.2 && y > veeAt(theta) - 0.036);
+  return torsoOwn.has(body.pos[v].join()) && y > 0.96 && y < 1.245 && !(abs(theta) < VEE[0] + lerp(0.2, 0.9, smooth(1.20, 1.23, y)) && y > veeAt(theta) - 0.036);
 };
 const visibleBody = subset(body, (tri) => !tri.every(hidden));
 const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name }));
@@ -1162,11 +1167,11 @@ const meshes = [
     ...wear(drips, "drips"), ...wear(silver.filter(isHead), "silver"), ...wear(small.filter(isHead), "small"),
   ] },
 ];
-const shaped = figure({ hips: 1.08, thighs: 1.15, calves: 1.05, ankles: 0.90, knees: 0.82, waist: 0.88, bust: 0.034, arm: bareArm });
+const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.12, ankles: 0.88, knees: 0.96, waist: 0.99, bust: 0.034, spread: 0.009, arm: bareArm });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
-const head = crown({ high: 0.86, wide: 0.86 });
+const head = crown({ high: 0.86, wide: 0.86, size: 0.96 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
-for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair")) b.at = head.point(b.at);
+for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, {
   form,

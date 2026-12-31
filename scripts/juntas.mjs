@@ -5,7 +5,7 @@ import { add, clamp, lerp, mixSkins, smooth } from "./pano.mjs";
 const { min, max, hypot, abs } = Math;
 const J = (s, name) => `J_Bip_${s}_${name}`;
 /** From where on the joint the outer side of an elbow turns, further down the arm and inside it, so that it comes to a point as a bent arm does. */
-const TIP = [0, 0];
+const TIP = [0.004, 0.012];
 /** So much of the arm at both sides of the joint goes with it: the end of a bent elbow is a knuckle, not the point of a blade. */
 const BLUNT = 0.005;
 
@@ -16,13 +16,21 @@ const BLUNT = 0.005;
 const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
 const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
 const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
-const armShare = (skin) => skin.reduce((t, [name, w]) => t + (ofArm(name) ? w : 0), 0);
-export const shorterArm = (skin, p) => drawnIn(armShare(skin), p);
-export const shorterBone = (name, at) => (ofArm(name) ? drawnIn(1, at) : at);
-/** Back to the arm of the sample, for what is measured on a finished file. */
-const drawnOut = (share, p) => { let [x] = p; for (let i = 0; i < 12; i++) x += p[0] - drawnIn(share, [x, 0, 0])[0]; return [x, p[1], p[2]]; };
-export const longerArm = (skin, p) => drawnOut(armShare(skin), p);
-export const longerBone = (name, at) => (ofArm(name) ? drawnOut(1, at) : at);
+/**
+ * Her knees too: on the samples they are at a third of her height, and on the sheets, where the thigh is as long as the shin, at three tenths. All
+ * that goes with a leg moves with its knee, less and less towards the hip and the ankle, which stay.
+ */
+export const LOWERED = 0.052;
+const [HIP, KNEE, ANKLE] = [0.844, 0.501, 0.116];
+const ofLeg = (name) => /^(J_Bip_[LR]_(UpperLeg|LowerLeg)$|Knee_)/.test(name);
+const lowered = (share, [x, y, z]) => [x, y - share * LOWERED * clamp(y < KNEE ? (y - ANKLE) / (KNEE - ANKLE) : (HIP - y) / (HIP - KNEE)), z];
+const share = (skin, of) => skin.reduce((t, [name, w]) => t + (of(name) ? w : 0), 0);
+export const proportioned = (skin, p) => lowered(share(skin, ofLeg), drawnIn(share(skin, ofArm), p));
+export const proportionedBone = (name, at) => (ofArm(name) ? drawnIn(1, at) : ofLeg(name) ? lowered(1, at) : at);
+/** Back to the limbs of the sample, for what is measured on a finished file. */
+const undone = (move, p) => { let q = p; for (let i = 0; i < 12; i++) { const r = move(q); q = q.map((x, k) => x + p[k] - r[k]); } return q; };
+export const sampled = (skin, p) => undone((q) => proportioned(skin, q), p);
+export const sampledBone = (name, at) => undone((q) => proportionedBone(name, q), at);
 
 /**
  * Adds them to `bones` (name -> { parent, at }) and says what each one copies: name -> a constraint of VRMC_node_constraint, its `source` by name.
