@@ -79,7 +79,10 @@ pub fn S.sofa_sense(mut s: S, a: App, watch: J) needs { World } {
 pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
     let event = msg.text("event")
     if event == "lull" {
-        s.sofa.lulls.push(s.sofa.lull)
+        if !s.sofa.lulls.contains(s.sofa.lull) {
+            s.sofa.lulls = last_of(s.sofa.lulls, 10)
+            s.sofa.lulls.push(s.sofa.lull)
+        }
         s.stir()
         return true
     }
