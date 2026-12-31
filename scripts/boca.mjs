@@ -58,18 +58,19 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
   const drawn = ([wider, corners, middle, opens, square = 0, bend = () => 0, aside = 0], name) => {
     const ahead = on(name);
     const top = across.map((X) => [(wide + wider) * X + aside, rest(wide * X) + corners * X * X + middle * (1 - X * X) + bend(X)]);
-    const low = top.map(([x, y], c) => [x, y - opens * lerp((1 - across[c] ** 2) ** 0.5, max(0, 1 - across[c] ** 8) ** 0.5, square) - (square && opens ? (corners * 0.5 - middle) * (1 - across[c] ** 2) * -0.6 : 0)]);
+    // Her jaw is narrower the further down: a wide mouth closes in with it, or its corners hang in the air when she turns.
+    const inwards = lerp(1, 0.74, smooth(8, 28, opens)), low = top.map(([x, y], c) => [aside + (x - aside) * lerp(1, inwards, max(0, 1 - across[c] ** 8) ** 0.5), y - opens * lerp((1 - across[c] ** 2) ** 0.5, max(0, 1 - across[c] ** 8) ** 0.5, square) - (square && opens ? (corners * 0.5 - middle) * (1 - across[c] ** 2) * -0.6 : 0)]);
     const out = [];
-    for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) out.push([lerp(top[c][0], low[c][0], r / ROWS), lerp(top[c][1], low[c][1], r / ROWS), 1.5]);
+    for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) out.push([lerp(top[c][0], low[c][0], r / ROWS), lerp(top[c][1], low[c][1], r / ROWS), 1.0]);
     const taper = (c) => (name === "Fcl_MTH_Wave" ? 0.85 : 0.5) * thick * max(0, 1 - across[c] ** 6) ** 0.7;
-    top.forEach(([x, y], c) => out.push([x, y + taper(c), 2.8], [x, y - taper(c), 2.8]));
+    top.forEach(([x, y], c) => out.push([x, y + taper(c), 2.3], [x, y - taper(c), 2.3]));
     // The line below lies in the one above until she opens it, and then goes around: outwards, whichever way it turns.
     low.forEach(([x, y], c) => {
       const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? ({ Fcl_MTH_Huge: 0.4, Fcl_MTH_Cry: 1.55, Fcl_MTH_Gape: 1.55 }[name] ?? 0.95) * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
-      out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.8], [x + (dy / l) * w, y - (dx / l) * w, 2.8]);
+      out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.3], [x + (dy / l) * w, y - (dx / l) * w, 2.3]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = (/_(Wave|Cat)$/.test(name) ? 0 : 1) * lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
-    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + ({ Fcl_MTH_Huge: 2.4, Fcl_MTH_Teeth: 2.4, Fcl_MTH_Skew: 1.4, Fcl_MTH_Yell: 0.8, Fcl_MTH_Cry: 2.0, Fcl_MTH_Gape: 2.0 }[name] ?? 0)) / 1000]);
+    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + (/_(Huge|Teeth|Skew|Yell|Cry|Gape)$/.test(name) ? 0.5 : 0)) / 1000]);
   };
   const pos = drawn([0, 0, 0, 0]), idx = [], sheet = (ROWS + 1) * (COLUMNS + 1);
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }

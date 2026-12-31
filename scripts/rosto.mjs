@@ -53,7 +53,7 @@ function acting(name, [x, y], brow) {
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
-  if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all, all * (0.36 * clamp(y - EYE[1], -14, 14) + 0.4)]; }
+  if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all * smooth(2, 18, abs(x)), all * (0.36 * clamp(y - EYE[1], -14, 14) + 0.4)]; }
   // One eye squeezes while the other stays wide.
   if (name === "EYE_Odd") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0, all * clamp(y - EYE[1], -14, 14) * (side > 0 ? 0.10 : -0.42)]; }
   if (name === "EYE_Under") return [0, 4.6 * (1 - lid) * eye * max(0, 1 - (out / 25) ** 2)];
@@ -129,7 +129,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const grounds = new Map();
   const ahead = (name) => {
     const t = skin.targets[names.indexOf(name)], opens = t?.pos.some((d) => hypot(...d) > 1e-5), key = opens ? name : "";
-    if (!grounds.has(key)) grounds.set(key, surface(opens ? { ...skin, pos: skin.pos.map((p, i) => add(p, t.pos[i])) } : skin, 48, 36).on);
+    if (!grounds.has(key)) grounds.set(key, surface(opens ? { ...skin, pos: skin.pos.map((p, i) => add(p, t.pos[i])) } : skin, 96, 72, 3).on);
     return grounds.get(key);
   };
   face.mouth = mouthOn(names, ahead, style.mouthLine, skin.skin[lips[0][0]]);
