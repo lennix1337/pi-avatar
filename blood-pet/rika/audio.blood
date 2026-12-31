@@ -5,22 +5,24 @@ namespace rika.audio
 
 /// `win/audio.cpp`. The samples of the sentence that plays are there, for the thread of the speaker to take.
 shareable extern service Sys {
-    fn has_output() -> i32 = "rk_audio_has_output"
+    fn has_output(id: [u8]) -> i32 = "rk_audio_has_output"
     fn silence(on: i32) = "rk_audio_silence"
+    fn volume(gain: f32) = "rk_audio_volume"
     fn error(mut out: [u8]) -> u32 = "rk_audio_error"
-    fn out_open(rate: u32) -> i32 = "rk_audio_out_open"
+    fn out_open(rate: u32, id: [u8]) -> i32 = "rk_audio_out_open"
     fn out_close() = "rk_audio_out_close"
     fn out_broken() -> i32 = "rk_audio_out_broken"
     fn voice(pcm: [i16], rate: u32) = "rk_audio_voice"
     fn voice_more(pcm: [i16]) = "rk_audio_voice_more"
     fn voice_end() = "rk_audio_voice_end"
     fn voice_time() -> i64 = "rk_audio_voice_time"
-    fn in_open() -> i32 = "rk_audio_in_open"
+    fn in_open(id: [u8]) -> i32 = "rk_audio_in_open"
     fn in_close() = "rk_audio_in_close"
     fn in_broken() -> i32 = "rk_audio_in_broken"
     fn in_wait(ms: u32) = "rk_audio_in_wait"
     fn in_wake() = "rk_audio_in_wake"
     fn in_take(mut out: [i16]) -> u32 = "rk_audio_in_take"
+    fn devices(capture: i32, mut out: [u8]) -> u32 = "rk_audio_devices"
     fn in_list(mut out: [u8]) -> u32 = "rk_audio_in_list"
 }
 
@@ -48,20 +50,50 @@ struct Playing {
 enum Command {
     Play(rika.protocol.Sentence)
     Stop
+    Reopen
+}
+
+enum MicOrder {
+    Open(bool)
+    Reopen
 }
 
 @derive(Copy, Eq)
 pub enum Mic { Off, On, Failed }
 
+/// One active Windows audio endpoint.
+@derive(Eq)
+pub struct Device {
+    pub id: str = ""
+    pub name: str = ""
+}
+
+/// Snapshot of active input and output audio endpoints.
+@derive(Eq)
+pub struct Devices {
+    pub inputs: Vec<Device> = []
+    pub outputs: Vec<Device> = []
+}
+
 /// What the threads share. `live` forks `run_player` and `run_mic`; everyone else borrows it.
 pub struct Link {
     priv commands: std.sync.Channel<Command>
     priv now: std.sync.Mutex<Option<Playing>>
-    priv wanted: std.sync.Channel<bool>
+    priv wanted: std.sync.Channel<MicOrder>
     /// Since when he holds the talk key, and whether the microphone was already open: then it stays open after.
     priv held: std.sync.Mutex<Option<(u64, bool)>>
     priv mic: std.sync.Atomic<u32>
     priv muted: std.sync.Atomic<bool>
+    /// Voice volume in thousandths (0..1000) and the last non-zero level to restore on unmute.
+    priv volume_pct: std.sync.Atomic<u32>
+    priv last_audible: std.sync.Atomic<u32>
+    /// Selected WASAPI device IDs; empty means system default (`eConsole`).
+    priv mic_device: std.sync.Mutex<str>
+    priv speaker_device: std.sync.Mutex<str>
+    /// Latest microphone capture error message, cleared once capture succeeds.
+    priv mic_error: std.sync.Mutex<str>
+    /// Cached endpoint lists refreshed off the render thread.
+    priv devices: std.sync.Mutex<Devices>
     /// Chunks of sound the microphone gave, and the loudest of them.
     priv heard: std.sync.Atomic<u32>
     priv loudest: std.sync.Atomic<u32>
@@ -79,6 +111,12 @@ pub fn Link.new() -> Link {
         held: std.sync.Mutex.new(Option<(u64, bool)>.None)
         mic: std.sync.Atomic.new(0)
         muted: std.sync.Atomic.new(false)
+        volume_pct: std.sync.Atomic.new(1000)
+        last_audible: std.sync.Atomic.new(1000)
+        mic_device: std.sync.Mutex.new("")
+        speaker_device: std.sync.Mutex.new("")
+        mic_error: std.sync.Mutex.new("")
+        devices: std.sync.Mutex.new(Devices {})
         heard: std.sync.Atomic.new(0)
         loudest: std.sync.Atomic.new(0)
         level: std.sync.Atomic.new(0)
@@ -95,11 +133,18 @@ pub fn Link.stop(l: Link) needs { Sys } {
 
 /// After both threads left.
 pub fn Link.release(move l: Link) {
-    let Link { commands, now, wanted, held, mic: _, muted: _, heard: _, loudest: _, level: _, sounded: _ } = l
+    let Link {
+        commands, now, wanted, held, mic: _, muted: _, volume_pct: _, last_audible: _,
+        mic_device, speaker_device, mic_error, devices, heard: _, loudest: _, level: _, sounded: _,
+    } = l
     std.sync.Channel.release(move commands)
     std.sync.Channel.release(move wanted)
     let _ = std.sync.Mutex.into_inner(move now)
     let _ = std.sync.Mutex.into_inner(move held)
+    let _ = std.sync.Mutex.into_inner(move mic_device)
+    let _ = std.sync.Mutex.into_inner(move speaker_device)
+    let _ = std.sync.Mutex.into_inner(move mic_error)
+    let _ = std.sync.Mutex.into_inner(move devices)
 }
 
 pub fn play(l: Link, move sentence: rika.protocol.Sentence) { let _ = l.commands.try_send(.Play(sentence)) }
@@ -162,15 +207,140 @@ pub fn mouth(l: Link) -> Option<rika.protocol.Visemes> needs { Sys } {
 
 priv fn seconds(ns: i64) -> f32 { (ns.to_f64() / 1_000_000_000.0).to_f32() }
 
-/// Whether this body plays sound: not muted, and there is a device.
-pub fn audible(l: Link) -> bool needs { Sys } { !muted(l) && Sys.has_output() != 0 }
+/// Loads persisted device selections, voice volume, and mute state from `pet.json`.
+pub fn load_config(l: Link) needs { Sys, std.sys.Env, std.sys.Fs } {
+    let mic_id = rika.config.mic_device() ?? ""
+    let spk_id = rika.config.speaker_device() ?? ""
+    l.mic_device.with { mut cur => cur = mic_id.clone() }
+    l.speaker_device.with { mut cur => cur = spk_id.clone() }
+    let v = std.f32.clamp(rika.config.voice_volume(), 0.0, 1.0)
+    let millis = std.f32.round(v * 1000.0).to_u32()
+    l.volume_pct.store(millis, .Relaxed)
+    l.last_audible.store(if millis > 0 { millis } else { 1000 }, .Relaxed)
+    let m = rika.config.voice_muted() || millis == 0
+    l.muted.store(m, .Relaxed)
+    Sys.volume(millis.to_f32() / 1000.0)
+    Sys.silence(if m { 1 } else { 0 })
+}
+
+/// Whether this body plays sound: not muted, non-zero volume, and there is a device.
+pub fn audible(l: Link) -> bool needs { Sys } {
+    !muted(l) && volume(l) > 0.0 && Sys.has_output(std.bytes.of_str(speaker_device(l))) != 0
+}
 
 pub fn muted(l: Link) -> bool { l.muted.load(.Relaxed) }
 
+/// Current voice volume from 0.0 to 1.0 (0.0 while muted for UI display via `display_volume`).
+pub fn volume(l: Link) -> f32 { l.volume_pct.load(.Relaxed).to_f32() / 1000.0 }
+
+/// Effective displayed voice volume from 0.0 to 1.0 (0.0 when muted).
+pub fn display_volume(l: Link) -> f32 { if muted(l) { 0.0 } else { volume(l) } }
+
+/// Volume to persist in `pet.json`: preserves the last audible level even when muted at 0%.
+pub fn persisted_volume(l: Link) -> f32 {
+    let cur = l.volume_pct.load(.Relaxed)
+    let saved = if cur > 0 { cur } else { l.last_audible.load(.Relaxed) }
+    saved.to_f32() / 1000.0
+}
+
+/// Sets continuous voice volume (0.0..1.0) immediately and updates mute memory.
+pub fn set_volume(l: Link, net: rika.companion.Link, v: f32) needs { Sys } {
+    let was_audible = !muted(l) && volume(l) > 0.0
+    let millis = std.f32.round(std.f32.clamp(v, 0.0, 1.0) * 1000.0).to_u32()
+    if millis > 0 {
+        l.volume_pct.store(millis, .Relaxed)
+        l.last_audible.store(millis, .Relaxed)
+        l.muted.store(false, .Relaxed)
+        Sys.volume(millis.to_f32() / 1000.0)
+        Sys.silence(0)
+    } else {
+        l.volume_pct.store(0, .Relaxed)
+        l.muted.store(true, .Relaxed)
+        Sys.volume(0.0)
+        Sys.silence(1)
+    }
+    let now_audible = !muted(l) && volume(l) > 0.0
+    if now_audible != was_audible { rika.companion.send(net, rika.protocol.hello_line(audible(l))) }
+}
+
 pub fn set_muted(l: Link, net: rika.companion.Link, muted: bool) needs { Sys } {
-    l.muted.store(muted, .Relaxed)
-    Sys.silence(if muted { 1 } else { 0 })
+    if muted {
+        let cur = l.volume_pct.load(.Relaxed)
+        if cur > 0 { l.last_audible.store(cur, .Relaxed) }
+        l.muted.store(true, .Relaxed)
+        Sys.silence(1)
+    } else {
+        let cur = l.volume_pct.load(.Relaxed)
+        let target = if cur > 0 { cur } else {
+            let prev = l.last_audible.load(.Relaxed)
+            if prev > 0 { prev } else { 1000 }
+        }
+        l.volume_pct.store(target, .Relaxed)
+        l.last_audible.store(target, .Relaxed)
+        l.muted.store(false, .Relaxed)
+        Sys.volume(target.to_f32() / 1000.0)
+        Sys.silence(0)
+    }
     rika.companion.send(net, rika.protocol.hello_line(audible(l)))
+}
+
+pub fn mic_device(l: Link) -> str { l.mic_device.with { cur => cur.clone() } }
+pub fn speaker_device(l: Link) -> str { l.speaker_device.with { cur => cur.clone() } }
+pub fn mic_error(l: Link) -> str { l.mic_error.with { cur => cur.clone() } }
+pub fn devices(l: Link) -> Devices { l.devices.with { cur => cur.clone() } }
+
+priv fn set_mic_error(l: Link, err: str) { l.mic_error.with { mut cur => cur = err.clone() } }
+
+/// Switches the microphone device and reopens capture on the background mic thread.
+pub fn set_mic_device(l: Link, id: str) needs { Sys } {
+    l.mic_device.with { mut cur => cur = id.clone() }
+    set_mic_error(l, "")
+    if mic(l) != .Off {
+        set_mic(l, .On)
+        let _ = l.wanted.try_send(.Reopen)
+        Sys.in_wake()
+    }
+}
+
+/// Switches the speaker device and reopens render on the background player thread.
+pub fn set_speaker_device(l: Link, id: str) {
+    l.speaker_device.with { mut cur => cur = id.clone() }
+    let _ = l.commands.try_send(.Reopen)
+}
+
+/// Retries opening the microphone immediately after a capture failure.
+pub fn retry_mic(l: Link) needs { Sys } {
+    set_mic_error(l, "")
+    set_mic(l, .On)
+    l.level.store(0, .Relaxed)
+    sounded(l)
+    let _ = l.wanted.try_send(.Reopen)
+    Sys.in_wake()
+}
+
+priv fn parse_devices(text: str) -> Vec<Device> {
+    let out: Vec<Device> = []
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let .Some(cut) = (try line.find("\t")).ok() else { continue }
+        let id = line[0..cut].clone()
+        let name = line[cut + 1..line.len()].clone()
+        if id.len() > 0 { out.push(Device { id, name }) }
+    }
+    out
+}
+
+priv fn list_endpoints(capture: bool) -> Vec<Device> needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(32768, 0)
+    let n = Sys.devices(if capture { 1 } else { 0 }, mut buf).to_u64()
+    parse_devices(std.text.from_utf8_lossy(buf.view_of()[0..n]))
+}
+
+/// Enumerates active capture and render endpoints off the render thread and caches them on `Link`.
+pub fn refresh_devices(l: Link) needs { Sys } {
+    let inputs = list_endpoints(true)
+    let outputs = list_endpoints(false)
+    l.devices.with { mut cur => cur = Devices { inputs, outputs } }
 }
 
 /// Adds the piece to the sound playing now. Gives it back when it has to be played on its own.
@@ -219,6 +389,16 @@ pub fn run_player(l: Link) needs { Sys, std.sys.Stdio } {
                 // Closing the stream drops what Windows had already buffered.
                 close(mut output)
             }
+            .Ok(.Reopen) => {
+                close(mut output)
+                let active_rate = l.now.with { now => if now is .Some(p) { Option.Some(p.rate) } else { Option<u32>.None } }
+                if active_rate is .Some(rate) {
+                    if Sys.out_open(rate, std.bytes.of_str(speaker_device(l))) != 0 {
+                        std.sys.Stdio.eprintln("saída de áudio reaberta, $rate Hz")
+                        output = .Some(rate)
+                    } else { std.sys.Stdio.eprintln("sem saída de áudio: ${reason()}") }
+                }
+            }
             .Err(.Timeout) => if quiet { close(mut output) }
             .Err(.Closed) => break
         }
@@ -236,7 +416,7 @@ pub fn run_player(l: Link) needs { Sys, std.sys.Stdio } {
         let usable = output is .Some(rate) && rate == sentence.rate && Sys.out_broken() == 0
         if !sentence.pcm.is_empty() && !usable {
             close(mut output)
-            if Sys.out_open(sentence.rate) != 0 {
+            if Sys.out_open(sentence.rate, std.bytes.of_str(speaker_device(l))) != 0 {
                 std.sys.Stdio.eprintln("saída de áudio aberta, ${sentence.rate} Hz")
                 output = .Some(sentence.rate)
             } else { std.sys.Stdio.eprintln("sem saída de áudio: ${reason()}") }
@@ -287,9 +467,10 @@ priv fn set_mic(l: Link, mic: Mic) {
 /// Opens or closes the microphone. The indicator lights before the device opens.
 pub fn open_mic(l: Link, on: bool) needs { Sys } {
     set_mic(l, if on { .On } else { .Off })
+    if !on { set_mic_error(l, "") }
     l.level.store(0, .Relaxed)
     sounded(l)
-    let _ = l.wanted.try_send(on)
+    let _ = l.wanted.try_send(.Open(on))
     Sys.in_wake()
 }
 
@@ -356,7 +537,7 @@ pub fn time_mic() needs { Sys, std.sys.Env, std.sys.Fs } {
     let n = Sys.in_list(mut buf).to_u64()
     let out = std.text.from_utf8_lossy(buf.view_of()[0..n])
     let l = Link.new()
-    if Sys.in_open() != 0 {
+    if Sys.in_open(std.bytes.of_str("")) != 0 {
         let gate = Gate {}
         let block: [i16; 1024] = [0; 1024]
         let began = std.perf.now_ns()
@@ -386,46 +567,62 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
     // Until it is known whether the key is a tap or a hold, the sound waits here.
     let waiting: Vec<Vec<i16>> = []
     let looked: u64 = 0
+    refresh_devices(l)
     loop {
         if open {
             Sys.in_wait(100)
             forward(l, net, mut gate, mut waiting)
             match l.wanted.try_recv() {
-                .Ok(asked) => { on = asked }
-                .Err(.Closed) => break
-                .Err(.Empty) => {
-                    let now = std.perf.now_ns()
-                    if now - looked < MIC_LOOK { continue }
-                    looked = now
-                    if Sys.in_broken() == 0 { continue }
-                    // The device went away: follow the new default one.
+                .Ok(.Open(asked)) => { on = asked }
+                .Ok(.Reopen) => {
                     Sys.in_close()
                     open = false
                     on = true
                 }
+                .Err(.Closed) => break
+                .Err(.Empty) => {
+                    if Sys.in_broken() != 0 {
+                        // The device went away or changed: refresh endpoints and reopen/fall back.
+                        Sys.in_close()
+                        open = false
+                        on = true
+                        refresh_devices(l)
+                    } else {
+                        let now = std.perf.now_ns()
+                        if now - looked >= MIC_LOOK { looked = now }
+                        continue
+                    }
+                }
             }
         } else if on {
             match l.wanted.recv_timeout(MIC_RETRY) {
-                .Ok(asked) => { on = asked }
+                .Ok(.Open(asked)) => { on = asked }
+                .Ok(.Reopen) => { on = true }
                 .Err(.Timeout) => {}
                 .Err(.Closed) => break
             }
         } else {
-            let asked = try { Option.Some(l.wanted.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<bool>.None }
-            let .Some(a) = asked else { break }
-            on = a
+            let asked = try { Option.Some(l.wanted.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<MicOrder>.None }
+            let .Some(order) = asked else { break }
+            match order {
+                .Open(a) => { on = a }
+                .Reopen => { if mic(l) != .Off { on = true } }
+            }
         }
         if on && !open {
-            if Sys.in_open() != 0 {
+            if Sys.in_open(std.bytes.of_str(mic_device(l))) != 0 {
                 open = true
                 looked = std.perf.now_ns()
                 gate = Gate {}
                 waiting = []
                 sounded(l)
+                set_mic_error(l, "")
                 set_mic(l, .On)
             } else {
+                let err = reason()
+                set_mic_error(l, err)
                 if mic(l) != .Failed {
-                    std.sys.Stdio.eprintln("sem microfone: ${reason()}")
+                    std.sys.Stdio.eprintln("sem microfone: $err")
                     rika.companion.send(net, rika.protocol.mic_off_line())
                 }
                 set_mic(l, .Failed)

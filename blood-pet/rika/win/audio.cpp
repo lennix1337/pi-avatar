@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -54,6 +55,25 @@ std::string narrow(const wchar_t *w) {
     if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
     return s;
 }
+std::wstring wide(const uint8_t *s, size_t len) {
+    if (!s || !len) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, nullptr, 0);
+    std::wstring w(n > 0 ? n : 0, 0);
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, &w[0], n);
+    return w;
+}
+std::string sanitize_field(std::string s) {
+    for (char &c : s) {
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+    }
+    return s;
+}
+std::string friendly_name(IMMDevice *d) {
+    ComPtr<IPropertyStore> store; PROPVARIANT v; PropVariantInit(&v); std::string s = "?";
+    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = narrow(v.pwszVal);
+    PropVariantClear(&v);
+    return s;
+}
 /// `what`, and what Windows says of it.
 std::string why(const char *what, HRESULT h) {
     wchar_t *text = nullptr;
@@ -70,19 +90,62 @@ ComPtr<IMMDevice> default_device(EDataFlow flow) {
     if (SUCCEEDED(devices(all))) all->GetDefaultAudioEndpoint(flow, eConsole, &one);
     return one;
 }
+ComPtr<IMMDevice> active_device_by_id(EDataFlow flow, const std::wstring &id) {
+    if (id.empty()) return nullptr;
+    ComPtr<IMMDeviceEnumerator> all; ComPtr<IMMDevice> one;
+    if (FAILED(devices(all)) || FAILED(all->GetDevice(id.c_str(), &one)) || !one) return nullptr;
+    DWORD state = 0;
+    if (FAILED(one->GetState(&state)) || state != DEVICE_STATE_ACTIVE) return nullptr;
+    ComPtr<IMMEndpoint> ep; EDataFlow actual = eAll;
+    if (FAILED(one.As(&ep)) || FAILED(ep->GetDataFlow(&actual)) || actual != flow) return nullptr;
+    return one;
+}
+ComPtr<IMMDevice> resolve_device(EDataFlow flow, const std::wstring &id, bool &pinned) {
+    if (!id.empty()) {
+        if (ComPtr<IMMDevice> selected = active_device_by_id(flow, id)) {
+            pinned = true;
+            return selected;
+        }
+    }
+    pinned = false;
+    return default_device(flow);
+}
 
-/// Sets `event` when the default device changes, or goes away with no other in its place: Windows does not call that a change.
+/// Sets `event` when the active endpoint changes or goes away: pinned devices watch their own ID, default follows `eConsole`.
 struct Watch : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMMNotificationClient> {
-    EDataFlow flow; HANDLE event;
-    Watch(EDataFlow f, HANDLE e) : flow(f), event(e) {}
-    void gone() { Com com(COINIT_APARTMENTTHREADED); if (!default_device(flow)) SetEvent(event); }
-    STDMETHODIMP OnDefaultDeviceChanged(EDataFlow f, ERole role, LPCWSTR) override { if (f == flow && role == eConsole) SetEvent(event); return S_OK; }
-    STDMETHODIMP OnDeviceStateChanged(LPCWSTR, DWORD state) override {
-        if (state == DEVICE_STATE_DISABLED || state == DEVICE_STATE_NOTPRESENT || state == DEVICE_STATE_UNPLUGGED) gone();
+    EDataFlow flow; std::wstring pinned; HANDLE event;
+    Watch(EDataFlow f, std::wstring id, HANDLE e) : flow(f), pinned(std::move(id)), event(e) {}
+    void gone() {
+        Com com(COINIT_APARTMENTTHREADED);
+        if (pinned.empty()) {
+            if (!default_device(flow)) SetEvent(event);
+        } else {
+            if (!active_device_by_id(flow, pinned)) SetEvent(event);
+        }
+    }
+    STDMETHODIMP OnDefaultDeviceChanged(EDataFlow f, ERole role, LPCWSTR) override {
+        if (pinned.empty() && f == flow && role == eConsole) SetEvent(event);
+        return S_OK;
+    }
+    STDMETHODIMP OnDeviceStateChanged(LPCWSTR id, DWORD state) override {
+        if (state == DEVICE_STATE_DISABLED || state == DEVICE_STATE_NOTPRESENT || state == DEVICE_STATE_UNPLUGGED) {
+            if (!pinned.empty() && id && _wcsicmp(id, pinned.c_str()) == 0) {
+                SetEvent(event);
+                return S_OK;
+            }
+            gone();
+        }
         return S_OK;
     }
     STDMETHODIMP OnDeviceAdded(LPCWSTR) override { return S_OK; }
-    STDMETHODIMP OnDeviceRemoved(LPCWSTR) override { gone(); return S_OK; }
+    STDMETHODIMP OnDeviceRemoved(LPCWSTR id) override {
+        if (!pinned.empty() && id && _wcsicmp(id, pinned.c_str()) == 0) {
+            SetEvent(event);
+            return S_OK;
+        }
+        gone();
+        return S_OK;
+    }
     STDMETHODIMP OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 };
 
@@ -149,6 +212,7 @@ struct {
     int64_t started = 0;
 } voice;
 std::atomic<bool> silenced{false};
+std::atomic<float> voice_gain{1.0f};
 
 // ------------------------------------------------------------------------------- what is heard
 
@@ -156,6 +220,7 @@ constexpr uint32_t MIC_RATE = 16000;
 constexpr size_t MIC_CHUNK = 640; // 40 ms
 std::mutex heard_lock;
 std::deque<std::vector<int16_t>> heard;
+std::string last_error;
 /// A block is there, the stream broke, or somebody has another order for who waits.
 const HANDLE heard_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
@@ -164,6 +229,8 @@ const HANDLE heard_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 struct Stream {
     EDataFlow flow;
     uint32_t rate;
+    std::wstring wanted_id;
+    std::wstring pinned_id;
     std::string error;
     std::atomic<bool> broken{false};
     HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr), sound = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -174,7 +241,7 @@ struct Stream {
     float sum = 0; uint32_t count = 0, phase = 0; std::vector<int16_t> chunk;
     std::thread thread;
 
-    Stream(EDataFlow f, uint32_t r) : flow(f), rate(r) {}
+    Stream(EDataFlow f, uint32_t r, std::wstring id) : flow(f), rate(r), wanted_id(std::move(id)) {}
     ~Stream() {
         SetEvent(stop);
         if (thread.joinable()) thread.join();
@@ -187,13 +254,17 @@ struct Stream {
     }
     void failed(const std::string &e) {
         std::fprintf(stderr, "áudio: %s\n", e.c_str());
+        { std::lock_guard<std::mutex> hold(heard_lock); last_error = e; }
         broken = true;
         if (flow == eCapture) SetEvent(heard_event);
     }
 
     std::string prepare() {
-        if (!default_device(flow)) return NO_DEVICE;
-        HRESULT h = activate(flow, client);
+        bool pinned = false;
+        ComPtr<IMMDevice> dev = resolve_device(flow, wanted_id, pinned);
+        if (!dev) return NO_DEVICE;
+        pinned_id = pinned ? wanted_id : L"";
+        HRESULT h = pinned ? dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client) : activate(flow, client);
         if (FAILED(h)) return why("Failed to build audio client", h);
         DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         if (flow == eRender) {
@@ -224,8 +295,8 @@ struct Stream {
     void serve() {
         SetThreadDescription(GetCurrentThread(), flow == eRender ? L"voice" : L"microphone");
         Com com(COINIT_MULTITHREADED);
-        ComPtr<IMMDeviceEnumerator> all; ComPtr<Watch> watch = Microsoft::WRL::Make<Watch>(flow, changed);
         error = prepare();
+        ComPtr<IMMDeviceEnumerator> all; ComPtr<Watch> watch = Microsoft::WRL::Make<Watch>(flow, pinned_id, changed);
         HRESULT h = S_OK;
         if (error.empty() && (FAILED(h = devices(all)) || FAILED(h = all->RegisterEndpointNotificationCallback(watch.Get())))) error = why("Failed to watch the devices", h);
         bool good = error.empty(), watched = good;
@@ -237,7 +308,11 @@ struct Stream {
             while (good) {
                 DWORD at = WaitForMultipleObjects(3, wait, FALSE, INFINITE);
                 if (at == WAIT_OBJECT_0) break;
-                if (at == WAIT_OBJECT_0 + 2) { failed(default_device(flow) ? INVALIDATED : NO_DEVICE); continue; }
+                if (at == WAIT_OBJECT_0 + 2) {
+                    bool still = !pinned_id.empty() ? (active_device_by_id(flow, pinned_id) != nullptr) : (default_device(flow) != nullptr);
+                    failed(still ? INVALIDATED : NO_DEVICE);
+                    break;
+                }
                 if (at != WAIT_OBJECT_0 + 1) { failed("Failed to wait for audio event"); break; }
                 std::string e = flow == eRender ? play() : hear();
                 if (!e.empty()) { failed(e); break; }
@@ -272,7 +347,8 @@ struct Stream {
             std::lock_guard<std::mutex> hold(voice_lock);
             if (voice.on && voice.rate == rate && voice.pos < voice.pcm.size()) {
                 voice.started = clock_ns() + delay - ns(voice.pos, rate);
-                float volume = silenced ? 0.0f : 1.0f / 32768.0f;
+                float gain = silenced.load(std::memory_order_relaxed) ? 0.0f : voice_gain.load(std::memory_order_relaxed);
+                float volume = gain / 32768.0f;
                 size_t n = std::min<size_t>(frames, voice.pcm.size() - voice.pos);
                 for (size_t i = 0; i < n; i++) out[i] = voice.pcm[voice.pos + i] * volume;
                 voice.pos += n;
@@ -326,11 +402,10 @@ struct Stream {
 
 // Each is opened, asked and closed by one thread alone.
 Stream *speaker, *microphone;
-std::string last_error;
 
-int32_t open(Stream *&slot, EDataFlow flow, uint32_t rate) {
+int32_t open(Stream *&slot, EDataFlow flow, uint32_t rate, std::wstring id) {
     delete slot;
-    slot = new Stream(flow, rate);
+    slot = new Stream(flow, rate, std::move(id));
     if (slot->open()) return 1;
     { std::lock_guard<std::mutex> hold(heard_lock); last_error = slot->error; }
     delete slot;
@@ -348,12 +423,20 @@ uint32_t give(const std::string &s, uint8_t *out, size_t size) {
 extern "C" {
 
 /// Whether there is a speaker.
-int32_t rk_audio_has_output(void) { Com com(COINIT_APARTMENTTHREADED); return default_device(eRender) != nullptr; }
-void rk_audio_silence(int32_t on) { silenced = on != 0; }
+int32_t rk_audio_has_output(const uint8_t *id, size_t n) {
+    Com com(COINIT_APARTMENTTHREADED);
+    bool pinned = false;
+    return resolve_device(eRender, wide(id, n), pinned) != nullptr;
+}
+void rk_audio_silence(int32_t on) { silenced.store(on != 0, std::memory_order_relaxed); }
+void rk_audio_volume(float gain) {
+    float v = gain != gain ? 1.0f : std::min(std::max(gain, 0.0f), 1.0f);
+    voice_gain.store(v, std::memory_order_relaxed);
+}
 /// Why the last stream did not open.
 uint32_t rk_audio_error(uint8_t *out, size_t room) { std::lock_guard<std::mutex> hold(heard_lock); return give(last_error, out, room); }
 
-int32_t rk_audio_out_open(uint32_t rate) { return open(speaker, eRender, rate); }
+int32_t rk_audio_out_open(uint32_t rate, const uint8_t *id, size_t n) { return open(speaker, eRender, rate, wide(id, n)); }
 /// What Windows had already buffered is not heard.
 void rk_audio_out_close(void) { delete speaker; speaker = nullptr; }
 int32_t rk_audio_out_broken(void) { return speaker && speaker->broken; }
@@ -375,9 +458,9 @@ void rk_audio_voice_end(void) {
 /// Nanoseconds since its first sample came out of the speaker; negative while it is on its way.
 int64_t rk_audio_voice_time(void) { std::lock_guard<std::mutex> hold(voice_lock); return clock_ns() - voice.started; }
 
-int32_t rk_audio_in_open(void) {
+int32_t rk_audio_in_open(const uint8_t *id, size_t n) {
     { std::lock_guard<std::mutex> hold(heard_lock); heard.clear(); }
-    return open(microphone, eCapture, 0);
+    return open(microphone, eCapture, 0, wide(id, n));
 }
 void rk_audio_in_close(void) {
     delete microphone; microphone = nullptr;
@@ -396,17 +479,30 @@ uint32_t rk_audio_in_take(int16_t *out, size_t room) {
     heard.pop_front();
     return (uint32_t)n;
 }
+/// Active endpoints of `capture` (1) or render (0), one per line as `<id>\t<friendly name>\n`.
+uint32_t rk_audio_devices(int32_t capture, uint8_t *out, size_t room) {
+    Com com(COINIT_APARTMENTTHREADED);
+    EDataFlow flow = capture != 0 ? eCapture : eRender;
+    std::string s;
+    ComPtr<IMMDeviceEnumerator> all; ComPtr<IMMDeviceCollection> list; UINT n = 0;
+    if (SUCCEEDED(devices(all)) && SUCCEEDED(all->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &list))) list->GetCount(&n);
+    for (UINT i = 0; i < n; i++) {
+        ComPtr<IMMDevice> d;
+        if (FAILED(list->Item(i, &d)) || !d) continue;
+        LPWSTR raw_id = nullptr;
+        if (FAILED(d->GetId(&raw_id)) || !raw_id) continue;
+        std::string id = sanitize_field(narrow(raw_id));
+        CoTaskMemFree(raw_id);
+        if (id.empty()) continue;
+        s += id + "\t" + sanitize_field(friendly_name(d.Get())) + "\n";
+    }
+    return give(s, out, room);
+}
 /// The microphones, one in each line, the default one first.
 uint32_t rk_audio_in_list(uint8_t *out, size_t room) {
     Com com(COINIT_APARTMENTTHREADED);
-    auto name = [](IMMDevice *d) {
-        ComPtr<IPropertyStore> store; PROPVARIANT v; PropVariantInit(&v); std::string s = "?";
-        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = narrow(v.pwszVal);
-        PropVariantClear(&v);
-        return s;
-    };
     ComPtr<IMMDevice> first = default_device(eCapture);
-    std::string s = "padrão: " + (first ? name(first.Get()) : "nenhum") + "\n";
+    std::string s = "padrão: " + (first ? friendly_name(first.Get()) : "nenhum") + "\n";
     ComPtr<IMMDeviceEnumerator> all; ComPtr<IMMDeviceCollection> list; UINT n = 0;
     if (SUCCEEDED(devices(all)) && SUCCEEDED(all->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &list))) list->GetCount(&n);
     for (UINT i = 0; i < n; i++) {
@@ -414,7 +510,7 @@ uint32_t rk_audio_in_list(uint8_t *out, size_t room) {
         if (FAILED(list->Item(i, &d))) continue;
         HRESULT h = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client);
         if (SUCCEEDED(h)) h = client->GetMixFormat(&mix);
-        s += "há: " + name(d.Get()) + " ";
+        s += "há: " + friendly_name(d.Get()) + " ";
         s += SUCCEEDED(h) ? "(" + std::to_string(mix->nSamplesPerSec) + ", " + std::to_string(mix->nChannels) + ", " + kind_name(kind_of(mix)) + ")\n" : why("Failed to get mix format", h) + "\n";
         CoTaskMemFree(mix);
     }
