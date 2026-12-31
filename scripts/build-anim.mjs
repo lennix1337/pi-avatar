@@ -252,10 +252,11 @@ const CLIPS = {
   clap: {
     kind: "gesture", body: "upper", emotions: ["happy", "excited"], weight: 1, in: 0.25, out: 0.45,
     make: () => {
-      // Both palms on one plane: the hands may cross at an angle, and no finger goes through another.
-      const held = (x, y) => hand("chest", [x, y, 0.2], [0, 0.72, 0.69], [-1, 0, 0], [0.6, -1, -0.1]), strikes = (x, y) => hand("chest", [x, y, 0.21], [0, 0.93, 0.36], [-1, 0, 0], [0.75, -0.9, -0.1]);
-      const beat = (make, open, shut, end) => [...swing(0.4, 11, 0.165, (s, k) => (s < 0 ? make(shut[0] + open[0] * k, open[1]) : make(...shut))), [2.42, make(...end)], [2.95, make(...end)]], run = (keys) => [[0, 0], ...keys, [3.3, 0], [3.4, 0]];
-      return pose(3.4, { left: run(beat(held, [0.04, 0.0], [0.013, 0.006], [0.07, -0.015])), right: run(beat(strikes, [0.11, 0.05], [0.013, 0.012], [0.085, 0.02])), hips: [[0, 0, 0, 0], [0.7, -0.8, 0, 0], [1.4, 0.8, 0, 0], [2.1, -0.6, 0, 0], [2.9, 0, 0, 0], [3.2, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.5, -3, 0, 5], [1.2, 2, 0, 8], [1.9, -2, 0, -3], [2.6, 3, 0, -6], [3.2, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.5, -2, 0, 0], [1.2, 2, 3, 2], [2, 1, -3, -2], [2.7, 3, -2, -1], [3.2, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.5, "flat"], [2.8, "relaxed", 0.4]]])) });
+      // Palm to palm before her breastbone, one hand a little higher. Three claps a quarter of a second each, then she keeps them together.
+      const at = (x, y, z = 0.215) => hand("chest", [x, y, z], [-0.05, 0.86, 0.5], [-1, 0, 0], [0.75, -0.9, -0.1]);
+      const claps = (make) => [[0.42, make(0.07, 0.004)], [0.55, make(0.012, 0)], [0.67, make(0.062, 0.004)], [0.8, make(0.012, 0)], [0.92, make(0.062, 0.004)], [1.05, make(0.012, 0)], [1.5, make(0.012, 0.014)], [2.3, make(0.012, 0.008)]], run = (keys) => [[0, 0], ...keys, [3, 0], [3.2, 0]];
+      const dips = [0.55, 0.8, 1.05].flatMap((t) => [[t, 0, -0.9, 0], [t + 0.12, 0, 0.2, 0]]);
+      return pose(3.2, { left: run(claps((x, o) => at(x, -0.012 + o))), right: run(claps((x, o) => at(x, 0.016 - o, 0.22))), hips: [[0, 0, 0, 0], [0.35, 0, -0.7, 0], ...dips, [1.6, -1, 0, 0], [2.4, -0.8, 0, 0], [2.9, 0, 0, 0], [3.2, 0, 0, 0]], turns: { look: [[0, 0, 0, 0], [0.3, -4, 0, 3], [0.55, 4, 0, 6], [0.8, 2, 0, 7], [1.05, 5, 0, 8], [1.5, -5, 4, 11], [2.3, -3, 3, 9], [2.9, 0, 0, 0], [3.2, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.35, -3, 0, 0], [0.6, 3, 2, 1], [1.05, 4, 2, 2], [1.5, -3, 4, 3], [2.3, -1, 3, 2], [2.9, 0, 0, 0], [3.2, 0, 0, 0]] }, fingers: Object.fromEntries(["left", "right"].map((s) => [s, [[0, "relaxed"], [0.45, "flat"], [1.5, "soft", 0.3], [2.8, "relaxed", 0.4]]])) });
     },
   },
   point: {
