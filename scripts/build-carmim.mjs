@@ -498,7 +498,17 @@ const panelAt = (side, u, v, extra = 0) => {
   const fold = 0.068 * free * (wave > 0 ? wave * 0.7 : wave) * lerp(0.7, 1, u) - 0.012 * smooth(0.12, 0, u) * smooth(0, 0.2, d) + (side > 0 ? 0.0065 * smooth(0.80, 0.91, u) - 0.0015 * smooth(0.95, 1, u) : -0.0040 * smooth(0.84, 0.92, u)) * smooth(0.02, 0.10, d) - slim(theta, d, 0.014);
   return { theta, d, pos: skirtPoint(theta, d, 0.0078 + 0.004 * smooth(0, 0.06, d) + fold + extra, FLARE) };
 };
-const panelSkin = (p) => lapSkin(p.theta, p.d);
+// What lies around a thigh: at its hip joint and turning whole with it, so on her feet it stays around the thigh as drawn; seated, the engine
+// takes it where the front chains are drawn from.
+for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Under_${s}`, HIPS, [x, 0.844, 0.001])] = [`J_Bip_${s}_UpperLeg`, 1];
+/** Down her front, where the coat is open, the petticoat ends halfway down her thigh and goes with it from the hip joint, and the edges
+ *  of the coat with it: hung from the chains alone they stay half behind a raised knee, or are drawn on past it. */
+const underSkin = (theta, d) => {
+  const worn = 0.95 * smooth(0.20, 0.65, cos(theta)) * smooth(0.03, 0.17, d);
+  const left = smooth(-0.2, 0.2, sin(theta));
+  return mixSkins([[lapSkin(theta, d), 1 - worn], [[["Under_L", left], ["Under_R", 1 - left]], worn + 1e-6]]);
+};
+const panelSkin = (p) => underSkin(p.theta, p.d);
 const outwards = (p) => [p[0], 0.0, p[2]];
 const panels = [1, -1].map((side) => {
   const make = (extra, way) => sheet(54, 14, (u, v) => { const p = panelAt(side, u, v, extra); return { pos: p.pos, uv: [side > 0 ? 0.5 + u / 2 : 0.5 - u / 2, 0.004 + 0.992 * v], skin: panelSkin(p) }; }, (p) => mul(outwards(p), way));
@@ -520,10 +530,10 @@ const under = sheet(PLEATS * 5, 6, (u, v, c) => {
   const turn = (floor(c / 5) + f) / PLEATS;
   const pleat = f < 0.79 ? f / 0.78 : 1 - (f - 0.78) / 0.22;
   const at = c === PLEATS * 5 ? theta : (turn + 0.5) * 2 * PI;
-  return { pos: underAt(at, d, c === PLEATS * 5 ? 0 : pleat), uv: [c === PLEATS * 5 ? 1 : turn, 0.004 + 0.992 * v], skin: lapSkin(at, d) };
+  return { pos: underAt(at, d, c === PLEATS * 5 ? 0 : pleat), uv: [c === PLEATS * 5 ? 1 : turn, 0.004 + 0.992 * v], skin: underSkin(at, d) };
 }, outwards);
 // Full in front; under the coat it lies flat.
-const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: lapSkin(theta, d + 0.03) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
+const hemLace = ruffle(PLEATS, (u) => { const theta = (u + 0.5) * 2 * PI; const d = 0.238; const seen = smooth(-0.1, 0.5, cos(theta)); return { size: lerp(0.8, 1, seen), at: underAt(theta, d, lerp(0.15, 1.05, seen)), out: direction(theta), down: unit(sub(skirtPoint(theta, d + 0.03, 0, FLARE * 0.8), skirtPoint(theta, d, 0, FLARE * 0.8))), side: [cos(theta), 0, -sin(theta)], skin: underSkin(theta, d + 0.03) }; }, { long: 0.056, deep: 0.0085, rows: 2, each: 6 });
 
 // ---- the sash: four turns of cloth, each over the one below, drawn together by the knot
 const KNOT = 0.80;
@@ -610,16 +620,18 @@ let chainDrop; // the skin of the drop, that hangs from the lower swag
       const top = sashAt(theta, turn);
       const d = max(0, WAIST_Y - (top[1] - drop));
       const q = skirtPoint(theta, d, 0.0235, FLARE);
-      return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [lapSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
+      return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [underSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
     };
     // Its ends stay on the sash, and its belly swings; a drop under it swings on from there.
     const [ends, belly] = [mul(add(point(0).at, point(1).at), 0.5), point(0.5).at];
-    // It hangs on the panel of her coat under it, and goes where that goes.
-    const hangs = swing({ bone, springs }, name, `${chainName(6)}_0`, [ends, belly, ...(under ? [under] : [])], "chain", { walls: [[under ?? belly, direction((from + to) / 2)]] });
+    // It hangs from where the sash is, and lies on the coat wherever that goes: hung from the front of the coat, which goes on along her thigh
+    // when she sits, it would be drawn out into a rod between there and the sash.
+    const hangs = swing({ bone, springs }, name, "Lap_R", [ends, belly, ...(under ? [under] : [])], "chain", { walls: [[under ?? belly, direction((from + to) / 2)]] });
+    springs.at(-1).colliderGroups = ["legs"];
     silver.push(piping(steps(n, (t) => { const p = point(t); return { ...p, skin: hangs(p.skin, 0.7 * (1 - (2 * t - 1) ** 2)) }; }), (r) => (r % 2 ? 0.0017 : 0.0009), 4));
     return hangs;
   };
-  chainDrop = swag("Trim_ChainUp", -0.42, -1.25, 0.050, 3.85, 44, DROP_AT)(lapSkin(-0.835, 0.13), 1, 1);
+  chainDrop = swag("Trim_ChainUp", -0.42, -1.25, 0.050, 3.85, 44, DROP_AT)(underSkin(-0.835, 0.13), 1, 1);
   swag("Trim_ChainLow", -0.42, -1.25, 0.082, 3.85, 56);
 }
 
@@ -1238,4 +1250,6 @@ writeVrm(output, {
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
   extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },
+  // Nothing covers her knees when she draws them up: a broader kneecap ends them, without a knob on top.
+  kneeBlunt: 0.028,
 });

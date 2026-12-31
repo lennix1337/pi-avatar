@@ -311,6 +311,7 @@ pub fn outer_of(m: rika.vrm.VrmModel) -> Vec<f32> {
 pub fn lap_of(m: rika.vrm.VrmModel) -> Vec<f32> {
     let roots: Vec<u32> = [k.node for k in m.skirt]
     for j in m.hair.joints { if j.spin != 0.0 || (j.under[0] != rika.NONE && j.lean == rika.NONE) { roots.push(j.node) } }
+    for w in m.wraps { roots.push(w.node) }
     if roots.is_empty() { return Vec.filled(m.nodes.len(), 0.0) }
     let legs = [m.bones[LEGS[0]].node, m.bones[LEGS[1]].node]
     [if hangs(m.nodes, i.to_u32(), roots) { 1.0f32 } else if hangs(m.nodes, i.to_u32(), legs) { -1.0f32 } else { 0.0f32 } for i in 0..m.nodes.len()]
@@ -321,6 +322,19 @@ pub fn Solid.tubes(s: Solid) -> rika.shield.All {
     let out = rika.shield.All { scale: s.scale }
     out.tubes[0] = rika.shield.Now { at: [s.at[0], s.at[1], s.at[2], s.at[3]], turns: [s.turns[0], s.turns[1], s.turns[2], s.turns[3]] }
     for side in 0..2u64 { let t = s.held[side]; out.tubes[side + 1] = rika.shield.Now { at: [s.arms[side][0], s.arms[side][1], s.arms[side][2], s.arms[side][2]], turns: [t[0], t[1], t[2], t[2]] } }
+    out
+}
+
+/// The bone each one counts as when she is measured: what is sewn on her as the bone that it hangs from.
+priv fn counted(m: rika.vrm.VrmModel) -> Vec<u32> {
+    let sewn: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for j in m.hair.joints { if j.sewn { sewn[j.node.to_u64()] = true } }
+    let out: Vec<u32> = []
+    for i in 0..m.nodes.len() {
+        let k = i.to_u32()
+        while k != rika.NONE && sewn[k.to_u64()] { k = m.nodes[k.to_u64()].parent }
+        out.push(k)
+    }
     out
 }
 
@@ -342,8 +356,9 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     let tips: Vec<f32> = []
     let rings: Vec<Vec<f32>> = [[], [], [], [], [], [], []]
     let hips = at_rest(m, s)
+    let as_one = counted(m)
     for part in m.parts {
-        let joint: [u32] = m.skins[part.skin].joints
+        let joint: Vec<u32> = [as_one[j.to_u64()] for j in m.skins[part.skin].joints]
         let kind = m.materials[part.material].u.kind
         for v in part.vertices {
             let best: u64 = 0
