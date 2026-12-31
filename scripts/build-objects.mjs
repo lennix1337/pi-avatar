@@ -472,7 +472,7 @@ function bloodPhone() {
 function prism(outline, thick, place, colour) {
   const t = thick / 2, xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1]), [left, low, wide, tall] = [min(...xs), min(...ys), max(...xs) - min(...xs), max(...ys) - min(...ys)];
   const n = outline.length, ring = (i) => outline[((i % n) + n) % n];
-  const cap = (z) => { const part = grid(n, 1, (u, v) => { const [x, y] = ring(Math.round(u * n)); return [[x * (1 - v), y * (1 - v), z], [0, 0, z], z > 0 ? uvIn(place, (x * (1 - v) - left) / wide, 1 - (y * (1 - v) - low) / tall) : flat(colour)]; }); return part; };
+  const cap = (z) => { const part = grid(n, 1, (u, v) => { const [x, y] = ring(Math.round(u * n)); return [[x * (1 - v), y * (1 - v), z], [0, 0, z > 0 ? 1 : -1], z > 0 ? uvIn(place, (x * (1 - v) - left) / wide, 1 - (y * (1 - v) - low) / tall) : flat(colour)]; }); return part; };
   const out = (i) => unit([ring(i)[0], ring(i)[1], 0]);
   const wall = grid(n, 1, (u, v) => { const i = Math.round(u * n); return [[...ring(i), lerp(-t, t, v)], out(i), flat(colour)]; });
   return joined([cap(t), cap(-t), wall]);
