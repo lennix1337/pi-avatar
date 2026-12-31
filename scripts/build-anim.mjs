@@ -294,9 +294,9 @@ const CLIPS = {
   arms_crossed: {
     kind: "gesture", body: "upper", emotions: ["angry", "smug", "bored"], weight: 1, in: 0.35, out: 0.55,
     make: () => pose(4.4, {
-      left: [[0, 0], [0.1, 0], [0.6, under], [3.8, under], [4.35, 0], [4.4, 0]], right: [[0, 0], [0.16, 0], [0.55, moved(over, 0.09, 0.04, 0.08)], [0.85, over], [2.95, over], [3.3, moved(over, 0.05, 0.085, 0.075)], [3.9, 0], [4.4, 0]],
-      hips: [[0, 0, 0, 0], [0.3, -0.6, -0.8, 0], [0.95, 1.4, 0.2, -0.4], [3.4, 1.2, 0, -0.4], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], fingers: { left: [[0, "relaxed"], [0.7, "fist"], [4, "relaxed", 0.4]], right: [[0, "relaxed"], [0.9, "wrap"], [3.9, "relaxed", 0.4]] },
-      turns: { torso: [[0, 0, 0, 0], [0.3, 3, 0, 0], [0.95, -4, -3, -3], [2.4, -5, -2, -4], [3.5, -3, 0, -3], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 5, 0, 0], [1, -4, 10, 3], [1.8, -3, 13, 3], [2.4, 1, -3, -4], [3.4, 0, -4, -5], [4.2, 0, 0, 0], [4.4, 0, 0, 0]] },
+      left: [[0, 0], [0.1, 0], [0.6, under], [3.8, under], [4.35, 0], [4.4, 0]], right: [[0, 0], [0.16, 0], [0.55, moved(over, 0.09, 0.04, 0.08)], [0.85, over], [3.1, over], [3.45, moved(over, 0.07, 0.0, 0.085)], [4.0, 0], [4.4, 0]],
+      hips: [[0, 0, 0, 0], [0.3, -0.8, -0.8, 0], [0.95, 4.6, -0.8, -0.2], [3.4, 4.2, -0.8, -0.2], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], fingers: { left: [[0, "relaxed"], [0.7, "soft"], [4, "relaxed", 0.4]], right: [[0, "relaxed"], [0.9, "cup"], [3.9, "relaxed", 0.4]] },
+      turns: { hips: [[0, 0, 0, 0], [0.95, 0, 6, 6], [3.4, 0, 5, 5.5], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], leftShoulder: [[0, 0, 0, 0], [0.8, 0, 0, 9], [3.4, 0, 0, 8], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], rightShoulder: [[0, 0, 0, 0], [0.8, 0, 0, -9], [3.4, 0, 0, -8], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], torso: [[0, 0, 0, 0], [0.3, 3, 0, 0], [0.95, -4, -3, -6], [2.4, -5, -2, -7], [3.5, -3, 0, -5], [4.2, 0, 0, 0], [4.4, 0, 0, 0]], look: [[0, 0, 0, 0], [0.3, 5, 0, 0], [1, -4, 10, 3], [1.8, -3, 13, 3], [2.4, 1, -3, -4], [3.4, 0, -4, -5], [4.2, 0, 0, 0], [4.4, 0, 0, 0]] },
     }),
   },
   peace: {
@@ -389,7 +389,7 @@ for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   let m = make();
   // A gesture that never stops is not seen: it waits where it says the most, and what goes with it waits too.
   const short = CLIPS[name].kind === "gesture" && !m.loop && !bones ? 0.62 - held(name, m) : 0;
-  if (short > 0) { const { motion, when } = linger(m, short + 0.1), late = (keys) => keys?.map(([t, ...k]) => [when(t), ...k]), c = CLIPS[name]; m = motion; Object.assign(c, { mouth: late(c.mouth), eyes: late(c.eyes), props: c.props?.map((p) => ({ ...p, keys: late(p.keys) })), fx: c.fx?.map((f) => ({ ...f, from: when(f.from), until: when(f.until) })) }); }
+  if (short > 0) { const { motion, when } = linger(m, short + 0.1), late = (keys) => keys?.map(([t, ...k]) => [when(t), ...k]), c = CLIPS[name]; m = motion; Object.assign(c, { mouth: late(c.mouth), eyes: late(c.eyes), props: c.props?.map((p) => ({ ...p, keys: late(p.keys) })), fx: c.fx?.map((f) => ({ ...f, from: when(f.from), until: when(f.until) })), ...(c.grips && { grips: c.grips.map(when) }) }); }
   const { kind } = CLIPS[name], acts = kind === "gesture" || kind === "talk";
   if (acts || kind === "idle") seen(m);
   // An arm that a gesture has no use for stays as it was: she waves with one hand and leaves the other on her hip.
@@ -402,7 +402,7 @@ for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, ...(c.of && { of: c.of }), body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(swings[name] && { swings: swings[name] }), ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...(c.holds && { holds: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, ...(c.of && { of: c.of }), body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(swings[name] && { swings: swings[name] }), ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...(c.holds && { holds: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx", "grips"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 
