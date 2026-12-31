@@ -79,6 +79,9 @@ pub fn S.eyes_tick(mut s: S, free: bool) needs { World } {
     let kept: Vec<Scene> = []
     for x in s.eyes.scenes { if now - x.at <= DAY_S { kept.push(x.clone()) } }
     s.eyes.scenes = kept
+    let kept_h: Vec<(str, f64)> = []
+    for h in s.eyes.helped { if now - h.1 < STUCK_AGAIN_S { kept_h.push(h.clone()) } }
+    s.eyes.helped = kept_h
     let every = if now - s.eyes.spoke_at >= s.eyes.gap - LOOK_EVERY_S { LOOK_EVERY_S } else { LOOK_QUIET_S }
     let n = s.eyes.looks.len()
     if free && s.eyes.changed && n < LOOKS_AN_HOUR && now >= s.eyes.rest_until && (n == 0 || now - s.eyes.looks[n - 1] >= every) { s.look(false) }
@@ -116,6 +119,9 @@ pub fn capture(a: App, st: view Shared<Mutex<S>>, me: u64, film: bool) -> Option
     }? }
     locked(a, st) { mut s =>
         s.eyes.asked = [x for x in s.eyes.asked if x != id]
+        let kept: Vec<(i64, Option<View_>)> = []
+        for x in s.eyes.answers { if x.0 != id { kept.push(x.clone()) } }
+        s.eyes.answers = kept
         // The film strip is not the window he is talking about.
         if got is .Ok(v) && !film { s.eyes.view = if v is .Some(x) { .Some((mono(), x.clone())) } else { .None } }
         s.stir()
@@ -197,7 +203,7 @@ pub fn Eyes.stuck(mut e: Eyes) -> Option<Trigger> needs { std.sys.Clock } {
     for x in e.scenes { if x.topic == last.topic && x.stuck && last.at - x.at < SAME_THREAD_S { same_.push(x.clone()) } }
     if same_.len() < STUCK_LOOKS || last.at - same_[0].at < STUCK_S { return .None }
     let kept: Vec<(str, f64)> = [(last.topic.clone(), now)]
-    for h in e.helped { if h.0 != last.topic { kept.push(h.clone()) } }
+    for h in e.helped { if h.0 != last.topic && now - h.1 < STUCK_AGAIN_S { kept.push(h.clone()) } }
     e.helped = kept
     e.told = last.id
     e.spoke_at = now
