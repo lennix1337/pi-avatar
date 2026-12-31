@@ -32,6 +32,9 @@ function apontar(j, para) {
 /** Para onde ela olha, sem o quanto inclina a cabeça: de uma cabeça baixa o cabelo cai reto. */
 const rumo = (de, em) => (de.y ** 2 + de.w ** 2 < 1e-4 ? em.identity() : em.set(0, de.y, 0, de.w).normalize());
 
+/** How much of her own way each piece is left behind by, and how much of her turn her hair makes with her, at the root and at the tip (as in `springs.blood`). A leap further than `SALTO` metres in one frame takes all of it along. */
+const FICA = { cabelo: 0.32, fita: 0.6, saia: 0.3, resto: 0.6 }, GIRA = [1, 0.72], SALTO = 0.25;
+
 /** De 0 a 1: quase sempre calmo, com uma rajada a cada dez a vinte segundos. */
 const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * sin(t * 0.97) - 0.2) ** 1.3;
 
@@ -40,7 +43,7 @@ const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * si
  * `mover(t, quieto)` atualiza o vento; `soprar` empurra o que está perto de um ponto, em metros.
  */
 export function criarCabelo() {
-  let juntas = [], sopros = [], antes = 0, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map();
+  let juntas = [], sopros = [], antes = 0, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map(), modos = new WeakMap(), pisou;
   const daCabeca = new Quaternion(), dasCostas = new Quaternion(), cena = new Quaternion();
   /** Mangas largas como estão penduradas: cone do cotovelo ao meio da boca. */
   function medirMangas() {
@@ -135,6 +138,18 @@ export function criarCabelo() {
       tardias.push(elos.filter((e) => e.depois));
     });
   }
+  /** She walks and turns in the room, and what hangs from her goes with her most of the way. */
+  function levar(vrm, fisica) {
+    vrm.scene.updateWorldMatrix(true, false); const agora = new Vector3().setFromMatrixPosition(vrm.scene.matrixWorld), olha = rumo((quadril ?? vrm.scene).getWorldQuaternion(q), new Quaternion()), eixoDela = (quadril ?? vrm.scene).getWorldPosition(new Vector3());
+    if (pisou) {
+      const andou = agora.clone().sub(pisou.lugar), virou = olha.clone().multiply(pisou.olha.invert()), longe = andou.length() > SALTO;
+      if (andou.lengthSq() > 1e-12 || Math.abs(virou.w) < 1 - 1e-9) for (const j of fisica.joints) {
+        const { fica, gira } = modos.get(j) ?? { fica: FICA.resto, gira: 1 }, leva = longe ? 1 : 1 - fica; q2.identity().slerp(virou, longe ? 1 : gira);
+        for (const p of [j._currentTail, j._prevTail]) p.addScaledVector(andou, leva).sub(eixoDela).applyQuaternion(q2).add(eixoDela);
+      }
+    }
+    pisou = { lugar: agora, olha };
+  }
   /** Uma vez por passo: como a cabeça e as costas seguram o cabelo. */
   function segurar() {
     if (!desenhadas.length) return;
@@ -163,7 +178,10 @@ export function criarCabelo() {
     const altura = (j) => { let n = 0; for (let o = dono.get(j.child); o; o = dono.get(o.child)) n += 1; return n; };
     let mecha = -1;
     for (const j of novas) {
+      // All the sums here are in the room. The file counts from her feet, which is the same place only while she stands in the middle and looks ahead.
+      if (j.center) { for (const p of [j._currentTail, j._prevTail]) p.applyMatrix4(j.center.matrixWorld); j.center = null; }
       const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0; if (!raiz) mecha += 1;
+      const nome = j.bone.name; modos.set(j, { fica: cabelo ? FICA.cabelo : /ribbon|sash/i.test(nome) ? FICA.fita : /skirt|tail/i.test(nome) ? FICA.saia : FICA.resto, gira: cabelo && !noTopo(j.bone) ? misto(...GIRA, ponta) : 1 });
       const topo = noTopo(j.bone), peso = topo ? s.gravityPower : max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = topo ? s.dragForce : max(s.dragForce, ARRASTO);
       // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
       if (cabelo && !topo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
@@ -172,12 +190,12 @@ export function criarCabelo() {
   }
   return {
     vestir(vrm) {
-      juntas = []; sopros = [];
+      juntas = []; sopros = []; pisou = undefined;
       const fisica = vrm.springBoneManager; if (!fisica) return;
       soltar(fisica, [...fisica.joints]);
       desenhar(vrm, fisica);
       const passo = fisica.update.bind(fisica);
-      fisica.update = (dt) => { segurar(); const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); atrasar(dt); };
+      fisica.update = (dt) => { levar(vrm, fisica); segurar(); const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); atrasar(dt); };
     },
     /** Panos que chegaram com uma roupa; os da que saiu deixam de contar. */
     juntar(vrm, novas) { const vivas = new Set([...vrm.springBoneManager.joints].map((j) => j.settings.gravityDir)); juntas = juntas.filter((j) => vivas.has(j.v)); soltar(vrm.springBoneManager, novas); },
