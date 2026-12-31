@@ -31,6 +31,9 @@ fn prove_pi() needs { World, std.sys.Env } fails { Broken } {
     need(answered, "the model process ${if quit { "quit" } else { "did not answer in ${PI_S.to_i64()} s" }}${if why.is_empty() { "" } else { ": $why" }}")?
 }
 fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
+    let hers = Spoken.new(["rika", "rica"])?
+    for t in ["Rika, que horas são?", "Гіка.", "Ой, рика.", "Огіка."] { need(hers.called(t, .None), "she did not hear her name in \"$t\"")? }
+    for t in ["Привет, как дела?", "Que horas são?"] { need(!hers.called(t, .None), "she heard her name in \"$t\"")? }
     prove_pi()?
     let models = std.sys.Env.var_non_empty("PI_AVATAR_MODELS") ?? "$home/.cache/pi-avatar"
     need(Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) != 0, "ONNX Runtime did not open")?
