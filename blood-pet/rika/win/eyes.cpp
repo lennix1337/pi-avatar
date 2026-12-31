@@ -17,6 +17,7 @@
 #include <windows.media.ocr.h>
 #include <windows.security.cryptography.h>
 #include <windows.storage.streams.h>
+#include "rk_utf.h"
 
 namespace {
     using Microsoft::WRL::ComPtr;
@@ -44,11 +45,11 @@ namespace {
     void text(HString const& s) {
         UINT32 n = 0;
         wchar_t const* w = s.GetRawBuffer(&n);
-        int size = n ? WideCharToMultiByte(CP_UTF8, 0, w, int(n), nullptr, 0, nullptr, nullptr) : 0;
+        int size = rk_utf16_utf8_len(w, int(n));
         number(size);
         size_t at = left.size();
         left.resize(at + size_t(size));
-        if (size) WideCharToMultiByte(CP_UTF8, 0, w, int(n), reinterpret_cast<char*>(left.data() + at), size, nullptr, nullptr);
+        if (size > 0) rk_utf16_to_utf8_buf(w, int(n), left.data() + at, size_t(size));
     }
     void forget() {
         if (!left.empty()) SecureZeroMemory(left.data(), left.size());

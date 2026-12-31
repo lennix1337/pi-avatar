@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "her_shaders.h"
+#include "rk_utf.h"
 
 // dcomp.h is C++ only: the slots of the three interfaces that are used.
 typedef struct { void **v; } Com;
@@ -278,10 +279,15 @@ static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *t, IDataObject *d, DWORD k
     for (uint32_t i = 0; i < in.nfiles; i++) free(in.files[i]);
     in.files = realloc(in.files, (n + 1) * sizeof *in.files); in.nfiles = 0;
     for (UINT i = 0; i < n; i++) {
-        UINT c = DragQueryFileW((HDROP)m.hGlobal, i, NULL, 0); wchar_t *wide = malloc((c + 1) * 2); DragQueryFileW((HDROP)m.hGlobal, i, wide, c + 1);
-        int b = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL); char *u = malloc(b); WideCharToMultiByte(CP_UTF8, 0, wide, -1, u, b, NULL, NULL); free(wide); in.files[in.nfiles++] = u;
+        UINT c = DragQueryFileW((HDROP)m.hGlobal, i, NULL, 0);
+        wchar_t *wide = malloc((size_t)(c + 1) * sizeof *wide);
+        if (!wide) continue;
+        DragQueryFileW((HDROP)m.hGlobal, i, wide, c + 1);
+        char *u = rk_utf16_z_to_utf8_alloc(wide);
+        free(wide);
+        if (u) in.files[in.nfiles++] = u;
     }
-    ReleaseStgMedium(&m); *e = DROPEFFECT_COPY; over_at(EV_FILES, p, (int)n); return S_OK;
+    ReleaseStgMedium(&m); *e = DROPEFFECT_COPY; over_at(EV_FILES, p, (int)in.nfiles); return S_OK;
 }
 static IDropTargetVtbl dt_v = {dt_query, dt_ref, dt_ref, dt_enter, dt_over, dt_leave, dt_drop};
 static IDropTarget dt = {&dt_v};
