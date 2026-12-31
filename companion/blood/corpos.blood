@@ -144,6 +144,13 @@ fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
 }
 
 /// A message from a body. What has no shape is ignored.
+fn handle_body(a: App, st: view Shared<Mutex<S>>, id: u64, msg: J) needs { World } {
+    if msg.text("t") == "mic" {
+        mic_hears(a, st, id, msg)
+        return
+    }
+    locked(a, st) { mut s => s.handle(a, id, msg) }
+}
 fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
     let .Some(i) = s.peer(id) else { return }
     let kind = msg.text("t")
@@ -277,7 +284,7 @@ fn serve_pet(a: App, st: view Shared<Mutex<S>>, raw: i32, address: str) needs { 
                 let msg = parsed(rx.view_of()[0..end]) ?? .Null
                 rx.consume(end + 1)
                 from = 0
-                if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } }
+                if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) }
             }
             if rx.len() > MAX_LINE { break }
         }
@@ -415,7 +422,7 @@ fn serve_panel(a: App, st: view Shared<Mutex<S>>, raw: i32) needs { World } {
         s.bodies.all.push(Peer { id })
         id
     }
-    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { locked(a, st) { mut s => s.handle(a, id, msg) } } } }
+    read_frames(a, st, id, raw, r.rest, MAX_LINE, 20.0) { text => if parsed_text(text) is .Some(msg) { if msg.str_at("t") is .Some(_) { handle_body(a, st, id, msg) } } }
     locked(a, st) { mut s => s.leaves(a, id) }
 }
 /// Joins the frames into text messages, answers pings and sends its own every 20 s. Returns when the connection ends. `patience`: how long it waits for a pong.
