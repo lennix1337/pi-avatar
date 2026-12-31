@@ -10,7 +10,7 @@ const SHAPES = {
   A: [-3.6, -0.6, 0.8, 10.5], I: [-0.6, 0.3, 0.3, 3.6], U: [-8.2, -2.4, 1.0, 3.6], E: [-2.0, 0.2, 0.5, 6.0], O: [-7.0, -2.6, 1.8, 8.8],
   Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [1.4, -2.4, 0.2, 0],
   Yell: [3.4, -2.6, 4.2, 20.0, 0.7, (X) => 0.8 * cos(3 * PI * X) * (1 - X * X)], Wave: [7.5, -2.0, 0, 0, 0, (X) => 2.5 * sin(2.5 * PI * X) * (1 - X ** 6)],
-  Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [15.0, -7.5, 6.8, 20.0, 0.66],
+  Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [12.5, -7.0, 6.8, 19.0, 0.6],
   // Crying is a wide square that trembles, with its corners down; a fright is tall and slips to one side.
   Cry: [15.5, -8.0, 10.5, 29.0, 0.9, (X) => (0.9 * cos(4 * PI * X) + 0.5 * sin(7 * X)) * (1 - X ** 4)], Gape: [8.5, -5.0, 12.0, 36.0, 0.35, (X) => 2.2 * X, -3.0],
   // On top of another: larger all over, and pulled to one side.
@@ -66,7 +66,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
     top.forEach(([x, y], c) => out.push([x, y + taper(c), 2.3], [x, y - taper(c), 2.3]));
     // The line below lies in the one above until she opens it, and then goes around: outwards, whichever way it turns.
     low.forEach(([x, y], c) => {
-      const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? ({ Fcl_MTH_Huge: 0.4, Fcl_MTH_Cry: 1.55, Fcl_MTH_Gape: 1.55 }[name] ?? 0.95) * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
+      const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? ({ Fcl_MTH_Huge: 0.3, Fcl_MTH_Cry: 1.1, Fcl_MTH_Gape: 1.1 }[name] ?? 0.8) * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
       out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.3], [x + (dy / l) * w, y - (dx / l) * w, 2.3]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = (/_(Wave|Cat)$/.test(name) ? 0 : 1) * lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
