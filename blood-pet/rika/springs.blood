@@ -80,7 +80,7 @@ const SPIN_LAG: f32 = 0.10
 const HAIR_SPIN: f32 = 0.030
 /// How much of her own turn her long hair makes with her, at the root and at the tip. All of the rest is left behind: with nothing of it her face would turn
 /// into the locks beside it.
-const HAIR_TURNS: (f32, f32) = (1.0, 0.55)
+const HAIR_TURNS: (f32, f32) = (1.0, 0.72)
 const SPIN_MOST: f32 = 9.0
 
 @derive(Copy)
