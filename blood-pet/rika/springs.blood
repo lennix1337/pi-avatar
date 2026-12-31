@@ -67,6 +67,8 @@ const RUSH: f32 = 0.12
 const HAIR_LEFT: f32 = 0.32
 /// How much stiffer the long locks beside her face are than those on her back: they stay with it.
 const BESIDE: f32 = 4.0
+/// How much of what pushes them they give way to in a step.
+const FRONT_SETTLES: f32 = 0.30
 /// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
 /// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
 const TRAIN: f32 = 0.45
@@ -538,7 +540,10 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
-                if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale, if j.front { front.scale(-1.0) } else { ZERO }).sub(head).unit_or(axis).scale(length)) }
+                if j.drawn > 0.0 && st.sleeves.len() > 0 {
+                    let off = off_sleeves(st.sleeves, tip, scale, if j.front { front.scale(-1.0) } else { ZERO })
+                    tip = head.add(off.sub(head).unit_or(axis).scale(length))
+                }
                 if j.drawn > 0.0 {
                     // What it touches bends it as far as it has to, and is remembered.
                     let bent = std.f32.acos(std.f32.clamp(axis.dot(tip.sub(head).unit_or(axis)), -1.0, 1.0))
@@ -574,7 +579,9 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     if steps == 1 {
                         let most = if j.limb != NONE { COMES_OUT.1 } else { COMES_OUT.0 }
                         let far = push.length()
-                        if far > most * scale { tip = alone.add(push.scale(most * scale / far)) }
+                        // A lock on her chest has an arm on its other side: it takes what both ask for a little at a time, and rests between them.
+                        let goes = if j.front { FRONT_SETTLES } else { 1.0 }
+                        tip = alone.add(push.scale(std.f32.min(goes, most * scale / std.f32.max(far, 0.000001))))
                         tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                     }
                 }
