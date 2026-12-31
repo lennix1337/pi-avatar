@@ -33,6 +33,8 @@ const HANGS: f32 = 0.15
 const LIES: (f32, f32) = (0.90, 0.60)
 /// How far a lock bends where it goes over what she wears, in radians.
 const OVER_BEND: f32 = 0.85
+/// What lies on her skirt lies on it up to so far past the joint of it that is nearest, in metres: a little before it there is only the hem, that falls.
+const HEM: f32 = -0.02
 /// How fast it comes back from there, in radians a second.
 const COMES_BACK: f32 = 0.6
 /// How much of its way along a thing that it touches it keeps.
@@ -493,7 +495,13 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     for n in 0..2u64 {
                         if j.under[n] == NONE { continue }
                         let cloth = st.now[j.under[n].to_u64()]
-                        let out = level(cloth.sub(hips.0)).unit_or(front)
+                        // Off the cloth as it hangs: ahead of her when she stands, and up when it lies on her lap.
+                        let ahead = level(cloth.sub(hips.0)).unit_or(front)
+                        let runs = cloth.sub(world[s.joints[j.under[n].to_u64()].node.to_u64()].at()).unit_or(Y)
+                        // Past its hem there is nothing to lie on.
+                        let past = tip.sub(cloth).dot(runs) / scale
+                        if past > HEM { continue }
+                        let out = runs.cross(Y.cross(ahead)).unit_or(ahead)
                         let short = j.over[n] * scale - tip.sub(cloth).dot(out)
                         if short > 0.0 { tip = tip.add(out.scale(short)) }
                     }

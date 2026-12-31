@@ -247,7 +247,9 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
 
 /// What her hair lies on, as it is now.
 pub fn VrmModel.lay(m: VrmModel, solid: rika.body.Solid, hair: rika.SpringState, world: [rika.M4], mut out: Vec<f32>) {
-    rika.shield.write(m.shields, solid.tubes(), mut out)
+    let all = solid.tubes()
+    for side in 0..2u64 { let k = [LEFT_LEG, RIGHT_LEG][side]; all.thighs[side] = [world[m.bones[k].node.to_u64()].at(), world[m.bones[k + 1].node.to_u64()].at()] }
+    rika.shield.write(m.shields, all, mut out)
     let threads = m.hair.threads(hair, m.nodes, world)
     if !threads.is_empty() { rika.shield.hang(m.shields, threads, mut out) }
 }
@@ -291,8 +293,8 @@ priv fn VrmModel.skin_from_world(m: VrmModel, world: [rika.M4], mut out: Vec<Vec
         let inverse: [rika.M4] = m.skins[s].inverse
         for k in 0..joints.len() {
             world[joints[k].to_u64()].mul(inverse[k]).write(mut out[s], k * 16)
-            // The last row of a matrix is always the same: the card finds there what lies over her trunk.
-            if joints[k].to_u64() < m.outer.len() { out[s][k * 16 + 3] = m.outer[joints[k].to_u64()] }
+            // The last row of a matrix is always the same: the card finds there what lies over her trunk, and what is skirt.
+            if joints[k].to_u64() < m.outer.len() { out[s][k * 16 + 3] = m.outer[joints[k].to_u64()]; out[s][k * 16 + 7] = m.lap[joints[k].to_u64()] }
         }
     }
 }

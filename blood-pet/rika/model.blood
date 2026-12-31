@@ -170,6 +170,8 @@ pub struct VrmModel {
     pub shields: Vec<rika.shield.Tube> = []
     /// Of each node, how much what it carries lies over her trunk, from 0 to 1.
     pub outer: Vec<f32> = []
+    /// Of each node, 1 when it carries skirt.
+    pub lap: Vec<f32> = []
 }
 
 priv fn holds(all: [u64], x: u64) -> bool {
@@ -477,7 +479,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         form
         skin: skin_of
     }
-    if half is .Whole { out.body = rika.body.Shape.of(out); out.shields = rika.body.shields_of(out); out.outer = rika.body.outer_of(out) }
+    if half is .Whole { out.body = rika.body.Shape.of(out); out.shields = rika.body.shields_of(out); out.outer = rika.body.outer_of(out); out.lap = rika.body.lap_of(out) }
     out
 }
 

@@ -307,6 +307,13 @@ pub fn outer_of(m: rika.vrm.VrmModel) -> Vec<f32> {
     out
 }
 
+/// What of her clothes lies on her lap when she sits.
+pub fn lap_of(m: rika.vrm.VrmModel) -> Vec<f32> {
+    let roots: Vec<u32> = [k.node for k in m.skirt]
+    for j in m.hair.joints { if j.spin != 0.0 || j.under[0] != rika.NONE { roots.push(j.node) } }
+    [if hangs(m.nodes, i.to_u32(), roots) { 1.0f32 } else { 0.0f32 } for i in 0..m.nodes.len()]
+}
+
 /// The bones of what is under her hair, this frame.
 pub fn Solid.tubes(s: Solid) -> rika.shield.All {
     let out = rika.shield.All { scale: s.scale }

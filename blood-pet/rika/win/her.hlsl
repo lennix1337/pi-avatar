@@ -55,6 +55,7 @@ float3 key_way() { return -normalize(light[2].xyz); }
 StructuredBuffer<float4> under : register(t4);
 #define WAYS 48
 #define ROWS 56
+#define FIRST 5
 #define TUBE 716
 static const float SHIELD_ROOM = 0.0025, SHIELD_ENDS = 3, SHIELD_FAR = 0.45, SHIELD_BENDS = 0.05;
 
@@ -107,8 +108,29 @@ float3 out_of(uint t, float scale, float3 p) {
 /// Where a point of what lies over all of it is drawn: a lock never goes into what she wears.
 float3 over_clothes(float3 p) {
     uint n = (uint)under[0].x;
-    for (uint i = 0; i < n; i++) p += out_of(1 + (n - 1 - i) * TUBE, under[0].y, p);
+    for (uint i = 0; i < n; i++) p += out_of(FIRST + (n - 1 - i) * TUBE, under[0].y, p);
     return p;
+}
+
+// How far cloth that lies over her raised thighs sinks at `p`: not at all along the top of each, more between them, at their outer sides and past her knees.
+float sunk(float3 p, float3 side) {
+    float3 a0 = under[1].xyz, a1 = under[3].xyz, d0 = under[2].xyz - a0, d1 = under[4].xyz - a1;
+    float t0 = dot(p - a0, d0) / dot(d0, d0), t1 = dot(p - a1, d1) / dot(d1, d1), size = under[0].y;
+    // From the line along the middle of each, to her left.
+    float x0 = dot(p - a0 - d0 * clamp(t0, 0, 1.3), side) / size, x1 = dot(p - a1 - d1 * clamp(t1, 0, 1.3), side) / size, half_gap = max((x1 - x0) * 0.5, 0.01);
+    float between = saturate(min(-x0, x1) / half_gap), outside = max(max(x0, -x1), 0), left = saturate(x1 / (2 * half_gap)), t = lerp(t1, t0, left);
+    float sag = clamp((half_gap - 0.05) * 0.9, 0.006, 0.070) * smoothstep(0.35, 1, between) + 0.035 * smoothstep(0.075, 0.17, outside) + 0.050 * smoothstep(1.0, 1.35, t);
+    return sag * smoothstep(0.1, 0.55, t) * lerp(under[3].w, under[1].w, left) * size;
+}
+
+/// Lays cloth on her lap, and turns its light with it.
+void lap(inout float3 p, inout float3 normal, float much) {
+    float3 side = normalize(under[1].xyz - under[3].xyz), ahead = normalize(under[2].xyz + under[4].xyz - under[1].xyz - under[3].xyz);
+    // Off the thighs, not into them.
+    float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
+    float s = sunk(p, side); const float e = 0.004;
+    float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
+    p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
 }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
@@ -117,16 +139,17 @@ struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; floa
 [RootSignature(ROOT)]
 VsOut vs_main(VsIn v) {
     float4x4 m = joints[v.joints.x].m * v.weights.x + joints[v.joints.y].m * v.weights.y + joints[v.joints.z].m * v.weights.z + joints[v.joints.w].m * v.weights.w;
-    // The last row says how much of this point lies over her trunk: her forearms and their sleeves do.
-    float over_her = m[3][0]; m[3] = float4(0, 0, 0, 1);
+    // The last row says how much of this point lies over her trunk, as her sleeves do, and how much of it is skirt.
+    float over_her = m[3][0], skirt = m[3][1]; m[3] = float4(0, 0, 0, 1);
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
+    if (skirt > 0 && under[0].x > 0 && under[1].w + under[3].w > 0) lap(world.xyz, o.normal, skirt);
     if (kind == KIND_HAIR) world.xyz = over_clothes(world.xyz);
     else if (over_her > 0 && under[0].x > 0) {
         // It grows out of her shoulder.
-        float near = min(distance(world.xyz, under[1 + TUBE + 8].xyz), distance(world.xyz, under[1 + 2 * TUBE + 8].xyz)) / under[0].y;
-        world.xyz += out_of(1, under[0].y, world.xyz) * over_her * smoothstep(0.05, 0.13, near);
+        float near = min(distance(world.xyz, under[FIRST + TUBE + 8].xyz), distance(world.xyz, under[FIRST + 2 * TUBE + 8].xyz)) / under[0].y;
+        world.xyz += out_of(FIRST, under[0].y, world.xyz) * over_her * smoothstep(0.05, 0.13, near);
     }
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.

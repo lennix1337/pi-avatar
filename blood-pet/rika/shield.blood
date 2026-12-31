@@ -46,7 +46,12 @@ pub struct Tube {
 @derive(Copy)
 pub struct Now { pub at: [rika.V3; 4] = [rika.ZERO; 4], pub turns: [rika.Q; 4] = [rika.ONE; 4] }
 @derive(Copy)
-pub struct All { pub tubes: [Now; 3] = [Now {}; 3], pub scale: f32 = 1.0 }
+pub struct All {
+    pub tubes: [Now; 3] = [Now {}; 3]
+    /// Hip joint and knee, left and right.
+    pub thighs: [[rika.V3; 2]; 2] = [[rika.ZERO; 2]; 2]
+    pub scale: f32 = 1.0
+}
 
 priv fn at(v: rika.vrm.VrmVertex) -> rika.V3 { rika.v3(v.position[0], v.position[1], v.position[2]) }
 
@@ -106,8 +111,10 @@ pub fn Tube.measure(mut out: Tube, m: rika.vrm.VrmModel, near: f32, counts: (rik
     }
 }
 
-/// Numbers for the card: a head of four, and so many for each tube.
-const HEAD: u64 = 4
+/// Numbers for the card: a head of four, two of four for each thigh, and so many for each tube.
+const HEAD: u64 = 20
+/// How a thigh points when it begins to be a lap and when it is one: 1 is straight down.
+const LAP: (f32, f32) = (0.75, 0.20)
 const TUBE: u64 = 716 * 4
 
 priv fn put(mut out: [f32], i: u64, v: rika.V3, w: f32) { out[i] = v.x; out[i + 1] = v.y; out[i + 2] = v.z; out[i + 3] = w }
@@ -129,6 +136,11 @@ pub fn write(tubes: [Tube], n: All, mut out: Vec<f32>) {
         }
     }
     out[1] = n.scale
+    for side in 0..2u64 {
+        let (hip, knee) = (n.thighs[side][0], n.thighs[side][1])
+        put(mut out, 4 + side * 8, hip, rika.ramp((LAP.0 + knee.sub(hip).unit().y) / (LAP.0 - LAP.1)))
+        put(mut out, 8 + side * 8, knee, 0.0)
+    }
     for t in 0..tubes.len() {
         let at = HEAD + t * TUBE
         for k in 0..CHAIN {
