@@ -64,7 +64,7 @@ const RUBS: f32 = 0.18
 /// And how much more the air takes the faster it goes: at a walk that is a tilt of ten degrees, and not a gale.
 const RUSH: f32 = 0.12
 /// How much of the way of the whole of her a lock is left behind by: with all of it a first step would throw it up behind her.
-const HAIR_LEFT: f32 = 0.45
+const HAIR_LEFT: f32 = 0.32
 /// How much stiffer the long locks beside her face are than those on her back: they stay with it.
 const BESIDE: f32 = 4.0
 /// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
@@ -558,7 +558,10 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let push = tip.sub(alone)
                 if push.len2() > 0.0000000001 {
                     let way = push.unit()
-                    speed = speed.sub(way.scale(std.f32.min(speed.dot(way), 0.0))).scale(if j.limb != NONE { 0.0 } else { SLIDES })
+                    // It rubs on her, and she may be on her way: against the air she walks through it would be a brake.
+                    let goes_with = drift.scale(j.left / std.num.max<u64>(steps, 1).to_f32())
+                    let slides = speed.sub(goes_with)
+                    speed = slides.sub(way.scale(std.f32.min(slides.dot(way), 0.0))).scale(if j.limb != NONE { 0.0 } else { SLIDES }).add(goes_with)
                     // Neither is thrown out in one frame: what is deep in something comes out of it at the speed of a hand.
                     if steps == 1 {
                         let most = if j.limb != NONE { COMES_OUT.1 } else { COMES_OUT.0 }
