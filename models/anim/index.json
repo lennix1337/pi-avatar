@@ -68,7 +68,7 @@
   "bow": {"kind":"gesture","body":"full","loop":false,"in":0.25,"out":0.45,"emotions":["neutral","happy","sad","embarrassed"],"weight":1,"reach":[-0.52,0.14],"turns":true},
   "shy": {"kind":"gesture","body":"upper","loop":false,"in":0.25,"out":0.5,"emotions":["embarrassed","happy"],"weight":1,"reach":[0.06,0.15]},
   "surprised": {"kind":"gesture","body":"full","loop":false,"in":0.1,"out":0.5,"emotions":["surprised"],"weight":1,"reach":[0.05,0.21],"face":"surprised"},
-  "hands_on_hips": {"kind":"gesture","body":"full","loop":false,"in":0.3,"out":0.5,"emotions":["smug","angry","teasing"],"weight":1,"reach":[-0.43,0.14]},
+  "hands_on_hips": {"kind":"gesture","body":"full","loop":false,"in":0.3,"out":0.5,"emotions":["smug","angry","teasing"],"weight":1,"reach":[-0.34,0.14]},
   "arms_crossed": {"kind":"gesture","body":"upper","loop":false,"in":0.35,"out":0.55,"emotions":["angry","smug","bored"],"weight":1,"reach":[-0.26,0.15]},
   "peace": {"kind":"gesture","body":"full","loop":false,"in":0.2,"out":0.45,"emotions":["happy","excited","teasing"],"weight":1,"reach":[0.08,0.15]},
   "heart": {"kind":"gesture","body":"upper","loop":false,"in":0.25,"out":0.45,"emotions":["happy","embarrassed","excited"],"weight":0.8,"reach":[-0.2,0.14]},
