@@ -72,13 +72,9 @@ fn build(o: Options, home: str) -> App needs { World, std.sys.Env, std.sys.FsSys
             .None
         }
     } }
-    // The model process opens in a folder of its own: a relative path to our files would point nowhere there, and it would quit.
-    let data = if o.data.starts_with("/") { o.data.clone() } else { "${std.sys.cwd() catch { e => fail Broken { what: "no current folder: ${e.kind.message()}" } }}/${o.data}" }
-    let env: Vec<str> = []
-    for v in std.sys.Env.vars() { env.push("${v.0}=${v.1}") }
     App {
-        token, tls: tls_roots(), data, models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
-        path: std.sys.Env.var("PATH") ?? "/usr/bin:/bin", env, games_at: "http://${c.remote.host}:${c.remote.games_port}", by_sound: c.remote.name_by_sound && net is .Some(_), bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
+        token, tls: tls_roots(), data: own_files(o.data)?, models, weights: std.sys.Env.var_non_empty("HF_HOME") ?? "$home/.cache/huggingface", reserve: std.sys.Env.var_non_empty("SUPERTONIC_CACHE_DIR") ?? "$home/.cache/supertonic3"
+        path: places(), env: variables(), games_at: "http://${c.remote.host}:${c.remote.games_port}", by_sound: c.remote.name_by_sound && net is .Some(_), bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
         lips: Lips.new(), spoken: if c.remote.names.len() > 0 { .Some(Spoken.new(c.remote.names)?) } else { .None }, vad: opened("$models/silero_vad.onnx"), net, cfg: c
     }
 }
@@ -136,7 +132,7 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var_non_empty("HOME") ?? ""
         let o = options(args)
         if o.prove {
-            prove(home) catch { e => {
+            prove(home, o.data) catch { e => {
                 std.sys.Stdio.eprintln(e.what)
                 return 1
             } }

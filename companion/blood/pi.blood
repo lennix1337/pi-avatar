@@ -13,15 +13,15 @@ pub const HANDS: u64 = 3
 pub const PLAY: u64 = 4
 
 enum Reply { Delta(str), End, Fail(str) }
-/// `long`: the provider remembers the conversation for an hour, not five minutes. `tools`: arguments for the one that has tools. `run`: changes each time the process is opened.
+/// `long`: the provider remembers the conversation for an hour, not five minutes. `tools`: arguments for the one that has tools. `run`: changes each time the process is opened. `asked`: this process has already received a question.
 pub struct Pi {
     model: str, spare: str, system: str, thinking: str = "off", timeout: f64, long: bool = false, tools: Vec<str> = []
-    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0
+    in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0, asked: bool = false
     listening: bool = false, replies: Vec<Reply> = [], answers: Vec<(str, Option<J>)> = [], first_token: Option<f64> = .None, said: str = ""
 }
 
-fn Pi.argv(p: Pi, a: App) -> Vec<str> {
-    let out: Vec<str> = [a.cfg.pi_command.clone(), "--mode", "rpc", "--no-session"]
+fn Pi.argv(p: Pi, program: str, data: str) -> Vec<str> {
+    let out: Vec<str> = [program.clone(), "--mode", "rpc", "--no-session"]
     if p.tools.len() == 0 { out.push("--no-tools") }
     for x in ["--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--offline", "--model"] { out.push(x.clone()) }
     out.push(p.in_use.clone())
@@ -31,10 +31,34 @@ fn Pi.argv(p: Pi, a: App) -> Vec<str> {
     out.push("${p.folder}/persona.md")
     if p.thinking == "off" {
         out.push("--extension")
-        out.push("${a.data}/brain/sem-pensar.mjs")
+        out.push("$data/brain/sem-pensar.mjs")
     }
     for x in p.tools { out.push(x.clone()) }
     out
+}
+/// Opens the process in its own folder, with the persona there. The proof opens it here too, so that both start the same way.
+fn Pi.start(p: Pi, program: str, data: str, path: str, usual: Vec<str>) -> Child needs { World } fails { Broken } {
+    std.sys.Fs.make_dir_all(p.folder) ?? ()
+    std.sys.Fs.write("${p.folder}/persona.md", bytes_of(p.system).to_vec()) ?? ()
+    let env = usual.clone()
+    if p.long { env.push("PI_CACHE_RETENTION=long") }
+    spawn(path, env, p.argv(program, data), p.folder, true, "${p.folder}/errors")?
+}
+/// Why the process in `folder` ended: the last line that names an error. Its last line of all is a hint or Node's version.
+/// Once it was asked something, an error may quote his words: then only the kind of error is told.
+fn why_ended(folder: str, asked: bool) -> str needs { std.sys.Fs } {
+    let lines = std.text.split(std.sys.Fs.read_text("$folder/errors") ?? "", "\n")
+    let named = Re.new(r"^\w*(?:Error|Exception)\b(?: \[[A-Z0-9_]+\])?") catch { _ => return "" }
+    let last = ""
+    let kind = ""
+    for x in lines {
+        let line = trimmed(x)
+        if named.find(line, 0) is .Some(g) {
+            kind = line[g.lo..g.hi].clone()
+            last = line
+        } else if kind.is_empty() && !line.is_empty() && !line.starts_with("Node.js v") { last = line }
+    }
+    if asked { kind } else { cut(last, 300) }
 }
 pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails { Fault } {
     let fresh = "/tmp/pi-companion-${hex_name(8)}"
@@ -44,14 +68,13 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         s.pis[k].clone()
     }
     if p.pid != 0 { return }
-    std.sys.Fs.make_dir_all(p.folder) ?? ()
-    std.sys.Fs.write("${p.folder}/persona.md", bytes_of(p.system).to_vec()) ?? ()
-    let child = spawn(a, p.argv(a), p.folder, if p.long { ["PI_CACHE_RETENTION=long"] } else { [] }, true) catch { e => fail Fault.Broken(e.what) }
+    let child = p.start(a.cfg.pi_command, a.data, a.path, a.env) catch { e => fail Fault.Broken(e.what) }
     locked(a, st) { mut s =>
         s.pis[k].pid = child.pid
         s.pis[k].input = child.input
         s.pis[k].run += 1
         s.pis[k].idle = true
+        s.pis[k].asked = false
         // The new process knows nothing: the next question carries the memory.
         if k == CHAT {
             s.talk.seed = true
@@ -100,7 +123,9 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
         }
     }
     locked(a, st) { mut s => if s.pis[k].run == run {
-        note("companion.llm", "o Pi encerrou")
+        let why = why_ended(s.pis[k].folder, s.pis[k].asked)
+        std.sys.Fs.remove("${s.pis[k].folder}/errors") ?? ()
+        note("companion.llm", "o Pi encerrou${if why.is_empty() { "" } else { ": $why" }}")
         s.pi_close(k)
         s.pi_emit(k, .Fail("o Pi encerrou"))
         s.pis[k].idle = true
@@ -297,6 +322,7 @@ priv fn talk_through(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, prompt:
         s.pis[k].listening = true
         s.pis[k].replies.clear()
         s.pis[k].first_token = .None
+        s.pis[k].asked = true
         (if !s.pis[k].spare.is_empty() && s.pis[k].in_use != s.pis[k].spare { std.num.min(FIRST_S, s.pis[k].timeout) } else { s.pis[k].timeout }, s.pis[k].timeout)
     }
     let cmd = obj([("type", js("prompt")), ("message", js(prompt))])

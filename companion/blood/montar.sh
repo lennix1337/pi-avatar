@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-version=0.0.27 sum=ad4bcbe4fe12e65ca046b0d20f3ee0da6071c7149c9a466cf1626da9133971a8
+version=0.0.28 sum=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
 [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ] || { echo "o cérebro só é compilado e roda em Linux arm64" >&2; exit 1; }
 mkdir -p bin
 exec 9>bin/.vez
@@ -27,7 +27,8 @@ compiler="${BLOOD_CC:-}"
 for candidate in clang-18 clang clang-17 clang-16; do [ -n "$compiler" ] || compiler="$(command -v "$candidate" || true)"; done
 [ -n "$compiler" ] || { echo "falta o clang" >&2; exit 1; }
 BLOOD_CC="$compiler" LIBRARY_PATH="${PI_AVATAR_MODELS:-$HOME/.cache/pi-avatar}/nativo/ligar" nice "$toolchain/blood" build cerebro.main -o bin/cerebro.novo
-nice bin/cerebro.novo --prova
+# From the folder and with the PATH of the service: the proof opens `pi` the way she will.
+(cd .. && PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH" nice blood/bin/cerebro.novo --prova)
 [ ! -x bin/cerebro ] || mv bin/cerebro bin/cerebro.anterior
 mv bin/cerebro.novo bin/cerebro
 echo "$sources" > bin/cerebro.fontes

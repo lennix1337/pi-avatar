@@ -813,7 +813,7 @@ fn mine_order(a: App, st: view Shared<Mutex<S>>, verb: str, rest_: str) -> str n
     let .Some(m) = locked(a, st) { mut s => s.games.mine.clone() } else { return "" }
     if verb == "entrar" {
         if m.pid != 0 { return "" }
-        let child = spawn(a, ["node", "${a.data}/../jogo/minecraft.mjs", m.host.clone(), m.port.clone(), m.name.clone()], "", [], true) catch { e => {
+        let child = spawn(a.path, a.env, ["node", "${a.data}/../jogo/minecraft.mjs", m.host.clone(), m.port.clone(), m.name.clone()], "", true, "") catch { e => {
             note("companion.game", e.what)
             return ""
         } }
