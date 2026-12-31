@@ -773,21 +773,24 @@ fn step_of(a: App, code: str) -> str {
 }
 /// Does the task and keeps what to tell him. A new one waits for the previous one to end.
 fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World } fails { Stopped } {
-    let timer = locked(a, st) { mut s =>
+    let timer = wait_for<u64>(a, st, me) { mut s =>
+        if s.hands.running != 0 && s.runs(s.hands.running) { return .None }
         s.hands.running = me
+        s.hands.late = 0
         s.hands.task = his.clone()
         s.hands.step = "olhando a tela"
         s.pis[HANDS].said = ""
         s.refresh(a)
-        s.spawn(.HandsLate(me))
-    }
+        .Some(s.spawn(.HandsLate(me)))
+    }?
     let quiet = Heard_ {}
     let done = try { ask(a, st, me, HANDS, his, "", mut quiet)? }
     let said = locked(a, st) { mut s =>
         s.stop(timer)
         let late = s.hands.late == me
-        s.hands = Hands_ {}
+        if s.hands.running == me { s.hands = Hands_ {} }
         s.refresh(a)
+        s.stir()
         let said = match done {
             .Ok(_) => {
                 let text = trimmed(s.pis[HANDS].said)
@@ -808,7 +811,9 @@ fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World
 fn hands_late(a: App, st: view Shared<Mutex<S>>, me: u64, task: u64) needs { World } fails { Stopped } {
     rest(a, st, me, TASK_S)?
     locked(a, st) { mut s =>
-        s.hands.late = task
-        s.stop(task)
+        if s.hands.running == task {
+            s.hands.late = task
+            s.stop(task)
+        }
     }
 }
