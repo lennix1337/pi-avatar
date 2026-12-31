@@ -59,7 +59,7 @@
   "tilt": {"kind":"gesture","body":"upper","arms":false,"loop":false,"in":0.2,"out":0.35,"emotions":["confused","teasing","happy"],"weight":1,"reach":[-0.55,0.16]},
   "laugh": {"kind":"gesture","body":"upper","loop":false,"in":0.25,"out":0.45,"emotions":["happy","teasing","excited"],"weight":1,"reach":[0.01,0.15],"face":"happy"},
   "shrug": {"kind":"gesture","body":"upper","loop":false,"in":0.2,"out":0.4,"emotions":["confused","bored","smug","neutral"],"weight":1,"reach":[-0.05,0.39]},
-  "lean_in": {"kind":"gesture","body":"full","loop":false,"in":0.25,"out":0.45,"emotions":["teasing","excited","happy","surprised"],"weight":1,"reach":[-0.44,0.14]},
+  "lean_in": {"kind":"gesture","body":"full","loop":false,"in":0.25,"out":0.45,"emotions":["teasing","excited","happy","surprised"],"weight":1,"reach":[-0.3,0.14]},
   "look_away": {"kind":"gesture","body":"upper","arms":false,"loop":false,"in":0.2,"out":0.45,"emotions":["embarrassed","angry","sad","smug"],"weight":1,"reach":[-0.56,0.14],"turns":true},
   "wave": {"kind":"gesture","body":"full","loop":false,"in":0.2,"out":0.45,"emotions":["happy","excited","neutral"],"weight":1,"reach":[0.09,0.33]},
   "cheer": {"kind":"gesture","body":"full","loop":false,"in":0.2,"out":0.5,"emotions":["excited","happy"],"weight":1,"reach":[0.42,0.36]},
