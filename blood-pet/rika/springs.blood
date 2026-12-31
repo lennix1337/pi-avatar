@@ -35,6 +35,8 @@ const LIES: (f32, f32) = (0.90, 0.60)
 const OVER_BEND: f32 = 0.85
 /// What lies on her skirt lies on it up to so far past the joint of it that is nearest, in metres: a little before it there is only the hem, that falls.
 const HEM: f32 = -0.02
+/// How far over her train the middle of a lock is, in metres.
+const ON_TRAIN: f32 = 0.018
 /// How fast it comes back from there, in radians a second.
 const COMES_BACK: f32 = 0.6
 /// How much of its way along a thing that it touches it keeps.
@@ -60,14 +62,19 @@ const PULLS: f32 = 0.92
 /// How much of the way that a joint goes apart from the one above it is lost in a step: hair rubs on hair. The air takes far less.
 const RUBS: f32 = 0.18
 /// And how much more the air takes the faster it goes: at a walk that is a tilt of ten degrees, and not a gale.
-const RUSH: f32 = 0.25
+const RUSH: f32 = 0.12
 /// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
 /// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
 const TRAIN: f32 = 0.45
 const TRAIN_BEND: (f32, f32) = (2.2, 0.60)
+/// Cloth is wide: how much the air holds a train, at any speed and the faster it goes; and how much of `SPIN` it gets, for its own weight opens it already.
+const TRAIN_AIR: (f32, f32) = (0.07, 1.2)
+const TRAIN_SPIN: f32 = 0.12
+/// How much of her turn it makes with her, at the root and at the hem: left behind it would wind around her legs.
+const TRAIN_TURNS: (f32, f32) = (1.0, 0.85)
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
 const DRAWN_STIFF: (f32, f32) = (0.30, 0.08)
-const DRAWN_DRAG: (f32, f32) = (0.03, 0.02)
+const DRAWN_DRAG: (f32, f32) = (0.02, 0.012)
 const DRAWN_AIR: f32 = 0.05
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
@@ -396,7 +403,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let breeze = j.air.0 + j.air.1 * blow
                 let air = v3(0.45 + 0.8 * sin(wave) + 0.35 * sin(wave * 2.3 + 1.0), 0.35 * sin(wave * 1.4 + 2.0), 0.8 * sin(wave * 0.73 + 2.0)).scale(breeze)
                 if st.puffs.len() > 0 { air = air.add(pushed(st.puffs, st.head, head)) }
-                let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin))
+                let wind = air.scale(j.loose).add(level(tip.sub(hips.0)).scale(opens * j.spin * (if j.drawn > 0.0 { TRAIN_SPIN } else { 1.0 })))
                 let going = st.now[k].sub(st.before[k])
                 let aim = axis
                 let held_up = ZERO
@@ -896,7 +903,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.rush = RUSH
                     if hair { j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
                     if i > from { j.bend = DRAWN_BEND }
-                    if train { j.bend = if i > from { TRAIN_BEND.1 } else { TRAIN_BEND.0 } }
+                    if train { j.bend = if i > from { TRAIN_BEND.1 } else { TRAIN_BEND.0 }; j.drag = TRAIN_AIR.0; j.rush = TRAIN_AIR.1; j.turns = mix(TRAIN_TURNS.0, TRAIN_TURNS.1, down) }
                     j.gravity = v3(0.0, -WEIGHT, 0.0)
                     j.hangs = i > from
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)
@@ -931,6 +938,22 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
         }
         if cloth { let last = tubes.len() - 1; tubes[last].1 = out.joints.len() }
         if behind { let last = locks.len() - 1; locks[last].1 = out.joints.len() }
+    }
+    // Her hair behind lies on her train, wherever that hangs.
+    for l in locks {
+        for a in l.0..l.1 {
+            let at = rest_of(nodes, out.joints[a].node, out.joints[a].tail)
+            for n in 0..2u64 {
+                let best = 0.20f32
+                for k in 0..out.joints.len() {
+                    if out.joints[k].spin != SPIN || out.joints[k].drawn == 0.0 || (n == 1 && k.to_u32() == out.joints[a].under[0]) { continue }
+                    let far = rest_of(nodes, out.joints[k].node, out.joints[k].tail).far(at)
+                    if far < best { best = far; out.joints[a].under[n] = k.to_u32() }
+                }
+                if out.joints[a].under[n] == NONE { break }
+                out.joints[a].over[n] = ON_TRAIN
+            }
+        }
     }
     for i in 0..locks.len() {
         for a in locks[i].0..locks[i].1 {

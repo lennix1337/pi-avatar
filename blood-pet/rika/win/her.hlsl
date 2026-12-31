@@ -119,13 +119,12 @@ float sunk(float3 p, float3 side) {
     // From the line along the middle of each, to her left.
     float x0 = dot(p - a0 - d0 * clamp(t0, 0, 1.3), side) / size, x1 = dot(p - a1 - d1 * clamp(t1, 0, 1.3), side) / size, half_gap = max((x1 - x0) * 0.5, 0.01);
     float between = saturate(min(-x0, x1) / half_gap), outside = max(max(x0, -x1), 0), left = saturate(x1 / (2 * half_gap)), t = lerp(t1, t0, left);
-    float sag = clamp((half_gap - 0.05) * 0.9, 0.006, 0.070) * smoothstep(0.35, 1, between) + 0.035 * smoothstep(0.075, 0.17, outside) + 0.050 * smoothstep(1.0, 1.35, t);
+    float sag = clamp((half_gap - 0.05) * 0.9, 0.006, 0.070) * smoothstep(0.35, 1, between) + 0.035 * smoothstep(0.075, 0.17, outside) + 0.065 * smoothstep(0.92, 1.30, t);
     return sag * smoothstep(0.1, 0.55, t) * lerp(under[3].w, under[1].w, left) * size;
 }
 
 /// Lays cloth on her lap, and turns its light with it.
-void lap(inout float3 p, inout float3 normal, float skirt) {
-    float much = skirt;
+void lap(inout float3 p, inout float3 normal, float much) {
     float3 side = normalize(under[1].xyz - under[3].xyz), ahead = normalize(under[2].xyz + under[4].xyz - under[1].xyz - under[3].xyz);
     // Off the thighs, not into them.
     float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
@@ -134,14 +133,17 @@ void lap(inout float3 p, inout float3 normal, float skirt) {
     much *= 1 - smoothstep(0.05, 0.45, ahead.y);
     float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
     p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
-    // And her thighs are never in it.
-    [unroll] for (int i = 0; i < 2; i++) {
-        float3 a = under[1 + 2 * i].xyz, d = under[2 + 2 * i].xyz - a; float t = dot(p - a, d) / dot(d, d);
-        float3 away = p - a - d * clamp(t, 0, 1); float l = max(length(away), 0.001), thick = (under[2 + 2 * i].w * (1 - 0.15 * saturate(t)) + 0.012) * under[0].y;
-        // What is under her stays there.
-        float over = smoothstep(-0.35, 0.15, dot(away / l, -down)) * smoothstep(0.05, 0.35, t) * under[1 + 2 * i].w;
-        p += away / l * max(thick - l, 0) * over;
-    }
+}
+
+/// What nobody sees gives way: under a skirt that lies on her lap her thighs are thinner, and never come through it.
+float3 slimmed(float3 p, float leg) {
+    float3 a0 = under[1].xyz, d0 = under[2].xyz - a0, a1 = under[3].xyz, d1 = under[4].xyz - a1;
+    float t0 = dot(p - a0, d0) / dot(d0, d0), t1 = dot(p - a1, d1) / dot(d1, d1);
+    float3 v0 = p - a0 - d0 * t0, v1 = p - a1 - d1 * t1; bool left = dot(v0, v0) < dot(v1, v1);
+    float t = left ? t0 : t1; float3 away = left ? v0 : v1;
+    return p - away * leg * (left ? under[1].w : under[3].w) * smoothstep(0.05, 0.30, t) * lerp(0.40, 0.62, smoothstep(0.6, 0.9, t)) * (1 - smoothstep(1.10, 1.28, t)) * (1 - smoothstep(0.105, 0.155, length(away) / under[0].y))
+        // Only what is on top: her shins are seen.
+        * smoothstep(-0.30, 0.15, away.y / max(length(away), 0.001));
 }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
@@ -155,7 +157,9 @@ VsOut vs_main(VsIn v) {
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
-    if (skirt > 0 && under[0].x > 0 && under[1].w + under[3].w > 0) lap(world.xyz, o.normal, skirt);
+    if (skirt != 0 && under[0].x > 0 && under[1].w + under[3].w > 0) {
+        if (skirt > 0) lap(world.xyz, o.normal, skirt); else world.xyz = slimmed(world.xyz, -skirt);
+    }
     if (kind == KIND_HAIR) world.xyz = over_clothes(world.xyz);
     else if (over_her > 0 && under[0].x > 0) {
         // It grows out of her shoulder.
