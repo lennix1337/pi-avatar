@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { PANES = 16 };
@@ -60,42 +61,57 @@ void rk_glass_drop(uint32_t i) {
     panes[i].h = NULL;
 }
 
-// Catmull-Rom a quarter of a point before and after the middle of a point, in 128ths: what twice as large asks, sharp.
-static const int TAPS[2][4] = {{-3, 29, 111, -9}, {-9, 111, 29, -3}};
+// Catmull-Rom a quarter of a point before and after the middle of a point, in 64ths so that a line of it fits in 16 bits:
+// what twice as large asks, sharp.
 static inline int clamp_to(int v, int most) { return v < 0 ? 0 : v > most ? most : v; }
+
+/// A line of the screen twice as wide, in 64ths of a shade, four to a point.
+static void wider(const uint8_t *src, int32_t sw, int16_t *to) {
+    for (int x = 0; x < sw; x++, to += 8) {
+        const uint8_t *a = src + (size_t)clamp_to(x - 2, sw - 1) * 4, *b = src + (size_t)clamp_to(x - 1, sw - 1) * 4, *c = src + (size_t)x * 4,
+                      *d = src + (size_t)clamp_to(x + 1, sw - 1) * 4, *e = src + (size_t)clamp_to(x + 2, sw - 1) * 4;
+        for (int k = 0; k < 4; k++) {
+            to[k] = (int16_t)(-2 * a[k] + 15 * b[k] + 55 * c[k] - 4 * d[k]);
+            to[k + 4] = (int16_t)(-4 * b[k] + 55 * c[k] + 15 * d[k] - 2 * e[k]);
+        }
+    }
+}
 
 /// Her lens: `rim` (a picture of `pw` by `pw`) with `src` twice as large in the circle of radius `r` around `cx, cy`, under it.
 void rk_glass_magnify(const uint8_t *src, size_t sn, int32_t sw, int32_t sh, const uint8_t *rim, size_t rn, uint8_t *out, size_t on, int32_t pw, int32_t cx, int32_t cy, int32_t r) {
     if (sw <= 0 || sh <= 0 || pw <= 0 || sn < (size_t)sw * sh * 4 || rn < (size_t)pw * pw * 4 || on < (size_t)pw * pw * 4) return;
     memcpy(out, rim, (size_t)pw * pw * 4);
+    // First across, a line at a time; then down, from four of those.
+    static int16_t *across;
+    static size_t room;
+    size_t line = (size_t)sw * 8;
+    if (room < line * sh) {
+        free(across);
+        room = line * sh;
+        across = malloc(room * sizeof *across);
+        if (!across) { room = 0; return; }
+    }
+    for (int y = 0; y < sh; y++) wider(src + (size_t)y * sw * 4, sw, across + (size_t)y * line);
     int ox = cx - sw, oy = cy - sh;
-    float inner = (float)(r - 1) * (r - 1), outer = (float)(r + 1) * (r + 1);
     for (int y = cy - r - 1 < 0 ? 0 : cy - r - 1; y < pw && y <= cy + r; y++) {
         float dy = y + 0.5f - cy;
-        if (dy * dy > outer) continue;
+        float span = (float)(r + 1) * (r + 1) - dy * dy;
+        if (span <= 0) continue;
         int v = clamp_to(y - oy, 2 * sh - 1), row = v / 2 - 2 + (v & 1);
-        const uint8_t *lines[4];
-        for (int k = 0; k < 4; k++) lines[k] = src + (size_t)clamp_to(row + k, sh - 1) * sw * 4;
-        const int *down = TAPS[v & 1];
-        for (int x = cx - r - 1 < 0 ? 0 : cx - r - 1; x < pw && x <= cx + r; x++) {
-            float dx = x + 0.5f - cx, d2 = dx * dx + dy * dy;
-            if (d2 > outer) continue;
-            float cover = 1.0f;
-            if (d2 > inner) {
-                float d = r - __builtin_sqrtf(d2) + 0.5f;
-                if (d <= 0) continue;
-                cover = d > 1 ? 1 : d;
-            }
-            int u = clamp_to(x - ox, 2 * sw - 1), col = u / 2 - 2 + (u & 1);
-            const int *across = TAPS[u & 1];
-            int i0 = clamp_to(col, sw - 1) * 4, i1 = clamp_to(col + 1, sw - 1) * 4, i2 = clamp_to(col + 2, sw - 1) * 4, i3 = clamp_to(col + 3, sw - 1) * 4;
+        const int16_t *l0 = across + (size_t)clamp_to(row, sh - 1) * line, *l1 = across + (size_t)clamp_to(row + 1, sh - 1) * line,
+                      *l2 = across + (size_t)clamp_to(row + 2, sh - 1) * line, *l3 = across + (size_t)clamp_to(row + 3, sh - 1) * line;
+        int w0 = v & 1 ? -4 : -2, w1 = v & 1 ? 55 : 15, w2 = v & 1 ? 15 : 55, w3 = v & 1 ? -2 : -4;
+        int half = (int)__builtin_sqrtf(span) + 1;
+        for (int x = cx - half < 0 ? 0 : cx - half; x < pw && x < cx + half; x++) {
+            float dx = x + 0.5f - cx, d = r - __builtin_sqrtf(dx * dx + dy * dy) + 0.5f;
+            if (d <= 0) continue;
+            int at = clamp_to(x - ox, 2 * sw - 1) * 4;
             uint8_t *to = out + ((size_t)y * pw + x) * 4;
             // What is already there is the rim: the screen goes under it.
-            int under = (int)((255 - to[3]) * cover);
+            int under = (int)((255 - to[3]) * (d > 1 ? 1 : d));
             for (int c = 0; c < 3; c++) {
-                int sum = 0;
-                for (int k = 0; k < 4; k++) sum += down[k] * (across[0] * lines[k][i0 + c] + across[1] * lines[k][i1 + c] + across[2] * lines[k][i2 + c] + across[3] * lines[k][i3 + c]);
-                to[c] = (uint8_t)clamp_to(to[c] + clamp_to((sum + 8192) >> 14, 255) * under / 255, 255);
+                int shade = clamp_to((w0 * l0[at + c] + w1 * l1[at + c] + w2 * l2[at + c] + w3 * l3[at + c] + 2048) >> 12, 255);
+                to[c] = (uint8_t)clamp_to(to[c] + shade * under / 255, 255);
             }
             to[3] = (uint8_t)(to[3] + under);
         }

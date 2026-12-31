@@ -99,6 +99,8 @@ fn draw(c: rika.run.Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika
         s.glass.page_size = (rika.scenes.SCENE_SCREEN.width, rika.scenes.SCENE_SCREEN.height)
         if s.glass.page.len() != (s.glass.page_size.0 * s.glass.page_size.1 * 4).to_u64() { s.glass.page.clear() }
     }
+    // A capture never reads the screen of this PC: without a page there is nothing for her lens to see.
+    s.may_see = !s.glass.page.is_empty()
     if !rika.scenes.set(mut s, w, c.scene) { std.sys.Stdio.eprintln("no scene ${c.scene}") }
     // Alive to the end: the frame that is shown is the one after the last of the film.
     if !s.forced_preview { if s.pacer.tick(0.0) is .Render { dt_sec, .. } { let _ = s.step_animation(w, dt_sec, 0.0) } }
