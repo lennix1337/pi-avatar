@@ -1,0 +1,500 @@
+/// O nome dela, reconhecido pelo som, sem esperar a transcrição: um ouvido treinado com muitas vozes e afinado com a dele.
+///
+/// A cada 80 ms o `speech_embedding` do Google (Apache-2.0; os dois ONNX vêm do openWakeWord) resume o último 0,8 s em 96 números, e uma rede pequena (`nome.npz`, treinada com vozes sintéticas brasileiras) diz se o nome acabou de ser dito.
+/// O que é dele fica só em `<perfil>/voz/jeito.npz`, que só o dono lê. Para o registro vão apenas notas e tempos.
+namespace cerebro
+
+priv const HOP: u64 = 1280              // 80 ms
+priv const TAIL: u64 = 352              // o que a janela do mel guarda do pedaço anterior
+priv const FRAMES: u64 = 76             // quantos quadros do mel cabem em cada resumo
+priv const BACK: [u64; 5] = [0, 1, 2, 4, 6]   // os resumos que a rede olha: o de agora e os de antes
+priv const MAX_CALLS: u64 = 12          // chamadas confirmadas que ficam guardadas, além do ensino
+priv const LEARN_EVERY: u64 = 4         // a cada tantas novas, o ouvido é afinado de novo
+// Escolhidas para errar por não ouvir: o som sozinho só chama com nota que quase não aparece em conversa comum. A voz que ela conhece leva o benefício da dúvida.
+priv const SURE: f64 = 9.0
+priv const HIS_SURE: f64 = 8.0
+priv const PERHAPS: f64 = 1.0
+priv const LEAD_S: f64 = 1.3            // a rede olha isto para trás: as gravações curtas ganham o ruído do cômodo antes
+priv const VARIANTS: u64 = 6            // cada gravação dele vira esta quantidade: mais baixa, mais rápida, com ruído
+priv const HELLOS: str = "(?:ei|hey|ê|ô|ó|oh|ou|oi|olá|alô|fala|escuta|olha|então|e aí|vem cá|peraí|tá bom|bom dia|boa tarde|boa noite|obrigado|valeu)"
+
+/// O nome no texto da transcrição. O primeiro dos nomes é o dela; os outros são como ele costuma sair errado.
+pub struct Spoken { name: str, hers: Re, like: Re, near: Re, before: Re, joined: Re, word: Re }
+pub fn Spoken.new(names: Vec<str>) -> Spoken fails { Broken } {
+    let all: Vec<str> = []
+    for n in names { all.push(escaped(n)) }
+    Spoken {
+        name: capital(names[0]), hers: Re.new("(?i)\\b${all[0]}\\b")?, like: Re.new("(?i)\\b(?:${std.text.join(all, "|")})\\b")?
+        // Kika, Henrica, Pika, dica: só valem com o som.
+        near: Re.new(r"(?i)\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b")?, before: Re.new("(?i)(?:^|[,.!?]\\s*)(?:$HELLOS\\W+)*$")?, joined: Re.new(r"^\s+(?:em|de|e)\b")?, word: Re.new(r"\w+")?
+    }
+}
+/// A palavra está no lugar de quem é chamado: no começo, depois de "ei", ou entre vírgulas.
+fn Spoken.calls(n: Spoken, text: str, which: Re) -> bool {
+    for g in which.all(text) { if (g.get_cloned(0) ?? .None) is .Some(m) { if n.before.has(text[0..m.lo].clone()) && !n.joined.has(text[m.hi..].clone()) { return true } } }
+    false
+}
+/// 2: o nome dela. 1: um parecido, no lugar de quem é chamado. -1: a palavra comum ("uma família rica"). 0: nada.
+fn Spoken.says(n: Spoken, text: str) -> i64 { if n.hers.has(text) { 2 } else if !n.like.has(text) { 0 } else if n.calls(text, n.like) { 1 } else { -1 } }
+/// O texto e o som juntos. Sem o ouvido do som, basta qualquer uma das palavras no texto.
+fn Spoken.called(n: Spoken, text: str, sound: Option<i64>) -> bool {
+    let .Some(note) = sound else { return n.like.has(text) }
+    match n.says(text) { 2 => true, 1 => note != 0, 0 => note == 2 || (note == 1 && n.calls(text, n.near)), _ => false }
+}
+/// O som ouviu o nome e a transcrição, não: "Henrica, que horas são?" chega como "Rika, que horas são?".
+fn Spoken.named(n: Spoken, text: str) -> str {
+    if n.hers.has(text) { return text.clone() }
+    let best: f64 = 0.0
+    let where_: Option<Span> = .None
+    let count: u64 = 0
+    for g in n.word.all(text) { if (g.get_cloned(0) ?? .None) is .Some(m) {
+        count += 1
+        let like = likeness(lower(text[m.lo..m.hi]), lower(n.name))
+        if like > best {
+            best = like
+            where_ = .Some(m)
+        }
+    } }
+    if best >= 0.5 && where_ is .Some(m) { return "${text[0..m.lo]}${n.name}${text[m.hi..]}" }
+    if count < 3 { "${n.name}!" } else { "${n.name}, $text" }
+}
+/// O quanto duas palavras se parecem, de 0 a 1: o maior trecho comum, e o mesmo dos dois lados dele.
+fn likeness(a: str, b: str) -> f64 {
+    let x = codes(a)
+    let y = codes(b)
+    if x.len() + y.len() == 0 { return 1.0 }
+    2.0 * common(x, y).to_f64() / (x.len() + y.len()).to_f64()
+}
+fn common(x: [u32], y: [u32]) -> u64 {
+    let size: u64 = 0
+    let at = (0u64, 0u64)
+    for i in 0..x.len() { for j in 0..y.len() {
+        let k: u64 = 0
+        while i + k < x.len() && j + k < y.len() && x[i + k] == y[j + k] { k += 1 }
+        if k > size {
+            size = k
+            at = (i, j)
+        }
+    } }
+    if size == 0 { return 0 }
+    size + common(x[0..at.0], y[0..at.1]) + common(x[at.0 + size..], y[at.1 + size..])
+}
+
+/// Os modelos do som e a rede do nome. `general`: a cabeça que serve para qualquer voz.
+pub struct NameNet { mel: Model, embed: Model, mu: Vec<f32>, sd: Vec<f32>, a: Vec<f32>, a0: Vec<f32>, b: Vec<f32>, b0: Vec<f32>, general: Vec<f64>, yes: Vec<f32>, no: Vec<f32> }
+/// Sem os modelos na máquina, ela volta a depender só do texto.
+pub fn open_net(folder: str, net: str) -> NameNet needs { Heavy, std.sys.Poll, std.sys.Fs } fails { Broken } {
+    let .Some(z) = read_box(net) else { fail Broken { what: "sem $net" } }
+    NameNet {
+        mel: open_model("$folder/melspectrogram.onnx", 1, 1)?, embed: open_model("$folder/embedding_model.onnx", 1, 1)?
+        mu: z.get("mu").floats(), sd: z.get("sd").floats(), a: z.get("a").floats(), a0: z.get("a0").floats(), b: z.get("b").floats(), b0: z.get("b0").floats()
+        general: [v.to_f64() for v in z.get("c").floats()], yes: z.get("yes").floats(), no: z.get("no").floats()
+    }
+}
+/// O mel de um som: linhas de 32 números.
+fn NameNet.mels(n: NameNet, audio: [f32]) -> Vec<f32> needs { Ort } fails { Broken } {
+    let ask = n.mel.ask()
+    ask.f32s("input", [1, audio.len().to_i64()], [v * 32767.0f32 for v in audio])
+    ask.run()?
+    let out = ask.first()?
+    ask.end()
+    [v / 10.0f32 + 2.0f32 for v in out]
+}
+/// 96 números para cada bloco de 76 linhas do mel.
+fn NameNet.embeds(n: NameNet, blocks: [f32]) -> Vec<f32> needs { Ort } fails { Broken } {
+    let ask = n.embed.ask()
+    ask.f32s("input_1", [(blocks.len() / (FRAMES * 32)).to_i64(), FRAMES.to_i64(), 32, 1], blocks)
+    ask.run()?
+    let out = ask.first()?
+    ask.end()
+    out
+}
+/// Os cinco resumos em fila → 33 números: a última camada da rede, mais o termo fixo.
+fn NameNet.hidden(n: NameNet, x: [f32]) -> Vec<f64> {
+    let first: Vec<f32> = n.a0.clone()
+    for i in 0..x.len() {
+        let v = (x[i] - n.mu[i]) / n.sd[i]
+        for k in 0..first.len() { first[k] += v * n.a[i * first.len() + k] }
+    }
+    let last: Vec<f32> = n.b0.clone()
+    for i in 0..first.len() { if first[i] > 0.0f32 { for k in 0..last.len() { last[k] += first[i] * n.b[i * last.len() + k] } } }
+    let out: Vec<f64> = [std.num.max(0.0f32, v).to_f64() for v in last]
+    out.push(1.0)
+    out
+}
+fn dot(a: [f64], b: [f64]) -> f64 {
+    let s: f64 = 0.0
+    for i in 0..a.len() { s += a[i] * b[i] }
+    s
+}
+/// Uma gravação inteira: a última camada a cada 80 ms, e em que segundo cada uma termina.
+fn NameNet.track(n: NameNet, audio: [f32]) -> (Vec<Vec<f64>>, Vec<f64>) needs { Ort } fails { Broken } {
+    let mels = n.mels(audio)?
+    let rows = mels.len() / 32
+    let blocks: Vec<f32> = []
+    let ends: Vec<f64> = []
+    let at: u64 = 0
+    while at + FRAMES <= rows {
+        for v in mels.view_of()[at * 32..(at + FRAMES) * 32] { blocks.push(v) }
+        ends.push((512 + 160 * (FRAMES - 1 + at)).to_f64() / 16_000.0)
+        at += 8
+    }
+    if ends.len() == 0 { return ([], []) }
+    let embeds = n.embeds(blocks)?
+    let out: Vec<Vec<f64>> = []
+    for i in 0..ends.len() {
+        let x: Vec<f32> = []
+        for b in BACK {
+            let k = if i > b { i - b } else { 0 }
+            for v in embeds.view_of()[k * 96..(k + 1) * 96] { x.push(v) }
+        }
+        out.push(n.hidden(x))
+    }
+    (out, ends)
+}
+
+/// O jeito dele de chamar: as chamadas do ensino, frases comuns dele, chamadas confirmadas no dia a dia, e a cabeça afinada com a voz dele. `era` muda quando ele manda esquecer.
+pub struct Name { file: str, step: u64 = 0, takes: Vec<Vec<f32>> = [], talk: Vec<Vec<f32>> = [], calls: Vec<Vec<f32>> = [], his: Option<Vec<f64>> = .None, new: u64 = 0, era: u64 = 0 }
+/// 2: é o nome. 1: talvez. 0: não.
+pub fn name_heard(note: Option<(f64, f64)>) -> i64 {
+    let .Some(n) = note else { return 0 }
+    if n.0 >= SURE || n.1 >= HIS_SURE { 2 } else if n.0 >= PERHAPS || n.1 >= PERHAPS { 1 } else { 0 }
+}
+pub fn Name.open(folder: str, net: NameNet) -> Name needs { std.sys.Fs } {
+    let n = Name { file: "$folder/jeito.npz" }
+    let .Some(z) = read_box(n.file) else { return n }
+    n.takes = parts_of(z, "takes")
+    n.talk = parts_of(z, "talk")
+    n.calls = parts_of(z, "calls")
+    n.step = std.num.max(z.get("step").wholes().get_cloned(0) ?? 0, 0).to_u64()
+    // Afinada sobre outra rede, a cabeça não serve: é refeita ao abrir.
+    let his = z.get("his").floats()
+    let was = z.get("general").floats()
+    let same_net = was.len() == net.general.len()
+    if same_net { for i in 0..was.len() { if was[i].to_f64() != net.general[i] { same_net = false } } }
+    if his.len() == net.general.len() && same_net { n.his = .Some([v.to_f64() for v in his]) }
+    n
+}
+fn parts_of(z: Box_, name: str) -> Vec<Vec<f32>> {
+    let all = z.get(name).floats()
+    let out: Vec<Vec<f32>> = []
+    let at: u64 = 0
+    for n in z.get("${name}_n").wholes() {
+        let end = at + std.num.min(all.len() - at, std.num.max(n, 0).to_u64())
+        out.push([v / 32767.0f32 for v in all.view_of()[at..end]])
+        at = end
+    }
+    out
+}
+fn i16_grid(parts: Vec<Vec<f32>>) -> (Grid, Grid) {
+    let raw = std.bytes.Bytes.new()
+    let sizes = std.bytes.Bytes.new()
+    let count: u64 = 0
+    for p in parts {
+        for v in p { raw.push_u16_le((v * 32767.0f32).to_i32().to_u16()) }
+        sizes.push_u64_le(p.len())
+        count += p.len()
+    }
+    (grid_of("<i2", [count], std.bytes.Bytes.into_vec(move raw)), grid_of("<i8", [parts.len()], std.bytes.Bytes.into_vec(move sizes)))
+}
+pub fn Name.save(n: Name, net: NameNet) needs { World } {
+    if n.takes.len() == 0 && n.talk.len() == 0 { return }
+    let his: Vec<f32> = if n.his is .Some(h) { [v.to_f32() for v in h] } else { [] }
+    let step = std.bytes.Bytes.new()
+    step.push_u64_le(n.step)
+    let files: Vec<(str, Grid)> = [("his", of_floats(his, [his.len()])), ("general", of_floats([v.to_f32() for v in net.general], [net.general.len()])), ("step", grid_of("<i8", [], std.bytes.Bytes.into_vec(move step)))]
+    for x in [("takes", n.takes.clone()), ("talk", n.talk.clone()), ("calls", n.calls.clone())] {
+        let (sound, sizes) = i16_grid(x.1)
+        files.push((x.0.clone(), sound))
+        files.push(("${x.0}_n", sizes))
+    }
+    if !write_box(n.file, files, false) { note("companion.wake", "o jeito dele não foi gravado") }
+}
+pub fn Name.forget(mut n: Name) needs { std.sys.Fs } {
+    n.step = 0
+    n.takes = []
+    n.talk = []
+    n.calls = []
+    n.his = .None
+    n.new = 0
+    n.era += 1
+    std.sys.Fs.remove(n.file) ?? ()
+}
+/// Guarda uma chamada certa do dia a dia, no lugar da mais antiga. Verdadeiro quando já há o que aprender.
+pub fn Name.confirm(mut n: Name, call: Vec<f32>) -> bool {
+    n.calls.push(call.clone())
+    n.calls = last_of(n.calls, MAX_CALLS)
+    n.new += 1
+    n.new >= LEARN_EVERY
+}
+
+/// Com o ruído do próprio cômodo em volta.
+fn in_room(take: [f32], mut d: Dice) -> Vec<f32> {
+    let level: Vec<f32> = [v.abs() for v in take]
+    level.sort_by { x, y => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+    let floor = (if level.len() > 0 { level[level.len() / 5] } else { 0.0f32 }).to_f64() + 1.0e-5
+    let out: Vec<f32> = []
+    for i in 0..(LEAD_S * 16_000.0).to_u64() { out.push((d.normal() * floor).to_f32()) }
+    for v in take { out.push(v) }
+    for i in 0u64..4800 { out.push((d.normal() * floor).to_f32()) }
+    out
+}
+fn Dice.normal(mut d: Dice) -> f64 { std.f64.sqrt(-2.0 * std.f64.ln(1.0 - d.unit())) * std.f64.cos(2.0 * PI * d.unit()) }
+/// O pedaço da gravação em que está o nome. Na aula ele é esperado, então basta o talvez.
+fn NameNet.inside(n: NameNet, take: [f32], anyway: bool) -> Option<Vec<f32>> needs { Ort } fails { Broken } {
+    let d = Dice { rng: std.rand.seeded(0) }
+    let (hidden, ends) = n.track(in_room(take, mut d))?
+    if hidden.len() == 0 { return .None }
+    let best: f64 = -1.0e9
+    let at: u64 = 0
+    for i in 0..hidden.len() {
+        let v = dot(hidden[i], n.general)
+        if v > best {
+            best = v
+            at = i
+        }
+    }
+    if !anyway && name_heard(.Some((best, best))) == 0 { return .None }
+    let end = clamp(((ends[at] - LEAD_S) * 16_000.0).to_i64(), 0, take.len().to_i64())
+    .Some(take[std.num.max(end - 19_200, 0).to_u64()..std.num.min(take.len(), end.to_u64() + 4000)].to_vec())
+}
+/// A gravação como ela é e em outros dias: mais longe, mais rápida, com o ventilador ligado.
+fn variants(take: [f32], mut d: Dice) -> Vec<Vec<f32>> {
+    let base = in_room(take, mut d)
+    let top: f32 = 0.0
+    for v in base { top = std.num.max(top, v.abs()) }
+    let sum: f64 = 0.0
+    let count: u64 = 0
+    for v in base { if v.abs() > top / 20.0f32 {
+        sum += v.to_f64() * v.to_f64()
+        count += 1
+    } }
+    let level = std.f64.sqrt(sum / std.num.max(count, 1).to_f64())
+    let out: Vec<Vec<f32>> = [base.clone()]
+    for i in 1..VARIANTS {
+        let pace = d.between(0.9, 1.12)
+        let audio: Vec<f64> = []
+        let at: f64 = 0.0
+        while at < base.len().to_f64() {
+            let k = at.floor().to_u64()
+            let next = std.num.min(k + 1, base.len() - 1)
+            let f = at - at.floor()
+            audio.push(base[k].to_f64() * (1.0 - f) + base[next].to_f64() * f)
+            at += pace
+        }
+        // O ruído grave de um ventilador: ruído branco alisado de seis em seis.
+        let white: Vec<f64> = [d.normal() for _ in 0..audio.len() + 5]
+        let noise: Vec<f64> = []
+        for k in 0..audio.len() {
+            let s: f64 = 0.0
+            for m in 0u64..6 { s += white[k + m] }
+            noise.push(s / 6.0)
+        }
+        let spread: f64 = 0.0
+        for v in noise { spread += v * v }
+        let much = level * std.f64.pow(10.0, -d.between(8.0, 30.0) / 20.0) / std.f64.sqrt(spread / noise.len().to_f64())
+        let gain = std.f64.pow(10.0, d.between(-14.0, 6.0) / 20.0)
+        out.push([clip((audio[k] + noise[k] * much) * gain, -1.0, 1.0).to_f32() for k in 0..audio.len()])
+    }
+    out
+}
+/// Afina a cabeça com as gravações dele. Presa à genérica: poucas tomadas a puxam, não a substituem. Leva segundos, e cede a vez no caminho.
+pub fn learn_name(a: App, st: view Shared<Mutex<S>>) needs { World } fails { Broken } {
+    let .Some(net) = a.net else { return }
+    let .Some(n) = locked(a, st) { mut s => s.name.clone() } else { return }
+    let .Some(kept) = learned(net, n, Dice { rng: std.rand.seeded(0) })? else { return }
+    locked(a, st) { mut s =>
+        // Ele não mandou esquecer enquanto isso.
+        if s.name is .Some(now) && now.era == n.era {
+            let new = now.clone()
+            new.his = .Some(kept.clone())
+            new.new = 0
+            new.save(net)
+            s.name = .Some(new)
+        }
+    }
+}
+/// A cabeça afinada com as gravações de `n`; nada sem nenhuma chamada.
+fn learned(net: NameNet, n: Name, move d: Dice) -> Option<Vec<f64>> needs { World } fails { Broken } {
+    let x: Vec<Vec<f64>> = []
+    let no: Vec<Vec<f64>> = []
+    let takes = n.takes.clone()
+    for c in n.calls { takes.push(c.clone()) }
+    for t in takes { for audio in variants(t, mut d) {
+        let (hidden, _) = net.track(audio)?
+        let at: u64 = 0
+        for i in 0..hidden.len() { if dot(hidden[i], net.general) > dot(hidden[at], net.general) { at = i } }
+        for i in 0..hidden.len() {
+            // Antes do nome ainda não é chamada.
+            if i + 1 >= at && i <= at + 1 { x.push(hidden[i].clone()) } else if i + 5 < at { no.push(hidden[i].clone()) }
+        }
+        std.tasks.sleep(std.time.millis(1)) ?? ()
+    } }
+    for t in n.talk { for audio in variants(t, mut d) {
+        for h in net.track(audio)?.0 { no.push(h.clone()) }
+        std.tasks.sleep(std.time.millis(1)) ?? ()
+    } }
+    let wide = net.general.len()
+    let mine = x.len()
+    if mine == 0 { return .None }
+    let others = no.len()
+    for h in no { x.push(h.clone()) }
+    let known_yes = net.yes.len() / wide
+    for i in 0..known_yes { x.push([v.to_f64() for v in net.yes.view_of()[i * wide..(i + 1) * wide]]) }
+    for i in 0..net.no.len() / wide { x.push([v.to_f64() for v in net.no.view_of()[i * wide..(i + 1) * wide]]) }
+    let w = net.general.clone()
+    // Newton, com passo limitado.
+    for turn in 0..25 {
+        let slope: Vec<f64> = [w[i] - net.general[i] for i in 0..wide]
+        let bend: Vec<f64> = Vec.filled(wide * wide, 0.0)
+        for i in 0..wide { bend[i * wide + i] = 1.0 }
+        for i in 0..x.len() {
+            let (y, weight): (f64, f64) = if i < mine { (1.0, known_yes.to_f64() / mine.to_f64()) } else if i < mine + others { (0.0, 1.0) } else if i < mine + others + known_yes { (1.0, 0.5) } else { (0.0, 1.0) }
+            let p = 1.0 / (1.0 + std.f64.exp(-clip(dot(x[i], w), -30.0, 30.0)))
+            let pull = weight * (p - y)
+            let curve = weight * p * (1.0 - p)
+            for j in 0..wide {
+                slope[j] += pull * x[i][j]
+                let v = curve * x[i][j]
+                for m in 0..wide { bend[j * wide + m] += v * x[i][m] }
+            }
+        }
+        let step = solve(bend, slope)
+        let top: f64 = 1.0e-9
+        for v in step { top = std.num.max(top, v.abs()) }
+        for j in 0..wide { w[j] -= step[j] * std.num.min(1.0, 3.0 / top) }
+        if top < 1.0e-4 { break }
+        std.tasks.sleep(std.time.millis(1)) ?? ()
+    }
+    .Some([v.to_f32().to_f64() for v in w])
+}
+
+/// O ouvido de um microfone. Sem fala, só guarda o que passou; com fala, dá a nota do nome a cada 80 ms.
+pub struct Ear { rest: Vec<f32>, tail: Vec<f32>, mels: Vec<f32>, embeds: Vec<Vec<f32>> }
+pub fn Ear.new() -> Ear { Ear { rest: [], tail: Vec.filled(TAIL, 0.0), mels: Vec.filled((FRAMES + 48) * 32, 0.0), embeds: [] } }
+/// A maior nota deste pedaço: para qualquer voz, e para o jeito dele (a mesma, se ele ainda não ensinou).
+pub fn Ear.push(mut e: Ear, n: NameNet, his: Option<Vec<f64>>, audio: [f32], talking: bool) -> Option<(f64, f64)> needs { Ort } fails { Broken } {
+    for v in audio { e.rest.push(v) }
+    let best: Option<(f64, f64)> = .None
+    while e.rest.len() >= HOP {
+        let piece = e.tail.clone()
+        for v in e.rest.view_of()[0..HOP] { piece.push(v) }
+        e.rest = e.rest.slice(HOP, e.rest.len())
+        e.tail = piece.slice(piece.len() - TAIL, piece.len())
+        let mels = e.mels.slice(8 * 32, e.mels.len())
+        for v in n.mels(piece)? { mels.push(v) }
+        e.mels = mels
+        if !talking {
+            e.embeds.clear()
+            continue
+        }
+        let rows = e.mels.len() / 32
+        let from: u64 = if e.embeds.len() == 0 { 6 } else { 0 }
+        let blocks: Vec<f32> = []
+        for k in 0..from + 1 {
+            let end = rows - 8 * (from - k)
+            for v in e.mels.view_of()[(end - FRAMES) * 32..end * 32] { blocks.push(v) }
+        }
+        let made = n.embeds(blocks)?
+        for k in 0..made.len() / 96 { e.embeds.push(made.slice(k * 96, (k + 1) * 96)) }
+        e.embeds = last_of(e.embeds, 7)
+        let x: Vec<f32> = []
+        for b in BACK { for v in e.embeds[e.embeds.len() - 1 - b] { x.push(v) } }
+        let hidden = n.hidden(x)
+        let one = dot(hidden, n.general)
+        let two_ = if his is .Some(h) { dot(hidden, h) } else { one }
+        best = .Some(if best is .Some(b) { (std.num.max(b.0, one), std.num.max(b.1, two_)) } else { (one, two_) })
+    }
+    best
+}
+
+// --- a aula
+
+priv const ASKS: [str; 10] = [
+    "Primeiro, só o meu nome, do seu jeito.", "Agora: ei, Rika!", "Agora: ô, Rika!", "E: oi, Rika!", "Agora: alô, Rika!",
+    "Essa, bem baixinho: fala, Rika!", "Agora, de longe do microfone: escuta, Rika!", "Última: Rika, vem cá!",
+    "Agora duas frases comuns, pra eu não me confundir. Repete: amanhã eu preciso olhar aquela nota fiscal com calma.",
+    "E esta: acho que vai chover mais tarde, melhor levar o guarda-chuva.",
+]
+priv const CALLS: u64 = 8            // as primeiras são chamadas; as outras, frases comuns
+priv const PAUSED: str = "[happy] Tá, paramos aqui. Eu guardei até onde fomos: é só dizer continua a aula."
+pub const LEARNED: str = "[happy] Pronto, guardei o seu jeito de me chamar!"
+pub const FORGOT: str = "[sad] Tá bom, apaguei a sua voz. Se quiser, me ensina de novo."
+pub const FEWEST: u64 = 4            // chamadas boas sem as quais não há o que aprender
+pub const WAIT_S: f64 = 9.0          // sem ele dizer nada, ela repete o pedido; na segunda vez, dá um tempo
+
+/// Ele ensina o jeito dele de chamar: ela pede, ouve, diz quando não valeu e segue. As falas são fixas; nada disto passa por modelo de conversa.
+pub struct Lesson { on: bool = false, bad: u64 = 0, silent: u64 = 0 }
+fn S.lesson_start(mut s: S) -> str {
+    let .Some(n) = s.name.clone() else { return "" }
+    let again = n.step > 0 && n.step < ASKS.len()
+    if !again {
+        n.step = 0
+        n.takes = []
+        n.talk = []
+    }
+    s.name = .Some(n.clone())
+    s.lesson = Lesson { on: true }
+    "${if again { "[happy] Vamos de onde a gente parou!" } else { "[excited] Ebaa, aula! Eu peço, você fala, um de cada vez. Pra dar um tempo, é só dizer chega." }} ${ASKS[n.step]}"
+}
+fn S.lesson_step(s: S) -> u64 { if s.name is .Some(n) { std.num.min(n.step, ASKS.len() - 1) } else { 0 } }
+fn S.lesson_silence(mut s: S) -> str {
+    s.lesson.silent += 1
+    if s.lesson.silent > 1 {
+        s.lesson.on = false
+        return PAUSED
+    }
+    "[confused] Não ouvi nada. ${ASKS[s.lesson_step()]}"
+}
+/// "para o" dentro de uma frase não é ordem.
+fn lesson_stops(a: App, text: str) -> bool { words(text).len() < 5 && a.rules.stop.has(text) }
+fn sound_problem(audio: [f32], calling: bool) -> str {
+    let power: Vec<f64> = []
+    let loud: u64 = 0
+    for k in 0..audio.len() / 320 {
+        let s: f64 = 0.0
+        for v in audio[k * 320..(k + 1) * 320] { s += v.to_f64() * v.to_f64() }
+        power.push(20.0 * std.f64.log10(std.f64.sqrt(s / 320.0) + 1.0e-6))
+    }
+    for v in audio { if v.abs() > 0.985f32 { loud += 1 } }
+    let floor = percentile(power, 10.0)
+    let voice = percentile(power, 90.0)
+    if loud.to_f64() / std.num.max(audio.len(), 1).to_f64() > 0.001 { return "Estourou o som. Fala um pouquinho mais longe do microfone?" }
+    if voice < -58.0 { return "Saiu baixo demais, quase não ouvi. De novo, um tiquinho mais alto?" }
+    if voice - floor < 8.0 { return "Tem muito barulho junto. Tenta de novo?" }
+    if calling && audio.len() > 6 * MIC_SR { "Só a chamadinha, curtinha. De novo?" } else { "" }
+}
+/// O que ela diz depois de uma fala dele na aula. Depois de `LEARNED`, falta afinar o ouvido.
+fn take_lesson(a: App, st: view Shared<Mutex<S>>, audio: Vec<f32>, text: str) -> str needs { World } {
+    let stops = lesson_stops(a, text)
+    let (step, bad) = locked(a, st) { mut s =>
+        s.lesson.silent = 0
+        if stops { s.lesson.on = false }
+        (s.lesson_step(), s.lesson.bad)
+    }
+    if stops { return PAUSED }
+    let calling = step < CALLS
+    let problem = sound_problem(audio, calling)
+    if problem.is_empty() && !calling && words(text).len() <= 3 { problem = "Foi muito curtinha. Repete a frase inteira?" }
+    let kept = audio.clone()
+    if calling && problem.is_empty() {
+        // Na última tentativa vale assim mesmo: a voz que ela ainda não reconhece é a que mais precisa ser aprendida.
+        let call: Option<Vec<f32>> = if a.net is .Some(net) { net.inside(audio, bad == 1) catch { _ => Option<Vec<f32>>.None } } else { .None }
+        if call is .Some(c) { kept = c.clone() } else { problem = "Hmm, não ouvi o meu nome aí. Fala de novo?" }
+    }
+    locked(a, st) { mut s =>
+        if !problem.is_empty() && s.lesson.bad < 1 {
+            s.lesson.bad += 1
+            return "[confused] $problem"
+        }
+        let .Some(n) = s.name.clone() else { return PAUSED }
+        if problem.is_empty() { if calling { n.takes.push(kept.clone()) } else { n.talk.push(kept.clone()) } }
+        s.lesson.bad = 0
+        n.step += 1
+        if a.net is .Some(net) { n.save(net) }
+        s.name = .Some(n.clone())
+        if n.step < ASKS.len() { return if problem.is_empty() { "[happy] ${ASKS[n.step]}" } else { "[happy] Deixa essa pra lá. ${ASKS[n.step]}" } }
+        s.lesson.on = false
+        if n.takes.len() >= FEWEST { LEARNED } else { "[sad] Hoje não deu, o som não está chegando bem. Arruma o microfone e a gente tenta de novo." }
+    }
+}

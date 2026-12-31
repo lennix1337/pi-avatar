@@ -1,4 +1,4 @@
-"""A turma: cada agente do quadro vira um pequeno espírito de luz perto dela (PROTOCOL.md, "Vida dela")."""
+"""A turma: cada agente do quadro vira um pequeno espírito de luz perto dela (PROTOCOL.md, "Her life")."""
 
 from __future__ import annotations
 

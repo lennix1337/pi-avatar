@@ -1,0 +1,246 @@
+/// JSON de qualquer forma, na ordem em que veio. Inteiro e decimal ficam separados: os corpos e os arquivos guardam a diferença.
+namespace cerebro
+
+pub enum J { Null, Bool(bool), Int(i64), Num(f64), Str(str), Arr(Vec<J>), Obj(Vec<Pair>) }
+pub struct Pair { key: str, value: J }
+
+pub fn bytes_of(text: str) -> [u8] from { text } { text }
+pub const BIGGEST: i64 = 1_000_000_000_000_000
+pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// O texto inteiro como um valor, ou nada.
+pub fn parsed(text: [u8]) -> Option<J> {
+    let c = std.json.Cursor.new(text)
+    let value = try {
+        let read = read_value(c, 0)?
+        c.skip_value()?
+        read
+    } catch { _ => return .None }
+    for b in text[c.offset()..] { if b != ' ' && b != '\n' && b != '\r' && b != '\t' { return .None } }
+    .Some(value)
+}
+pub fn parsed_text(text: str) -> Option<J> { parsed(bytes_of(text)) }
+
+priv const DEEPEST: u64 = 200
+priv fn read_value(c: std.json.Cursor, depth: u64) -> J fails { std.json.Bad, std.Malformed } {
+    if depth > DEEPEST { fail std.Malformed { at: c.offset() } }
+    match c.kind()? {
+        .Null => .Null
+        .Bool => .Bool(c.as_bool()?)
+        .Number => {
+            let whole = true
+            for b in c.raw()? { if b == '.' || b == 'e' || b == 'E' { whole = false } }
+            if whole { if (try { c.as_i64()? }) is .Ok(n) { return .Int(n) } }
+            .Num(c.as_f64()?)
+        }
+        .Str => .Str(c.as_str()?)
+        .Array => {
+            let out: Vec<J> = []
+            let walk = c
+            while walk.next_elem()? is .Some(item) { out.push(read_value(item, depth + 1)?) }
+            .Arr(out)
+        }
+        .Object => {
+            let out: Vec<Pair> = []
+            let walk = c
+            while walk.next_field()? is .Some(f) { put(mut out, f.key_str()?, read_value(f.value, depth + 1)?) }
+            .Obj(out)
+        }
+    }
+}
+/// Uma chave repetida fica no primeiro lugar, com o último valor.
+pub fn put(mut out: Vec<Pair>, key: str, move value: J) {
+    for i in 0..out.len() {
+        if out[i].key == key {
+            out[i].value = value
+            return
+        }
+    }
+    out.push(Pair { key: key.clone(), value })
+}
+pub fn J.set(mut j: J, key: str, move value: J) {
+    let pairs = j.pairs()
+    put(mut pairs, key, move value)
+    j = .Obj(pairs)
+}
+
+pub fn J.at(j: J, key: str) -> Option<view J> from { j } {
+    if j is .Obj(pairs) {
+        for i in 0..pairs.len() { if pairs[i].key == key { return .Some(pairs[i].value) } }
+    }
+    .None
+}
+pub fn J.has(j: J, key: str) -> bool { j.at(key) is .Some(_) }
+pub fn J.get(j: J, key: str) -> J { if j.at(key) is .Some(v) { v.to_owned() } else { .Null } }
+/// O texto em `key`; nada quando falta ou não é texto.
+pub fn J.str_at(j: J, key: str) -> Option<str> {
+    if j.at(key) is .Some(v) { if v is .Str(s) { return .Some(s.clone()) } }
+    .None
+}
+pub fn J.text(j: J, key: str) -> str { j.str_at(key) ?? "" }
+pub fn J.number(j: J) -> Option<f64> { match j { .Int(n) => .Some(n.to_f64()), .Num(n) => .Some(n), .Bool(b) => .Some(if b { 1.0 } else { 0.0 }), _ => .None } }
+pub fn J.num(j: J, key: str) -> Option<f64> { if j.at(key) is .Some(v) { v.number() } else { .None } }
+/// Um inteiro de fora, longe dos limites da conta: somar um a ele nunca estoura.
+pub fn J.whole(j: J, key: str) -> Option<i64> {
+    if j.at(key) is .Some(v) { match v { .Int(n) => .Some(std.num.max(-BIGGEST, std.num.min(n, BIGGEST))), .Num(n) => .Some(clip(n, -1.0e15, 1.0e15).to_i64()), _ => .None } } else { .None }
+}
+/// `is True`, e nada parecido.
+pub fn J.yes(j: J, key: str) -> bool { if j.at(key) is .Some(v) { v is .Bool(true) } else { false } }
+/// O que o Python toma por verdadeiro.
+pub fn J.truth(j: J) -> bool { match j { .Null => false, .Bool(b) => b, .Int(n) => n != 0, .Num(n) => n != 0.0, .Str(s) => !s.is_empty(), .Arr(a) => a.len() > 0, .Obj(o) => o.len() > 0 } }
+pub fn J.truthy(j: J, key: str) -> bool { if j.at(key) is .Some(v) { v.truth() } else { false } }
+pub fn J.items(j: J) -> Vec<J> { if j is .Arr(items) { items.clone() } else { [] } }
+pub fn J.list(j: J, key: str) -> Vec<J> { if j.at(key) is .Some(v) { v.items() } else { [] } }
+pub fn J.pairs(j: J) -> Vec<Pair> { if j is .Obj(pairs) { pairs.clone() } else { [] } }
+pub fn J.is_object(j: J) -> bool { j is .Obj(_) }
+pub fn J.is_list(j: J) -> bool { j is .Arr(_) }
+pub fn J.as_text(j: J) -> str { if j is .Str(s) { s.clone() } else { "" } }
+/// `str(x)` do Python, para o que entra em frase.
+pub fn J.shown(j: J) -> str { match j { .Str(s) => s.clone(), .Null => "None", .Bool(b) => if b { "True" } else { "False" }, _ => j.loose() } }
+/// Os textos de uma lista; o que não é texto vira texto.
+pub fn J.texts(j: J, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in j.list(key) { out.push(v.shown()) }
+    out
+}
+
+/// Um objeto na ordem escrita.
+pub fn obj(move pairs: Vec<(str, J)>) -> J {
+    let out: Vec<Pair> = []
+    for pair in move pairs {
+        let (key, value) = pair
+        out.push(Pair { key, value })
+    }
+    .Obj(out)
+}
+pub fn js(text: str) -> J { .Str(text.clone()) }
+pub fn strs(items: Vec<str>) -> J {
+    let out: Vec<J> = []
+    for t in items { out.push(.Str(t.clone())) }
+    .Arr(out)
+}
+
+enum Style { Tight, Loose, Lines }
+
+/// Como o `json.dumps` do Python escreve, sem escapar letras: `Tight` sem espaços, `Loose` com eles, `Lines` com uma linha por item.
+priv fn J.write(j: J, style: Style, depth: u64, mut out: std.bytes.Bytes) {
+    match j {
+        .Null => out.push_str("null")
+        .Bool(b) => out.push_str(if b { "true" } else { "false" })
+        .Int(n) => out.push_i64(n)
+        .Num(n) => out.push_str(decimal(n))
+        .Str(t) => write_text(t, mut out)
+        .Arr(items) => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                between(style, i, depth + 1, mut out)
+                items[i].write(style, depth + 1, mut out)
+            }
+            if items.len() > 0 { line(style, depth, mut out) }
+            out.push_byte(']')
+        }
+        .Obj(pairs) => {
+            out.push_byte('{')
+            for i in 0..pairs.len() {
+                between(style, i, depth + 1, mut out)
+                write_text(pairs[i].key, mut out)
+                out.push_str(if style is .Tight { ":" } else { ": " })
+                pairs[i].value.write(style, depth + 1, mut out)
+            }
+            if pairs.len() > 0 { line(style, depth, mut out) }
+            out.push_byte('}')
+        }
+    }
+}
+priv fn between(style: Style, i: u64, depth: u64, mut out: std.bytes.Bytes) {
+    if i > 0 { out.push_str(if style is .Loose { ", " } else { "," }) }
+    line(style, depth, mut out)
+}
+priv fn line(style: Style, depth: u64, mut out: std.bytes.Bytes) {
+    if style is .Lines {
+        out.push_byte('\n')
+        for i in 0..depth { out.push_byte(' ') }
+    }
+}
+priv fn J.styled(j: J, style: Style) -> str {
+    let out = std.bytes.Bytes.new()
+    j.write(style, 0, mut out)
+    text_of(out.view_of())
+}
+pub fn J.tight(j: J) -> str { j.styled(.Tight) }
+pub fn J.loose(j: J) -> str { j.styled(.Loose) }
+pub fn J.lines(j: J) -> str { j.styled(.Lines) }
+pub fn quoted(t: str) -> str { J.Str(t.clone()).loose() }
+
+priv fn write_text(t: str, mut out: std.bytes.Bytes) {
+    out.push_byte('"')
+    for b in bytes_of(t) {
+        match b {
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            '\n' => out.push_str("\\n")
+            '\r' => out.push_str("\\r")
+            '\t' => out.push_str("\\t")
+            8 => out.push_str("\\b")
+            12 => out.push_str("\\f")
+            _ => if b < 32 {
+                out.push_str("\\u00")
+                out.push_hex(b.to_u64(), 2, .Lower)
+            } else { out.push_byte(b) }
+        }
+    }
+    out.push_byte('"')
+}
+
+/// Um decimal como o Python escreve: `8.0`, `0.62`, `1e-05`.
+pub fn decimal(n: f64) -> str {
+    if n.is_nan() { return "NaN" }
+    if n.is_infinite() { return if n > 0.0 { "Infinity" } else { "-Infinity" } }
+    if n == n.trunc() && n.abs() < 1.0e15 { return if n == 0.0 && 1.0 / n < 0.0 { "-0.0" } else { "${n.to_i64()}.0" } }
+    // Os algarismos certos, sem ponto nem zeros, e onde o ponto cai.
+    let raw = ""
+    std.text.push_f64_shortest(mut raw, n.abs())
+    let digits = std.bytes.Bytes.new()
+    let point: i64 = 0
+    let seen = false
+    let power: i64 = 0
+    let b = bytes_of(raw)
+    for i in 0..b.len() {
+        if b[i] == '.' { seen = true } else if b[i] == 'e' || b[i] == 'E' {
+            let minus = b[i + 1] == '-'
+            let from = if minus || b[i + 1] == '+' { i + 2 } else { i + 1 }
+            power = (std.num.parse_u64(raw[from..]) ?? 0).to_i64()
+            if minus { power = -power }
+            break
+        } else {
+            if b[i] == '0' && digits.len() == 0 {
+                if seen { point -= 1 }
+                continue
+            }
+            digits.push_byte(b[i])
+            if !seen { point += 1 }
+        }
+    }
+    point += power
+    let all = text_of(digits.view_of())
+    while all.ends_with("0") && all.len() > 1 { all = all[0..all.len() - 1].clone() }
+    let out = if n < 0.0 { "-" } else { "" }
+    let count = all.len().to_i64()
+    if point > 16 || point < -3 {
+        out.push(all[0..1])
+        if count > 1 { out.push(".${all[1..]}") }
+        let e = point - 1
+        out.push(if e < 0 { "e-" } else { "e+" })
+        if e.abs() < 10 { out.push("0") }
+        out.push("${e.abs()}")
+    } else if point <= 0 {
+        out.push("0.")
+        for i in 0..-point { out.push("0") }
+        out.push(all)
+    } else if point >= count {
+        out.push(all)
+        for i in 0..point - count { out.push("0") }
+        out.push(".0")
+    } else { out.push("${all[0..point.to_u64()]}.${all[point.to_u64()..]}") }
+    out
+}

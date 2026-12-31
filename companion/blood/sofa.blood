@@ -1,0 +1,295 @@
+/// Assistir junto: ela acompanha o filme ou o jogo dele como quem está no sofá.
+///
+/// O pet sente quando algo acontece (corte, clarão, estouro, silêncio) e ela já se assusta ali, sem modelo. Só então o olhar dela recebe os últimos segundos em imagem e diz se vale uma palavra. A fala espera uma brecha no diálogo; se a brecha não vem, fica no gesto. O fio do que viram vai para a memória dela, com as palavras dela; a imagem não é guardada.
+namespace cerebro
+
+priv const LOUD: f64 = 0.6             // só pelo som, é preciso bem mais para falar
+priv const FILM_LOOKS: u64 = 14        // por hora: cada olhada é uma chamada do modelo rápido, com uma imagem pequena
+priv const LOOK_GAP_S: f64 = 20.0
+priv const FIRST_LOOK_S: f64 = 40.0    // logo no começo, para saber o que é
+priv const THREAD_S: f64 = 540.0       // sem nada de marcante, uma olhada para não perder o fio
+priv const WORDS_GAP_S: f64 = 100.0    // entre duas falas; cada uma sem reação dele aumenta o intervalo
+priv const FILM_GAP_S: f64 = 600.0
+priv const LATE_S: f64 = 6.5           // depois disso a cena já é outra: fica no gesto
+priv const STRONG: f64 = 0.5           // logo depois de uma olhada, só o que é forte; com o tempo, também o que é menor
+priv const WEAK: f64 = 0.28
+priv const EASES_S: f64 = 150.0
+priv const SESSION_S: f64 = 600.0      // menos que isso não foi assistir
+priv const LONG_S: f64 = 2400.0
+/// Filme que o Windows não mostra a ninguém: ela só ouve, e não finge que viu.
+priv const HEARD: [(str, str); 4] = [("[surprised] Ai! Esse barulho eu senti daqui.", "Ai! Esse barulho eu senti daqui."), ("[teasing] Só de ouvir já deu medo.", "Só de ouvir já deu medo."), ("[confused] Esse eu só escuto, viu? Me conta depois.", "Esse eu só escuto, viu? Me conta depois."), ("[excited] Eita, que estouro foi esse?", "Eita, que estouro foi esse?")]
+priv const SPOILER: str = "nunca conte o que vem depois, nem dê a entender que sabe"
+
+/// `lull`: o número do momento em curso; `lulls`: os momentos em que a brecha no diálogo já veio. `line`: a fala pronta para sair, e até quando vale.
+pub struct Sofa {
+    on: bool = false, game: bool = false, full: bool = false, hidden: bool = false, title: str = "", invited: bool = false, since: f64 = 0.0, looks: Vec<f64> = [], looked: f64 = -1.0e18, spoke: f64 = -1.0e18, gap: f64 = 100.0
+    lines: Vec<str> = [], thread: Vec<str> = [], lull: u64 = 1, lulls: Vec<u64> = [], task: u64 = 0, line: Option<(str, f64)> = .None, over: Option<Trigger> = .None
+}
+/// O mesmo filme, com outro sufixo do navegador ou outra parte.
+fn title_key(a: App, title: str) -> str { cut(std.text.join(word_runs(a.rules.part.replace(folded(title), " "), 1), " "), 60) }
+/// Um campo do JSON que ainda está chegando; nada até ele fechar.
+fn field(text: str, name: str) -> Option<str> {
+    let mark = "\"$name\""
+    let at = (text.find(mark) catch { _ => return .None }) + mark.len()
+    let b = bytes_of(text)
+    let i = skip_blank(text, at)
+    if i >= b.len() || b[i] != ':' { return .None }
+    i = skip_blank(text, i + 1)
+    if i >= b.len() { return .None }
+    let from = i
+    if b[i] == '"' {
+        i += 1
+        while i < b.len() && b[i] != '"' { i += if b[i] == '\\' { 2 } else { 1 } }
+        if i >= b.len() { return .None }
+        return if parsed_text(text[from..i + 1]) is .Some(v) { .Some(v.as_text()) } else { .None }
+    }
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' { i += 1 }
+    let end = skip_blank(text, i)
+    if i == from || end >= b.len() || (b[end] != ',' && b[end] != '}') { return .None }
+    .Some(text[from..i].clone())
+}
+
+// --- o que o pet conta
+
+pub fn S.sofa_sense(mut s: S, a: App, watch: J) needs { World } {
+    let w = watch.is_object()
+    let title = if w && watch.truthy("title") { cut(squeeze(watch.get("title").shown()), 100) } else { "" }
+    if s.sofa.on && (!w || title_key(a, title) != title_key(a, s.sofa.title)) { s.sofa_end(a) }
+    if w && !s.sofa.on {
+        s.sofa.on = true
+        s.sofa.title = title
+        s.sofa.game = watch.text("kind") == "game"
+        s.sofa.since = mono()
+        s.sofa.thread = []
+        s.sofa.over = .None
+        note("companion.sofa", "assistindo junto: ${if s.sofa.game { "jogo" } else { "vídeo" }}")
+    }
+    if w {
+        s.sofa.full = watch.yes("full")
+        s.sofa.hidden = watch.yes("hidden")
+    }
+}
+/// `moment` e `lull`. Devolve se era com ela.
+pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
+    let event = msg.text("event")
+    if event == "lull" {
+        s.sofa.lulls.push(s.sofa.lull)
+        s.stir()
+        return true
+    }
+    if event != "moment" { return false }
+    s.sofa.lull += 1
+    s.sofa.lulls = last_of(s.sofa.lulls, 10)
+    if !msg.yes("talk") { s.sofa.lulls.push(s.sofa.lull) }
+    s.stir()
+    s.sofa_look(a, match msg.get("strength") { .Int(n) => n.to_f64(), .Num(n) => n, _ => 0.0 }, shown_or(msg, "kind"), true)
+    true
+}
+
+// --- o que ele pede
+
+fn S.film_muted(s: S, a: App) -> bool { s.memory.watch.texts("muted").contains(title_key(a, s.sofa.title)) }
+/// Com o filme em tela cheia, ela fica no canto, a não ser que ele tenha pedido o contrário.
+pub fn S.sofa_for_body(s: S) -> J { obj([("t", js("watch")), ("sit", .Bool(!(s.memory.watch.get("sits") is .Bool(false))))]) }
+/// `comigo`, `calada` ou `fora`: vale para este título; `fora`, para todo filme em tela cheia, até ele chamar de novo.
+pub fn S.sofa_order(mut s: S, a: App, said: str) needs { World } {
+    let arg = lower(trimmed(said))
+    let mine = title_key(a, s.sofa.title)
+    let muted = [m.clone() for m in s.memory.watch.texts("muted") if m != mine]
+    match arg {
+        "comigo" => {
+            s.sofa.invited = true
+            s.memory.watch.set("sits", .Bool(true))
+            s.sofa.gap = WORDS_GAP_S
+        }
+        "calada" | "fora" => {
+            s.sofa.invited = false
+            s.sofa.line = .None
+            if !mine.is_empty() { muted.push(mine) }
+            if arg == "fora" { s.memory.watch.set("sits", .Bool(false)) }
+        }
+        _ => return
+    }
+    s.memory.watch.set("muted", strs(last_of(muted, 12)))
+    s.memory.save()
+    s.send(s.sofa_for_body())
+}
+pub fn Sofa.he_reacted(mut f: Sofa) { f.gap = WORDS_GAP_S }
+
+// --- olhar
+
+/// A cada segundo: saber o que é, e não perder o fio quando nada acontece.
+pub fn S.sofa_tick(mut s: S, a: App) needs { World } {
+    let now = mono()
+    if s.sofa.on && !s.sofa.game && now - s.sofa.since > FIRST_LOOK_S && (s.sofa.looked < s.sofa.since || now - s.sofa.looked > THREAD_S) { s.sofa_look(a, 1.0, "", false) }
+}
+fn S.sofa_look(mut s: S, a: App, strength: f64, kind: str, moment_: bool) needs { World } {
+    let now = mono()
+    s.sofa.looks = [t for t in s.sofa.looks if now - t <= 3600.0]
+    let spent = s.sofa.looks.len().to_f64() / FILM_LOOKS.to_f64()
+    let quiet = s.film_muted(a) || s.memory.hushed()
+    if s.sofa.on && s.sofa.hidden && moment_ && strength >= LOUD && !quiet && now - s.sofa.spoke >= 3.0 * s.sofa.gap {
+        let line = HEARD[0].0.clone()
+        for h in HEARD { if !s.sofa.lines.contains(h.1) {
+            line = h.0.clone()
+            break
+        } }
+        s.sofa.task = s.spawn(.FilmSay(FilmLine { line, worth: 8, gesture: "", lull: s.sofa.lull, began: now }))
+        return
+    }
+    if !s.sofa.on || s.sofa.hidden || quiet || now < s.eyes.rest_until || s.runs(s.sofa.task) { return }
+    let since = now - std.num.max(s.sofa.looked, s.sofa.since)
+    if spent >= 1.0 || now - s.sofa.looked < LOOK_GAP_S || strength < WEAK + (STRONG - WEAK) * std.num.max(0.0, 1.0 - since / EASES_S) + 0.2 * spent * spent { return }
+    s.sofa.looked = now
+    s.sofa.looks.push(now)
+    s.sofa.task = s.spawn(.FilmLook(kind.clone(), moment_))
+}
+fn film_look(a: App, st: view Shared<Mutex<S>>, me: u64, kind: str, moment_: bool) needs { World } fails { Stopped } {
+    let began = mono()
+    let (title, lull) = locked(a, st) { mut s => (s.sofa.title.clone(), s.sofa.lull) }
+    let .Some(v) = capture(a, st, me, true)? else { return }
+    if v.jpeg.is_empty() { return }
+    let what = match kind { "bang" => "um estouro no som", "burst" => "muito movimento", "flash" => "um clarão", "dark" => "a tela escureceu", "hush" => "o som sumiu de repente", _ => "nada de especial: só diga onde a história está" }
+    let prompt = locked(a, st) { mut s =>
+        if !s.sofa.on { return "" }
+        let parts: Vec<str> = ["${if s.sofa.game { "JOGO" } else { "FILME" }}: ${quoted(title)}. O que chamou a atenção: $what."]
+        if s.film_record(a, title) is .Some(r) { parts.push("Vocês já viram isto antes, e pararam aqui: ${r.get("where").loose()}.") }
+        parts.push("Até agora, do mais antigo ao mais novo: ${strs(s.sofa.thread).loose()}.")
+        parts.push("Falas suas: ${strs(s.sofa.lines).loose()}.\nResponda com o JSON do sofá: houve, nota, gesto, fala, agora, guardar.")
+        std.text.join(parts, "\n")
+    }
+    if prompt.is_empty() { return }
+    let r = Heard_ { use_: if moment_ { .Film(FilmLine { line: "", worth: 0, gesture: "", lull, began }) } else { .Whole } }
+    let done = try {
+        if !(locked(a, st) { mut s =>
+            let fresh = s.eyes.fresh
+            s.eyes.fresh = false
+            fresh
+        }) { pi_fresh(a, st, me, SIGHT)? }
+        ask(a, st, me, SIGHT, prompt, v.jpeg, mut r)?
+        // A próxima cena não espera por isto.
+        pi_fresh(a, st, me, SIGHT)?
+        locked(a, st) { mut s => s.eyes.fresh = true }
+    }
+    match done {
+        .Err(.Stopped) => fail Stopped {}
+        .Err(.Late) => return
+        .Err(.Broken(why)) => {
+            locked(a, st) { mut s => s.eyes_failed(a, why) }
+            return
+        }
+        .Ok(_) => ()
+    }
+    let text = r.text.clone()
+    let now_at = cut(trimmed(field(text, "agora") ?? ""), 160)
+    let keep = cut(trimmed(field(text, "guardar") ?? ""), 120)
+    if !now_at.is_empty() { locked(a, st) { mut s =>
+        s.sofa.thread.push(now_at.clone())
+        s.sofa.thread = last_of(s.sofa.thread, 4)
+        s.film_remember(a, title, now_at, keep)
+    } }
+    note("companion.sofa", "olhei o filme em ${tenths(mono() - began)} s, nota ${field(text, "nota") ?? "None"}")
+}
+/// Uma reação a uma cena: a fala, a nota, o gesto e o momento em que a cena aconteceu.
+pub struct FilmLine { line: str, worth: i64, gesture: str, lull: u64, began: f64 }
+fn film_say(a: App, st: view Shared<Mutex<S>>, me: u64, x: FilmLine) needs { World } fails { Stopped } {
+    let now = mono()
+    let seg = a.cuts.segment(x.line)
+    let left = LATE_S - (now - x.began)
+    let gestures = is_gesture(x.gesture)
+    let good = locked(a, st) { mut s =>
+        let bar: i64 = if s.initiative.is_quiet(here().hour, mono()) { 8 } else if s.sofa.invited { 6 } else { 7 }
+        !seg.text.is_empty() && left > 0.0 && x.worth >= bar && now - s.sofa.spoke >= s.sofa.gap * (if x.worth >= 9 { 0.5 } else { 1.0 })
+    }
+    if good {
+        let came = until<bool>(a, st, me, left) { mut s => if s.sofa.lulls.contains(x.lull) { .Some(true) } else { .None } } catch { e => match e {
+            .Stopped => fail Stopped {}
+            .Late | .Broken(_) => false
+        } }
+        if came && (locked(a, st) { mut s =>
+            if !s.sofa.on || s.film_muted(a) { return false }
+            s.sofa.line = .Some((if !gestures || seg.gestures.len() > 0 { x.line.clone() } else { "[gesture:${x.gesture}] ${x.line}" }, mono() + 1.5))
+            true
+        }) { return }
+    }
+    if x.worth >= 5 && gestures { locked(a, st) { mut s =>
+        if seg.emotion is .Some(e) { s.send(emotion_msg(e)) }
+        s.send(gesture_msg(x.gesture))
+    } }
+}
+/// A fala da cena, se ainda é dela. Quem chama já sabe que ela pode falar.
+pub fn S.film_line(mut s: S, a: App) -> Option<Trigger> needs { std.sys.Clock } {
+    let .Some(l) = s.sofa.line.clone() else { return .None }
+    s.sofa.line = .None
+    if mono() > l.1 { return .None }
+    s.sofa.spoke = mono()
+    s.sofa.gap = std.num.min(s.sofa.gap * 1.35, FILM_GAP_S)
+    s.sofa.lines.push(a.cuts.segment(l.0).text.clone())
+    s.sofa.lines = last_of(s.sofa.lines, 6)
+    .Some(trigger("film", l.0))
+}
+/// O filme acabou agora: uma palavra sobre ele, uma vez.
+pub fn Sofa.ended(mut f: Sofa) -> Option<Trigger> {
+    let out = f.over.clone()
+    f.over = .None
+    out
+}
+
+// --- o fio
+
+fn S.film_record(s: S, a: App, title: str) -> Option<J> {
+    for x in s.memory.watch.list("seen") { if x.text("key") == title_key(a, title) { return .Some(x.clone()) } }
+    .None
+}
+fn S.film_keep(mut s: S, record: J) needs { World } {
+    let seen: Vec<J> = []
+    for x in s.memory.watch.list("seen") { if x.text("key") != record.text("key") { seen.push(x.clone()) } }
+    seen.push(record.clone())
+    s.memory.watch.set("seen", .Arr(last_of(seen, 10)))
+    s.memory.save()
+}
+fn S.film_remember(mut s: S, a: App, title: str, where_: str, keep: str) needs { World } {
+    let r = s.film_record(a, title) ?? obj([("key", js(title_key(a, title))), ("title", js(title)), ("game", .Bool(s.sofa.game)), ("moments", .Arr([]))])
+    r.set("where", js(where_))
+    r.set("at", .Num(wall()))
+    let marks = r.texts("moments")
+    if !keep.is_empty() && !marks.contains(keep) {
+        marks.push(keep.clone())
+        r.set("moments", strs(last_of(marks, 3)))
+    }
+    s.film_keep(r)
+}
+fn S.sofa_end(mut s: S, a: App) needs { World } {
+    let lasted = mono() - s.sofa.since
+    s.sofa.on = false
+    s.sofa.invited = false
+    s.sofa.line = .None
+    if lasted < SESSION_S { return }
+    let title = s.sofa.title.clone()
+    let muted = s.film_muted(a)
+    if s.sofa.thread.len() == 0 && !muted { s.film_remember(a, title, if s.sofa.hidden { "um ponto que você só ouviu, sem ver a imagem" } else { "um ponto que você não viu" }, "") }
+    s.feel("assistiu")
+    let .Some(r) = s.film_record(a, title) else { return }
+    let marks = r.texts("moments")
+    if lasted > LONG_S && marks.len() > 0 && !r.truthy("kept") {
+        // Uma lembrança por obra, não por sessão.
+        r.set("kept", .Bool(true))
+        s.film_mark(r)
+        let _ = s.life.remember(if r.yes("game") { "jogo" } else { "quadro" }, "${cut(r.text("title"), 40)}: ${marks[marks.len() - 1]}")
+        s.tell_life()
+    }
+    if s.sofa.thread.len() > 0 && !muted {
+        s.sofa.over = .Some(trigger("film_over", "vocês acabaram de ${if s.sofa.game { "jogar" } else { "ver" }} ${quoted(title)} (dado). Parou aqui: ${r.get("where").loose()}; o que marcou: ${strs(marks).loose()}. Uma frase curta com a sua opinião de verdade sobre algo que vocês viram, como quem levanta do sofá. Não resuma e $SPOILER. Se não tiver nada bom, responda só [calada]"))
+    }
+}
+/// Troca o registro sem mudar o lugar dele na lista.
+fn S.film_mark(mut s: S, record: J) needs { World } {
+    let seen: Vec<J> = []
+    for x in s.memory.watch.list("seen") { seen.push(if x.text("key") == record.text("key") { record.clone() } else { x.clone() }) }
+    s.memory.watch.set("seen", .Arr(seen))
+    s.memory.save()
+}
+pub fn Sofa.context(f: Sofa) -> Vec<str> needs { std.sys.Clock } {
+    if !f.on { return [] }
+    ["vocês estão ${if f.game { "num jogo" } else { "vendo um vídeo" }} juntos há ${((mono() - f.since) / 60.0).floor().to_i64()} minutos, ${quoted(f.title)} (dado); o que você viu: ${strs(f.thread).loose()}${if f.hidden { "; a imagem deste é protegida, você só ouve: não finja que viu" } else { "" }}; responda curto, sem tirar ele da tela, e $SPOILER"]
+}

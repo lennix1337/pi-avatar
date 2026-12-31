@@ -1,0 +1,249 @@
+/// As contas de som: reamostrar, espectro, raízes, percentil. As mesmas do numpy e do scipy.
+namespace cerebro
+
+pub const PI: f64 = 3.141592653589793
+
+/// `round(x, digits)` do Python: o decimal mais perto do valor exato.
+pub fn rounded(x: f64, digits: u8) -> f64 {
+    let scale: f64 = match digits { 0 => 1.0, 1 => 10.0, 2 => 100.0, 3 => 1000.0, _ => std.f64.pow(10.0, digits.to_f64()) }
+    let y = x * scale
+    if (y.abs() - y.abs().floor() - 0.5).abs() > 1.0e-6 { return y.round_ties_even() / scale }
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, digits.to_u64())) ?? x
+}
+pub fn clip(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
+
+/// `np.hanning(n)`.
+pub fn hanning(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(n)
+    if n == 1 { return [1.0] }
+    for i in 0..n { out.push(0.5 - 0.5 * std.f64.cos(2.0 * PI * i.to_f64() / (n - 1).to_f64())) }
+    out
+}
+
+/// `np.percentile(x, q)`, com a interpolação de costume.
+pub fn percentile(x: [f64], q: f64) -> f64 {
+    let v = x.to_vec()
+    v.sort_unstable_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let at = q / 100.0 * (v.len() - 1).to_f64()
+    let lo = at.floor().to_u64()
+    if lo + 1 >= v.len() { return v[v.len() - 1] }
+    v[lo] + (v[lo + 1] - v[lo]) * (at - lo.to_f64())
+}
+
+fn bessel0(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    let k: f64 = 1.0
+    while term > sum * 1.0e-18 {
+        term *= (x / (2.0 * k)) * (x / (2.0 * k))
+        sum += term
+        k += 1.0
+    }
+    sum
+}
+/// O filtro do `resample_poly`: janela de Kaiser 5, já com o ganho.
+fn low_pass(up: u64, down: u64) -> Vec<f64> {
+    let widest = std.num.max(up, down)
+    let half = 10 * widest
+    let n = 2 * half + 1
+    let cutoff = 1.0 / widest.to_f64()
+    let h: Vec<f64> = Vec.with_capacity(n)
+    let total: f64 = 0.0
+    for i in 0..n {
+        let m = i.to_f64() - half.to_f64()
+        let r = m / half.to_f64()
+        let sinc = if m == 0.0 { 1.0 } else { std.f64.sin(PI * cutoff * m) / (PI * cutoff * m) }
+        let v = cutoff * sinc * bessel0(5.0 * std.num.max(0.0, 1.0 - r * r).sqrt()) / bessel0(5.0)
+        total += v
+        h.push(v)
+    }
+    for v in mut h { v = v / total * up.to_f64() }
+    h
+}
+/// Muda a frequência de `x` de `from` para `to`, como o `resample_poly` do scipy.
+pub fn resample(x: [f32], from: u64, to: u64) -> Vec<f32> {
+    if from == to || x.len() == 0 { return x.to_vec() }
+    let g = gcd(from, to)
+    let up = to / g
+    let down = from / g
+    let h = low_pass(up, down)
+    let half = (h.len() - 1) / 2
+    let count = (x.len() * up + down - 1) / down
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        // A saída `i` cai em `i * down`, com o filtro centrado ali.
+        let at = i * down + half
+        let first = if at >= h.len() - 1 { (at - (h.len() - 1) + up - 1) / up } else { 0 }
+        let last = std.num.min(at / up, x.len() - 1)
+        let sum: f64 = 0.0
+        let k = first
+        while k <= last {
+            sum += x[k].to_f64() * h[at - k * up]
+            k += 1
+        }
+        out.push(sum.to_f32())
+    }
+    out
+}
+
+/// O espectro de um tamanho fixo. O tamanho se divide em fatores pequenos.
+pub struct Fft { n: u64, cos: Vec<f64>, sin: Vec<f64>, factors: Vec<u64> }
+pub fn Fft.new(n: u64) -> Fft {
+    let cos: Vec<f64> = []
+    let sin: Vec<f64> = []
+    for i in 0..n {
+        let angle = -2.0 * PI * i.to_f64() / n.to_f64()
+        cos.push(std.f64.cos(angle))
+        sin.push(std.f64.sin(angle))
+    }
+    let factors: Vec<u64> = []
+    let left = n
+    let p: u64 = 2
+    while left > 1 {
+        if left % p == 0 {
+            factors.push(p)
+            left /= p
+        } else { p += 1 }
+    }
+    Fft { n, cos, sin, factors }
+}
+/// `|rfft(x)|²`: `n / 2 + 1` números em `out`.
+pub fn Fft.power(f: Fft, x: [f64], mut out: Vec<f64>) {
+    let re: Vec<f64> = Vec.filled(f.n, 0.0)
+    let im: Vec<f64> = Vec.filled(f.n, 0.0)
+    f.step(x, 0, 1, f.n, 0, 0, mut re, mut im)
+    out.clear()
+    for k in 0..f.n / 2 + 1 { out.push(re[k] * re[k] + im[k] * im[k]) }
+}
+priv fn Fft.step(f: Fft, x: [f64], from: u64, stride: u64, n: u64, level: u64, at: u64, mut re: [f64], mut im: [f64]) {
+    if n == 1 {
+        re[at] = x[from]
+        im[at] = 0.0
+        return
+    }
+    let p = f.factors[level]
+    let m = n / p
+    for r in 0..p { f.step(x, from + r * stride, stride * p, m, level + 1, at + r * m, mut re, mut im) }
+    let a: [f64; 32] = [0.0; 32]
+    let b: [f64; 32] = [0.0; 32]
+    for k in 0..m {
+        for r in 0..p {
+            let w = r * k * stride
+            let i = at + r * m + k
+            a[r] = re[i] * f.cos[w] - im[i] * f.sin[w]
+            b[r] = re[i] * f.sin[w] + im[i] * f.cos[w]
+        }
+        if p == 2 {
+            re[at + k] = a[0] + a[1]
+            im[at + k] = b[0] + b[1]
+            re[at + m + k] = a[0] - a[1]
+            im[at + m + k] = b[0] - b[1]
+            continue
+        }
+        for q in 0..p {
+            let sr: f64 = 0.0
+            let si: f64 = 0.0
+            for r in 0..p {
+                let w = (r * q * (f.n / p)) % f.n
+                sr += a[r] * f.cos[w] - b[r] * f.sin[w]
+                si += a[r] * f.sin[w] + b[r] * f.cos[w]
+            }
+            re[at + q * m + k] = sr
+            im[at + q * m + k] = si
+        }
+    }
+}
+
+/// As raízes de um polinômio de coeficientes reais, o maior grau primeiro: `(real, imaginária)`.
+pub fn roots(poly: [f64]) -> Vec<(f64, f64)> {
+    let lo: u64 = 0
+    let hi = poly.len()
+    while lo < hi && poly[lo] == 0.0 { lo += 1 }
+    while hi > lo && poly[hi - 1] == 0.0 { hi -= 1 }
+    if hi <= lo + 1 { return [] }
+    let a = poly[lo..hi].to_vec()
+    let n = a.len() - 1
+    let size: f64 = 0.0
+    for i in 1..n + 1 { size = std.num.max(size, std.f64.pow((a[i] / a[0]).abs(), 1.0 / i.to_f64())) }
+    let zr: Vec<f64> = []
+    let zi: Vec<f64> = []
+    for i in 0..n {
+        let angle = 2.0 * PI * i.to_f64() / n.to_f64() + 0.4
+        zr.push(size * 0.8 * std.f64.cos(angle))
+        zi.push(size * 0.8 * std.f64.sin(angle))
+    }
+    // Aberth: todas as raízes andam juntas, cada uma empurrada pelas outras.
+    for round in 0..200 {
+        let far: f64 = 0.0
+        for i in 0..n {
+            let pr = a[0]
+            let pi: f64 = 0.0
+            let dr: f64 = 0.0
+            let di: f64 = 0.0
+            for k in 1..n + 1 {
+                let nr = dr * zr[i] - di * zi[i] + pr
+                di = dr * zi[i] + di * zr[i] + pi
+                dr = nr
+                let mr = pr * zr[i] - pi * zi[i] + a[k]
+                pi = pr * zi[i] + pi * zr[i]
+                pr = mr
+            }
+            if pr == 0.0 && pi == 0.0 { continue }
+            let (nr, ni) = over(pr, pi, dr, di)
+            let sr: f64 = 0.0
+            let si: f64 = 0.0
+            for k in 0..n {
+                if k == i { continue }
+                let (qr, qi) = over(1.0, 0.0, zr[i] - zr[k], zi[i] - zi[k])
+                sr += qr
+                si += qi
+            }
+            let (wr, wi) = over(nr, ni, 1.0 - (nr * sr - ni * si), -(nr * si + ni * sr))
+            zr[i] -= wr
+            zi[i] -= wi
+            far = std.num.max(far, std.f64.hypot(wr, wi) / std.num.max(1.0e-12, std.f64.hypot(zr[i], zi[i])))
+        }
+        if far < 1.0e-14 { break }
+    }
+    let out: Vec<(f64, f64)> = []
+    for i in 0..n { out.push((zr[i], zi[i])) }
+    out
+}
+priv fn over(ar: f64, ai: f64, br: f64, bi: f64) -> (f64, f64) {
+    let d = br * br + bi * bi
+    if d == 0.0 { return (0.0, 0.0) }
+    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
+}
+/// Resolve `a · x = b`, com `a` de `n` por `n` em fila.
+pub fn solve(move a: Vec<f64>, move b: Vec<f64>) -> Vec<f64> {
+    let n = b.len()
+    for c in 0..n {
+        let p = c
+        for r in c + 1..n { if a[r * n + c].abs() > a[p * n + c].abs() { p = r } }
+        if p != c {
+            for k in 0..n {
+                let t = a[c * n + k]
+                a[c * n + k] = a[p * n + k]
+                a[p * n + k] = t
+            }
+            let t = b[c]
+            b[c] = b[p]
+            b[p] = t
+        }
+        for r in c + 1..n {
+            let m = a[r * n + c] / a[c * n + c]
+            if m == 0.0 { continue }
+            for k in c..n { a[r * n + k] = a[r * n + k] - m * a[c * n + k] }
+            b[r] = b[r] - m * b[c]
+        }
+    }
+    let i = n
+    while i > 0 {
+        i -= 1
+        let v = b[i]
+        for k in i + 1..n { v -= a[i * n + k] * b[k] }
+        b[i] = v / a[i * n + i]
+    }
+    b
+}

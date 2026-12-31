@@ -1,0 +1,218 @@
+/// O laço: um estado só, com uma tranca, e as tarefas que o mudam. Entre uma espera e outra, a tarefa tem o estado inteiro para ela, como em um laço de eventos; quem espera solta a tranca.
+/// Parar uma tarefa é um pedido: chega na próxima espera dela, uma vez, como `Stopped`.
+namespace cerebro
+
+/// Pediram para esta tarefa parar.
+pub struct Stopped {}
+/// Por que uma espera não deu em nada: pediram para parar, o prazo acabou, ou o outro lado falhou.
+pub enum Fault { Stopped, Late, Broken(str) }
+priv const BELLS: u64 = 400
+priv const CROWD: u64 = 399   // o sino de quem chegou quando não havia mais nenhum: ninguém o toca
+
+/// O que está em curso. `bell`: o sino em que ela espera.
+pub struct Thread { id: u64, bell: u64, stop: bool = false, over: bool = false, stopped: bool = false }
+/// `threads`: as que correm e as que acabaram há pouco; `crowd`: quantas ficaram na última limpeza.
+pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>, waiting: Vec<u64>, free: Vec<u64>, stirred: bool, crowd: u64 }
+pub fn Loom.new() -> Loom {
+    let free: Vec<u64> = []
+    // O sino 0 é de quem abre as tarefas.
+    for i in 1..CROWD { free.push(CROWD - i) }
+    Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false, crowd: 0 }
+}
+pub fn bells() -> Vec<std.sync.Semaphore> {
+    let out: Vec<std.sync.Semaphore> = []
+    for i in 0..BELLS { out.push(std.sync.Semaphore.new(0)) }
+    out
+}
+
+/// O estado para uma mudança curta. Quem esperava por ela acorda.
+pub fn locked<R: ?Discard>(a: App, st: view Shared<Mutex<S>>, f: (mut S) -> R from { f }) -> R {
+    let out = std.sync.Shared.with_mutex(st, f)
+    wake(a, st)
+    out
+}
+fn wake(a: App, st: view Shared<Mutex<S>>) {
+    let waiting: Vec<u64> = std.sync.Shared.with_mutex(st) { mut s => if s.loom.stirred {
+        s.loom.stirred = false
+        std.mem.take(mut s.loom.waiting)
+    } else { [] } }
+    for b in waiting { a.bells[b].release(1) }
+}
+/// Algo mudou que alguém pode estar esperando.
+pub fn S.stir(mut s: S) { s.loom.stirred = true }
+
+fn S.thread(s: S, id: u64) -> Option<u64> {
+    let i = s.loom.threads.len()
+    while i > 0 {
+        i -= 1
+        if s.loom.threads[i].id == id { return .Some(i) }
+    }
+    .None
+}
+/// Abre uma tarefa, que começa logo depois.
+pub fn S.spawn(mut s: S, move job: Job) -> u64 {
+    let id = s.loom.next
+    s.loom.next += 1
+    // As que acabaram há muito tempo já não interessam a ninguém, e cada espera percorre esta lista.
+    if s.loom.threads.len() > s.loom.crowd + 100 {
+        let kept: Vec<Thread> = []
+        let n = s.loom.threads.len()
+        for i in 0..n { if !s.loom.threads[i].over || i + 50 > n { kept.push(s.loom.threads[i].clone()) } }
+        s.loom.crowd = kept.len()
+        s.loom.threads = kept
+    }
+    let bell = s.loom.free.pop() catch { _ => CROWD }
+    s.loom.threads.push(Thread { id, bell })
+    s.loom.jobs.push((id, job))
+    s.loom.fresh.push(id)
+    s.stir()
+    id
+}
+/// Ainda corre. Zero é ninguém.
+pub fn S.runs(s: S, id: u64) -> bool { if id == 0 { false } else if s.thread(id) is .Some(i) { !s.loom.threads[i].over } else { false } }
+pub fn S.was_stopped(s: S, id: u64) -> bool { if s.thread(id) is .Some(i) { s.loom.threads[i].stopped } else { false } }
+pub fn S.stop(mut s: S, id: u64) {
+    if s.thread(id) is .Some(i) {
+        if !s.loom.threads[i].over {
+            s.loom.threads[i].stop = true
+            s.stir()
+        }
+    }
+}
+/// O pedido de parar que esta tarefa ainda não atendeu.
+priv fn S.asked_to_stop(mut s: S, me: u64) -> bool {
+    let .Some(i) = s.thread(me) else { return false }
+    let asked = s.loom.threads[i].stop
+    s.loom.threads[i].stop = false
+    asked
+}
+
+/// Espera `f` dar um valor. `seconds` negativo: sem prazo. `me` zero: quem espera não é uma tarefa daqui, e usa um sino emprestado.
+pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Fault } {
+    let end = mono() + seconds
+    let (mine, lent): (u64, bool) = std.sync.Shared.with_mutex(st) { mut s => if s.thread(me) is .Some(i) { (s.loom.threads[i].bell, false) } else { (s.loom.free.pop() catch { _ => CROWD }, true) } }
+    // Posto na lista, o sino vai tocar uma vez, ou sai de lá com `unpost`: nunca sobra um toque nem um lugar.
+    let posted = false
+    while true {
+        // Entra na lista antes de olhar: o que mudar depois disso a acorda.
+        let goes = std.sync.Shared.with_mutex(st) { mut s =>
+            if s.asked_to_stop(me) { return false }
+            if !posted && mine != CROWD { s.loom.waiting.push(mine) }
+            true
+        }
+        if !goes {
+            unpost(a, st, mine, posted, lent)
+            fail Fault.Stopped
+        }
+        posted = mine != CROWD
+        let got = std.sync.Shared.with_mutex(st, f)
+        wake(a, st)
+        if move got is .Some(r) {
+            unpost(a, st, mine, posted, lent)
+            return r
+        }
+        let left = if seconds < 0.0 { 1.0e6 } else { std.num.min(end - mono(), 1.0e6) }
+        if left <= 0.0 {
+            unpost(a, st, mine, posted, lent)
+            fail Fault.Late
+        }
+        // Sem sino livre, olha de novo de tempos em tempos.
+        if mine == CROWD { left = std.num.min(left, 0.05) }
+        if a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1)) { posted = false }
+    }
+    fail Fault.Late
+}
+/// Fim da espera. Se alguém já tirou o sino da lista, o toque dele está a caminho: é gasto aqui.
+priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64, posted: bool, lent: bool) {
+    if mine == CROWD { return }
+    let taken = std.sync.Shared.with_mutex(st) { mut s =>
+        if !posted { return false }
+        for i in 0..s.loom.waiting.len() { if s.loom.waiting[i] == mine {
+            s.loom.waiting[i] = s.loom.waiting[s.loom.waiting.len() - 1]
+            s.loom.waiting.truncate(s.loom.waiting.len() - 1)
+            return false
+        } }
+        true
+    }
+    if taken { a.bells[mine].acquire(1) }
+    if lent { std.sync.Shared.with_mutex(st) { mut s => s.loom.free.push(mine) } }
+}
+/// Espera sem prazo.
+pub fn wait_for<R>(a: App, st: view Shared<Mutex<S>>, me: u64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Stopped } {
+    until<R>(a, st, me, -1.0, f) catch { e => match e {
+        .Stopped => fail Stopped {}
+        .Late | .Broken(_) => fail Stopped {}
+    } }
+}
+/// Dorme, e acorda se pedirem para parar.
+pub fn rest(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64) needs { std.sys.Clock } fails { Stopped } {
+    let _ = until<bool>(a, st, me, std.num.max(seconds, 0.0)) { mut _s => Option<bool>.None } catch { e => match e {
+        .Stopped => fail Stopped {}
+        .Late | .Broken(_) => false
+    } }
+}
+/// Espera outra tarefa acabar. Se esta for parada, a outra também é; se a outra foi parada, esta sente.
+pub fn join(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
+    if other == 0 { return }
+    let ended = try { wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(s.was_stopped(other)) } }? }
+    match ended {
+        .Ok(false) => ()
+        .Ok(true) => fail Stopped {}
+        .Err(_) => {
+            locked(a, st) { mut s => s.stop(other) }
+            fail Stopped {}
+        }
+    }
+}
+/// O mesmo, sem se importar com o fim que ela teve.
+pub fn settle(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
+    if other == 0 { return }
+    let _ = wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(true) } }?
+}
+
+/// Uma tarefa, do começo ao fim. A que foi parada antes de começar nem começa.
+priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
+    let job: Option<Job> = locked(a, st) { mut s =>
+        for i in 0..s.loom.jobs.len() { if s.loom.jobs[i].0 == id {
+            let one = s.loom.jobs.remove(i) catch { _ => return .None }
+            if !s.asked_to_stop(id) { return .Some(one.1.clone()) }
+            // O que quem a abriu guardou por ela sai aqui, já que o corpo não vai correr.
+            if one.1 is .Speak(_) { s.speak_ends(id) }
+            return .None
+        } }
+        .None
+    }
+    let done: Result<(), Stopped> = if job is .Some(j) { try { run_job(a, st, id, j)? } } else { .Err(Stopped {}) }
+    locked(a, st) { mut s =>
+        if s.thread(id) is .Some(i) {
+            s.loom.threads[i].over = true
+            s.loom.threads[i].stopped = done is .Err(_)
+            if s.loom.threads[i].bell != CROWD { s.loom.free.push(s.loom.threads[i].bell) }
+        }
+        s.stir()
+    }
+}
+/// Abre as tarefas à medida que surgem. Só volta se o estado pedir o fim.
+pub fn weave(a: App, st: view Shared<Mutex<S>>) needs { World } {
+    scope {
+        let running = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while true {
+            let fresh = locked(a, st) { mut s =>
+                let fresh = std.mem.take(mut s.loom.fresh)
+                if fresh.len() == 0 { s.loom.waiting.push(0) }
+                fresh
+            }
+            if fresh.len() == 0 {
+                a.bells[0].acquire(1)
+                continue
+            }
+            for id in fresh { running.push_linear(fork { live(a, st, id) }) }
+            let k = running.len()
+            while k > 0 {
+                k -= 1
+                if running[k].is_finished() { std.tasks.Task.join_ok(Vec.swap_remove(mut running, k) ?? break) }
+            }
+        }
+        Vec.drain_with(move running) { move x => std.tasks.Task.join_ok(move x) }
+    }
+}

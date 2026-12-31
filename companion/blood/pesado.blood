@@ -1,0 +1,49 @@
+/// O trabalho pesado, que corre fora das tarefas: quem espera por ele cede a vez.
+namespace cerebro
+
+shareable extern service Heavy {
+    fn run(model: u64, call: u64) -> u64 = "rk_go_run"
+    fn model(path: [u8], intra: i32, inter: i32) -> u64 = "rk_go_model"
+    fn open(lib: [u8], dir: [u8]) -> u64 = "rk_go_open"
+    fn next(stream: u64, room: u64) -> u64 = "rk_go_next"
+    fn encode(engine: u64, audio: [f32], room: u64) -> u64 = "rk_go_encode"
+    fn stop(stream: u64) -> u64 = "rk_go_stop"
+    fn fd(job: u64) -> i32 = "rk_go_fd"
+    fn end(job: u64) -> u64 = "rk_go_end"
+    fn take(job: u64, mut out: [f32]) = "rk_go_take"
+    fn free(job: u64) = "rk_go_free"
+    fn settle() = "rk_settle"
+    fn trim() = "rk_trim"
+}
+
+/// Espera até o descritor poder ser lido (ou escrito); falso quando o tempo acaba. `seconds` negativo: sem prazo.
+pub fn ready(fd: i32, write: bool, seconds: f64) -> bool needs { std.sys.Poll } {
+    let done = try {
+        let p = std.sys.Poll.open()?
+        let seen = try {
+            std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(if write { .Writable } else { .Readable }))?
+            let out: Vec<std.sys.PollEvent> = []
+            std.sys.Poll.wait(mut p, mut out, if seconds < 0.0 { Option<u64>.None } else { .Some((seconds * 1.0e9).to_u64()) })?
+        }
+        std.sys.Poll.close(mut p)?
+        if seen is .Ok(n) { n > 0 } else { false }
+    }
+    if done is .Ok(yes) { yes } else { false }
+}
+fn finish(job: u64) -> u64 needs { Heavy, std.sys.Poll } {
+    while !ready(Heavy.fd(job), false, 60.0) {}
+    Heavy.end(job)
+}
+fn done(job: u64) -> u64 needs { Heavy, std.sys.Poll } {
+    let out = finish(job)
+    Heavy.free(job)
+    out
+}
+/// Os números que o trabalho deixou; nada quando ele falhou, vazio quando acabou.
+fn numbers(job: u64) -> Option<Vec<f32>> needs { Heavy, std.sys.Poll } {
+    let n = finish(job).to_i64()
+    let out: Vec<f32> = Vec.filled(std.num.max(n, 0).to_u64(), 0.0)
+    if n > 0 { Heavy.take(job, mut out) }
+    Heavy.free(job)
+    if n < 0 { .None } else { .Some(out) }
+}
