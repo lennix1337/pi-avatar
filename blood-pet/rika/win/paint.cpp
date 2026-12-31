@@ -226,8 +226,8 @@ size_t rk_paint_place(const uint8_t *t, size_t n, float x, float size, float wei
 
 // ------------------------------------------------------------------------------------------------ the window of the card
 
-struct Did { int32_t kind, x, y, key; }; // 1 press, 2 moved, 3 released, 4 wheel (key), 5 key, 6 letter (key), 7 left, 8 lost the keys
-static HWND card; static std::vector<Did> did; static bool inside; static HCURSOR beam, hand, arrow; static int cursor_;
+struct Did { int32_t kind, x, y, key; }; // 1 press, 2 moved, 3 released, 4 wheel (key), 5 key, 6 letter (key), 7 left, 8 lost the keys, 9 he went to another program
+static HWND card; static std::vector<Did> did; static bool inside, held; static HCURSOR beam, hand, arrow; static int cursor_;
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto say = [&](int k, int key = 0) { did.push_back({k, GET_X_LPARAM(l), GET_Y_LPARAM(l), key}); };
     switch (m) {
@@ -259,10 +259,14 @@ int32_t rk_card_show(int32_t x, int32_t y, uint32_t keys) {
     SelectObject(dc, old); DeleteObject(dib); DeleteDC(dc); if (!ok) return 0;
     if (!IsWindowVisible(card)) ShowWindow(card, SW_SHOWNOACTIVATE); if (keys) { SetForegroundWindow(card); SetFocus(card); } return 1;
 }
-int32_t rk_card_hide(void) { if (card) { DestroyWindow(card); card = nullptr; } did.clear(); inside = false; return 1; }
+int32_t rk_card_hide(void) { if (card) { DestroyWindow(card); card = nullptr; } did.clear(); inside = held = false; return 1; }
 int32_t rk_card_cursor(int32_t which) { cursor_ = which; return 1; }
 /// What he did on it since the last time: four numbers each. How many.
-int32_t rk_card_events(int32_t *out, size_t n) { size_t k = did.size() < n / 4 ? did.size() : n / 4; memcpy(out, did.data(), k * sizeof(Did)); did.erase(did.begin(), did.begin() + k); return (int32_t)k; }
+int32_t rk_card_events(int32_t *out, size_t n) {
+    // The card, she and the windows they open are this program's: what he uses next that is not one of them ends the card.
+    // It counts from when he was here, and between two windows there is a moment with none in front.
+    if (HWND front = GetForegroundWindow()) { DWORD whose = 0; GetWindowThreadProcessId(front, &whose); bool ours = whose == GetCurrentProcessId(); if (held && !ours) did.push_back({9}); held = ours; }
+    size_t k = did.size() < n / 4 ? did.size() : n / 4; memcpy(out, did.data(), k * sizeof(Did)); did.erase(did.begin(), did.begin() + k); return (int32_t)k; }
 int64_t rk_card_paste(uint8_t *out, size_t n) {
     if (!OpenClipboard(card)) return 0; size_t k = 0; if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) { if (auto p = (const wchar_t *)GlobalLock(h)) { std::string s = narrow(p); k = s.size() < n ? s.size() : 0; memcpy(out, s.data(), k); GlobalUnlock(h); } } CloseClipboard(); return (int64_t)k;
 }

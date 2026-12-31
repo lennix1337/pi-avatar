@@ -308,6 +308,7 @@ priv fn view_of(s: CardState) -> rika.ui.El {
         .child(rika.ui.text(status).style(BODY).color(rika.theme.MUTED).grows())
         .child(button("mode", if s.data.big { .Small } else { .Big }, false))
     if board.panel.len() > 0 { header = header.child(button("panel", .Panel, false)) }
+    header = header.child(button("close", .Cross, false))
 
     let card = rika.ui.col().w_full().most_h(CARD_HEIGHT - 2.0 * MARGIN).gives().padding(14.0).apart(10.0).radius(4.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
         .shadow(3.0, 10.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
@@ -439,6 +440,7 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
             }
             7 => { s.mouse = .None }
             8 => { s.has_keys = false }
+            9 => asked.push(.Close)
             _ => {}
         }
     }
@@ -462,6 +464,7 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
         "mode" => asked.push(.Big)
+        "close" => asked.push(.Close)
         "mic" => asked.push(.Mic)
         "halt" => asked.push(.Halt)
         "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
