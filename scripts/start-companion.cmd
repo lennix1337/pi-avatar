@@ -1,6 +1,6 @@
 @echo off
 rem Sobe a companheira: o pet (blood-pet) e o companion (cerebro Pi + voz real). Ctrl+C encerra os dois.
-rem Uso: scripts\start-companion.cmd [--text] [--model anthropic/claude-haiku-5-5] [--no-pet] [--doctor: so confere o ambiente, sem abrir o pet] [...flags do companion]
+rem Uso: scripts\start-companion.cmd [--text] [--model anthropic/haiku] [--no-pet] [--doctor: so confere o ambiente, sem abrir o pet] [...flags do companion]
 rem Sem microfone/voz instalada: --text conversa pelo teclado. Primeira vez: baixa as dependencias (uv) e compila o pet.
 setlocal
 set "ROOT=%~dp0.."

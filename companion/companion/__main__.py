@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", help="arquivo companion.json (padrão: %%APPDATA%%/pi-avatar/companion.json)")
     p.add_argument("--state-file", help="JSON do harness (ciRed, merged, workers, waitingOperator, idleMinutes)")
     p.add_argument("--port", type=int, help="porta TCP do servidor do pet (padrão 47800)")
-    p.add_argument("--model", help="modelo do Pi, ex.: anthropic/claude-haiku-5-5")
+    p.add_argument("--model", help="modelo do Pi, ex.: anthropic/haiku")
     p.add_argument("--name", help="nome da companheira")
     p.add_argument("--profile-dir", help="pasta de perfil (config e memória); padrão %%APPDATA%%/pi-avatar")
     p.add_argument("--no-initiative", action="store_true", help="não fala sozinha")

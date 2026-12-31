@@ -20,7 +20,8 @@ QUOTA_ERROR = re.compile(r"\b429\b|rate.?limit|usage limit|quota", re.IGNORECASE
 SPARE_S = 600   # sem cota: por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
 DOWN_S = 120    # o mesmo, quando o provedor caiu ou travou
 FIRST_S = 8.0   # sem nem uma palavra até aqui, o provedor travou: o normal é perto de 1 s
-NO_THINKING = Path(__file__).with_name("sem-pensar.mjs")
+# `off` only lowers the effort in the newest models, which cannot turn thinking off.
+DIRECT = "Responda direto, sem pensar antes."
 
 
 class LLMError(RuntimeError):
@@ -72,14 +73,12 @@ class PiRpcLLM(LLM):
     def argv(self) -> list[str]:
         self._tmp.mkdir(parents=True, exist_ok=True)
         prompt_file = self._tmp / "persona.md"
-        prompt_file.write_text(self.system_prompt, encoding="utf-8")
+        prompt_file.write_text(f"{self.system_prompt}\n{DIRECT}" if self.thinking == "off" else self.system_prompt, encoding="utf-8")
         base = list(self.command) if isinstance(self.command, list) else [shutil.which(self.command) or self.command]
         args = [*base, "--mode", "rpc", "--no-session", "--no-tools", "--no-extensions", "--no-skills",
                 "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--offline",
                 "--model", self._in_use, "--thinking", self.thinking,
                 "--system-prompt", str(prompt_file)]
-        if self.thinking == "off":
-            args += ["--extension", str(NO_THINKING)]
         return args
 
     async def start(self) -> None:
