@@ -28,7 +28,7 @@ export const GAITS = {
   skip: { ...WALK, seconds: 0.9, stride: 1.12, contacts: [{ at: 0, long: 0.17, s: 0 }, { at: 0.31, long: 0.26, s: 0.2, lift: 0.055 }], strike: 6, push: 52, lift: 0.14, kick: 0.7, drop: 0.018, height: [[0, -0.012], [0.07, -0.03], [0.17, 0.05], [0.24, 0.078], [0.31, 0.02], [0.38, -0.02]], sway: 0.016, list: 5, twist: 7, counter: 9, trunk: 4, head: -5, nod: 3, tilt: 6, arms: [38, 2, 24, 34, 18, 0.08], hands: "soft", emotion: "excited", start: 1.1 },
   tiptoe: { ...WALK, seconds: 1.5, stride: 0.56, duty: 0.66, mid: 0.42, strike: 0, push: 12, tip: 36, lift: 0.075, drop: 0.01, bounce: 0.008, sway: 0.026, list: 3, twist: 4, counter: 3, chest: -55, look: -64, trunk: 8, head: -3, nod: 1, tilt: 3, arms: [9, 12, 26, 52, 6, 0.1], shoulders: 7, hands: "soft", emotion: "embarrassed", start: 1.35, stop: 1.15 },
   // A light run: she lands on the ball, the heel kicks up behind, the knee drives forward and the other arm with it.
-  run: { ...WALK, seconds: 0.66, stride: 1.36, duty: 0.36, mid: 0.17, strike: -14, push: 55, lift: 0.29, kick: 0.55, roll: 0.15, drop: 0, height: [[0, -0.008], [0.18, -0.034], [0.32, 0], [0.43, 0.022]], sway: 0.01, list: 4, twist: 9, counter: 11, face: -16, chest: -28, look: -42, trunk: 23, head: 3, nod: 1.6, tilt: 2, arms: [42, -6, 17, 86, 14, 0.04], beat: -0.12, hands: "fist", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
+  run: { ...WALK, seconds: 0.66, stride: 1.36, duty: 0.36, mid: 0.17, strike: -14, push: 55, lift: 0.29, kick: 0.55, roll: 0.15, drop: 0, height: [[0, -0.008], [0.18, -0.034], [0.32, 0], [0.43, 0.036]], sway: 0.01, list: 4, twist: 9, counter: 11, face: -16, chest: -28, look: -42, trunk: 23, head: 3, nod: 1.6, tilt: 2, arms: [42, -6, 17, 86, 14, 0.04], beat: -0.12, hands: "fist", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
   drag: { ...WALK, seconds: 1.7, stride: 0.54, duty: 0.7, mid: 0.42, lane: 0.045, strike: 3, push: 24, lift: 0.012, drop: 0.024, bounce: 0.008, sway: 0.032, list: 5, twist: 5, counter: 3, chest: -48, look: -56, trunk: 12, head: 11, nod: 3, tilt: 7, arms: [11, 9, 8, 8, 6, 0.16], shoulders: -4, emotion: "bored", start: 1.5, stop: 1.3 },
   firm: { ...WALK, seconds: 1, stride: 1.16, duty: 0.6, strike: 24, push: 52, bounce: 0.01, sway: 0.014, list: 3.2, twist: 7, counter: 9, face: -26, chest: -42, look: -50, trunk: 7, head: -2, nod: 0.8, tilt: 0.6, arms: [31, -3, 15, 34, 16, 0.05], hands: "fist", emotion: "serious" },
 };
@@ -181,7 +181,9 @@ function stop(g, still) {
   const times = Array.from({ length: N }, (_, i) => mix(0.52 * T, g.stop, i / (N - 1))), goal = { left: still.place("left"), right: still.place("right") };
   plan.right = plan.right.filter((c) => c.a < 0);
   let s = lands; for (let i = 0; i < N - 2; i += 1) s += g.stride * 0.5 * mix(0.8, 0.45, i / N);
-  const finish = s - 0.04, set = (side, a, b, more) => ({ a, b, s: finish + goal[side].s, x: goal[side].x, yaw: goal[side].yaw, strike: g.strike * 0.3, push: 0, tip: 0, lift: g.lift * 0.5, kick: g.kick, in: 0.12, out: 0.2, ...more });
+  // She loses her speed little by little, over ground enough for it, and never comes back from where she got to.
+  const pace = g.stride / T, finish = max(s - 0.04, min(pace * g.stop / 2.6, lands + 0.34 * g.stride)), fade = max(1, (pace * g.stop) / finish - 1);
+  const set = (side, a, b, more) => ({ a, b, s: finish + goal[side].s, x: goal[side].x, yaw: goal[side].yaw, strike: g.strike * 0.3, push: 0, tip: 0, lift: min(g.lift * 0.5, 0.035), kick: g.kick, in: 0.12, out: 0.2, ...more });
   let from = lands; const land = [];
   for (let i = 0; i < N; i += 1) {
     const side = i % 2 ? "left" : "right";
@@ -190,9 +192,9 @@ function stop(g, still) {
     plan[side].push(make(times[i], times[i + 1] - times[i] + max(0.02, hold * T), from, side, { strike: g.strike * 0.6, push: g.push * 0.6 }));
   }
   leaveInTime(plan, 0.26 * min(1, T + 0.2));
-  const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], ...times.slice(0, -1).map((t, i) => [t, mix(land[i] - lands * 0.5, finish, i === N - 2 ? 0.55 : 0.1)]), [g.stop, finish - 0.004], [g.stop + 0.12, finish], [99, finish]]);
+  const root = (t) => (t <= 0 ? pace * t : finish * (1 - (1 - min(1, t / g.stop)) ** (fade + 1)));
   const f = M.curve([[-T, -1], [0, 0], [0.08 * T, 0.08], ...times.map((t, i) => [t, 0.5 * (i + 1)]), [end + 1, 0.5 * N + 0.12]]), turn = times[N - 2];
-  const at = (t) => ({ root: root(t), f: f(t), k: 1 - smooth((t - 0.12 * T) / (g.stop - 0.05)), idle: smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.55 - late) / (g.stop - turn * 0.55 + 0.12))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14), lean: -(3 + g.trunk * 0.5) * gauss(t - turn, 0.24) * smooth(t / times[0]) });
+  const at = (t) => ({ root: root(t), f: f(t), k: 1 - smooth((t - 0.12 * T) / (g.stop - 0.05)), idle: smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.8 - late) / (g.stop - turn * 0.8 + 0.2))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14), lean: -(3 + g.trunk * 0.5) * gauss(t - turn, 0.24) * smooth(t / times[0]) });
   return perform(end, false, plan, at, g, (t) => still.at(t - end));
 }
 
