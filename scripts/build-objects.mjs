@@ -22,11 +22,11 @@ const PLACES = {
   dial: [1024, 256, 256, 256], bloodDial: [1280, 256, 256, 256], card: [1536, 256, 192, 256], bloodCard: [1728, 256, 192, 256],
   phone: [1024, 512, 192, 384], bloodPhone: [1216, 512, 192, 384], ear: [1408, 512, 128, 128], bloodEar: [1536, 512, 128, 128],
   coin: [1664, 512, 128, 128], bloodCoin: [1792, 512, 128, 128], lid: [1408, 640, 256, 256], bloodLid: [1664, 640, 256, 256],
-  wood: [1024, 896, 512, 128], darkWood: [1536, 896, 512, 128],
+  wood: [1024, 896, 512, 128], darkWood: [1536, 896, 512, 128], eye: [1920, 512, 128, 128], bloodEye: [1920, 640, 128, 128],
 };
 /** A place in a picture, both from 0 to 1. */
 const uvIn = (place, u, v) => { const [x, y, w, h] = PLACES[place]; return [(x + 0.5 + clamp(u) * (w - 1)) / SHEET[0], (y + 0.5 + clamp(v) * (h - 1)) / SHEET[1]]; };
-const FLATS = { porcelain: "#f2effa", gold: "#e6b95e", goldDeep: "#c8913f", lacquer: "#2c232c", silver: "#cfd8ee", silverDeep: "#9aa3c4", red: "#d01a34", violet: "#8272d2", violetDeep: "#4f418f", cream: "#f7f0de", white: "#ffffff", screen: "#232748", wine: "#6d0d1e", wood: "#c4935c", iron: "#4c4656" };
+const FLATS = { porcelain: "#f2effa", gold: "#e6b95e", goldDeep: "#c8913f", lacquer: "#2c232c", silver: "#cfd8ee", silverDeep: "#9aa3c4", red: "#d01a34", violet: "#8272d2", violetDeep: "#4f418f", cream: "#f7f0de", white: "#ffffff", screen: "#232748", wine: "#6d0d1e", wood: "#c4935c", iron: "#4c4656", woodTop: "#e2b984", woodSide: "#8f6038", darkTop: "#6d434c", darkSide: "#2b161b" };
 const flat = (name) => { const i = Object.keys(FLATS).indexOf(name); return [(768 + 16 * (i % 16) + 8) / SHEET[0], (896 + 16 * Math.floor(i / 16) + 8) / SHEET[1]]; };
 const paint = (pictures) => {
   const art = Object.entries(pictures).map(([name, content]) => { const [x, y, w, h] = PLACES[name]; return `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${content}</svg>`; }).join("");
@@ -169,7 +169,7 @@ function porcelain() {
 }
 function blackCup() {
   const c = CUPS.blood_cup;
-  const parts = cup("blood_cup", { wallOf: (y) => (y < -0.022 ? "silver" : "lacquer"), rim: { material: "silver", wide: 0.0008, uv: flat("silver") }, outPlace: "bloodOut", inPlace: "bloodIn" });
+  const parts = cup("blood_cup", { wallOf: (y) => (y < -0.022 ? "silver" : "lacquer"), rim: { material: "silver", wide: 0.0017, uv: flat("silver") }, outPlace: "bloodOut", inPlace: "bloodIn" });
   parts.push(["silver", rod(handlePath(c), swell(c.tube), flat("silver"))]);
   // A thorn of silver where the handle turns, and a knot where the stem begins.
   parts.push(["silver", rod([[-0.0128, -0.0014, 0], [-0.0165, -0.0028, 0], [-0.0196, -0.0058, 0], [-0.0212, -0.0098, 0]], (t) => 0.0027 * (1 - t) + 0.0002, flat("silver"), 8)]);
@@ -184,10 +184,11 @@ const TOP = [[0.0638, 0.0134], [0.0626, 0.0141], [0.05, 0.0087], [0.033, 0.0051]
 const topView = (place) => (x, _, z) => uvIn(place, 0.5 + x / 0.129, 0.5 + z / 0.129);
 /** Eight sides, a corner to each side of the front. */
 const octagon = (a) => cos(PI / 8) / cos((((a % (PI / 4)) + PI / 4) % (PI / 4)) - PI / 8);
-function saucer(name, { material, rim, place, spread }) {
+function saucer(name, { material, rim, place, spread, under = material }) {
   const around = 64;
   return [
-    [material, joined([lathe(fine(UNDER, 2), { around, spread, uv: () => flat(material) }), lathe(fine(TOP, 2), { around, spread, uv: topView(place) })])],
+    [under, lathe(fine(UNDER, 2), { around, spread, uv: () => flat(under === "silver" ? "silver" : material) })],
+    [material, lathe(fine(TOP, 2), { around, spread, uv: topView(place) })],
     [rim.material, rod(ring(0.0633, 0.01385, { spread, steps: around }), () => rim.wide, rim.uv, 8)],
     [rim.material, rod(ring(0.033, 0.00035, { spread, steps: around }), () => 0.0007, rim.uv, 6)],
   ];
@@ -221,7 +222,10 @@ function otherPictures() {
   const ticks = (n, from, to, colour, wide) => Array.from({ length: n }, (_, i) => { const a = (i / n) * TAU; return stroke(`M${128 + from * sin(a)} ${128 - from * cos(a)}L${128 + to * sin(a)} ${128 - to * cos(a)}`, colour, i % (n / 4) ? wide : wide * 1.8); }).join("");
   const clock = (ground, ink, hand, mark) => `${fill(256, 256, ground)}<circle cx="128" cy="128" r="116" fill="none" stroke="${ink}" stroke-width="5"/>${ticks(12, 90, 108, ink, 7)}${stroke("M128 128L90 96", hand, 13)}${stroke("M128 128L150 56", hand, 9)}${dotAt(128, 128, 11, mark)}`;
   const lines = (w, y, n, gap, colour) => Array.from({ length: n }, (_, i) => stroke(`M${w * 0.16} ${y + i * gap}L${w * (i % 3 === 2 ? 0.6 : 0.84)} ${y + i * gap}`, colour, 7)).join("");
+  // An anime eye on her skin: brow, heavy upper lash, the iris darker above, two lights in it.
+  const eye = (top, low, lash) => `${fill(128, 128, "#ffe2d6")}<path d="M18 70Q34 38 70 40Q102 42 112 66Q96 96 64 96Q32 94 18 70Z" fill="#ffffff"/><clipPath id="c${low.slice(1)}"><path d="M18 70Q34 38 70 40Q102 42 112 66Q96 96 64 96Q32 94 18 70Z"/></clipPath><g clip-path="url(#c${low.slice(1)})"><ellipse cx="66" cy="68" rx="27" ry="31" fill="${top}"/><ellipse cx="66" cy="80" rx="23" ry="18" fill="${low}"/><ellipse cx="66" cy="66" rx="10" ry="13" fill="#22102c"/>${dotAt(55, 56, 8, "#ffffff")}${dotAt(78, 84, 4.5, "#ffffff")}</g>${stroke("M14 68Q34 34 72 36Q104 38 116 66", lash, 9)}${stroke("M110 58L121 50", lash, 5)}${stroke("M42 96Q64 102 88 94", lash, 2.5)}${stroke("M26 26Q60 12 100 22", "#8c7590", 3.5)}`;
   return {
+    eye: eye("#4a2e96", "#9a80f0", "#3b2a55"), bloodEye: eye("#7a0716", "#f0435a", "#241018"),
     cover: `${fill(384, 256, F.violet)}${frame(384, 256, 20, F.gold, 9)}${frame(384, 256, 36, F.goldDeep, 3)}${snow(192, 128, 62, "#fbf9ff", F.gold)}`,
     bloodCover: `${fill(384, 256, F.lacquer)}${frame(384, 256, 20, F.silver, 8)}${stroke("M60 60L96 96M324 60L288 96M60 196L96 160M324 196L288 160", F.silverDeep, 6)}<circle cx="192" cy="128" r="62" fill="none" stroke="${F.silver}" stroke-width="7"/>${drop(192, 126, 32, F.red, "#ffc0c8")}`,
     page: `${fill(256, 256, F.cream)}${lines(256, 46, 8, 24, "#8d82a8")}`,
@@ -256,11 +260,12 @@ function pictures() {
   const black = "#2c232c";
   const blackOut = [
     `<rect width="1024" height="256" fill="${black}"/>`,
-    rect(b(0.0052), b(0.0075) - b(0.0052), FLATS.red), rect(b(0.0008), 2, FLATS.red),
+    // Black, wine over its foot and a broad light lip, so that it reads against her black dress. Here the foot is at 0 and the lip at 256.
+    rect(0, b(-0.0222), FLATS.silver), rect(b(-0.0358), b(-0.0332) - b(-0.0358), FLATS.silverDeep), rect(b(-0.0222), 62, "#8c1830"), rect(b(-0.0222) + 62, 4, FLATS.silver),
+    rect(190, 66, "#e8ebfa"), rect(178, 12, FLATS.red),
     // One drop hangs from the line.
-    `<path d="M${turned(68)} ${b(0.0052)}C${turned(68) + 3} ${b(0.001)} ${turned(68) + 14} ${b(-0.0045)} ${turned(68)} ${b(-0.0065)}C${turned(68) - 14} ${b(-0.0045)} ${turned(68) - 3} ${b(0.001)} ${turned(68)} ${b(0.0052)}Z" fill="${FLATS.red}"/>`, dotAt(turned(68) - 3.5, b(-0.0038), 3, "#ffb0ba"),
-    rect(0, b(-0.0222), FLATS.silver), rect(b(-0.0358), b(-0.0332) - b(-0.0358), FLATS.silverDeep),
-    stroke(`M${turned(34)} ${b(0.0036)}Q${turned(40)} ${b(-0.007)} ${turned(48)} ${b(-0.0125)}`, "#9a8fae", 9), dotAt(turned(56), b(-0.0148), 4, "#9a8fae"),
+    `<path d="M${turned(68)} 180C${turned(68) + 3} 165 ${turned(68) + 14} 150 ${turned(68)} 142C${turned(68) - 14} 150 ${turned(68) - 3} 165 ${turned(68)} 180Z" fill="${FLATS.red}"/>`, dotAt(turned(68) - 3.5, 153, 3, "#ffb0ba"),
+    stroke(`M${turned(34)} 222Q${turned(40)} 160 ${turned(48)} 138`, "#ffffff", 9), dotAt(turned(56), 132, 4, "#ffffff"),
     stroke(`M${turned(34)} ${b(-0.033)}L${turned(34)} ${b(-0.0382)}`, "#ffffff", 14),
   ].join("");
   const teaArt = (body, edge, light, spark) => `<rect width="128" height="128" fill="${edge}"/><circle cx="64" cy="64" r="57" fill="${body}"/><path d="M24 72Q34 108 74 110Q44 96 40 66Z" fill="${light}"/><ellipse cx="84" cy="42" rx="10" ry="5" transform="rotate(30 84 42)" fill="${spark}"/><circle cx="96" cy="58" r="3" fill="${spark}"/>`;
@@ -269,9 +274,9 @@ function pictures() {
     cupOut: porcelainOut,
     cupIn: `<rect width="1024" height="128" fill="#ece8f7"/><rect y="0" width="1024" height="7" fill="#e6b95e"/><rect y="20" width="1024" height="3" fill="#8f7fd4"/>`,
     bloodOut: blackOut,
-    bloodIn: `<rect width="1024" height="128" fill="#251a22"/><rect y="17" width="1024" height="5" fill="${FLATS.red}"/>`,
+    bloodIn: `<rect width="1024" height="128" fill="#efe6ee"/><rect y="17" width="1024" height="6" fill="${FLATS.red}"/>`,
     saucer: `<rect width="256" height="256" fill="${FLATS.porcelain}"/>${circle(0.0545, "#8f7fd4", 17)}${circle(0.0598, FLATS.goldDeep, 3)}${circle(0.0492, FLATS.goldDeep, 3)}${Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * TAU; return dotAt(128 + 0.0545 * 1984 * cos(a), 128 + 0.0545 * 1984 * sin(a), 3.5, "#f6f2ff"); }).join("")}${circle(0.026, FLATS.goldDeep, 3)}`,
-    bloodSaucer: `<rect width="256" height="256" fill="${black}"/><g fill="none" stroke="${FLATS.red}" stroke-width="5">${`<path d="M${Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * TAU - PI / 2, r = 0.054 * 1984; return `${128 + r * cos(a)} ${128 + r * sin(a)}`; }).join("L")}Z"/>`}</g>${circle(0.027, FLATS.silverDeep, 3)}`,
+    bloodSaucer: `<rect width="256" height="256" fill="${black}"/>${circle(0.059, "#e8ebfa", 26)}${circle(0.044, "#7c1428", 34)}<g fill="none" stroke="${FLATS.red}" stroke-width="5">${`<path d="M${Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * TAU - PI / 2, r = 0.054 * 1984; return `${128 + r * cos(a)} ${128 + r * sin(a)}`; }).join("L")}Z"/>`}</g>${circle(0.027, FLATS.silverDeep, 3)}`,
     ...otherPictures(),
     tea: teaArt("#c4713a", "#8a431f", "#eba45c", "#fff0d2"),
     bloodTea: teaArt("#8e0f26", "#4a0512", "#c4223a", "#ffc4ca"),
@@ -391,9 +396,9 @@ function bloodGift() {
 }
 /** A small chest of pale wood with gold at its corners. */
 function chest() {
-  const [w, h, d] = [0.25, 0.15, 0.15];
+  const [w, h, d] = [0.24, 0.12, 0.17];
   return [
-    ["porcelain", block([w, h, d], 0.008, () => "wood")],
+    ["porcelain", block([w, h, d], 0.008, (a) => (a === 2 ? "wood" : flat(a === 1 ? "woodTop" : "woodSide")))],
     ...[1, -1].map((s) => ["gold", move(block([0.017, h + 0.004, d + 0.004], 0.003, solid("gold")), [s * 0.078, 0, 0])]),
     ...[1, -1].flatMap((x) => [1, -1].flatMap((y) => [1, -1].map((z) => ["gold", move(block([0.026, 0.026, 0.026], 0.005, solid("gold")), [x * (w / 2 - 0.009), y * (h / 2 - 0.009), z * (d / 2 - 0.009)])]))),
     ["gold", move(block([w + 0.004, 0.008, d + 0.004], 0.002, solid("goldDeep")), [0, 0.032, 0])],
@@ -402,10 +407,10 @@ function chest() {
 }
 /** A dark coffer with a round lid and bands of iron. */
 function coffer() {
-  const [w, h, d] = [0.24, 0.11, 0.14];
+  const [w, h, d] = [0.23, 0.11, 0.16];
   const lid = (long, r, colour) => move(lathe([[0.0001, -long / 2], [r - 0.004, -long / 2], [r, -long / 2 + 0.004], [r, long / 2 - 0.004], [r - 0.004, long / 2], [0.0001, long / 2]], { uv: (x, y) => (colour ? flat(colour) : uvIn("darkWood", 0.5 + y / long, 0.5 + x / (3 * r))) }), [0, 0, 0], [0, 0, -90]);
   return [
-    ["lacquer", move(block([w, h, d], 0.006, () => "darkWood"), [0, -0.022, 0])],
+    ["lacquer", move(block([w, h, d], 0.006, (a) => (a === 2 ? "darkWood" : flat(a === 1 ? "darkTop" : "darkSide"))), [0, -0.022, 0])],
     ["lacquer", move(lid(w, d / 2 - 0.002), [0, 0.033, 0])],
     ...[1, -1, 0].flatMap((s) => [["silver", move(lid(0.012, d / 2 + 0.001, "silverDeep"), [s * 0.094, 0.033, 0])], ["silver", move(block([0.012, h + 0.003, d + 0.003], 0.002, solid("silverDeep")), [s * 0.094, -0.022, 0])]]),
     ["silver", move(block([w + 0.004, 0.01, d + 0.004], 0.002, solid("silver")), [0, 0.033, 0])],
@@ -478,17 +483,21 @@ function prism(outline, thick, place, colour) {
   return joined([cap(t), cap(-t), wall]);
 }
 /** A reading glass: the glass itself is only its light. The origin is in the middle of the glass. */
-function lens({ metal, handle, handleColour, spread, spikes }) {
+function lens({ metal, handle, handleColour, spread, spikes, eye }) {
   const circle = ring(0.047, 0, { spread, steps: 48 }).map(([x, , z]) => [x, z, 0]);
   return [
     [metal, rod(circle, () => 0.0052, flat(metal), 10)], [metal, rod(circle.map(([x, y]) => [x * 1.13, y * 1.13, 0]), () => 0.0016, flat(metal), 6)],
-    ["ink", glint(0.036, 108, 162, 0.0017)], ["ink", glint(0.036, 172, 188, 0.0014)], ["ink", glint(0.034, -48, -24, 0.0012)],
+    // Her eye as the glass makes it: drawn, much larger than it is.
+    ...moved(slab(0.045, 0.0016, { face: eye, back: flat("porcelain"), rim: { material: "ink" } }), [0, 0, -0.001]).map(([, part]) => ["ink", part]),
+    ["ink", glint(0.036, 108, 162, 0.0017, 0.002)], ["ink", glint(0.036, 172, 188, 0.0014, 0.002)], ["ink", glint(0.034, -48, -24, 0.0012, 0.002)],
     [metal, rod([[0, -0.05, 0], [0, -0.058, 0], [0, -0.066, 0]], () => 0.0072, flat(metal), 10)],
     [handle, rod([[0, -0.067, 0], [0, -0.103, 0], [0, -0.142, 0]], (t) => 0.0064 + 0.0014 * sin(PI * t), flat(handleColour), 12)],
     [metal, rod([[0, -0.142, 0], [0, -0.148, 0], [0, -0.154, 0]], (t) => 0.0078 - 0.004 * t, flat(metal), 10)],
     ...(spikes ? [1, -1].map((s) => [metal, rod([[s * 0.008, -0.062, 0], [s * 0.02, -0.058, 0], [s * 0.029, -0.047, 0]], (t) => 0.0042 * (1 - t) + 0.0003, flat(metal), 8)]) : []),
   ];
 }
+/** The point at `t`, 0 to 1, of a line through `points`. */
+const along = (points, t) => { const i = min(points.length - 2, Math.floor(t * (points.length - 1))), k = t * (points.length - 1) - i; return points[i].map((v, c) => lerp(v, points[i + 1][c], k)); };
 /** A pocket watch, open, its chain below; +z is its face. */
 function watch({ metal, face, inside, spread }) {
   return [
@@ -496,7 +505,8 @@ function watch({ metal, face, inside, spread }) {
     [metal, move(rod(ring(0.031, 0, { spread, steps: 48 }), () => 0.0032, flat(metal), 8), [0, 0, 0.0045], [90, 0, 0])],
     [metal, rod([[0, 0.032, 0], [0, 0.038, 0], [0, 0.043, 0]], () => 0.0045, flat(metal), 8)],
     [metal, move(rod(ring(0.0075, 0, { steps: 20 }), () => 0.0014, flat(metal), 6), [0, 0.05, 0], [90, 0, 0])],
-    [metal, rod([[0.006, 0.052, 0], [0.028, 0.05, -0.004], [0.042, 0.026, -0.008], [0.047, -0.012, -0.01], [0.04, -0.05, -0.012]], () => 0.0012, flat(metal), 6)],
+    // The chain, link by link, over the side of her palm and down.
+    [metal, rod(Array.from({ length: 41 }, (_, i) => along([[0.006, 0.053, 0], [0.038, 0.048, -0.004], [0.052, 0.018, -0.012], [0.056, -0.022, -0.026], [0.056, -0.05, -0.052], [0.054, -0.062, -0.09]], i / 40)), (t) => 0.0008 + 0.0013 * Math.abs(sin(t * PI * 20)), flat(metal), 6)],
     // The lid, swung open to the far side of her thumb.
     ...moved(slab(0.031, 0.005, { face: inside, back: flat(metal), rim: { material: metal }, spread }), [-0.057, 0.004, 0.006], [0, 36, 0]),
   ];
@@ -508,6 +518,8 @@ const card = (place, colour, edge) => [
 ];
 /** A stack of them. */
 const deck = (place, colour, edge) => [
+  // The cards under the top one stick out in steps, so that the stack shows from the front.
+  ...[1, 2, 3].flatMap((k) => moved(card(place, colour, edge), [k * 0.0055, k * 0.0035, -0.004 - k * 0.0032], [0, 0, -k * 2.5])),
   ["porcelain", block([0.078, 0.108, 0.017], 0.0022, (a, s) => (a === 2 && s === 1 ? place : flat(a === 2 ? colour : "cream")))],
   ...[-0.006, 0, 0.006].map((z) => [edge === "gold" ? "gold" : "silver", rod([[-0.0395, -0.0545, z], [0, -0.0547, z], [0.0395, -0.0545, z]], () => 0.0007, flat(edge), 6)]),
 ];
@@ -520,14 +532,14 @@ const coin = (place, metal) => {
 write(path.join(MODELS, "objects.glb"), {
   cup: porcelain(), blood_cup: blackCup(),
   saucer: saucer("saucer", { material: "porcelain", rim: { material: "gold", wide: 0.0011, uv: flat("gold") }, place: "saucer" }),
-  blood_saucer: saucer("blood_saucer", { material: "lacquer", rim: { material: "silver", wide: 0.0014, uv: flat("silver") }, place: "bloodSaucer", spread: octagon }),
+  blood_saucer: saucer("blood_saucer", { material: "lacquer", rim: { material: "silver", wide: 0.0034, uv: flat("silver") }, place: "bloodSaucer", spread: octagon, under: "silver" }),
   headphones: headphones(), blood_headphones: bloodHeadphones(),
   book: book({ cover: "cloth", coverColour: "violet", edge: "gold", corners: "gold", place: "cover", wide: 0.092, high: 0.124, thick: 0.009 }),
   blood_book: book({ cover: "lacquer", coverColour: "lacquer", edge: "silver", corners: "silver", place: "bloodCover", wide: 0.084, high: 0.136, thick: 0.015 }),
   gift: gift(), blood_gift: bloodGift(), crate: chest(), blood_crate: coffer(),
   notebook: notebook({ cover: "cloth", colour: "violet", edge: "gold", clasp: "gold", line: "gold" }), blood_notebook: notebook({ cover: "lacquer", colour: "lacquer", edge: "silver", clasp: "silver", line: "red" }),
   pen: pen(), blood_pen: quill(), phone: phone(), blood_phone: bloodPhone(),
-  lens: lens({ metal: "gold", handle: "porcelain", handleColour: "porcelain" }), blood_lens: lens({ metal: "silver", handle: "lacquer", handleColour: "lacquer", spread: octagon, spikes: true }),
+  lens: lens({ metal: "gold", handle: "porcelain", handleColour: "porcelain", eye: "eye" }), blood_lens: lens({ metal: "silver", handle: "lacquer", handleColour: "lacquer", spread: octagon, spikes: true, eye: "bloodEye" }),
   watch: watch({ metal: "gold", face: "dial", inside: "ear" }), blood_watch: watch({ metal: "silver", face: "bloodDial", inside: "bloodEar", spread: octagon }),
   card: card("card", "porcelain", "gold"), blood_card: card("bloodCard", "lacquer", "silver"),
   deck: deck("card", "porcelain", "gold"), blood_deck: deck("bloodCard", "lacquer", "silver"),
