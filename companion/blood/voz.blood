@@ -18,12 +18,30 @@ priv const MIN_PIECE: u64 = 24           // a piece shorter than this sounds cho
 priv const MAX_IMAGE: u64 = 3_145_728
 priv const MAX_TEXT: u64 = 4000
 priv const LOAD_S: f64 = 20.0
+priv const MIC_QUEUE_CAP: u64 = 64
+
+/// Raw microphone payload enqueued by a body reader for its per-body worker.
+pub struct MicChunk { rate: u64, pcm: str, to_her: bool }
+/// Receiver side of a per-body bounded microphone channel, owned by `mic_worker`.
+pub struct MicInbox { rx: std.sync.Channel<MicChunk> }
+/// Sender side of a per-body bounded microphone channel, owned by `serve_pet` / `serve_panel`.
+pub struct MicSender { tx: std.sync.Sink<MicChunk> }
+pub fn MicSender.push(sender: MicSender, move chunk: MicChunk) -> bool { sender.tx.try_send(move chunk).is_ok() }
+pub fn MicSender.close(move sender: MicSender) {
+    let MicSender { tx } = move sender
+    std.sync.Sink.close(tx)
+    std.sync.Sink.release(move tx)
+}
+pub fn MicInbox.release(move inbox: MicInbox) {
+    let MicInbox { rx } = move inbox
+    std.sync.Channel.release(move rx)
+}
 
 /// What he said, already in text. `image`: the JPEG he showed with it.
 pub struct Utterance { text: str, image: str = "" }
 /// A body's open microphone: frames of 32 ms → speech. `note`: the highest score of the name in this line, and when. `named`: in this line, he has already called her. `checked`: the transcription of this line's start was already asked for. `over`: this line started on top of hers.
 pub struct Mic {
-    body: u64, vad: Option<Vad>, ear: Option<Ear>, segmenter: Segmenter, note: Option<(f64, f64)> = .None, note_at: f64 = 0.0, rest: Vec<f32> = [], clock: f64 = 0.0
+    body: u64, worker: u64 = 0, segmenter: Segmenter, note: Option<(f64, f64)> = .None, note_at: f64 = 0.0, clock: f64 = 0.0
     to_her: bool = false, early: u64 = 0, named: bool = false, checked: bool = false, over: bool = false, patience: f64 = 450.0
 }
 /// A line of hers: who plays it, who makes it, and the pieces that are ready. `asked`: it already joined the natural voice's queue.
@@ -74,81 +92,118 @@ fn S.voice_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
         _ => ()
     }
 }
-/// Decodes, resamples and runs VAD/name-ear outside the global lock.
-pub fn mic_hears(a: App, st: view Shared<Mutex<S>>, id: u64, msg: J) needs { World } {
-    let .Some(vad_model) = a.vad else { return }
-    let rate = (msg.num("rate") ?? MIC_SR.to_f64()).to_i64()
-    if rate < 8000 || rate > 96_000 { return }
-    let raw = std.enc.base64_decode_vec(bytes_of(msg.text("pcm")), .Standard) catch { _ => return }
-    let audio: Vec<f32> = Vec.with_capacity(raw.len() / 2)
-    for i in 0..raw.len() / 2 { audio.push((raw[2 * i].to_u16() | (raw[2 * i + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0f32) }
-    let samples = resample(audio, rate.to_u64(), MIC_SR)
-    let to_her = msg.yes("to_her")
-    let prep = locked(a, st) { mut s =>
-        if s.peer(id) is .None { return Option<(Vad, Option<Ear>, Vec<f32>, Option<Vec<f64>>, f64)>.None }
-        if s.mic_at(id) is .None { s.voice.mics.push(Mic { body: id, vad: .Some(Vad.new(vad_model)), ear: if a.by_sound { .Some(Ear.new()) } else { .None }, segmenter: Segmenter.new() }) }
-        let at = s.mic_at(id) ?? 0
-        s.voice.mics[at].to_her = to_her
-        let .Some(vad) = std.mem.replace(mut s.voice.mics[at].vad, .None) else { return .None }
-        let ear = std.mem.replace(mut s.voice.mics[at].ear, .None)
-        let rest = std.mem.take(mut s.voice.mics[at].rest)
-        let his: Option<Vec<f64>> = if s.name is .Some(n) { n.his.clone() } else { .None }
-        let threshold: f64 = if s.voice.speaks.len() > 0 { WHILE_SPEAKING } else { 0.5 }
-        .Some((vad, ear, rest, his, threshold))
-    }
-    let .Some((vad, ear, rest, his, threshold)) = prep else { return }
-    for v in samples { rest.push(v) }
-    let events: Vec<Turn> = []
-    let from: u64 = 0
-    while rest.len() - from >= FRAME {
-        let frame = rest.slice(from, from + FRAME)
-        from += FRAME
-        let odds = vad.odds(frame) catch { _ => 0.0 }
-        let talking = locked(a, st) { mut s =>
-            let .Some(at) = s.mic_at(id) else { return Option<bool>.None }
-            s.voice.mics[at].clock += FRAME.to_f64() / MIC_SR.to_f64()
-            let patience = s.voice.mics[at].patience
-            if s.voice.mics[at].segmenter.push(frame, odds, threshold, patience) is .Some(t) {
-                if t is .Start { s.voice.mics[at].note = .None }
-                events.push(t.clone())
-            }
-            .Some(s.voice.mics[at].segmenter.in_turn())
+/// Opens a per-body microphone worker and its bounded channel.
+pub fn mic_open(a: App, st: view Shared<Mutex<S>>, id: u64) -> Option<MicSender> needs { World } {
+    if a.vad is .None { return .None }
+    let rx: std.sync.Channel<MicChunk> = std.sync.Channel.new(MIC_QUEUE_CAP)
+    let tx = rx.sink()
+    let pending: Option<MicInbox> = .Some(MicInbox { rx: move rx })
+    let ok = locked(a, st) { mut s =>
+        if s.peer(id) is .None { return false }
+        if s.mic_at(id) is .Some(_) { s.mic_leaves(a, id) }
+        if std.mem.replace(mut pending, Option<MicInbox>.None) is .Some(inbox) {
+            let worker = s.spawn(.MicWorker(id, move inbox))
+            s.voice.mics.push(Mic { body: id, worker, segmenter: Segmenter.new() })
+            return true
         }
-        let .Some(in_turn) = talking else { return }
-        if a.net is .Some(net) { if std.mem.replace(mut ear, .None) is .Some(e) {
-            let seen = e.push(net, his, frame, in_turn) catch { _ => Option<(f64, f64)>.None }
-            ear = .Some(e)
-            if seen is .Some(n) { locked(a, st) { mut s => if s.mic_at(id) is .Some(at) {
-                let before = s.voice.mics[at].note ?? (-1.0e9, -1.0e9)
-                if std.num.max(n.0, n.1) > std.num.max(before.0, before.1) {
-                    s.voice.mics[at].note = .Some(n)
-                    s.voice.mics[at].note_at = s.voice.mics[at].clock
+        false
+    }
+    if move pending is .Some(inbox) { MicInbox.release(move inbox) }
+    if !ok {
+        let sender = MicSender { tx: move tx }
+        MicSender.close(move sender)
+        return .None
+    }
+    .Some(MicSender { tx: move tx })
+}
+/// Dedicated per-body microphone worker: owns Vad, Ear, rest, and clock outside `Mutex<S>`.
+fn mic_worker(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, move inbox: MicInbox) needs { World } {
+    let .Some(vad_model) = a.vad else {
+        MicInbox.release(move inbox)
+        return
+    }
+    let vad = Vad.new(vad_model)
+    let ear: Option<Ear> = if a.by_sound { .Some(Ear.new()) } else { .None }
+    let rest: Vec<f32> = []
+    let clock: f64 = 0.0
+    while true {
+        let got = try { Option<MicChunk>.Some(inbox.rx.recv()?) } catch { std.sync.ChannelClosed { .. } => Option<MicChunk>.None }
+        let .Some(chunk) = got else { break }
+        let raw = std.enc.base64_decode_vec(bytes_of(chunk.pcm), .Standard) catch { _ => continue }
+        let audio: Vec<f32> = Vec.with_capacity(raw.len() / 2)
+        for i in 0..raw.len() / 2 { audio.push((raw[2 * i].to_u16() | (raw[2 * i + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0f32) }
+        let samples = resample(audio, chunk.rate, MIC_SR)
+        for v in samples { rest.push(v) }
+        if rest.len() < FRAME {
+            locked(a, st) { mut s => if s.mic_at(id) is .Some(at) { if s.voice.mics[at].worker == me { s.voice.mics[at].to_her = chunk.to_her } } }
+            continue
+        }
+        let prep = locked(a, st) { mut s =>
+            let .Some(at) = s.mic_at(id) else { return Option<(Option<Vec<f64>>, f64)>.None }
+            if s.voice.mics[at].worker != me { return .None }
+            s.voice.mics[at].to_her = chunk.to_her
+            let his: Option<Vec<f64>> = if s.name is .Some(n) { n.his.clone() } else { .None }
+            let threshold: f64 = if s.voice.speaks.len() > 0 { WHILE_SPEAKING } else { 0.5 }
+            .Some((his, threshold))
+        }
+        let .Some((his, threshold)) = prep else { break }
+        let events: Vec<Turn> = []
+        let from: u64 = 0
+        let alive = true
+        while rest.len() - from >= FRAME {
+            let frame = rest.slice(from, from + FRAME)
+            from += FRAME
+            let odds = vad.odds(frame) catch { _ => 0.0 }
+            clock += FRAME.to_f64() / MIC_SR.to_f64()
+            let talking = locked(a, st) { mut s =>
+                let .Some(at) = s.mic_at(id) else { return Option<bool>.None }
+                if s.voice.mics[at].worker != me { return .None }
+                s.voice.mics[at].clock = clock
+                let patience = s.voice.mics[at].patience
+                if s.voice.mics[at].segmenter.push(frame, odds, threshold, patience) is .Some(t) {
+                    if t is .Start { s.voice.mics[at].note = .None }
+                    events.push(t.clone())
                 }
-            } } }
-        } }
-    }
-    let put_vad: Option<Vad> = .Some(vad)
-    let put_ear = ear
-    let put_rest = rest.slice(from, rest.len())
-    locked(a, st) { mut s =>
-        let .Some(at) = s.mic_at(id) else { return }
-        s.voice.mics[at].vad = std.mem.replace(mut put_vad, .None)
-        s.voice.mics[at].ear = std.mem.replace(mut put_ear, .None)
-        s.voice.mics[at].rest = std.mem.take(mut put_rest)
-        for t in events { s.mic_event(a, .Some(at), t, s.voice.mics[at].to_her) }
-        let m = s.voice.mics[at].clone_light()
-        if a.by_sound {
-            if !m.named && m.in_turn && name_heard(m.note) == 2 {
-                note("companion.remote", "o nome, pelo som: ${tenths((m.note ?? (0.0, 0.0)).0)} ${tenths((m.note ?? (0.0, 0.0)).1)}")
-                s.turn_to_him(a, at)
+                .Some(s.voice.mics[at].segmenter.in_turn())
             }
-        } else if !m.checked && !m.to_her && !s.in_talk(a) && s.voice.mics[at].segmenter.spoken(NAME_MS) {
-            s.voice.mics[at].checked = true
-            let order = s.order(EAR, .Hear(s.voice.mics[at].segmenter.frames.clone()))
-            let _ = s.spawn(.ByName(id, order))
+            let .Some(in_turn) = talking else {
+                alive = false
+                break
+            }
+            if a.net is .Some(net) { if std.mem.replace(mut ear, .None) is .Some(e) {
+                let seen = e.push(net, his, frame, in_turn) catch { _ => Option<(f64, f64)>.None }
+                ear = .Some(e)
+                if seen is .Some(n) { locked(a, st) { mut s => if s.mic_at(id) is .Some(at) { if s.voice.mics[at].worker == me {
+                    let before = s.voice.mics[at].note ?? (-1.0e9, -1.0e9)
+                    if std.num.max(n.0, n.1) > std.num.max(before.0, before.1) {
+                        s.voice.mics[at].note = .Some(n)
+                        s.voice.mics[at].note_at = clock
+                    }
+                } } } }
+            } }
         }
-        s.mic_ahead(at)
+        if !alive { break }
+        rest = rest.slice(from, rest.len())
+        locked(a, st) { mut s =>
+            let .Some(at) = s.mic_at(id) else { return }
+            if s.voice.mics[at].worker != me { return }
+            for t in events { s.mic_event(a, .Some(at), t, s.voice.mics[at].to_her) }
+            let m = s.voice.mics[at].clone_light()
+            if a.by_sound {
+                if !m.named && m.in_turn && name_heard(m.note) == 2 {
+                    note("companion.remote", "o nome, pelo som: ${tenths((m.note ?? (0.0, 0.0)).0)} ${tenths((m.note ?? (0.0, 0.0)).1)}")
+                    s.turn_to_him(a, at)
+                }
+            } else if !m.checked && !m.to_her && !s.in_talk(a) && s.voice.mics[at].segmenter.spoken(NAME_MS) {
+                s.voice.mics[at].checked = true
+                let order = s.order(EAR, .Hear(s.voice.mics[at].segmenter.frames.clone()))
+                let _ = s.spawn(.ByName(id, order))
+            }
+            s.mic_ahead(at)
+        }
     }
+    locked(a, st) { mut s => s.mic_leaves_worker(a, id, me) }
+    MicInbox.release(move inbox)
 }
 struct Glimpse { named: bool, checked: bool, to_her: bool, in_turn: bool, note: Option<(f64, f64)> }
 fn Mic.clone_light(m: Mic) -> Glimpse { Glimpse { named: m.named, checked: m.checked, to_her: m.to_her, in_turn: m.segmenter.in_turn(), note: m.note } }
@@ -190,6 +245,11 @@ fn judge(a: App, st: view Shared<Mutex<S>>, me: u64, body: u64, early: u64, orde
     while receive(a, st, me, order)? is .Some(m) { if m is .Odds(v) { odds = v } }
     let .Some(v) = odds else { return }
     locked(a, st) { mut s => if s.mic_at(body) is .Some(at) { if s.voice.mics[at].early == early && !s.lesson.on { s.voice.mics[at].patience = if v >= 0.5 { DONE_MS } else { THINKING_MS } } } }
+}
+fn S.mic_leaves_worker(mut s: S, a: App, id: u64, worker: u64) needs { World } {
+    let .Some(at) = s.mic_at(id) else { return }
+    if s.voice.mics[at].worker != worker { return }
+    s.mic_leaves(a, id)
 }
 fn S.mic_leaves(mut s: S, a: App, id: u64) needs { World } {
     let .Some(at) = s.mic_at(id) else { return }

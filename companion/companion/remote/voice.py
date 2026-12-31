@@ -20,7 +20,7 @@ from .bodies import Body, BodyServer
 from .follow import Follower
 from .lesson import DONE, FEWEST, FORGET, FORGOT, TEACH, WAIT_S, Lesson
 from .natural import RATE as NATURAL_RATE, NaturalVoice
-from .speech import FPS, FRAME, MIC_SR, OUT_RATE
+from .speech import FPS, FRAME, MIC_SR, OUT_RATE, SileroOnnx, models_dir
 from .wake import Ear, Name, Spoken
 
 log = logging.getLogger("companion.remote")
@@ -38,6 +38,7 @@ THINKING_MS = 1600          # parou no meio: ela espera ele achar a palavra
 MIN_PIECE = 24              # trecho menor que isto soa picado
 MAX_IMAGE = 3 << 20
 MAX_TEXT = 4000
+MIC_QUEUE_MAX = 64
 
 
 def pieces(text: str) -> list[str]:
@@ -54,7 +55,7 @@ def pieces(text: str) -> list[str]:
 class Mic:
     """O microfone aberto de um corpo: quadros de 32 ms → fala."""
 
-    def __init__(self, vad, ear: Ear | None = None):
+    def __init__(self, vad=None, ear: Ear | None = None):
         self.vad, self.ear = vad, ear
         self.note: tuple[float, float] | None = None     # a maior nota do nome nesta fala, e quando
         self.note_at = 0.0
@@ -91,6 +92,17 @@ class Mic:
         return segment.audio[max(0, end - int(1.2 * MIC_SR)):end + MIC_SR // 5]
 
 
+class _MicWorker:
+    """Fila limitada e executor dedicado (1 thread) por microfone aberto."""
+
+    def __init__(self, mic: Mic, queue: asyncio.Queue[tuple[int, str, bool] | None], pool: ThreadPoolExecutor):
+        self.mic = mic
+        self.queue = queue
+        self.pool = pool
+        self.task: asyncio.Task | None = None
+        self.closed = False
+
+
 class RemoteVoice(VoiceIO):
     def __init__(self, server: BodyServer, speech, make_vad, fillers: tuple[str, ...] = ("Oi.",), names: tuple[str, ...] = (), natural: NaturalVoice | None = None, name: Name | None = None, by_sound: bool = False):
         self.natural = natural
@@ -105,6 +117,8 @@ class RemoteVoice(VoiceIO):
         self.server, self.speech, self.make_vad = server, speech, make_vad
         self._heard: asyncio.Queue[Utterance] = asyncio.Queue()
         self._mics: dict[Body, Mic] = {}
+        self._mic_workers: dict[Body, _MicWorker] = {}
+        self._vad_session = None
         self._image: str | None = None
         self._speaking: set[asyncio.Task] = set()
         self._tasks: set[asyncio.Task] = set()
@@ -133,20 +147,34 @@ class RemoteVoice(VoiceIO):
         await asyncio.get_running_loop().run_in_executor(self._ear_pool, Follower("Oi, tudo bem?", NATURAL_RATE, FPS).mouth, hum)
 
     async def _warm(self) -> None:
-        await asyncio.get_running_loop().run_in_executor(self._mouth_pool, self.speech.warm, self.fillers)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._mouth_pool, self.speech.warm, self.fillers)
+        if self.make_vad is SileroOnnx and self._vad_session is None:
+            path = models_dir() / "silero_vad.onnx"
+            if path.exists():
+                try:
+                    self._vad_session = await loop.run_in_executor(self._turn_pool, SileroOnnx.load_session, path)
+                except Exception as exc:
+                    log.warning("sem aquecer o VAD (%s)", exc)
         log.info("voz pronta")
 
     async def close(self) -> None:
-        for task in self._tasks:
+        for task in list(self._tasks):
             task.cancel()
+        for worker in list(self._mic_workers.values()):
+            worker.closed = True
+            worker.pool.shutdown(wait=False, cancel_futures=True)
+        self._mic_workers.clear()
+        self._mics.clear()
         self._mouth_pool.shutdown(wait=False, cancel_futures=True)
         self._ear_pool.shutdown(wait=False, cancel_futures=True)
         self._turn_pool.shutdown(wait=False, cancel_futures=True)
 
-    def _spawn(self, coro) -> None:
+    def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._done)
+        return task
 
     def _done(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -179,6 +207,52 @@ class RemoteVoice(VoiceIO):
         if self._called.called(text, None) and mic.checked and not mic.named and mic.segmenter.in_turn:
             self._turn_to_him(mic)
 
+    def _new_vad(self):
+        if self.make_vad is SileroOnnx and self._vad_session is not None:
+            return SileroOnnx(session=self._vad_session)
+        return self.make_vad()
+
+    def _mic_step(self, mic: Mic, rate: int, pcm: str, threshold: float | None) -> list[tuple[str, object]]:
+        if mic.vad is None:
+            mic.vad = self._new_vad()
+        if self.by_sound and mic.ear is None:
+            mic.ear = Ear(self.name)
+        audio = np.frombuffer(base64.b64decode(pcm), "<i2").astype(np.float32) / 32768
+        return mic.push(resample(audio, rate, MIC_SR), threshold)
+
+    async def _mic_loop(self, body: Body, worker: _MicWorker) -> None:
+        mic = worker.mic
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                if worker.closed and worker.queue.empty():
+                    break
+                item = await worker.queue.get()
+                if item is None:
+                    break
+                rate, pcm, to_her = item
+                mic.to_her = to_her
+                threshold = WHILE_SPEAKING if self._speaking else None
+                try:
+                    events = await loop.run_in_executor(worker.pool, self._mic_step, mic, rate, pcm, threshold)
+                except Exception:
+                    log.exception("erro tratando mic")
+                    continue
+                self._events(body, events, mic.to_her, mic)
+                if self._mics.get(body) is mic:
+                    if self.by_sound:
+                        if not mic.named and mic.segmenter.in_turn and self.name.heard(mic.note) == 2:
+                            log.info("o nome, pelo som: %.1f %.1f", *mic.note)
+                            self._turn_to_him(mic)
+                    elif self.on_speech_start and not mic.checked and not mic.to_her and not self._in_talk and (said := mic.segmenter.spoken(NAME_MS)) is not None:
+                        mic.checked = True
+                        self._spawn(self._by_name(mic, said))
+                    self._ahead(mic)
+            if worker.closed:
+                self._events(body, mic.segmenter.flush(mic.clock), mic.to_her, None)
+        finally:
+            worker.pool.shutdown(wait=False, cancel_futures=True)
+
     def _on_body(self, body: Body, msg: dict) -> None:
         kind = msg["t"]
         if kind == "text" and isinstance(msg.get("text"), str) and msg["text"].strip():
@@ -189,18 +263,19 @@ class RemoteVoice(VoiceIO):
             rate = int(msg.get("rate", MIC_SR))
             if not 8000 <= rate <= 96000:
                 return
-            audio = np.frombuffer(base64.b64decode(msg.get("pcm", "")), "<i2").astype(np.float32) / 32768
-            mic = self._mics.get(body) or self._mics.setdefault(body, Mic(self.make_vad(), Ear(self.name) if self.by_sound else None))
-            mic.to_her = msg.get("to_her") is True
-            self._events(body, mic.push(resample(audio, rate, MIC_SR), WHILE_SPEAKING if self._speaking else None), mic.to_her)
-            if self.by_sound:
-                if not mic.named and mic.segmenter.in_turn and self.name.heard(mic.note) == 2:
-                    log.info("o nome, pelo som: %.1f %.1f", *mic.note)
-                    self._turn_to_him(mic)
-            elif self.on_speech_start and not mic.checked and not mic.to_her and not self._in_talk and (said := mic.segmenter.spoken(NAME_MS)) is not None:
-                mic.checked = True
-                self._spawn(self._by_name(mic, said))
-            self._ahead(mic)
+            worker = self._mic_workers.get(body)
+            if worker is None:
+                mic = Mic()
+                self._mics[body] = mic
+                queue: asyncio.Queue[tuple[int, str, bool] | None] = asyncio.Queue(maxsize=MIC_QUEUE_MAX)
+                pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mic")
+                worker = _MicWorker(mic, queue, pool)
+                self._mic_workers[body] = worker
+                worker.task = self._spawn(self._mic_loop(body, worker))
+            try:
+                worker.queue.put_nowait((rate, msg.get("pcm", ""), msg.get("to_her") is True))
+            except asyncio.QueueFull:
+                log.debug("fila do microfone cheia; descartando quadro")
         elif kind == "mic_off":
             self._on_leave(body)
 
@@ -228,11 +303,17 @@ class RemoteVoice(VoiceIO):
 
     def _on_leave(self, body: Body) -> None:
         mic = self._mics.pop(body, None)
-        if mic:
-            self._events(body, mic.segmenter.flush(mic.clock), mic.to_her)
+        worker = self._mic_workers.pop(body, None)
+        if worker is not None:
+            worker.closed = True
+            try:
+                worker.queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+        elif mic:
+            self._events(body, mic.segmenter.flush(mic.clock), mic.to_her, None)
 
-    def _events(self, body: Body, events: list[tuple[str, object]], to_her: bool) -> None:
-        mic = self._mics.get(body)
+    def _events(self, body: Body, events: list[tuple[str, object]], to_her: bool, mic: Mic | None = None) -> None:
         for kind, value in events:
             if self.teaching:
                 self._in_class(mic, kind, value)
@@ -246,7 +327,7 @@ class RemoteVoice(VoiceIO):
             elif kind == "drop":
                 self._nothing()
             elif kind == "end":
-                self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her, self._mics[body].early if body in self._mics else None, sound, mic.call(value) if mic else None))
+                self._spawn(self._transcribe(body, value.audio, time.monotonic(), to_her, mic.early if mic else None, sound, mic.call(value) if mic else None))
 
     @property
     def listening(self) -> bool:

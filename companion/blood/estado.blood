@@ -77,13 +77,16 @@ pub enum Door { Pet, Panel, Game }
 pub enum Job {
     Listen(str, i64, Door), Serve(Door, i32, str), Writer(u64, i32), SettleLater(f64), Decide(u64, J), ReadPi(u64, u64, Child)
     Ears, Turns, Throat, Mouth, Backup, Record, AskEdge(u64, str, str, str), Talking, Initiative, Board, Playing
-    ByName(u64, u64), Judge(u64, u64, u64), Transcribe(Said_), TakeCall(Vec<f32>, bool, u64), NoTake, KeepName(bool), Speak(Line), Make(u64, Line), Pause(f64)
+    ByName(u64, u64), Judge(u64, u64, u64), Transcribe(Said_), TakeCall(Vec<f32>, bool, u64), NoTake, KeepName(bool), Speak(Line), Make(u64, Line), Pause(f64), MicWorker(u64, MicInbox)
     Turn(Start), Begin(Start), Answer(Utterance), Write(str, bool), Filler(u64, str, u64), Present(u64, Segment, str, u64), Sum
     Wrote(str), Reflex(str, str), Poke(str), Played(J), CrewTap(J), Brief(str), UseHands(str), HandsLate(u64)
     Capture, Look, FilmLook(str, bool), FilmSay(FilmLine), WakeGames(f64), Think(str), ReadMine(Child)
 }
-fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World } fails { Stopped } {
-    match job {
+pub fn Job.release(move job: Job) {
+    if move job is .MicWorker(_, inbox) { MicInbox.release(move inbox) }
+}
+fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, move job: Job) needs { World } fails { Stopped } {
+    match move job {
         .Listen(host, port, door) => keep_door(a, st, host, port, door)
         .Serve(door, raw, address) => match door { .Pet => serve_pet(a, st, raw, address), .Panel => serve_panel(a, st, raw), .Game => serve_game(a, st, raw, address) }
         .Writer(id, raw) => write_link(a, st, me, id, raw)
@@ -120,6 +123,7 @@ fn run_job(a: App, st: view Shared<Mutex<S>>, me: u64, job: Job) needs { World }
         .Speak(line) => speak(a, st, me, line)?
         .Make(id, line) => make(a, st, me, id, line)?
         .Pause(seconds) => rest(a, st, me, seconds)?
+        .MicWorker(body, inbox) => mic_worker(a, st, me, body, move inbox)
         .Turn(x) => run_turn(a, st, me, x)
         .Begin(x) => start_turn(a, st, me, x)?
         .Answer(u) => answer_him(a, st, me, u)?

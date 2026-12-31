@@ -104,7 +104,12 @@ fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
         let _ = s.spawn(.Listen(r.host.clone(), r.games_port, .Game))
         let _ = s.spawn(.Playing)
     }
-    for j in [Job.Ears, Job.Turns, Job.Backup, Job.Talking, Job.Initiative, Job.Board] { let _ = s.spawn(j.clone()) }
+    let _ = s.spawn(.Ears)
+    let _ = s.spawn(.Turns)
+    let _ = s.spawn(.Backup)
+    let _ = s.spawn(.Talking)
+    let _ = s.spawn(.Initiative)
+    let _ = s.spawn(.Board)
     if !r.natural_voice.is_empty() { let _ = s.spawn(.Throat) }
     if !r.neural_voice.is_empty() {
         for i in 0..3 { let _ = s.spawn(.Mouth) }
@@ -118,7 +123,10 @@ fn serve(o: Options, home: str) needs { World, std.sys.Env, std.sys.FsSys } fail
     let a = build(o, home)?
     let first = wake_up(a, home)?
     let state = std.sync.Shared.new(std.sync.Mutex.new(first))
-    defer std.sync.Shared.release_mutex(move state)
+    defer std.sync.Shared.release_mutex_with(move state) { move s =>
+        let S { loom, .. } = move s
+        Loom.release(move loom)
+    }
     for k in [CHAT, SIGHT] { if k == CHAT || !a.cfg.remote.eyes_model.is_empty() { pi_open(a, state, k) catch { e => if e is .Broken(what) { note("companion.llm", what) } } } }
     weave(a, state)
 }
