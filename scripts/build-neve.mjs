@@ -513,9 +513,9 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  // The arm goes into the dark of the sleeve: a shade on the skin with a clean edge, as every other, that ends before the wrist.
+  // The arm goes into the dark of the sleeve: all dark where it meets the lining, or it would end like a stump, then a shade with a clean edge that ends before the wrist.
   const shadow = sheet(20, 6, (u, v) => {
-    const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0008;
+    const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0014;
     return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
   }, (p) => [0, p[1] - tight.middle[0], p[2] - tight.middle[1]]);
   // The lining only goes as deep as it is seen: at the elbow it would show through the folds.
@@ -890,7 +890,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   const n = 48;
   const c = W / n;
   const wave = `M0 0V196${`q${c / 2} 54 ${c} 0`.repeat(n)}V0Z`;
-  paint.wrist = await png(sharp(svg(16, 256, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.22" stop-color="#54498a" stop-opacity="1"/><stop offset="0.27" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.66" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.71" stop-color="#d79a92" stop-opacity="0"/></linearGradient><rect width="16" height="256" fill="url(#g)"/>`)));
+  paint.wrist = await png(sharp(svg(16, 256, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.56" stop-color="#54498a" stop-opacity="1"/><stop offset="0.60" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.84" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.88" stop-color="#d79a92" stop-opacity="0"/></linearGradient><rect width="16" height="256" fill="url(#g)"/>`)));
   paint.veil = await draw(1024, 128, `<path d="${wave}" fill="#e3e4f6"/>${Array.from({ length: 24 }, (_, k) => { const x = (k + 0.5) * W / 24; return `<path d="M${x} 20Q${x - 16} 120 ${x - 22} 236H${x + 20}Q${x + 14} 120 ${x} 20Z" fill="#c3c4e2"/>`; }).join("")}<path d="M0 196${`q${c / 2} 54 ${c} 0`.repeat(n)}" fill="none" stroke="#ffffff" stroke-width="13"/><path d="M0 168H${W}" stroke="#ffffff" stroke-width="5"/>${Array.from({ length: n }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="196" r="7" fill="#8a8ab8"/>`).join("")}`, `0 0 ${W} 256`);
 }
 {

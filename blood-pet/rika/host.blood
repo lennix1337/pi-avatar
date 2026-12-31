@@ -71,6 +71,7 @@ pub shareable extern service Host {
 
     fn begin() -> i32 = "rk_begin"
     fn skin(body: u64, i: u32, matrices: [f32]) -> i32 = "rk_skin"
+    fn under(body: u64, tubes: [f32]) -> i32 = "rk_under"
     fn face(body: u64, part: u32, vertices: [rika.vrm.VrmVertex]) -> i32 = "rk_face"
     fn props(vertices: [rika.props.PropVertex]) -> i32 = "rk_props"
     fn show(s: rika.renderer.Shot) -> i32 = "rk_show"

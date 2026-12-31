@@ -221,7 +221,7 @@ const CURTAIN = {
   // At her sides a few threads leave the shape in one long curve, the last of all to arrive.
   for (let i = 0; i < 6; i++) {
     const m = i % 2 ? 1 : -1, s = m * (0.70 + 0.12 * (i >> 1));
-    wearMane(hair.back, `stray${i}`, lower, { ...wave(s), s, half: 0.026, y: 0.90 + 0.055 * (i >> 1), sway: 0.05, curl: m * (0.16 + 0.05 * (i >> 1)), free: [0.40, 0.75], tail: 0.42, point: 1.0, lift: (u, v) => 0.0105 * smooth(0.05, 0.42, v), root: 0.02, flick: 0.018, limit: 1.25, rows: 30, columns: 4, box: hairBox(7), skin: held(s, 0.8) });
+    wearMane(hair.back, `stray${i}`, lower, { ...wave(s), s, half: 0.040, y: 0.90 + 0.055 * (i >> 1), sway: 0.05, curl: m * (0.10 + 0.04 * (i >> 1)), free: [0.40, 0.75], tail: 0.36, point: 0.8, lift: (u, v) => 0.0105 * smooth(0.05, 0.42, v), root: 0.02, flick: 0.018, limit: 1.25, rows: 30, columns: 4, box: hairBox(7), skin: held(s, 0.8) });
   }
 
   // The fringe: a curtain with an even hem, cut by thin slits.
@@ -250,11 +250,12 @@ const CURTAIN = {
     // On the side of the parting one more lock goes with it, and its edge runs in one curve from the parting into it.
     if (n) hair.curtain.push(...fringe({ ...CURTAIN, slits: [[-1.06, 0, 0], [-0.70, 0, 0]], ends: [[0.50, -1]], round: 0.54, sweep: () => -0.05, root: 0, lift: 0.0075, at: onHead, skin: still }));
   }
-  // The long one in front of her right shoulder.
-  const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.106, 1.335, 0.022], [-0.090, 1.275, 0.032], [-0.079, 1.215, 0.066], [-0.090, 1.160, 0.119], [-0.104, 1.110, 0.137], [-0.104, 1.060, 0.126], [-0.088, 1.010, 0.120], [-0.062, 0.980, 0.136]];
+  // The long one in front of her right shoulder. It is drawn as it falls with nothing in its way: what it lies on bends it, there and then. A curve
+  // around her chest that is drawn into it stays in the air when she leans.
+  const LONG = [onHead(-1.03, 1.24, -0.002), onHead(-1.10, 0.96, 0.0095), onHead(-1.17, 0.66, 0.0130), onHead(-1.21, 0.34, 0.0150), [-0.105, 1.392, 0.022], [-0.107, 1.335, 0.028], [-0.101, 1.275, 0.040], [-0.094, 1.215, 0.054], [-0.090, 1.160, 0.066], [-0.090, 1.110, 0.075], [-0.092, 1.060, 0.081], [-0.092, 1.010, 0.084], [-0.087, 0.965, 0.083]];
   // Its bones go straight down in front of her, so that its curves stay in it when it hangs.
   const longSkin = hang("Long", LONG.map(([x, y, z]) => [y > 1.36 ? x : lerp(-0.100, -0.082, (1.36 - y) / 0.40), y, z]), [1.36, 1.29, 1.22, 1.15, 1.08, 1.00], { stiffness: 2.4, radius: 0.014, soft: 0.6, trails: true });
-  wearLock(hair.back, "long0", LONG, { wide: 0.036, thick: 0.0070, root: 0.45, belly: 0.22, tail: 0.24, point: 0.90, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
+  wearLock(hair.back, "long0", LONG, { wide: 0.047, thick: 0.0100, root: 0.45, belly: 0.30, tail: 0.17, point: 0.70, twist: 0.3, rows: 48, columns: 10, box: hairBox(5), skin: longSkin });
   // It is not one ribbon: two smaller locks go with it and part from it over her chest, each to its own height.
   for (const [n, side, front, from, to, wide] of [[1, -0.0095, 0.002, 0.26, 0.82, 0.024], [2, 0.0090, 0.003, 0.40, 0.92, 0.018]]) {
     const own = steps(16, (t) => { const v = lerp(from, to, t); return add(curve(LONG, v), [side * smooth(0, 0.35, t) + side * 0.9 * smooth(0.55, 1, t), 0, front * smooth(0, 0.3, t)]); });
@@ -275,7 +276,7 @@ function drop(centre, up, front, wide, high, skin, box, columns = 14, rows = 12)
 }
 // What still runs from the ends of her hair.
 const drips = [];
-for (const [name, length, wide] of [["back2", 0.038, 0.0050], ["back5", 0.044, 0.0054], ["long0", 0.030, 0.0038]]) {
+for (const [name, length, wide] of [["back2", 0.038, 0.0050], ["back5", 0.044, 0.0054]]) {
   const { at: start, skin } = hair.tips[name];
   drips.push(sheet(10, 11, (u, v) => {
     const a = u * 2 * PI;
