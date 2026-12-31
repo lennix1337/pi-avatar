@@ -9,7 +9,7 @@ const AROUND = [-2.55, -1.85, -1.20, -0.76, -0.38, 0, 0.38, 0.76, 1.20, 1.85, 2.
 /** How fast each joint comes back, and how much the air holds it: [over her brows, at her sides and behind]. */
 const STIFF = [[0.50, 0.36, 0.26], [0.70, 0.56, 0.44]], DRAG = 0.10;
 /** No two of them come back at the same pace: that is what opens a fringe into locks when she moves, and closes it when she stops. */
-const PACE = (i) => 1 + 0.28 * sin(i * 2.4);
+const PACE = (i) => 1 + 0.40 * sin(i * 2.4);
 
 /**
  * `onHead(theta, height)`: a point of her hair; `heights`: of the joints, from the crown down; `middle`: z of her skull; `mine(name)`: whether a bone is of

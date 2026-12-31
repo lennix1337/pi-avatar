@@ -413,10 +413,11 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 }
                 if j.lies && solid.is_there {
                     let r = j.radius * FLAT.0 + FLAT.1
-                    tip = solid.over_clothes(tip, r)
+                    let behind = if j.lean == NONE { rika.ZERO } else { turns[j.lean.to_u64()].turn(v3(0.0, 0.0, -1.0)) }
+                    tip = solid.over_clothes(tip, r, behind)
                     // And what is between two of its joints.
                     let half = head.lerp(tip, 0.5)
-                    tip = tip.add(solid.over_clothes(half, r).sub(half).scale(1.2))
+                    tip = tip.add(solid.over_clothes(half, r, behind).sub(half).scale(1.2))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
                 // What lies on her as she is needs no balls around her.
