@@ -23,6 +23,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "rk_utf.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -48,17 +49,11 @@ const char *const NO_DEVICE = "The requested audio device is not available. It m
 const char *const INVALIDATED = "The stream configuration is no longer valid and must be rebuilt.";
 const char *const UNSUPPORTED = "The requested stream configuration is not supported by the device.";
 
-std::string narrow(const wchar_t *w) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    std::string s(n > 1 ? n - 1 : 0, 0);
-    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
-    return s;
-}
 /// `what`, and what Windows says of it.
 std::string why(const char *what, HRESULT h) {
     wchar_t *text = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, (DWORD)h, 0, (wchar_t *)&text, 0, nullptr);
-    std::string s = text ? narrow(text) : "";
+    std::string s = rk_utf16_z_to_string(text);
     LocalFree(text);
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     return std::string(what) + ": " + s + " (os error " + std::to_string((long)h) + ")";
@@ -401,7 +396,7 @@ uint32_t rk_audio_in_list(uint8_t *out, size_t room) {
     Com com(COINIT_APARTMENTTHREADED);
     auto name = [](IMMDevice *d) {
         ComPtr<IPropertyStore> store; PROPVARIANT v; PropVariantInit(&v); std::string s = "?";
-        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = narrow(v.pwszVal);
+        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(NAME, &v)) && v.vt == VT_LPWSTR) s = rk_utf16_z_to_string(v.pwszVal);
         PropVariantClear(&v);
         return s;
     };

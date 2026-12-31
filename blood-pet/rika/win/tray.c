@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "rk_utf.h"
 
 enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
 typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, chosen, separator; } Item;
@@ -32,11 +33,6 @@ static HICON icon;
 static UINT taskbar_created;
 static DWORD failed_with;
 
-static WCHAR *widen(const uint8_t *s, size_t n) {
-    WCHAR *w = calloc(n + 1, sizeof *w);
-    if (w && n) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, w, (int)n);
-    return w;
-}
 /// `id` of nothing: a click on the icon itself.
 static void tell(const char *id, uint32_t n) {
     AcquireSRWLockExclusive(&lock);
@@ -153,7 +149,7 @@ void rk_tray_close(void) {
 }
 /// What does not fit is left out, and no character is cut in two.
 void rk_tray_tip(const uint8_t *s, size_t n) {
-    WCHAR *w = widen(s, n);
+    WCHAR *w = rk_utf8_to_wide_alloc(s, n);
     AcquireSRWLockExclusive(&lock);
     memset(tip, 0, sizeof tip);
     size_t len = w ? wcslen(w) : 0;
@@ -168,7 +164,7 @@ void rk_tray_item(const uint8_t *id, size_t id_len, const uint8_t *label, size_t
     if (drafted == MOST || id_len > ID) return;
     Item *i = &draft[drafted++];
     int line = !id_len && !n;
-    *i = (Item){.label = line ? NULL : widen(label, n), .id_len = (uint32_t)id_len, .enabled = state != 0, .chosen = state == 2, .separator = line};
+    *i = (Item){.label = line ? NULL : rk_utf8_to_wide_alloc(label, n), .id_len = (uint32_t)id_len, .enabled = state != 0, .chosen = state == 2, .separator = line};
     memcpy(i->id, id, id_len);
 }
 /// From now on the menu is what `rk_tray_item` was told.
@@ -220,9 +216,8 @@ static DWORD WINAPI ask_file(void *p) {
     HRESULT c = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE), h = choose(a, &path);
     LONG end = FAILED_;
     if (SUCCEEDED(h)) {
-        int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
-        chosen = malloc((size_t)n + 1);
-        if (chosen) { WideCharToMultiByte(CP_UTF8, 0, path, -1, chosen, n, NULL, NULL); end = PICKED; } else h = E_OUTOFMEMORY;
+        chosen = rk_utf16_z_to_utf8_alloc(path);
+        if (chosen) end = PICKED; else h = E_OUTOFMEMORY;
         CoTaskMemFree(path);
     } else if (h == HRESULT_FROM_WIN32(ERROR_CANCELLED)) end = GAVE_UP;
     why = h;
@@ -236,7 +231,7 @@ int32_t rk_tray_ask_file(uint64_t owner, const uint8_t *title, size_t tn, const 
     if (InterlockedCompareExchange(&dialog, OPEN, CLOSED) != CLOSED) return 0;
     Ask *a = malloc(sizeof *a);
     if (a) {
-        *a = (Ask){(HWND)(uintptr_t)owner, widen(title, tn), widen(filter, fn), widen(pattern, pn)};
+        *a = (Ask){(HWND)(uintptr_t)owner, rk_utf8_to_wide_alloc(title, tn), rk_utf8_to_wide_alloc(filter, fn), rk_utf8_to_wide_alloc(pattern, pn)};
         HANDLE t = CreateThread(NULL, 0, ask_file, a, 0, NULL);
         if (t) { CloseHandle(t); return 1; }
         free(a->title); free(a->filter); free(a->pattern); free(a);
@@ -273,7 +268,7 @@ static DWORD WINAPI open_link(void *p) {
     return 0;
 }
 int32_t rk_tray_open_url(const uint8_t *url, size_t n) {
-    WCHAR *w = widen(url, n);
+    WCHAR *w = rk_utf8_to_wide_alloc(url, n);
     HANDLE t = w ? CreateThread(NULL, 0, open_link, w, 0, NULL) : NULL;
     if (!t) { free(w); return 0; }
     CloseHandle(t);
