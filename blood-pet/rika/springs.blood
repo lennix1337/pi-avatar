@@ -30,6 +30,15 @@ const FLAT: (f32, f32) = (0.35, 0.005)
 const HANGS: f32 = 0.15
 /// How far a lock bends where it goes over what she wears, in radians.
 const OVER_BEND: f32 = 0.85
+/// How fast it comes back from there, in radians a second.
+const COMES_BACK: f32 = 0.6
+/// How much of its way along a thing that it touches it keeps.
+const SLIDES: f32 = 0.6
+/// Cloth on her arm stays where it is while what pulls at it moves it less than the first, in metres, and slides freely from the second on.
+const HOLDS: (f32, f32) = (0.012, 0.030)
+const IN_HAND: f32 = 0.002
+/// How far a contact moves a lock, and a thread of a sleeve, in one step, in metres.
+const COMES_OUT: (f32, f32) = (0.008, 0.020)
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
 /// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves. Its weight is little, because that curve hangs by itself.
 const DRAWN: (f32, f32) = (0.8, 0.6)
@@ -135,6 +144,10 @@ pub struct SpringState {
     /// Previous and current tip of each joint.
     before: Vec<V3> = []
     now: Vec<V3> = []
+    /// How far each lock is let bend: what it lies on may ask for more than its own, and it comes back from there little by little.
+    wide: Vec<f32> = []
+    /// Of a thread of a sleeve: where it was, as her arm sees it.
+    from: Vec<V3> = []
     pending: f32 = 0.0
     clock: f32 = 0.0
     walls: Vec<Wall> = []
@@ -175,10 +188,17 @@ priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32) -> V3 {
         if along < -0.1 || along > 1.15 { continue }
         let k = std.f32.clamp(along, 0.0, 1.0)
         let away = at.sub(c.0.add(c.1.scale(k)))
-        let wide = (mix(SLEEVE_AT_ELBOW * size, c.2, k) + SLEEVE_ROOM * size) * std.f32.clamp((1.15 - along) / 0.15, 0.0, 1.0)
+        let wide = (mix(SLEEVE_AT_ELBOW * size, c.2, k) + SLEEVE_ROOM * size) * std.f32.clamp((1.15 - along) / 0.15, 0.0, 1.0) * std.f32.clamp((along + 0.1) / 0.1, 0.0, 1.0)
         if away.len2() < wide * wide { at = at.add(away.unit_or(Y).scale(wide - away.length())) }
     }
     at
+}
+
+/// A tip no further than `most` radians from where its joint points.
+priv fn held_in(head: V3, axis: V3, tip: V3, most: f32, length: f32) -> V3 {
+    let way = tip.sub(head).unit_or(axis)
+    if std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0)) <= most { return tip }
+    head.add(Q.about(axis.cross(way).unit_or(axis.perpendicular()), most).turn(axis).scale(length))
 }
 
 priv fn level(a: V3) -> V3 { v3(a.x, 0.0, a.z) }
@@ -201,6 +221,7 @@ pub fn Springs.follow(s: Springs, mut state: SpringState, was: Springs, before: 
         if a.node != b.node || a.tail.x != b.tail.x || a.tail.y != b.tail.y || a.tail.z != b.tail.z { break }
         state.before[i] = before.before[i]
         state.now[i] = before.now[i]
+        if i < before.wide.len() && i < state.wide.len() { state.wide[i] = before.wide[i] }
     }
     state.pending = before.pending
     state.clock = before.clock
@@ -217,6 +238,8 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
     if fresh {
         st.now = Vec.filled(s.joints.len(), V3 {})
         st.before = Vec.filled(s.joints.len(), V3 {})
+        st.wide = Vec.filled(s.joints.len(), 0.0)
+        st.from = Vec.filled(s.joints.len(), V3 {})
     }
     for i in 0..s.joints.len() {
         let d = drift.scale(s.joints[i].left)
@@ -322,6 +345,9 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 }
                 tip = tip.add(going.scale((1.0 - j.drag) / (1.0 + j.rush * going.length() / std.f32.max(length, 0.0001)))).add(aim.scale(j.stiffness).add(j.gravity).add(wind).scale(STEP))
                 tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                // The joint first, then what it touches: the other way round each undoes the other, a frame apart.
+                if j.drawn > 0.0 { tip = held_in(head, axis, tip, std.f32.max(j.bend, st.wide[k]), length) }
+                let alone = tip
                 if j.beside[0] != NONE || j.beside[1] != NONE {
                     for side in 0..2u64 {
                         if j.beside[side] == NONE { continue }
@@ -365,17 +391,13 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = tip.add(solid.off_head(half, j.radius).sub(half).scale(1.6))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
-                let most = j.bend
                 if j.lies && solid.is_there {
                     let r = j.radius * FLAT.0 + FLAT.1
-                    let free = tip
                     tip = solid.over_clothes(tip, r)
                     // And what is between two of its joints.
                     let half = head.lerp(tip, 0.5)
                     tip = tip.add(solid.over_clothes(half, r).sub(half).scale(1.2))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
-                    // What she wears bends it as far as it has to.
-                    if tip.far(free) > 0.001 { most = OVER_BEND }
                 }
                 let i = j.first.to_u64()
                 let end = j.last.to_u64()
@@ -406,16 +428,19 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
                 if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale).sub(head).unit_or(axis).scale(length)) }
-                let way = tip.sub(head).unit_or(axis)
-                let angle = std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0))
-                // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
-                if j.limb != NONE {
-                    let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
-                    most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
-                }
-                if angle > most {
-                    let turn = Q.about(axis.cross(way).unit_or(axis.perpendicular()), most)
-                    tip = head.add(turn.turn(axis).scale(length))
+                if j.drawn > 0.0 {
+                    // What it touches bends it as far as it has to, and is remembered.
+                    let bent = std.f32.acos(std.f32.clamp(axis.dot(tip.sub(head).unit_or(axis)), -1.0, 1.0))
+                    st.wide[k] = if tip.sub(alone).len2() > 0.0000000001 { std.f32.min(bent, OVER_BEND) } else { std.f32.max(st.wide[k] - COMES_BACK * STEP, 0.0) }
+                    tip = held_in(head, axis, tip, std.f32.max(j.bend, OVER_BEND), length)
+                } else {
+                    // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
+                    let most = j.bend
+                    if j.limb != NONE {
+                        let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
+                        most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
+                    }
+                    tip = held_in(head, axis, tip, most, length)
                 }
                 if floor is .Some(y) {
                     let down = y + j.radius * scale - head.y
@@ -425,7 +450,41 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         tip = head.add(flat.scale(std.f32.sqrt(length * length - down * down))).add(v3(0.0, down, 0.0))
                     }
                 }
-                st.before[k] = st.now[k]
+                // What stops it takes its speed away: a push that became speed would throw it off, to fall on the same place again and again.
+                let speed = alone.sub(st.now[k])
+                let push = tip.sub(alone)
+                if push.len2() > 0.0000000001 {
+                    let way = push.unit()
+                    speed = speed.sub(way.scale(std.f32.min(speed.dot(way), 0.0))).scale(if j.limb != NONE { 0.0 } else { SLIDES })
+                    // Neither is thrown out in one frame: what is deep in something comes out of it at the speed of a hand.
+                    if steps == 1 {
+                        let most = if j.limb != NONE { COMES_OUT.1 } else { COMES_OUT.0 }
+                        let far = push.length()
+                        if far > most * scale { tip = alone.add(push.scale(most * scale / far)) }
+                        tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                    }
+                }
+                if j.limb != NONE {
+                    let (arm, at) = (turns[j.limb.to_u64()], world[j.limb.to_u64()].at())
+                    // Cloth that lies on her arm goes with it. It slides only when it is pulled further than it holds, or her hand comes through it.
+                    if steps > 0 && !fresh && push.len2() > 0.0000000001 {
+                        let stays = head.add(at.add(arm.turn(st.from[k])).sub(head).unit_or(axis).scale(length))
+                        let far = tip.far(stays)
+                        let deep = solid.in_hand(stays)
+                        // The cloth between it and the next threads too.
+                        for side in 0..2u64 {
+                            if j.beside[side] == NONE { continue }
+                            let next = st.now[j.beside[side].to_u64()]
+                            for i in 1..4u64 { deep = std.f32.max(deep, solid.in_hand(stays.lerp(next, i.to_f32() / 4.0))) }
+                        }
+                        if solid.is_there && deep < IN_HAND * scale {
+                            let goes = std.f32.clamp((far / scale - HOLDS.0) / (HOLDS.1 - HOLDS.0), 0.0, 1.0)
+                            tip = head.add(stays.lerp(tip, goes).sub(head).unit_or(axis).scale(length))
+                        }
+                    }
+                    st.from[k] = arm.inv().turn(tip.sub(at))
+                }
+                st.before[k] = tip.sub(speed)
                 st.now[k] = tip
             }
             let rotation = Q.arc(axis, tip.sub(head).unit_or(axis)).mul(straight)
