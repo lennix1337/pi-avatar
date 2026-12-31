@@ -1,6 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { gota, regador } from './lembrancas.js';
-import { BANCO, desfazer, juntar } from './quarto.js';
+import { BANCO } from './planta.js';
+import { desfazer, juntar } from './quarto.js';
 
 const { sin, cos, hypot, atan2, random, min, max, PI } = Math, suave = (x) => { const p = min(1, max(0, x)); return p * p * p * (p * (p * 6 - 15) + 10); }, MINUTO = 60;
 /** Onde ela está: desvio em metros da frente, giro do corpo, quanto está longe do orbe, quanto o olhar é da cena (e não de quem olha) e se anda. */

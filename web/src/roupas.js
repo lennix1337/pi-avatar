@@ -3,6 +3,8 @@ import { Skeleton, Vector3 } from 'three';
 import { PANO, ajustarMalha, ajuste, paraOsso, semCabeca, tingir } from './medida.js';
 
 const { min, max } = Math;
+/** Lets the page draw a frame; a hidden page draws none, and waiting for one there would hold the change until he came back. */
+export const respiro = () => (document.hidden ? undefined : new Promise((ok) => { requestAnimationFrame(ok); setTimeout(ok, 100); }));
 /** A roupa que vem no arquivo dela. */
 export const PADRAO = 'padrao';
 /** Quando a geada começa a subir depois que ela começa a girar, e quanto leva, em segundos: a volta do clipe. */
@@ -88,7 +90,7 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
       const ehPele = materiais(m)[0]?.name === 'Body'; if (ehPele && pele) m.material = pele; else { semCabeca(m, naCabeca); tinta.push(...materiais(m)); }
       m.skeleton.boneInverses = m.skeleton.bones.map((o) => paraOsso(lugar(o)));
     }
-    for (const g of new Set(malhas.map((m) => m.geometry))) await ajustarMalha(g, mede, () => new Promise(requestAnimationFrame));
+    for (const g of new Set(malhas.map((m) => m.geometry))) await ajustarMalha(g, mede, respiro);
     for (const [o, p] of aqui) if (PANO.test(o.name) || !dela.has(o.name)) o.position.copy(p).sub(lugar(o.parent));
     if (vrm.magia === 'blood' && nova.magia !== 'blood') tingir(tinta);
   }
