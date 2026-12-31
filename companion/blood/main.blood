@@ -83,7 +83,7 @@ fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
     let c = a.cfg
     let memory = "${c.profile}/memory"
     let r = c.remote
-    let games = Games { on: r.games_port != 0 || !r.game_server.is_empty() }
+    let games = Games { on: r.games_port != 0 || !r.game_server.is_empty(), scores: load_scores(c.profile) }
     if r.games_port != 0 { games.pages = game_pages("${a.data}/games/paginas") }
     if !r.game_server.is_empty() { games.mine = .Some(Mine.new(r.game_server, c.name)) }
     let pis: Vec<Pi> = [
@@ -95,7 +95,7 @@ fn wake_up(a: App, home: str) -> S needs { World } fails { Broken } {
         loom: Loom.new(), shop: Shop.new(), bodies: Bodies {}, voice: Voice { natural: if r.natural_voice.is_empty() { .None } else { .Loading }, synth: if r.neural_voice.is_empty() { 1 } else { 3 } }, talk: Talk { state: (false, false, false) }, dice: Dice.new()
         memory: Memory.open("$memory/default.json", c.history_window, c.summarize_after), initiative: Initiative { cfg: c.initiative.clone() }, life: Life.open("$memory/vida.json"), sense: Sense {}, playing: Playing {}, reflexes: Reflexes {}
         reminders: Reminders.open("$memory/lembretes.json"), moves: Moves.open("$memory/movimentos.json"), avisos: Avisos.open("${c.profile}/avisos.json")
-        work: Job_ {}, crew: Crew.new(), diary: Diary {}, instant: Instant {}, hands: Hands_ {}, eyes: Eyes { on: !r.eyes_model.is_empty() }, sofa: Sofa {}, games
+        work: Job_ { day: std.sys.Fs.read_text("${c.profile}/dia") ?? "", look: std.sys.Fs.read_text("${c.profile}/personagem") ?? "" }, crew: Crew.new(), diary: Diary {}, instant: Instant {}, hands: Hands_ {}, eyes: Eyes { on: !r.eyes_model.is_empty() }, sofa: Sofa {}, games
         name: if a.net is .Some(n) { .Some(Name.open("${c.profile}/voz", n)) } else { .None }, lesson: Lesson {}, pis
     }
     let _ = s.spawn(.Listen(r.host.clone(), c.port, .Pet))

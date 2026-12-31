@@ -182,6 +182,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
         "look" => {
             if msg.str_at("name") is .Some(name) { if chars_in(name) > 0 && chars_in(name) <= 80 {
                 let _ = write_whole("${a.cfg.profile}/personagem", name)
+                s.work.look = name.clone()
                 s.broadcast_but(obj([("t", js("look")), ("name", js(name))]), id)
             } }
         }
@@ -196,8 +197,7 @@ fn S.handle(mut s: S, a: App, id: u64, msg: J) needs { World } {
 /// What each body receives when it arrives.
 fn S.greeting(s: S, a: App) -> Vec<J> needs { World } {
     let out: Vec<J> = []
-    let name = std.sys.Fs.read_text("${a.cfg.profile}/personagem") ?? ""
-    if !name.is_empty() { out.push(obj([("t", js("look")), ("name", js(name))])) }
+    if !s.work.look.is_empty() { out.push(obj([("t", js("look")), ("name", js(s.work.look))])) }
     if s.work.board.truth() {
         out.push(s.board_for_body())
         out.push(s.crew.message.clone())

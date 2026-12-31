@@ -409,7 +409,7 @@ fn S.help(mut s: S, a: App, l: Local) -> Option<Start> needs { World } {
     let free = !s.leave_him()
     let muffled = s.memory.hushed() || s.initiative.is_quiet(l.hour, now) || (s.sense.busy == "call" && !free)
     // The first meeting of the day already tells all of this.
-    if free && !muffled && s.new_day(a) { return .None }
+    if free && !muffled && s.new_day() { return .None }
     let sense = s.sense.clone()
     let board = s.work.board.clone()
     let moments = s.avisos.due(board, Mood { free, muffled, hidden: s.sense.busy == "full", rested: s.initiative.rested(now) }) { left => sense.joining(left, now) }

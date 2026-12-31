@@ -33,7 +33,7 @@ struct Choice { name: str, data: J, line: str, end: Option<(str, str, str)>, sta
 pub struct Games {
     on: bool = false, pages: Vec<(str, str)> = [], seats: Vec<Seat> = [], seat: u64 = 0, paused: str = "", opening: str = "", gone: Vec<(f64, Seat)> = [], advice: Option<(str, f64, i64)> = .None, line: Option<(str, f64)> = .None
     told_at: f64 = -1.0e18, stir_at: f64 = -1.0e18, lines: Vec<str> = [], moves: u64 = 0, thinks: Vec<f64> = [], rest_until: f64 = -1.0e18, failed: bool = false, thinking: u64 = 0, thought: Result<str, str> = .Err(""), wake: bool = false, forces: u64 = 0
-    mine: Option<Mine> = .None
+    mine: Option<Mine> = .None, scores: J = J.Obj([])
 }
 pub fn games_pi(c: Config) -> Pi {
     let marks: Vec<str> = ["[$e]" for e in EMOTIONS]
@@ -295,7 +295,7 @@ pub fn S.game_context(mut s: S, a: App, text: str) -> Vec<str> needs { World } {
         put_true(mut now, "outros jogos abertos", strs([o.name.clone() for o in s.games.seats if o.name != x.name]))
         out.push("você está jogando ${x.name} no PC dele, de verdade. As jogadas saem sozinhas, em outra parte de você: não invente jogada nem diga que já fez. Só durante o jogo existem estas etiquetas, no começo da resposta: [jogo:dica vai na esquerda] quando ele sugere ou pede uma jogada, com o pedido dele; [jogo:pausar] quando ele manda parar de jogar; [jogo:jogar ${x.name}] quando ele manda voltar ou trocar de jogo. Para isso, nunca [pc] nem [encaminhar]")
         out.push("o jogo agora (dados): ${now.loose()}")
-        let line = game_score(a, x.name)
+        let line = game_score(s.games.scores, x.name)
         if !line.is_empty() { out.push("placar de vocês (lembrança): ${x.name}: $line") }
         return out
     }
@@ -304,7 +304,7 @@ pub fn S.game_context(mut s: S, a: App, text: str) -> Vec<str> needs { World } {
         let names: Vec<str> = [p.0.clone() for p in s.games.pages]
         out.push("nenhum jogo aberto agora. Você joga de verdade com ele: ${std.text.join(names, ", ")}. Se ele quer jogar um desses, comece com a etiqueta [jogo:jogar ${names[0]}], que abre o jogo na tela dele")
     }
-    for p in last_of(game_scores(a).pairs(), 3) { out.push("placar de vocês (lembrança): ${p.key}: ${game_score(a, p.key)}") }
+    for p in last_of(s.games.scores.pairs(), 3) { out.push("placar de vocês (lembrança): ${p.key}: ${game_score(s.games.scores, p.key)}") }
     out
 }
 /// News from Minecraft or the ready line of a move. If she may not speak now, the line is lost: an old move is no fun.
@@ -554,7 +554,7 @@ fn think(a: App, st: view Shared<Mutex<S>>, me: u64, seat: Seat, force: Option<F
         let user = a.cfg.user_name.clone()
         let extra: Vec<str> = []
         if s.games.advice is .Some(x) { if now - x.1 < 600.0 && x.2 < 4 { extra.push("## ${if user.is_empty() { "Ele" } else { user.clone() }} aconselhou há ${(now - x.1).floor().to_i64()} s, e você jogou ${x.2} vezes desde então\n${quoted(x.0)}") } }
-        let score = game_score(a, seat.name)
+        let score = game_score(s.games.scores, seat.name)
         if !score.is_empty() { extra.push("## Placar contra ${if user.is_empty() { "ele" } else { user }}\n$score") }
         if s.games.lines.len() > 0 { extra.push("## Suas últimas falas\n${strs(s.games.lines).loose()}") }
         let talk = if force is .Some(f) { !f.silent && f.haste != "high" && f.haste != "critical" && now - s.games.told_at >= TALK_EVERY_S } else { true }
@@ -774,12 +774,12 @@ fn S.game_say(mut s: S, c: Choice) needs { std.sys.Clock } {
     // A line about an old move does not go out; the one about the end waits its turn.
     if !c.line.is_empty() && (ends || mono() - s.games.told_at >= TALK_EVERY_S) { s.games.line = .Some((c.line.clone(), mono() + (if ends { 30.0 } else { 8.0 }))) }
 }
-fn game_scores(a: App) -> J needs { World } {
-    let j = read_state("${a.cfg.profile}/jogos.json") ?? .Null
+pub fn load_scores(profile: str) -> J needs { World } {
+    let j = read_state("$profile/jogos.json") ?? .Null
     if j.is_object() { j } else { .Obj([]) }
 }
-fn game_score(a: App, name: str) -> str needs { World } {
-    let x = game_scores(a).get(name)
+fn game_score(all: J, name: str) -> str {
+    let x = all.get(name)
     if !x.truth() { return "" }
     let won = x.whole("ganhei") ?? 0
     let lost_ = x.whole("perdi") ?? 0
@@ -789,7 +789,7 @@ fn game_score(a: App, name: str) -> str needs { World } {
 /// The end of the match becomes a line of memory and, against him, counts in the score.
 fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World } {
     s.games.moves = 0
-    let all = game_scores(a)
+    let all = s.games.scores.clone()
     let mine = obj([("ganhei", .Int(0)), ("perdi", .Int(0)), ("empatei", .Int(0))])
     for p in all.get(name).pairs() { mine.set(p.key, p.value.clone()) }
     mine.set("quando", js(here().ddmm()))
@@ -797,6 +797,7 @@ fn S.game_ended(mut s: S, a: App, name: str, end: (str, str, str)) needs { World
     if end.1 == "ele" { mine.set(end.0, .Int((mine.whole(end.0) ?? 0) + 1)) }
     let kept = J.Obj(last_of(without(all, name).pairs(), 19))
     kept.set(name, mine)
+    s.games.scores = kept.clone()
     let _ = write_whole("${a.cfg.profile}/jogos.json", bytes_of(kept.lines()))
     note("companion.games", "$name: ${end.0} contra ${end.1}")
     if end.0 != "empatei" {
