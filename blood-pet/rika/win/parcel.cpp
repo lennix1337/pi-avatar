@@ -16,25 +16,18 @@
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include "rk_utf.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
-
-std::wstring wide(const char* s, size_t n) {
-    std::wstring out;
-    int len = n ? MultiByteToWideChar(CP_UTF8, 0, s, (int)n, nullptr, 0) : 0;
-    out.resize(len);
-    if (len > 0) MultiByteToWideChar(CP_UTF8, 0, s, (int)n, &out[0], len);
-    return out;
-}
 
 /// Each with a zero after it.
 std::vector<std::wstring> split(const unsigned char* all, size_t n) {
     std::vector<std::wstring> out;
     for (size_t from = 0, i = 0; i < n; i++) {
         if (all[i]) continue;
-        out.push_back(wide((const char*)all + from, i - from));
+        out.push_back(rk_utf8_to_wstring((const char*)all + from, i - from));
         from = i + 1;
     }
     return out;
@@ -258,9 +251,9 @@ DWORD WINAPI drag(void* it) {
 
 extern "C" {
 
-int rk_parcel_what(const unsigned char* path, size_t n) { return what(wide((const char*)path, n)); }
+int rk_parcel_what(const unsigned char* path, size_t n) { return what(rk_utf8_to_wstring((const char*)path, n)); }
 
-int rk_parcel_dangerous(const unsigned char* ending, size_t n) { return AssocIsDangerous(wide((const char*)ending, n).c_str()) != FALSE; }
+int rk_parcel_dangerous(const unsigned char* ending, size_t n) { return AssocIsDangerous(rk_utf8_to_wstring((const char*)ending, n).c_str()) != FALSE; }
 
 unsigned long long rk_parcel_start(const unsigned char* paths, size_t n, int most, int show_it) {
     auto e = new (std::nothrow) Errand;

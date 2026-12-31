@@ -38,6 +38,38 @@ pub fn mic_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("mic") ?? fal
 
 pub fn save_mic(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic", if open { "true" } else { "false" })]) }
 
+/// Selected WASAPI microphone device ID (`None` or empty means system default).
+pub fn mic_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if words("mic_device") is .Some(id) { if id.len() > 0 { return .Some(id) } }
+    .None
+}
+
+pub fn save_mic_device(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic_device", rika.protocol.json_str(id))]) }
+
+/// Selected WASAPI speaker device ID (`None` or empty means system default).
+pub fn speaker_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if words("speaker_device") is .Some(id) { if id.len() > 0 { return .Some(id) } }
+    .None
+}
+
+pub fn save_speaker_device(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("speaker_device", rika.protocol.json_str(id))]) }
+
+/// Continuous voice output volume from 0.0 to 1.0 (defaults to 1.0).
+pub fn voice_volume() -> f32 needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = read() else { return 1.0 }
+    if file.get_view("voice_volume") is .Some(v) { if v.as_f64() is .Some(x) { return std.f32.clamp(x.to_f32(), 0.0, 1.0) } }
+    1.0
+}
+
+/// Whether voice output is muted (defaults to false).
+pub fn voice_muted() -> bool needs { std.sys.Env, std.sys.Fs } { flag("voice_muted") ?? false }
+
+pub fn save_voice_audio(volume: f32, muted: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let clamped = std.f32.clamp(volume, 0.0, 1.0)
+    let rounded = std.f64.round(clamped.to_f64() * 1000.0) / 1000.0
+    change([("voice_volume", rika.protocol.json_f64(rounded)), ("voice_muted", if muted { "true" } else { "false" })])
+}
+
 /// She may look at his screen.
 pub fn eyes_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("eyes") ?? true }
 
