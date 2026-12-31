@@ -728,5 +728,10 @@ pub fn Motion.pose(m: Motion, lib: Library, added: rika.poses.Pose) -> Option<ri
         }
     }
     out.hips = m.out.hips
+    for playing in [m.body, m.gesture] {
+        let .Some(p) = playing else { continue }
+        let clip: view Clip = lib.clips[p.clip]
+        if clip.holds && (clip.looped || p.t < clip.seconds - clip.fade_out) { out.placed = [1.0, 1.0] }
+    }
     .Some(out)
 }

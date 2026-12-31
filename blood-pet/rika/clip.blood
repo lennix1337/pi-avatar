@@ -128,6 +128,8 @@ pub struct Clip {
     pub swings: [f32; 3]
     /// Needs room on both sides and behind: the edge of a window has it, her seat of ice does not.
     pub wide: bool
+    /// Her hands hold something: they stay where the clip has them and never go to lie on the ledge.
+    pub holds: bool
     pub seconds: f32
     /// Its index says where it takes her.
     pub goes: bool
@@ -263,6 +265,7 @@ pub fn Clip.read(g: File, entry: std.json.Value, kind: str, goes: bool) -> Clip 
         reach
         swings
         wide: rika.wire.bool_or(entry, "wide", false)?
+        holds: rika.wire.bool_or(entry, "holds", false)?
         seconds: 0.0
         goes
         has: [false; 54]

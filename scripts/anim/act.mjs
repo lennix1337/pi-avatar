@@ -24,6 +24,13 @@ const SHAPES = {
   wrap: { Index: [26, 46, 28], Middle: [30, 50, 30], Ring: [34, 52, 30], Little: [38, 52, 30], Thumb: [26, 14, 12, 8], spread: 2 },
   grip: { Index: [40, 52, 30], Middle: [44, 56, 32], Ring: [48, 58, 34], Little: [50, 58, 34], Thumb: [18, 16, 14, 18], spread: 0 },
   cup: { Index: [18, 26, 14], Middle: [20, 28, 15], Ring: [22, 29, 16], Little: [24, 30, 17], Thumb: [10, 10, 8, 10], spread: 0 },
+  // A thumb on the handle of a cup, the first finger through its loop, the next under it and the rest curled after them.
+  teacup: { Index: [38, 55, 29], Middle: [57, 54, 27], Ring: [70, 61, 31], Little: [78, 65, 31], Thumb: [11, 1, 35, 48], spread: 0 },
+  // Palm up under a saucer, which rests on the thumb and on the tips.
+  saucer: { Index: [7, 9, 9], Middle: [6, 10, 9], Ring: [7, 13, 12], Little: [9, 15, 12], Thumb: [8, 11, 17, -2], spread: 2 },
+  // Round the handle of a glass, and a card between the thumb and the first finger.
+  handle: { Index: [56, 70, 42], Middle: [62, 76, 46], Ring: [66, 78, 48], Little: [68, 78, 48], Thumb: [24, 22, 24, 24], spread: 0 },
+  card: { Index: [24, 26, 14], Middle: [30, 34, 18], Ring: [40, 44, 26], Little: [46, 50, 30], Thumb: [20, 8, 8, 30], spread: 0 },
   heart: { Index: [39, 32, 38], Middle: [43, 36, 42], Ring: [49, 38, 42], Little: [55, 38, 40], Thumb: [-20, -20, -20, 90], spread: 0 },
 };
 const SPREAD = { Index: 1, Middle: 0.2, Ring: -0.6, Little: -1.4, Thumb: 0 };
@@ -44,7 +51,7 @@ export function fingers(m, keys) {
       m.q[b] = Array.from({ length: m.n }, (_, i) => {
         const t = i / FPS - late; let q = CURLS[list[0][1]][b].clone();
         for (let k = 1; k < list.length; k += 1) { const [at, shape, over = 0.35] = list[k]; if (t > at - over) q.slerp(CURLS[shape][b], ease((t - at + over) / over)); }
-        return q.multiply(deg(0, 0, -sign(side) * n1(i / FPS) * 2.5));
+        return q.multiply(deg(0, 0, m.firm ? 0 : -sign(side) * n1(i / FPS) * 2.5));
       });
     }
   }
@@ -165,8 +172,8 @@ export function passing(m, side, W = Array.from({ length: m.n }, (_, i) => world
 /** On its way a forearm swings out to its own side instead of pointing at him. */
 export function seen(m) {
   for (const side of SIDES) {
-    if (m.held?.[side]) continue;
-    const hides = passing(m, side); if (!hides.some(Boolean)) continue;
+    if (m.held?.[side] || m.exact === true) continue;
+    const ends = (m.exact?.[side] ?? m.n) * FPS, hides = passing(m, side).map((yes, i) => yes && (i < ends || i >= m.n - ends)); if (!hides.some(Boolean)) continue;
     const trial = clone(m), at = (l, i) => l[m.loop ? ((i % m.n) + m.n) % m.n : clamp(i, 0, m.n - 1)];
     const need = hides.map((yes, i) => {
       const sum = V(); if (!yes) return sum;
@@ -189,10 +196,10 @@ const sooner = (seconds) => (t) => t + 0.32 * ease(t / 0.18) * (1 - ease((t - 0.
 /**
  * Acts `seconds` of motion over `base`.
  * hips: [t, x, y, z] in cm; turns: { torso | look | bone: [t, x, y, z] } in degrees; left/right: [t, target | 0];
- * lead: false when the keys of the look say already when it goes; frames: t → more frames for the hands, such as the wall she climbs; fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
+ * lead: false when the keys of the look say already when it goes; firm: her fingers hold something and do not trail; exact: for arms that were placed by hand, true so that no forearm swings aside, or { side: seconds at each end where that one still may }; frames: t → more frames for the hands, such as the wall she climbs; fingers: { left, right }: [t, shape]; lift: heel height by side and time; orb: [t, x, y, z, …] in metres, away from its resting place.
  */
-export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb, frames, lead = !loop && Boolean(left || right) }) {
-  const n = Math.round(seconds * FPS) + (loop ? 0 : 1), period = loop ? seconds : undefined, m = still(n); m.loop = loop;
+export function act(base, seconds, { hips, turns = {}, left, right, fingers: shapes = {}, lift, feet, loop = false, lean = 1, plant: planted = true, from = 0, orb, frames, firm, exact, lead = !loop && Boolean(left || right) }) {
+  const n = Math.round(seconds * FPS) + (loop ? 0 : 1), period = loop ? seconds : undefined, m = still(n); m.loop = loop; m.firm = firm; m.exact = exact;
   const move = hips && track(hips, period), light = orb && track(orb, period), spin = [];
   for (const [name, keys] of Object.entries(turns)) for (const [bone, share, late] of SPLIT[name] ?? [[name, 1, 0]]) { const line = track(keys, period), when = sooner(seconds); spin.push([bone, share, late, lead && name === "look" ? (t) => line(when(t)) : line]); }
   const arms = Object.entries({ left, right }).filter(([, k]) => k).map(([side, keys]) => {
@@ -261,7 +268,7 @@ export function linger(m, seconds) {
   let best = -1; for (let i = 0; i < m.n; i += 1) if (away[i] > top * 0.7 && i > 0.25 * FPS && (best < 0 || speed[i] < speed[best])) best = i;
   const slow = 0.08, edge = 0.14, long = seconds / (1 - slow) + edge, map = [0]; // seconds of the new one, by frame, as frames of the old one
   for (let k = 0; map.at(-1) < m.n - 1; k += 1) { const t = (k - best) / FPS + edge / 2, inside = ease(t / edge) * (1 - ease((t - long) / edge)); map.push(Math.min(m.n - 1, map.at(-1) + 1 - (1 - slow) * inside)); }
-  const out = remap(m, map.length, (i) => map[i], false); out.asked = m.asked; out.held = m.held;
+  const out = remap(m, map.length, (i) => map[i], false); out.asked = m.asked; out.held = m.held; out.firm = m.firm; out.exact = m.exact;
   return { motion: out, when: (t) => { let k = map.findIndex((x) => x >= t * FPS - 1e-6); if (k < 0) k = map.length - 1 + (t * FPS - (m.n - 1)); return k / FPS; } };
 }
 /** Breath: chest opens, shoulders follow. */
@@ -327,7 +334,7 @@ export function loosen(m) {
     for (let i = 0; i < m.n; i += 1) {
       const room = ease((1.35 - Math.acos(clamp(V(1).applyQuaternion(H[i]).x, -1, 1))) / 0.6); // a wrist that is bent already has nowhere to go
       H[i].multiply(turned(wrist[i].clone().multiplyScalar(free[i] * room)));
-      const give = clamp(-s * tips[i].z * free[i], -0.12, 0.35);
+      const give = m.firm ? 0 : clamp(-s * tips[i].z * free[i], -0.12, 0.35); // fingers that hold something stay shut on it
       for (const f of ["Index", "Middle", "Ring", "Little"]) [["Proximal", 0.7], ["Intermediate", 0.5], ["Distal", 0.35]].forEach(([part, k]) => m.q[`${side}${f}${part}`][i].multiply(turned(V(0, 0, -s * give * k * { Index: 0.8, Middle: 0.9, Ring: 1, Little: 1.15 }[f]))));
     }
   }
