@@ -583,6 +583,29 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
     }
 }
 
+/// The threads of her skirt and of her wide sleeves as they hang now. `world`: her bones.
+pub fn Springs.threads(s: Springs, st: SpringState, nodes: [rika.vrm.VrmNode], world: [M4]) -> Vec<rika.shield.Thread> {
+    let out: Vec<rika.shield.Thread> = []
+    if st.now.len() != s.joints.len() { return out }
+    for i in 0..s.joints.len() {
+        let j = s.joints[i]
+        if j.limb == NONE && j.spin != SPIN { continue }
+        // The next joint of the same thread hangs from this one.
+        let goes_on = i > 0 && !out.is_empty() && nodes[j.node.to_u64()].parent == s.joints[i - 1].node
+        if !goes_on {
+            let one = rika.shield.Thread { tube: if j.limb == NONE { 0 } else if j.way > 0.0 { 1 } else { 2 }, count: 1 }
+            one.at[0] = world[j.node.to_u64()].at()
+            out.push(one)
+        }
+        let k = out.len() - 1
+        let n = out[k].count
+        if n < 7 { out[k].at[n] = st.now[i]; out[k].count = n + 1 }
+        // Past the mouth of a sleeve there is lace.
+        if j.mouth { out[k].at[n + 1] = st.now[i].add(st.now[i].sub(out[k].at[n - 1]).scale(LACE)); out[k].count = n + 2 }
+    }
+    out
+}
+
 /// How deep what she wears is in her, this frame: her collar in her head, her sleeves in her hands.
 pub fn Springs.faults(s: Springs, st: SpringState, solid: rika.body.Solid) -> (f32, f32) {
     let (collar, sleeve) = (0.0f32, 0.0f32)

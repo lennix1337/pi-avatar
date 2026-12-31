@@ -264,7 +264,7 @@ pub fn shields_of(m: rika.vrm.VrmModel) -> Vec<rika.shield.Tube> {
     let part_of: Vec<u8> = [if hangs(m.nodes, i.to_u32(), [m.bones[HEAD].node]) { 9 } else if hangs(m.nodes, i.to_u32(), [arms[0]]) { 1 } else if hangs(m.nodes, i.to_u32(), [arms[1]]) { 2 } else { 0 } for i in 0..m.nodes.len()]
     for c in m.constraints { for side in 0..2u64 { for k in 0..2u64 { if c.source == m.bones[ARMS[side] + k].node { for i in 0..m.nodes.len() { if hangs(m.nodes, i.to_u32(), [c.destination]) { part_of[i] = side.to_u8() + 1 } } } } } }
     // What swings on its own is not where it was measured.
-    for j in m.hair.joints { if j.limb != rika.NONE { part_of[j.node.to_u64()] = 8 } }
+    for j in m.hair.joints { if j.limb != rika.NONE || j.spin > 0.05 { part_of[j.node.to_u64()] = 8 } }
     let shoulder = place(m, s, ARMS[0])
     let out: Vec<rika.shield.Tube> = []
     let hips = place(m, s, HIPS)
@@ -1074,7 +1074,7 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
     let n = std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1)
     let passing = 0.0f32
     let (locked, twin, falls) = (0u64, 0u64, 0u64)
-    let (skins, looks): (Vec<Vec<f32>>, f32) = ([], 0.0)
+    let (skins, under, looks): (Vec<Vec<f32>>, Vec<f32>, f32) = ([], [], 0.0)
     for i in 0..n {
         let t = i.to_f32() / 60.0
         clip.at(t, mut f)
@@ -1121,7 +1121,8 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
                 passing += 1.0
             }
             if i % 30 == 29 || i + 1 == n {
-                let much = m.hair_in_cloth(s.world, mut skins, .Some(stands.tubes())).share
+                m.lay(stands, hangs, s.world, mut under)
+                let much = m.hair_in_cloth(s.world, mut skins, under).share
                 out.hair.sees(much, t)
                 out.tangled += much
                 looks += 1.0
@@ -1171,7 +1172,7 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
     for name in names {
         let .Some(i) = lib.names.lookup(name) else { continue }
         let clip = lib.clips[i]
-        let (f, pose, give, swings, skins): (rika.motion.Frame, rika.Pose, Yield, rika.SpringState, Vec<Vec<f32>>) = (rika.motion.Frame {}, rika.Pose {}, Yield {}, rika.SpringState {}, [])
+        let (f, pose, give, swings, skins, under): (rika.motion.Frame, rika.Pose, Yield, rika.SpringState, Vec<Vec<f32>>, Vec<f32>) = (rika.motion.Frame {}, rika.Pose {}, Yield {}, rika.SpringState {}, [], [])
         pose.has = clip.has
         let n = std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1)
         let (one, two, deep, looks) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
@@ -1185,8 +1186,9 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
             let stands = m.body.stand(m, s)
             m.hair.step(m.nodes, s.draped, (s.world[hips].at(), s.turns[hips]), stands, mut swings, mut s.world, mut s.turns, 1.0 / 60.0, rika.ZERO, .None)
             if k % 30 != 29 && k + 1 != n { continue }
-            let was = m.hair_in_cloth(s.world, mut skins, .None)
-            let now = m.hair_in_cloth(s.world, mut skins, .Some(stands.tubes()))
+            let was = m.hair_in_cloth(s.world, mut skins, [])
+            m.lay(stands, swings, s.world, mut under)
+            let now = m.hair_in_cloth(s.world, mut skins, under)
             one += was.share; two += now.share; looks += 1.0
             deep = std.f32.max(deep, now.share)
             worst = (std.f32.max(worst.0, was.share), std.f32.max(worst.1, now.share))

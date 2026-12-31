@@ -241,8 +241,15 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
     let solid = m.body.stand(m, out.scratch)
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
-    if solid.is_there { rika.shield.write(m.shields, solid.tubes(), mut out.under) }
+    if solid.is_there { m.lay(solid, out.hair, out.scratch.world, mut out.under) }
     m.finish_frame(mut out)
+}
+
+/// What her hair lies on, as it is now.
+pub fn VrmModel.lay(m: VrmModel, solid: rika.body.Solid, hair: rika.SpringState, world: [rika.M4], mut out: Vec<f32>) {
+    rika.shield.write(m.shields, solid.tubes(), mut out)
+    let threads = m.hair.threads(hair, m.nodes, world)
+    if !threads.is_empty() { rika.shield.hang(m.shields, threads, mut out) }
 }
 
 /// Her clothes changed while she moved: the hair goes on from where it was.
@@ -312,7 +319,7 @@ pub const TANGLED_IN: [str; 5] = ["trunk", "skirt", "arm", "hand", "head"]
 
 /// How much of the hair that hangs under her head is in what she wears, and how deep the deepest of it is: vertex by vertex, against the cloth as
 /// it is drawn. Slow; only for the checks.
-pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>, over: Option<rika.shield.All>) -> Tangle {
+pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>, over: [f32]) -> Tangle {
     m.skin_from_world(world, mut skins)
     let chin = world[m.bones[HEAD].node.to_u64()].at().y - 0.06
     let (side, tall) = (30u64, 44u64)
@@ -347,7 +354,7 @@ pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<
             if p.y > chin || p.y < 0.5 { continue }
             let .Some(c) = boxed(p) else { continue }
             all += 1
-            if over is .Some(now) { p = rika.shield.over(m.shields, now, p) }
+            p = rika.shield.over(over, p)
             let (near, deep) = (0.03f32, 0.0f32)
             let which: u8 = 7
             for i in 0..27u64 {

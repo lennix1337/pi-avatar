@@ -98,70 +98,6 @@ pub fn Tube.measure(mut out: Tube, m: rika.vrm.VrmModel, near: f32, counts: (rik
     }
 }
 
-priv fn Tube.seen(s: Tube, n: Now, scale: f32, k: u64, p: rika.V3) -> rika.V3 { s.rest[k].add(n.turns[k].inv().turn(p.sub(n.at[k])).scale(1.0 / scale)) }
-
-/// Where `p` is on her as she was measured, by the bone that carries it and, near the next one, by both.
-priv fn Tube.on_her(s: Tube, n: Now, scale: f32, p: rika.V3) -> (rika.V3, rika.Q) {
-    let k: u64 = 1
-    let q = rika.ZERO
-    let (low, high) = (0.0f32, 0.0f32)
-    for _ in 0..3u32 {
-        q = s.seen(n, scale, k, p)
-        low = q.sub(s.rest[k]).dot(s.along)
-        high = if k + 1 < CHAIN { s.rest[k + 1].sub(q).dot(s.along) } else { 1.0 }
-        if k > 0 && low < 0.0 { k -= 1 } else if high < 0.0 { k += 1 } else { break }
-    }
-    let turn = n.turns[k]
-    if k > 0 && low < BENDS {
-        let much = 0.5 - 0.5 * std.f32.max(low, 0.0) / BENDS
-        q = q.lerp(s.seen(n, scale, k - 1, p), much)
-        turn = turn.slerp(n.turns[k - 1], much)
-    } else if high < BENDS {
-        let much = 0.5 - 0.5 * std.f32.max(high, 0.0) / BENDS
-        q = q.lerp(s.seen(n, scale, k + 1, p), much)
-        turn = turn.slerp(n.turns[k + 1], much)
-    }
-    (q, turn)
-}
-
-/// How far `p` has to go to be out of this tube, and which way.
-priv fn Tube.out_of(s: Tube, n: Now, scale: f32, p: rika.V3) -> rika.V3 {
-    let (at, turn) = s.on_her(n, scale, p)
-    let q = at.sub(s.from)
-    let up = q.dot(s.along) / s.row - 0.5
-    if up < 0.0 || up >= ROWS.to_f32() - 1.001 { return rika.ZERO }
-    let row = up.to_u64()
-    let v = up - row.to_f32()
-    let (x, z) = (q.dot(s.one) - rika.mix(s.middle[row].0, s.middle[row + 1].0, v), q.dot(s.two) - rika.mix(s.middle[row].1, s.middle[row + 1].1, v))
-    let out = std.f32.max(std.f32.hypot(x, z), 0.001)
-    if out > FAR { return rika.ZERO }
-    let way = (std.f32.atan2(x, z) / std.f32.TAU + 1.0) * WAYS.to_f32()
-    let (a, u) = (way.to_u64() % WAYS, way - std.f32.floor(way))
-    let b = (a + 1) % WAYS
-    let (la, lb, ha, hb) = (s.worn[row * WAYS + a], s.worn[row * WAYS + b], s.worn[(row + 1) * WAYS + a], s.worn[(row + 1) * WAYS + b])
-    if la == 0.0 || lb == 0.0 || ha == 0.0 || hb == 0.0 { return rika.ZERO }
-    let (low, high) = (rika.mix(la, lb, u), rika.mix(ha, hb, u))
-    let deep = rika.mix(low, high, v) + ROOM - out
-    if deep <= 0.0 { return rika.ZERO }
-    // Straight out of the cloth, not out of the middle of it: over a shoulder that is up.
-    let across = std.f32.clamp((rika.mix(lb, hb, v) - rika.mix(la, ha, v)) / (std.f32.TAU / WAYS.to_f32()) / out, -1.5, 1.5)
-    let rises = std.f32.clamp((high - low) / s.row, -1.5, 1.5)
-    let (sn, cs) = (x / out, z / out)
-    let way_out = s.one.scale(sn - across * cs).add(s.two.scale(cs + across * sn)).sub(s.along.scale(rises))
-    let long = way_out.length()
-    turn.turn(way_out.scale(std.f32.min(deep / long, MOST) * scale / long))
-}
-
-/// Where a point that lies over all of it is drawn.
-pub fn over(tubes: [Tube], n: All, from: rika.V3) -> rika.V3 {
-    let p = from
-    for _ in 0..2u32 {
-        // Her trunk last: it is what nothing goes into.
-        for k in 0..tubes.len() { let t = tubes.len() - 1 - k; p = p.add(tubes[t].out_of(n.tubes[t], n.scale, p)) }
-    }
-    p
-}
-
 /// Numbers for the card: a head of four, and so many for each tube.
 const HEAD: u64 = 4
 const TUBE: u64 = 716 * 4
@@ -193,4 +129,132 @@ pub fn write(tubes: [Tube], n: All, mut out: Vec<f32>) {
             put(mut out, at + 48 + k * 4, rika.v3(q.x, q.y, q.z), q.w)
         }
     }
+}
+
+/// A thread of what swings around one of the tubes, from where it is sewn on to its end, in the world.
+@derive(Copy)
+pub struct Thread { pub tube: u64 = 0, pub count: u64 = 0, pub at: [rika.V3; 8] = [rika.ZERO; 8] }
+/// How thick cloth is; and how far around two threads of one cloth can be.
+const LINEN: f32 = 0.004
+const GAP: f32 = 13.0
+
+/// Her skirt and her wide sleeves as they hang now, over what was measured.
+pub fn hang(tubes: [Tube], threads: [Thread], mut out: Vec<f32>) {
+    for t in 0..tubes.len() {
+        let (at, tube): (u64, view Tube) = (HEAD + t * TUBE, tubes[t])
+        let some = false
+        for th in threads { some = some || th.tube == t }
+        if !some { continue }
+        for i in 0..WAYS * ROWS { out[at + 176 + i] = tube.worn[i] }
+        // At each row: where around it a thread passes, and how far from the middle.
+        let rows: Vec<Vec<(f32, f32)>> = [[] for _ in 0..ROWS]
+        for th in threads {
+            if th.tube != t { continue }
+            let one: [(f32, f32); 56] = [(0.0, 0.0); 56]
+            let was = local(out, at, th.at[0]).sub(tube.from)
+            for k in 1..th.count {
+                let now = local(out, at, th.at[k]).sub(tube.from)
+                let (a, b) = (was.dot(tube.along) / tube.row - 0.5, now.dot(tube.along) / tube.row - 0.5)
+                let (low, high) = (std.f32.max(std.f32.floor(std.f32.min(a, b)), 0.0), std.f32.min(std.f32.ceil(std.f32.max(a, b)), ROWS.to_f32() - 1.0))
+                if high >= low {
+                    for row in low.to_u64()..high.to_u64() + 1 {
+                        let q = was.lerp(now, if (b - a).abs() < 0.01 { 1.0 } else { std.f32.clamp((row.to_f32() - a) / (b - a), 0.0, 1.0) })
+                        let (x, z) = (q.dot(tube.one) - tube.middle[row].0, q.dot(tube.two) - tube.middle[row].1)
+                        let d = std.f32.hypot(x, z) + LINEN
+                        if d > one[row].1 { one[row] = ((std.f32.atan2(x, z) / std.f32.TAU + 1.0) * WAYS.to_f32(), d) }
+                    }
+                }
+                was = now
+            }
+            for row in 0..ROWS {
+                if one[row].1 == 0.0 { continue }
+                // In order around her.
+                let i = rows[row].len()
+                rows[row].push(one[row])
+                while i > 0 && rows[row][i - 1].0 > one[row].0 { rows[row][i] = rows[row][i - 1]; i -= 1 }
+                rows[row][i] = one[row]
+            }
+        }
+        for row in 0..ROWS {
+            let n = rows[row].len()
+            if n < 3 { continue }
+            for i in 0..n {
+                let (a, b) = (rows[row][i], rows[row][(i + 1) % n])
+                let wide = b.0 - a.0 + (if i + 1 == n { WAYS.to_f32() } else { 0.0 })
+                if wide > GAP { continue }
+                let steps = std.f32.ceil(wide).to_u64() + 1
+                for s in 0..steps + 1 {
+                    let u = s.to_f32() / steps.to_f32()
+                    let cell = at + 176 + row * WAYS + std.f32.round(a.0 + wide * u).to_u64() % WAYS
+                    out[cell] = std.f32.max(out[cell], std.f32.min(rika.mix(a.1, b.1, u), FAR))
+                }
+            }
+        }
+    }
+}
+
+/// Where a place is on her as she was measured.
+priv fn local(o: [f32], at: u64, p: rika.V3) -> rika.V3 { on_her(o, at, p).0 }
+
+// The same as in `her.hlsl`, for the checks.
+priv fn get(o: [f32], i: u64) -> rika.V3 { rika.v3(o[i], o[i + 1], o[i + 2]) }
+priv fn turn_of(o: [f32], at: u64, k: u64) -> rika.Q { let i = at + 48 + k * 4; rika.Q { x: o[i], y: o[i + 1], z: o[i + 2], w: o[i + 3] } }
+priv fn seen(o: [f32], at: u64, k: u64, p: rika.V3) -> rika.V3 { get(o, at + 16 + k * 4).add(turn_of(o, at, k).inv().turn(p.sub(get(o, at + 32 + k * 4))).scale(1.0 / o[1])) }
+
+priv fn on_her(o: [f32], at: u64, p: rika.V3) -> (rika.V3, rika.Q) {
+    let along = get(o, at + 4)
+    let k: u64 = 1
+    let q = rika.ZERO
+    let (low, high) = (0.0f32, 0.0f32)
+    for i in 0..3u32 {
+        q = seen(o, at, k, p)
+        low = q.sub(get(o, at + 16 + k * 4)).dot(along)
+        high = if k + 1 < CHAIN { get(o, at + 20 + k * 4).sub(q).dot(along) } else { 1.0 }
+        if i == 2 { break }
+        if k > 0 && low < 0.0 { k -= 1 } else if high < 0.0 { k += 1 } else { break }
+    }
+    let turn = turn_of(o, at, k)
+    let next = if k > 0 && low < BENDS { k - 1 } else if high < BENDS { k + 1 } else { k }
+    if next == k { return (q, turn) }
+    let much = 0.5 - 0.5 * std.f32.max(if next < k { low } else { high }, 0.0) / BENDS
+    (q.lerp(seen(o, at, next, p), much), turn.slerp(turn_of(o, at, next), much))
+}
+
+/// How far `p` has to go to be out of the tube at `at`, and which way.
+priv fn out_of(o: [f32], at: u64, p: rika.V3) -> rika.V3 {
+    let (along, one, two) = (get(o, at + 4), get(o, at + 8), get(o, at + 12))
+    let (q, turn) = on_her(o, at, p)
+    q = q.sub(get(o, at))
+    let tall = o[at + 3]
+    let up = q.dot(along) / tall - 0.5
+    if up < 0.0 || up >= ROWS.to_f32() - 1.001 { return rika.ZERO }
+    let row = up.to_u64()
+    let v = up - row.to_f32()
+    let m = at + 64 + row * 2
+    let (x, z) = (q.dot(one) - rika.mix(o[m], o[m + 2], v), q.dot(two) - rika.mix(o[m + 1], o[m + 3], v))
+    let out = std.f32.max(std.f32.hypot(x, z), 0.001)
+    if out > FAR { return rika.ZERO }
+    let way = (std.f32.atan2(x, z) / std.f32.TAU + 1.0) * WAYS.to_f32()
+    let (a, u) = (way.to_u64() % WAYS, way - std.f32.floor(way))
+    let (b, w) = ((a + 1) % WAYS, at + 176 + row * WAYS)
+    let (la, lb, ha, hb) = (o[w + a], o[w + b], o[w + WAYS + a], o[w + WAYS + b])
+    if la == 0.0 || lb == 0.0 || ha == 0.0 || hb == 0.0 { return rika.ZERO }
+    let (below, above) = (rika.mix(la, lb, u), rika.mix(ha, hb, u))
+    let deep = rika.mix(below, above, v) + ROOM - out
+    if deep <= 0.0 { return rika.ZERO }
+    let across = std.f32.clamp((rika.mix(lb, hb, v) - rika.mix(la, ha, v)) / (std.f32.TAU / WAYS.to_f32()) / out, -1.5, 1.5)
+    let rises = std.f32.clamp((above - below) / tall, -1.5, 1.5)
+    let (sn, cs) = (x / out, z / out)
+    let way_out = one.scale(sn - across * cs).add(two.scale(cs + across * sn)).sub(along.scale(rises))
+    let long = way_out.length()
+    turn.turn(way_out.scale(std.f32.min(deep / long, MOST) * o[1] / long))
+}
+
+/// Where a point that lies over all of it is drawn: her trunk last, for nothing goes into that.
+pub fn over(o: [f32], from: rika.V3) -> rika.V3 {
+    if o.is_empty() { return from }
+    let p = from
+    let n = o[0].to_u64()
+    for i in 0..n * 2 { p = p.add(out_of(o, HEAD + (n - 1 - i % n) * TUBE, p)) }
+    p
 }
