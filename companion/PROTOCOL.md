@@ -130,7 +130,15 @@ A clip in `models/anim` is always the same. Here she describes the movement, the
 
 ### `show` (brain → body)
 
-`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: she goes there and shows it. `how` is `point`, `touch` (touches, without a click), `peek` (peeks over the edge) or `look`. The body answers once with `{"t":"did","id":7,"ok":true}` or `"ok":false,"why":"não achei"`. Other values of `why`: `interrompida`, `não consegui chegar perto`, `não estou na tela`, `outro pedido`, `outro movimento`, `parada`. The text is searched only in the front window, and never in a private window or with her eyes closed. Nothing is clicked, and she does not cover what she shows or what he types. Only the body she is in receives `show`. `id` is an integer from 1,000,001 up, so it is never mistaken for the one of `sound` and `launch`, which also answer with `did`. In the panel she stays where she is: she points from there and an outline of light marks what she shows.
+`{"t":"show","id":7,"to":{"text":"Publicar"},"how":"point"}`: she shows it. `how` is one of:
+
+- `point`, `touch` (touches, without a click), `peek` (peeks over the edge) or `look`: small, she goes there; medium, she takes a few steps; big, she stays where she is. `peek` needs her small; in the other sizes it is a `look`. A touch also ripples on the thing, in her ice or blood.
+- `circle`, `underline` or `arrow`: her hand draws it there, stroke by stroke. It is up less than a second after the thing is found, wherever she is, and she comes after. With several places with the same words, the one nearest to the pointer is drawn in full and the others faintly. It goes after about 5 s, on his click there or `Esc`, and when the window or what is under it changes.
+- `lens`: a round picture of that part of the screen, twice as large and live, beside it, while she holds her lens. With `"to":{"cursor":true}` it follows the pointer. It goes after 8 s, on a click or `Esc`.
+
+Marks and lens let clicks through and take no focus. The body answers once with `{"t":"did","id":7,"ok":true}` (the mark drawn, the lens up, her hand there) or `"ok":false,"why":"não achei"`. Other values of `why`: `interrompida`, `não consegui chegar perto`, `não estou na tela`, `outro pedido`, `outro movimento`, `parada`, `não posso olhar aqui` (no lens over a private window, a password, a game or with her eyes closed) and `não consegui olhar` (no picture of the screen). The text is searched only in the front window, and never in a private window or with her eyes closed. Nothing is clicked, and she does not cover what she shows or what he types. Only the body she is in receives `show`. `id` is an integer from 1,000,001 up, so it is never mistaken for the one of `sound` and `launch`, which also answer with `did`. In the panel she stays where she is: she points from there and an outline of light marks what she shows, for every `how`.
+
+While `board` carries `hands`, the pet also shows where the work happens, with no message of its own: at each click she points or walks there, and the click ripples. It knows only what the pointer and its buttons do.
 
 ## Watching together
 
