@@ -1,5 +1,5 @@
 // Winter: a wool coat with fur at the hem and cuffs, a thick knitted scarf whose ends swing, and a woollen hat with a ball of fur.
-import { add, along, clamp, cross, inside, lerp, mixSkins, mul, sheet, smooth, sub, svg, tube, unit } from "../pano.mjs";
+import { add, along, clamp, cross, inside, lerp, mixSkins, mul, sheet, smooth, sub, svg, swing, tube, unit } from "../pano.mjs";
 import { AQUA, JEWEL, PALE_METAL, RIBBON, SILVERY, cord, crystal as flake, fold, furBall, furPaint, furRoll, gem, ink, line, ribbonPaint, setting } from "../enfeites.mjs";
 
 const { PI, sin, cos, hypot, min, max, abs } = Math;
@@ -123,14 +123,22 @@ export default function inverno(kit) {
     const [a, b] = [point(i), point(min(i + 1, lifts.length - 1))];
     return { pos: r === 0 || r === brim.length - 1 ? a : [0, 1, 2].map((k) => lerp(a[k], b[k], mixed * 0.6)), uv: [u, 0.005 + 0.32 * v], skin: [[HEAD, 1]] };
   }, (p) => sub(p, hat.centre)), "Hat");
-  wear(furBall(add(hat.centre, mul(hat.axis, hat.rings.at(-1)[0] + 0.026)), 0.036, [[HEAD, 1]]), "Fur");
+  // The ball of fur bounces on its stalk.
+  const [stalk, ball] = [0.002, 0.026].map((over) => add(hat.centre, mul(hat.axis, hat.rings.at(-1)[0] + over)));
+  const bounces = swing({ bone: (name, parent, at) => (bones.push({ name, parent, at }), name), springs }, "Trim_Pompom", HEAD, [stalk, ball], "soft");
+  wear(furBall(ball, 0.036, bounces([[HEAD, 1]])), "Fur");
 
   const flowerOut = unit([-0.76, 0.30, 0.58]);
   // The flower she always wears sits on the wool.
   for (const name of Object.keys(ribbons)) {
     const own = pieces[name];
     const mine = own.idx.filter((_, i, all) => ribbons[name][all[i - (i % 3)]] === "flower");
-    if (mine.length) wear({ ...own, idx: mine, pos: own.pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))) }, name);
+    if (!mine.length) continue;
+    // Only the points of the flower itself.
+    const used = [...new Set(mine)];
+    const to = new Map(used.map((v, i) => [v, i]));
+    const [pos, nor, uv, skin] = [own.pos, own.nor, own.uv, own.skin].map((list) => used.map((v) => list[v]));
+    wear({ pos: pos.map((p) => add(p, add(mul(flowerOut, 0.016), [0, 0.006, 0]))), nor, uv, skin, idx: mine.map((v) => to.get(v)) }, name);
   }
 
   return {

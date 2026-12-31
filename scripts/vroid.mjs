@@ -360,6 +360,13 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   // Her skull and her jaw, for a collar that stands around her neck.
   const head = names.indexOf("J_Bip_C_Head");
   if (head >= 0) colliderGroups.push({ name: "head", colliders: [[[0, 0.104, -0.014], 0.100], [[0, 0.052, 0.022], 0.056]].map(([offset, radius]) => colliders.push({ node: head, shape: { sphere: { offset, radius } } }) - 1) });
+  // What swings against her on walls of its own (`swing`).
+  for (const s of springs) {
+    if (!s.walls?.length) continue;
+    const name = `wall_${s.joints[0].node}`;
+    colliderGroups.push({ name, colliders: s.walls.map((w) => { const on = w.bone ?? bones.get(s.joints[0].node).parent; return colliders.push({ node: names.indexOf(on), shape: { sphere: { offset: sub(proportionedBone(on, w.at), at(on)), radius: w.radius } } }) - 1; }) });
+    s.colliderGroups = [name];
+  }
   const groupIndex = Object.fromEntries(colliderGroups.map((g, i) => [g.name, i]));
 
   const vrm = {

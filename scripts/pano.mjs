@@ -134,6 +134,46 @@ export function standing({ bone, springs }, chest, neck, count, at, closed) {
     return mixSkins([[[[chest, 1]], 1 - up], [[[names[k], 1]], up * (1 - x + k)], [[[names[(k + 1) % count], 1]], up * (x - k)]]);
   };
 }
+/**
+ * What hangs from her or stands free of her, by what it is made of: `stiffness` brings it back to how it was drawn, `gravityPower` is its weight
+ * (0.163 is the real one) and `dragForce` how soon it stops.
+ */
+export const MADE = {
+  loop: { stiffness: 0.8, gravityPower: 0.03, dragForce: 0.15 }, // a ribbon loop: stiff, with a small bounce
+  tie: { stiffness: 0.08, gravityPower: 0.14, dragForce: 0.16 }, // a ribbon end: it hangs and lags
+  charm: { stiffness: 0.1, gravityPower: 0.163, dragForce: 0.12 }, // metal and glass: a pendulum, that rings and settles
+  chain: { stiffness: 0.06, gravityPower: 0.163, dragForce: 0.2 }, // its links rub on each other
+  lace: { stiffness: 0.55, gravityPower: 0.07, dragForce: 0.25 },
+  feather: { stiffness: 0.6, gravityPower: 0.05, dragForce: 0.18 },
+  soft: { stiffness: 0.3, gravityPower: 0.04, dragForce: 0.13 }, // fur and stuffing: it bounces
+  hem: { stiffness: 0.3, gravityPower: 0.12, dragForce: 0.3 }, // heavy cloth
+};
+/** How far a swinging bone stays from what is behind it: its own size, and the room it has at rest. */
+const [SIZE, ROOM] = [0.004, 0.002];
+/**
+ * One piece that swings, on bones along `points`, the first on `parent`. `made`: one of `MADE`. `walls`: [where a bone of it ends at rest, the way out
+ * of what is behind there, and the bone of that when it is not the one it hangs from]; it goes anywhere but in there. `hung`: the height of the jewel it is (`figure`).
+ * Gives the skin of a place that goes `much` of the way with bone `k` of it, and the rest of the way with `skin`.
+ */
+export function swing({ bone, springs }, name, parent, points, made, { walls = [], hung } = {}) {
+  const names = points.map((at, k) => bone(`${name}_${k}`, k ? `${name}_${k - 1}` : parent, at));
+  springs.push({
+    name: made === "charm" ? "Charm" : "Trim",
+    hung,
+    walls: walls.map(([tip, out, radius = 0.05, on]) => ({ bone: on, tip, at: sub(tip, mul(unit(out), radius + SIZE + ROOM)), radius })),
+    joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, hitRadius: SIZE, gravityDir: [0, -1, 0], ...MADE[made] })),
+  });
+  return (skin, much = 1, k = 0) => mixSkins([[skin, 1 - much + 1e-6], [[[names[k], 1]], much + 1e-6]]);
+}
+/** The bones and walls of what swings go where `move` takes the mesh that they move. `bones`: name -> { at }. */
+export function carry(springs, bones, move) {
+  for (const s of springs) {
+    if (!s.walls) continue;
+    const to = (at) => move(at, s.hung, s.joints[0].node);
+    for (const { node } of s.joints) bones.get(node).at = to(bones.get(node).at);
+    for (const w of s.walls) w.at = add(w.at, sub(to(w.tip), w.tip));
+  }
+}
 /** The bone that comes after another one: the engine lets it lag, so that a lock which has part of both arrives later than the rest. */
 export const lateOf = (name) => `${name}_late`;
 /** The same skin, `much` of it (0 to 1) on the bones that come later. `has`: the bones there are. */

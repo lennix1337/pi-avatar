@@ -16,7 +16,7 @@ const KNEE_BLUNT = 0.012;
  * sheets she is measured against; this is a little more than half way. Everything is made on the arm of the sample, and all that goes with an arm is drawn in at the end, bones and cloth alike; hands keep their size.
  */
 const ARM = 0.87, [SHOULDER, WRIST] = [0.081, 0.546];
-const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_)/.test(name);
+const ofArm = (name) => /^(J_Bip_[LR]_(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)|(Arm|Fore|Shoulder|Wrist)(Swing|Half)_|Elbow|Sleeve_|Trim_(Fringe|Cuff)_)/.test(name);
 const drawnIn = (share, [x, y, z]) => [x - Math.sign(x) * share * (1 - ARM) * clamp(abs(x) - SHOULDER, 0, WRIST - SHOULDER), y, z];
 /**
  * Her knees too: on the samples they are at a third of her height, and on the sheets, where the thigh is as long as the shin, at three tenths. All
