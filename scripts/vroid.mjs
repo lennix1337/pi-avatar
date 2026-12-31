@@ -224,7 +224,7 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
  * `shared`: the materials by name; `paint`: the pictures by name, in order; `extras`: what the pet reads about her;
  * `follows`: name -> [bone whose turn it copies, how much of it]. A mesh that stands `apart` is in the file and in no scene.
  */
-export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {} }) {
+export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {}, kneeBlunt }) {
   const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(long) };
   const bones = new Map([...long].map(([name, bone]) => [name, { ...bone, at: proportionedBone(name, bone.at) }]));
   const at = (name) => bones.get(name).at;
@@ -266,7 +266,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
       const used = [...new Set(p.idx)];
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
-        const skin = jointed(long, p.skin[v], p.pos[v]);
+        const skin = jointed(long, p.skin[v], p.pos[v], kneeBlunt);
         g.pos.push(proportioned(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }
@@ -376,7 +376,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   };
 
   // Her skin under all she wears, for clothes that were made on another body (`fit.blood`): a few points of the sample, always the same ones.
-  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p), p)])), "VEC3", true);
+  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p, kneeBlunt), p)])), "VEC3", true);
 
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
   const size = writeGlb(output, {

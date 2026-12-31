@@ -504,7 +504,7 @@ for (const [s, x] of [["L", 0.068], ["R", -0.068]]) follows[bone(`Under_${s}`, H
 /** Down her front, where the coat is open, the petticoat ends halfway down her thigh and goes with it from the hip joint, and the edges
  *  of the coat with it: hung from the chains alone they stay half behind a raised knee, or are drawn on past it. */
 const underSkin = (theta, d) => {
-  const worn = 0.8 * smooth(0.30, 0.80, cos(theta)) * smooth(0.03, 0.17, d);
+  const worn = 0.95 * smooth(0.20, 0.65, cos(theta)) * smooth(0.03, 0.17, d);
   const left = smooth(-0.2, 0.2, sin(theta));
   return mixSkins([[lapSkin(theta, d), 1 - worn], [[["Under_L", left], ["Under_R", 1 - left]], worn + 1e-6]]);
 };
@@ -620,7 +620,7 @@ let chainDrop; // the skin of the drop, that hangs from the lower swag
       const top = sashAt(theta, turn);
       const d = max(0, WAIST_Y - (top[1] - drop));
       const q = skirtPoint(theta, d, 0.0235, FLARE);
-      return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [lapSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
+      return { at: [q[0], top[1] - drop, q[2]], out: direction(theta), skin: mixSkins([[sashSkin(theta, top), 1 - smooth(0, 0.05, drop)], [underSkin(theta, d), smooth(0, 0.05, drop) + 1e-6]]) };
     };
     // Its ends stay on the sash, and its belly swings; a drop under it swings on from there.
     const [ends, belly] = [mul(add(point(0).at, point(1).at), 0.5), point(0.5).at];
@@ -631,7 +631,7 @@ let chainDrop; // the skin of the drop, that hangs from the lower swag
     silver.push(piping(steps(n, (t) => { const p = point(t); return { ...p, skin: hangs(p.skin, 0.7 * (1 - (2 * t - 1) ** 2)) }; }), (r) => (r % 2 ? 0.0017 : 0.0009), 4));
     return hangs;
   };
-  chainDrop = swag("Trim_ChainUp", -0.42, -1.25, 0.050, 3.85, 44, DROP_AT)(lapSkin(-0.835, 0.13), 1, 1);
+  chainDrop = swag("Trim_ChainUp", -0.42, -1.25, 0.050, 3.85, 44, DROP_AT)(underSkin(-0.835, 0.13), 1, 1);
   swag("Trim_ChainLow", -0.42, -1.25, 0.082, 3.85, 56);
 }
 
@@ -1250,4 +1250,6 @@ writeVrm(output, {
   name: "Carmim", version: "1.0", generator: "pi-avatar build-carmim", from: B, bones, springs, meshes, shared, paint, targetNames, follows,
   // Her magic is of blood, not of ice; and her hanging arms open this far, in radians, so that her hands stay out of the skirt. She waits with a hand on her waist.
   extras: { magic: "blood", arms_open: 0.1, stance: "idle_waist" },
+  // Nothing covers her knees when she draws them up: a broader kneecap ends them, without a knob on top.
+  kneeBlunt: 0.028,
 });

@@ -110,6 +110,9 @@ priv fn between(a: rika.M4, b: rika.M4, t: f32) -> rika.M4 {
 /// the thigh and stays under her waist. From there to level it is drawn on along the thigh instead, to hang past the knee.
 priv fn carried(lift: f32) -> f32 { lift * sits(lift) }
 
+/// Cloth drawn to stand off the front of her thigh falls onto it as the thigh comes level: so much of the way to the thigh's axis.
+const SETTLES: f32 = 0.47
+
 /// What stands out behind a bent elbow and in front of a bent knee, in metres of her file: the bone there, with what she wears on it.
 const CAP: f32 = 0.026
 /// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `CAP`.
@@ -203,7 +206,8 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         let thigh = lift_of[if k.right { 1u64 } else { 0u64 }]
         let lifted = match k.goes {
             .Thigh => if k.fall < SKIRT_FALL { thigh } else { carried(thigh) }
-            .Knee => carried(thigh)
+            // Where cloth lies around her thighs, the front is drawn along one only on a seat: at a run it would ride up off the raised thigh.
+            .Knee => if m.wraps.is_empty() { carried(thigh) } else { thigh * sits(std.f32.min(lift_of[0], lift_of[1])) }
             .Seat => eased(std.f32.min(lift_of[0], lift_of[1]))
         }
         // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
@@ -253,8 +257,11 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
     let seat = std.f32.min(lift_of[0], lift_of[1])
     let sat = sits(seat) * (1.0 - steep(seat))
     for w in m.wraps {
+        let lift = lift_of[if w.right { 1u64 } else { 0u64 }]
+        let near = 1.0 - SETTLES * std.f32.sin(std.f32.min(lift, LEVEL))
+        let lies = s.world[w.node.to_u64()].mul(rika.M4.of(rika.v3(1.0, 1.0, near), rika.ONE, rika.ZERO))
         let with = s.world[w.knee.to_u64()].mul(moved(rika.ONE, w.off))
-        s.world[w.node.to_u64()] = between(s.world[w.node.to_u64()], with, sat)
+        s.world[w.node.to_u64()] = between(lies, with, sat)
     }
     m.point_joints(mut s)
 }
