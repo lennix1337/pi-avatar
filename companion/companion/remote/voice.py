@@ -267,7 +267,7 @@ class RemoteVoice(VoiceIO):
         called = bool(self._called) and self._called.called(text, sound)
         if self.by_sound:
             self._remember(called and sound == 2 and self._called.says(text) == 2, called, sound, call, audio.size / MIC_SR)
-        if called and sound == 2:
+        if called and (sound == 2 or self._called.says(text) > 0):
             text = self._called.named(text)
         if len(text) < 2 or not (to_her or called):
             self._nothing()
