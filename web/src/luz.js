@@ -53,8 +53,11 @@ const TINTA = `
     else if (luz > 0.) luz = min(luz, chega(vMundo + n * (FEITO == HAIR && LIVRE > 0. ? .014 : .004) + luzVem * .002));
     #if FEITO == FACE
       // O retrato do que ela sente: vermelho onde cora, verde onde cai a sombra da testa, azul os traços da bochecha.
-      clara = mix(clara, clara * vec3(1., .52, .5), figura.r * humor.x); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * .75);
-      luz = min(luz, 1. - .75 * smoothstep(0., 1., figura.g * humor.y * 1.25));
+      clara = mix(clara, clara * vec3(1., .52, .5), figura.r * min(humor.x, 1.)); clara = mix(clara, vec3(.62, .1, .13), figura.b * smoothstep(.35, .9, humor.x) * step(humor.x, 1.) * .75);
+      luz = min(luz, 1. - .75 * smoothstep(0., 1., figura.g * min(humor.y, 1.) * 1.25));
+      // A strong feeling is a flat shade with an edge: violet for a fright, red where she also burns.
+      float forte = clamp(humor.y - 1., 0., 1.) * smoothstep(.1, .13, figura.g);
+      clara = mix(clara, clara * mix(vec3(.56, .58, .92), vec3(.93, .5, .48), clamp(humor.x - 1., 0., 1.)), forte); luz = mix(luz, 1., forte);
     #endif
     vec3 escura = clara * shadeColorFactor;
     // Na beira da sombra, o sangue aparece sob a pele.

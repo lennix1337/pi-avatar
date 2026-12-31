@@ -10,7 +10,7 @@ const SHAPES = {
   A: [-3.6, -0.6, 0.8, 10.5], I: [-0.6, 0.3, 0.3, 3.6], U: [-8.2, -2.4, 1.0, 3.6], E: [-2.0, 0.2, 0.5, 6.0], O: [-7.0, -2.6, 1.8, 8.8],
   Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [1.4, -2.4, 0.2, 0],
   Yell: [3.4, -2.6, 4.2, 20.0, 0.7, (X) => 0.8 * cos(3 * PI * X) * (1 - X * X)], Wave: [0.6, -2.4, 0, 0, 0, (X) => 1.9 * sin(2.5 * PI * X) * (1 - X ** 6)],
-  Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [14.0, -8.0, 6.5, 19.0, 0.7, (X) => 0.7 * cos(5 * PI * X) * (1 - X * X)],
+  Cat: [2.6, 1.4, 0, 0, 0, (X) => 2.2 - 5.2 * abs(sin(PI * X)) ** 0.8], Teeth: [9.5, -6.5, 5.2, 16.0, 0.62],
   // On top of another: larger all over, and pulled to one side.
   Huge: [13.0, -0.4, 5.5, 14.0, 0.2], Skew: [0, 0, 0, 0, 0, (X) => 2.6 * X, 3.0],
 };
@@ -57,11 +57,11 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
     const out = [];
     for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) out.push([lerp(top[c][0], low[c][0], r / ROWS), lerp(top[c][1], low[c][1], r / ROWS), 1.5]);
     const taper = (c) => 0.5 * thick * max(0, 1 - across[c] ** 6) ** 0.7;
-    top.forEach(([x, y], c) => out.push([x, y + taper(c), 1.9], [x, y - taper(c), 1.9]));
+    top.forEach(([x, y], c) => out.push([x, y + taper(c), 2.8], [x, y - taper(c), 2.8]));
     // The line below lies in the one above until she opens it, and then goes around: outwards, whichever way it turns.
     low.forEach(([x, y], c) => {
       const [a, b] = [low[max(0, c - 1)], low[min(COLUMNS, c + 1)]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], l = hypot(dx, dy) || 1, w = opens ? 0.72 * thick * smooth(0, 3, opens) * (c % COLUMNS ? 1 : 0.4) : 0;
-      out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 1.9], [x + (dy / l) * w, y - (dx / l) * w, 1.9]);
+      out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.8], [x + (dy / l) * w, y - (dx / l) * w, 2.8]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
     return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + ({ Fcl_MTH_Huge: 2.4, Fcl_MTH_Teeth: 2.4, Fcl_MTH_Skew: 1.4, Fcl_MTH_Yell: 0.8 }[name] ?? 0)) / 1000]);
@@ -85,10 +85,11 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
 
 /** Its picture. */
 export const drawMouth = ({ fangs, mouthLine: { lip } }) => {
-  const N = 9;
-  const long = fangs.map((x) => { const at = ((Math.round((x / 512) * N - 0.5) + 0.5) * 512) / N; return `<path d="M${at - 27} 318L${at} 366L${at + 27} 318Z" fill="#fffdfb" stroke="#6b4a58" stroke-width="4.5"/>`; }).join("");
+  // Clenched: two rows of a few large teeth that meet in one line, with her fangs over it.
+  const N = 7, joint = Array.from({ length: 2 * N + 1 }, (_, i) => `${i ? "L" : "M"}${26 + (i * 460) / (2 * N)} ${i % 2 ? 341 : 325}`).join("");
+  const long = fangs.map((x) => { const at = 26 + ((Math.round(((x - 26) / 460) * N - 0.5) + 0.5) * 460) / N; return `<path d="M${at - 34} 320L${at} 376L${at + 34} 320" fill="#fffdfb" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round"/>`; }).join("");
   return svg(512, 512, `<rect width="512" height="512" fill="#6d2230"/><ellipse cx="256" cy="262" rx="196" ry="112" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="134" ry="98" fill="#f6a6a4"/>
     <path d="M0 0H512Q430 46 256 50Q82 46 0 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 24} 28L${x} 100L${x + 24} 28Z" fill="#fffdfb"/>`).join("")}
-    <rect y="256" width="512" height="150" fill="#4a1722"/><path d="M34 268Q256 262 478 268Q492 330 470 392Q256 400 42 392Q20 330 34 268Z" fill="#fffdfb"/><path d="M34 268Q256 262 478 268L481 284Q256 280 31 284Z" fill="#d9cdd6"/><path d="${Array.from({ length: 2 * N + 1 }, (_, i) => `${i ? "L" : "M"}${28 + (i * 456) / (2 * N)} ${i % 2 ? 342 : 320}`).join("")}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
+    <rect y="256" width="512" height="150" fill="#4a1722"/><path d="M34 268Q256 262 478 268Q492 330 470 392Q256 400 42 392Q20 330 34 268Z" fill="#fffdfb"/><path d="M34 268Q256 262 478 268L481 284Q256 280 31 284Z" fill="#d9cdd6"/><path d="${joint}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
     <rect y="412" width="256" height="100" fill="#3a1a20"/><rect x="256" y="412" width="256" height="100" fill="${lip?.colour ?? "#3a1a20"}"/>${lip ? `<ellipse cx="384" cy="464" rx="34" ry="11" fill="#fff" fill-opacity=".6"/>` : ""}`);
 };

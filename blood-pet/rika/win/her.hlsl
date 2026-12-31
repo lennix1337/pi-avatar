@@ -177,11 +177,15 @@ float4 shade(VsOut i, bool front) {
         key = kind == KIND_FACE ? 1 : min(turned, reached(i.at, n, kind == KIND_HAIR ? 0.030 : 0.004, max(1, spare.z))); // locks that lie on each other throw no shade on each other: it would fall in patches
         if (kind == KIND_FACE) {
             // The picture of her moods: red where she blushes, green where the shade of her brow falls, blue the strokes on her cheeks.
-            float red = glow.r * pixel.y;
+            float red = glow.r * min(pixel.y, 1);
             lit = lerp(lit, lit * float3(1.0, 0.52, 0.50), red);
-            lit = lerp(lit, float3(0.62, 0.10, 0.13), glow.b * smoothstep(0.35, 0.9, pixel.y) * 0.75);
+            lit = lerp(lit, float3(0.62, 0.10, 0.13), glow.b * smoothstep(0.35, 0.9, pixel.y) * step(pixel.y, 1) * 0.75);
             // It thins out towards her eyes: an edge there would be a mask.
-            key = min(key, 1.0 - 0.75 * smoothstep(0.0, 1.0, glow.g * pixel.z * 1.25));
+            key = min(key, 1.0 - 0.75 * smoothstep(0.0, 1.0, glow.g * min(pixel.z, 1) * 1.25));
+            // Past what a calm face shows it is a flat shade with an edge, down to under her eyes: violet for a fright, red where she also burns.
+            float struck = saturate(pixel.z - 1) * smoothstep(0.10, 0.13, glow.g);
+            lit = lerp(lit, lit * lerp(float3(0.56, 0.58, 0.92), float3(0.93, 0.50, 0.48), saturate(pixel.y - 1)), struck);
+            key = lerp(key, 1, struck);
         }
         float3 dark = lit * shade_color.rgb;
         // Where the edge runs over skin the blood shows through it.

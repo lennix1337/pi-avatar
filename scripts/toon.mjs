@@ -87,14 +87,21 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const flip = (list) => list.map(([x, y]) => [x, -y]);
   const lid = flip(lower), x0 = lid[0][0], x1 = lid.at(-1)[0], under = (t) => curve(lid, t);
   const [WATER, DEEP, LIT] = ["#cfe9fd", "#3f6fa8", "#ffffff"];
-  // A stream from each shut eye: narrow where it leaves the lid, wider down her cheek, and over the edge of her jaw. Drops fly off at the outer corner.
-  const [a, b] = [under(0.22), under(0.90)], arc = (t) => { const [x, y] = under(t); return [x, y + 0.6 - 8.4 * sin(PI * t) ** 0.8]; };
-  const right = [arc(0.90), [b[0] + 1.6, b[1] + 13], [b[0] + 0.4, b[1] + 31], [b[0] - 7.5, b[1] + 60]], left = [arc(0.22), [a[0] + 0.8, a[1] + 14], [a[0] - 3.2, a[1] + 34], [a[0] - 4.6, a[1] + 62]];
-  const down = (list) => Array.from({ length: 21 }, (_, i) => curve(list, i / 20)), top = Array.from({ length: 9 }, (_, i) => arc(lerp(0.22, 0.90, i / 8)));
-  const outline = `M${[...top, ...down(right), ...down(left).reverse()].map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L")}Z`;
-  const ripple = (t, from, to, wide) => stroke([0, 0.33, 0.66, 1].map((k) => { const u = lerp(from, to, k), [p, q] = [curve(left, u), curve(right, u)]; return [lerp(p[0], q[0], t) + (k * 3 % 2 ? 0.7 : -0.5), lerp(p[1], q[1], t)]; }), wide, LIT);
-  const fly = (x, y, turn, k) => `<path transform="translate(${x} ${y}) rotate(${turn}) scale(${k})" d="M0 -5C.9 -2.4 2.6 -.8 2.6 1.4A2.6 2.6 0 0 1 -2.6 1.4C-2.6 -.8 -.9 -2.4 0 -5Z" fill="${WATER}" stroke="${ink}" stroke-width="${0.9 / k}" stroke-linejoin="round"/>`;
-  const stream = `<linearGradient id="te" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${a[1]}" y2="${a[1] + 63}"><stop offset="0" stop-color="${LIT}" stop-opacity=".95"/><stop offset=".28" stop-color="${WATER}" stop-opacity=".92"/><stop offset=".90" stop-color="#a9d6f8" stop-opacity=".90"/><stop offset="1" stop-color="#a9d6f8" stop-opacity="0"/></linearGradient><path d="${outline}" fill="url(#te)"/>${ripple(0.24, 0.16, 0.86, 2.4)}${ripple(0.52, 0.30, 0.70, 1.4)}${ripple(0.80, 0.12, 0.58, 1.8)}${stroke(right, 1.7, ink, { from: 0.5 })}${stroke(left, 1.7, ink, { from: 0.5 })}${fly(b[0] + 7.5, b[1] - 6, 62, 1.0)}${fly(b[0] + 6.5, b[1] + 6, 98, 0.75)}`;
+  // A stream from each shut eye, half as wide as it: it winds over her cheek, thins out towards her jaw and lets drops go. Her lid stays in sight above it.
+  const arc = (t) => { const [x, y] = under(t); return [x, y + 1.4 - 8.4 * sin(PI * t) ** 0.8]; };
+  const run = (t0, t1, long, sway) => {
+    const [a, b] = [arc(t0), arc(t1)], N = 34, sides = [[], []];
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, wide = lerp(b[0] - a[0], 3.2, t ** 1.3) + 1.7 * sin(t * 15), x = (a[0] + b[0]) / 2 + sway * sin(t * PI * 1.15) - 5.5 * t * t, y = lerp((a[1] + b[1]) / 2, a[1] + long, t);
+      sides[0].push([x - wide / 2, i ? y : a[1]]); sides[1].push([x + wide / 2, i ? y : b[1]]);
+    }
+    const end = sides[0].at(-1), foot = Array.from({ length: 7 }, (_, i) => { const w = (PI * (i + 1)) / 8; return [end[0] + 1.3 + 2.6 * cos(w), end[1] + 3.4 * sin(w)]; });
+    const path = `M${[...sides[0], ...foot.reverse(), ...sides[1].reverse()].map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L")}`;
+    const light = (k, from, to, w) => stroke([0, 0.33, 0.66, 1].map((q) => { const n = Math.round(lerp(from, to, q) * N), l = sides[0][n], r = sides[1][N - n]; return [lerp(l[0], r[0], k), l[1]]; }), w, LIT);
+    return `<path d="${path}Z" fill="${WATER}"/><path d="${path}" fill="none" stroke="${ink}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>${light(0.30, 0.14, 0.72, 2.6)}${light(0.66, 0.10, 0.44, 1.5)}`;
+  };
+  const fly = (x, y, turn, k) => `<path transform="translate(${x} ${y}) rotate(${turn}) scale(${k})" d="M0 -5C.9 -2.4 2.6 -.8 2.6 1.4A2.6 2.6 0 0 1 -2.6 1.4C-2.6 -.8 -.9 -2.4 0 -5Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.15 / k}" stroke-linejoin="round"/>`;
+  const stream = `${run(0.34, 0.86, 47, 2.6)}${fly(x1 + 6.5, lid.at(-1)[1] - 7, 64, 1.35)}${fly(x1 + 5.5, lid.at(-1)[1] + 6, 100, 1.0)}${fly(x0 + 7, lid[0][1] + 26, 8, 0.95)}`;
   const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="#fff" stroke="#fff" stroke-width="${3.6 / k}" stroke-linejoin="round"/><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
   const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
   const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
