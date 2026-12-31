@@ -201,4 +201,5 @@ pub fn VrmModel.put_on(mut m: VrmModel, move c: VrmModel) fails { rika.Broken } 
         m.parts.push(p)
     }
     m.body = rika.body.Shape.of(m)
+    m.shields = rika.body.shields_of(m)
 }

@@ -301,6 +301,7 @@ pub fn Renderer.bone(r: Renderer, name: str) -> Option<(rika.V3, rika.Q, f32)> {
 /// The matrices of a model, and its face when it changed: each of the frames in turn has its own.
 priv fn send(m: rika.vrm.VrmModel, body: u64, frame: rika.vrm.RigFrame, sig: [u32; 56], face: rika.Face, mut shape: Shape, mut morphed: Vec<rika.vrm.VrmVertex>) needs { rika.Host } {
     for i in 0..frame.skins.len() { let _ = rika.Host.skin(body, i.to_u32(), frame.skins[i]) }
+    let _ = rika.Host.under(body, frame.under)
     let same = true
     for i in 0..56u64 { if sig[i] != shape.sig[i] { same = false } }
     if !same {

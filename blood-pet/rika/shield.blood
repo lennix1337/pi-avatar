@@ -1,0 +1,196 @@
+/// What she wears lies in layers: her trunk in its clothes, her arms in their sleeves, and her hair over all of them. The springs keep the middle of a
+/// lock out of what is under it; here every point of a layer is kept out, as it is drawn. The card does it (`over` in `her.hlsl`), and the checks do the same.
+///
+/// What is under is a few tubes, each along a chain of bones that is straight where she was measured: how far out her clothes go there, each way around
+/// it and row by row along it.
+namespace rika.shield
+
+pub const WAYS: u64 = 48
+pub const ROWS: u64 = 56
+/// Her trunk, her left arm and her right arm.
+pub const TUBES: u64 = 3
+/// Bones in a chain.
+pub const CHAIN: u64 = 4
+/// What stays between two layers, and the most a point is moved, in metres.
+const ROOM: f32 = 0.0025
+const MOST: f32 = 0.05
+/// Past this from the middle of it nothing is part of a tube.
+const FAR: f32 = 0.45
+/// From one bone to the next what she wears bends over this much, in metres.
+const BENDS: f32 = 0.05
+
+pub struct Tube {
+    /// In metres of her file: where its first row is, the way it goes, and the two ways across it.
+    pub from: rika.V3 = rika.ZERO
+    pub along: rika.V3 = rika.ZERO
+    pub one: rika.V3 = rika.ZERO
+    pub two: rika.V3 = rika.ZERO
+    /// How high a row is.
+    pub row: f32 = 0.0
+    /// Where its bones are at rest.
+    pub rest: [rika.V3; 4] = [rika.ZERO; 4]
+    /// The middle of each row, across; and how far out what she wears goes.
+    pub middle: Vec<(f32, f32)> = []
+    pub worn: Vec<f32> = []
+}
+
+/// The bones of a tube this frame.
+@derive(Copy)
+pub struct Now { pub at: [rika.V3; 4] = [rika.ZERO; 4], pub turns: [rika.Q; 4] = [rika.ONE; 4] }
+@derive(Copy)
+pub struct All { pub tubes: [Now; 3] = [Now {}; 3], pub scale: f32 = 1.0 }
+
+priv fn at(v: rika.vrm.VrmVertex) -> rika.V3 { rika.v3(v.position[0], v.position[1], v.position[2]) }
+
+/// `counts` says of a vertex whether it is part of this tube; `near`: how far from the straight line through its middle the core of it can be.
+pub fn Tube.measure(mut out: Tube, m: rika.vrm.VrmModel, near: f32, counts: (rika.vrm.VrmPart, rika.vrm.VrmVertex) -> bool) {
+    out.worn = Vec.filled(WAYS * ROWS, 0.0)
+    out.middle = Vec.filled(ROWS, (0.0, 0.0))
+    let (low, high): (Vec<(f32, f32)>, Vec<(f32, f32)>) = (Vec.filled(ROWS, (9.0, 9.0)), Vec.filled(ROWS, (-9.0, -9.0)))
+    for turn in 0..2u32 {
+        for part in m.parts {
+            if m.materials[part.material].u.kind == 3 { continue }
+            for t in 0..part.indices.len() / 3 {
+                let v = [part.vertices[part.indices[t * 3].to_u64()], part.vertices[part.indices[t * 3 + 1].to_u64()], part.vertices[part.indices[t * 3 + 2].to_u64()]]
+                if !counts(part, v[0]) || !counts(part, v[1]) || !counts(part, v[2]) { continue }
+                let p = [at(v[0]), at(v[1]), at(v[2])]
+                let long = std.f32.max(p[0].far(p[1]), std.f32.max(p[1].far(p[2]), p[2].far(p[0])))
+                // A point of it in every cell that it crosses.
+                let n = std.num.min<u64>(std.f32.ceil(long / (out.row * 0.6)).to_u64(), 24) + 1
+                for i in 0..n + 1 {
+                    for j in 0..n + 1 - i {
+                        let (a, b) = (i.to_f32() / n.to_f32(), j.to_f32() / n.to_f32())
+                        let q = p[0].scale(1.0 - a - b).add(p[1].scale(a)).add(p[2].scale(b)).sub(out.from)
+                        let up = q.dot(out.along) / out.row
+                        if up < 0.0 || up >= ROWS.to_f32() { continue }
+                        let row = up.to_u64()
+                        let (x, z) = (q.dot(out.one), q.dot(out.two))
+                        if turn == 0 {
+                            if x.abs() < near { low[row].1 = std.f32.min(low[row].1, z); high[row].1 = std.f32.max(high[row].1, z) }
+                            if z.abs() < near { low[row].0 = std.f32.min(low[row].0, x); high[row].0 = std.f32.max(high[row].0, x) }
+                            continue
+                        }
+                        x -= out.middle[row].0
+                        z -= out.middle[row].1
+                        let i = row * WAYS + std.f32.round(std.f32.atan2(x, z) / std.f32.TAU * WAYS.to_f32() + WAYS.to_f32()).to_u64() % WAYS
+                        out.worn[i] = std.f32.max(out.worn[i], std.f32.min(std.f32.hypot(x, z), FAR))
+                    }
+                }
+            }
+        }
+        if turn == 0 {
+            for r in 0..ROWS { out.middle[r] = (if high[r].0 > low[r].0 { (high[r].0 + low[r].0) * 0.5 } else { 0.0 }, if high[r].1 > low[r].1 { (high[r].1 + low[r].1) * 0.5 } else { 0.0 }) }
+            for _ in 0..8u32 {
+                let was = out.middle.clone()
+                for r in 1..ROWS - 1 { out.middle[r] = ((was[r - 1].0 + was[r].0 * 2.0 + was[r + 1].0) * 0.25, (was[r - 1].1 + was[r].1 * 2.0 + was[r + 1].1) * 0.25) }
+            }
+        }
+    }
+    // No hole between two that are not: one is only a cell that no point fell in.
+    for _ in 0..3u32 {
+        let was = out.worn.clone()
+        for r in 0..ROWS { for w in 0..WAYS {
+            let i = r * WAYS + w
+            if was[i] > 0.0 { continue }
+            let (one, two) = (was[r * WAYS + (w + 1) % WAYS], was[r * WAYS + (w + WAYS - 1) % WAYS])
+            out.worn[i] = if one > 0.0 && two > 0.0 { (one + two) * 0.5 } else { 0.0 }
+        } }
+    }
+}
+
+priv fn Tube.seen(s: Tube, n: Now, scale: f32, k: u64, p: rika.V3) -> rika.V3 { s.rest[k].add(n.turns[k].inv().turn(p.sub(n.at[k])).scale(1.0 / scale)) }
+
+/// Where `p` is on her as she was measured, by the bone that carries it and, near the next one, by both.
+priv fn Tube.on_her(s: Tube, n: Now, scale: f32, p: rika.V3) -> (rika.V3, rika.Q) {
+    let k: u64 = 1
+    let q = rika.ZERO
+    let (low, high) = (0.0f32, 0.0f32)
+    for _ in 0..3u32 {
+        q = s.seen(n, scale, k, p)
+        low = q.sub(s.rest[k]).dot(s.along)
+        high = if k + 1 < CHAIN { s.rest[k + 1].sub(q).dot(s.along) } else { 1.0 }
+        if k > 0 && low < 0.0 { k -= 1 } else if high < 0.0 { k += 1 } else { break }
+    }
+    let turn = n.turns[k]
+    if k > 0 && low < BENDS {
+        let much = 0.5 - 0.5 * std.f32.max(low, 0.0) / BENDS
+        q = q.lerp(s.seen(n, scale, k - 1, p), much)
+        turn = turn.slerp(n.turns[k - 1], much)
+    } else if high < BENDS {
+        let much = 0.5 - 0.5 * std.f32.max(high, 0.0) / BENDS
+        q = q.lerp(s.seen(n, scale, k + 1, p), much)
+        turn = turn.slerp(n.turns[k + 1], much)
+    }
+    (q, turn)
+}
+
+/// How far `p` has to go to be out of this tube, and which way.
+priv fn Tube.out_of(s: Tube, n: Now, scale: f32, p: rika.V3) -> rika.V3 {
+    let (at, turn) = s.on_her(n, scale, p)
+    let q = at.sub(s.from)
+    let up = q.dot(s.along) / s.row - 0.5
+    if up < 0.0 || up >= ROWS.to_f32() - 1.001 { return rika.ZERO }
+    let row = up.to_u64()
+    let v = up - row.to_f32()
+    let (x, z) = (q.dot(s.one) - rika.mix(s.middle[row].0, s.middle[row + 1].0, v), q.dot(s.two) - rika.mix(s.middle[row].1, s.middle[row + 1].1, v))
+    let out = std.f32.max(std.f32.hypot(x, z), 0.001)
+    if out > FAR { return rika.ZERO }
+    let way = (std.f32.atan2(x, z) / std.f32.TAU + 1.0) * WAYS.to_f32()
+    let (a, u) = (way.to_u64() % WAYS, way - std.f32.floor(way))
+    let b = (a + 1) % WAYS
+    let (la, lb, ha, hb) = (s.worn[row * WAYS + a], s.worn[row * WAYS + b], s.worn[(row + 1) * WAYS + a], s.worn[(row + 1) * WAYS + b])
+    if la == 0.0 || lb == 0.0 || ha == 0.0 || hb == 0.0 { return rika.ZERO }
+    let (low, high) = (rika.mix(la, lb, u), rika.mix(ha, hb, u))
+    let deep = rika.mix(low, high, v) + ROOM - out
+    if deep <= 0.0 { return rika.ZERO }
+    // Straight out of the cloth, not out of the middle of it: over a shoulder that is up.
+    let across = std.f32.clamp((rika.mix(lb, hb, v) - rika.mix(la, ha, v)) / (std.f32.TAU / WAYS.to_f32()) / out, -1.5, 1.5)
+    let rises = std.f32.clamp((high - low) / s.row, -1.5, 1.5)
+    let (sn, cs) = (x / out, z / out)
+    let way_out = s.one.scale(sn - across * cs).add(s.two.scale(cs + across * sn)).sub(s.along.scale(rises))
+    let long = way_out.length()
+    turn.turn(way_out.scale(std.f32.min(deep / long, MOST) * scale / long))
+}
+
+/// Where a point that lies over all of it is drawn.
+pub fn over(tubes: [Tube], n: All, from: rika.V3) -> rika.V3 {
+    let p = from
+    for _ in 0..2u32 {
+        // Her trunk last: it is what nothing goes into.
+        for k in 0..tubes.len() { let t = tubes.len() - 1 - k; p = p.add(tubes[t].out_of(n.tubes[t], n.scale, p)) }
+    }
+    p
+}
+
+/// Numbers for the card: a head of four, and so many for each tube.
+const HEAD: u64 = 4
+const TUBE: u64 = 716 * 4
+
+priv fn put(mut out: [f32], i: u64, v: rika.V3, w: f32) { out[i] = v.x; out[i + 1] = v.y; out[i + 2] = v.z; out[i + 3] = w }
+
+/// All of it as `her.hlsl` reads it. What does not move is written once.
+pub fn write(tubes: [Tube], n: All, mut out: Vec<f32>) {
+    if out.len() != HEAD + tubes.len() * TUBE {
+        out = Vec.filled(HEAD + tubes.len() * TUBE, 0.0)
+        out[0] = tubes.len().to_f32()
+        for t in 0..tubes.len() {
+            let (s, at): (view Tube, u64) = (tubes[t], HEAD + t * TUBE)
+            put(mut out, at, s.from, s.row)
+            put(mut out, at + 4, s.along, 0.0)
+            put(mut out, at + 8, s.one, 0.0)
+            put(mut out, at + 12, s.two, 0.0)
+            for k in 0..CHAIN { put(mut out, at + 16 + k * 4, s.rest[k], 0.0) }
+            for r in 0..ROWS { out[at + 64 + r * 2] = s.middle[r].0; out[at + 65 + r * 2] = s.middle[r].1 }
+            for i in 0..WAYS * ROWS { out[at + 176 + i] = s.worn[i] }
+        }
+    }
+    out[1] = n.scale
+    for t in 0..tubes.len() {
+        let at = HEAD + t * TUBE
+        for k in 0..CHAIN {
+            put(mut out, at + 32 + k * 4, n.tubes[t].at[k], 0.0)
+            let q = n.tubes[t].turns[k]
+            put(mut out, at + 48 + k * 4, rika.v3(q.x, q.y, q.z), q.w)
+        }
+    }
+}

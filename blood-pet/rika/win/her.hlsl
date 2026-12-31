@@ -1,5 +1,5 @@
 // Her, what she takes off while she changes, and the way down to her place on the canvas.
-#define ROOT "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), RootConstants(num32BitConstants=1, b2), SRV(t0), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), DescriptorTable(SRV(t3)), " \
+#define ROOT "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), RootConstants(num32BitConstants=1, b2), SRV(t0), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), DescriptorTable(SRV(t3)), SRV(t4), " \
   "StaticSampler(s0, filter=FILTER_ANISOTROPIC, maxAnisotropy=8, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_WRAP), " \
   "StaticSampler(s1, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP), " \
   "StaticSampler(s2, filter=FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, comparisonFunc=COMPARISON_LESS_EQUAL, borderColor=STATIC_BORDER_COLOR_OPAQUE_WHITE, addressU=TEXTURE_ADDRESS_BORDER, addressV=TEXTURE_ADDRESS_BORDER)"
@@ -51,6 +51,63 @@ float3 pixel_eye() { return -normalize(view_proj[3].xyz); }
 // To where her light comes from.
 float3 key_way() { return -normalize(light[2].xyz); }
 
+// What her hair lies on, as `shield.blood` lays it out: how many tubes and how large she is, then each of them.
+StructuredBuffer<float4> under : register(t4);
+#define WAYS 48
+#define ROWS 56
+#define TUBE 716
+static const float SHIELD_ROOM = 0.0025, SHIELD_MOST = 0.05, SHIELD_FAR = 0.45, SHIELD_BENDS = 0.05;
+
+float3 turned(float4 q, float3 v) { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+float3 on_bone(uint t, int k, float scale, float3 p) { return under[t + 4 + k].xyz + turned(under[t + 12 + k] * float4(-1, -1, -1, 1), p - under[t + 8 + k].xyz) / scale; }
+float2 middle_of(uint t, uint row) { float4 m = under[t + 16 + row / 2]; return row & 1 ? m.zw : m.xy; }
+float worn_at(uint t, uint i) { return under[t + 44 + i / 4][i & 3]; }
+
+/// How far `p` has to go to be out of the tube at `t`, and which way.
+float3 out_of(uint t, float scale, float3 p) {
+    float3 along = under[t + 1].xyz, one = under[t + 2].xyz, two = under[t + 3].xyz, q = 0;
+    int k = 1; float low = 0, high = 0;
+    [unroll] for (int i = 0; i < 3; i++) {
+        q = on_bone(t, k, scale, p);
+        low = dot(q - under[t + 4 + k].xyz, along); high = k < 3 ? dot(under[t + 4 + min(k + 1, 3)].xyz - q, along) : 1;
+        if (i == 2) break;
+        if (k > 0 && low < 0) k--; else if (high < 0) k++;
+    }
+    float4 turn = under[t + 12 + k];
+    int next = k > 0 && low < SHIELD_BENDS ? k - 1 : high < SHIELD_BENDS ? k + 1 : k;
+    if (next != k) {
+        float much = 0.5 - 0.5 * max(next < k ? low : high, 0) / SHIELD_BENDS;
+        float4 other = under[t + 12 + next];
+        q = lerp(q, on_bone(t, next, scale, p), much); turn = normalize(lerp(turn, dot(turn, other) < 0 ? -other : other, much));
+    }
+    q -= under[t].xyz;
+    float row_high = under[t].w, up = dot(q, along) / row_high - 0.5;
+    if (up < 0 || up >= ROWS - 1.001) return 0;
+    uint row = (uint)up; float v = up - row;
+    float2 c = float2(dot(q, one), dot(q, two)) - lerp(middle_of(t, row), middle_of(t, row + 1), v);
+    float far = max(length(c), 0.001);
+    if (far > SHIELD_FAR) return 0;
+    float way = (atan2(c.x, c.y) / 6.2831853 + 1) * WAYS, u = frac(way);
+    uint a = (uint)way % WAYS, b = (a + 1) % WAYS;
+    float la = worn_at(t, row * WAYS + a), lb = worn_at(t, row * WAYS + b), ha = worn_at(t, (row + 1) * WAYS + a), hb = worn_at(t, (row + 1) * WAYS + b);
+    if (min(min(la, lb), min(ha, hb)) == 0) return 0;
+    float deep = lerp(lerp(la, lb, u), lerp(ha, hb, u), v) + SHIELD_ROOM - far;
+    if (deep <= 0) return 0;
+    // Straight out of the cloth, not out of the middle of it: over a shoulder that is up.
+    float across = clamp((lerp(lb, hb, v) - lerp(la, ha, v)) * WAYS / 6.2831853 / far, -1.5, 1.5), rises = clamp((lerp(ha, hb, u) - lerp(la, lb, u)) / row_high, -1.5, 1.5);
+    float2 w = c / far;
+    float3 way_out = one * (w.x - across * w.y) + two * (w.y + across * w.x) - along * rises;
+    float l = length(way_out);
+    return turned(turn, way_out * (min(deep / l, SHIELD_MOST) * scale / l));
+}
+
+/// Where a point of what lies over all of it is drawn: a lock never goes into what she wears.
+float3 over_clothes(float3 p) {
+    uint n = (uint)under[0].x;
+    for (uint i = 0; i < 2 * n; i++) p += out_of(1 + (n - 1 - i % n) * TUBE, under[0].y, p);
+    return p;
+}
+
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
 struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; };
 
@@ -60,6 +117,7 @@ VsOut vs_main(VsIn v) {
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));
+    if (kind == KIND_HAIR) world.xyz = over_clothes(world.xyz);
     if (PASS == PASS_LIGHT) {
         // Her face stands back: it shades her neck, and her nose does not shade her cheek.
         if (kind == KIND_FACE) world.xyz -= key_way() * 0.048;

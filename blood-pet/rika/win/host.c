@@ -25,7 +25,7 @@ static const GUID IID_DComp = {0xC37EA93A, 0xE7AA, 0x450D, {0xB1, 0x6F, 0x97, 0x
 #define SLOT(o, i, ...) ((HRESULT(STDMETHODCALLTYPE *)(void *, ##__VA_ARGS__))((Com *)(o))->v[i])
 
 enum { FRAMES = 3, SLOTS = 512, OVERLAYS = 32, EVENTS = 256, SAMPLES = 4, LIGHT = 2048, NO_SLOT = 0xffffffff };
-enum { ROOT_FRAME, ROOT_LOOK, ROOT_OLD, ROOT_JOINTS, ROOT_BASE, ROOT_GLOW, ROOT_LIGHT };
+enum { ROOT_FRAME, ROOT_LOOK, ROOT_OLD, ROOT_JOINTS, ROOT_BASE, ROOT_GLOW, ROOT_LIGHT, ROOT_UNDER };
 // What is drawn of her, as `her.hlsl` tells them apart.
 enum { PASS_HER, PASS_LINE, PASS_LIGHT, PASS_THROUGH };
 enum { KIND_EYE = 4, KIND_LASH = 5 };
@@ -42,7 +42,7 @@ static HRESULT told(HRESULT h, int line) { if (FAILED(h)) fprintf(stderr, "host.
 typedef struct Pic { ID3D12Resource *r; uint32_t slot; volatile LONG refs; uint32_t device; struct Pic *next, **at; } Pic;
 typedef struct { ID3D12Resource *vb, *ib; uint8_t *map; D3D12_VERTEX_BUFFER_VIEW v; D3D12_INDEX_BUFFER_VIEW i; uint32_t n, skin, look; } Part;
 typedef struct { Pic *base, *glow; uint32_t blend, kind; float line, airy; } Look;
-typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; uint64_t *skin; uint32_t skins; ID3D12Resource *mats; uint8_t *mmap; uint32_t device; struct Body *next, **at; } Body;
+typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; uint64_t *skin; uint32_t skins; uint64_t under; ID3D12Resource *mats; uint8_t *mmap; uint32_t device; struct Body *next, **at; } Body;
 typedef struct { ID3D12Resource *color, *depth, *flat; uint32_t slot, w, h; } Target;
 typedef struct { ID3D12Resource *r, *up; uint32_t slot, w, h, fresh; } Overlay;
 typedef struct { uint64_t at; IUnknown *what; uint32_t slot; } Dead;
@@ -510,6 +510,8 @@ int32_t rk_begin(void) {
 /// The size of the canvas now.
 void rk_size(int32_t *w, int32_t *h) { *w = g.w; *h = g.h; }
 int32_t rk_skin(uint64_t body, uint32_t i, const float *m, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->skins) return 0; uint8_t *p = room(n * 4, &b->skin[i]); if (!p) return 0; memcpy(p, m, n * 4); return 1; }
+/// What the hair of a body lies on, for this frame.
+int32_t rk_under(uint64_t body, const float *v, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b) return 0; b->under = 0; uint8_t *p = n ? room(n * 4, &b->under) : NULL; if (!p) return 0; memcpy(p, v, n * 4); return 1; }
 /// The vertices of a part that moves, for this frame alone: each of the `FRAMES` has its own.
 int32_t rk_face(uint64_t body, uint32_t part, const void *v, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b || part >= b->parts) return 0; Part *p = &b->part[part]; if (!p->map || n * 64 != p->v.SizeInBytes) return 0; memcpy(p->map + n * 64 * g.now, v, n * 64); return 1; }
 int32_t rk_props(const void *v, size_t n) { uint64_t at; if (!n) return 1; uint8_t *p = room(n * 32, &at); if (!p) return 0; memcpy(p, v, n * 32); g.props = (D3D12_VERTEX_BUFFER_VIEW){at, (UINT)(n * 32), 32}; return 1; }
@@ -547,6 +549,9 @@ static void triangles(ID3D12PipelineState *p, uint32_t from, uint32_t to) {
 static void wear(Body *b, uint32_t blend, uint32_t old, uint32_t pass) {
     ID3D12GraphicsCommandList *c = g.cl; if (!b || !b->mats) return;
     ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(c, ROOT_OLD, old | pass << 1, 0);
+    // Who has nothing under her hair says so.
+    uint64_t under = b->under; if (!under) { uint8_t *none = room(16, &under); if (!none) return; memset(none, 0, 16); }
+    ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(c, ROOT_UNDER, under);
     for (uint32_t i = 0; i < b->parts; i++) {
         Part *p = &b->part[i]; if (!p->n || p->look >= b->looks || p->skin >= b->skins) continue;
         Look *l = &b->look[p->look]; if (!l->base || l->blend != blend || !b->skin[p->skin] || (pass == PASS_LINE && l->line <= 0) || (pass == PASS_LIGHT && l->airy > 0) || (pass == PASS_THROUGH && l->kind != KIND_LASH && l->kind != KIND_EYE)) continue;

@@ -22,6 +22,8 @@ pub struct RigScratch {
 
 pub struct RigFrame {
     /// Matrices by columns, one after the other: what the GPU takes.
+    /// What her hair lies on, for the card.
+    pub under: Vec<f32> = []
     pub skins: Vec<Vec<f32>> = []
     /// Places in `rika.BONES`.
     pub hit_bones: Vec<(u64, rika.V3)> = []
@@ -239,6 +241,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     let middle = if hips == rika.NONE { (rika.ZERO, rika.ONE) } else { (out.scratch.world[hips.to_u64()].at(), out.scratch.turns[hips.to_u64()]) }
     let solid = m.body.stand(m, out.scratch)
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, live.floor)
+    if solid.is_there { rika.shield.write(m.shields, solid.tubes(), mut out.under) }
     m.finish_frame(mut out)
 }
 
@@ -302,15 +305,23 @@ priv fn boxed(p: rika.V3) -> Option<(u64, u64, u64)> {
     if x < 1.0 || y < 1.0 || z < 1.0 || x >= 29.0 || y >= 43.0 || z >= 29.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
 }
 
+/// The part of her hair that is in what she wears, how deep the deepest of it is, and the part that is in each of `TANGLED_IN`.
+@derive(Copy)
+pub struct Tangle { pub share: f32 = 0.0, pub deep: f32 = 0.0, pub by: [f32; 5] = [0.0; 5] }
+pub const TANGLED_IN: [str; 5] = ["trunk", "skirt", "arm", "hand", "head"]
+
 /// How much of the hair that hangs under her head is in what she wears, and how deep the deepest of it is: vertex by vertex, against the cloth as
 /// it is drawn. Slow; only for the checks.
-pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>) -> (f32, f32) {
+pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>, over: Option<rika.shield.All>) -> Tangle {
     m.skin_from_world(world, mut skins)
     let chin = world[m.bones[HEAD].node.to_u64()].at().y - 0.06
     let (side, tall) = (30u64, 44u64)
     let first: Vec<u32> = Vec.filled(side * side * tall, rika.NONE)
     let next: Vec<u32> = []
     let cloth: Vec<(rika.V3, rika.V3)> = []
+    let what: Vec<u8> = []
+    let kinds = m.cloth_of()
+    let tally: [u64; 8] = [0; 8]
     for part in m.parts {
         if m.materials[part.material].u.kind == 3 { continue }
         for v in part.vertices {
@@ -323,6 +334,9 @@ pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<
             next.push(first[i])
             first[i] = cloth.len().to_u32()
             cloth.push((p, placed(tip, skins[part.skin]).sub(p).unit()))
+            let best: u64 = 0
+            for c in 1..4u64 { if v.weights[c] > v.weights[best] { best = c } }
+            what.push(kinds[m.skins[part.skin].joints[v.joints[best].to_u64()].to_u64()])
         }
     }
     let (all, inside, worst) = (0u64, 0u64, 0.0f32)
@@ -333,20 +347,23 @@ pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<
             if p.y > chin || p.y < 0.5 { continue }
             let .Some(c) = boxed(p) else { continue }
             all += 1
+            if over is .Some(now) { p = rika.shield.over(m.shields, now, p) }
             let (near, deep) = (0.03f32, 0.0f32)
+            let which: u8 = 7
             for i in 0..27u64 {
                 let k = first[c.0 + i % 3 - 1 + side * (c.2 + i / 3 % 3 - 1 + side * (c.1 + i / 9 - 1))]
                 while k != rika.NONE {
                     let q = cloth[k.to_u64()]
                     let far = q.0.far(p)
-                    if far < near { near = far; deep = q.0.sub(p).dot(q.1) }
+                    if far < near { near = far; deep = q.0.sub(p).dot(q.1); which = what[k.to_u64()] }
                     k = next[k.to_u64()]
                 }
             }
-            if deep > 0.004 { inside += 1; worst = std.f32.max(worst, deep) }
+            if deep > 0.004 { tally[which.to_u64()] += 1; inside += 1; worst = std.f32.max(worst, deep) }
         }
     }
-    (inside.to_f32() / std.num.max<u64>(all, 1).to_f32(), worst)
+    let n = std.num.max<u64>(all, 1).to_f32()
+    Tangle { share: inside.to_f32() / n, deep: worst, by: [tally[0].to_f32() / n, tally[1].to_f32() / n, (tally[2] + tally[3]).to_f32() / n, (tally[4] + tally[5]).to_f32() / n, tally[6].to_f32() / n] }
 }
 
 /// What can pass through what when she wears wide sleeves, as `cloth_in_cloth` counts them.

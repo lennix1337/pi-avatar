@@ -166,6 +166,8 @@ pub struct VrmModel {
     pub skin: Option<u64> = .None
     /// What she takes up, measured on her mesh.
     pub body: rika.body.Shape = rika.body.Shape {}
+    /// What her hair lies on.
+    pub shields: Vec<rika.shield.Tube> = []
 }
 
 priv fn holds(all: [u64], x: u64) -> bool {
@@ -473,7 +475,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         form
         skin: skin_of
     }
-    if half is .Whole { out.body = rika.body.Shape.of(out) }
+    if half is .Whole { out.body = rika.body.Shape.of(out); out.shields = rika.body.shields_of(out) }
     out
 }
 
