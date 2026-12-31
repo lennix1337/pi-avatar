@@ -89,7 +89,7 @@ pub struct Renderer {
     priv before: Vec<Before>
     /// One or none.
     priv familiar: Vec<Pet>
-    /// One or none: read when a clip first brings something.
+    /// One or none: read on the first frame she is drawn.
     priv things: Vec<Things>
     /// The outfit that is drawn, by its name.
     priv wears: Option<str>
