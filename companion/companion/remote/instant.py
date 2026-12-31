@@ -19,7 +19,7 @@ WHY_NOT = {"sem janela": "[confused] Não tem janela solta para eu subir. Diminu
            "já deitada": "[sleepy] Mas eu já estou deitada...", "já de pé": "[teasing] Ué, eu já estou de pé.",
            "no modo grande": "[embarrassed] Desse tamanho não dá. Me deixa pequena?", "agora não": "[embarrassed] Agora não consigo, me solta primeiro.",
            "outra personagem": "[teasing] Essa magia não é minha. É da outra."}
-_BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz\w*|usa\w*|chama\w*|mostra\w*|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
+_BEFORE = (r"^\W*(?:(?:rika|rica|ei|oi|[oó]h?|ô|ok|t[áa]|bom|agora|ent[ãa]o|j[áa]|vai|vamos|anda|bora|pode|consegue|por favor|faz|fa[çc]a|fazer|usa|use|usar|chama|chame|chamar|mostra|mostre|mostrar|a[íi]|l[áa]|as?|os?|uma?|aquel[ea]s?|ess[ea]s?"
            r"|d[aeo]s?|teus?|tuas?|seus?|suas?|magia)\W+)*")
 _AFTER = r"(?:\W+(?:agora|j[áa]|a[íi]|l[áa]|logo|de novo|por favor|pra mim|vai|ent[ãa]o|rika|um pouco|um pouquinho))*\W*$"
 _BED = r"(?:cama|caix[ãa]o)"
@@ -35,11 +35,15 @@ ORDERS = [(re.compile(f"{_BEFORE}(?:{what}){_AFTER}", re.IGNORECASE), name) for 
     ("morcegos?", "morcegos"), ("lua(?: de sangue)?", "lua"), ("foice", "foice"), ("aurora", "aurora"), ("boneco de neve", "boneco"), ("castelo(?: de gelo)?", "castelo"))]
 
 
+ORDERS.append((re.compile(rf"^\W*(?:(?:rika|rica)\W+(?:(?:vai|vamos|agora|j[áa]|consegue|pode|por favor)\W+)*(?:sob(?:e|ir)|pul(?:a|ar)){_AFTER}|(?:sob(?:e|ir)|pul(?:a|ar))(?:\W+(?:agora|j[áa]|logo))*\W+(?:rika|rica)\W*$)", re.IGNORECASE), "subir"))
+
+
 # "A cama?" is a question; "consegue fazer a lua?" is an order.
-_ASKS = re.compile(r"^(?!.*\b(?:consegue|pode|faz\w*|mostra\w*|usa\w*|chama\w*|vai|vamos)\b).*\?\W*$", re.IGNORECASE)
+_ASKS = re.compile(r"^(?!.*\b(?:consegue|consegues|pode|podia|poderia|por favor|pra mim|faz|fa[çc]a|mostra|mostre|usa|use|chama|chame|vai|vamos|anda|bora)\b).*\?\W*$", re.IGNORECASE)
 
 
 def body_order(text: str) -> str:
+    text = " ".join(text.split())
     return "" if _ASKS.search(text) else next((name for rule, name in ORDERS if rule.search(text)), "")
 
 

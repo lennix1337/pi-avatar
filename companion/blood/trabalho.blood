@@ -680,7 +680,9 @@ fn instant_trick(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str ne
 /// answer orders it, and says why it cannot.
 pub fn obeyed(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) -> str needs { World } fails { Stopped } {
     let what = a.rules.body_order(his)
-    if what.is_empty() || !instant_trick(a, st, me, what)?.is_empty() { return "" }
+    if what.is_empty() { return "" }
+    let why = instant_trick(a, st, me, what)?
+    if !why.is_empty() && !why.contains("já estou") { return "" }
     locked(a, st) { mut s => s.work.sent.push("magia") }
     note("companion", "obedeceu na hora: $what")
     "o seu corpo já está fazendo o que ele acabou de pedir (`$what`): responda só com uma frase curta, sem a etiqueta"

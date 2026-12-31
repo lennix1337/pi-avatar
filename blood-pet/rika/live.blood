@@ -1056,7 +1056,8 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
             s.card.heard = .Some(text.clone())
             let line = std.text.lower(text)
             // Her name alone already rang.
-            if !s.headless && !s.test_instance && !(line.starts_with("rika") && line.len() <= 5) { rika.audio.got(w.voice) }
+            let named = match line.trim() { "rika" | "rika." | "rika," | "rika!" | "rika?" | "rika..." => true, _ => false }
+            if !s.headless && !s.test_instance && !named { rika.audio.got(w.voice) }
             // Called by her name, she comes.
             if line.contains("rika") { s.come_to_cursor() }
         }

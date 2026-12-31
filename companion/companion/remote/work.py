@@ -211,7 +211,8 @@ class Work:
     async def obeyed(self, his: str) -> str | None:
         """A plain order for her body is done before the model is asked. What the model is told about it, or nothing when it was none or did not work."""
         what = body_order(his) if self.instant else ""
-        if not what or await self.instant.trick(what):
+        why = await self.instant.trick(what) if what else None
+        if not what or (why and "já estou" not in why):
             return None
         self._sent.add("magia")
         return f"o seu corpo já está fazendo o que ele acabou de pedir (`{what}`): responda só com uma frase curta, sem a etiqueta"
