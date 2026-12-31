@@ -6,11 +6,11 @@ const { PI, sin, cos, abs, hypot, floor, min, max } = Math;
 /** Each shape as she does it: how much wider to each side, how far the corners and the middle rise, how far it opens, how square it is below (0 a bowl,
  * 1 a box) and how its line goes up and down on the way, from -1 to 1 across. The last ones are not in the sample. */
 const SHAPES = {
-  Joy: [2.2, 1.6, -0.6, 14.0], Surprised: [-6.2, -2.4, 2.8, 12.5], Sorrow: [-3.0, -3.4, 0.8, 3.5], Angry: [-1.6, -4.6, 0.9, 0], Fun: [1.2, 1.7, -0.7, 0],
+  Joy: [2.2, 1.6, -0.6, 14.0], Surprised: [-6.2, -2.4, 2.8, 12.5], Sorrow: [-3.0, -3.4, 0.8, 3.5], Angry: [1.6, -5.4, 1.4, 0], Fun: [3.2, 2.4, -0.9, 0],
   A: [-3.6, -0.6, 0.8, 10.5], I: [-0.6, 0.3, 0.3, 3.6], U: [-8.2, -2.4, 1.0, 3.6], E: [-2.0, 0.2, 0.5, 6.0], O: [-7.0, -2.6, 1.8, 8.8],
-  Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [-1.0, -1.6, 0.5, 0],
+  Up: [0, 1.4, 1.4, 0], Down: [0, -1.4, -1.4, 0], Small: [-5.4, -1.6, 0, 0], Large: [4.5, 0.8, 0, 0], Close: [1.4, -2.4, 0.2, 0],
   Yell: [3.4, -2.6, 4.2, 20.0, 0.7, (X) => 0.8 * cos(3 * PI * X) * (1 - X * X)], Wave: [0.6, -2.4, 0, 0, 0, (X) => 1.9 * sin(2.5 * PI * X) * (1 - X ** 6)],
-  Cat: [-1.4, 0.6, 0, 0, 0, (X) => 1.8 - 3.8 * abs(sin(PI * X)) ** 0.8], Teeth: [7.6, -3.0, 3.4, 14.5, 0.8],
+  Cat: [-1.4, 0.6, 0, 0, 0, (X) => 1.8 - 3.8 * abs(sin(PI * X)) ** 0.8], Teeth: [7.4, -5.4, 4.6, 14.0, 0.75, (X) => 0.7 * cos(5 * PI * X) * (1 - X * X)],
   // On top of another: larger all over, and pulled to one side.
   Huge: [6.4, 0.4, 2.6, 9.5, 0.25], Skew: [0, 0, 0, 0, 0, (X) => 2.6 * X, 3.0],
 };
@@ -89,6 +89,6 @@ export const drawMouth = ({ fangs, mouthLine: { lip } }) => {
   const long = fangs.map((x) => { const at = ((Math.round((x / 512) * N - 0.5) + 0.5) * 512) / N; return `<path d="M${at - 27} 318L${at} 366L${at + 27} 318Z" fill="#fffdfb" stroke="#6b4a58" stroke-width="4.5"/>`; }).join("");
   return svg(512, 512, `<rect width="512" height="512" fill="#6d2230"/><ellipse cx="256" cy="262" rx="196" ry="112" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="134" ry="98" fill="#f6a6a4"/>
     <path d="M0 0H512Q430 46 256 50Q82 46 0 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 24} 28L${x} 100L${x + 24} 28Z" fill="#fffdfb"/>`).join("")}
-    <rect y="256" width="512" height="150" fill="#fffdfb"/><path d="M0 256H512V276Q256 288 0 276Z" fill="#d9cdd6"/><path d="M14 330Q256 342 498 330" stroke="#6b4a58" stroke-width="7" stroke-linecap="round" fill="none"/>${long}
+    <rect y="256" width="512" height="150" fill="#fffdfb"/><path d="M0 256H512V276Q256 288 0 276Z" fill="#d9cdd6"/><path d="${Array.from({ length: 2 * N + 1 }, (_, i) => `${i ? "L" : "M"}${(i * 512) / (2 * N)} ${i % 2 ? 342 : 322}`).join("")}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
     <rect y="412" width="256" height="100" fill="#3a1a20"/><rect x="256" y="412" width="256" height="100" fill="${lip?.colour ?? "#3a1a20"}"/>${lip ? `<ellipse cx="384" cy="464" rx="34" ry="11" fill="#fff" fill-opacity=".6"/>` : ""}`);
 };

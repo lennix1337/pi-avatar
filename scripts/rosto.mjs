@@ -46,7 +46,9 @@ const reshape = ({ eye, mouth, cheeks, short = 0 }) => ([px, py, pz]) => {
  */
 function acting(name, [x, y], brow) {
   const [side, out] = [sign(x) || 1, abs(x) - EYE[0]];
-  if (brow !== undefined) return [0, { EYE_Wide: 4.2, BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
+  // Doubt and mischief are one brow up and the other down.
+  if (brow !== undefined && name === "BRW_One") return [0, x > 0 ? lerp(3.4, 7.4, brow) : lerp(-2.6, -0.6, brow)];
+  if (brow !== undefined) return [0, { EYE_Wide: 5.0, BRW_Sorrow: lerp(5.0, -2.2, brow), BRW_Angry: lerp(-2.6, 2.6, brow) }[name] ?? 0];
   const eye = 1 - smooth(1.0, 1.7, hypot(out / 24, (y - EYE[1]) / 16));
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
@@ -57,7 +59,7 @@ function acting(name, [x, y], brow) {
 }
 
 /** Shapes that no VRoid face has: her iris shrinks or goes, her eye opens past what an eye can, her lower lid rises. The mouths are in `boca.mjs`. */
-const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew"].map((n) => `Fcl_${n}`);
+const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew", "BRW_One"].map((n) => `Fcl_${n}`);
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -208,11 +210,11 @@ function underLine(skin, names, { lower }) {
     const from = part.pos.length;
     lower.forEach(([x, y], i) => {
       const v = skin.pos.reduce((best, p, k) => { const [px, py] = mm(p), d = p[2] > 0.02 ? hypot(px * s - x, py - y) : 99; return d < best[1] ? [k, d] : best; }, [0, 99])[0];
-      const [a, b] = [lower[max(0, i - 1)], lower[min(last, i + 1)]], l = hypot(b[0] - a[0], b[1] - a[1]) || 1, wide = 1.5 * sin(PI * clamp(i / last, 0.06, 0.94)) ** 0.6;
+      const [a, b] = [lower[max(0, i - 1)], lower[min(last, i + 1)]], l = hypot(b[0] - a[0], b[1] - a[1]) || 1, wide = 2.3 * sin(PI * clamp(i / last, 0.12, 0.88)) ** 0.5;
       const out = [(s * (b[1] - a[1])) / l, -(b[0] - a[0]) / l].map((q) => (q * wide) / 1000);
       for (const k of [0, 1]) {
         part.pos.push(add(skin.pos[v], [0, 0, 0.0012])); part.nor.push([0, 0, 1]); part.uv.push(INK); part.skin.push(skin.skin[v]);
-        names.forEach((name, n) => { const d = skin.targets[n].pos[v], full = { Fcl_EYE_Blank: 1, Fcl_EYE_Small: 0.7 }[name]; part.targets[n].pos.push(full && k ? add(d, [out[0] * full, out[1] * full, 0]) : d); part.targets[n].nor.push([0, 0, 0]); });
+        names.forEach((name, n) => { const d = skin.targets[n].pos[v], full = { Fcl_EYE_Blank: 1, Fcl_EYE_Small: 0.6 }[name]; part.targets[n].pos.push(full && k ? add(d, [out[0] * full, out[1] * full, 0]) : d); part.targets[n].nor.push([0, 0, 0]); });
       }
       if (i < last) { const q = from + i * 2; part.idx.push(...(s > 0 ? [q, q + 1, q + 2, q + 2, q + 1, q + 3] : [q, q + 2, q + 1, q + 1, q + 2, q + 3])); }
     });
