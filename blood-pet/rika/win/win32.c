@@ -17,26 +17,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <timeapi.h>
+#include "rk_utf.h"
 
 #define WINDOW(h) ((HWND)(uintptr_t)(h))
 
 static void put(const RECT *r, int32_t *out) { out[0] = r->left; out[1] = r->top; out[2] = r->right; out[3] = r->bottom; }
-static uint32_t narrow(const WCHAR *w, int n, uint8_t *out, size_t room) {
-    return n > 0 ? (uint32_t)WideCharToMultiByte(CP_UTF8, 0, w, n, (char *)out, (int)room, NULL, NULL) : 0;
-}
-/// To be freed by the caller; ends in zero.
-static WCHAR *widen(const uint8_t *s, size_t n) {
-    WCHAR *w = calloc(n + 1, sizeof *w);
-    if (w && n) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, w, (int)n);
-    return w;
-}
 
 // ------------------------------------------------------------------------------- the process
 
 int32_t rk_win32_no_stderr(void) { return GetStdHandle(STD_ERROR_HANDLE) == NULL; }
 /// Both the handle of the process and the one of the C library, where the drawing reports.
 int32_t rk_win32_stderr_to(const uint8_t *path, size_t n) {
-    WCHAR *w = widen(path, n);
+    WCHAR *w = rk_utf8_to_wide_alloc(path, n);
     FILE *f = w ? _wfreopen(w, L"wb", stderr) : NULL;
     free(w);
     if (!f) return 0;
@@ -55,7 +47,7 @@ uint64_t rk_win32_working_set(void) {
 static HANDLE ask;
 /// 0 when another process has the name; that one is asked to show itself. The objects stay open until the process ends.
 int32_t rk_win32_only_one(const uint8_t *name, size_t n, const uint8_t *show, size_t sn) {
-    WCHAR *a = widen(name, n), *b = widen(show, sn);
+    WCHAR *a = rk_utf8_to_wide_alloc(name, n), *b = rk_utf8_to_wide_alloc(show, sn);
     ask = CreateEventW(NULL, FALSE, FALSE, b);
     HANDLE mine = CreateMutexW(NULL, FALSE, a);
     int32_t only = !(mine && GetLastError() == ERROR_ALREADY_EXISTS);
@@ -161,11 +153,11 @@ int32_t rk_win32_frame(uint64_t h, int32_t *out) {
 /// `most`: characters of it, the zero at the end included, up to 128.
 uint32_t rk_win32_class(uint64_t h, int32_t most, uint8_t *out, size_t room) {
     WCHAR w[128];
-    return narrow(w, GetClassNameW(WINDOW(h), w, most), out, room);
+    return rk_utf16_to_utf8_buf(w, GetClassNameW(WINDOW(h), w, most), out, room);
 }
 uint32_t rk_win32_title(uint64_t h, uint8_t *out, size_t room) {
     WCHAR w[512];
-    return narrow(w, GetWindowTextW(WINDOW(h), w, 512), out, room);
+    return rk_utf16_to_utf8_buf(w, GetWindowTextW(WINDOW(h), w, 512), out, room);
 }
 /// Where the thread types: the window with the keys, the one with the caret, and the caret in it.
 int32_t rk_win32_typing(uint32_t thread, uint64_t *focus, uint64_t *in, int32_t *caret) {
@@ -194,7 +186,7 @@ uint32_t rk_win32_windows(uint64_t *out, size_t room) {
     return (uint32_t)list.n;
 }
 uint64_t rk_win32_named(const uint8_t *title, size_t n) {
-    WCHAR *w = widen(title, n);
+    WCHAR *w = rk_utf8_to_wide_alloc(title, n);
     HWND h = FindWindowW(NULL, w);
     free(w);
     return (uint64_t)(uintptr_t)h;
@@ -210,7 +202,7 @@ int32_t rk_win32_process(uint32_t pid, uint8_t *path, size_t room, uint64_t *mem
     K32GetProcessMemoryInfo(p, &m, sizeof m);
     *memory = m.WorkingSetSize;
     WCHAR w[512]; DWORD n = 512;
-    int32_t got = QueryFullProcessImageNameW(p, 0, w, &n) ? (int32_t)narrow(w, (int)n, path, room) : 0;
+    int32_t got = QueryFullProcessImageNameW(p, 0, w, &n) ? (int32_t)rk_utf16_to_utf8_buf(w, (int)n, path, room) : 0;
     CloseHandle(p);
     return got;
 }
@@ -228,7 +220,7 @@ uint64_t rk_win32_disk_free(void) {
 /// The program number `i` that asked for the microphone, under `path` of his registry: when it began and when it stopped
 /// listening, all ones for what is not there. The length of its name, or -1 after the last.
 int32_t rk_win32_listener(const uint8_t *path, size_t n, uint32_t i, uint8_t *name, size_t room, uint64_t *began, uint64_t *stopped) {
-    WCHAR *w = widen(path, n), key_name[512]; DWORD len = 512; HKEY key = NULL;
+    WCHAR *w = rk_utf8_to_wide_alloc(path, n), key_name[512]; DWORD len = 512; HKEY key = NULL;
     LSTATUS s = RegOpenKeyExW(HKEY_CURRENT_USER, w, 0, KEY_READ, &key);
     free(w);
     if (s != ERROR_SUCCESS) return -1;
@@ -238,7 +230,7 @@ int32_t rk_win32_listener(const uint8_t *path, size_t n, uint32_t i, uint8_t *na
         if (RegGetValueW(key, key_name, L"LastUsedTimeStart", RRF_RT_REG_QWORD, NULL, began, &size) != ERROR_SUCCESS) *began = UINT64_MAX;
         size = sizeof *stopped;
         if (RegGetValueW(key, key_name, L"LastUsedTimeStop", RRF_RT_REG_QWORD, NULL, stopped, &size) != ERROR_SUCCESS) *stopped = UINT64_MAX;
-        got = (int32_t)narrow(key_name, (int)len, name, room);
+        got = (int32_t)rk_utf16_to_utf8_buf(key_name, (int)len, name, room);
     }
     RegCloseKey(key);
     return got;

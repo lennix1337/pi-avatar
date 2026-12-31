@@ -22,6 +22,16 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
             notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
+    } else if c.scene == "card-audio" {
+        s.show(rika.card.CardData {
+            mode: .Connected, board: board(SCENE), mic: .Failed, volume: 0.65, mic_level: 0.50,
+            mic_error: "The requested audio device is not available. It may have been disconnected.",
+            mic_device: "mic-1", speaker_device: "spk-1",
+            mic_devices: [rika.audio.Device { id: "mic-1", name: "HyperX QuadCast" }, rika.audio.Device { id: "mic-2", name: "Headset USB" }],
+            speaker_devices: [rika.audio.Device { id: "spk-1", name: "Headset USB" }, rika.audio.Device { id: "spk-2", name: "Alto-falantes" }],
+            characters: [who("neve", "Neve"), who("carmim", "Carmim")], character: "neve",
+        })
+        s.audio_open = true
     } else {
         let b = board(FULL)
         // The sections below the fold of `card-full`.

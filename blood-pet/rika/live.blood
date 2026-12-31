@@ -232,9 +232,14 @@ pub enum Chore {
     Window(u64, rika.touch.Order)
     /// Her own idea: the film he watches, in this window.
     Enlarge(rika.Rect)
+    /// Enumerate active capture/render audio endpoints off the render thread.
+    RefreshAudio
+    SaveVoiceAudio(f32, bool)
+    SaveMicDevice(str)
+    SaveSpeakerDevice(str)
 }
 
-pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link) needs { rika.sound.Sys, rika.launch.Sys, rika.win32.Sys, std.tasks.Tasks } {
+pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link, voice: rika.audio.Link) needs { rika.sound.Sys, rika.launch.Sys, rika.win32.Sys, rika.audio.Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     while (try chores.recv()).ok() is .Some(one) {
         match one {
             .Sound(id, order) => rika.sound.run_obey(net, id, order)
@@ -248,6 +253,10 @@ pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link) nee
                 std.tasks.sleep(std.time.millis(420)) catch { _ => {} }
                 let _ = rika.touch.run_obey(.Large, .Some(there))
             }
+            .RefreshAudio => rika.audio.refresh_devices(voice)
+            .SaveVoiceAudio(volume, muted) => rika.config.save_voice_audio(volume, muted)
+            .SaveMicDevice(id) => rika.config.save_mic_device(id)
+            .SaveSpeakerDevice(id) => rika.config.save_speaker_device(id)
         }
     }
 }

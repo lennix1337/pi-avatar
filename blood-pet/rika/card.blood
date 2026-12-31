@@ -10,6 +10,7 @@ const MARGIN: f32 = 12.0
 const AGENTS_SHOWN: u64 = 4
 const FIELD: str = "field"
 const ANSWER: str = "answer"
+const VOLUME: str = "vol"
 
 /// What he asked for on it; the pet answers.
 pub enum Ask {
@@ -20,6 +21,12 @@ pub enum Ask {
     Folder
     Big
     Mic
+    Mute
+    Volume(f32, bool)
+    MicDevice(str)
+    SpeakerDevice(str)
+    RetryMic
+    AudioRefresh
     Halt
     Open(str)
     Close
@@ -37,6 +44,14 @@ pub struct CardData {
     pub mode: rika.companion.Mode = .Disconnected
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
+    pub muted: bool = false
+    pub volume: f32 = 1.0
+    pub mic_level: f32 = 0.0
+    pub mic_error: str = ""
+    pub mic_device: str = ""
+    pub speaker_device: str = ""
+    pub mic_devices: Vec<rika.audio.Device> = []
+    pub speaker_devices: Vec<rika.audio.Device> = []
     pub big: bool = false
     pub characters: Vec<rika.characters.Character> = []
     /// The one showing, by its file name.
@@ -74,6 +89,8 @@ pub struct CardState {
     pub choosing_outfit: bool = false
     /// The list of tricks is open.
     pub choosing_trick: bool = false
+    /// The collapsible audio drawer is open (collapsed by default).
+    pub audio_open: bool = false
     /// The keys go to his answer, not to the line that talks to her.
     in_answer: bool = false
     scroll: f32 = 0.0
@@ -386,6 +403,81 @@ priv fn trick_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
+priv fn device_chip(press: str, label: str, active: bool) -> rika.ui.El {
+    let chip = rika.ui.row().px(8.0).py(4.0).most_w(CARD_WIDTH - 64.0).radius(2.0)
+        .filled(if active { rika.theme.WARN.alpha(0.14) } else { rika.theme.LINE })
+        .over(if active { rika.theme.WARN.alpha(0.22) } else { rika.theme.BACK })
+        .on_press(press)
+        .child(rika.ui.text(label).style(SMALL).color(if active { rika.theme.WARN } else { rika.theme.INK }).truncate())
+    if active { chip.border(1.0, rika.theme.WARN) } else { chip }
+}
+
+/// Folded by default to a single summary row; expanded shows voice volume, live mic meter, and device pickers.
+priv fn audio_section(s: CardState) -> rika.ui.El {
+    let shown = if s.data.muted { 0.0f32 } else { std.f32.clamp(s.data.volume, 0.0, 1.0) }
+    let pct = std.f32.round(shown * 100.0).to_i32()
+    let muted = s.data.muted || pct == 0
+    let summary = if muted { "Mudo" } else { "$pct%" }
+    let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("audio")
+            .child(rika.ui.text("Áudio").style(BODY).color(rika.theme.MUTED))
+            .child(rika.ui.text(summary).style(NAME).color(if muted { rika.theme.MUTED } else { rika.theme.INK }).truncate().grows())
+            .child(rika.ui.icon(if s.audio_open { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
+    if !s.audio_open { return section }
+
+    let mute_btn = rika.ui.row().size(28.0, 28.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("mute")
+        .child(rika.ui.icon(if muted { .VolumeOff } else { .Volume }, 15.0).color(if muted { rika.theme.MUTED } else { rika.theme.INK }))
+    let vol_track = rika.ui.row().grows().high(18.0).items_center().on_press(VOLUME)
+        .child(rika.ui.row().w_full().high(6.0).radius(3.0).filled(rika.theme.BACK)
+            .child(rika.ui.el().w_frac(shown).high(6.0).radius(3.0).filled(rika.theme.ACCENT)))
+    let vol_block = rika.ui.col().w_full().apart(4.0)
+        .child(rika.ui.text("Volume da voz").style(SMALL).color(rika.theme.MUTED))
+        .child(rika.ui.row().w_full().items_center().apart(8.0)
+            .child(mute_btn)
+            .child(vol_track)
+            .child(rika.ui.row().wide(36.0).justify_end().child(rika.ui.text("$pct%").style(LABEL).color(if muted { rika.theme.MUTED } else { rika.theme.INK }))))
+
+    let level = std.f32.clamp(s.data.mic_level, 0.0, 1.0)
+    let mic_chips = rika.ui.row().w_full().flex_wrap().apart(6.0)
+        .child(device_chip("mic-dev:", "Padrão do sistema", s.data.mic_device.len() == 0))
+    for i in 0..s.data.mic_devices.len() {
+        let d = s.data.mic_devices[i]
+        mic_chips = mic_chips.child(device_chip("mic-dev:$i", d.name, d.id == s.data.mic_device))
+    }
+    let mic_block = rika.ui.col().w_full().apart(6.0)
+        .child(rika.ui.text("Microfone").style(SMALL).color(rika.theme.MUTED))
+        .child(rika.ui.row().w_full().high(5.0).radius(2.5).filled(rika.theme.BACK)
+            .child(rika.ui.el().w_frac(level).high(5.0).radius(2.5).filled(rika.theme.GOOD)))
+        .child(mic_chips)
+
+    let spk_chips = rika.ui.row().w_full().flex_wrap().apart(6.0)
+        .child(device_chip("out-dev:", "Padrão do sistema", s.data.speaker_device.len() == 0))
+    for i in 0..s.data.speaker_devices.len() {
+        let d = s.data.speaker_devices[i]
+        spk_chips = spk_chips.child(device_chip("out-dev:$i", d.name, d.id == s.data.speaker_device))
+    }
+    let spk_block = rika.ui.col().w_full().apart(6.0)
+        .child(rika.ui.text("Saída de voz").style(SMALL).color(rika.theme.MUTED))
+        .child(spk_chips)
+
+    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(10.0).child(vol_block).child(mic_block).child(spk_block))
+}
+
+priv fn mic_failed_block(s: CardState) -> rika.ui.El {
+    let box = block().border(1.0, rika.theme.WARN).apart(8.0)
+        .child(rika.ui.row().w_full().items_center().apart(6.0)
+            .child(rika.ui.icon(.Warn, 16.0).color(rika.theme.WARN))
+            .child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.INK).wrapped(2).grows()))
+    if s.data.mic_error.len() > 0 {
+        box = box.child(rika.ui.text(s.data.mic_error).style(SMALL).color(rika.theme.MUTED).wrapped(2))
+    }
+    box.child(rika.ui.row().w_full().apart(6.0)
+        .child(rika.ui.row().grows().py(5.0).px(8.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("mic-retry")
+            .child(rika.ui.text("Tentar novamente").style(SMALL).color(rika.theme.INK)))
+        .child(rika.ui.row().grows().py(5.0).px(8.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("mic-switch")
+            .child(rika.ui.text("Trocar microfone").style(SMALL).color(rika.theme.INK))))
+}
+
 fn view_of(s: CardState) -> rika.ui.El {
     let nothing = rika.protocol.Board {}
     let board = if s.data.board is .Some(b) { b.clone() } else { nothing }
@@ -416,6 +508,7 @@ fn view_of(s: CardState) -> rika.ui.El {
     if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
     if s.data.outfits.len() > 0 { card = card.child(outfit_section(s)) }
     if s.data.characters.len() > 0 || s.data.outfits.len() > 0 { card = card.child(trick_section(s)) }
+    card = card.child(audio_section(s))
     let all = sections(s, board)
     if all.len() > 0 {
         let inside = rika.ui.col().w_full().apart(10.0)
@@ -424,7 +517,7 @@ fn view_of(s: CardState) -> rika.ui.El {
     } else if !connected {
         card = card.child(rika.ui.text("Os controles do personagem continuam disponíveis offline.").style(BODY).color(rika.theme.MUTED).wrapped(2).py(6.0))
     }
-    if connected && (s.data.mic is .Failed) { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.WARN)) }
+    if connected && (s.data.mic is .Failed) { card = card.child(mic_failed_block(s)) }
     if connected && s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(rika.theme.WARN)) }
 
     if connected {
@@ -481,6 +574,13 @@ priv fn CardState.under(s: CardState, x: f32, y: f32) -> Option<u64> {
     .None
 }
 
+priv fn CardState.volume_at(s: CardState, x: f32) -> Option<f32> {
+    for p in s.spots {
+        if p.press == VOLUME && p.w > 0.0 { return .Some(std.f32.clamp((x - p.x) / p.w, 0.0, 1.0)) }
+    }
+    .None
+}
+
 priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
 
 priv fn CardState.edit(mut s: CardState, words: str) { if s.in_answer { s.answer.insert(words) } else { s.draft.insert(words) } }
@@ -507,6 +607,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                         let place = rika.ui.Paint.place(std.bytes.of_str(words), from, BODY.size, BODY.weight)
                         if s.in_answer { s.answer.caret = place } else { s.draft.caret = place }
                         if key == 0 { if s.in_answer { s.answer.from = place } else { s.draft.from = place } }
+                    } else if s.pressed == VOLUME {
+                        if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
                     }
                 }
             }
@@ -515,7 +617,9 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 let which = 0i32
                 if s.under(x, y) is .Some(at) { which = if s.spots[at].input { 2 } else if s.spots[at].press == "card" { 0 } else { 1 } }
                 let _ = rika.ui.Paint.card_cursor(which)
-                if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER) {
+                if key != 0 && s.pressed == VOLUME {
+                    if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
+                } else if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER) {
                     for p in s.spots {
                         if p.press != s.pressed { continue }
                         let words = if s.in_answer { s.answer.text.clone() } else { s.draft.text.clone() }
@@ -528,7 +632,9 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 let on = if s.under(x, y) is .Some(at) { s.spots[at].press.clone() } else { "" }
                 let was = s.pressed.clone()
                 s.pressed = ""
-                if on == was { s.press(net, on, mut asked) }
+                if was == VOLUME {
+                    if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, true)) }
+                } else if on == was { s.press(net, on, mut asked) }
             }
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
             5 => {
@@ -590,6 +696,22 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "choose" => { s.choosing = !s.choosing }
         "choose-outfit" => { s.choosing_outfit = !s.choosing_outfit }
         "choose-trick" => { s.choosing_trick = !s.choosing_trick }
+        "audio" => {
+            s.audio_open = !s.audio_open
+            if s.audio_open { asked.push(.AudioRefresh) }
+        }
+        "mute" => asked.push(.Mute)
+        "mic-retry" => if s.data.is_connected() { asked.push(.RetryMic) }
+        "mic-switch" => {
+            s.audio_open = true
+            asked.push(.AudioRefresh)
+        }
+        "mic-dev" => {
+            if part.len() <= 1 || part[1].len() == 0 { asked.push(.MicDevice("")) } else if i < s.data.mic_devices.len() { asked.push(.MicDevice(s.data.mic_devices[i].id.clone())) }
+        }
+        "out-dev" => {
+            if part.len() <= 1 || part[1].len() == 0 { asked.push(.SpeakerDevice("")) } else if i < s.data.speaker_devices.len() { asked.push(.SpeakerDevice(s.data.speaker_devices[i].id.clone())) }
+        }
         "who" => asked.push(.Character(what[4..what.len()].clone()))
         "outfit" => asked.push(.Outfit(what[7..what.len()].clone()))
         "trick" => { if rika.pet_state.Trick.read(what[6..what.len()].clone()) is .Some(t) { asked.push(.Trick(t)) } }
