@@ -138,7 +138,7 @@ export const actions = (pose, { seated }) => {
       return pose(3.6, { ...both(3.6, [0.5, moved(palms, 0.05, -0.03)], [0.68, palms], ...armBeats(0.95, 6, 0.24, (s, k) => moved(palms, 0, s * 0.012 * k, -s * 0.012 * k)), [2.8, palms]), fingers: pair("flat", 0.5, 3.2), hips: to(3.6, [0.7, 0, -1.2, -0.8], [2.7, 0.6, -1, -0.8]), turns: { torso: to(3.6, [0.6, 9, 0, 0], ...beats(0.95, 6, 0.24, (s, k) => [10 + s * 1.6 * k, 0, 1]), [2.8, 6, 0, 0]), look: to(3.6, [0.6, 13, 0, 0], [1.4, 9, 0, 3], [1.9, -5, 0, 9], [2.8, -4, 0, 11]) } });
     }, { ...upper, face: "sad", eyes: [[0.5, 0, 0], [0.7, 1, 1], [1.5, 1, 1], [1.75, 0, 0]] }),
     nervous: G(["embarrassed", "confused"], 1, () => {
-      const scratch = hand("head", [0.09, -0.046, 0.108], [-0.35, 1, -0.05], [-0.7, 0, -0.75], [0.9, -1, 0.15]);
+      const scratch = hand("head", [0.098, -0.098, 0.106], [-0.38, 1, -0.08], [-0.7, 0, -0.75], [0.9, -1, 0.15]);
       return pose(3.4, { right: arm(3.4, [0.55, scratch], ...armBeats(0.75, 8, 0.15, (s, k) => moved(scratch, 0, s * 0.008 * k, 0)), [2.5, scratch]), left: arm(3.4, [0.7, behind], [2.6, behind]), fingers: { right: curl("point", 0.5, 2.9), left: curl("soft", 0.6, 2.9) }, hips: to(3.4, [0.6, -1.2, -0.4, 0], [1.8, -1.8, -0.4, 0], [2.6, -0.6, 0, 0]), turns: { torso: to(3.4, [0.6, 3, 5, 0], [2.5, 3, 6, 0]), look: to(3.4, [0.5, 3, 13, 6], [1.4, 4, 17, 8], [1.75, 2, -4, 5], [2.1, 2, -3, 5], [2.5, 4, 14, 7]) } });
     }, { ...upper, face: "embarrassed", props: [pop("drop", 0.75, 1.5, [0.13, 0.15, 0.1], 1.05)] }),
     determined: G(["excited", "angry", "happy"], 1, () => {

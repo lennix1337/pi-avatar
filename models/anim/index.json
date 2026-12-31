@@ -65,7 +65,7 @@
   "cheer": {"kind":"gesture","body":"full","loop":false,"in":0.2,"out":0.5,"emotions":["excited","happy"],"weight":1,"reach":[0.42,0.36]},
   "clap": {"kind":"gesture","body":"upper","loop":false,"in":0.25,"out":0.45,"emotions":["happy","excited"],"weight":1,"reach":[0.02,0.14]},
   "point": {"kind":"gesture","body":"full","loop":false,"in":0.2,"out":0.45,"emotions":["neutral","excited","smug"],"weight":1,"reach":[-0.08,0.39],"turns":true},
-  "bow": {"kind":"gesture","body":"full","loop":false,"in":0.25,"out":0.45,"emotions":["neutral","happy","sad","embarrassed"],"weight":1,"reach":[-0.52,0.14],"turns":true},
+  "bow": {"kind":"gesture","body":"full","loop":false,"in":0.25,"out":0.45,"emotions":["neutral","happy","sad","embarrassed"],"weight":1,"reach":[-0.52,0.14],"turns":true,"eyes":[[1,0,0],[1.3,1,1],[2.1,1,1],[2.4,0,0]]},
   "shy": {"kind":"gesture","body":"upper","loop":false,"in":0.25,"out":0.5,"emotions":["embarrassed","happy"],"weight":1,"reach":[0.03,0.15],"turns":true},
   "surprised": {"kind":"gesture","body":"full","loop":false,"in":0.1,"out":0.5,"emotions":["surprised"],"weight":1,"reach":[0.05,0.21],"face":"surprised"},
   "hands_on_hips": {"kind":"gesture","body":"full","loop":false,"in":0.3,"out":0.5,"emotions":["smug","angry","teasing"],"weight":1,"reach":[-0.34,0.14]},
