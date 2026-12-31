@@ -205,7 +205,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             }
         }
         // While her brain works his PC, a pointer that was just put somewhere goes through her.
-        let yields = s.through || s.follow.yields()
+        let yields = s.through || rika.follow.yields(s)
         if yields != through {
             through = yields
             let _ = rika.click_through(through)

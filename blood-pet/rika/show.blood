@@ -98,8 +98,9 @@ pub struct Show {
 }
 
 pub fn show(mut s: rika.live.State, net: rika.companion.Link, hunts: rika.target.Link, id: u64, move to: rika.target.Target, how: How) {
-    end_show(mut s, net, "outro pedido")
+    // Melted first: a drawing that goes before it was seen was not shown.
     s.glass.melt()
+    end_show(mut s, net, "outro pedido")
     let follow = to is .Cursor
     s.show = .Some(Show { id, how: how.in_size(s.mode()), hunt: rika.target.Hunt.new(move to, hunts), follow })
 }
@@ -107,7 +108,9 @@ pub fn show(mut s: rika.live.State, net: rika.companion.Link, hunts: rika.target
 /// It ends here, whatever she was at, and she goes on from there.
 pub fn end_show(mut s: rika.live.State, net: rika.companion.Link, why: str) {
     let .Some(show) = std.mem.replace(mut s.show, Option<Show>.None) else { return }
-    if !show.answered { rika.companion.send(net, rika.protocol.did_not_line(show.id, why)) }
+    // What she drew, or her lens, is on his screen whatever became of her: that was shown.
+    let up: bool = !s.stream.away && !s.elsewhere && ((show.how.mark() is .Some(_) && s.glass.standing()) || (show.how is .Lens && s.glass.lens_up() && s.glass.lens_on()))
+    if !show.answered { rika.companion.send(net, if up { rika.protocol.did_line(show.id, true) } else { rika.protocol.did_not_line(show.id, why) }) }
     if show.stage is .There { s.blender.free.end() }
 }
 

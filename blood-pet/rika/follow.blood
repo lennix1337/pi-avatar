@@ -36,7 +36,7 @@ pub fn Follow.new() -> Follow { Follow { pointer: (0i32, 0i32) } }
 pub fn Follow.busy(f: Follow) -> bool { f.at is .Some(_) }
 
 /// Clicks go through her: the pointer was just put somewhere by the work.
-pub fn Follow.yields(f: Follow) -> bool { f.jumped < YIELDS_SEC }
+pub fn yields(s: rika.live.State) -> bool { s.hands() is .Some(_) && !s.drag_active && !s.pet.is_paused() && s.follow.jumped < YIELDS_SEC }
 
 priv fn let_go(mut s: rika.live.State) {
     if s.follow.run is .Some(run) { if s.blender.free.plays(run) { s.blender.free.end() } }
