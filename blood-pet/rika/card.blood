@@ -16,6 +16,8 @@ const SERVER: str = "server"
 @derive(Eq)
 pub enum Ask {
     Character(str)
+    Outfit(str)
+    Trick(rika.pet_state.Trick)
     Add
     Folder
     Big
@@ -45,6 +47,11 @@ pub struct CardData {
     pub characters: Vec<rika.characters.Character> = []
     /// The one showing, by its file name.
     pub character: str = ""
+    /// Compatible outfits for the active character, and the active or pending outfit id.
+    pub outfits: Vec<rika.wardrobe.Outfit> = []
+    pub outfit: str = ""
+    /// True when the active character uses blood magic (Carmim); false for ice magic (Neve).
+    pub blood: bool = false
     /// Something went wrong, in one sentence.
     pub notice: Option<str> = .None
     /// The talk key belongs to another program.
@@ -79,6 +86,10 @@ pub struct CardState {
     pub acts: Vec<(str, Act)> = []
     /// The list of characters is open.
     pub choosing: bool = false
+    /// The list of outfits is open.
+    pub choosing_outfit: bool = false
+    /// The list of tricks is open.
+    pub choosing_trick: bool = false
     /// The in-card settings drawer is expanded.
     pub settings_open: bool = false
     /// Capturing a new push-to-talk key combination.
@@ -369,6 +380,68 @@ priv fn character_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
+/// Folded, it is one line with the active outfit label.
+priv fn outfit_section(s: CardState) -> rika.ui.El {
+    let active = if s.data.outfit.is_empty() { rika.wardrobe.BASE.clone() } else { s.data.outfit.clone() }
+    let label = rika.wardrobe.BASE_LABEL.clone()
+    for o in s.data.outfits { if o.id == active { label = o.label.clone() } }
+    let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-outfit")
+            .child(rika.ui.text("Roupa").style(BODY).color(rika.theme.MUTED))
+            .child(rika.ui.text(label).style(NAME).color(rika.theme.WARN).truncate().grows())
+            .child(rika.ui.icon(if s.choosing_outfit { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
+    if !s.choosing_outfit { return section }
+    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
+    for o in s.data.outfits {
+        let on = o.id == active
+        let btn = small_button("outfit:${o.id}", o.label, if on { rika.theme.WARN } else { rika.theme.ACCENT })
+        if on { btn = btn.border(1.0, rika.theme.WARN.alpha(0.45)) }
+        list = list.child(btn)
+    }
+    section.child(list)
+}
+
+/// Shared tricks plus character-specific feats filtered by `s.data.blood`.
+priv fn available_tricks(blood: bool) -> Vec<(str, str)> {
+    let list: Vec<(str, str)> = [
+        ("up", "Subir"),
+        ("down", "Descer"),
+        ("soldiers", "Soldados"),
+        ("pillar", "Pilar"),
+        ("steps", "Degraus"),
+        ("skate", "Patins"),
+        ("ramp", "Rampa"),
+        ("spirits", "Espíritos"),
+        ("snowball", "Bola de neve"),
+    ]
+    if blood {
+        list.push(("bats", "Morcegos"))
+        list.push(("moon", "Lua"))
+        list.push(("scythe", "Foice"))
+    } else {
+        list.push(("aurora", "Aurora"))
+        list.push(("snowman", "Boneco de neve"))
+        list.push(("castle", "Castelo"))
+    }
+    list
+}
+
+/// Folded, it is one line with how many tricks are available for this character.
+priv fn trick_section(s: CardState) -> rika.ui.El {
+    let tricks = available_tricks(s.data.blood)
+    let summary = if s.data.big { "no modo grande" } else { "${tricks.len()} disponíveis" }
+    let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
+        rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-trick")
+            .child(rika.ui.text("Truques").style(BODY).color(rika.theme.MUTED))
+            .child(rika.ui.text(summary).style(SMALL).color(rika.theme.MUTED).truncate().grows())
+            .child(rika.ui.icon(if s.choosing_trick { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
+    if !s.choosing_trick { return section }
+    let ink = if s.data.big { rika.theme.MUTED } else { rika.theme.ACCENT }
+    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
+    for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, ink)) }
+    section.child(list)
+}
+
 /// In-card settings drawer: push-to-talk hotkey capture and companion server address.
 priv fn settings_section(s: CardState) -> rika.ui.El {
     let drawer = block().apart(10.0).border(1.0, rika.theme.LINE)
@@ -456,6 +529,8 @@ priv fn view_of(s: CardState) -> rika.ui.El {
         .child(header)
     if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(rika.theme.WARN).wrapped(3)) }
     if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
+    if s.data.outfits.len() > 0 { card = card.child(outfit_section(s)) }
+    if s.data.characters.len() > 0 || s.data.outfits.len() > 0 { card = card.child(trick_section(s)) }
     let all: Vec<rika.ui.El> = []
     if s.settings_open { all.push(settings_section(s)) }
     for one in move sections(s, board) { all.push(one) }
@@ -784,7 +859,11 @@ pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mu
         "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
         "link" => { if s.data.board is .Some(b) { if i < b.links.len() { asked.push(.Open(b.links[i].url.clone())) } } }
         "choose" => { s.choosing = !s.choosing }
+        "choose-outfit" => { s.choosing_outfit = !s.choosing_outfit }
+        "choose-trick" => { s.choosing_trick = !s.choosing_trick }
         "who" => asked.push(.Character(what[4..what.len()].clone()))
+        "outfit" => asked.push(.Outfit(what[7..what.len()].clone()))
+        "trick" => { if rika.pet_state.Trick.read(what[6..what.len()].clone()) is .Some(t) { asked.push(.Trick(t)) } }
         "who-add" => asked.push(.Add)
         "who-folder" => asked.push(.Folder)
         "todo" => {

@@ -93,6 +93,11 @@ fn tray_tip(s: rika.live.TrayState) -> str {
 fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
     let menu: Vec<rika.tray.TrayItem> = [rika.tray.TrayItem.action("", "Personagem").enabled(false)]
     for c in s.characters { menu.push(.Choice { id: "who:${c.0}", label: c.1.clone(), on: c.0 == s.character }) }
+    if s.outfits.len() > 0 {
+        menu.push(.Separator)
+        menu.push(rika.tray.TrayItem.action("", "Roupa").enabled(false))
+        for o in s.outfits { menu.push(.Choice { id: "outfit:${o.0}", label: o.1.clone(), on: o.0 == s.outfit }) }
+    }
     menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
         rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
@@ -165,6 +170,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
+            outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
         }
         if state != s.tray_state {
             s.tray_state = state.clone()
@@ -259,7 +265,7 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
         "mute" => rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
         "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
         "quit" => return true
-        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) }
+        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) } else if id.starts_with("outfit:") { s.wear(id[7..].clone()) }
     }
     false
 }
@@ -364,6 +370,12 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
     s.place()
 }
 
+fn notice_text(why: str) -> str {
+    if why.is_empty() { return "" }
+    let c = why.byte(0)
+    if c >= 'a' && c <= 'z' { "${std.text.from_scalar((c - 32).to_u32())}${why[1..]}" } else { why.clone() }
+}
+
 /// The card follows what the pet knows, and she obeys what he presses on it.
 fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.CardState, mut sent: rika.card.CardData, window: u64) needs { std.sys.Host, rika.All } {
     let now = std.perf.now_ns()
@@ -372,6 +384,8 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.connected = rika.companion.connected(w.net)
     s.card.mic = rika.audio.mic(w.voice)
     s.card.big = s.is_big()
+    s.card.outfit = s.wardrobe.selected()
+    s.card.blood = s.pet.ice().blood
     s.card.key_taken = rika.keys.taken(w.keys)
     s.card.key_seq = rika.keys.applied(w.keys)
     let hands = s.hands() is .Some(_)
@@ -408,6 +422,8 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     for a in card.step(w.net, at.scale, now) {
         match a {
             .Character(stem) => s.choose(w, stem, true, false)
+            .Outfit(name) => s.wear(name)
+            .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Big => s.set_big()
