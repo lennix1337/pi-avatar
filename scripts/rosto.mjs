@@ -125,7 +125,36 @@ export function shapeFace(B, style, extra = () => {}) {
   const third = (k) => { const near = strip.filter(([x]) => abs((x - x0) / (x1 - x0) - k) < 0.18); return near.reduce((s, [, y]) => s + y, 0) / near.length; };
   const [a, b, c] = [third(0.15), third(0.5), third(0.85)];
   const spine = Array.from({ length: 9 }, (_, i) => { const t = i / 8; const s = (t - 0.5) / 0.35; return [lerp(x0 + 6.4, x1 - 0.4, t), b + ((c - a) / 2) * s + ((a + c) / 2 - b) * s * s]; });
-  return { face, targetNames: names, rim: { ...openings(skin), spine } };
+  const rim = openings(skin);
+  shutEyes([skin, ...Object.entries(face).filter(([name]) => name.startsWith("lid")).map(([, p]) => p)], names, rim);
+  return { face, targetNames: names, rim: { ...rim, spine } };
+}
+
+/**
+ * A shut eye is one line, and which way it bends says why it is shut: over the top for joy, under it for sleep or a blink. The sample draws both as
+ * slopes that fall towards the nose, which reads as anger. The lower lid ends under the upper one, or a lid that is nearly shut would leave a slit.
+ */
+const SHUT = [[/^Fcl_(ALL|EYE)_Joy(_[LR])?$/, (u) => lerp(63.0, 64.5, u) + 6.6 * sin(PI * u) ** 0.8], [/^Fcl_EYE_Close(_[LR])?$/, (u) => lerp(61.0, 63.5, u) - 5.6 * sin(PI * u)]];
+function shutEyes(parts, names, { upper, lower }) {
+  const [skin] = parts, [from, to] = [upper[0][0], upper.at(-1)[0]];
+  const height = (line, x) => { const i = clamp(line.findIndex((p) => p[0] >= x), 1, line.length - 1), [a, b] = [line[i - 1], line[i]]; return lerp(a[1], b[1], clamp((x - a[0]) / (b[0] - a[0] || 1))); };
+  const vertex = ([x, y], side) => skin.pos.reduce((best, p, i) => { const [px, py] = mm(p), d = p[2] > 0.02 ? hypot(px * side - x, py - y) : 99; return d < best[1] ? [i, d] : best; }, [0, 99])[0];
+  for (const side of [1, -1]) {
+    const rims = [upper, lower].map((line) => line.map((p) => [p, vertex(p, side)]));
+    names.forEach((name, k) => {
+      const line = SHUT.find(([which]) => which.test(name))?.[1];
+      // How much further each lid has to go than in the sample, along the eye.
+      const more = line && rims.map((rim, low) => rim.map(([[x, y], v]) => [x, line(clamp((x - from) / (to - from))) + low * 5.0 * sin(PI * clamp((x - from) / (to - from))) ** 0.6 - y - 1000 * skin.targets[k].pos[v][1]]));
+      if (!line || rims[0].every(([, v]) => hypot(...skin.targets[k].pos[v]) < 0.002)) return;
+      for (const part of parts) part.targets[k].pos = part.targets[k].pos.map((d, i) => {
+        const [px, y] = mm(part.pos[i]), x = px * side;
+        if (x < from - 9 || x > to + 11 || part.pos[i][2] < 0.02) return d;
+        const [top, bottom] = [height(upper, x), height(lower, x)], low = y < (top + bottom) / 2, off = low ? bottom - y : y - top;
+        const w = (1 - smooth(3, 13, off)) * smooth(from - 9, from, x) * smooth(to + 11, to, x);
+        return w ? [d[0], d[1] + (w * height(more[+low], x)) / 1000, d[2]] : d;
+      });
+    });
+  }
 }
 
 /** Her skin in two: the face, which is drawn in one tone whatever way she turns, and the ears, which are round. */
@@ -237,18 +266,20 @@ function drawLines({ upper, lower, spine }, { lash, brow }) {
   const top = Array.from({ length: n + 1 }, (_, i) => walk(upper, i / n));
   const up = (t) => { const [a, b] = [walk(upper, max(0, t - 0.03)), walk(upper, min(1, t + 0.03))]; const d = hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / d, (b[0] - a[0]) / d]; };
   const off = (t, far) => { const [p, u] = [walk(upper, t), up(t)]; return [p[0] + u[0] * far, p[1] + u[1] * far]; };
-  const thick = (t) => lash.thick * smooth(0, 0.30, t) * (1 - 0.35 * smooth(0.75, 1, t)) + 0.35;
+  const thick = (t) => lash.thick * smooth(-0.04, 0.20, t) * (1 - 0.45 * smooth(0.70, 1, t)) + 0.35;
   const end = walk(upper, 1);
   const wing = [end[0] + lash.wing[0], end[1] + lash.wing[1]];
   const over = top.map((_, i) => off(i / n, thick(i / n)));
-  const under = top.map((_, i) => off(i / n, -0.5 - 0.4 * sin((PI * i) / n)));
+  const under = top.map((_, i) => off(i / n, -0.5 - lash.lid * sin((PI * i) / n) ** 0.7));
   const mass = `<path d="${flow([...over.slice(0, n - 1), [lerp(over[n - 2][0], wing[0], 0.5), lerp(over[n - 2][1], wing[1], 0.40)], wing])}L${flow([wing, [lerp(end[0], wing[0], 0.4), lerp(end[1], wing[1], 0.3) - 0.8], ...under.reverse()]).slice(1)}Z" fill="${lash.colour}"/>`;
-  /** One lash, [where, how long, how far it leans, how thick]: a curved stroke that leaves the line. */
-  const hair = ([t, long, lean, wide]) => { const [p, u] = [off(t, thick(t) * 0.4), up(t)]; const far = [p[0] + u[0] * long + lean, p[1] + u[1] * long]; return ink([p, [lerp(p[0], far[0], 0.42) - lean * 0.10, lerp(p[1], far[1], 0.58)], far], (k) => wide * (1 - k) ** 0.8 + 0.06, lash.colour); };
+  // Light hair has lashes that pale towards their upper edge.
+  const pale = lash.pale ? ink(Array.from({ length: 13 }, (_, i) => { const t = lerp(0.10, 0.93, i / 12); return off(t, thick(t) * 0.80); }), (t) => lash.thick * 0.42 * sin(PI * clamp(0.06 + 0.88 * t)), lash.pale) : "";
+  /** One lash, [where, how long, how far it leans, how thick, how far it droops]: a curved stroke that leaves the line. */
+  const hair = ([t, long, lean, wide, droop = 0]) => { const [p, u] = [off(t, thick(t) * 0.4), up(t)]; const far = [p[0] + u[0] * long + lean, p[1] + u[1] * long - droop]; return ink([p, [lerp(p[0], far[0], 0.42) - lean * 0.10, lerp(p[1], far[1], 0.58)], far], (k) => wide * (1 - k) ** 0.8 + 0.06, lash.colour); };
   const point = (t) => { const p = walk(lower, t); return ink([[p[0], p[1] - 0.2], [p[0] + 0.15, p[1] - 1.5]], (k) => 0.95 * (1 - k) + 0.1, lash.colour); };
   const outer = Array.from({ length: 9 }, (_, i) => walk(lower, lerp(1, lash.outer, i / 8)));
   const line = spine.map(([x, y], i) => [x, y + brow.arch * sin((PI * i) / 8) + brow.tilt * (i / 8 - 0.5)]);
-  return mirrored(`${mass}${lash.hairs.map(hair).join("")}${ink(Array.from({ length: 9 }, (_, i) => off(lerp(lash.fold[0], lash.fold[1], i / 8), lash.fold[2] + 0.8 * sin((PI * i) / 8))), taper(0.85, 0.3, 0.6), lash.colour, 0.85)}
+  return mirrored(`${mass}${pale}${lash.hairs.map(hair).join("")}${ink(Array.from({ length: 9 }, (_, i) => off(lerp(lash.fold[0], lash.fold[1], i / 8), lash.fold[2] + 0.8 * sin((PI * i) / 8))), taper(0.75, 0.3, 0.6), lash.colour, 0.55)}
     ${ink(outer, (t) => 0.95 * (1 - 0.7 * t) + 0.05, lash.colour)}${lash.points.map(point).join("")}
     ${ink(Array.from({ length: 7 }, (_, i) => walk(lower, i / 30)), (t) => 0.8 * (1 - t) ** 0.7 + 0.05, lash.colour)}
     ${ink(line, (t) => brow.thick * smooth(-0.05, 0.22, t) * (1 - 0.8 * smooth(0.55, 1, t)) + 0.1, brow.colour)}`);
@@ -264,14 +295,19 @@ function drawWhites({ upper }, { white }) {
 function drawIris({ iris }) {
   const [rx, ry] = iris.size;
   const { colours: c } = iris;
+  /** The outline, but for a gap below a little to the side of her nose. */
+  const rim = (k) => { const at = (deg) => [rx * k * sin((deg * PI) / 180), ry * k * cos((deg * PI) / 180)]; const [a, b] = [at(iris.gap), at(-iris.gap)]; return `M${f(a[0])} ${f(a[1])}A${f(rx * k)} ${f(ry * k)} 0 1 0 ${f(b[0])} ${f(b[1])}`; };
   const oval = (k) => `cx="0" cy="0" rx="${f(rx * k)}" ry="${f(ry * k)}"`;
-  const slit = (w, h) => `M0 ${f(-ry * h)}C${f(rx * w)} ${f(-ry * h * 0.5)} ${f(rx * w)} ${f(ry * h * 0.5)} 0 ${f(ry * h)}C${f(-rx * w)} ${f(ry * h * 0.5)} ${f(-rx * w)} ${f(-ry * h * 0.5)} 0 ${f(-ry * h)}Z`;
-  const body = `<defs>${linearGradient("ir", [[0, c.dark], [0.38, c.dark], [0.55, c.body], [0.80, c.light], [1, c.glow]])}<clipPath id="ic"><ellipse ${oval(1)}/></clipPath></defs>
-    <ellipse ${oval(1)} fill="${c.rim}"/><g clip-path="url(#ic)"><ellipse ${oval(0.90)} fill="url(#ir)"/>
-      <path d="M${f(-rx)} ${f(ry)}V${f(ry * 0.60)}L${f(-rx * 0.62)} ${f(ry * 0.44)}L${f(-rx * 0.46)} ${f(ry * 0.60)}L${f(-rx * 0.20)} ${f(ry * 0.40)}L0 ${f(ry * 0.58)}L${f(rx * 0.20)} ${f(ry * 0.40)}L${f(rx * 0.46)} ${f(ry * 0.60)}L${f(rx * 0.62)} ${f(ry * 0.44)}L${f(rx)} ${f(ry * 0.60)}V${f(ry)}Z" fill="${c.glow}" fill-opacity=".85"/>
-      <path d="${slit(iris.pupil + 0.22, 0.60)}" fill="${c.light}" fill-opacity=".9"/><path d="${slit(iris.pupil + 0.07, 0.54)}" fill="${c.rim}"/><path d="${slit(iris.pupil * 0.34, 0.40)}" fill="${c.body}"/>
-      <path d="M${f(-rx * 1.1)} ${f(-ry * 1.1)}H${f(rx * 1.1)}V${f(-ry * 0.30)}Q0 ${f(-ry * 0.62)} ${f(-rx * 1.1)} ${f(-ry * 0.30)}Z" fill="${c.rim}" fill-opacity=".78"/>
-      <ellipse ${oval(0.95)} fill="none" stroke="${c.rim}" stroke-width="1.15"/></g>`;
+  const lens = (w, h, y = 0) => `<ellipse cx="0" cy="${f(ry * y)}" rx="${f(rx * w)}" ry="${f(ry * h)}"`;
+  // Dark above, where the lid shades it, and open below: there the rim stops and the light that went in comes out. Around the pupil two lines
+  // of light follow it, and what is in the middle of it is the colour of her magic.
+  const body = `<defs>${linearGradient("ir", [[0, c.dark], [0.34, c.dark], [0.56, c.body], [0.84, c.light], [1, c.light]])}${radialGradient("ig", [[0, c.glow, 1], [0.62, c.glow, 0.95], [1, c.glow, 0]])}<clipPath id="ic"><ellipse ${oval(1)}/></clipPath></defs>
+    <ellipse ${oval(1)} fill="url(#ir)"/><g clip-path="url(#ic)">
+      <path d="M${f(-rx * 1.1)} ${f(-ry * 1.1)}H${f(rx * 1.1)}V${f(-ry * iris.shade)}Q0 ${f(-ry * (iris.shade + 0.26))} ${f(-rx * 1.1)} ${f(-ry * iris.shade)}Z" fill="${c.rim}" fill-opacity=".80"/>
+      ${lens(0.56, 0.34, 0.80)} fill="url(#ig)"/>
+      ${lens(iris.pupil + 0.24, 0.56, 0.02)} fill="${c.light}" fill-opacity=".85"/>${lens(iris.pupil + 0.13, 0.52, 0)} fill="${c.dark}"/>
+      ${lens(iris.pupil, 0.42, -0.02)} fill="${c.rim}"/>${lens(iris.pupil * 0.38, 0.27, 0)} fill="${c.heart ?? c.glow}"/>
+      <path d="${rim(1)}" fill="none" stroke="${c.rim}" stroke-width="${iris.line}" stroke-linecap="round"/></g>`;
   return { body, light: iris.light(rx * 0.86, ry * 0.92) };
 }
 
@@ -280,7 +316,7 @@ function drawSkin(_, { skin, mouthLine: m }) {
   const { blush } = skin;
   const [bx, by] = blush.at;
   const mouth = m.strokes.map((points, i) => ink(points, (t) => m.thick * 0.85 * smooth(-0.08, 0.2, i ? 1 - t : t) + 0.05, skin.ink)).join("");
-  return `<defs>${radialGradient("bl", [[0, blush.colour, blush.much], [0.45, blush.colour, blush.much * 0.6], [1, blush.colour, 0]])}</defs>
+  return `<defs>${radialGradient("bl", [[0, blush.colour, blush.much], [0.40, blush.colour, blush.much * 0.72], [1, blush.colour, 0]])}</defs>
     ${mirrored(`<ellipse cx="${bx}" cy="${-by}" rx="${blush.size[0]}" ry="${blush.size[1]}" fill="url(#bl)"/><ellipse cx="${blush.spark[0]}" cy="${-blush.spark[1]}" rx="1.7" ry="1.55" fill="#fff" fill-opacity=".92"/>`)}
     <circle cx="0" cy="${-(skin.nose + 5.6)}" r="6.4" fill="url(#bl)"/><ellipse cx="0" cy="${-(skin.nose + 5.8)}" rx="0.95" ry="1.35" fill="#fff" fill-opacity=".92"/>
     ${ink([[-0.35, skin.nose + 0.7], [0.35, skin.nose - 1.0]], (t) => 1.15 * sin(PI * (0.15 + 0.75 * t)), skin.ink)}

@@ -167,7 +167,9 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
     // A raised thigh carries its skirt bones up with it; the cloth falls back over the lap.
     for k in m.skirt {
         let lifted = lift_of[if k.right { 1u64 } else { 0u64 }]
-        let turn = rika.Q.rx((if m.turned { -lifted } else { lifted }) * k.fall)
+        // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
+        let falls = if k.fall < SKIRT_FALL { lifted } else { std.f32.min(lifted, 0.5 * (lifted + LEVEL)) }
+        let turn = rika.Q.rx((if m.turned { -falls } else { falls }) * k.fall)
         s.local[k.node.to_u64()] = s.local[k.node.to_u64()].mul(turn)
         if k.fall < SKIRT_FALL { s.draped.push((k.node, turn)) }
     }

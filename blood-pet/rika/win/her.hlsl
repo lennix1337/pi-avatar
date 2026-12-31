@@ -128,9 +128,11 @@ float reached(float3 at, float3 n, float away, float wide) {
     float4 p = mul(light, float4(at + n * away + key_way() * 0.002, 1));
     float2 uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     float size, h; light_map.GetDimensions(size, h);
-    float sum = 0;
-    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) sum += (3 - abs(x)) * (3 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) * wide / size, p.z);
-    return smoothstep(0.36, 0.64, sum / 81.0);
+    // Looks far apart would leave steps in the edge: a wide one takes more of them.
+    int r = wide > 4 ? 5 : 2;
+    float sum = 0, all = (r + 1) * (r + 1), apart = wide * 2 / r / size;
+    [loop] for (int y = -r; y <= r; y++) [loop] for (int x = -r; x <= r; x++) sum += (r + 1 - abs(x)) * (r + 1 - abs(y)) * light_map.SampleCmpLevelZero(nearer, uv + float2(x, y) * apart, p.z);
+    return smoothstep(0.36, 0.64, sum / (all * all));
 }
 
 // As it is painted for a drawing: a light tone and a shade tone with a clean edge between them, never grey, what stands
@@ -181,7 +183,9 @@ float4 shade(VsOut i, bool front) {
         }
         float3 dark = lit * shade_color.rgb;
         // Where the edge runs over skin the blood shows through it.
-        if (kind == KIND_SKIN || kind == KIND_FACE) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
+        if (kind == KIND_SKIN) dark = lerp(dark, lit * float3(1.0, 0.62, 0.52), 0.55 * smoothstep(0.02, 0.30, key) * (1.0 - smoothstep(0.55, 1.0, key)));
+        // The shade of her brow is a mood, not the sun: cool, and half as deep.
+        if (kind == KIND_FACE) dark = lerp(lit, dark * float3(0.92, 0.94, 1.06), 0.7);
         // A second, deeper tone far from the light, where nothing comes back from around her.
         dark *= lerp(0.86, 1.0, smoothstep(-0.62, -0.50, ndl + 0.35 * n.y));
         c = lerp(dark, lit, key);
@@ -192,7 +196,9 @@ float4 shade(VsOut i, bool front) {
             c = c * lerp(0.62, 1.0, smoothstep(-0.25, 0.05, m)) + lit * 0.9 * smoothstep(0.80, 0.88, m) * (0.3 + 0.7 * key);
         }
         float edge = smoothstep(0.66, 0.74, 1.0 - facing) * smoothstep(0.05, 0.35, dot(n, normalize(float3(0.9, 0.7, -0.2))));
-        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06)) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
+        // On what is dark the thread is brighter, or she would sink into a dark desktop.
+        float deep = 1.0 - smoothstep(0.02, 0.12, dot(lit, float3(0.3, 0.59, 0.11)));
+        c += (lit * 0.55 + (kind == KIND_HAIR ? 0.015 : 0.06) + 0.16 * deep) * edge * (kind == KIND_FACE ? 0 : 0.6) * (0.35 + 0.65 * key);
     }
     if (kind == KIND_EYE) { c = lerp(c, saturate(lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 1.75) * 1.12), small); }
     if (has_emissive_tex && kind != KIND_HAIR && kind != KIND_FACE) c += glow * emissive.rgb;

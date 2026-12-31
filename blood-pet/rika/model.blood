@@ -36,6 +36,8 @@ pub const MAX_SKIN_JOINTS: u64 = 512
 
 /// How much of the thigh's lift the skirt takes back.
 const SKIRT_FALL: f32 = 1.0
+/// How far a thigh is raised when it is level, in radians, or a little less.
+const LEVEL: f32 = 1.45
 /// The same for Neve's wide skirt, whose front hangs from the thighs: enough to rest on them.
 const WIDE_SKIRT_FALL: f32 = 0.5
 /// And for the skirts of her outfits, long enough to lie over her lap.

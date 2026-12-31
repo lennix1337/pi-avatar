@@ -63,9 +63,10 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The open mouth has a closed outline, teeth on top, a dark back and a tongue below (`mouthOf`, in `scripts/rosto.mjs`). In joy it takes up a quarter of the face.
 - At the size in use, only the iris color, the lash line and the mouth line survive. The shader reinforces all three.
 - The eyes sit in the lower half of the head.
-- The iris is tall; the upper lid cuts it and the lower lid almost touches it.
+- The iris is tall and small in its white, about half of the eye's width; the upper lid cuts it and the lower lid almost touches it. A larger one is a doll's.
 - From the iris outward: a thick lash that thickens toward the outer corner, a tip in the character's color, a thin crease above, the lash shadow on the iris and the white.
-- Inside the iris: a dark rim, a dark top, the pupil, a light crescent below, a large highlight above and a small one on the opposite side.
+- Inside the iris: a dark rim that opens below, where the light comes out; a dark top; two lines of light around a thin pupil; a large highlight above and a small one on the opposite side.
+- A shut eye is one line. Over the top it is joy, under it is sleep or a blink. A slope towards the nose is anger (`shutEyes` in `scripts/rosto.mjs`).
 - The white of the eye is never white: it is light, with a shadow on top.
 - The nose is a minimal mark. The mouth is a thin line, narrower than the distance between the pupils, with darker corners and a short shadow under the lip.
 - The chin is small, with a rounded tip.
@@ -81,6 +82,10 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 ### Body
 - Narrow shoulders, a defined waist, full hips and thighs, slim shins and ankles. The bust is full below and slopes gently from above.
 - Each character's measurements are in `figure(...)`, in `scripts/figura.mjs`: it moves body and clothes together, without touching the bones.
+- In percent of her height, from the sheets: waist 11 wide at 68, hips 19.8 at 53, one thigh 8.6 at 50 and still 7.6 at 41, the knee 4.8 at 28, the calf 5.2 at 20, the ankle 3.0 at 11. The thigh stays full to its middle. A knee pinched on both sides reads as a doll's joint.
+- The knee is at three tenths of her height, so that thigh and shin are about as long. The VRoid sample has it at a third. `LOWERED` in `scripts/juntas.mjs` lowers bones, mesh and clothes together; then run `build-anim.mjs` and `build-roupas.mjs`.
+- She is about seven heads tall. `size` in `crown(...)` makes the head smaller, hair and expressions included.
+- Seated, the cloth goes with the thigh to the knee (`OVER_KNEE` in `build-neve.mjs`). A knee higher than her hip tips it up by half as much (`LEVEL` in `blood-pet/rika/model.blood`).
 
 - From the side, the forehead, the tip of the nose and the chin are almost in a straight line, with the mouth inside it. `depth` in `scripts/rosto.mjs` handles the depth. If you change only the front, a muzzle appears when she looks up.
 - Check the jaw in five views: front, three quarters, profile, head lowered and head raised.

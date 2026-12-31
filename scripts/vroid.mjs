@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { add, clamp, mix, mul, rgb, sub, svg, unit } from "./pano.mjs";
-import { jointed, joints, shorterArm, shorterBone } from "./juntas.mjs";
+import { jointed, joints, proportioned, proportionedBone } from "./juntas.mjs";
 
 const { hypot, min, max, floor, round } = Math;
 export const sharp = createRequire(path.resolve(process.env.SHARP_FROM ?? ".", "x.js"))("sharp");
@@ -231,7 +231,7 @@ export const materials = (texture) => function material(name, map, { alpha = "MA
  */
 export function writeVrm(output, { name: title, version, generator, from, bones: long, springs, meshes, shared, paint, targetNames, extras, form, follows = {} }) {
   const does = { ...Object.fromEntries(Object.entries(follows).map(([name, [source, weight]]) => [name, { rotation: { source, weight } }])), ...joints(long) };
-  const bones = new Map([...long].map(([name, bone]) => [name, { ...bone, at: shorterBone(name, bone.at) }]));
+  const bones = new Map([...long].map(([name, bone]) => [name, { ...bone, at: proportionedBone(name, bone.at) }]));
   const at = (name) => bones.get(name).at;
   const textures = Object.keys(paint);
   const materials = [];
@@ -282,7 +282,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
         const skin = jointed(long, p.skin[v], p.pos[v]);
-        g.pos.push(shorterArm(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
+        g.pos.push(proportioned(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }
       for (const v of p.idx) g.idx.push(remap.get(v));
@@ -380,7 +380,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
   };
 
   // Her skin under all she wears, for clothes that were made on another body (`fit.blood`): a few points of the sample, always the same ones.
-  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [shorterArm(jointed(long, form.skin[i], p), p)])), "VEC3", true);
+  const measured = form && floats(form.pos.flatMap((p, i) => (i % 4 ? [] : [proportioned(jointed(long, form.skin[i], p), p)])), "VEC3", true);
 
   const images = textures.map((name) => ({ name, mimeType: paint[name][0] === 0xff ? "image/jpeg" : "image/png", bufferView: addView(paint[name]) }));
   const json = Buffer.from(JSON.stringify({

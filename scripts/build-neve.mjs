@@ -12,6 +12,7 @@ import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
 import { cleavage, crown, figure } from "./figura.mjs";
+import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
 const [fileA, fileB, output] = process.argv.slice(2);
@@ -75,7 +76,7 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.42]],
-  eye: { wide: 1.12, high: 1.27, slant: 0.02, brow: 5.4, apart: 1.3 },
+  eye: { wide: 1.04, high: 1.12, slant: 0.02, brow: 5.4, apart: 1.3 },
   mouth: { narrow: 0.62, down: 7 },
   short: -0.06,
   full: 2.2,
@@ -83,20 +84,20 @@ const FACE = {
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
   cheeks: [[1.12], [1.065], [1.065], [1.03], [1.01], [0.985], [1]],
   iris: {
-    wide: 1.1, high: 1.28, up: 0.6, size: [12.8, 16.2], pupil: 0.20,
-    colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f3bff5" },
+    wide: 1.1, high: 1.28, up: 0.4, size: [10.4, 13.0], pupil: 0.17, shade: 0.34, line: 1.5, gap: 34,
+    colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f7cbf4", heart: "#9fd8e8" },
     light: (rx, ry) => `<ellipse cx="${-rx * 0.62}" cy="${-ry * 0.50}" rx="2.9" ry="3.0" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.6 -.5l-.7 1.9l-2.5 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#35293a", thick: 2.3, wing: [5.0, -0.6], outer: 0.52, points: [0.36, 0.46],
-    hairs: [[0.15, 4.4, -1.8, 1.0], [0.24, 4.2, -0.8, 0.9], [0.84, 3.8, 2.2, 0.95], [0.92, 3.6, 3.6, 1.0]],
+    colour: "#2f2534", pale: "#7b7088", thick: 4.0, lid: 2.2, wing: [5.6, -0.2], outer: 0.52, points: [0.36, 0.46],
+    hairs: [[0.02, 0.8, -3.4, 1.5, 2.6], [0.06, 1.8, -3.8, 1.5, 0.9], [0.12, 3.4, -3.2, 1.3], [0.20, 4.6, -1.6, 1.1], [0.86, 3.4, 2.6, 1.1], [0.93, 2.8, 4.2, 1.2]],
     fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#6f5f86", thick: 2.0, arch: 2.4, tilt: -2.2 },
+  brow: { colour: "#7d6f92", thick: 1.7, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
   mouthLine: { thick: 1.1, strokes: [[[-11.6, 12.9], [-7.8, 10.6], [-3.4, 9.8], [-0.1, 9.6]], [[0.1, 9.6], [3.4, 9.8], [7.8, 10.6], [11.6, 12.9]]] },
   fangs: [366],
-  skin: { ink: "#4a3238", nose: 36.3, blush: { colour: "#f9a8a4", much: 0.62, at: [49, 43], size: [15, 13], spark: [52, 49.5] } },
+  skin: { ink: "#4a3238", nose: 36.3, blush: { colour: "#f9a8a4", much: 0.40, at: [49, 42], size: [20, 15], spark: [52, 49.5] } },
 };
 const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
 {
@@ -237,18 +238,20 @@ const corset = sheet(96, 9, (u, v, _, r) => {
 }, spineOut);
 gold.push(along3(steps(72).map((u) => { const t = (u - 0.5) * 2 * PI; return [t, corsetTop(t)]; }), 0.0030, 0.0016, { closed: true, calm: 0 }));
 
-// ---- the collar stands around her neck, white, and ends in points like the petals of a flower
+// ---- the collar stands around her neck, white, lower under her chin; its edge waves a little, like the petals of a flower
 const PETALS = 9;
 /** 1 at the tip of each, 0 between two; one of the gaps is in front. */
 const petal = (theta) => { const x = ((theta / (2 * PI)) * PETALS + 0.5 * PETALS + 20) % 1; return 1 - abs(2 * x - 1); };
 const neckRing = measureOut(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
 const collarAt = (theta, v, out = 0) => {
   const r = min(ringOn(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
-  const tip = 0.0215 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
-  return { at: [d[0] * wide, 1.2570 + tip + 0.0275 * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
+  const tip = 0.0015 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
+  return { at: [d[0] * wide, 1.2570 + tip + (0.0350 - 0.0155 * smooth(-0.2, 0.8, cos(theta))) * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
 };
 const collarStands = standing({ bone, springs }, CHEST, NECK, PETALS * 2, (u, v) => collarAt((u - 0.5) * 2 * PI, v).at, true);
-const collar = sheet(PETALS * 8, 6, (u, v) => ({ pos: collarAt((u - 0.5) * 2 * PI, v).at, skin: collarStands(u, v) }), spineOut);
+// Its petals bend it so little that light falls on it as on one round: by its own slopes the shade would break into teeth.
+const ruff = sheet(PETALS * 8, 6, (u, v) => ({ pos: collarAt((u - 0.5) * 2 * PI, v).at, skin: collarStands(u, v) }), spineOut);
+const collar = { ...ruff, nor: ruff.pos.map((p, i) => unit(add(mul(ruff.nor[i], 0.15), unit(spineOut(p))))) };
 for (const v of [0.04]) gold.push(piping(steps(40).map((u) => collarAt((u - 0.5) * 2 * PI, v, 0.0004)), 0.0014, { closed: true, around: 5 }));
 
 // ---- skirts
@@ -291,7 +294,7 @@ for (let c = 0; c < CHAINS; c++) {
 }
 // Seated, her lap is covered to the knees: this pair of bones carries the front of the skirt along the thigh and leaves it hanging. The outer one
 // turns with the thigh, and the pet turns the inner one back by as much, for its name; what is left is a way of the length between them.
-const OVER_KNEE = [0, -0.190, -0.072];
+const OVER_KNEE = [0, -0.190 - LOWERED, -0.096];
 const overKnee = {};
 for (const [s, x] of [["L", 0.068], ["R", -0.068]]) {
   const crease = [x, 0.925, 0.075];
@@ -517,7 +520,7 @@ function sleeve(s) {
     gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
     gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
   }
-  // The arm goes into the dark of the sleeve: a shadow on the skin, that ends before the wrist.
+  // The arm goes into the dark of the sleeve: a shade on the skin with a clean edge, as every other, that ends before the wrist.
   const shadow = sheet(20, 6, (u, v) => {
     const a = u * 2 * PI, out = lerp(THROAT - 0.006, 0.516, v), { middle, skin } = slice(out), r = bareArm.radius(out, a) + 0.0008;
     return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
@@ -727,6 +730,8 @@ const SCALP = rgb("#d3cce1");
 }
 // Body skin, stockings and shorts, from the official fair body texture (2048 px for u 0..0.5, v 0.5..1).
 const BODY_CROP = [0, 0.5, 0.5, 1];
+/** Her nails, two columns of the picture: one colour each, for the sample has stars painted on them that would be scraps in hers. */
+const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
 {
   const image = await cut(A.image("Body_00", "_MainTex"), BODY_CROP, 2048, 2048);
   const legs = (x) => x < 0.241 || x > 0.759;
@@ -747,7 +752,9 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
     if (y > 0.44 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68))) return [...STOCKING(l * 0.8), 255];
-    if (y > 0.79 && p[2] > p[0]) return [...NAIL(l), 255];
+    if (nail(x, y)) return [...NAIL(0.72), 255];
+    // Her arms and her trunk are one tone, as a drawing has them: the sample fades at the edges of its clothes in bands.
+    if (y < 0.44) return [...mix(rgb("#fee9dd"), fair(p.slice(0, 3)), 0.12), 255];
     return [...fair(p.slice(0, 3)), 255];
   });
   // Her stockings: one flat tone and a shade that turns with the leg.
@@ -761,7 +768,6 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     ${Array.from({ length: 9 }, (_, k) => crystal(x0 + 30 + k * 54, 1226, k % 2 ? 11 : 20, "#e4c37a", { turn: k % 2 ? 30 : 0 })).join("")}`;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
-    <path d="M936 300q44 26 70 24M1112 300q-44 26 -70 24" stroke="#e8a592" stroke-opacity=".7" stroke-width="7" fill="none" stroke-linecap="round"/>
     ${cleavage("#f0b09c", "#dd8d79")}
     ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
     ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
@@ -808,7 +814,7 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     <rect x="${X(0) - front}" width="${front * 2}" height="${H}" fill="${WHITE.lit}"/><path d="M${X(0) - front} 0H${X(0) - front * 0.62}Q${X(0) - front * 0.75} 260 ${X(0) - front * 0.62} ${H}H${X(0) - front}Z M${X(0) - front} 0H${X(0) + front}V34H${X(0) - front}Z" fill="${WHITE.shade}"/>
     ${lace.map((y) => cross2(y, 1) + cross2(y, -1)).join("")}
     ${[1, -1].map((m) => `<path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.ink}" stroke-width="26"/><path d="M${X(0) + m * front} 0V${H}" stroke="${NAVY.shade}" stroke-width="20"/>${lace.map((y) => `<circle cx="${X(0) + m * front}" cy="${y}" r="10" fill="${GOLDEN[0]}"/><circle cx="${X(0) + m * front}" cy="${y - 1}" r="8" fill="${GOLDEN[1]}"/><circle cx="${X(0) + m * front}" cy="${y}" r="3.6" fill="${NAVY.ink}"/>`).join("")}`).join("")}`);
-  paint.collar = await solid(1024, 128, `<rect width="1024" height="128" fill="${WHITE.lit}"/><rect y="84" width="1024" height="44" fill="${WHITE.shade}"/><rect y="0" width="1024" height="4" fill="${WHITE.ink}"/><rect y="15" width="1024" height="15" fill="${NAVY.lit}"/><rect y="28" width="1024" height="2.5" fill="${NAVY.ink}"/>`);
+  paint.collar = await solid(1024, 128, `<rect width="1024" height="128" fill="${WHITE.lit}"/><rect y="0" width="1024" height="4" fill="${WHITE.ink}"/><rect y="15" width="1024" height="15" fill="${NAVY.lit}"/><rect y="28" width="1024" height="2.5" fill="${NAVY.ink}"/>`);
 }
 
 {
@@ -885,13 +891,13 @@ const BODY_CROP = [0, 0.5, 0.5, 1];
     ${Array.from({ length: FLUTES * 3 }, (_, k) => crystal(((k + 0.5) / (FLUTES * 3)) * W, (hem + H) / 2 + 4, k % 3 === 1 ? 34 : 62, "#f1ecff", { turn: k % 3 === 1 ? 30 : 0 })).join("")}
     ${cord(`M0 ${hem}H${W}`, 26, GOLDEN)}<path d="M0 ${hem - 34}H${W}" stroke="#d9ae58" stroke-width="7"/>${cord(`M0 ${H - 13}H${W}`, 24, GOLDEN)}`, `0 0 ${W} ${H}`);
   paint.sleeveLining = await solid(256, 256, `<rect width="${W}" height="${H}" fill="#a79fcb"/>${wrapped(Array.from({ length: FLUTES }, (_, k) => { const x = (k / FLUTES) * W; return `<path d="M${x} 700Q${x - 40} 1500 ${x - 90} ${H}H${x + 90}Q${x + 40} 1500 ${x} 700Z" fill="#8d84b8"/>`; }).join(""))}<rect y="${hem}" width="${W}" height="${H}" fill="#8d84b8"/>
-    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#443a78"/><stop offset="0.45" stop-color="#554b8c"/><stop offset="1" stop-color="#8d84b8" stop-opacity="0"/></linearGradient>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0.50" stop-color="#51478a"/><stop offset="0.53" stop-color="#6f66a4"/><stop offset="0.80" stop-color="#6f66a4"/><stop offset="0.83" stop-color="#6f66a4" stop-opacity="0"/></linearGradient>
     <rect y="${H * 0.28}" width="${W}" height="${H * 0.17}" fill="url(#deep)"/>`, `0 0 ${W} ${H}`);
   // The veil under it, thin enough to take the colour of what is behind.
   const n = 48;
   const c = W / n;
   const wave = `M0 0V196${`q${c / 2} 54 ${c} 0`.repeat(n)}V0Z`;
-  paint.wrist = await png(sharp(svg(16, 64, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#54498a" stop-opacity="1"/><stop offset="0.35" stop-color="#6d5a94" stop-opacity="0.8"/><stop offset="1" stop-color="#b58fa8" stop-opacity="0"/></linearGradient><rect width="16" height="64" fill="url(#g)"/>`)));
+  paint.wrist = await png(sharp(svg(16, 256, `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.22" stop-color="#54498a" stop-opacity="1"/><stop offset="0.27" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.66" stop-color="#d79a92" stop-opacity="0.62"/><stop offset="0.71" stop-color="#d79a92" stop-opacity="0"/></linearGradient><rect width="16" height="256" fill="url(#g)"/>`)));
   paint.veil = await draw(1024, 128, `<path d="${wave}" fill="#e3e4f6"/>${Array.from({ length: 24 }, (_, k) => { const x = (k + 0.5) * W / 24; return `<path d="M${x} 20Q${x - 16} 120 ${x - 22} 236H${x + 20}Q${x + 14} 120 ${x} 20Z" fill="#c3c4e2"/>`; }).join("")}<path d="M0 196${`q${c / 2} 54 ${c} 0`.repeat(n)}" fill="none" stroke="#ffffff" stroke-width="13"/><path d="M0 168H${W}" stroke="#ffffff" stroke-width="5"/>${Array.from({ length: n }, (_, k) => `<circle cx="${(k + 0.5) * c}" cy="196" r="7" fill="#8a8ab8"/>`).join("")}`, `0 0 ${W} 256`);
 }
 {
@@ -957,11 +963,11 @@ const shared = {
   lids: material("LashAndBrow", "lines", { alpha: "BLEND", shade: "#ffffff" }),
   ears: material("Ears", "face", { ...SKIN, tint: "#fbe8df", shade: "#f4d0c4", outline: 0.0009 }),
   face: material("Face", "face", { made: "face", ...SKIN, shade: "#f4d9d2", outline: 0.0011, outlineMap: "faceOutline", moods: "moods" }),
-  body: material("Body", "body", { ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
+  body: material("Body", "body", { soft: 9, ...SKIN, alpha: "OPAQUE", outline: 0.0009 }),
   tights: material("Tights", "body", { soft: 9, ...DARK, twoSided: false }),
   bodice: material("Bodice", "bodice", { ...CLOTH, alpha: "MASK" }),
   corset: material("Corset", "corset", { ...DARK, twoSided: false }),
-  collar: material("Collar", "collar", DARK),
+  collar: material("Collar", "collar", { ...DARK, soft: 4 }),
   frillSkirt: material("FrillSkirt", "frillSkirt", { ...CLOTH, alpha: "MASK" }),
   whiteSkirt: material("WhiteSkirt", "whiteSkirt", { ...CLOTH, twoSided: false }),
   tail: material("BackPanel", "tail", { ...CLOTH, twoSided: false, outline: 0 }), // its cord of gold is its line
@@ -1021,10 +1027,10 @@ const meshes = [
   { name: "Chest", apart: true, parts: wear(crop(subset(torso, (tri) => tri.every((v) => torso.pos[v][1] > 0.965)), TORSO), "body") },
 ];
 
-const shaped = figure({ hips: 1.10, thighs: 1.12, calves: 0.97, ankles: 0.80, waist: 0.92, bust: 0.024, arm: bareArm });
+const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.024, spread: 0.006, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
-const head = crown({ high: 0.8, wide: 0.93 });
+const head = crown({ high: 0.8, wide: 0.93, size: 0.94 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
-for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^Ribbon_(Bow|Flower)/.test(name)) b.at = head.point(b.at);
+for (const [name, b] of bones) if (name.startsWith("Hair") || name.startsWith("A_J_Sec_Hair") || /^Ribbon_(Bow|Flower)/.test(name) || /^J_Adj_[LR]_FaceEye/.test(name)) b.at = head.point(b.at);
 const [form] = head.parts("Body", shaped([body]));
 writeVrm(output, { form, name: "Neve", version: "2.0", generator: "pi-avatar build-neve", from: B, bones, springs, meshes, shared, paint, targetNames, follows });

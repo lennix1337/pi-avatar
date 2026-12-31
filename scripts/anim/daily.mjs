@@ -336,7 +336,7 @@ export const talks = (pose) => {
 };
 
 /** Where her hips are when she sits, and what she sits on: its top is this far under them. The clip keeps the floor she would stand on at 0. */
-const SIT = { x: -0.016, y: 0.539, z: -0.3, top: 0.118 }, SHIN = 0.385, ANKLE = 0.116;
+const SIT = { x: -0.016, y: 0.539, z: -0.3, top: 0.118 }, THIGH = 0.395, SHIN = 0.333, ANKLE = 0.116;
 const track = (keys, loop) => { const lines = keys[0].slice(1).map((_, c) => M.curve(keys.map((k) => [k[0], k[c + 1]]), loop)); return (t) => lines.map((l) => l(t)); };
 /**
  * Legs that hang: [t, x, y, z, swing, out, toes] is where the knee is, how far the shin swings forward and outwards from it,
@@ -345,7 +345,9 @@ const track = (keys, loop) => { const lines = keys[0].slice(1).map((_, c) => M.c
 const legs = (loop, turn, keys) => {
   const lines = Object.fromEntries(SIDES.map((s) => [s, track(keys[s], loop)]));
   return (t) => Object.fromEntries(SIDES.map((s) => {
-    const [x, y, z, swing, out, toes] = lines[s](t), a = swing * RAD, b = out * RAD, foot = [x + SHIN * sin(b), y - SHIN * cos(a) * cos(b), z + SHIN * sin(a) * cos(b)], hip = [SIT.x + (s === "left" ? 0.068 : -0.068), SIT.y - 0.035, SIT.z];
+    const [kx, ky, kz, swing, out, toes] = lines[s](t), a = swing * RAD, b = out * RAD, hip = [SIT.x + (s === "left" ? 0.068 : -0.068), SIT.y - 0.035, SIT.z];
+    // The places of the knee were drawn for a thigh of 343 mm.
+    const [x, y, z] = [kx, ky, kz].map((v, i) => hip[i] + ((v - hip[i]) * THIGH) / 0.343), foot = [x + SHIN * sin(b), y - SHIN * cos(a) * cos(b), z + SHIN * sin(a) * cos(b)];
     return [s, { x: foot[0], z: foot[2], air: foot[1] - ANKLE, turn: turn[s], pitch: toes - swing, pole: [x, y, z].map((v, i) => v - (foot[i] + hip[i]) / 2) }];
   }));
 };
@@ -369,10 +371,10 @@ export const sits = (seated) => ({
 
   // Knees up, arms round them, and the head finds a place to rest on one side and then the other.
   sit_hug: rest(["neutral", "relaxed", "sad", "bored", "embarrassed"], 0.8, () => {
-    const up = (t) => { const wiggle = 7 * max(0, sin((t - 5.6) * 7)) * (t > 5.6 && t < 7.4 ? 1 : 0); return { left: { x: 0.03, z: 0.055, air: SIT.y - SIT.top, turn: 3, pitch: -wiggle, pole: [0.12, 1, 0.5] }, right: { x: -0.062, z: 0.04, air: SIT.y - SIT.top, turn: -5, pitch: 0, pole: [-0.14, 1, 0.5] } }; };
-    const hug = hand("hips", [0.015, 0.145, 0.345], [-0.9, -0.2, 0.15], [-0.05, 0.1, -1], [1, -0.35, 0.1]);
+    const up = (t) => { const wiggle = 7 * max(0, sin((t - 5.6) * 7)) * (t > 5.6 && t < 7.4 ? 1 : 0); return { left: { x: 0.03, z: 0.255, air: SIT.y - SIT.top, turn: 3, pitch: -wiggle, pole: [0.12, 1, 0.5] }, right: { x: -0.062, z: 0.24, air: SIT.y - SIT.top, turn: -5, pitch: 0, pole: [-0.14, 1, 0.5] } }; };
+    const hug = hand("hips", [0.015, 0.150, 0.385], [-0.9, -0.2, 0.15], [-0.05, 0.1, -1], [1, -0.35, 0.1]);
     return seated(9.6, {
-      hips: [[0, -7, -3, 2], [4.8, -6, 3, -2]], torso: [[0, 17, 5, 5], [2.6, 19, 4, 6], [4.6, 15, -4, -4], [7.4, 17, -5, -5]], look: [[0, 13, 7, 13], [2.2, 15, 9, 15], [3.4, 2, 3, 4], [4.6, 10, -8, -12], [6.6, 13, -9, -15], [8.4, -1, 0, 3]],
+      hips: [[0, -7, -3, 2], [4.8, -6, 3, -2]], torso: [[0, 21, 5, 5], [2.6, 23, 4, 6], [4.6, 19, -4, -4], [7.4, 21, -5, -5]], look: [[0, 11, 7, 13], [2.2, 13, 9, 15], [3.4, 2, 3, 4], [4.6, 10, -8, -12], [6.6, 13, -9, -15], [8.4, -1, 0, 3]],
       leftShoulder: [[0, 0, 0, 6], [4.8, 0, 0, 8]], rightShoulder: [[0, 0, 0, -7], [4.8, 0, 0, -5]],
     }, { left: [[0, hug], [4.8, moved(hug, 0, 0.012)]], right: [[0, moved(hug, 0.01, -0.028, 0.022)], [4.8, moved(hug, 0.01, -0.016, 0.022)]], fingers: { left: [[0, "soft"]], right: [[0, "cup"]] }, feet: up });
   }),
@@ -420,7 +422,7 @@ export const sits = (seated) => ({
     const cup = hand("head", [0.07, -0.1, 0.07], [-0.1, 1, 0.12], [-1, 0.1, -0.3], [0.45, -1, 0.35]);
     // Boots in the air: each shin has its own time, and now and then they stop crossed.
     const swing = { left: M.curve([[0, 62], [1.1, 104], [2.2, 66], [3.3, 108], [4.4, 70], [5.4, 96], [7, 92]], 8.8), right: M.curve([[0, 102], [1.2, 60], [2.3, 98], [3.4, 64], [4.6, 104], [5.6, 84], [7.2, 80]], 8.8) };
-    const shin = (side, x, out, t) => { const a = swing[side](t), b = out * RAD; return { x: x + SHIN * sin(b), z: SIT.z - 0.33 - SHIN * cos(a * RAD), air: SIT.y - 0.03 + SHIN * sin(a * RAD) * cos(b) - ANKLE, turn: 0, pitch: 90 + a * 0.62, pole: [x * 0.6, -1, -0.8] }; };
+    const shin = (side, x, out, t) => { const a = swing[side](t), b = out * RAD; return { x: x + SHIN * sin(b), z: SIT.z + 0.013 - THIGH - SHIN * cos(a * RAD), air: SIT.y - 0.03 + SHIN * sin(a * RAD) * cos(b) - ANKLE, turn: 0, pitch: 90 + a * 0.62, pole: [x * 0.6, -1, -0.8] }; };
     return seated(8.8, { hips: [[0, 80, 0, 0], [4.4, 80, 0, 2]], torso: [[0, -20, 2, 3], [2.2, -22, -3, -3], [4.4, -19, 3, 4], [6.6, -23, 0, 0]], look: [[0, -44, 0, 9], [2.2, -46, 3, -9], [4.4, -43, -3, 11], [6.6, -47, 5, -3]] }, { left: [[0, cup]], right: [[0, moved(cup, 0, 0.01)]], fingers: { left: [[0, "soft"]], right: [[0, "soft"]] }, feet: (t) => ({ left: shin("left", 0.09, 12, t), right: shin("right", -0.12, -9, t) }) });
   }, { wide: true }),
 });
