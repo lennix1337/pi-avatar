@@ -273,6 +273,23 @@ fn keep_phrase(path: str, p: Piece) needs { std.sys.Fs } {
     let _ = write_box(path, [("audio", grid_of("<i2", [p.pcm.len() / 2], p.pcm.clone())), ("mouth", of_floats(flat, [p.mouth.len(), 5]))], true)
 }
 
+fn cache_phrase(a: App, st: view Shared<Mutex<S>>, path: str, p: Piece) {
+    locked(a, st) { mut s =>
+        for x in s.voice.phrases { if x.0 == path { return } }
+        s.voice.phrases.push((path.clone(), p.clone()))
+    }
+}
+fn load_phrase(a: App, st: view Shared<Mutex<S>>, path: str) -> Option<Piece> needs { std.sys.Fs } {
+    let hit = locked(a, st) { mut s =>
+        for x in s.voice.phrases { if x.0 == path { return Option<Piece>.Some(x.1.clone()) } }
+        .None
+    }
+    if hit is .Some(p) { return .Some(p) }
+    let p = read_phrase(path)?
+    cache_phrase(a, st, path, p)
+    .Some(p)
+}
+
 /// One of the benches of the neural voice.
 fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     while true {
@@ -280,10 +297,13 @@ fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails
         if work is .Say(text, emotion, lang) {
             let mood: Option<str> = if lang == "pt" { recorded_mood(a, text) } else { .None }
             let path = if mood is .Some(m) { phrase_file(a, text, m) } else { "" }
-            let made: Option<Piece> = if path.is_empty() { .None } else { read_phrase(path) }
+            let made: Option<Piece> = if path.is_empty() { .None } else { load_phrase(a, st, path) }
             if made is .None {
                 made = neural_piece(a, st, me, text, if mood is .Some(m) { m } else { emotion }, lang)?
-                if !path.is_empty() && made is .Some(p) { keep_phrase(path, p) }
+                if !path.is_empty() && made is .Some(p) {
+                    keep_phrase(path, p)
+                    cache_phrase(a, st, path, p)
+                }
             }
             if made is .Some(p) { locked(a, st) { mut s => s.deliver(id, .Voice(p.clone())) } }
         }

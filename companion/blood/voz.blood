@@ -31,7 +31,7 @@ pub struct Speak { task: u64, asked: bool = false, pieces: Vec<Piece> = [], over
 enum Natural { None, Loading, Ready, Gone }
 pub struct Voice {
     mics: Vec<Mic> = [], image: str = "", speaks: Vec<Speak> = [], ids: u64 = 0, captions: i64 = 0, sounds: i64 = 0, caption: Vec<J> = [], heard: Vec<Utterance> = []
-    talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, races: Vec<Race> = [], next_race: u64 = 0, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = []
+    talking_until: f64 = 0.0, waiting: u64 = 0, missed: Option<(f64, Vec<f32>)> = .None, synth: u64 = 1, races: Vec<Race> = [], next_race: u64 = 0, natural: Natural = .None, laughs: Vec<(str, Vec<f32>)> = [], phrases: Vec<(str, Piece)> = []
 }
 
 /// Pieces to synthesise: the voice starts on the first, instead of waiting for the whole long sentence.
