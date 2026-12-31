@@ -187,7 +187,8 @@ const octagon = (a) => cos(PI / 8) / cos((((a % (PI / 4)) + PI / 4) % (PI / 4)) 
 function saucer(name, { material, rim, place, spread, under = material }) {
   const around = 64;
   return [
-    [material, joined([lathe(fine(UNDER, 2), { around, spread, uv: () => flat(under) }), lathe(fine(TOP, 2), { around, spread, uv: topView(place) })])],
+    [under, lathe(fine(UNDER, 2), { around, spread, uv: () => flat(under === "silver" ? "silver" : material) })],
+    [material, lathe(fine(TOP, 2), { around, spread, uv: topView(place) })],
     [rim.material, rod(ring(0.0633, 0.01385, { spread, steps: around }), () => rim.wide, rim.uv, 8)],
     [rim.material, rod(ring(0.033, 0.00035, { spread, steps: around }), () => 0.0007, rim.uv, 6)],
   ];
@@ -531,7 +532,7 @@ const coin = (place, metal) => {
 write(path.join(MODELS, "objects.glb"), {
   cup: porcelain(), blood_cup: blackCup(),
   saucer: saucer("saucer", { material: "porcelain", rim: { material: "gold", wide: 0.0011, uv: flat("gold") }, place: "saucer" }),
-  blood_saucer: saucer("blood_saucer", { material: "lacquer", rim: { material: "silver", wide: 0.0024, uv: flat("silver") }, place: "bloodSaucer", spread: octagon, under: "silver" }),
+  blood_saucer: saucer("blood_saucer", { material: "lacquer", rim: { material: "silver", wide: 0.0034, uv: flat("silver") }, place: "bloodSaucer", spread: octagon, under: "silver" }),
   headphones: headphones(), blood_headphones: bloodHeadphones(),
   book: book({ cover: "cloth", coverColour: "violet", edge: "gold", corners: "gold", place: "cover", wide: 0.092, high: 0.124, thick: 0.009 }),
   blood_book: book({ cover: "lacquer", coverColour: "lacquer", edge: "silver", corners: "silver", place: "bloodCover", wide: 0.084, high: 0.136, thick: 0.015 }),
