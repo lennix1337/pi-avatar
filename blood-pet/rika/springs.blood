@@ -476,7 +476,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                         let out = turns[j.limb.to_u64()].turn(j.side)
                         let steep = std.f32.clamp((turns[j.limb.to_u64()].turn(v3(1.0, 0.0, 0.0)).y.abs() - 0.45) / 0.35, 0.0, 1.0)
                         let short = ARM_ROOM * steep * scale - tip.sub(world[j.limb.to_u64()].point(rika.ZERO)).dot(out)
-                        if short > 0.0 { tip = tip.add(out.scale(short)) }
+                        if short > 0.0 { tip = tip.add(out.scale(short * (1.0 - solid.grips))) }
                         if solid.is_there {
                             let arm: u64 = if j.way > 0.0 { 0 } else { 1 }
                             tip = solid.wraps(tip, arm, out, j.radius + BETWEEN)
@@ -669,9 +669,13 @@ priv fn Springs.gripped(s: Springs, k: u64, solid: rika.body.Solid, hips: (V3, Q
     for side in 0..2u64 {
         let hand = solid.pinch(side)
         let seen = hips.1.inv().turn(hand.sub(hips.0)).scale(1.0 / scale)
-        // The place of the hem that is under that hand at rest.
+        // The place that is nearest to that hand at rest: up and down counts less, for she lifts it.
         let best = (9.0f32, ZERO)
-        for j in s.joints { if j.spin == SPIN && j.drawn == 0.0 && j.hem.x * seen.x > 0.0 { if j.hem.y < best.1.y - 0.02 || (j.hem.y < best.1.y + 0.02 && level(j.hem.sub(seen)).length() < best.0) { best = (level(j.hem.sub(seen)).length(), j.hem) } } }
+        for j in s.joints {
+            if j.spin != SPIN || j.drawn > 0.0 || j.hem.x * seen.x <= 0.0 { continue }
+            let far = level(j.hem.sub(seen)).length() + 0.6 * (j.hem.y - seen.y).abs()
+            if far < best.0 { best = (far, j.hem) }
+        }
         let near = 1.0 - ramp(mine.far(best.1) / GRIP_REACH)
         if near == 0.0 { continue }
         let to = hips.0.add(hips.1.turn(mine.add(seen.sub(best.1).scale(near))).scale(scale))
