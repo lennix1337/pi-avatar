@@ -86,6 +86,8 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - Check the jaw in five views: front, three quarters, profile, head lowered and head raised.
   - From the side, the lower edge rises in an almost straight line from the chin to below the ear.
   - Cheeks too wide at that height become a box in three quarters. Too narrow, they become a V when she lowers her head (`cheeks` and `short` in each `build-*.mjs`).
+- The cheeks and the jaw are one smooth skin (`scripts/lisura.mjs`): the sample folds at an edge from the ear to the chin, and that edge was a straight outline with a corner in every view but the front. `full` keeps the lower cheek round seen from above, `chin` draws the small point.
+- Looking down, the outer corners of eyes and brows rise on the screen and a calm face glares. The engine turns them the other way (`bowed` in `poses.blood`).
 - Bangs: one arc. In the middle they end above the brow; at the temples they come down and become the lock beside the face, with no break. Five or six strokes in unequal groups, never a comb. The tip fades into the skin following the arc (`hem` and `fade` in `scripts/franja.mjs`).
 - Arm: relaxed, the elbow falls at the waist and the wrist near the groin. The VRoid arm already meets the rule (751 mm against 754 for the groin), but on Elsa's sheet it looks about 80% of that. `ARM` in `scripts/juntas.mjs` sits in between, at 0.87. It shortens bones, mesh and clothes together; the hand keeps its size. Measure before you change it: an arm that looks long is usually a locked or flared elbow.
 - At rest and in almost every gesture, the elbow hangs beside the body. An elbow flared at chest height looks broken (`hand` in `scripts/anim/act.mjs`).

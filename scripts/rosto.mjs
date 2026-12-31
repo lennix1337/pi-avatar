@@ -1,6 +1,7 @@
 // Her face, drawn from the front as an illustration and carried onto the mesh of the VRoid sample. A character gives a style: the
 // shape of the eyes and the jaw, and the colours. Lengths are millimetres; heights count from 1.3 m.
 import { add, clamp, curve, lerp, mul, rgb, smooth, sub, svg, unit } from "./pano.mjs";
+import { smoothFace } from "./lisura.mjs";
 import { encode, linearGradient, partOf, pieces, png, radialGradient, sharp } from "./vroid.mjs";
 
 const { PI, sin, cos, hypot, min, max, floor, ceil, round, abs, sign } = Math;
@@ -87,6 +88,7 @@ export function shapeFace(B, style, extra = () => {}) {
   }
   face.shine.pos = face.shine.pos.map((p) => add(p, [0, 0, 0.0006]));
   extra(face, style);
+  smoothFace(face.skin, style);
   // Light falls on her face as on an egg: no socket, nose or lip makes a stain. The neck, the ears and what is under the jaw keep their own.
   const { skin } = face;
   skin.nor = skin.nor.map((n, i) => {
