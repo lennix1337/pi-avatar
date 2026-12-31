@@ -44,6 +44,8 @@ const HOLDS: (f32, f32) = (0.012, 0.030)
 const IN_HAND: f32 = 0.002
 /// How much of its way out of what she wears a sleeve goes in one step. Her arm and her clothes may ask for two places: it settles between them.
 const YIELDS: f32 = 0.2
+/// And how much of its way along her arm: heavy cloth, that rubs on her sleeve.
+const SETTLES: f32 = 0.35
 /// How far a contact moves a lock, and a thread of a sleeve, in one step, in metres.
 const COMES_OUT: (f32, f32) = (0.008, 0.020)
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
@@ -577,7 +579,13 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                             }
                         }
                     }
-                    st.from[k] = arm.inv().turn(tip.sub(at))
+                    let on_arm = arm.inv().turn(tip.sub(at))
+                    if steps > 0 && !fresh {
+                        // Seen from her arm, cloth goes only a part of the way in a step: between two places that hold it, it comes to rest.
+                        tip = head.add(at.add(arm.turn(st.from[k].lerp(on_arm, SETTLES))).sub(head).unit_or(axis).scale(length))
+                        on_arm = arm.inv().turn(tip.sub(at))
+                    }
+                    st.from[k] = on_arm
                 }
                 st.before[k] = tip.sub(speed)
                 st.now[k] = tip
