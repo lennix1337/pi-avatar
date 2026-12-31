@@ -50,6 +50,7 @@ pub struct Shot {
     body: u64
     before: u64
     familiar: u64
+    held: u64
 }
 
 /// One model on the GPU.
@@ -71,6 +72,9 @@ struct Before { model: rika.vrm.VrmModel, body: Dressed, frame: rika.vrm.RigFram
 /// The small creature that is with her, from its first visit on.
 struct Pet { bat: bool, model: rika.vrm.VrmModel, body: Dressed, joints: Vec<f32> = [] }
 
+/// What she holds: each node of `models/objects.glb` is one object, on one joint.
+struct Things { model: rika.vrm.VrmModel, body: Dressed }
+
 /// Clothes that she does not have on yet.
 pub struct Folded { round: u64, name: str, path: str, model: rika.vrm.VrmModel, body: Dressed }
 
@@ -85,6 +89,8 @@ pub struct Renderer {
     priv before: Vec<Before>
     /// One or none.
     priv familiar: Vec<Pet>
+    /// One or none: read when a clip first brings something.
+    priv things: Vec<Things>
     /// The outfit that is drawn, by its name.
     priv wears: Option<str>
     /// The next one: on its way to the GPU, in a task of its own, and ready to go on.
@@ -108,7 +114,7 @@ pub struct Renderer {
 /// `shapes`: of `models/anim`. After `Host.open`.
 pub fn Renderer.new(path: str, move model: rika.vrm.VrmModel, move shapes: rika.props.Shapes, warmup_sec: f64, logs_frames: bool) -> Renderer {
     Renderer {
-        path: path.clone(), model, body: Dressed {}, before: [], familiar: [], wears: .None, folded: .None, round: 0, frame: rika.vrm.RigFrame {}, shape: unseen(), morphed: [], shapes, triangles: []
+        path: path.clone(), model, body: Dressed {}, before: [], familiar: [], things: [], wears: .None, folded: .None, round: 0, frame: rika.vrm.RigFrame {}, shape: unseen(), morphed: [], shapes, triangles: []
         out_size: (0, 0), strip: (0, 0), last_frame: std.perf.now_ns(), metrics: RenderMetrics.new(warmup_sec), logs_frames
     }
 }
@@ -219,11 +225,57 @@ priv fn Renderer.call(mut r: Renderer, s: rika.live.State) -> u64 needs { std.sy
     seen
 }
 
+priv fn Renderer.put_down(mut r: Renderer) needs { rika.Host } {
+    for t in r.things { rika.Host.body_drop(t.body.body) }
+    r.things.clear()
+}
+
+/// A blood mage has a look of her own of every object: `cup` is `blood_cup`.
+priv fn names_it(shape: str, object: str, blood: bool) -> bool { if blood { object == "blood_$shape" } else { object == shape } }
+
+priv fn Renderer.is_object(r: Renderer, shape: str) -> bool {
+    for t in r.things { for name in t.model.names { if name == shape { return true } } }
+    false
+}
+
+/// Puts each object that a clip brings on its bone, and hides the others; 0 when she holds nothing.
+priv fn Renderer.take_up(mut r: Renderer, pose: rika.poses.EvaluatedPose, root: str) -> u64 needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
+    if pose.props.is_empty() { return 0 }
+    if r.things.is_empty() {
+        let model = match move rika.vrm.VrmModel.load_familiar(std.path.join(root, "models/objects.glb")) { .Ok(m) => move m, .Err(_) => return 0 }
+        let body = dress(mut model, [])
+        r.things.push(Things { model, body })
+    }
+    let held: u64 = 0
+    for t in r.things {
+        for i in 0..std.num.min(t.model.skins.len(), t.model.names.len()) {
+            let matrix: [f32; 16] = [0.0; 16]
+            let large: f32 = 0.0
+            for shown in pose.props {
+                if !names_it(shown.prop.shape, t.model.names[i], r.model.blood) { continue }
+                let .Some((place, turn, scale)) = r.model.bone_frame(r.frame, shown.prop.bone) else { continue }
+                let key = rika.props.at_time(shown.prop.keys, shown.t)
+                // An object is solid: it comes and goes by its size.
+                let size = key[4] * std.f32.clamp(key[5] * shown.weight, 0.0, 1.0) * scale
+                if size <= large { continue }
+                large = size
+                let own = if shown.prop.turn is .Some(q) { turn.mul(q) } else { rika.ONE }
+                let at = place.add(turn.turn(rika.v3(key[1], key[2], key[3])).scale(scale))
+                rika.M4.of(rika.v3(size, size, size), own, at).write(mut matrix, 0)
+            }
+            let shown = large > 0.01
+            if rika.Host.skin(t.body.body, i.to_u32(), matrix[0..if shown { 16u64 } else { 0u64 }]) != 0 && shown { held = t.body.body }
+        }
+    }
+    held
+}
+
 /// Everything of hers on the GPU goes back. The next frame sends it again.
 pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
     r.take_off()
     r.fold_away()
     r.send_away()
+    r.put_down()
     rika.Host.body_drop(r.body.body)
     r.body = Dressed {}
     let _ = rika.Host.target(0, 0)
@@ -367,6 +419,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let out = std.mem.take(mut r.triangles)
     out.clear()
     let flock = s.pet.is_flock()
+    let held = if flock { 0u64 } else { r.take_up(pose, s.root) }
     if !flock {
         r.hold(pose, false, mut out)
         for c in pose.clouds { if r.bone(c.0.bone) is .Some(bone) { rika.ice.cloud(c.0, c.1, c.2, bone, r.model.blood, mut out) } }
@@ -409,7 +462,7 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
         light: lit_from(r.bone("J_Bip_C_Hips"))
         stand: [grain[0], grain[1], grain[2], if r.model.blood { 1.0 } else { 0.0 }], frost: [0.0; 4], mood: [pose.mood.0, pose.mood.1, 0.0, 0.0], place: [rx, ry, rw, rh], strip: [0.0; 4]
         presence: view.presence * s.veil, factor: if r.supersampled() { 2.0 } else { 1.0 }
-        hidden, over, frosted, all: out.len().to_u32(), body: if flock { 0 } else { r.body.body }, before, familiar: r.call(s)
+        hidden, over, frosted, all: out.len().to_u32(), body: if flock { 0 } else { r.body.body }, before, familiar: r.call(s), held
     }
     if part is .Some(p) {
         shot.strip = [p.0, p.1, p.2, p.3]
@@ -457,7 +510,7 @@ priv fn Renderer.step(mut r: Renderer, pose: rika.poses.EvaluatedPose, dt: f32, 
 
 priv fn Renderer.hold(r: Renderer, pose: rika.poses.EvaluatedPose, over: bool, mut out: Vec<rika.props.PropVertex>) {
     for shown in pose.props {
-        if shown.prop.over != over { continue }
+        if shown.prop.over != over || r.is_object(shown.prop.shape) { continue }
         if r.bone(shown.prop.bone) is .Some(bone) { r.shapes.draw(shown, bone, r.model.blood, mut out) }
     }
 }

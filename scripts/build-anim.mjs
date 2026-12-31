@@ -350,7 +350,7 @@ function reachOf(m, props = []) {
   const below = { head: 0, upperChest: 0.187, hips: 0.42 }; // from the head joint down
   for (const { shape, bone, keys, turn } of props) {
     if (!(bone in below)) continue;
-    const [tilt, , roll] = Array.isArray(turn) ? turn.map((a) => (a * Math.PI) / 180) : [0, 0, 0], points = SHAPES[shape].flatMap((s) => s.at(-1)).map(([x, y]) => [x * Math.cos(roll) - y * Math.sin(roll), (x * Math.sin(roll) + y * Math.cos(roll)) * Math.cos(tilt)]);
+    const [tilt, , roll] = Array.isArray(turn) ? turn.map((a) => (a * Math.PI) / 180) : [0, 0, 0], points = (SHAPES[shape] ?? []).flatMap((s) => s.at(-1)).map(([x, y]) => [x * Math.cos(roll) - y * Math.sin(roll), (x * Math.sin(roll) + y * Math.cos(roll)) * Math.cos(tilt)]);
     for (const [, x, y, , size, strength] of keys) if (strength > 0.4) for (const [px, py] of points) { top = Math.max(top, y - below[bone] + py * size); wide = Math.max(wide, Math.abs(x + px * size)); }
   }
   const head = M.rest().world.head.y;
@@ -367,7 +367,7 @@ function swingOf(m, props) {
       const k = keys.findLastIndex((x) => x[0] <= t); if (k < 0 || k === keys.length - 1) continue;
       const [a, b] = [keys[k], keys[k + 1]], [x, y, z, size, strength] = a.slice(1).map((v, c) => v + (b[c + 1] - v) * M.ease((t - a[0]) / (b[0] - a[0]))); if (strength < 0.05) continue;
       const own = (Array.isArray(turn) ? w[bone].q.clone().multiply(M.deg(...turn)) : new M.Quaternion()).multiply(M.deg(0, 0, (spin * t) % 360));
-      for (const p of SHAPES[shape].flatMap((q) => q.at(-1))) { const v = M.V(p[0], p[1], 0).multiplyScalar(size).applyQuaternion(own).add(M.V(x, y, z).applyQuaternion(w[bone].q)).add(w[bone].p); right = Math.max(right, -v.x); left = Math.max(left, v.x); up = Math.max(up, v.y - head); }
+      for (const p of (SHAPES[shape] ?? []).flatMap((q) => q.at(-1))) { const v = M.V(p[0], p[1], 0).multiplyScalar(size).applyQuaternion(own).add(M.V(x, y, z).applyQuaternion(w[bone].q)).add(w[bone].p); right = Math.max(right, -v.x); left = Math.max(left, v.x); up = Math.max(up, v.y - head); }
     }
   }
   return [right, left, up].map((v) => +v.toFixed(2));
@@ -392,7 +392,7 @@ for (const [name, { make, bones, body }] of Object.entries(CLIPS)) {
   console.log(`${name.padEnd(14)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }
 const tidy = (v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidy(x)])) : v);
-const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, ...(c.of && { of: c.of }), body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(swings[name] && { swings: swings[name] }), ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
+const index = Object.fromEntries(Object.entries(CLIPS).map(([name, c]) => [name, { kind: c.kind, ...(c.of && { of: c.of }), body: c.body ?? "full", ...(c.bones && { arms: false }), loop: Boolean(c.loop), in: c.in, out: c.out, emotions: c.emotions, weight: c.weight, reach: reach[name], ...(swings[name] && { swings: swings[name] }), ...(turns[name] && { turns: true }), ...(c.wide && { wide: true }), ...(c.holds && { holds: true }), ...Object.fromEntries(["face", "mouth", "eyes", "orb", "ice", "props", "fx"].flatMap((k) => (c[k] ? [[k, tidy(k === "orb" ? c[k].map((v) => [...v, 0].slice(0, 7)) : c[k])]] : []))) }]));
 fs.writeFileSync(path.join(out, "index.json"), `{\n${Object.entries(index).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
 

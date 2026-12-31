@@ -137,6 +137,14 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The bumps of the face are drawn and not shaded, as on her.
 - A pale mask with a skin tone makes a monkey of a bat; mauve does not.
 
+### Things she holds
+- They are models, drawn by the same light, line and shade as she is (`scripts/build-objects.mjs`), in a look of her own for each girl: another shape, not another color. Flat shapes of light are only for magic and signs.
+- A thin line, two tones, and the ornament painted large enough to read at her size in use: a band, one emblem, the drawn light.
+- An object is fixed to a hand, so the fingers are posed to the object: the finger shape and where the object lies on it go together (`teacup` in `scripts/anim/act.mjs`, `HELD_AT` in `scripts/anim/actions.mjs`), with a gap under 3 mm where a finger touches and no finger inside it.
+- A clip that holds something says `holds`: the pet keeps her hands where it has them, or a low hand goes to lie on the taskbar. Its fingers do not trail (`firm`).
+- A hand frame such as `chest` is bowed with her: place what must stay level from how that bone is turned at that moment (`holds` in `scripts/anim/actions.mjs`).
+- Judge it with `film lines`, which runs the springs and the live arm rules; a still `clip` scene does not.
+
 ### Clothes and body are separate
 - Each character carries in her file the measurements of the skin under the clothes (`asset.extras.form`): the same points of the base model, in the same order. The outfit carries the measurements of the body it was cut on.
 - When she dresses, the engine compares the two and moves each point of the cloth to where the skin is on the other body (`blood-pet/rika/fit.blood`). The outfit brings its own cloth bones; face, hair and skin belong to the wearer. What sat on the other one's head does not come.

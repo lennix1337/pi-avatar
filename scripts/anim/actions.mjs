@@ -23,6 +23,30 @@ const RIGHT = { palm: facing([-1, 0, 0], [0, -1, 0]), up: facing([0, 0, 1], [0, 
 const GRIP = [-0.068, -0.028, 0.012];
 /** Her right hand around a shaft: where its top goes, and where its face looks. */
 const wields = (at, top, face, pole) => { const [t, f] = [M.V(...top).normalize(), M.V(...face).normalize()], p = t.clone().cross(f); return hand("chest", at, [-f.x, f.y, f.z], [-p.x, p.y, p.z], pole); };
+/**
+ * Where an object of `models/objects.glb` lies on a hand that holds it, on the hand bone's axes; measured on her mesh with that finger shape.
+ * A cup has its origin where the handle is pinched, a saucer under its middle.
+ */
+const HELD_AT = { cup: { at: [-0.068, -0.0398, 0.0207], turn: [-112.7, -32.4, 168.2] }, saucer: { at: [0.083, -0.0152, -0.005], turn: [180, 0, 0] } };
+/**
+ * The hand that has `object` at `at` from the bone of the frame, turned `yaw` degrees from her left towards him and tipped `tilt` towards him
+ * (below zero: to her), all as the room sees it. `lean`: how that bone is turned at that moment of the clip, so that the frame's axes can be had.
+ */
+const holds = (side, frame, object, at, yaw, tilt, pole, lean) => {
+  const s = side === "left" ? 1 : -1, grip = HELD_AT[object], back = M.deg(...lean).invert(), turn = back.clone().multiply(M.deg(tilt)).multiply(M.deg(0, -yaw, 0)).multiply(M.deg(...grip.turn).invert());
+  const way = (x, y, z) => { const v = M.V(x, y, z).applyQuaternion(turn); return [s * v.x, v.y, v.z]; };
+  const wrist = M.V(...at).applyQuaternion(back).sub(M.V(...grip.at).applyQuaternion(turn));
+  return hand(frame, [s * wrist.x, wrist.y, wrist.z], way(s, 0, 0), way(0, -1, 0), pole);
+};
+/** A cup of `models/objects.glb`: how far its middle is from the handle, its rim above it, its radius and the saucer's top below it. */
+const CUP = { axis: 0.052, rim: 0.013, mouth: 0.043, foot: 0.047 };
+/** An object in her hand from `from` to `until`: it comes a little too large and settles. */
+const inHand = (shape, bone, from, until) => { const { at, turn } = HELD_AT[shape]; return { shape, bone, turn, keys: [[from, ...at, 0.4, 0], [from + 0.18, ...at, 1.07, 1], [from + 0.3, ...at, 1, 1], [until - 0.22, ...at, 1, 1], [until, ...at, 0.4, 0]] }; };
+/** A wisp of steam that leaves the cup she holds: it climbs, sways and thins out. `aside`: along the handle, from the middle of the cup. */
+const wisp = (shape, from, aside) => {
+  const up = M.deg(...HELD_AT.cup.turn), at = (x, y) => M.V(CUP.axis + x, CUP.rim + y, 0).applyQuaternion(up).add(M.V(...HELD_AT.cup.at)).toArray();
+  return { shape, bone: "rightHand", turn: "camera", keys: [[from, ...at(aside, -0.006), 0.6, 0], [from + 0.3, ...at(aside, 0.002), 0.95, 1], [from + 0.75, ...at(aside * 0.6, 0.018), 1.1, 0.7], [from + 1.15, ...at(aside * 0.3, 0.038), 1.2, 0]] };
+};
 /** A prop that grows in, stays and goes: keys are [t, x, y, z, size, strength]. */
 const prop = (shape, bone, from, until, [x, y, z], { turn = "camera", size = 1, grow = 0.3, over, spin, via = [] } = {}) => ({ shape, bone, turn, ...(over && { over }), ...(spin && { spin }), keys: [[from, x, y, z, size * 0.4, 0], [from + grow, x, y, z, size, 1], ...via, [until - 0.3, ...(via.at(-1)?.slice(1, 5) ?? [x, y, z, size]), 1], [until, ...(via.at(-1)?.slice(1, 4) ?? [x, y, z]), size * 0.6, 0]] });
 /** A sign that pops beside her head, wobbles and floats away. */
@@ -354,9 +378,27 @@ export const actions = (pose, { seated }) => {
       return pose(3.6, { right: arm(3.6, [0.6, hit(0, 0.05)], [0.95, hit(0.015, 0.02)], [1.08, hit(0.0, -0.012)], [1.36, hit(-0.085, 0.085)], [1.8, hit(-0.05, 0.05)], [2.4, moved(ready, 0, 0.03)]), left: arm(3.6, [0.6, waist], [2.7, waist]), fingers: { right: [[0, "relaxed"], [0.55, "point"], [2.3, "fist", 0.3], [3.2, "relaxed", 0.4]], left: curl("soft", 0.5, 3.1) }, hips: to(3.6, [0.7, 0.6, -0.4, 0.4], [1.36, -0.8, 0.4, 0.6], [2.3, 1, -1.2, 0], [2.7, 0.8, 0, 0]), turns: { torso: to(3.6, [0.7, 3, -3, 0], [1.36, -2, 6, 2], [2.35, 5, 3, 0], [2.8, 0, 0, 0]), look: to(3.6, [0.7, 6, -5, 0], [1.4, 2, 3, 0], [1.9, 1, 0, 4], [2.4, 8, 0, 3], [2.8, -2, 0, 8]) } });
     }, { ...upper, face: "happy", props: [prop("card", "upperChest", 0.4, 2.9, [0.02, 0.145, 0.38], { size: 1.15 }), { shape: "tick", bone: "upperChest", turn: "camera", over: true, keys: [[1.0, 0.02, 0.145, 0.4, 0.3, 0], [1.38, 0.02, 0.155, 0.4, 1.3, 1], [1.6, 0.02, 0.15, 0.4, 1.05, 1], [2.6, 0.02, 0.15, 0.4, 1.05, 1], [2.9, 0.02, 0.19, 0.4, 1, 0]] }] }),
     sip: G(["relaxed", "neutral", "bored"], 0.9, () => {
-      const holdIt = hand("chest", [0.058, -0.02, 0.2], [-0.6, 0.6, 0.35], [-0.8, 0, -0.45], [0.95, -0.85, -0.15]), drink = hand("head", [0.05, -0.105, 0.165], [-0.6, 0.72, 0.0], [-0.8, 0, -0.5], [0.95, -0.8, 0]);
-      return pose(5, { ...both(5, [0.65, holdIt], [1.2, holdIt], [1.8, drink], [2.7, moved(drink, 0, 0.012, -0.008)], [3.3, holdIt], [4.2, holdIt]), fingers: pair("cup", 0.6, 4.6), hips: to(5, [0.8, 0.8, -0.4, 0], [2.4, 0.6, 0.2, 0], [3.5, 0.8, -1.2, 0]), turns: { torso: to(5, [0.8, 3, 0, 0], [2.2, -5, 0, 0], [3.4, 6, 0, 0], [4.2, 3, 0, 0]), look: to(5, [0.7, 13, 0, 0], [1.3, 11, 0, 3], [1.9, 2, 0, 0], [2.7, -9, 0, 0], [3.4, 4, 0, 7], [4.2, 1, 0, 8]) } });
-    }, { ...upper, face: "relaxed", eyes: [[1.6, 0, 0], [1.9, 1, 1], [3.7, 1, 1], [4, 0, 0]], props: [{ shape: "cup", bone: "upperChest", turn: "camera", keys: [[0.45, 0, 0.055, 0.25, 0.5, 0], [0.75, 0, 0.055, 0.25, 1.15, 1], [1.2, 0, 0.055, 0.25, 1.15, 1], [1.8, 0, 0.15, 0.185, 1.15, 1], [2.7, 0, 0.165, 0.18, 1.15, 1], [3.3, 0, 0.055, 0.25, 1.15, 1], [4.3, 0, 0.055, 0.25, 1.15, 1], [4.6, 0, 0.055, 0.25, 0.6, 0]] }, { shape: "steam", bone: "upperChest", turn: "camera", keys: [[0.8, 0, 0.115, 0.25, 0.8, 0], [1.1, 0, 0.12, 0.25, 1.1, 0.9], [1.5, 0, 0.14, 0.25, 1.1, 0], [3.3, 0, 0.115, 0.25, 0.8, 0], [3.7, 0, 0.12, 0.25, 1.1, 0.9], [4.2, 0, 0.15, 0.25, 1.2, 0]] }] }),
+      // Her right hand takes the cup by its handle and her left holds the saucer; only the cup goes to her mouth.
+      const held = [23, -3, -7], cupAt = [-0.085, 0.072, 0.185], holding = holds("right", "chest", "cup", cupAt, 25, 0, [0.95, -1, -0.15], held);
+      const under = [cupAt[0] + CUP.axis * cos(25 * RAD), cupAt[1] - CUP.foot, cupAt[2] + CUP.axis * sin(25 * RAD)];
+      const saucer = holds("left", "chest", "saucer", under, 148, 0, [0.6, -1, -0.15], held), lower = holds("left", "chest", "saucer", [under[0] + 0.012, under[1] - 0.012, under[2] - 0.008], 148, 0, [0.6, -1, -0.15], held);
+      // On the way her hands meet before her waist, elbows a little out: neither forearm points at him.
+      const meet = moved(claspOver, -0.035, 0.02, -0.035, { pole: [1.3, -0.9, -0.3] }), met = moved(clasp, -0.01, 0, -0.025, { pole: [1, -0.9, -0.3] });
+      // The near side of the rim against her lower lip, whatever the cup's turn; the lip is where it is on her head.
+      const bowed = [0, -3, -9], sip = (yaw, tilt) => {
+        const rim = M.V(CUP.axis * cos(yaw * RAD), CUP.rim, CUP.axis * sin(yaw * RAD) - CUP.mouth).applyQuaternion(M.deg(tilt));
+        const at = M.V(0, -0.012, 0.099).applyQuaternion(M.deg(...bowed)).sub(rim);
+        return holds("right", "head", "cup", at.toArray(), yaw, tilt, [0.7, -1, 0.1], bowed);
+      };
+      return pose(5.2, {
+        right: arm(5.2, [0.45, meet], [0.85, holding], [1.25, holding], [1.95, sip(14, -13)], [2.45, sip(14, -23)], [2.8, sip(14, -25)], [3.5, holding], [4.35, holding], [4.8, meet]),
+        left: arm(5.2, [0.42, met], [0.8, saucer], [1.25, saucer], [1.9, lower], [2.9, lower], [3.5, saucer], [4.35, saucer], [4.78, met]),
+        fingers: { right: curl("teacup", 0.45, 4.95), left: curl("saucer", 0.45, 4.95) }, firm: true,
+        hips: to(5.2, [0.8, 0.8, -0.4, 0], [2.4, 0.6, 0.2, 0], [3.8, 0.8, -1.2, 0]),
+        // She bows to smell it, lifts her chin as it tips, swallows and lets the breath go.
+        turns: { torso: to(5.2, [0.8, 3, 0, 0], [2.2, -3, 0, 0], [3.2, -1, 0, 0], [3.9, 5, 0, 0], [4.5, 3, 0, 0]), look: to(5.2, [0.7, 12, 0, 0], [1.2, 11, 0, 3], [1.95, 1, 0, 0], [2.5, -7, 0, 0], [2.8, -7, 0, 0], [3.12, -1, 0, 0], [3.28, 4, 0, 0], [3.45, 1, 0, 2], [3.95, 2, 0, 7], [4.6, 0, 0, 8]), leftShoulder: to(5.2, [3.5, 0, 0, 2], [3.95, 0, 0, -4], [4.6, 0, 0, -2]), rightShoulder: to(5.2, [3.5, 0, 0, -2], [3.95, 0, 0, 4], [4.6, 0, 0, 2]) },
+      });
+    }, { ...upper, holds: true, face: "relaxed", eyes: [[1.65, 0, 0], [1.95, 1, 1], [3.45, 1, 1], [3.8, 0, 0]], mouth: [[3.6, 0, 0], [3.85, 0.22, 0.5], [4.15, 0.12, 0.3], [4.35, 0, 0]], props: [inHand("saucer", "leftHand", 0.68, 4.52), inHand("cup", "rightHand", 0.72, 4.5), wisp("steam", 0.8, -0.008), wisp("steam_2", 0.95, 0.012), wisp("steam", 3.45, 0.006), wisp("steam_2", 3.6, -0.012)] }),
     sort_cards: G(["neutral", "smug", "excited"], 0.8, () => {
       const push = (x) => hand("chest", [0.12 + x, 0.03, 0.3], [0.1, 0.9, 0.4], [-0.2, -0.1, 1], [0.8, -1, -0.1]);
       return pose(4.4, { right: arm(4.4, [0.55, push(-0.04)], [1, push(0.17)], [1.4, push(-0.02)], [2.9, push(-0.05)], [3.25, push(0.16)]), left: arm(4.4, [0.7, moved(clasp, 0, 0.02)], [1.5, push(-0.04)], [1.95, push(0.17)], [2.3, push(-0.02)], [3.3, moved(clasp, 0, 0.02)]), fingers: pair("open", 0.5, 3.9), hips: to(4.4, [0.6, -0.8, -0.3, 0.3], [1, 1.4, -0.3, 0.3], [1.9, -1.6, -0.3, 0.3], [3.2, 1.4, -0.2, 0.2]), turns: { torso: to(4.4, [0.55, 2, 6, 0], [1, 1, -8, 0], [1.5, 2, -6, 0], [1.95, 1, 8, 0], [2.9, 2, 5, 0], [3.25, 1, -7, 0]), look: to(4.4, [0.6, 5, 2, 0], [1, 4, -10, 0], [1.6, 5, 0, 0], [1.95, 4, 10, 0], [2.7, 5, 0, 3], [3.25, 4, -9, 3], [3.7, 0, 0, 5]) } });

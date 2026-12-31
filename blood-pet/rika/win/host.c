@@ -509,14 +509,15 @@ int32_t rk_begin(void) {
 }
 /// The size of the canvas now.
 void rk_size(int32_t *w, int32_t *h) { *w = g.w; *h = g.h; }
-int32_t rk_skin(uint64_t body, uint32_t i, const float *m, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->skins) return 0; uint8_t *p = room(n * 4, &b->skin[i]); if (!p) return 0; memcpy(p, m, n * 4); return 1; }
+/// No matrices: the parts on that skin are not drawn.
+int32_t rk_skin(uint64_t body, uint32_t i, const float *m, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->skins) return 0; if (!n) { b->skin[i] = 0; return 1; } uint8_t *p = room(n * 4, &b->skin[i]); if (!p) return 0; memcpy(p, m, n * 4); return 1; }
 /// The vertices of a part that moves, for this frame alone: each of the `FRAMES` has its own.
 int32_t rk_face(uint64_t body, uint32_t part, const void *v, size_t n) { Body *b = (Body *)(uintptr_t)body; if (!b || part >= b->parts) return 0; Part *p = &b->part[part]; if (!p->map || n * 64 != p->v.SizeInBytes) return 0; memcpy(p->map + n * 64 * g.now, v, n * 64); return 1; }
 int32_t rk_props(const void *v, size_t n) { uint64_t at; if (!n) return 1; uint8_t *p = room(n * 32, &at); if (!p) return 0; memcpy(p, v, n * 32); g.props = (D3D12_VERTEX_BUFFER_VIEW){at, (UINT)(n * 32), 32}; return 1; }
 
 /// As `Shot` in `renderer.blood`.
 typedef struct {
-    float camera[16], strip_camera[16], far_camera[16], light[16], stand[4], frost[4], mood[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before, familiar;
+    float camera[16], strip_camera[16], far_camera[16], light[16], stand[4], frost[4], mood[4], region[4], strip[4]; float presence, factor; uint32_t hidden, over, frosted, all; uint64_t body, before, familiar, held;
 } Shot;
 typedef struct { float view_proj[16], stand[4], frost[4], window[4], light[16], pixel[4]; } FrameU;
 static void frame(const Shot *s, const float *camera, float a, float b, float c, float d) {
@@ -570,11 +571,11 @@ int32_t rk_show(const Shot *s) {
     ID3D12GraphicsCommandList_SetDescriptorHeaps(c, 1, &g.srv); ID3D12GraphicsCommandList_SetGraphicsRootSignature(c, g.root); ID3D12GraphicsCommandList_IASetPrimitiveTopology(c, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     // First from where the light is, for the shade she throws on herself.
-    Body *on = (Body *)(uintptr_t)s->body, *off = (Body *)(uintptr_t)s->before, *pet = (Body *)(uintptr_t)s->familiar;
+    Body *on = (Body *)(uintptr_t)s->body, *off = (Body *)(uintptr_t)s->before, *pet = (Body *)(uintptr_t)s->familiar, *held = (Body *)(uintptr_t)s->held;
     {
         D3D12_CPU_DESCRIPTOR_HANDLE ds = cpu(g.dsv, 1, ID3D12Device_GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV));
         barrier(c, g.light, SEEN, D3D12_RESOURCE_STATE_DEPTH_WRITE); ID3D12GraphicsCommandList_OMSetRenderTargets(c, 0, NULL, FALSE, &ds); ID3D12GraphicsCommandList_ClearDepthStencilView(c, ds, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, NULL);
-        look_at(0, 0, LIGHT, LIGHT); frame(s, s->camera, 1, 1, 1, 0); ID3D12GraphicsCommandList_SetPipelineState(c, g.lit); wear(on, 0, 0, PASS_LIGHT); wear(pet, 0, 0, PASS_LIGHT);
+        look_at(0, 0, LIGHT, LIGHT); frame(s, s->camera, 1, 1, 1, 0); ID3D12GraphicsCommandList_SetPipelineState(c, g.lit); wear(on, 0, 0, PASS_LIGHT); wear(pet, 0, 0, PASS_LIGHT); wear(held, 0, 0, PASS_LIGHT);
         barrier(c, g.light, D3D12_RESOURCE_STATE_DEPTH_WRITE, SEEN); ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(c, ROOT_LIGHT, gpu(g.light_slot));
     }
 
@@ -584,10 +585,10 @@ int32_t rk_show(const Shot *s) {
     D3D12_GPU_VIRTUAL_ADDRESS hers = ID3D12Resource_GetGPUVirtualAddress(g.ring[g.now].r) + g.ring[g.now].used - ((sizeof(FrameU) + 255) & ~255ull);
     ID3D12GraphicsCommandList_SetPipelineState(c, g.solid); wear(on, 0, 0, PASS_HER); wear(off, 0, 1, PASS_HER);
     ID3D12GraphicsCommandList_SetPipelineState(c, g.line); wear(on, 0, 0, PASS_LINE); wear(off, 0, 1, PASS_LINE);
-    if (pet) {
+    if (pet || held) {
         // The frost of her change of clothes is hers alone.
         Shot calm = *s; memset(calm.frost, 0, sizeof calm.frost); frame(&calm, s->camera, 1, 1, 1, 0);
-        ID3D12GraphicsCommandList_SetPipelineState(c, g.solid); wear(pet, 0, 0, PASS_HER); ID3D12GraphicsCommandList_SetPipelineState(c, g.line); wear(pet, 0, 0, PASS_LINE);
+        ID3D12GraphicsCommandList_SetPipelineState(c, g.solid); wear(pet, 0, 0, PASS_HER); wear(held, 0, 0, PASS_HER); ID3D12GraphicsCommandList_SetPipelineState(c, g.line); wear(pet, 0, 0, PASS_LINE); wear(held, 0, 0, PASS_LINE);
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(c, ROOT_FRAME, hers);
     }
     ID3D12GraphicsCommandList_SetPipelineState(c, g.blend); wear(on, 1, 0, PASS_HER); wear(on, 1, 0, PASS_THROUGH); wear(off, 1, 1, PASS_HER);

@@ -49,6 +49,9 @@ const DRIPS = [[-0.255, 0.05, 0.011], [-0.19, 0.092, 0.013], [-0.125, 0.03, 0.01
 const hangs = (x) => -0.03 - 0.006 * sin(x * 31) - DRIPS.reduce((s, [at, h, w]) => s + h * Math.exp(-(((x - at) / w) ** 2)), 0);
 const LEDGE = [...new Set([...Array.from({ length: 21 }, (_, i) => -0.3 + i * 0.03), ...DRIPS.flatMap(([x, , w]) => [-1.6, -0.9, -0.4, 0, 0.4, 0.9, 1.6].map((k) => x + k * w))].map(round))].filter((x) => Math.abs(x) <= 0.3).sort((a, b) => a - b);
 
+/** A wisp of steam as anime draws it: a thin white stroke that bends twice and ends in points, over a wider one of lilac. No glow. */
+const steam = (side) => { const path = Array.from({ length: 15 }, (_, i) => { const t = i / 14; return [round(side * 0.0075 * sin(t * PI * 1.9) * (0.4 + 0.6 * t)), round(0.052 * t)]; }), of = (wide, c, a) => strip(c, a, ...sides(path, (t) => wide * sin(PI * (0.04 + 0.92 * t)) ** 0.8)); return [...of(0.0033, "#a99fd6", 0.5), ...of(0.0017, WHITE, 0.95)]; };
+
 /** Taller than her shoulder, held at 0: a crooked shaft, and a blade that reaches out and comes down to a point. */
 function scythe({ dark, deep, body, light, edge }) {
   const shaft = steps(12, (t) => [0.026 * sin(t * 5.4) + 0.012 * t, -0.55 + 1.08 * t]), [p, q] = sides(shaft, (t) => 0.0105 + 0.003 * sin(PI * t)), n = 14;
@@ -83,8 +86,8 @@ export const SHAPES = {
   headphones: [line("#eaf8ff", 1, 0.017, arc(0.118, 8, 172, 22, 0.132)), ...[-1, 1].flatMap((s) => [fill(VIOLET, 1, at(arc(0.026, 0, 360, 16, 0.041), s * 0.119, 0.0)), line(ICE, 1, 0.007, at(arc(0.026, 0, 360, 16, 0.041), s * 0.119, 0.0), true)])],
   keys: [...pane(0.36, 0.13, 0.32), ...[0.036, 0.008, -0.02].flatMap((y, r) => Array.from({ length: 9 }, (_, i) => fill(i === 8 && r === 2 ? AMBER : ICE, 0.62, at(box(0.026, 0.017, 0.003), -0.145 + i * 0.036 + r * 0.002, y)))), row(-0.07, -0.046, 0.14, ICE, 0.7, 0.012)],
   card: [fill("#0f4a6d", 0.92, box(0.19, 0.12, 0.012)), line(ICE, 1, 0.006, box(0.19, 0.12, 0.012), true), row(-0.07, 0.028, 0.1, WHITE, 0.95, 0.008), row(-0.07, 0.0, 0.14), row(-0.07, -0.032, 0.05, AMBER, 1, 0.014)],
-  cup: [fill("#f6fbff", 0.98, [[-0.042, 0.04], [0.042, 0.04], [0.036, -0.03], [0.022, -0.045], [-0.022, -0.045], [-0.036, -0.03]]), line(ICE, 1, 0.005, [[-0.042, 0.04], [0.042, 0.04], [0.036, -0.03], [0.022, -0.045], [-0.022, -0.045], [-0.036, -0.03]], true), line("#f6fbff", 1, 0.009, at(arc(0.02, -90, 90, 8), 0.04, 0.0)), fill(PINK, 0.95, heart(0.016))],
-  steam: [-0.016, 0.014].map((x, i) => line(WHITE, 0.6, 0.006, Array.from({ length: 9 }, (_, k) => [round(x + 0.008 * sin(k * 0.9 + i)), round(k * 0.009)]))),
+  steam: steam(1),
+  steam_2: steam(-1),
   tick: [line(LEAF, 1, 0.026, [[-0.055, 0.0], [-0.015, -0.045], [0.065, 0.055]])],
   heart: sign(PINK, heart(0.055), [line(WHITE, 0.8, 0.007, [[-0.03, 0.018], [-0.024, 0.03], [-0.012, 0.034]])]),
   star: sign(AMBER, star(0.055, 0.025, 5)),
