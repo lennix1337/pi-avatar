@@ -32,6 +32,9 @@ pub struct TrayState {
     /// File and name of each one he can choose, and the file of the one who is here.
     pub characters: Vec<(str, str)> = []
     pub character: str = ""
+    /// Id and label of each compatible outfit, and the active or pending outfit id.
+    pub outfits: Vec<(str, str)> = []
+    pub outfit: str = ""
 }
 
 @derive(Copy, Eq)
@@ -354,7 +357,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
-        card: rika.card.CardData { character: start.character.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
     }
@@ -562,6 +565,7 @@ priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys 
             s.blender.free.set_rig(next.figure.rig)
             s.stream.leaving = false
             s.wardrobe.dressed(rika.wardrobe.name_of(next.next.path))
+            s.card.outfit = s.wardrobe.selected()
             s.next_model = .Some(next.next)
         }
     }
@@ -593,7 +597,33 @@ pub fn State.place(mut s: State) {
 
 // ---------------------------------------------------------------------------- characters
 
-pub fn State.refresh_characters(mut s: State) needs { std.sys.Host } { s.card.characters = rika.characters.list(s.root) }
+pub fn State.refresh_outfits(mut s: State) needs { std.sys.Host } {
+    s.card.outfits = rika.wardrobe.list(s.root, s.card.character)
+    s.card.outfit = s.wardrobe.selected()
+}
+
+pub fn State.refresh_characters(mut s: State) needs { std.sys.Host } {
+    s.card.characters = rika.characters.list(s.root)
+    s.refresh_outfits()
+}
+
+/// Switches to the requested outfit if compatible with the active character.
+pub fn State.wear(mut s: State, name: str) needs { std.sys.Host } {
+    let own: Option<str> = .None
+    for c in rika.characters.list(s.root) { if c.stem == s.card.character { own = .Some(c.path.clone()) } }
+    s.wardrobe.want(name, rika.wardrobe.file(s.root, s.card.character, name), own)
+    s.card.outfit = s.wardrobe.selected()
+}
+
+/// Validates and starts a trick or snowball game. Shared between companion messages and local UI.
+pub fn State.do_trick(mut s: State, w: Wires, what: rika.pet_state.Trick) -> Result<(), str> {
+    rika.show.end_show(mut s, w.net, "outro pedido")
+    let ball = what is .Snowball
+    if !ball { rika.play.end_play(mut s) }
+    if s.elsewhere || s.stream.away { return .Err("fora da tela") }
+    if s.is_big() || s.is_switching() { return .Err("no modo grande") }
+    if ball { rika.play.play_ball(mut s, w.net) } else { s.pet.trick(what) }
+}
 
 /// `ours`: he chose it here, so the companion hears about it once it is on. `again`: the file changed.
 pub fn State.choose(mut s: State, w: Wires, stem: str, ours: bool, again: bool) needs { std.sys.Host } {
@@ -633,6 +663,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
         match answer {
             .Ok(loaded) => {
                 s.card.character = loaded.stem.clone()
+                s.refresh_outfits()
                 rika.config.save_character(loaded.stem)
                 if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(loaded.stem)) }
                 s.next = .Some(loaded)
@@ -899,11 +930,12 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     if s.pet.take_flourish() is .Some(name) { s.gesture(w.lib, name) }
     let mode = s.pet.snapshot().mode
     let hugs = rika.parcel.hugs(s)
-    let free = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.card_shown && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None) && !s.delight.holds()
+    let can_dress = (mode is .Idle | .Sit) && (s.blender.at_ease(w.lib) || hugs) && !s.play.is_on() && !s.conv.is_active() && !s.drag_active && !s.pet.is_paused() && !s.manners.calm && !s.stream.away && (s.watches is .None) && !s.delight.holds()
+    let free = can_dress && !s.card_shown
     let present = if s.idle_and_hour is .Some(i) { i.0 < 60 } else { true }
     let hour = if s.idle_and_hour is .Some(i) { Option<u16>.Some(i.1) } else { Option<u16>.None }
     if s.moments.step(w.lib, dt_sec, free, present, hour) is .Some(kind) { s.conv.handle(.Gesture(kind)) }
-    s.dress(w, dt_sec, free)
+    s.dress(w, dt_sec, can_dress)
     let (mic, level, silent) = if s.pretend_mic is .Some(p) { p } else if s.headless { (rika.audio.Mic.Off, 0.0f32, false) } else { (rika.audio.mic(w.voice), rika.audio.level(w.voice), rika.audio.silent(w.voice)) }
     s.ear.step(dt_sec, rika.ear.Now { mic, level, silent, listening: s.conv.listening(), thinking: s.conv.thinking(), speaking: s.conv.speaking() || (mouth is .Some(_)) })
     s.conv.hears = s.ear.hears()
@@ -1076,11 +1108,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
         .Crew(all) => { if s.crew.tell(all.clone()) { s.moments.leave_to_crew() } }
         .Acted { id, ok, text } => s.acted.push((id.clone(), ok, text.clone()))
         .Look(stem) => s.choose(w, stem, false, false)
-        .Outfit(name) => {
-            let own: Option<str> = .None
-            for c in rika.characters.list(s.root) { if c.stem == s.card.character { own = .Some(c.path.clone()) } }
-            s.wardrobe.want(name, rika.wardrobe.file(s.root, s.card.character, name), own)
-        }
+        .Outfit(name) => s.wear(name)
         .Open(url) => {
             // Only what the board itself offers, and only the web.
             let known = false
@@ -1111,10 +1139,7 @@ pub fn State.take_message(mut s: State, w: Wires, move msg: rika.protocol.Incomi
             }
         }
         .Trick(id, what) => {
-            rika.show.end_show(mut s, w.net, "outro pedido")
-            let ball = what is .Snowball
-            if !ball { rika.play.end_play(mut s) }
-            let done: Result<(), str> = if s.elsewhere || s.stream.away { .Err("fora da tela") } else if s.is_big() || s.is_switching() { .Err("no modo grande") } else if ball { rika.play.play_ball(mut s, w.net) } else { s.pet.trick(what) }
+            let done = s.do_trick(w, what)
             rika.companion.send(w.net, match done { .Ok(_) => rika.protocol.did_line(id, true), .Err(why) => rika.protocol.did_not_line(id, why) })
         }
         .File(id, what) => rika.parcel.run_errand(mut s, w.net, w.errands, id, what)
