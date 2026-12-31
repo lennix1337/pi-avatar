@@ -75,8 +75,10 @@ test "conflict banner Alterar atalho opens settings and focuses recorder, Esc ca
     assert esc_asked == [.RecordingKey(false)]
 }
 
-test "recording valid combo, saving server address, and restoring defaults" {
+test "recording valid combo, reopening the chat, and confirming server changes" {
     let s = rika.card.CardState {}
+    let net = rika.companion.Link.new()
+    assert rika.companion.reconnect(net, "127.0.0.1:47800", false)
     s.show(rika.card.CardData { mode: .Connected, key_taken: true, key_seq: 0, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
 
     let open_asked = s.open_settings(true)
@@ -92,10 +94,25 @@ test "recording valid combo, saving server address, and restoring defaults" {
     s.focus = .Server
     s.type_scalar(30, 65, 0)
     assert s.companion_input.text == "127.0.0.1:47800"
-    s.focus = .Draft
+    s.opened()
+    assert s.focus is .Draft
+    s.type_scalar(30, 65, 0)
+    assert s.draft.text == ""
     s.type_scalar(48, 98, 0)
     assert s.draft.text == "b"
-
+    s.focus = .Answer
+    s.answer.insert("resposta em edição")
+    s.opened()
+    assert s.focus is .Draft
+    assert s.answer.text == "resposta em edição"
+    assert s.eats_talk_key(0x41, rika.keys.MOD_SHIFT.to_i32(), 30, false)
+    s.type_scalar(30, 65, 0)
+    assert s.eats_talk_key(0x41, 0, 30, true)
+    s.type_scalar(30, 97, 0)
+    assert s.draft.text == "b"
+    assert !s.eats_talk_key(0x41, 0, 30, false)
+    s.type_scalar(30, 97, 0)
+    assert s.draft.text == "ba"
 
     // Keys thread reports successful registration.
     s.show(rika.card.CardData { mode: .Connected, key_taken: false, key_seq: 1, talk_key: "Shift+A", companion: "127.0.0.1:47800" })
@@ -108,20 +125,44 @@ test "recording valid combo, saving server address, and restoring defaults" {
     assert s.server_error is .Some(_)
     assert invalid_asked.is_empty()
 
-    // Valid companion address clears error and emits SetCompanion.
-    s.companion_input.text = "10.0.0.5:48000"
+    // With an empty queue, saving switches immediately.
+    s.companion_input.text = "127.0.0.1:48000"
     let valid_asked: Vec<rika.card.Ask> = []
     assert s.press_settings("save-server", mut valid_asked)
     assert s.server_error is .None
+    assert valid_asked == [.SetCompanion("127.0.0.1:48000", false)]
+    assert s.change_server(net, "127.0.0.1:48000", false)
     assert s.server_reconnecting
-    assert valid_asked == [.SetCompanion("10.0.0.5:48000")]
 
-    // Restore defaults resets both hotkey and companion address.
+    // Refusing the discard cannot save the new destination or empty the existing queue.
+    assert rika.companion.send_or_queue(net, "texto para o servidor antigo")
+    s.companion_input.text = "127.0.0.1:48001"
+    let pending: Vec<rika.card.Ask> = []
+    assert s.press_settings("save-server", mut pending)
+    assert pending == [.SetCompanion("127.0.0.1:48001", false)]
+    assert !s.change_server(net, "127.0.0.1:48001", false)
+    let cancelled: Vec<rika.card.Ask> = []
+    assert s.press_settings("cancel-server", mut cancelled)
+    assert s.press_settings("confirm-server", mut cancelled)
+    assert cancelled.is_empty()
+    assert s.companion_input.text == "127.0.0.1:48000"
+    assert rika.companion.status(net).address == "127.0.0.1:48000"
+    assert rika.companion.status(net).queued == 1
+
+    // Restoring the default address goes through the same confirmation.
     let reset_asked: Vec<rika.card.Ask> = []
     assert s.press_settings("settings-reset", mut reset_asked)
     assert s.data.talk_key == rika.config.DEFAULT_TALK_KEY
+    assert reset_asked == [.SetTalkKey(rika.config.DEFAULT_TALK_KEY), .SetCompanion(rika.config.DEFAULT_COMPANION, false)]
+    assert !s.change_server(net, rika.config.DEFAULT_COMPANION, false)
+    let confirmed: Vec<rika.card.Ask> = []
+    assert s.press_settings("confirm-server", mut confirmed)
+    assert confirmed == [.SetCompanion(rika.config.DEFAULT_COMPANION, true)]
+    assert s.change_server(net, rika.config.DEFAULT_COMPANION, true)
     assert s.companion_input.text == rika.config.DEFAULT_COMPANION
-    assert reset_asked == [.SetTalkKey(rika.config.DEFAULT_TALK_KEY), .SetCompanion(rika.config.DEFAULT_COMPANION)]
+    assert rika.companion.status(net).address == rika.config.DEFAULT_COMPANION
+    assert rika.companion.status(net).queued == 0
+    rika.companion.Link.release(move net)
 }
 
 test "config save_talk_key and save_companion preserve unknown JSON fields" {

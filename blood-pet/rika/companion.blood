@@ -139,16 +139,18 @@ pub fn Link.release(move l: Link) {
 
 priv fn Link.done(l: Link) -> bool { l.over.load(.Acquire) }
 
-/// Switches the companion address and drops any active TCP session so it reconnects immediately.
-pub fn reconnect(l: Link, new_addr: str) {
+/// Switches endpoints only if the queue is empty or the user confirmed discarding it.
+pub fn reconnect(l: Link, new_addr: str, discard_queued: bool) -> bool {
     l.state.with { mut s =>
         if s.address != new_addr {
+            if !discard_queued && s.pending.len() > 0 { return false }
             s.address = new_addr.clone()
             s.pending = std.VecDeque.new()
         }
         s.last_error = .None
         l.on.store(false, .Release)
         let _ = l.epoch.fetch_add(1, .AcqRel)
+        true
     }
 }
 

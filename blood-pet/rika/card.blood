@@ -36,7 +36,7 @@ pub enum Ask {
     Close
     RecordingKey(bool)
     SetTalkKey(str)
-    SetCompanion(str)
+    SetCompanion(str, bool)
 }
 
 const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 700.0, mono: true }
@@ -134,6 +134,7 @@ pub struct CardState {
     synced_companion: str = ""
     /// Inline validation error for the companion server field.
     pub server_error: Option<str> = .None
+    server_confirm: Option<str> = .None
     pub server_reconnecting: bool = false
     /// Which text field receives keys.
     pub focus: Focus = .Draft
@@ -583,6 +584,14 @@ priv fn settings_section(s: CardState) -> rika.ui.El {
                 .child(rika.ui.el().size(6.0, 6.0).radius(3.0).filled(dot_ink))
                 .child(rika.ui.text(label).style(SMALL).color(dot_ink)))
     }
+    if s.server_confirm is .Some(addr) {
+        server = server.child(block().border(1.0, rika.theme.WARN).child(heading("TROCAR DE SERVIDOR?"))
+            .child(rika.ui.text(addr).style(MONO_BODY).color(rika.theme.INK).wrapped(2))
+            .child(rika.ui.text("A troca descarta as mensagens que ainda estiverem na fila.").style(SMALL).color(rika.theme.WARN).wrapped(2))
+            .child(rika.ui.row().w_full().apart(6.0)
+                .child(small_button("cancel-server", "Cancelar", rika.theme.INK))
+                .child(small_button("confirm-server", "Descartar e trocar", rika.theme.WARN))))
+    }
     drawer = drawer.child(server)
 
     drawer = drawer.child(
@@ -768,7 +777,7 @@ pub fn CardState.draw(mut s: CardState, height: f32, scale: f32) -> bool needs {
 /// On his click on her the keys go to the field he will type in.
 pub fn CardState.opened(mut s: CardState) {
     s.has_keys = true
-    s.captured_scan = -1
+    s.focus = .Draft
     s.dirty = true
     s.mouse = .None
 }
@@ -808,6 +817,7 @@ priv fn CardState.edit(mut s: CardState, words: str) {
         .Server => {
             s.companion_input.insert(words)
             s.server_error = .None
+            s.server_confirm = .None
         }
     }
 }
@@ -830,21 +840,27 @@ priv fn CardState.set_caret(mut s: CardState, place: u64, keep_selection: bool) 
     }
 }
 
-/// Validates and saves the companion server address input.
+/// Validates the input before proposing an endpoint change.
 pub fn CardState.save_server(mut s: CardState, mut asked: Vec<Ask>) {
+    s.server_confirm = .None
     match rika.companion.validate_addr(s.companion_input.text) {
-        .Ok(valid) => {
-            s.server_error = .None
-            s.server_reconnecting = !(s.data.mode is .Standalone)
-            s.companion_input.text = valid.clone()
-            s.companion_input.caret = valid.len()
-            s.companion_input.from = valid.len()
-            s.synced_companion = valid.clone()
-            s.data.companion = valid.clone()
-            asked.push(.SetCompanion(valid))
-        }
+        .Ok(valid) => { s.server_error = .None; asked.push(.SetCompanion(valid, false)) }
         .Err(msg) => { s.server_error = .Some(msg) }
     }
+}
+
+/// Commits the endpoint or opens the confirmation if the link still owns queued messages.
+pub fn CardState.change_server(mut s: CardState, net: rika.companion.Link, addr: str, discard_queued: bool) -> bool {
+    s.dirty = true
+    let accepted = rika.companion.reconnect(net, addr, discard_queued)
+    s.server_confirm = if accepted { .None } else { .Some(addr.clone()) }
+    if !accepted { return false }
+    s.server_reconnecting = !(s.data.mode is .Standalone)
+    s.companion_input = rika.ui.TextEdit { text: addr.clone(), caret: addr.len(), from: addr.len() }
+    s.synced_companion = addr.clone()
+    s.data.companion = addr.clone()
+    s.data.queued = rika.companion.status(net).queued
+    true
 }
 
 /// Handles a key-down event while live push-to-talk hotkey recording is active.
@@ -874,6 +890,18 @@ pub fn CardState.handle_recording_key(mut s: CardState, key: i32, mods: i32, sca
         }
         .None => { s.key_feedback = .Some((false, "Use Ctrl, Alt, Shift ou Win com A–Z, 0–9, F1–F24 ou Espaço.")) }
     }
+}
+
+/// Reserve the talk chord even during rebinds, when the key can still reach the card.
+fn CardState.eats_talk_key(mut s: CardState, key: i32, mods: i32, scan: i32, repeat: bool) -> bool {
+    if !repeat && scan == s.captured_scan { s.captured_scan = -1 }
+    if rika.keys.parse(s.data.talk_key) is .Some(combo) {
+        if combo == (mods.to_u32(), key.to_u32()) {
+            s.captured_scan = scan
+            s.half = 0
+        }
+    }
+    scan == s.captured_scan
 }
 
 fn CardState.type_scalar(mut s: CardState, scan: i32, scalar: u32, now: u64) {
@@ -953,10 +981,9 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 s.caret_since = now
                 let scan = b / 2
                 let repeat = b % 2 != 0
-                if !repeat && scan == s.captured_scan { s.captured_scan = -1 }
                 if s.recording_key {
                     if !repeat { s.handle_recording_key(key, a, scan, mut asked) }
-                } else if scan != s.captured_scan {
+                } else if !s.eats_talk_key(key, a, scan, repeat) {
                     let alt = (a & 1) != 0
                     let ctrl = (a & 2) != 0
                     let shift = (a & 4) != 0
@@ -982,7 +1009,7 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                                     .Answer => s.answer.key(key, shift, ctrl)
                                     .Server => {
                                         let used = s.companion_input.key(key, shift, ctrl)
-                                        if used { s.server_error = .None }
+                                        if used { s.server_error = .None; s.server_confirm = .None }
                                         used
                                     }
                                     .Draft => s.draft.key(key, shift, ctrl)
@@ -1054,6 +1081,18 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             s.save_server(mut asked)
             true
         }
+        "cancel-server" => {
+            if s.server_confirm is .Some(_) {
+                let addr = s.data.companion
+                s.companion_input = rika.ui.TextEdit { text: addr.clone(), caret: addr.len(), from: addr.len() }
+                s.server_confirm = .None
+            }
+            true
+        }
+        "confirm-server" => {
+            if std.mem.take(mut s.server_confirm) is .Some(addr) { asked.push(.SetCompanion(addr, true)) }
+            true
+        }
         "settings-reset" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             s.key_feedback = .None
@@ -1061,14 +1100,8 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             s.seen_key_seq = s.data.key_seq
             s.data.talk_key = rika.config.DEFAULT_TALK_KEY
             s.server_error = .None
-            s.server_reconnecting = !(s.data.mode is .Standalone)
-            s.companion_input.text = rika.config.DEFAULT_COMPANION
-            s.companion_input.caret = s.companion_input.text.len()
-            s.companion_input.from = s.companion_input.caret
-            s.synced_companion = rika.config.DEFAULT_COMPANION
-            s.data.companion = rika.config.DEFAULT_COMPANION
             asked.push(.SetTalkKey(rika.config.DEFAULT_TALK_KEY))
-            asked.push(.SetCompanion(rika.config.DEFAULT_COMPANION))
+            asked.push(.SetCompanion(rika.config.DEFAULT_COMPANION, false))
             true
         }
         _ => false

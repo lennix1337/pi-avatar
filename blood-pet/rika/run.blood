@@ -478,10 +478,9 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
                 rika.config.save_talk_key(combo)
                 let _ = rika.keys.rebind(w.keys, combo)
             }
-            .SetCompanion(addr) => {
+            .SetCompanion(addr, discard_queued) => if card.change_server(w.net, addr, discard_queued) {
                 s.card.companion = addr.clone()
                 rika.config.save_companion(addr)
-                rika.companion.reconnect(w.net, addr)
             }
         }
     }
