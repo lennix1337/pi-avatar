@@ -1,7 +1,7 @@
 // Her face, drawn from the front as an illustration and carried onto the mesh of the VRoid sample. A character gives a style: the
 // shape of the eyes and the jaw, and the colours. Lengths are millimetres; heights count from 1.3 m.
 import { add, clamp, curve, lerp, mul, rgb, smooth, sub, svg, unit } from "./pano.mjs";
-import { drawMouth, mouthOn, shutLips } from "./boca.mjs";
+import { INK, drawMouth, mouthOn, shutLips } from "./boca.mjs";
 import { smoothFace } from "./lisura.mjs";
 import { ADDED, surface, toonPaint, toons } from "./toon.mjs";
 import { encode, linearGradient, partOf, pieces, png, radialGradient, sharp } from "./vroid.mjs";
@@ -51,13 +51,13 @@ function acting(name, [x, y], brow) {
   const lid = smooth(-10, 4, y - EYE[1]);
   if (name === "EYE_Sorrow") return [0, eye * (-0.24 * out * lerp(0.35, 1, lid) + 3.2 * lid)];
   if (name === "EYE_Angry") return [0, 0.11 * out * eye * lid];
-  if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all, all * (0.26 * clamp(y - EYE[1], -14, 14) + 0.8)]; }
+  if (name === "EYE_Wide") { const all = 1 - smooth(1.0, 2.1, hypot(out / 26, (y - EYE[1]) / 21)); return [0.07 * side * out * all, all * (0.36 * clamp(y - EYE[1], -14, 14) + 0.4)]; }
   if (name === "EYE_Under") return [0, 4.6 * (1 - lid) * eye * max(0, 1 - (out / 25) ** 2)];
   return [0, 0];
 }
 
 /** Shapes that no VRoid face has: her iris shrinks or goes, her eye opens past what an eye can, her lower lid rises. The mouths are in `boca.mjs`. */
-const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth"].map((n) => `Fcl_${n}`);
+const MORE = ["EYE_Small", "EYE_Blank", "EYE_Wide", "EYE_Under", "MTH_Yell", "MTH_Wave", "MTH_Cat", "MTH_Teeth", "MTH_Huge", "MTH_Skew"].map((n) => `Fcl_${n}`);
 
 /** The parts of her face in the shape of her style. `blend`: the expressions of the sample that are her calm face. */
 export function shapeFace(B, style, extra = () => {}) {
@@ -142,6 +142,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const rim = openings(skin);
   shutEyes([skin, ...Object.entries(face).filter(([name]) => name.startsWith("lid")).map(([, p]) => p)], names, rim);
   oneCurve(face, names, rim);
+  face.under = underLine(skin, names, rim);
   return { face, targetNames: names, rim: { ...rim, spine }, toon: toons(face, names, "J_Bip_C_Head", heart) };
 }
 
@@ -200,6 +201,24 @@ function rimOf(skin, start) {
   return { loop, key };
 }
 
+/** The line below her eye. A calm eye has none, only a few points; without it the white of a wide or an empty one would run into her skin. */
+function underLine(skin, names, { lower }) {
+  const part = { pos: [], nor: [], uv: [], skin: [], idx: [], targetNames: names, targets: names.map(() => ({ pos: [], nor: [] })) }, last = lower.length - 1;
+  for (const s of [1, -1]) {
+    const from = part.pos.length;
+    lower.forEach(([x, y], i) => {
+      const v = skin.pos.reduce((best, p, k) => { const [px, py] = mm(p), d = p[2] > 0.02 ? hypot(px * s - x, py - y) : 99; return d < best[1] ? [k, d] : best; }, [0, 99])[0];
+      const [a, b] = [lower[max(0, i - 1)], lower[min(last, i + 1)]], l = hypot(b[0] - a[0], b[1] - a[1]) || 1, wide = 1.5 * sin(PI * clamp(i / last, 0.06, 0.94)) ** 0.6;
+      const out = [(s * (b[1] - a[1])) / l, -(b[0] - a[0]) / l].map((q) => (q * wide) / 1000);
+      for (const k of [0, 1]) {
+        part.pos.push(add(skin.pos[v], [0, 0, 0.0012])); part.nor.push([0, 0, 1]); part.uv.push(INK); part.skin.push(skin.skin[v]);
+        names.forEach((name, n) => { const d = skin.targets[n].pos[v], full = { Fcl_EYE_Blank: 1, Fcl_EYE_Small: 0.7 }[name]; part.targets[n].pos.push(full && k ? add(d, [out[0] * full, out[1] * full, 0]) : d); part.targets[n].nor.push([0, 0, 0]); });
+      }
+      if (i < last) { const q = from + i * 2; part.idx.push(...(s > 0 ? [q, q + 1, q + 2, q + 2, q + 1, q + 3] : [q, q + 2, q + 1, q + 1, q + 2, q + 3])); }
+    });
+  }
+  return part;
+}
 /** The sample moves her brows and the strips over her eyes a piece at a time, and a line drawn on them comes out crooked: a brow bends as one curve, and
  * the fold of her lid goes where her lashes go. */
 function oneCurve(face, names, { upper }) {

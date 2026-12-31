@@ -86,7 +86,7 @@ const FACE = {
     hairs: [[0.02, 0.8, -3.4, 1.5, 2.6], [0.06, 1.8, -3.8, 1.5, 0.9], [0.12, 3.4, -3.2, 1.3], [0.20, 4.6, -1.6, 1.1], [0.86, 3.4, 2.6, 1.1], [0.93, 2.8, 4.2, 1.2]],
     fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#7d6f92", thick: 1.7, arch: 2.4, tilt: -2.2 },
+  brow: { colour: "#62547c", thick: 2.2, arch: 2.4, tilt: -2.2 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
   mouthLine: { thick: 1.1, strokes: [[[-11.6, 12.9], [-7.8, 10.6], [-3.4, 9.8], [-0.1, 9.6]], [[0.1, 9.6], [3.4, 9.8], [7.8, 10.6], [11.6, 12.9]]] },
   fangs: [366],
@@ -1009,7 +1009,7 @@ const wear = (parts, name) => [parts].flat().map((p) => ({ ...p, material: name 
 const meshes = [
   { name: "Face", parts: [
     ...faceAndEars(face.skin).flatMap((p, i) => wear(crop(p, SKIN_CROP), i ? "ears" : "face")), ...wear(face.white, "whites"),
-    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth], "mouth"),
+    ...wear(face.iris, "iris"), ...wear(face.shine, "shine"), ...wear([face.mouth, face.teeth, face.under], "mouth"),
     ...wear(Object.entries(face).filter(([key]) => key.startsWith("lid")).map(([, p]) => p), "lids"), ...wear(toon, "toon"),
   ] },
   { name: "Body", parts: [

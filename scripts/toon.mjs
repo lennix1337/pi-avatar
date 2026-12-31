@@ -86,26 +86,28 @@ const both = (content) => `${content}<g transform="scale(-1 1)">${content}</g>`;
 export async function toonPaint({ ink, blush }, { lower }, box) {
   const flip = (list) => list.map(([x, y]) => [x, -y]);
   const lid = flip(lower), x0 = lid[0][0], x1 = lid.at(-1)[0], under = (t) => curve(lid, t);
-  const [WATER, DEEP, LIT] = ["#d8efff", "#8db6de", "#ffffff"];
-  // Water stands along her lower lid, runs over at its outer third and goes down her cheek; the second one is late and thin.
-  const run = (t, sway, wide, end) => {
-    const [x, y] = under(t), path = [[x, y - 1], [x + sway, y + 12], [x + sway * 0.4, y + 27], [x - sway * 1.2, end]];
-    return stroke(path, wide + 1.3, DEEP, { from: 0.7, to: 0.9 }) + stroke(path, wide, WATER, { from: 0.7, to: 0.9 }) + stroke(path.map(([a, b]) => [a - wide * 0.18, b]), wide * 0.26, LIT, { from: 0.4 })
-      + `<ellipse cx="${path[3][0]}" cy="${end}" rx="${wide * 0.62 + 0.6}" ry="${wide * 0.8 + 0.6}" fill="${DEEP}"/><ellipse cx="${path[3][0]}" cy="${end}" rx="${wide * 0.62}" ry="${wide * 0.8}" fill="${WATER}"/><ellipse cx="${path[3][0] - wide * 0.2}" cy="${end - wide * 0.1}" rx="${wide * 0.16}" ry="${wide * 0.34}" fill="${LIT}"/>`;
-  };
-  const pool = Array.from({ length: 9 }, (_, i) => under(i / 8)), deep = pool.map(([x, y], i) => [x, y - 5.2 * sin((PI * i) / 8) ** 0.7]);
-  const well = `<path d="M${[...pool.map(([x, y]) => [x, y + 0.8]), ...deep.reverse()].map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L")}Z" fill="${WATER}" fill-opacity=".82"/>${stroke(pool.map(([x, y]) => [x, y - 1.6]).slice(2, 7), 1.0, LIT)}`;
-  const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${DEEP}"/><path d="M0 -6.6C1.0 -3.6 3.8 -1.0 3.8 2.3A3.8 3.8 0 0 1 -3.8 2.3C-3.8 -1.0 -1.0 -3.6 0 -6.6Z" fill="${WATER}"/><path d="M-2.2 .6A2.6 2.6 0 0 0 -.6 4" stroke="${LIT}" stroke-width="1.1" fill="none" stroke-linecap="round"/></g>`;
-  const arm = (turn) => `<g transform="rotate(${turn})">${stroke([[1.6, -8.4], [1.9, -3.4], [3.4, -1.9], [8.4, -1.6]], 2.5, "#c93049", { from: 0.45, to: 0.45 })}</g>`;
+  const [WATER, DEEP, LIT] = ["#cfe9fd", "#6fa3d6", "#ffffff"];
+  // One stream from each eye: it leaves the lid along its outer two thirds, narrows over her cheek and stops short of her jaw.
+  const leaves = [0.26, 0.44, 0.62, 0.78, 0.93].map((t) => under(t)).map(([x, y]) => [x, y - 2.5]), [first, last] = [leaves[0], leaves.at(-1)];
+  const right = [last, [last[0] - 0.6, last[1] + 14], [last[0] - 4.2, last[1] + 30], [last[0] - 7.0, last[1] + 43]], left = [[first[0] + 4.6, first[1] + 45], [first[0] + 3.4, first[1] + 30], [first[0] + 0.8, first[1] + 14], first];
+  const down = (list) => Array.from({ length: 15 }, (_, i) => curve(list, i / 14)), foot = [[right[3][0] - 2.4, right[3][1] + 3.6], [(right[3][0] + left[0][0]) / 2, right[3][1] + 1.0], [left[0][0] + 1.6, left[0][1] + 3.0]];
+  const edge = [...leaves.map(([x, y]) => [x, y - 0.4]), ...down(right), ...down([right[3], ...foot, left[0]]), ...down(left)], outline = `M${edge.map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L")}Z`;
+  const shine = (t, wide, a, b) => { const p = [[lerp(first[0], last[0], t), last[1] + a], [lerp(first[0] + 0.8, last[0] - 0.6, t), last[1] + lerp(a, b, 0.5)], [lerp(first[0] + 3.4, last[0] - 4.2, t), last[1] + b]]; return stroke(p, wide, LIT, { opacity: 0.95 }); };
+  const stream = `<linearGradient id="te" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${LIT}" stop-opacity="0"/><stop offset=".14" stop-color="${LIT}" stop-opacity=".35"/><stop offset=".34" stop-color="${WATER}" stop-opacity=".95"/><stop offset="1" stop-color="#b4dcfa"/></linearGradient><path d="${outline}" fill="url(#te)" fill-opacity=".92"/>${stroke(right, 1.5, DEEP, { to: 0.9 })}${stroke([...left].reverse(), 1.5, DEEP, { to: 0.9 })}${stroke([right[3], ...foot, left[0]], 1.4, DEEP, { from: 0.9, to: 0.9 })}${shine(0.34, 2.2, 13, 38)}${shine(0.68, 1.2, 15, 29)}`;
+  const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${0.95 / k}" stroke-linejoin="round"/><path d="M-2.3 .4A2.7 2.7 0 0 0 -.4 4.2" stroke="${LIT}" stroke-width="1.3" fill="none" stroke-linecap="round"/><path d="M3.4 2.6A3.4 3.4 0 0 1 1.2 5.6" stroke="${DEEP}" stroke-width="1.1" fill="none" stroke-linecap="round"/></g>`;
+  const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
+  const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
   const hatch = Array.from({ length: 5 }, (_, i) => stroke([[36 + i * 5.2, -40.5 + (i % 2) * 0.8], [38.6 + i * 5.2, -47.5 + (i % 2) * 0.8]], 1.05, "#dd5f64", { opacity: 0.85 })).join("");
-  const spiral = (() => { const p = Array.from({ length: 60 }, (_, i) => { const a = 1.2 + i * 0.262, r = 0.7 + 0.205 * i; return [r * cos(a), r * sin(a) * 1.12]; }); return `<path d="M${p.map((q) => q.map((v) => v.toFixed(2)).join(" ")).join("L")}" fill="none" stroke="${ink}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`; })();
+  // Drawn with a brush: it starts as a point and swells on the way out.
+  const spiral = (() => { const at = (i) => { const a = 1.2 + i * 0.25, r = 0.5 + 0.215 * i; return [r * cos(a), r * sin(a) * 1.16]; }, N = 58; return Array.from({ length: N }, (_, i) => { const [p, q] = [at(i), at(i + 1)]; return `<path d="M${p.map((v) => v.toFixed(2)).join(" ")}L${q.map((v) => v.toFixed(2)).join(" ")}" stroke="${ink}" stroke-width="${(0.9 + 1.7 * sin((PI * (i + 4)) / (N + 6))).toFixed(2)}" stroke-linecap="round"/>`; }).join(""); })();
   const star = (x, y, r, fill, turn = 0) => `<path transform="translate(${x} ${y}) rotate(${turn})" d="${Array.from({ length: 10 }, (_, i) => { const a = (i * PI) / 5 - PI / 2, q = i % 2 ? r * 0.5 : r; return `${i ? "L" : "M"}${(q * cos(a)).toFixed(2)} ${(q * sin(a)).toFixed(2)}`; }).join("")}Z" fill="${fill}" stroke="${fill}" stroke-width="1.2" stroke-linejoin="round"/>`;
   const drawn = {
-    Tears: both(well + run(0.72, 3.4, 5.6, -20) + run(0.34, 1.2, 2.8, -36)),
-    Sweat: drop(61, -99, 1.0, -10) + drop(66, -84, 0.5, -6),
-    Vein: `<g transform="translate(-45 -101) scale(.92)">${[4, 94, 184, 274].map(arm).join("")}</g>`,
+    Tears: both(stream),
+    Sweat: drop(62, -98, 1.75, -12),
+    Vein: `<g transform="translate(-50 -98.5) scale(1.15)">${[4, 94, 184, 274].map((t) => arm(t, 4.0, ink)).join("")}${[4, 94, 184, 274].map((t) => arm(t, 2.7, "#d8304a")).join("")}</g>`,
     Flush: `<radialGradient id="fl"><stop offset="0" stop-color="${blush}" stop-opacity=".62"/><stop offset=".55" stop-color="${blush}" stop-opacity=".40"/><stop offset="1" stop-color="${blush}" stop-opacity="0"/></radialGradient>${both(`<ellipse cx="45" cy="-43" rx="25" ry="13.5" fill="url(#fl)"/>`)}<ellipse cx="0" cy="-41" rx="30" ry="9" fill="url(#fl)" fill-opacity=".28"/>${both(hatch)}`,
-    Star: star(0, -0.4, 8.2, "#ffe9a0", 6) + star(0, -0.4, 5.0, "#fffdf0", 6),
+    // The light of her iris turned into a star: it glows into the colour around it.
+    Star: `<radialGradient id="sg"><stop offset="0" stop-color="#ffd76a" stop-opacity=".95"/><stop offset=".6" stop-color="#ffb54a" stop-opacity=".55"/><stop offset="1" stop-color="#ffb54a" stop-opacity="0"/></radialGradient><radialGradient id="sf"><stop offset="0" stop-color="#fffef2"/><stop offset=".55" stop-color="#fff0a8"/><stop offset="1" stop-color="#ffc94f"/></radialGradient><ellipse cx="0" cy="0.6" rx="9.6" ry="11.8" fill="url(#sg)"/>${star(0, 0, 9.8, "#e88b32", 4)}${star(0, 0, 8.7, "url(#sf)", 4)}<circle cx="-4.6" cy="-6.2" r="1.7" fill="#fff"/>`,
     Spiral: spiral,
   };
   const [w, h] = [2 * WIDE, HIGH - LOW], [W, H] = [2048, Math.round((2048 / CELLS[0]) * CELLS[1])];
