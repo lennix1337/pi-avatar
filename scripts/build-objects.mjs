@@ -126,7 +126,7 @@ const solid = (colour) => () => flat(colour);
 /** A face of its own picture on one side, one colour on the others. */
 const faced = (place, colour, axis = 2, side = 1) => (a, s) => (a === axis && s === side ? place : flat(colour));
 /** A flat ring or disc about +z, `thick` deep: its face takes a picture. */
-function puck(radius, thick, { face, back, rim, spread, around = 40 }) {
+function slab(radius, thick, { face, back, rim, spread, around = 40 }) {
   const bevel = min(0.0025, thick / 3), t = thick / 2;
   const turned = (profile, how) => move(lathe(profile, { around, spread, ...how }), [0, 0, 0], [90, 0, 0]);
   const top = turned([[radius - bevel, t], [radius * 0.66, t], [radius * 0.33, t], [0.0001, t]], { uv: (x, _, z) => (face.length === 2 ? face : uvIn(face, 0.5 + x / (2 * radius), 0.5 + z / (2 * radius))) });
@@ -329,7 +329,7 @@ function headphones() {
   const cup = (s) => moved([
     ["porcelain", move(lathe([[0.0001, -0.013], [0.028, -0.013], [0.037, -0.006], [0.037, 0.006], [0.031, 0.012], [0.02, 0.014]], { uv: () => flat("porcelain") }), [0, 0, 0], [0, 0, -90])],
     ["cloth", move(rod(ring(0.025, -0.014), () => 0.0085, flat("violet"), 10), [0, 0, 0], [0, 0, -90])],
-    ...moved(puck(0.022, 0.006, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0.016, 0, 0], [0, 90, 0]),
+    ...moved(slab(0.022, 0.006, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0.016, 0, 0], [0, 90, 0]),
     ["gold", move(rod(ring(0.0372, 0), () => 0.0016, flat("gold"), 8), [0, 0, 0], [0, 0, -90])],
   ].map(([m, p]) => [m, move(p, [0, 0, 0], [0, s < 0 ? 180 : 0, 0])]), [s * 0.119, 0, 0]);
   return [["porcelain", rod(arc(0.117, 0.132, 6, 174), () => 0.0065, flat("porcelain"), 10)], ["gold", rod(arc(0.1235, 0.1385, 34, 146), () => 0.0022, flat("gold"), 8)], ...cup(1), ...cup(-1)];
@@ -340,7 +340,7 @@ function bloodHeadphones() {
   const cup = (s) => moved([
     ["lacquer", move(lathe([[0.0001, -0.013], [0.028, -0.013], [0.039, -0.006], [0.039, 0.006], [0.031, 0.013], [0.02, 0.015]], { uv: () => flat("lacquer"), spread: hex }), [0, 0, 0], [0, 0, -90])],
     ["dark", move(rod(ring(0.025, -0.014), () => 0.0085, flat("wine"), 10), [0, 0, 0], [0, 0, -90])],
-    ...moved(puck(0.022, 0.006, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0.017, 0, 0], [0, 90, 0]),
+    ...moved(slab(0.022, 0.006, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0.017, 0, 0], [0, 90, 0]),
     ["silver", move(rod(ring(0.0395, 0, { spread: hex, steps: 48 }), () => 0.0016, flat("silver"), 8), [0, 0, 0], [0, 0, -90])],
   ].map(([m, p]) => [m, move(p, [0, 0, 0], [0, s < 0 ? 180 : 0, 0])]), [s * 0.119, 0, 0]);
   const thorn = (deg, long) => { const a = (deg * PI) / 180, at = [0.119 * cos(a), 0.134 * sin(a), 0], out = unit([cos(a) / 0.119, sin(a) / 0.134, 0]); return ["silver", rod([at, add(at, mul(out, long * 0.55)), add(at, mul(out, long))], (t) => 0.0042 * (1 - t) + 0.0003, flat("silver"), 8)]; };
@@ -397,7 +397,7 @@ function chest() {
     ...[1, -1].map((s) => ["gold", move(block([0.017, h + 0.004, d + 0.004], 0.003, solid("gold")), [s * 0.078, 0, 0])]),
     ...[1, -1].flatMap((x) => [1, -1].flatMap((y) => [1, -1].map((z) => ["gold", move(block([0.026, 0.026, 0.026], 0.005, solid("gold")), [x * (w / 2 - 0.009), y * (h / 2 - 0.009), z * (d / 2 - 0.009)])]))),
     ["gold", move(block([w + 0.004, 0.008, d + 0.004], 0.002, solid("goldDeep")), [0, 0.032, 0])],
-    ...moved(puck(0.021, 0.007, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0, 0.022, d / 2 + 0.003]),
+    ...moved(slab(0.021, 0.007, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [0, 0.022, d / 2 + 0.003]),
   ];
 }
 /** A dark coffer with a round lid and bands of iron. */
@@ -409,7 +409,7 @@ function coffer() {
     ["lacquer", move(lid(w, d / 2 - 0.002), [0, 0.033, 0])],
     ...[1, -1, 0].flatMap((s) => [["silver", move(lid(0.012, d / 2 + 0.001, "silverDeep"), [s * 0.094, 0.033, 0])], ["silver", move(block([0.012, h + 0.003, d + 0.003], 0.002, solid("silverDeep")), [s * 0.094, -0.022, 0])]]),
     ["silver", move(block([w + 0.004, 0.01, d + 0.004], 0.002, solid("silver")), [0, 0.033, 0])],
-    ...moved(puck(0.021, 0.007, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0, 0.018, d / 2 + 0.004]),
+    ...moved(slab(0.021, 0.007, { face: "bloodEar", back: flat("silver"), rim: { material: "silver", face: "lacquer" } }), [0, 0.018, d / 2 + 0.004]),
   ];
 }
 /** A closed notebook she writes in: +y of it is the written page, the origin under its middle. */
@@ -451,10 +451,10 @@ function phone() {
     ["porcelain", block([0.064, 0.132, 0.0095], 0.0085, faced("phone", "porcelain"))],
     ["ink", move(block([0.055, 0.118, 0.001], 0.0005, solid("screen")), [0, 0, -0.0048])],
     ["gold", rod([[0.032, -0.056, 0], [0.032, 0, 0], [0.032, 0.056, 0]], () => 0.0017, flat("gold"), 8)],
-    ...moved(puck(0.0095, 0.003, { face: flat("screen"), back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.015, 0.046, 0.0058]),
+    ...moved(slab(0.0095, 0.003, { face: flat("screen"), back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.015, 0.046, 0.0058]),
     ["ink", move(glint(0.0055, 100, 165, 0.0009), [-0.015, 0.046, 0.0078])],
     ["gold", rod([[-0.024, -0.064, 0], [-0.038, -0.078, 0], [-0.041, -0.094, 0]], () => 0.0008, flat("gold"), 6)],
-    ...moved(puck(0.01, 0.004, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.041, -0.104, 0]),
+    ...moved(slab(0.01, 0.004, { face: "ear", back: flat("gold"), rim: { material: "gold", face: "porcelain" } }), [-0.041, -0.104, 0]),
   ];
 }
 /** Black, its corners cut, with a drop of red on a chain. */
@@ -492,13 +492,13 @@ function lens({ metal, handle, handleColour, spread, spikes }) {
 /** A pocket watch, open, its chain below; +z is its face. */
 function watch({ metal, face, inside, spread }) {
   return [
-    ...puck(0.031, 0.012, { face, back: flat(metal), rim: { material: metal, face: "porcelain" }, spread }),
+    ...slab(0.031, 0.012, { face, back: flat(metal), rim: { material: metal, face: "porcelain" }, spread }),
     [metal, move(rod(ring(0.031, 0, { spread, steps: 48 }), () => 0.0032, flat(metal), 8), [0, 0, 0.0045], [90, 0, 0])],
     [metal, rod([[0, 0.032, 0], [0, 0.038, 0], [0, 0.043, 0]], () => 0.0045, flat(metal), 8)],
     [metal, move(rod(ring(0.0075, 0, { steps: 20 }), () => 0.0014, flat(metal), 6), [0, 0.05, 0], [90, 0, 0])],
     [metal, rod([[0.006, 0.052, 0], [0.028, 0.05, -0.004], [0.042, 0.026, -0.008], [0.047, -0.012, -0.01], [0.04, -0.05, -0.012]], () => 0.0012, flat(metal), 6)],
     // The lid, swung open to the far side of her thumb.
-    ...moved(puck(0.031, 0.005, { face: inside, back: flat(metal), rim: { material: metal }, spread }), [-0.057, 0.004, 0.006], [0, 36, 0]),
+    ...moved(slab(0.031, 0.005, { face: inside, back: flat(metal), rim: { material: metal }, spread }), [-0.057, 0.004, 0.006], [0, 36, 0]),
   ];
 }
 /** A card of thick paper, its picture toward him. */
@@ -513,7 +513,7 @@ const deck = (place, colour, edge) => [
 ];
 /** A coin about +z, struck on both sides. */
 const coin = (place, metal) => {
-  const side = puck(0.024, 0.003, { face: place, back: flat(metal), rim: { material: metal, face: metal } });
+  const side = slab(0.024, 0.003, { face: place, back: flat(metal), rim: { material: metal, face: metal } });
   return [...moved(side, [0, 0, 0.0015]), ...moved(side, [0, 0, -0.0015], [0, 180, 0]), [metal, rod(ring(0.023, 0, { steps: 32 }).map(([x, , z]) => [x, z, 0]), () => 0.0028, flat(metal), 8)]];
 };
 
