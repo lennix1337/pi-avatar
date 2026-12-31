@@ -58,10 +58,16 @@ const WEIGHT: f32 = 0.163
 /// Inextensible Hair and Fur", 2012, equation 9. The longer a lock, the heavier it hangs, and the later its tip follows.
 const PULLS: f32 = 0.92
 /// How much of the way that a joint goes apart from the one above it is lost in a step: hair rubs on hair. The air takes far less.
-const RUBS: f32 = 0.15
+const RUBS: f32 = 0.18
+/// And how much more the air takes the faster it goes: at a walk that is a tilt of ten degrees, and not a gale.
+const RUSH: f32 = 0.25
+/// Cloth behind her that is longer than this, in metres, is a train: it hangs like a lock, plumb from her hips however they tilt. How far its first joint
+/// may bend for that, since what it is sewn on lies level when she sits, and each of the others.
+const TRAIN: f32 = 0.45
+const TRAIN_BEND: (f32, f32) = (2.2, 0.60)
 /// How stiff such a lock is, for each part of what its file says, and how much the air holds it, at root and tip.
 const DRAWN_STIFF: (f32, f32) = (0.30, 0.08)
-const DRAWN_DRAG: (f32, f32) = (0.04, 0.03)
+const DRAWN_DRAG: (f32, f32) = (0.03, 0.02)
 const DRAWN_AIR: f32 = 0.05
 /// The most it bends at each joint after the first: it curves over many, and never folds at one.
 const DRAWN_BEND: f32 = 0.42
@@ -685,6 +691,18 @@ priv fn rest_of(nodes: [rika.vrm.VrmNode], node: u32, p: V3) -> V3 {
 }
 
 /// What holds the first bone of a lock: past the locks on her skull it is her head.
+/// The bone above `node` that carries `other` too.
+priv fn carries(nodes: [rika.vrm.VrmNode], node: u32, other: u32) -> u32 {
+    let up = nodes[node.to_u64()].parent
+    while up != NONE {
+        let k = other
+        while k != NONE && k != up { k = nodes[k.to_u64()].parent }
+        if k == up { return up }
+        up = nodes[up.to_u64()].parent
+    }
+    NONE
+}
+
 priv fn holder(nodes: [rika.vrm.VrmNode], tops: [u64], node: u64) -> u32 {
     let up = nodes[node].parent
     for _ in tops {
@@ -850,16 +868,23 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
             continue
         }
         // Whose bones are turned at rest keeps the old way: its head would not say where it looks.
-        if ((hair && long > 0.0) || ribbon) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
+        let train = false
+        if skirt && js.len() > 2 && out.joints.len() + 1 >= js.len() {
+            let first = out.joints[out.joints.len() - (js.len() - 1)]
+            let end = out.joints[out.joints.len() - 1]
+            let (from, to) = (rest_of(nodes, first.node, rika.ZERO), rest_of(nodes, end.node, end.tail))
+            train = from.y - to.y > TRAIN && to.z < -0.05
+        }
+        if ((hair && long > 0.0) || ribbon || train) && js.len() > 1 && out.joints.len() + 1 >= js.len() {
             let from = out.joints.len() - (js.len() - 1)
-            let root = holder(nodes, tops, out.joints[from].node.to_u64())
+            let root = if train { carries(nodes, out.joints[from].node, crown) } else { holder(nodes, tops, out.joints[from].node.to_u64()) }
             if root != NONE && upright(nodes, root) {
                 let neck = nodes[root.to_u64()].parent
                 // What hangs from her head falls on her back.
                 let chest = if (behind || (ribbon && root == crown)) && neck != NONE { nodes[neck.to_u64()].parent } else { NONE }
                 for i in from..out.joints.len() {
                     let down = if last > 0.0 { (i - from).to_f32() / last } else { 0.0 }
-                    let own = if ribbon { out.joints[i].stiffness } else { out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down) }
+                    let own = if ribbon || train { out.joints[i].stiffness } else { out.joints[i].stiffness / mix(1.0, mix(0.85, 0.34, long), down) }
                     let j = out.joints[i]
                     j.root = root
                     j.lean = chest
@@ -868,9 +893,10 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     j.stiffness = own * mix(DRAWN_STIFF.0, DRAWN_STIFF.1, down)
                     j.drag = mix(DRAWN_DRAG.0, DRAWN_DRAG.1, down)
                     // The air holds a lock the more the faster it goes: a spin leaves it one arc behind her, and does not tie it in knots.
-                    j.rush = 2.0
+                    j.rush = RUSH
                     if hair { j.turns = mix(HAIR_TURNS.0, HAIR_TURNS.1, down) }
                     if i > from { j.bend = DRAWN_BEND }
+                    if train { j.bend = if i > from { TRAIN_BEND.1 } else { TRAIN_BEND.0 } }
                     j.gravity = v3(0.0, -WEIGHT, 0.0)
                     j.hangs = i > from
                     j.air = (HAIR_AIR.0 * DRAWN_AIR, HAIR_AIR.1 * DRAWN_AIR)

@@ -124,13 +124,24 @@ float sunk(float3 p, float3 side) {
 }
 
 /// Lays cloth on her lap, and turns its light with it.
-void lap(inout float3 p, inout float3 normal, float much) {
+void lap(inout float3 p, inout float3 normal, float skirt) {
+    float much = skirt;
     float3 side = normalize(under[1].xyz - under[3].xyz), ahead = normalize(under[2].xyz + under[4].xyz - under[1].xyz - under[3].xyz);
     // Off the thighs, not into them.
     float3 down = -normalize(float3(0, 1, 0) - ahead * ahead.y * 0.8);
     float s = sunk(p, side); const float e = 0.004;
+    // Knees that are up carry it: it falls ahead of them, not between them.
+    much *= 1 - smoothstep(0.05, 0.45, ahead.y);
     float3 slope = side * (sunk(p + side * e, side) - s) + ahead * (sunk(p + ahead * e, side) - s);
     p += down * s * much; normal = normalize(normal - slope / e * dot(down, normal) * much);
+    // And her thighs are never in it.
+    [unroll] for (int i = 0; i < 2; i++) {
+        float3 a = under[1 + 2 * i].xyz, d = under[2 + 2 * i].xyz - a; float t = dot(p - a, d) / dot(d, d);
+        float3 away = p - a - d * clamp(t, 0, 1); float l = max(length(away), 0.001), thick = (under[2 + 2 * i].w * (1 - 0.15 * saturate(t)) + 0.012) * under[0].y;
+        // What is under her stays there.
+        float over = smoothstep(-0.35, 0.15, dot(away / l, -down)) * smoothstep(0.05, 0.35, t) * under[1 + 2 * i].w;
+        p += away / l * max(thick - l, 0) * over;
+    }
 }
 
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };

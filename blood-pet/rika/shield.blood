@@ -50,6 +50,7 @@ pub struct All {
     pub tubes: [Now; 3] = [Now {}; 3]
     /// Hip joint and knee, left and right.
     pub thighs: [[rika.V3; 2]; 2] = [[rika.ZERO; 2]; 2]
+    pub thick: f32 = 0.0
     pub scale: f32 = 1.0
 }
 
@@ -139,7 +140,7 @@ pub fn write(tubes: [Tube], n: All, mut out: Vec<f32>) {
     for side in 0..2u64 {
         let (hip, knee) = (n.thighs[side][0], n.thighs[side][1])
         put(mut out, 4 + side * 8, hip, rika.ramp((LAP.0 + knee.sub(hip).unit().y) / (LAP.0 - LAP.1)))
-        put(mut out, 8 + side * 8, knee, 0.0)
+        put(mut out, 8 + side * 8, knee, n.thick)
     }
     for t in 0..tubes.len() {
         let at = HEAD + t * TUBE

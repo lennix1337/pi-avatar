@@ -249,6 +249,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
 pub fn VrmModel.lay(m: VrmModel, solid: rika.body.Solid, hair: rika.SpringState, world: [rika.M4], mut out: Vec<f32>) {
     let all = solid.tubes()
     for side in 0..2u64 { let k = [LEFT_LEG, RIGHT_LEG][side]; all.thighs[side] = [world[m.bones[k].node.to_u64()].at(), world[m.bones[k + 1].node.to_u64()].at()] }
+    all.thick = m.body.thick
     rika.shield.write(m.shields, all, mut out)
     let threads = m.hair.threads(hair, m.nodes, world)
     if !threads.is_empty() { rika.shield.hang(m.shields, threads, mut out) }

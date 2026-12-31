@@ -78,6 +78,8 @@ pub struct Shape {
     pub sleeve: [f32; 14] = [0.0; 14]
     /// Where each bone of `BONES` is at rest, looking the way her rig does.
     pub rest: [rika.V3; 54] = [rika.ZERO; 54]
+    /// How thick a thigh is.
+    pub thick: f32 = 0.0
     /// How far a thigh can rise from where it hangs, in radians: until it is as high as the waist of the skirt she wears. Without one, all the way.
     pub lap: f32 = std.f32.PI
     pub has: bool = false
@@ -394,6 +396,7 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     if m.hair.waist(m.nodes, m.bones[HIPS].node) is .Some(w) {
         // Over the level a thigh goes up as far as the skirt is from her hip joint; what it has around it comes with it.
         let (room, ahead, r) = (out.rest[HIPS].y + w.0 - out.rest[LEGS[0]].y, w.1, under(mut thigh, 0.8))
+        out.thick = r
         let up: f32 = 0.0
         while up < 1.2 && ahead * std.f32.sin(up) / std.f32.cos(up) + r / std.f32.cos(up) < room { up += 0.01 }
         out.lap = std.f32.PI * 0.5 + up

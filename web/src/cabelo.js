@@ -9,9 +9,9 @@ const QUEDA = 0.28;
 const ARRASTO = 0.12;
 const SOPRO_S = 1.1;
 /** A mecha comprida guarda a curva em que foi desenhada (como em `springs.blood`): da raiz à ponta, quanto ela mira nessa curva, a rigidez, o arrasto e o peso. */
-const DESENHO = [0.8, 0.6], RIGIDEZ = [0.3, 0.08], SOLTURA = [0.04, 0.03], PRESSA = 2, VENTO = 0.05;
+const DESENHO = [0.8, 0.6], RIGIDEZ = [0.3, 0.08], SOLTURA = [0.03, 0.02], PRESSA = 0.25, VENTO = 0.05;
 /** Real gravity, 9.8 m/s2, in the units of the springs. Each joint gets back `PUXA` of what it took to hold the next one, and with it all that hangs lower: the longer a lock, the heavier (Mueller, Kim and Chentanez 2012, equation 9; see `springs.blood`). `ROCA`: hair rubs on hair. */
-const PESO = 0.163, PUXA = 0.92, ROCA = 0.15;
+const PESO = 0.163, PUXA = 0.92, ROCA = 0.18;
 /** What ends above her chin tilts with her head, as her fringe does; only what goes this far below it, in metres, hangs by itself. */
 const PENDE = 0.15;
 /** Ao lado de cada osso das mechas de trás há um que chega depois, em segundos na raiz e na ponta: parado o cabelo é um só, em movimento se abre em fios. */
