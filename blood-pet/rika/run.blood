@@ -79,24 +79,34 @@ pub fn find_avatar_root() -> str needs { std.sys.Fs, std.sys.Env, rika.ui.Paint 
     let at = std.text.from_utf8_lossy(path[0..n]).replace("\\", "/")
     while (try at.rfind("/")).ok() is .Some(cut) {
         at = at[0..cut].clone()
-        for root in [at.clone(), "$at/labs/avatar"] { if there("$root/poses.json") && there("$root/models/avatar.vrm") { return root.clone() } }
+        for root in [at.clone(), "$at/labs/avatar"] { if there("$root/poses.json") && there("$root/models/neve.vrm") { return root.clone() } }
     }
     "."
 }
 
+/// The name of the program and of who is here.
+fn tray_tip(s: rika.live.TrayState) -> str {
+    for c in s.characters { if c.0 == s.character { return "$APP_NAME · ${c.1}" } }
+    APP_NAME
+}
+
 fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
-    [
+    let menu: Vec<rika.tray.TrayItem> = [rika.tray.TrayItem.action("", "Personagem").enabled(false)]
+    for c in s.characters { menu.push(.Choice { id: "who:${c.0}", label: c.1.clone(), on: c.0 == s.character }) }
+    menu.push(.Separator)
+    let rest: Vec<rika.tray.TrayItem> = [
         rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
         rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
-        rika.tray.TrayItem.action("character", "Trocar personagem"),
         rika.tray.TrayItem.action("mode", if s.big { "Modo pequeno" } else { "Modo grande" }),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         .Separator,
         rika.tray.TrayItem.action("quit", "Sair"),
     ]
+    for item in rest { menu.push(item.clone()) }
+    menu
 }
 
 fn two(x: f64) -> str { rika.protocol.json_f64(std.f64.round(x * 100.0) / 100.0) }
@@ -153,10 +163,14 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let state = rika.live.TrayState {
             paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
+            characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
         }
         if state != s.tray_state {
-            s.tray_state = state
-            if tray is .Some(icon) { icon.set_menu(tray_menu(state)) }
+            s.tray_state = state.clone()
+            if tray is .Some(icon) {
+                icon.set_menu(tray_menu(state))
+                icon.set_tip(tray_tip(state))
+            }
         }
 
         let (changed, rest) = (false, 0.1f64)
@@ -235,16 +249,10 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             rika.config.save_touches(s.touches)
         }
         "mode" => s.set_big()
-        "character" => {
-            let n = s.card.characters.len()
-            let at: u64 = 0
-            for i in 0..n { if s.card.characters[i].stem == s.card.character { at = (i + 1) % n } }
-            if at < n { s.choose(w, s.card.characters[at].stem.clone(), true, false) }
-        }
         "mute" => rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
         "panel" => { if s.card.board is .Some(b) { open(s, b.panel) } }
         "quit" => return true
-        _ => {}
+        _ => if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) }
     }
     false
 }

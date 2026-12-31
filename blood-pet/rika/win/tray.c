@@ -16,7 +16,7 @@
 #include <string.h>
 
 enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
-typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, separator; } Item;
+typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, chosen, separator; } Item;
 
 static SRWLOCK lock = SRWLOCK_INIT;
 // Under the lock.
@@ -64,6 +64,8 @@ static void pick(HWND h) {
     for (uint32_t i = 0; i < items; i++) {
         if (menu[i].separator) AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
         else AppendMenuW(popup, MF_STRING | (menu[i].enabled ? 0 : MF_GRAYED), i + 1, menu[i].label);
+        // One out of several: a round mark, as Windows shows a choice.
+        if (menu[i].chosen) CheckMenuRadioItem(popup, i + 1, i + 1, i + 1, MF_BYCOMMAND);
         memcpy(ids[i], menu[i].id, ID); lens[i] = menu[i].id_len;
     }
     ReleaseSRWLockShared(&lock);
@@ -161,12 +163,12 @@ void rk_tray_tip(const uint8_t *s, size_t n) {
     free(w);
     if (window) PostMessageW(window, UPDATE, 0, 0);
 }
-/// One more item of the menu to come; no label is a line between two.
-void rk_tray_item(const uint8_t *id, size_t id_len, const uint8_t *label, size_t n, int32_t enabled) {
+/// One more item of the menu to come; no label is a line between two. `state`: 0 grey, 1 to pick, 2 the one that is on.
+void rk_tray_item(const uint8_t *id, size_t id_len, const uint8_t *label, size_t n, int32_t state) {
     if (drafted == MOST || id_len > ID) return;
     Item *i = &draft[drafted++];
     int line = !id_len && !n;
-    *i = (Item){.label = line ? NULL : widen(label, n), .id_len = (uint32_t)id_len, .enabled = enabled, .separator = line};
+    *i = (Item){.label = line ? NULL : widen(label, n), .id_len = (uint32_t)id_len, .enabled = state != 0, .chosen = state == 2, .separator = line};
     memcpy(i->id, id, id_len);
 }
 /// From now on the menu is what `rk_tray_item` was told.
