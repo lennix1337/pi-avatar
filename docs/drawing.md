@@ -60,7 +60,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The outline is a single arc, from cheek to chin, with no corner and no straight stretch. A corner at the cheek with a straight line to the chin reads as a skull.
 - Very wide round eyes and a big white highlight also turn into a doll.
 - From the eye to the top of the hair is 1.95 times the distance between the pupils. Above that, the forehead becomes a wall. `crown(...)`, in `scripts/figura.mjs`, makes this adjustment.
-- The open mouth has a closed outline, teeth on top, a dark back and a tongue below (`mouthOf`, in `scripts/rosto.mjs`). In joy it takes up a quarter of the face.
+- The mouth is a drawing that lies on her face (`scripts/boca.mjs`): one closed line, teeth on top, a dark back and a tongue below. Her own lips stay shut under it. A mouth that is a hole in the mesh drags the cheeks, and they fold: the folds show as cracks around it. Each shape is five numbers: width, corners, middle, opening, how square.
 - At the size in use, only the iris color, the lash line and the mouth line survive. The shader reinforces all three.
 - The eyes sit in the lower half of the head.
 - The iris is tall and small in its white, about half of the eye's width; the upper lid cuts it and the lower lid almost touches it. A larger one is a doll's.
@@ -73,9 +73,14 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - The blush is wide and faint, with two or three thin strokes.
 
 ### Expression
+- Her face is where every feeling comes from, so each one must be read in a second, without its name. Test it blind (`docs/judge.md`).
+- What says what: the mouth carries joy, the brow carries sadness and anger, the size of the iris carries fright and fury, the lower lid carries contentment. Move all of them or the face stays calm with a detail on it.
+- **A strong face is her own face taken further, never a drawing put over it** (`toons` in `poses.json`). The eye opens a third more and gets a line below, the iris shrinks to a point or goes, the mouth is half as large again and lopsided. Lashes, brows and line stay hers. Round white eyes and thick arrows pasted on her are a sticker, whatever their quality.
+- Marks help and do not act: tears, a drop, a vein, a flush, a star in the iris (`scripts/toon.mjs`). Large enough to read, with the colour of her line, over the hair where they fall on it.
+- It comes in on one frame, a little too large, and leaves on one frame. It stays about a second and a half, and it is rare (`toon.blood`): seen every minute, it is worth nothing.
+- A brow bends as one curve and the fold of the lid goes with the lashes (`oneCurve`). The sample moves them a piece at a time.
 - In sadness, the outer corner of the eye drops and the brow rises near the nose. In anger it is the opposite. The VRoid base barely does this: the shapes are in `acting`, in `scripts/rosto.mjs`.
 - The head lowers only a little: from above you see only hair.
-- The brow and the eyelid say almost everything. The mouth changes little, except in joy and fright.
 - The face has color: it blushes with shame, joy and affection; the shadow comes down from the forehead in anger and seriousness. These are the `blush` and `gloom` of each emotion in `poses.json`, painted in the face's `moods` image.
 - The color arrives more slowly than the gaze.
 
