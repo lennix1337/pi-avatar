@@ -70,7 +70,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
       out.push([x - (dy / l) * w * -0.25, y - (dx / l) * w * -0.25, 2.3], [x + (dy / l) * w, y - (dx / l) * w, 2.3]);
     });
     if (lip) low.forEach(([x, y], c) => { const full = (/_(Wave|Cat)$/.test(name) ? 0 : 1) * lip.high * (1 - 0.55 * smooth(0, 6, opens)) * (1 - across[c] ** 2); out.push([x * lip.wide, lerp(y, low[COLUMNS / 2][1], 0.15), 1.2], [x * lip.wide, y - full, 1.2]); });
-    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + (/_(Huge|Teeth|Skew|Yell|Cry|Gape)$/.test(name) ? 0.5 : 0)) / 1000]);
+    return out.map(([x, y, lift]) => [x / 1000, 1.3 + y / 1000, ahead(x / 1000, 1.3 + y / 1000) + (lift + (/_Skew$/.test(name) ? 1.0 : /_(Huge|Teeth|Yell|Cry|Gape)$/.test(name) ? 0.7 : 0)) / 1000]);
   };
   const pos = drawn([0, 0, 0, 0]), idx = [], sheet = (ROWS + 1) * (COLUMNS + 1);
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const i = r * (COLUMNS + 1) + c; idx.push(i, i + COLUMNS + 1, i + 1, i + 1, i + COLUMNS + 1, i + COLUMNS + 2); }
