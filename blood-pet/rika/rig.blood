@@ -211,7 +211,9 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
 pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose, dt: f32, drift: rika.V3, mut out: RigFrame) {
     if live.clip is .Some(c) {
         let pose = c.clone()
-        m.body.settle(mut pose, mut out.yields, dt)
+        // In her own size, as she was measured.
+        let ledge = if live.ledge is .Some(l) { Option<rika.stream.Ledge>.Some(rika.stream.Ledge { high: (l.high - live.root_bob_y - m.fit.1) / m.fit.0, ..l }) } else { Option<rika.stream.Ledge>.None }
+        m.body.settle(mut pose, mut out.yields, dt, ledge)
         m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
     } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
     if live.tilt != 0.0 {
@@ -281,6 +283,59 @@ priv fn placed(v: VrmVertex, skin: [f32]) -> rika.V3 {
         at = at.add(rika.M4.from(skin[o..o + 16]).point(p).scale(v.weights[c]))
     }
     at
+}
+
+/// The box of 4 cm that a place is in, of those around her.
+priv fn boxed(p: rika.V3) -> Option<(u64, u64, u64)> {
+    let (x, y, z) = (p.x / 0.04 + 15.0, p.y / 0.04, p.z / 0.04 + 15.0)
+    if x < 1.0 || y < 1.0 || z < 1.0 || x >= 29.0 || y >= 43.0 || z >= 29.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
+}
+
+/// How much of the hair that hangs under her head is in what she wears, and how deep the deepest of it is: vertex by vertex, against the cloth as
+/// it is drawn. Slow; only for the checks.
+pub fn VrmModel.hair_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec<f32>>) -> (f32, f32) {
+    m.skin_from_world(world, mut skins)
+    let chin = world[m.bones[HEAD].node.to_u64()].at().y - 0.06
+    let (side, tall) = (30u64, 44u64)
+    let first: Vec<u32> = Vec.filled(side * side * tall, rika.NONE)
+    let next: Vec<u32> = []
+    let cloth: Vec<(rika.V3, rika.V3)> = []
+    for part in m.parts {
+        if m.materials[part.material].u.kind == 3 { continue }
+        for v in part.vertices {
+            let p = placed(v, skins[part.skin])
+            if p.y > chin + 0.02 || p.y < 0.5 { continue }
+            let .Some(c) = boxed(p) else { continue }
+            let tip = v
+            for i in 0..3u64 { tip.position[i] += v.normal[i] * 0.01 }
+            let i = c.0 + side * (c.2 + side * c.1)
+            next.push(first[i])
+            first[i] = cloth.len().to_u32()
+            cloth.push((p, placed(tip, skins[part.skin]).sub(p).unit()))
+        }
+    }
+    let (all, inside, worst) = (0u64, 0u64, 0.0f32)
+    for part in m.parts {
+        if m.materials[part.material].u.kind != 3 { continue }
+        for n in 0..part.vertices.len() / 3 {
+            let p = placed(part.vertices[n * 3], skins[part.skin])
+            if p.y > chin || p.y < 0.5 { continue }
+            let .Some(c) = boxed(p) else { continue }
+            all += 1
+            let (near, deep) = (0.03f32, 0.0f32)
+            for i in 0..27u64 {
+                let k = first[c.0 + i % 3 - 1 + side * (c.2 + i / 3 % 3 - 1 + side * (c.1 + i / 9 - 1))]
+                while k != rika.NONE {
+                    let q = cloth[k.to_u64()]
+                    let far = q.0.far(p)
+                    if far < near { near = far; deep = q.0.sub(p).dot(q.1) }
+                    k = next[k.to_u64()]
+                }
+            }
+            if deep > 0.004 { inside += 1; worst = std.f32.max(worst, deep) }
+        }
+    }
+    (inside.to_f32() / std.num.max<u64>(all, 1).to_f32(), worst)
 }
 
 /// Any model stands as tall as the window was laid out for, soles on the taskbar line.
@@ -407,7 +462,7 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             pose.turns = f.turns
             pose.hips = f.hips
             let t1 = std.perf.now_ns()
-            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0)
+            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None)
             let t2 = std.perf.now_ns()
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
             let t3 = std.perf.now_ns()

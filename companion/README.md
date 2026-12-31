@@ -41,7 +41,7 @@ With `remote.games_port`, she plays by herself any game that speaks Neuro's open
 |---|---|---|
 | `name` | `Jujuba` | the character's name |
 | `user_name` | empty | what she calls the user (empty: "ele") |
-| `model` | `anthropic/claude-sonnet-5-5` | Pi's model (`provider/id`); `summarizer_model` uses another one for the summaries |
+| `model` | `anthropic/sonnet` | Pi's model. A family without a version (`sonnet`, `haiku`, `opus`; `luna`, `terra`, `sol` in `openai-codex`) opens its newest one; `summarizer_model` uses another one for the summaries |
 | `pi_command` | `pi` | Pi's executable; the account and OAuth are Pi's own, the companion never touches them |
 | `persona_path` | built in | your own persona file (`{name}` and `{user}` are replaced) |
 | `filler_after_s` | `1.2` | fills the silence ("hmm", "peraí") only if the first token takes longer than this |
@@ -71,7 +71,7 @@ Names of files are those of `blood/`; the Python program is divided in the same 
 scripts\start-companion.cmd                  # real voice (Windows default microphone and speaker)
 scripts\start-companion.cmd --text           # same pet, typed conversation
 scripts\start-companion.cmd --doctor         # checks pi, port, voice extra, microphone and speaker, without opening audio
-scripts\start-companion.cmd --no-pet --model anthropic/claude-haiku-5-5
+scripts\start-companion.cmd --no-pet --model anthropic/haiku
 ```
 
 The first time it downloads the voice dependencies (`uv sync --extra voice`) and compiles the pet; the next ones open in seconds. The pet is opened if it is not running yet and closed when the companion leaves. Audio devices, STT, TTS and echo cancelling are in `"voice": {...}` of `companion.json` (`"text_mode": true` makes `--text` the default). Without the `voice` extra only `--text` works, and plain `uv run pytest` passes all the same.
@@ -116,6 +116,6 @@ The voice tests record `user_onset_to_virtual_sink_clear_ms` and `cancel_to_dac_
 | anthropic/claude-sonnet-5-5 | 0.96 s | 1.33 s | 2.11 s | 4.94 s |
 | anthropic/claude-sonnet-4-6 | 1.13 s | 1.73 s | 2.17 s | 2.25 s |
 
-(In an earlier round, sonnet-5-5 had a p50 of 0.76 s; the network varies.) The default is `claude-sonnet-5-5`: in the transcript, haiku speaks in paragraphs and asks a question in every line; sonnet answers short and with an opinion, more human. For the lowest latency, use `anthropic/claude-haiku-5-5` in `companion.json`.
+(In an earlier round, sonnet-5-5 had a p50 of 0.76 s; the network varies.) The default is the newest sonnet: in the transcript, haiku speaks in paragraphs and asks a question in every line; sonnet answers short and with an opinion, more human. For the lowest latency, use `anthropic/haiku` in `companion.json`.
 
 Sample conversation: `docs/sample-conversation.md`.

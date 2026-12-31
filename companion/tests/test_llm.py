@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from companion.brain.llm import LLMError, PiRpcLLM
+from companion.brain.llm import DIRECT, LLMError, PiRpcLLM
 
 FAKE = str(Path(__file__).with_name("fake_pi.py"))
 
@@ -35,7 +35,7 @@ async def test_cli_args_have_no_tools_no_extensions_and_a_persona_file(tmp_path)
     argv = llm.argv()
     for flag in ("--no-tools", "--system-prompt", "--no-extensions", "--no-session", "--mode", "rpc", "--thinking", "off"):
         assert flag in argv
-    assert (tmp_path / "w" / "persona.md").read_text() == "persona"
+    assert (tmp_path / "w" / "persona.md").read_text() == f"persona\n{DIRECT}"
 
 
 async def test_provider_error_raises_llmerror(tmp_path):

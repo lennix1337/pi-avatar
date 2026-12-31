@@ -3,6 +3,8 @@ namespace cerebro
 
 priv const SPARE_S: f64 = 600.0   // no quota: for how long the fallback model serves before the first one is tried again
 priv const DOWN_S: f64 = 120.0    // the same, when the provider went down or hung
+// `off` only lowers the effort in the newest models, which cannot turn thinking off; asked like this, they did not think in 12 of 12 answers.
+priv const DIRECT: str = "Responda direto, sem pensar antes."
 priv const FIRST_S: f64 = 8.0     // without a single word by now, the provider hung: the normal is about 1 s
 
 /// Each conversation has its own Pi.
@@ -20,7 +22,7 @@ pub struct Pi {
     listening: bool = false, replies: Vec<Reply> = [], answers: Vec<(str, Option<J>)> = [], first_token: Option<f64> = .None, said: str = ""
 }
 
-fn Pi.argv(p: Pi, program: str, data: str) -> Vec<str> {
+fn Pi.argv(p: Pi, program: str) -> Vec<str> {
     let out: Vec<str> = [program.clone(), "--mode", "rpc", "--no-session"]
     if p.tools.len() == 0 { out.push("--no-tools") }
     for x in ["--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--offline", "--model"] { out.push(x.clone()) }
@@ -29,20 +31,16 @@ fn Pi.argv(p: Pi, program: str, data: str) -> Vec<str> {
     out.push(p.thinking.clone())
     out.push("--system-prompt")
     out.push("${p.folder}/persona.md")
-    if p.thinking == "off" {
-        out.push("--extension")
-        out.push("$data/brain/sem-pensar.mjs")
-    }
     for x in p.tools { out.push(x.clone()) }
     out
 }
 /// Opens the process in its own folder, with the persona there. The proof opens it here too, so that both start the same way.
-fn Pi.start(p: Pi, program: str, data: str, path: str, usual: Vec<str>) -> Child needs { World } fails { Broken } {
+fn Pi.start(p: Pi, program: str, path: str, usual: Vec<str>) -> Child needs { World } fails { Broken } {
     std.sys.Fs.make_dir_all(p.folder) ?? ()
-    std.sys.Fs.write("${p.folder}/persona.md", bytes_of(p.system).to_vec()) ?? ()
+    std.sys.Fs.write("${p.folder}/persona.md", bytes_of(if p.thinking == "off" { "${p.system}\n$DIRECT" } else { p.system.clone() }).to_vec()) ?? ()
     let env = usual.clone()
     if p.long { env.push("PI_CACHE_RETENTION=long") }
-    spawn(path, env, p.argv(program, data), p.folder, true, "${p.folder}/errors")?
+    spawn(path, env, p.argv(program), p.folder, true, "${p.folder}/errors")?
 }
 /// Why the process in `folder` ended: the last line that names an error. Its last line of all is a hint or Node's version.
 /// Once it was asked something, an error may quote his words: then only the kind of error is told.
@@ -68,7 +66,7 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         s.pis[k].clone()
     }
     if p.pid != 0 { return }
-    let child = p.start(a.cfg.pi_command, a.data, a.path, a.env) catch { e => fail Fault.Broken(e.what) }
+    let child = p.start(a.cfg.pi_command, a.path, a.env) catch { e => fail Fault.Broken(e.what) }
     locked(a, st) { mut s =>
         s.pis[k].pid = child.pid
         s.pis[k].input = child.input

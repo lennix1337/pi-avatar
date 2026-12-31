@@ -5,10 +5,10 @@ priv const PI_S: f64 = 10.0   // the real one answers in half a second to one se
 
 fn need(ok: bool, what: str) fails { Broken } { if !ok { fail Broken { what: "the proof failed: $what" } } }
 /// The process of the conversation, opened as the service opens it, with an invented persona. Asks only for its state, which calls no model.
-fn prove_pi(data: str) needs { World, std.sys.Env } fails { Broken } {
+fn prove_pi() needs { World, std.sys.Env } fails { Broken } {
     let c = Config {}
     let p = Pi { model: c.model.clone(), spare: "", in_use: c.model.clone(), system: "Você é a Zefa, uma personagem inventada.", thinking: c.thinking.clone(), timeout: PI_S, long: true, folder: "/tmp/pi-companion-${hex_name(8)}" }
-    let child = p.start(c.pi_command, data, places(), variables()) catch { e => {
+    let child = p.start(c.pi_command, places(), variables()) catch { e => {
         std.sys.Fs.remove_tree(p.folder) ?? ()
         fail e
     } }
@@ -30,8 +30,8 @@ fn prove_pi(data: str) needs { World, std.sys.Env } fails { Broken } {
     std.sys.Fs.remove_tree(p.folder) ?? ()
     need(answered, "the model process ${if quit { "quit" } else { "did not answer in ${PI_S.to_i64()} s" }}${if why.is_empty() { "" } else { ": $why" }}")?
 }
-fn prove(home: str, data: str) needs { World, std.sys.Env, std.sys.FsSys } fails { Broken } {
-    prove_pi(own_files(data)?)?
+fn prove(home: str) needs { World, std.sys.Env } fails { Broken } {
+    prove_pi()?
     let models = std.sys.Env.var_non_empty("PI_AVATAR_MODELS") ?? "$home/.cache/pi-avatar"
     need(Ort.open(std.bytes.of_str("$models/nativo/onnxruntime-1.32.0/lib/libonnxruntime.so")) != 0, "ONNX Runtime did not open")?
     // A tone that goes up and down like a vowel: it is no speech at all, and the same maths every time.

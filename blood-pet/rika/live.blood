@@ -1180,6 +1180,7 @@ pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika
     let snap = s.pet.snapshot()
     pose.tilt = snap.swing * (1.0 - s.view.mix)
     pose.floor = if s.pet.on_bed() { s.edge() } else if (snap.mode is .Land) && (snap.surface is .Taskbar) { .Some(0.0) } else { .None }
+    pose.ledge = s.stream.ledge(s.screen, s.view)
     pose.pivot = rika.v2(snap.hand.0 / s.view.k, snap.hand.1 / s.view.k + s.view.lens.floor)
     // Not a board: her legs come after her body, and she tries to keep her head up. Held by the feet, it is not them that follow.
     if pose.tilt != 0.0 || snap.trail != 0.0 {
