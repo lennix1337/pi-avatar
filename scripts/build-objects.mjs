@@ -511,8 +511,11 @@ const deck = (place, colour, edge) => [
   ["porcelain", block([0.078, 0.108, 0.017], 0.0022, (a, s) => (a === 2 && s === 1 ? place : flat(a === 2 ? colour : "cream")))],
   ...[-0.006, 0, 0.006].map((z) => [edge === "gold" ? "gold" : "silver", rod([[-0.0395, -0.0545, z], [0, -0.0547, z], [0.0395, -0.0545, z]], () => 0.0007, flat(edge), 6)]),
 ];
-/** A coin about +z. */
-const coin = (place, metal) => [...puck(0.024, 0.006, { face: place, back: flat(metal), rim: { material: metal, face: metal === "gold" ? "gold" : "silver" } }), [metal, rod(ring(0.023, 0, { steps: 32 }).map(([x, , z]) => [x, z, 0]), () => 0.0028, flat(metal), 8)]];
+/** A coin about +z, struck on both sides. */
+const coin = (place, metal) => {
+  const side = puck(0.024, 0.003, { face: place, back: flat(metal), rim: { material: metal, face: metal } });
+  return [...moved(side, [0, 0, 0.0015]), ...moved(side, [0, 0, -0.0015], [0, 180, 0]), [metal, rod(ring(0.023, 0, { steps: 32 }).map(([x, , z]) => [x, z, 0]), () => 0.0028, flat(metal), 8)]];
+};
 
 write(path.join(MODELS, "objects.glb"), {
   cup: porcelain(), blood_cup: blackCup(),
