@@ -113,11 +113,12 @@ pub fn run(l: Link, combo: str, voice: rika.audio.Link, net: rika.companion.Link
         let escapes: u32 = 0
         let talks: u32 = 0
         Sys.wait(if held || armed { 10 } else { 100 }, STOP, mut escapes, mut talks)
-        if talks > 0 && !held {
+        let connected = rika.companion.mode(net) is .Connected
+        if talks > 0 && !held && connected {
             held = true
             rika.audio.talk_down(voice)
         }
-        if held && Sys.down(key) == 0 {
+        if held && (!connected || Sys.down(key) == 0) {
             held = false
             rika.audio.talk_up(voice, net)
         }

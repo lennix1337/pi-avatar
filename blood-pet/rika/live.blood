@@ -21,6 +21,7 @@ pub const SMALL_HEAD: (f32, f32) = (110.0, 82.0)
 
 @derive(Eq)
 pub struct TrayState {
+    pub mode: rika.companion.Mode = .Disconnected
     pub paused: bool = false
     pub mic: bool = false
     pub muted: bool = false

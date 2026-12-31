@@ -18,7 +18,7 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
     let s = rika.card.CardState {}
     if c.scene == "card" {
         s.show(rika.card.CardData {
-            connected: true, board: board(SCENE), mic: .On, characters: [who("carmim", "Carmim"), who("neve", "Neve")], character: "carmim",
+            mode: .Connected, board: board(SCENE), mic: .On, characters: [who("carmim", "Carmim"), who("neve", "Neve")], character: "carmim",
             notice: .Some("Não consegui usar \"boneco\": o arquivo não é um VRM."), said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
@@ -33,7 +33,7 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
                 b = .Some(less)
             }
         }
-        s.show(rika.card.CardData { connected: true, board: b })
+        s.show(rika.card.CardData { mode: .Connected, board: b })
         if c.scene == "card-full" {
             s.open = .Some("\"a1\"")
             s.acted("\"a2\"", true, "Entregue. Ela já está cuidando disso.")

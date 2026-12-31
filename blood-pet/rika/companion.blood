@@ -77,17 +77,25 @@ pub fn Inbox.drain(mut i: Inbox) -> Vec<rika.protocol.Incoming> {
     out
 }
 
+@derive(Copy, Eq)
+pub enum Mode {
+    Standalone
+    Disconnected
+    Connected
+}
+
 /// What the network task, the UI thread and the other tasks share. `live` forks [[run]] (or [[run_replay]]).
 pub struct Link {
     priv inbox: std.sync.Mutex<Inbox>
     priv outbox: std.sync.Channel<str>
     priv standing: std.sync.Mutex<str>
+    priv enabled: std.sync.Atomic<bool>
     priv on: std.sync.Atomic<bool>
     priv over: std.sync.Atomic<bool>
 }
 
 pub fn Link.new() -> Link {
-    Link { inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
+    Link { inbox: std.sync.Mutex.new(Inbox.default()), outbox: std.sync.Channel.unbounded(), standing: std.sync.Mutex.new(""), enabled: std.sync.Atomic.new(false), on: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
 }
 
 /// The task leaves within a second.
@@ -105,7 +113,13 @@ priv fn Link.done(l: Link) -> bool { l.over.load(.Acquire) }
 /// Messages that arrived since the last call (empty without a companion).
 pub fn drain(l: Link) -> Vec<rika.protocol.Incoming> { l.inbox.with { mut i => i.drain() } }
 
+pub fn set_enabled(l: Link, enabled: bool) { l.enabled.store(enabled, .Relaxed) }
+
 pub fn connected(l: Link) -> bool { l.on.load(.Relaxed) }
+
+pub fn mode(l: Link) -> Mode {
+    if !l.enabled.load(.Relaxed) { .Standalone } else if connected(l) { .Connected } else { .Disconnected }
+}
 
 /// Queues a protocol line. A no-op without a connection.
 pub fn send(l: Link, line: str) { if connected(l) { let _ = l.outbox.try_send(line.clone()) } }
@@ -168,9 +182,12 @@ pub fn run(l: Link, addr: str, voice: rika.audio.Link, lib: rika.motion.Library,
             if l.done() { return }
             let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS })) catch { _ => continue }
             l.on.store(true, .Relaxed)
+            rika.audio.set_mode(voice, .Connected)
+            wake()
             run_session(l, fd, voice, lib, wake) catch { _ => {} }
             std.sys.Net.close_quiet(move fd)
             l.on.store(false, .Relaxed)
+            rika.audio.set_mode(voice, .Disconnected)
             // Whatever the companion was doing stops when it goes away.
             receive(l, .State { listening: false, thinking: false, speaking: false })
             receive(l, .End(""))

@@ -95,7 +95,7 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
     for c in s.characters { menu.push(.Choice { id: "who:${c.0}", label: c.1.clone(), on: c.0 == s.character }) }
     menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
-        rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }),
+        rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }).enabled(s.mode is .Connected),
         rika.tray.TrayItem.action("panel", "Abrir painel").enabled(s.panel),
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
@@ -160,8 +160,10 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             s.touch(w.lib, "hello")
         }
         if std.mem.replace(mut s.open_url, .None) is .Some(url) { open(s, url) }
+        let mode = rika.companion.mode(w.net)
         let state = rika.live.TrayState {
-            paused: s.pet.is_paused(), mic: rika.audio.mic(w.voice) is .On, muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
+            mode,
+            paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, big: s.is_big(),
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
         }
@@ -242,7 +244,7 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             s.pet.set_paused(next)
             if !next { s.pacer.reset() }
         }
-        "mic" => rika.audio.toggle_mic(w.voice)
+        "mic" => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
         "eyes" => rika.eyes.set_open(w.eyes, !rika.eyes.open(w.eyes))
         "touches" => {
             s.touches = !s.touches
@@ -362,8 +364,9 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     let now = std.perf.now_ns()
     if s.card_click is .Some(t) { if now - t >= 250_000_000 { s.toggle_card() } }
     for a in std.mem.take(mut s.acted) { card.acted(a.0, a.1, a.2.clone()) }
-    s.card.connected = rika.companion.connected(w.net)
-    s.card.mic = rika.audio.mic(w.voice)
+    let mode = rika.companion.mode(w.net)
+    s.card.mode = mode
+    s.card.mic = if mode is .Connected { rika.audio.mic(w.voice) } else { .Off }
     s.card.big = s.is_big()
     s.card.key_taken = rika.keys.taken(w.keys)
     let hands = s.hands() is .Some(_)
@@ -391,7 +394,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Big => s.set_big()
-            .Mic => rika.audio.toggle_mic(w.voice)
+            .Mic => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
             .Halt => rika.companion.halt(w.net, w.voice)
             .Open(url) => open(s, url)
             .Close => { if s.card_open { s.toggle_card() } }
@@ -490,6 +493,10 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     s.pet.set_blood(r.model.blood)
     let online = (c.companion is .Some(_)) || (c.replay is .Some(_))
     let real = (c.companion is .Some(_)) && (c.replay is .None)
+    let initial_mode: rika.companion.Mode = if real { .Disconnected } else { .Standalone }
+    rika.companion.set_enabled(w.net, real)
+    rika.audio.set_mode(w.voice, initial_mode)
+    if real { rika.audio.set_saved_mic(w.voice, rika.config.mic_open()) }
     let addr = c.companion ?? ""
     let replay = c.replay ?? ""
     let combo = rika.config.talk_key()
@@ -509,7 +516,6 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
         let pc = fork { rika.live.run_pc(w.pc, w.pc_ask, w.voice, w.eyes, w.sofa) }
         let chores = fork { rika.live.run_chores(w.chores, w.net) }
         let more = fork { rika.live.run_chores(w.chores, w.net) }
-        if real && rika.config.mic_open() { rika.audio.open_mic(w.voice, true) }
         live(c, mut s, w, mut r)
         rika.Host.visible(0)
         rika.companion.Link.stop(w.net)

@@ -32,7 +32,7 @@ const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 16.0, weight: 700.0,
 
 @derive(Eq)
 pub struct CardData {
-    pub connected: bool = false
+    pub mode: rika.companion.Mode = .Disconnected
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
     pub big: bool = false
@@ -80,6 +80,8 @@ pub struct CardState {
     dirty: bool = true
 }
 
+pub fn CardData.is_connected(d: CardData) -> bool { d.mode is .Connected }
+
 priv fn there(d: CardData, id: str) -> bool {
     if d.board is .Some(b) { for t in b.todo { if t.id == id { return true } } }
     false
@@ -89,7 +91,7 @@ pub fn CardState.show(mut s: CardState, move data: CardData) {
     let kept: Vec<(str, Act)> = []
     let all = std.mem.take(mut s.acts)
     for one in move all {
-        if there(data, one.0) && (data.connected || !(one.1 is .Sending)) { kept.push(move one) }
+        if there(data, one.0) && (data.is_connected() || !(one.1 is .Sending)) { kept.push(move one) }
     }
     s.acts = move kept
     let gone = if s.open is .Some(id) { !there(data, id) } else { false }
@@ -98,6 +100,7 @@ pub fn CardState.show(mut s: CardState, move data: CardData) {
         s.answer.clear()
         s.in_answer = false
     }
+    if !data.is_connected() { s.in_answer = false }
     s.data = move data
     s.dirty = true
 }
@@ -157,6 +160,11 @@ priv fn small_button(press: str, label: str, ink: rika.Color) -> rika.ui.El {
         .child(rika.ui.text(label).style(NAME).color(ink).wrapped(3))
 }
 
+priv fn disabled_small_button(label: str) -> rika.ui.El {
+    rika.ui.row().px(10.0).py(5.0).most_w(CARD_WIDTH - 80.0).radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+        .child(rika.ui.text(label).style(NAME).color(rika.theme.MUTED.alpha(0.75)).wrapped(3))
+}
+
 priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El {
     let open = if s.open is .Some(id) { id == todo.id } else { false }
     let item = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).border(1.0, rika.theme.WARN.alpha(if open { 0.55 } else { 0.25 }))
@@ -179,21 +187,35 @@ priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El 
 
     let more = rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0)
     if todo.next.len() > 0 { more = more.child(rika.ui.text(todo.next).style(BODY).color(rika.theme.MUTED).wrapped(8)) }
+    let connected = s.data.is_connected()
     if todo.choices.len() > 0 {
         let choices = rika.ui.row().w_full().flex_wrap().apart(6.0)
-        for k in 0..todo.choices.len() { choices = choices.child(small_button("choice:$i:$k", todo.choices[k], rika.theme.ACCENT)) }
+        for k in 0..todo.choices.len() {
+            choices = choices.child(if connected { small_button("choice:$i:$k", todo.choices[k], rika.theme.ACCENT) } else { disabled_small_button(todo.choices[k]) })
+        }
         more = more.child(choices)
     }
-    let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
-    field.hint = "Outra resposta, Enter envia"
-    field.hint_ink = rika.theme.MUTED
-    field.caret_ink = rika.theme.ACCENT
-    more = more.child(rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).child(field))
-    more = more.child(
-        rika.ui.row().w_full().apart(6.0).pt(2.0)
-            .child(small_button("feito:$i", "Já fiz", rika.theme.GOOD))
-            .child(rika.ui.el().grows())
-            .child(small_button("retirar:$i", "Retirar", rika.theme.MUTED)))
+    if connected {
+        let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
+        field.hint = "Outra resposta, Enter envia"
+        field.hint_ink = rika.theme.MUTED
+        field.caret_ink = rika.theme.ACCENT
+        more = more.child(rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).child(field))
+        more = more.child(
+            rika.ui.row().w_full().apart(6.0).pt(2.0)
+                .child(small_button("feito:$i", "Já fiz", rika.theme.GOOD))
+                .child(rika.ui.el().grows())
+                .child(small_button("retirar:$i", "Retirar", rika.theme.MUTED)))
+    } else {
+        more = more.child(
+            rika.ui.row().w_full().high(30.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+                .child(rika.ui.text("Indisponível sem conexão").style(BODY).color(rika.theme.MUTED.alpha(0.75)).truncate()))
+        more = more.child(
+            rika.ui.row().w_full().apart(6.0).pt(2.0)
+                .child(disabled_small_button("Já fiz"))
+                .child(rika.ui.el().grows())
+                .child(disabled_small_button("Retirar")))
+    }
     item.child(more)
 }
 
@@ -291,16 +313,19 @@ priv fn character_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
-priv fn view_of(s: CardState) -> rika.ui.El {
+fn view_of(s: CardState) -> rika.ui.El {
     let nothing = rika.protocol.Board {}
     let board = if s.data.board is .Some(b) { b.clone() } else { nothing }
-    let (status, light) = if !s.data.connected { ("sem conexão", rika.theme.MUTED) } else {
-        match board.state {
+    let connected = s.data.is_connected()
+    let (status, light) = match s.data.mode {
+        .Standalone => ("modo local", rika.theme.MUTED),
+        .Disconnected => ("sem conexão", rika.theme.MUTED),
+        .Connected => match board.state {
             .Trabalhando => ("trabalhando", rika.theme.ACCENT),
             .Esperando => ("esperando você", rika.theme.WARN),
             .SemSinal => ("sem sinal", rika.theme.WARN),
             .Livre => ("livre", rika.theme.MUTED),
-        }
+        },
     }
     let header = rika.ui.row().w_full().items_center().apart(8.0)
         .child(stroke("RIKA", TITLE))
@@ -321,18 +346,33 @@ priv fn view_of(s: CardState) -> rika.ui.El {
         let inside = rika.ui.col().w_full().apart(10.0)
         for one in move all { inside = inside.child(one) }
         card = card.child(rika.ui.col().w_full().scrolls("sections").child(inside))
+    } else if !connected {
+        card = card.child(rika.ui.text("Os controles do personagem continuam disponíveis offline.").style(BODY).color(rika.theme.MUTED).wrapped(2).py(6.0))
     }
-    if s.data.mic is .Failed { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.WARN)) }
-    if s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(rika.theme.WARN)) }
+    if connected && (s.data.mic is .Failed) { card = card.child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.WARN)) }
+    if connected && s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(rika.theme.WARN)) }
 
-    let on = s.data.mic is .On
-    let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
-    field.hint = if on { "Ouvindo você" } else { "Escreva para a Rika" }
-    field.hint_ink = rika.theme.MUTED
-    field.caret_ink = rika.theme.ACCENT
-    card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
-        .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.PANE).child(field))
-        .child(button("mic", .Mic, on)))
+    if connected {
+        let on = s.data.mic is .On
+        let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
+        field.hint = if on { "Ouvindo você" } else { "Escreva para a Rika" }
+        field.hint_ink = rika.theme.MUTED
+        field.caret_ink = rika.theme.ACCENT
+        card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
+            .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.PANE).child(field))
+            .child(button("mic", .Mic, on)))
+    } else {
+        let offline_copy = match s.data.mode {
+            .Standalone => "Modo local: chat e voz desativados",
+            _ => "Sem conexão com o companheiro",
+        }
+        let muted_ink = rika.theme.MUTED.alpha(0.75)
+        card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
+            .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+                .child(rika.ui.text(offline_copy).style(BODY).color(muted_ink).truncate()))
+            .child(rika.ui.row().size(32.0, 32.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+                .child(rika.ui.icon(.MicCut, 16.0).color(muted_ink))))
+    }
     rika.ui.col().w_full().h_full().padding(MARGIN).justify_end().child(card)
 }
 
@@ -418,24 +458,27 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
             5 => {
                 s.caret_since = now
-                match key {
-                    27 => asked.push(.Close)
-                    13 => {
-                        if s.in_answer {
-                            let words = s.answer.text.trim()
-                            if words.len() > 0 && s.open_index() is .Some(i) { s.act(net, i, "responder", .Some(words)) }
-                        } else { send(mut s, net) }
+                if key == 27 { asked.push(.Close) } else if s.data.is_connected() {
+                    match key {
+                        13 => {
+                            if s.in_answer {
+                                let words = s.answer.text.trim()
+                                if words.len() > 0 && s.open_index() is .Some(i) { s.act(net, i, "responder", .Some(words)) }
+                            } else { send(mut s, net) }
+                        }
+                        9 => { if s.open is .Some(_) { s.in_answer = !s.in_answer } }
+                        _ => { let _ = if s.in_answer { s.answer.key(key, a != 0, b != 0) } else { s.draft.key(key, a != 0, b != 0) } }
                     }
-                    9 => { if s.open is .Some(_) { s.in_answer = !s.in_answer } }
-                    _ => { let _ = if s.in_answer { s.answer.key(key, a != 0, b != 0) } else { s.draft.key(key, a != 0, b != 0) } }
                 }
             }
             6 => {
-                s.caret_since = now
-                let c = key.to_u32()
-                if c >= 0xD800 && c < 0xDC00 { s.half = c } else {
-                    if c >= 0xDC00 && c < 0xE000 { c = 0x10000 + ((s.half - 0xD800) << 10) + (c - 0xDC00) }
-                    s.edit(std.text.from_scalar(c))
+                if s.data.is_connected() {
+                    s.caret_since = now
+                    let c = key.to_u32()
+                    if c >= 0xD800 && c < 0xDC00 { s.half = c } else {
+                        if c >= 0xDC00 && c < 0xE000 { c = 0x10000 + ((s.half - 0xD800) << 10) + (c - 0xDC00) }
+                        s.edit(std.text.from_scalar(c))
+                    }
                 }
             }
             7 => { s.mouse = .None }
@@ -444,7 +487,7 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
             _ => {}
         }
     }
-    let shown = s.has_keys && ((now - std.num.min(now, s.caret_since)) / 530_000_000) % 2 == 0
+    let shown = s.data.is_connected() && s.has_keys && ((now - std.num.min(now, s.caret_since)) / 530_000_000) % 2 == 0
     if shown != s.caret_shown {
         s.caret_shown = shown
         s.dirty = true
@@ -465,7 +508,7 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
     match part[0] {
         "mode" => asked.push(.Big)
         "close" => asked.push(.Close)
-        "mic" => asked.push(.Mic)
+        "mic" => if s.data.is_connected() { asked.push(.Mic) }
         "halt" => asked.push(.Halt)
         "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
         "link" => { if s.data.board is .Some(b) { if i < b.links.len() { asked.push(.Open(b.links[i].url.clone())) } } }
