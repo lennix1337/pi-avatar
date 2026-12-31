@@ -104,7 +104,8 @@ const { face, targetNames, rim: eyeRim } = shapeFace(B, FACE);
     if (!ear(i)) return q;
     const pull = 0.82 * clamp((abs(q[0]) - reach + 0.030) / 0.018) * smooth(lerp(low, high, 0.3), lerp(low, high, 1.02), q[1]) ** 1.6;
     if (pull > 0.12) pointed.add(i);
-    const tip = [sign(q[0]) * (reach + 0.046), high + 0.016, -0.040];
+    // It points back along her hair, as in the sheets: pointed outwards it is a thorn when she is seen from the front.
+    const tip = [sign(q[0]) * (reach + 0.018), high + 0.018, -0.066];
     return q.map((x, k) => lerp(x, tip[k], pull));
   });
   // The official ear is a shell without a back: the pointed part gets one, just inside it.

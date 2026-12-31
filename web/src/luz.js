@@ -14,7 +14,7 @@ const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`)
 const LINHA = `vec3 rumo = normalize(mvPosition.xyz); float vem = 0.;
   #ifdef OUTLINE
     mvPosition.xyz += normalize(normalMatrix * objectNormal) * max(outlineWidthFactor, 1.1 * ponto * gl_Position.w / projectionMatrix[1].y);
-    gl_Position = projectionMatrix * mvPosition; vem = FEITO == FACE ? .012 : ATRAS;
+    gl_Position = projectionMatrix * mvPosition; vem = FEITO == FACE ? .022 : ATRAS;
   #elif defined(ATRAVES)
     vem = -.035;
   #else
