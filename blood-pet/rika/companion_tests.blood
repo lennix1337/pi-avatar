@@ -109,7 +109,7 @@ test "manual reconnect wakes retry sleep immediately" {
             if failed {
                 if (try std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { reuse_addr: true })).ok() is .Some(listener) {
                     let started = std.perf.now_ns()
-                    reconnect(l)
+                    retry(l)
                     if (try std.sys.Net.accept(listener)).ok() is .Some(peer) {
                         let ok = wait_until(1000, { => status(l).connected })
                         let elapsed_ns = std.perf.now_ns() - started

@@ -151,6 +151,7 @@ pub struct State {
     pub card: rika.card.CardData
     pub card_dirty: bool
     pub card_open: bool
+    pub card_open_settings: bool
     pub card_shown: bool
     pub card_at: Option<CardPlace>
     /// What came of his decisions, for the card.
@@ -366,7 +367,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
-        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed),
     }

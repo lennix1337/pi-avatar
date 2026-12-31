@@ -34,7 +34,7 @@ pub enum Align { Start, Center, End }
 
 /// The strokes of the marks, in a square of 16.
 @derive(Copy, Eq)
-pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Big, Small, Down, Up, Cross }
+pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Big, Small, Down, Up, Cross, Gear }
 
 @derive(Copy, Eq)
 pub enum Kind { Box, Text, Icon, Input }
@@ -254,14 +254,15 @@ fn put(mut p: Page, mut e: El, x: f32, y: f32, w: f32, h: f32, seen: f32, scroll
         .Icon => { p.marks.push(.Icon { x, y, size: w, icon: e.icon, ink: dim(e.ink, k) }) }
         .Input => {
             let hand = e.font.size * 1.25
-            let at = Paint.caret(std.bytes.of_str(e.words), e.caret, e.font.size, e.font.weight)
+            let weight = if e.font.mono { e.font.weight + 1000.0 } else { e.font.weight }
+            let at = Paint.caret(std.bytes.of_str(e.words), e.caret, e.font.size, weight)
             // Long words move under it so that where he types is always in sight.
             let away = std.f32.max(at - iw + 2.0, 0.0)
             p.spots[p.spots.len() - 1].over = ix - away
             p.marks.push(.Clip { x: ix - 1.0, y: iy, w: iw + 1.0, h: ih })
             if e.words.len() == 0 && e.hint.len() > 0 { p.marks.push(.Words { x: ix, y: iy, w: iw, words: e.hint.clone(), font: e.font, wrap: false, lines: 1, ink: dim(e.hint_ink, k) }) }
             if e.focused && e.caret != e.from {
-                let other = Paint.caret(std.bytes.of_str(e.words), e.from, e.font.size, e.font.weight)
+                let other = Paint.caret(std.bytes.of_str(e.words), e.from, e.font.size, weight)
                 p.marks.push(.Box { x: ix - away + std.f32.min(at, other), y: iy, w: std.f32.abs(at - other), h: hand, round: 2.0, fill: dim(e.caret_ink, k * 0.3), edge: 0.0, line: NOTHING })
             }
             if e.words.len() > 0 { p.marks.push(.Words { x: ix - away, y: iy, w: 1000000.0, words: e.words.clone(), font: e.font, wrap: false, lines: 0, ink: dim(e.ink, k) }) }
@@ -456,6 +457,23 @@ priv fn strokes(x: f32, y: f32, k: f32, icon: Icon, ink: rika.Color) needs { Pai
         .Cross => {
             stroke(x, y, k, 1.8, ink, [3.5, 3.5, 12.5, 12.5])
             stroke(x, y, k, 1.8, ink, [12.5, 3.5, 3.5, 12.5])
+        }
+        .Gear => {
+            let inner: Vec<f32> = []
+            let outer: Vec<f32> = []
+            for i in 0..17 {
+                let (s, c) = std.f32.sin_cos(2.0 * std.f32.PI * i.to_f32() / 16.0)
+                inner.push(8.0 + 2.2 * c)
+                inner.push(8.0 + 2.2 * s)
+                outer.push(8.0 + 4.7 * c)
+                outer.push(8.0 + 4.7 * s)
+            }
+            stroke(x, y, k, 1.3, ink, inner)
+            stroke(x, y, k, 1.4, ink, outer)
+            for i in 0..8 {
+                let (s, c) = std.f32.sin_cos(std.f32.PI * i.to_f32() / 4.0)
+                stroke(x, y, k, 1.5, ink, [8.0 + 4.7 * c, 8.0 + 4.7 * s, 8.0 + 6.7 * c, 8.0 + 6.7 * s])
+            }
         }
         .Volume | .VolumeOff => {
             stroke(x, y, k, 1.4, ink, [2.5, 6.0, 5.2, 6.0, 8.5, 3.2, 8.5, 12.8, 5.2, 10.0, 2.5, 10.0, 2.5, 6.0])

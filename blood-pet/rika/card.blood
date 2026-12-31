@@ -10,9 +10,11 @@ const MARGIN: f32 = 12.0
 const AGENTS_SHOWN: u64 = 4
 const FIELD: str = "field"
 const ANSWER: str = "answer"
+const SERVER: str = "server"
 const VOLUME: str = "vol"
 
 /// What he asked for on it; the pet answers.
+@derive(Eq)
 pub enum Ask {
     Character(str)
     Remove(str)
@@ -32,11 +34,15 @@ pub enum Ask {
     Reconnect
     Open(str)
     Close
+    RecordingKey(bool)
+    SetTalkKey(str)
+    SetCompanion(str)
 }
 
 const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 700.0, mono: true }
 const LABEL: rika.ui.TextStyle = rika.ui.TextStyle { size: 10.5, weight: 700.0, mono: true }
 const BODY: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 400.0 }
+const MONO_BODY: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.0, weight: 500.0, mono: true }
 const NAME: rika.ui.TextStyle = rika.ui.TextStyle { size: 12.5, weight: 600.0 }
 const SMALL: rika.ui.TextStyle = rika.ui.TextStyle { size: 11.5, weight: 500.0 }
 const FIGURE: rika.ui.TextStyle = rika.ui.TextStyle { size: 16.0, weight: 700.0, mono: true }
@@ -78,10 +84,20 @@ pub struct CardData {
     pub notice: Option<str> = .None
     /// The talk key belongs to another program.
     pub key_taken: bool = false
+    /// Active push-to-talk shortcut (stored format, e.g. `"Ctrl+Alt+R"`).
+    pub talk_key: str = rika.config.DEFAULT_TALK_KEY
+    /// Active companion `host:port` address.
+    pub companion: str = rika.config.DEFAULT_COMPANION
+    /// Sequence number of the last hotkey rebind applied by `rika.keys`.
+    pub key_seq: u64 = 0
     /// Her last words, and his since then.
     pub said: str = ""
     pub heard: Option<str> = .None
 }
+
+/// Which text input currently receives typed keys.
+@derive(Copy, Eq)
+pub enum Focus { Draft, Answer, Server }
 
 /// What came of a decision he took here, until the board drops the item.
 pub enum Act {
@@ -104,8 +120,22 @@ pub struct CardState {
     pub choosing_trick: bool = false
     /// The collapsible audio drawer is open (collapsed by default).
     pub audio_open: bool = false
-    /// The keys go to his answer, not to the line that talks to her.
-    in_answer: bool = false
+    /// The in-card settings drawer is expanded.
+    pub settings_open: bool = false
+    /// Capturing a new push-to-talk key combination.
+    pub recording_key: bool = false
+    /// Inline confirmation or validation message for the hotkey field.
+    pub key_feedback: Option<(bool, str)> = .None
+    awaiting_key_seq: bool = false
+    seen_key_seq: u64 = 0
+    /// Editable companion `host:port` address inside settings.
+    pub companion_input: rika.ui.TextEdit = rika.ui.TextEdit {}
+    synced_companion: str = ""
+    /// Inline validation error for the companion server field.
+    pub server_error: Option<str> = .None
+    pub server_reconnecting: bool = false
+    /// Which text field receives keys.
+    pub focus: Focus = .Draft
     scroll: f32 = 0.0
     /// Where it was shown.
     pub at: Option<rika.live.CardPlace> = .None
@@ -139,13 +169,56 @@ pub fn CardState.show(mut s: CardState, move data: CardData) {
     if gone {
         s.open = .None
         s.answer.clear()
-        s.in_answer = false
+        if s.focus is .Answer { s.focus = .Draft }
     }
-    if !data.is_connected() { s.in_answer = false }
+    if data.companion != s.synced_companion {
+        s.synced_companion = data.companion.clone()
+        if !(s.focus is .Server) {
+            s.companion_input.text = data.companion.clone()
+            s.companion_input.caret = s.companion_input.text.len()
+            s.companion_input.from = s.companion_input.caret
+        }
+    }
+    if data.is_connected() || (data.last_error is .Some(_)) { s.server_reconnecting = false }
+    if s.awaiting_key_seq && data.key_seq != s.seen_key_seq {
+        s.awaiting_key_seq = false
+        s.seen_key_seq = data.key_seq
+        s.key_feedback = if data.key_taken { .None } else { .Some((true, "Atalho ativo.")) }
+    }
+    if !data.is_connected() && (s.focus is .Answer) { s.focus = .Draft }
     if data.import_feedback != s.data.import_feedback && (data.import_feedback is .Some(_)) { s.choosing = true }
     if data.mode is .Disconnected && (data.heard is .None) && data.queued > 0 { data.heard = s.data.heard.clone() }
     s.data = move data
     s.dirty = true
+}
+
+/// Expands the in-card settings drawer, optionally focusing the push-to-talk hotkey recorder.
+pub fn CardState.open_settings(mut s: CardState, start_recording: bool) -> Vec<Ask> {
+    let asked: Vec<Ask> = []
+    s.settings_open = true
+    s.scroll = 0.0
+    s.has_keys = true
+    s.dirty = true
+    if s.companion_input.text.len() == 0 && s.data.companion.len() > 0 {
+        s.companion_input.text = s.data.companion.clone()
+        s.companion_input.caret = s.companion_input.text.len()
+        s.companion_input.from = s.companion_input.caret
+        s.synced_companion = s.data.companion.clone()
+    }
+    if start_recording && !s.recording_key {
+        s.recording_key = true
+        s.key_feedback = .None
+        asked.push(.RecordingKey(true))
+    }
+    asked
+}
+
+/// Stops hotkey recording if active. Returns whether it was recording.
+pub fn CardState.cancel_recording(mut s: CardState) -> bool {
+    if !s.recording_key { return false }
+    s.recording_key = false
+    s.dirty = true
+    true
 }
 
 pub fn CardState.acted(mut s: CardState, id: str, ok: bool, move text: str) {
@@ -163,7 +236,7 @@ priv fn CardState.put_act(mut s: CardState, id: str, move act: Act) {
     s.acts.push((id.clone(), move act))
 }
 
-priv fn act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
+priv fn CardState.act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
     let id = ""
     if s.data.board is .Some(b) {
         if i >= b.todo.len() { return }
@@ -184,6 +257,11 @@ priv fn send(mut s: CardState, net: rika.companion.Link) {
     s.data.heard = .Some(words)
     s.data.queued = rika.companion.status(net).queued
     s.draft.clear()
+}
+
+priv fn header_button(press: str, image: rika.ui.Icon, on: bool) -> rika.ui.El {
+    rika.ui.row().size(28.0, 28.0).center().radius(if on { -rika.theme.BRUSH } else { 2.0 }).filled(if on { rika.theme.BLOOD } else { rika.theme.LINE }).over(if on { rika.theme.BLOOD } else { rika.theme.PANE }).on_press(press)
+        .child(rika.ui.icon(image, 15.0).color(if on { rika.theme.BACK } else { rika.theme.ACCENT }))
 }
 
 priv fn button(press: str, image: rika.ui.Icon, on: bool) -> rika.ui.El {
@@ -242,7 +320,7 @@ priv fn todo_item(s: CardState, i: u64, todo: rika.protocol.Todo) -> rika.ui.El 
         more = more.child(choices)
     }
     if connected {
-        let field = rika.ui.input(s.answer, ANSWER, s.has_keys && s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
+        let field = rika.ui.input(s.answer, ANSWER, s.has_keys && !s.recording_key && (s.focus is .Answer), s.caret_shown).grows().style(BODY).color(rika.theme.INK)
         field.hint = "Outra resposta, Enter envia"
         field.hint_ink = rika.theme.MUTED
         field.caret_ink = rika.theme.ACCENT
@@ -450,6 +528,65 @@ priv fn trick_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
+/// In-card settings drawer: push-to-talk hotkey capture and companion server address.
+priv fn settings_section(s: CardState) -> rika.ui.El {
+    let drawer = block().apart(10.0).border(1.0, rika.theme.LINE)
+
+    let hotkey = rika.ui.col().w_full().apart(6.0).child(heading("ATALHO DE FALAR"))
+    if s.data.key_taken {
+        hotkey = hotkey.child(
+            rika.ui.row().w_full().px(8.0).py(6.0).apart(6.0).items_center().radius(3.0).filled(rika.theme.WARN.alpha(0.12)).border(1.0, rika.theme.WARN.alpha(0.6))
+                .child(rika.ui.icon(.Warn, 14.0).color(rika.theme.WARN))
+                .child(rika.ui.text("O atalho de falar já é de outro programa.").style(SMALL).color(rika.theme.WARN).grows().wrapped(2)))
+    }
+    let combo_text = if s.recording_key { "Aguardando tecla…" } else { rika.keys.display_combo(s.data.talk_key) }
+    let combo_ink = if s.recording_key { rika.theme.MUTED } else { rika.theme.INK }
+    let record_label = if s.recording_key { "Pressione…" } else { "Gravar" }
+    let record_pill = rika.ui.row().px(10.0).py(4.0).center().radius(10.0).filled(rika.theme.BLOOD).over(rika.theme.ACCENT).on_press("hotkey-record")
+        .child(rika.ui.text(record_label).style(SMALL).color(rika.theme.INK))
+    hotkey = hotkey.child(
+        rika.ui.row().w_full().px(10.0).py(5.0).apart(8.0).items_center().radius(3.0).filled(rika.theme.BACK).border(1.0, if s.recording_key { rika.theme.ACCENT } else { rika.theme.BLOOD }).on_press("hotkey-record")
+            .child(rika.ui.text(combo_text).style(MONO_BODY).color(combo_ink).truncate().grows())
+            .child(record_pill))
+    if s.key_feedback is .Some(fb) {
+        hotkey = hotkey.child(rika.ui.text(fb.1).style(SMALL).color(if fb.0 { rika.theme.GOOD } else { rika.theme.BAD }).wrapped(3))
+    } else if s.recording_key {
+        hotkey = hotkey.child(rika.ui.text("Pressione modificador + tecla, ou Esc para cancelar.").style(SMALL).color(rika.theme.MUTED).wrapped(2))
+    }
+    drawer = drawer.child(hotkey)
+
+    drawer = drawer.child(rika.ui.el().w_full().high(1.0).filled(rika.theme.LINE))
+
+    let server = rika.ui.col().w_full().apart(6.0).child(heading("SERVIDOR DO COMPANION"))
+    let server_focused = s.has_keys && !s.recording_key && (s.focus is .Server)
+    let input = rika.ui.input(s.companion_input, SERVER, server_focused, s.caret_shown).grows().style(MONO_BODY).color(rika.theme.INK)
+    input.hint = rika.config.DEFAULT_COMPANION
+    input.hint_ink = rika.theme.MUTED
+    input.caret_ink = rika.theme.ACCENT
+    let save_btn = rika.ui.row().high(30.0).px(10.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("save-server")
+        .child(rika.ui.text("Salvar").style(NAME).color(rika.theme.INK))
+    server = server.child(
+        rika.ui.row().w_full().apart(6.0).items_center()
+            .child(rika.ui.row().grows().high(30.0).px(8.0).items_center().radius(2.0).filled(rika.theme.BACK).border(1.0, if server_focused { rika.theme.BLOOD } else { rika.theme.LINE }).child(input))
+            .child(save_btn))
+    if s.server_error is .Some(err) {
+        server = server.child(rika.ui.text(err).style(SMALL).color(rika.theme.BAD).wrapped(2))
+    } else {
+        let (dot_ink, label) = if s.data.connected { (rika.theme.GOOD, "Conectado") } else if s.server_reconnecting { (rika.theme.WARN, "Reconectando…") } else { (rika.theme.MUTED, "Desconectado") }
+        server = server.child(
+            rika.ui.row().w_full().apart(6.0).items_center()
+                .child(rika.ui.el().size(6.0, 6.0).radius(3.0).filled(dot_ink))
+                .child(rika.ui.text(label).style(SMALL).color(dot_ink)))
+    }
+    drawer = drawer.child(server)
+
+    drawer = drawer.child(
+        rika.ui.row().w_full().pt(2.0)
+            .child(rika.ui.row().px(6.0).py(3.0).radius(2.0).over(rika.theme.LINE).on_press("settings-reset")
+                .child(rika.ui.text("Restaurar padrão").style(SMALL).color(rika.theme.MUTED))))
+    drawer
+}
+
 priv fn device_chip(press: str, label: str, active: bool) -> rika.ui.El {
     let chip = rika.ui.row().px(8.0).py(4.0).most_w(CARD_WIDTH - 64.0).radius(2.0)
         .filled(if active { rika.theme.WARN.alpha(0.14) } else { rika.theme.LINE })
@@ -539,13 +676,16 @@ fn view_of(s: CardState) -> rika.ui.El {
             .Livre => ("livre", rika.theme.MUTED),
         },
     }
-    let header = rika.ui.row().w_full().items_center().apart(8.0)
+    let actions = rika.ui.row().items_center().apart(4.0)
+        .child(header_button("mode", if s.data.big { .Small } else { .Big }, false))
+    if board.panel.len() > 0 { actions = actions.child(header_button("panel", .Panel, false)) }
+    actions = actions.child(header_button("settings", .Gear, s.settings_open))
+        .child(header_button("close", .Cross, false))
+    let header = rika.ui.row().w_full().items_center().apart(6.0)
         .child(stroke("RIKA", TITLE))
         .child(rika.ui.el().size(7.0, 7.0).radius(3.5).filled(light))
-        .child(rika.ui.text(status).style(BODY).color(rika.theme.MUTED).grows())
-        .child(button("mode", if s.data.big { .Small } else { .Big }, false))
-    if board.panel.len() > 0 { header = header.child(button("panel", .Panel, false)) }
-    header = header.child(button("close", .Cross, false))
+        .child(rika.ui.text(status).style(BODY).color(rika.theme.MUTED).truncate().grows())
+        .child(actions)
 
     let card = rika.ui.col().w_full().most_h(CARD_HEIGHT - 2.0 * MARGIN).gives().padding(14.0).apart(10.0).radius(4.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
         .shadow(3.0, 10.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
@@ -569,7 +709,9 @@ fn view_of(s: CardState) -> rika.ui.El {
     if s.data.outfits.len() > 0 { card = card.child(outfit_section(s)) }
     if s.data.characters.len() > 0 || s.data.outfits.len() > 0 { card = card.child(trick_section(s)) }
     card = card.child(audio_section(s))
-    let all = sections(s, board)
+    let all: Vec<rika.ui.El> = []
+    if s.settings_open { all.push(settings_section(s)) }
+    for one in move sections(s, board) { all.push(one) }
     if all.len() > 0 {
         let inside = rika.ui.col().w_full().apart(10.0)
         for one in move all { inside = inside.child(one) }
@@ -582,7 +724,7 @@ fn view_of(s: CardState) -> rika.ui.El {
 
     if !(s.data.mode is .Standalone) {
         let on = s.data.mic is .On
-        let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
+        let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.recording_key && (s.focus is .Draft), s.caret_shown).grows().style(BODY).color(rika.theme.INK)
         field.hint = if on { "Ouvindo você" } else if !connected { "Sem conexão, Enter envia ao reconectar" } else { "Escreva para a Rika" }
         field.hint_ink = rika.theme.MUTED
         field.caret_ink = rika.theme.ACCENT
@@ -592,10 +734,7 @@ fn view_of(s: CardState) -> rika.ui.El {
             .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.PANE).child(field))
             .child(if connected { button("mic", .Mic, on) } else { disabled_mic }))
     } else {
-        let offline_copy = match s.data.mode {
-            .Standalone => "Modo local: chat e voz desativados",
-            _ => "Sem conexão com o companheiro",
-        }
+        let offline_copy = "Modo local: chat e voz desativados"
         let muted_ink = rika.theme.MUTED.alpha(0.75)
         card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
             .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
@@ -622,7 +761,7 @@ pub fn CardState.draw(mut s: CardState, height: f32, scale: f32) -> bool needs {
 /// On his click on her the keys go to the field he will type in.
 pub fn CardState.opened(mut s: CardState) {
     s.has_keys = true
-    s.in_answer = false
+    s.focus = .Draft
     s.dirty = true
     s.mouse = .None
 }
@@ -645,7 +784,92 @@ priv fn CardState.volume_at(s: CardState, x: f32) -> Option<f32> {
 
 priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
 
-priv fn CardState.edit(mut s: CardState, words: str) { if s.in_answer { s.answer.insert(words) } else { s.draft.insert(words) } }
+priv fn CardState.can_edit(s: CardState) -> bool {
+    match s.focus {
+        .Server => s.settings_open,
+        .Draft => !(s.data.mode is .Standalone),
+        .Answer => s.data.is_connected(),
+    }
+}
+
+priv fn CardState.edit(mut s: CardState, words: str) {
+    match s.focus {
+        .Draft => s.draft.insert(words)
+        .Answer => s.answer.insert(words)
+        .Server => {
+            s.companion_input.insert(words)
+            s.server_error = .None
+        }
+    }
+}
+
+priv fn CardState.place_for(s: CardState, from: f32) -> u64 needs { rika.ui.Paint } {
+    match s.focus {
+        .Draft => rika.ui.Paint.place(std.bytes.of_str(s.draft.text), from, BODY.size, BODY.weight)
+        .Answer => rika.ui.Paint.place(std.bytes.of_str(s.answer.text), from, BODY.size, BODY.weight)
+        .Server => rika.ui.Paint.place(std.bytes.of_str(s.companion_input.text), from, MONO_BODY.size, MONO_BODY.weight + 1000.0)
+    }
+}
+
+priv fn CardState.set_caret(mut s: CardState, place: u64, keep_selection: bool) {
+    match s.focus {
+        .Draft => { s.draft.caret = place; if !keep_selection { s.draft.from = place } }
+        .Answer => { s.answer.caret = place; if !keep_selection { s.answer.from = place } }
+        .Server => { s.companion_input.caret = place; if !keep_selection { s.companion_input.from = place } }
+    }
+}
+
+/// Validates and saves the companion server address input.
+pub fn CardState.save_server(mut s: CardState, mut asked: Vec<Ask>) {
+    match rika.companion.validate_addr(s.companion_input.text) {
+        .Ok(valid) => {
+            s.server_error = .None
+            s.server_reconnecting = true
+            s.companion_input.text = valid.clone()
+            s.companion_input.caret = valid.len()
+            s.companion_input.from = valid.len()
+            s.synced_companion = valid.clone()
+            s.data.companion = valid.clone()
+            asked.push(.SetCompanion(valid))
+        }
+        .Err(msg) => { s.server_error = .Some(msg) }
+    }
+}
+
+/// Handles a key-down event while live push-to-talk hotkey recording is active.
+pub fn CardState.handle_recording_key(mut s: CardState, key: i32, mods: i32, mut asked: Vec<Ask>) {
+    if key == 27 {
+        s.recording_key = false
+        s.key_feedback = .None
+        asked.push(.RecordingKey(false))
+        return
+    }
+    let vk = if key >= 0 { key.to_u32() } else { 0u32 }
+    if rika.keys.is_modifier_vk(vk) { return }
+    let m = if mods >= 0 { mods.to_u32() } else { 0u32 }
+    match rika.keys.format_combo(m, vk) {
+        .Some(combo) => {
+            s.recording_key = false
+            s.key_feedback = .None
+            s.awaiting_key_seq = true
+            s.seen_key_seq = s.data.key_seq
+            s.data.talk_key = combo.clone()
+            asked.push(.SetTalkKey(combo))
+            asked.push(.RecordingKey(false))
+        }
+        .None => { s.key_feedback = .Some((false, "Use Ctrl, Alt, Shift ou Win com A–Z, 0–9, F1–F24 ou Espaço.")) }
+    }
+}
+
+priv fn CardState.cycle_focus(mut s: CardState) {
+    let has_answer = s.open is .Some(_)
+    let has_server = s.settings_open
+    s.focus = match s.focus {
+        .Draft => if has_server { .Server } else if has_answer { .Answer } else { .Draft }
+        .Server => if has_answer { .Answer } else { .Draft }
+        .Answer => .Draft
+    }
+}
 
 /// What he did on it since the last frame. `scale` is of its monitor; `now` in nanoseconds.
 pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, now: u64) -> Vec<Ask> needs { rika.ui.Paint } {
@@ -663,12 +887,10 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 if s.under(x, y) is .Some(at) {
                     s.pressed = s.spots[at].press.clone()
                     if s.spots[at].input {
-                        s.in_answer = s.pressed == ANSWER
-                        let from = x - s.spots[at].over
-                        let words = if s.in_answer { s.answer.text.clone() } else { s.draft.text.clone() }
-                        let place = rika.ui.Paint.place(std.bytes.of_str(words), from, BODY.size, BODY.weight)
-                        if s.in_answer { s.answer.caret = place } else { s.draft.caret = place }
-                        if key == 0 { if s.in_answer { s.answer.from = place } else { s.draft.from = place } }
+                        if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+                        s.focus = if s.pressed == ANSWER { .Answer } else if s.pressed == SERVER { .Server } else { .Draft }
+                        let place = s.place_for(x - s.spots[at].over)
+                        s.set_caret(place, key != 0)
                     } else if s.pressed == VOLUME {
                         if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
                     }
@@ -681,12 +903,11 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 let _ = rika.ui.Paint.card_cursor(which)
                 if key != 0 && s.pressed == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
-                } else if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER) {
+                } else if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER || s.pressed == SERVER) {
                     for p in s.spots {
                         if p.press != s.pressed { continue }
-                        let words = if s.in_answer { s.answer.text.clone() } else { s.draft.text.clone() }
-                        let place = rika.ui.Paint.place(std.bytes.of_str(words), x - p.over, BODY.size, BODY.weight)
-                        if s.in_answer { s.answer.caret = place } else { s.draft.caret = place }
+                        let place = s.place_for(x - p.over)
+                        s.set_caret(place, true)
                     }
                 }
             }
@@ -696,26 +917,50 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 s.pressed = ""
                 if was == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, true)) }
-                } else if on == was { press(mut s, net, on, mut asked) }
+                } else if on == was { s.press(net, on, mut asked) }
             }
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
             5 => {
                 s.caret_since = now
-                if key == 27 { asked.push(.Close) } else if !(s.data.mode is .Standalone) {
+                if s.recording_key {
+                    // Ignore auto-repeat while holding a key down during shortcut capture.
+                    if b == 0 { s.handle_recording_key(key, a, mut asked) }
+                } else {
+                    let alt = (a & 1) != 0
+                    let ctrl = (a & 2) != 0
+                    let shift = (a & 4) != 0
+                    let win = (a & 8) != 0
                     match key {
+                        27 => asked.push(.Close)
                         13 => {
-                            if s.in_answer {
-                                let words = s.answer.text.trim()
-                                if words.len() > 0 && s.open_index() is .Some(i) { s.act(net, i, "responder", .Some(words)) }
-                            } else { send(mut s, net) }
+                            match s.focus {
+                                .Answer => {
+                                    let words = s.answer.text.trim()
+                                    if words.len() > 0 && s.open_index() is .Some(idx) { s.act(net, idx, "responder", .Some(words)) }
+                                }
+                                .Server => s.save_server(mut asked)
+                                .Draft => if !(s.data.mode is .Standalone) { send(mut s, net) }
+                            }
                         }
-                        9 => { if s.data.is_connected() && (s.open is .Some(_)) { s.in_answer = !s.in_answer } }
-                        _ => { let _ = if s.in_answer { s.answer.key(key, a != 0, b != 0) } else { s.draft.key(key, a != 0, b != 0) } }
+                        9 => s.cycle_focus()
+                        _ => {
+                            if !alt && !win && s.can_edit() {
+                                let _ = match s.focus {
+                                    .Answer => s.answer.key(key, shift, ctrl)
+                                    .Server => {
+                                        let used = s.companion_input.key(key, shift, ctrl)
+                                        if used { s.server_error = .None }
+                                        used
+                                    }
+                                    .Draft => s.draft.key(key, shift, ctrl)
+                                }
+                            }
+                        }
                     }
                 }
             }
             6 => {
-                if s.data.is_connected() {
+                if !s.recording_key && s.can_edit() {
                     s.caret_since = now
                     let c = key.to_u32()
                     if c >= 0xD800 && c < 0xDC00 { s.half = c } else {
@@ -725,12 +970,18 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 }
             }
             7 => { s.mouse = .None }
-            8 => { s.has_keys = false }
-            9 => asked.push(.Close)
+            8 => {
+                s.has_keys = false
+                if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+            }
+            9 => {
+                if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+                asked.push(.Close)
+            }
             _ => {}
         }
     }
-    let shown = s.data.is_connected() && s.has_keys && ((now - std.num.min(now, s.caret_since)) / 530_000_000) % 2 == 0
+    let shown = s.has_keys && !s.recording_key && s.can_edit() && ((now - std.num.min(now, s.caret_since)) / 530_000_000) % 2 == 0
     if shown != s.caret_shown {
         s.caret_shown = shown
         s.dirty = true
@@ -745,12 +996,72 @@ priv fn CardState.open_index(s: CardState) -> Option<u64> {
     .None
 }
 
-priv fn press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: Vec<Ask>) {
+/// Handles settings-related clicks (`settings`, `settings-hotkey`, `hotkey-record`, `save-server`, `settings-reset`).
+/// Returns `true` if `what` was handled.
+pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>) -> bool {
+    match what {
+        "settings" => {
+            if s.settings_open {
+                s.settings_open = false
+                if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+                if s.focus is .Server { s.focus = .Draft }
+            } else {
+                for a in move s.open_settings(false) { asked.push(a) }
+            }
+            true
+        }
+        "settings-hotkey" => {
+            for a in move s.open_settings(true) { asked.push(a) }
+            true
+        }
+        "hotkey-record" => {
+            if s.recording_key {
+                s.recording_key = false
+                s.key_feedback = .None
+                asked.push(.RecordingKey(false))
+            } else {
+                s.recording_key = true
+                s.key_feedback = .None
+                asked.push(.RecordingKey(true))
+            }
+            true
+        }
+        "save-server" => {
+            s.save_server(mut asked)
+            true
+        }
+        "settings-reset" => {
+            if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+            s.key_feedback = .None
+            s.awaiting_key_seq = true
+            s.seen_key_seq = s.data.key_seq
+            s.data.talk_key = rika.config.DEFAULT_TALK_KEY
+            s.server_error = .None
+            s.server_reconnecting = true
+            s.companion_input.text = rika.config.DEFAULT_COMPANION
+            s.companion_input.caret = s.companion_input.text.len()
+            s.companion_input.from = s.companion_input.caret
+            s.synced_companion = rika.config.DEFAULT_COMPANION
+            s.data.companion = rika.config.DEFAULT_COMPANION
+            asked.push(.SetTalkKey(rika.config.DEFAULT_TALK_KEY))
+            asked.push(.SetCompanion(rika.config.DEFAULT_COMPANION))
+            true
+        }
+        _ => false
+    }
+}
+
+/// Handles a click on a named interactive element inside the card.
+pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: Vec<Ask>) {
+    if s.press_settings(what, mut asked) { return }
     let part: Vec<str> = [p.clone() for p in what.split(":")]
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
         "mode" => asked.push(.Big)
-        "close" => asked.push(.Close)
+        "close" => {
+            if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+            asked.push(.Close)
+        }
         "mic" => if s.data.is_connected() { asked.push(.Mic) }
         "halt" => asked.push(.Halt)
         "reconnect" => asked.push(.Reconnect)
@@ -786,15 +1097,15 @@ priv fn press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: 
             let same = if s.open is .Some(o) { o == id } else { false }
             s.open = if same { .None } else { .Some(id) }
             s.answer.clear()
-            s.in_answer = false
+            if s.focus is .Answer { s.focus = .Draft }
         }
         "choice" => {
             let words = ""
             if s.data.board is .Some(b) { let k = number(part[2]); if i < b.todo.len() && k < b.todo[i].choices.len() { words = b.todo[i].choices[k].clone() } }
-            act(mut s, net, i, "responder", .Some(words))
+            s.act(net, i, "responder", .Some(words))
         }
-        "feito" => act(mut s, net, i, "feito", .None)
-        "retirar" => act(mut s, net, i, "retirar", .None)
+        "feito" => s.act(net, i, "feito", .None)
+        "retirar" => s.act(net, i, "retirar", .None)
         _ => {}
     }
 }

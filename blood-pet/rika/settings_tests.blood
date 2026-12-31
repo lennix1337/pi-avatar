@@ -1,0 +1,135 @@
+namespace rika.settings_tests
+
+test "hotkey format, parse, and display round-trip" {
+    assert rika.keys.is_modifier_vk(0x10)
+    assert rika.keys.is_modifier_vk(0x11)
+    assert rika.keys.is_modifier_vk(0x12)
+    assert rika.keys.is_modifier_vk(0x5b)
+    assert !rika.keys.is_modifier_vk(0x52)
+
+    let combo = rika.keys.format_combo(rika.keys.MOD_CONTROL | rika.keys.MOD_ALT, 0x52)
+    assert combo == .Some("Ctrl+Alt+R")
+    assert rika.keys.display_combo("Ctrl+Alt+R") == "Ctrl + Alt + R"
+    assert rika.keys.parse("Ctrl+Alt+R") == .Some((rika.keys.MOD_CONTROL | rika.keys.MOD_ALT, 0x52))
+
+    let fn_combo = rika.keys.format_combo(rika.keys.MOD_SHIFT | rika.keys.MOD_WIN, 0x70 + 8)
+    assert fn_combo == .Some("Shift+Win+F9")
+    assert rika.keys.parse("Shift+Win+F9") == .Some((rika.keys.MOD_SHIFT | rika.keys.MOD_WIN, 0x78))
+
+    let space_combo = rika.keys.format_combo(rika.keys.MOD_ALT, 0x20)
+    assert space_combo == .Some("Alt+Space")
+    assert rika.keys.parse("Alt+Space") == .Some((rika.keys.MOD_ALT, 0x20))
+
+    // Unmodified keys and unsupported keys are rejected.
+    assert rika.keys.format_combo(0, 0x52) is .None
+    assert rika.keys.format_combo(rika.keys.MOD_CONTROL, 0x0d) is .None
+}
+
+test "companion address validation accepts valid host:port and rejects invalid inputs" {
+    assert rika.companion.validate_addr("127.0.0.1:47800") == .Ok("127.0.0.1:47800")
+    assert rika.companion.validate_addr("  companion.local:8080  ") == .Ok("companion.local:8080")
+    assert rika.companion.validate_addr("[::1]:47800") == .Ok("[::1]:47800")
+    assert rika.companion.validate_addr("localhost:1") == .Ok("localhost:1")
+    assert rika.companion.validate_addr("192.168.1.5:65535") == .Ok("192.168.1.5:65535")
+
+    assert rika.companion.validate_addr("") is .Err(_)
+    assert rika.companion.validate_addr("   ") is .Err(_)
+    assert rika.companion.validate_addr("127.0.0.1") is .Err(_)
+    assert rika.companion.validate_addr("127.0.0.1:0") is .Err(_)
+    assert rika.companion.validate_addr("127.0.0.1:65536") is .Err(_)
+    assert rika.companion.validate_addr("127.0.0.1:abc") is .Err(_)
+    assert rika.companion.validate_addr("bad host:47800") is .Err(_)
+    assert rika.companion.validate_addr(":47800") is .Err(_)
+    assert rika.companion.validate_addr("http://127.0.0.1:47800") is .Err(_)
+    assert rika.companion.validate_addr("[::1]") is .Err(_)
+}
+
+test "conflict banner Alterar atalho opens settings and focuses recorder, Esc cancels without closing" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData { connected: true, key_taken: true, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
+
+    let asked: Vec<rika.card.Ask> = []
+    assert s.press_settings("settings-hotkey", mut asked)
+    assert s.settings_open
+    assert s.recording_key
+    assert asked == [.RecordingKey(true)]
+
+    // Modifier-only key does not end recording or set an error.
+    let mod_asked: Vec<rika.card.Ask> = []
+    s.handle_recording_key(0x11, rika.keys.MOD_CONTROL.to_i32(), mut mod_asked)
+    assert s.recording_key
+    assert s.key_feedback is .None
+    assert mod_asked.is_empty()
+
+    // Unmodified key shows inline error and keeps recording active.
+    let bad_asked: Vec<rika.card.Ask> = []
+    s.handle_recording_key(0x4b, 0, mut bad_asked)
+    assert s.recording_key
+    assert s.key_feedback is .Some(_)
+    assert bad_asked.is_empty()
+
+    // Esc cancels recording without closing the card.
+    let esc_asked: Vec<rika.card.Ask> = []
+    s.handle_recording_key(27, 0, mut esc_asked)
+    assert !s.recording_key
+    assert esc_asked == [.RecordingKey(false)]
+}
+
+test "recording valid combo, saving server address, and restoring defaults" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData { connected: true, key_taken: true, key_seq: 0, talk_key: "Ctrl+Alt+R", companion: "127.0.0.1:47800" })
+
+    let open_asked = s.open_settings(true)
+    assert open_asked == [.RecordingKey(true)]
+
+    let rec_asked: Vec<rika.card.Ask> = []
+    s.handle_recording_key(0x4b, (rika.keys.MOD_CONTROL | rika.keys.MOD_SHIFT).to_i32(), mut rec_asked)
+    assert !s.recording_key
+    assert s.data.talk_key == "Ctrl+Shift+K"
+    assert rec_asked == [.SetTalkKey("Ctrl+Shift+K"), .RecordingKey(false)]
+
+    // Keys thread reports successful registration.
+    s.show(rika.card.CardData { connected: true, key_taken: false, key_seq: 1, talk_key: "Ctrl+Shift+K", companion: "127.0.0.1:47800" })
+    assert s.key_feedback == .Some((true, "Atalho ativo."))
+
+    // Invalid companion address shows error and does not emit SetCompanion.
+    s.companion_input.text = "not-a-valid-addr"
+    let invalid_asked: Vec<rika.card.Ask> = []
+    assert s.press_settings("save-server", mut invalid_asked)
+    assert s.server_error is .Some(_)
+    assert invalid_asked.is_empty()
+
+    // Valid companion address clears error and emits SetCompanion.
+    s.companion_input.text = "10.0.0.5:48000"
+    let valid_asked: Vec<rika.card.Ask> = []
+    assert s.press_settings("save-server", mut valid_asked)
+    assert s.server_error is .None
+    assert s.server_reconnecting
+    assert valid_asked == [.SetCompanion("10.0.0.5:48000")]
+
+    // Restore defaults resets both hotkey and companion address.
+    let reset_asked: Vec<rika.card.Ask> = []
+    assert s.press_settings("settings-reset", mut reset_asked)
+    assert s.data.talk_key == rika.config.DEFAULT_TALK_KEY
+    assert s.companion_input.text == rika.config.DEFAULT_COMPANION
+    assert reset_asked == [.SetTalkKey(rika.config.DEFAULT_TALK_KEY), .SetCompanion(rika.config.DEFAULT_COMPANION)]
+}
+
+test "config save_talk_key and save_companion preserve unknown JSON fields" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"character\":\"neve\"}")?
+
+        rika.config.save_talk_key("Ctrl+Shift+K")
+        rika.config.save_companion("10.0.0.5:48000")
+
+        assert rika.config.talk_key() == "Ctrl+Shift+K"
+        assert rika.config.companion() == .Some("10.0.0.5:48000")
+        assert rika.config.character() == .Some("neve")
+        let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw.contains("\"custom_flag\": true")
+    }
+}
