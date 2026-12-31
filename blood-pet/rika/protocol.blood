@@ -675,7 +675,8 @@ pub fn parse_line(line: str, lib: rika.motion.Library) -> Option<Incoming> needs
             let what = if string(v, "site") is .Some(s) { rika.launch.Launch.Site(s) } else { rika.launch.Launch.Program(string(v, "program")?) }
             .Some(Incoming.Launch(whole(v, "id")?, what))
         }
-        "window" => .Some(Incoming.Window(whole(v, "id")?, rika.touch.Order.read(string(v, "do")?)?))
+        "window" => .Some(Incoming.Window(whole(v, "id")?, rika.touch.Order.of_window(string(v, "do")?)?))
+        "page" => .Some(Incoming.Window(whole(v, "id")?, rika.touch.Order.of_page(string(v, "do")?)?))
         "mood" => .Some(Incoming.Mood(resting(string(v, "name")?)?, unit(v, "level", 0.5)?))
         "trick" => .Some(Incoming.Trick(whole(v, "id")?, rika.pet_state.Trick.read(string(v, "name")?)?))
         "file" => .Some(Incoming.File(whole(v, "id")?, rika.parcel.Errand.read(string(v, "do")?)?))

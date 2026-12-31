@@ -372,3 +372,66 @@ pub fn hand_back() -> rika.free.Move {
     ]))
 }
 
+
+// ------------------------------------------------------------------------------ his windows and pages
+
+priv fn open_at(x: f32, y: f32, z: f32) -> Say { hand("chest", [x, y, z], [0.0, 0.75, 0.65], [-0.1, 0.0, 1.0], OPEN) }
+
+/// She takes hold of an edge with the hand of this side, and throws her weight into it: `lean` 1 pushes, -1 pulls.
+/// The hand itself goes where the edge goes.
+pub fn haul(side: u64, lean: f32) -> rika.free.Move {
+    let way = act(Whole { seconds: 1.8, fades: (0.14, 0.35) }, [
+        with(Key { at: 0.2, torso: .Some([-7.0 * lean, 0.0, 0.0]), look: .Some([2.0, 0.0, 0.0]), hips: .Some([0.0, -2.0, -3.0 * lean]) }, side, open_at(0.2, -0.04, 0.16), .Still),
+        Key { at: 0.45, torso: .Some([3.0, 0.0, 0.0]), hips: .Some([0.0, -3.0, 0.0]) },
+        Key { at: 0.95, torso: .Some([9.0 * lean, 0.0, 0.0]), look: .Some([-2.0, 0.0, 0.0]), hips: .Some([0.0, -4.0, 6.0 * lean]) },
+        Key { at: 1.2, torso: .Some([-3.0, 0.0, 0.0]), look: .Some([11.0, 0.0, 0.0]), hips: .Some([0.0, 1.0, 0.0]) },
+        Key { at: 1.45, torso: .Some([0.0, 0.0, 0.0]), look: .Some([-4.0, 0.0, 6.0]), hips: .Some([0.0, 0.0, 0.0]) },
+    ])
+    rika.free.Move.grips(move way, side)
+}
+
+priv fn together() -> Say { hand("chest", [0.05, -0.05, 0.3], [-0.35, 0.45, 0.8], [-0.1, 0.0, 1.0], CUP) }
+priv fn apart() -> Say { hand("chest", [0.38, 0.04, 0.26], [0.15, 0.65, 0.75], [-0.15, 0.0, 1.0], OPEN) }
+
+/// Both hands on a large glass: she spreads them to bring it near, and closes them to send it away.
+pub fn spread(wider: bool) -> rika.free.Move {
+    let (first, then) = if wider { (together(), apart()) } else { (apart(), together()) }
+    let (again, held) = if wider { (together(), apart()) } else { (apart(), together()) }
+    let way: f32 = if wider { 1.0 } else { -1.0 }
+    act(Whole { seconds: 1.75, fades: (0.18, 0.35) }, [
+        Key { at: 0.3, torso: .Some([5.0 * way, 0.0, 0.0]), look: .Some([6.0, 0.0, 0.0]), hips: .Some([0.0, -3.0, 0.0]), left: first, right: again },
+        Key { at: 0.45, torso: .Some([5.0 * way, 0.0, 0.0]) },
+        Key { at: 0.95, torso: .Some([-4.0 * way, 0.0, 0.0]), look: .Some([-2.0, 0.0, 0.0]), hips: .Some([0.0, 0.0, 0.0]), left: then, right: held },
+        Key { at: 1.2, torso: .Some([0.0, 0.0, 0.0]), look: .Some([10.0, 0.0, 0.0]) },
+        Key { at: 1.45, look: .Some([-3.0, 0.0, 6.0]) },
+    ])
+}
+
+/// One hand sweeps the glass, up to go down the page and down to go up. `far`: how large a sweep.
+pub fn sweep(side: u64, up: bool, far: f32) -> rika.free.Move {
+    let low = open_at(0.19, -0.02 - 0.22 * far, 0.3)
+    let high = open_at(0.19, -0.02 + 0.2 * far, 0.3)
+    let (from, to) = if up { (low, high) } else { (high, low) }
+    let way: f32 = if up { 1.0 } else { -1.0 }
+    let rest = hand("hips", [0.19, 0.075, 0.05], [-0.45, -0.5, 0.7], [-0.9, -0.1, -0.3], FIST)
+    act(Whole { seconds: 1.6, fades: (0.18, 0.35) }, [
+        with(Key { at: 0.32, torso: .Some([4.0 * way, 0.0, 0.0]), look: .Some([9.0 * way, 0.0, 0.0]), hips: .Some([0.0, -2.0 - 2.0 * way, 0.0]) }, side, from, rest),
+        with(Key { at: 0.45 }, side, .Still, .Still),
+        with(Key { at: 0.8, torso: .Some([-4.0 * way, 0.0, 0.0]), look: .Some([-10.0 * way, 0.0, 0.0]), hips: .Some([0.0, -2.0 + 2.0 * way, 0.0]) }, side, to, .Still),
+        Key { at: 1.05, torso: .Some([0.0, 0.0, 0.0]), look: .Some([9.0, 0.0, 0.0]) },
+        Key { at: 1.3, look: .Some([-3.0, 0.0, 6.0]), hips: .Some([0.0, 0.0, 0.0]) },
+    ])
+}
+
+/// A page back: her hand carries it aside.
+pub fn across(side: u64) -> rika.free.Move {
+    let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+    let rest = hand("hips", [0.19, 0.075, 0.05], [-0.45, -0.5, 0.7], [-0.9, -0.1, -0.3], FIST)
+    act(Whole { seconds: 1.6, fades: (0.18, 0.35) }, [
+        with(Key { at: 0.32, torso: .Some([2.0, 10.0 * s, 0.0]), look: .Some([0.0, -10.0 * s, 0.0]) }, side, open_at(-0.04, -0.02, 0.3), rest),
+        with(Key { at: 0.45 }, side, .Still, .Still),
+        with(Key { at: 0.8, torso: .Some([0.0, -12.0 * s, 0.0]), look: .Some([0.0, 14.0 * s, 0.0]) }, side, open_at(0.42, 0.0, 0.2), .Still),
+        Key { at: 1.05, torso: .Some([0.0, 0.0, 0.0]), look: .Some([9.0, 0.0, 0.0]) },
+        Key { at: 1.3, look: .Some([-3.0, 0.0, 6.0]) },
+    ])
+}

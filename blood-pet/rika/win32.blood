@@ -56,7 +56,6 @@ shareable extern service Sys {
     fn look_close() = "rk_screen_close"
     fn draws() = "rk_win32_draws"
     fn carry_cursor(x: i32, y: i32) -> i32 = "rk_win32_carry_cursor"
-    fn window_do(window: u64, what: i32) -> i32 = "rk_win32_window_do"
     fn wheel() -> i32 = "rk_win32_wheel"
     fn tool_window(window: u64) = "rk_win32_tool_window"
     fn place(window: u64, x: i32, y: i32, w: i32, h: i32, with_frame: i32) = "rk_win32_place"
@@ -376,9 +375,6 @@ pub fn draws() needs { Sys } { Sys.draws() }
 
 /// His pointer in her hand.
 pub fn carry_cursor(x: i32, y: i32) -> bool needs { Sys } { Sys.carry_cursor(x, y) != 0 }
-
-/// `win/win32.c` says what each is.
-pub fn window_do(window: u64, what: i32) -> bool needs { Sys } { Sys.window_do(window, what) != 0 }
 
 priv fn copy(from: rika.Rect, size: (i32, i32), smooth: i32) -> Option<Vec<u8>> needs { Sys } {
     if size.0 <= 0 || size.1 <= 0 { return .None }

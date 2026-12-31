@@ -13,7 +13,7 @@ const FRAME: f32 = 0.016666668
 fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
 
 /// Poses her for the scene of that name. `false` when there is none.
-pub fn set(mut s: rika.live.State, w: rika.live.Wires, name: str) -> bool needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, rika.ui.Paint, std.tasks.Tasks } {
+pub fn set(mut s: rika.live.State, w: rika.live.Wires, name: str) -> bool needs { rika.touch.Sys, std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, rika.ui.Paint, std.tasks.Tasks } {
     let none: Vec<str> = []
     match name {
         "" | "idle" => s.apply_scene_preview("idle", "neutral", .None)
@@ -115,7 +115,7 @@ fn stage(mut s: rika.live.State, mode: rika.config.Mode, size: f32) needs { std.
     s.view = s.stream.view(s.screen, (1280.0, 1440.0))
 }
 
-fn big(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, frames: u64) needs { std.sys.Host } {
+fn big(mut s: rika.live.State, w: rika.live.Wires, lines: [str], mouth: str, frames: u64) needs { rika.touch.Sys, std.sys.Host } {
     stage(mut s, .Big, 0.45)
     // Only the frame, so that the texts can be read.
     s.view.canvas = s.view.frame
@@ -144,7 +144,7 @@ fn lip_track() -> Vec<[f32; 5]> {
 
 /// The whole window, to check that nothing is cut. `RIKA_FIT` is `mode size kind name seconds`, as in
 /// `big 0.45 gesture wave 0.8`; the mode is `small`, `medium`, `big` or how far from small to big. Prints the area she may draw on.
-fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+fn fit(mut s: rika.live.State, w: rika.live.Wires) needs { rika.touch.Sys, std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
     let what = env("RIKA_FIT")
     if what.len() == 0 { what = "big 0.45 pose idle 1" }
     let part: Vec<str> = [p.clone() for p in what.split(" ")]
@@ -203,7 +203,7 @@ fn stunt_of(or: str) -> (str, i32, i32) needs { std.sys.Env } {
 
 fn board(state: str, pending: u32) -> str { "{\"t\":\"board\",\"state\":\"$state\",\"title\":\"\",\"step\":\"\",\"agents\":[],\"pending\":$pending,\"said\":\"\",\"panel\":\"\"}" }
 
-fn line(mut s: rika.live.State, w: rika.live.Wires, text: str) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
+fn line(mut s: rika.live.State, w: rika.live.Wires, text: str) needs { rika.touch.Sys, std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys } {
     if rika.protocol.parse_line(text, w.lib) is .Some(m) { s.take_message(w, m) }
 }
 
@@ -249,7 +249,7 @@ fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64)
 }
 
 /// The pet as it runs, from its first frame, with something happening at 0.5 s.
-fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) needs { std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
+fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) needs { rika.touch.Sys, std.sys.Host, rika.win32.Sys, rika.audio.Sys, rika.parcel.Sys, std.tasks.Tasks } {
     let (x, y) = s.pet.anchor()
     // His hand takes her as far up her body whatever her size.
     let grown = s.pet.scale().to_f32() / s.scale.to_f32()
@@ -312,8 +312,14 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                     if i == 0 && window.len() > 0 {
                         let n = numbers(window)
                         if n.len() != 4 { return }
-                        s.cached_candidates = [rika.pet_state.WindowCandidate { id: 9, rect: rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true, true] }]
-                        s.pet.sync_window_candidates(s.cached_candidates)
+                        let at = rika.Rect { x: n[0], y: n[1], width: n[2], height: n[3] }
+                        // It is also the window her hands reach, as large as the screen with `max` after its numbers.
+                        let max = window.contains("max")
+                        s.hand.sim = .Some(rika.touch.Sim { rect: if max { s.screen.work } else { at }, normal: at, max })
+                        if !max {
+                            s.cached_candidates = [rika.pet_state.WindowCandidate { id: 9, rect: at, exists: true, visible: true, minimized: false, cloaked: false, occluded: false, sides: [true, true] }]
+                            s.pet.sync_window_candidates(s.cached_candidates)
+                        }
                     }
                     if i == 0 && env("RIKA_STUNT").len() > 0 {
                         let (how, edge, from) = stunt_of("hop 300")
@@ -329,6 +335,9 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                         // His clicks and his grip on her: `click head|body|feet`, `double`, `grab`, `pull dx dy` from where he took her, `drop`, and before it `comes down land_sit`. `touches`: she may take his pointer.
                         else if what.starts_with("click ") { s.touch(w.lib, if what == "click head" { "poke_head" } else if what == "click feet" { "poke_feet" } else { "poke" }) }
                         else if what == "touches" { s.touches = true }
+                        else if what == "undo" { let _ = rika.touch.undo(mut s, w) }
+                        else if what == "esc" { rika.touch.stop(mut s, true) }
+                        else if what == "card" { s.card_shown = true }
                         else if what == "double" { s.touch(w.lib, "poke_double") }
                         else if what == "grab" { s.drag_active = true; s.pet.start_drag(x, y - 150.0) }
                         else if what.starts_with("pull ") {
@@ -470,4 +479,5 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
     let snap = s.pet.snapshot()
     let (rx, ry, rw, rh) = s.view.region()
     std.sys.Stdio.eprintln("region $rx $ry $rw $rh mouth ${rika.live.mode_name(snap.mode)} ${snap.pose} canvas ${s.view.canvas.x} ${s.view.canvas.y}")
+    if s.hand.sim is .Some(f) { std.sys.Stdio.eprintln("sim ${f.rect.x} ${f.rect.y} ${f.rect.width} ${f.rect.height} max ${f.max} mini ${f.mini} full ${f.full} zoom ${f.zoom} scrolled ${f.scrolled} backs ${f.backs}") }
 }

@@ -35,6 +35,8 @@ const TO_TIP: f32 = 0.165
 /// Fingers at rest and pointing: index, middle, ring, little, thumb, spread. The thumb's fourth is how far it crosses the palm.
 const RELAXED: [f32; 17] = [14.0, 18.0, 10.0, 20.0, 24.0, 14.0, 25.0, 28.0, 16.0, 28.0, 30.0, 18.0, 14.0, 10.0, 8.0, 4.9, 2.0]
 const POINTING: [f32; 17] = [2.0, 4.0, 2.0, 64.0, 88.0, 52.0, 70.0, 90.0, 55.0, 72.0, 88.0, 54.0, 32.0, 28.0, 30.0, 11.2, 0.0]
+/// A hand closed over an edge.
+const GRIPPING: [f32; 17] = [34.0, 62.0, 40.0, 38.0, 66.0, 42.0, 40.0, 66.0, 42.0, 42.0, 62.0, 40.0, 24.0, 26.0, 22.0, 13.0, 6.0]
 const TAU: f32 = 2.0 * std.f32.PI
 
 priv fn radians(degrees: f32) -> f32 { degrees * (std.f32.PI / 180.0) }
@@ -180,6 +182,8 @@ pub struct Aim {
     pub whole: bool
     /// Her finger goes all the way to it.
     pub touch: bool
+    /// Her hand closes on it.
+    pub grips: bool = false
 }
 
 pub struct Move {
@@ -489,6 +493,13 @@ pub fn Move.shows(move m: Move, hand: Option<u64>, touch: bool) -> Move {
     out
 }
 
+/// The same, taking hold of it with `hand`.
+pub fn Move.grips(move m: Move, hand: u64) -> Move {
+    let out = m
+    out.aim = .Some(Aim { hand: .Some(hand), to: .None, whole: true, touch: true, grips: true })
+    out
+}
+
 // -------------------------------------------------------------------------------- playing it
 
 /// What was done to each bone the last time she was drawn, to leave from there.
@@ -780,14 +791,14 @@ pub fn Free.apply(mut f: Free, mut pose: rika.Pose) {
 
 /// What she points at this frame.
 @derive(Copy)
-priv struct Mark { hand: Option<u64>, whole: bool, touch: bool, at: rika.V3, aimed: f32 }
+priv struct Mark { hand: Option<u64>, whole: bool, touch: bool, grips: bool, at: rika.V3, aimed: f32 }
 
 priv fn Free.act(f: Free, way: Move, t: f32, mut q: [rika.Q; 54], mut hips: rika.V3, mut placed: [f32; 2], mut roll: [f32; 2]) {
     let size = f.rig.size()
     let weight = way.weight(t)
     let feet = f.rig.world(q, hips)
     let mark: Option<Mark> = .None
-    if way.aim is .Some(a) { if f.at is .Some(at) { mark = .Some(Mark { hand: a.hand, whole: a.whole, touch: a.touch, at, aimed: ease(f.aimed) * weight }) } }
+    if way.aim is .Some(a) { if f.at is .Some(at) { mark = .Some(Mark { hand: a.hand, whole: a.whole, touch: a.touch, grips: a.grips, at, aimed: ease(f.aimed) * weight }) } }
 
     // The trunk: what was asked, and toward what she shows.
     let asked = way.hips.three(t)
@@ -899,6 +910,7 @@ priv fn Free.goal(f: Free, way: Move, side: u64, t: f32, w: [Joint; 22], mark: O
     goal.wrist = goal.wrist.lerp(points.wrist, m.aimed)
     goal.pole = goal.pole.lerp(points.pole, m.aimed)
     goal.turn = goal.turn.slerp(points.turn, m.aimed)
+    if m.grips { for j in 0..5u64 { for i in 0..17u64 { goal.fingers[j][i] = rika.mix(goal.fingers[j][i], points.fingers[j][i], m.aimed) } } }
     for j in 0..3u64 { goal.on[j] = 1.0 - (1.0 - goal.on[j]) * (1.0 - m.aimed) }
     .Some(goal)
 }
@@ -925,7 +937,7 @@ priv fn Free.pointing(f: Free, side: u64, w: [Joint; 22], m: Mark, t: f32) -> Go
     let down = std.f32.max(-dir.y, 0.0)
     let palm = rika.v3(-s * 0.35, -(1.0 - dir.y * dir.y), 0.6 * dir.y)
     let pole = rika.v3(s * (0.3 + 0.7 * up + 0.3 * down), -1.0 + 0.75 * up + 0.9 * down, -0.35 + 0.35 * up - 0.4 * down + 0.5 * across)
-    Goal { on: [0.0; 3], wrist: root.add(dir.scale(far)), pole, turn: palm_turn(side, dir, palm), fingers: [POINTING; 5] }
+    Goal { on: [0.0; 3], wrist: root.add(dir.scale(far)), pole, turn: palm_turn(side, dir, palm), fingers: [if m.grips { GRIPPING } else { POINTING }; 5] }
 }
 
 priv fn Free.arm(f: Free, side: u64, goal: Goal, w: [Joint; 22], mut q: [rika.Q; 54], mut roll: [f32; 2]) {

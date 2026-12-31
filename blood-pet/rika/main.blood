@@ -2,7 +2,7 @@ namespace rika
 
 /// Everything that touches this PC.
 pub bundle All = {
-    rika.Host, rika.ui.Paint, rika.win32.Sys, rika.audio.Sys, rika.keys.Sys, rika.reading.Sys, rika.film.Sys, rika.tray.Sys, rika.launch.Sys, rika.sound.Sys, rika.target.Sys, rika.parcel.Sys,
+    rika.Host, rika.ui.Paint, rika.win32.Sys, rika.audio.Sys, rika.keys.Sys, rika.reading.Sys, rika.film.Sys, rika.tray.Sys, rika.launch.Sys, rika.sound.Sys, rika.target.Sys, rika.parcel.Sys, rika.touch.Sys,
 }
 
 fn has(args: Vec<str>, what: str) -> bool { args.contains(what) }

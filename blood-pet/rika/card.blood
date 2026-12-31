@@ -17,6 +17,8 @@ pub enum Ask {
     Character(str)
     Outfit(str)
     Trick(rika.pet_state.Trick)
+    Hand(rika.touch.Order)
+    Undo
     Add
     Folder
     Size(rika.config.Mode)
@@ -65,6 +67,10 @@ pub struct CardData {
     pub notice: Option<str> = .None
     /// The talk key belongs to another program.
     pub key_taken: bool = false
+    /// Why she can not touch the window in front now, as `touch.why_not` says it; "" when she can.
+    pub hand_why: str = ""
+    /// What she did last can still be put back.
+    pub undo: bool = false
     /// Her last words, and his since then.
     pub said: str = ""
     pub heard: Option<str> = .None
@@ -89,6 +95,8 @@ pub struct CardState {
     pub choosing_outfit: bool = false
     /// The list of tricks is open.
     pub choosing_trick: bool = false
+    /// "Na página" is open.
+    pub choosing_page: bool = false
     /// The collapsible audio drawer is open (collapsed by default).
     pub audio_open: bool = false
     /// The keys go to his answer, not to the line that talks to her.
@@ -385,6 +393,39 @@ priv fn trick_section(s: CardState) -> rika.ui.El {
     section.child(list)
 }
 
+const WINDOW_BUTTONS: [(str, str); 6] = [("large", "Maximizar"), ("grow", "Maior"), ("shrink", "Menor"), ("left", "Esquerda"), ("right", "Direita"), ("monitor", "Outra tela")]
+const PAGE_BUTTONS: [(str, str); 8] = [("zoom_in", "Zoom +"), ("zoom_out", "Zoom -"), ("zoom_reset", "100%"), ("up", "Subir"), ("down", "Descer"), ("top", "Topo"), ("bottom", "Fim"), ("back", "Voltar")]
+
+priv fn hand_row(title: str, buttons: [(str, str)], on: bool) -> rika.ui.El {
+    let row = rika.ui.row().w_full().flex_wrap().apart(6.0)
+    for i in 0..buttons.len() {
+        let b = rika.ui.row().px(8.0).py(5.0).radius(2.0).filled(rika.theme.LINE)
+            .child(rika.ui.text(buttons[i].1).style(NAME).color(if on { rika.theme.ACCENT } else { rika.theme.MUTED }))
+        if on { b = b.over(rika.theme.BACK).on_press("hand:${buttons[i].0}") }
+        row = row.child(b)
+    }
+    rika.ui.col().w_full().apart(4.0).child(rika.ui.text(title).style(SMALL).color(rika.theme.MUTED)).child(row)
+}
+
+/// Her hands on the window in front: folded, one line that says whether they can.
+priv fn page_section(s: CardState) -> rika.ui.El {
+    let summary = match s.data.hand_why {
+        "" => "janela e rolagem"
+        "desligado" => "desligado no meu menu"
+        "jogo" => "em jogo eu não mexo"
+        "sem janela" => "nenhuma janela na frente"
+        _ => "essa janela não deixa"
+    }
+    let head = rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-page")
+        .child(rika.ui.text("Na página").style(BODY).color(rika.theme.MUTED))
+        .child(rika.ui.text(summary).style(SMALL).color(rika.theme.MUTED).truncate().grows())
+    if s.data.undo { head = head.child(small_button("undo", "Desfazer", rika.theme.WARN)) }
+    let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(head.child(rika.ui.icon(if s.choosing_page { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
+    if !s.choosing_page { return section }
+    let on = s.data.hand_why.is_empty()
+    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(hand_row("Janela", WINDOW_BUTTONS, on)).child(hand_row("Página", PAGE_BUTTONS, on)))
+}
+
 /// Her three sizes side by side, the one she is in marked.
 priv fn size_section(s: CardState) -> rika.ui.El {
     let row = rika.ui.row().w_full().px(10.0).py(6.0).apart(6.0).items_center().radius(3.0).filled(rika.theme.PANE)
@@ -496,7 +537,7 @@ priv fn view_of(s: CardState) -> rika.ui.El {
         .on_press("card")
         .child(header)
     if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(rika.theme.WARN).wrapped(3)) }
-    card = card.child(size_section(s))
+    card = card.child(size_section(s)).child(page_section(s))
     if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
     if s.data.outfits.len() > 0 { card = card.child(outfit_section(s)) }
     if s.data.characters.len() > 0 || s.data.outfits.len() > 0 { card = card.child(trick_section(s)) }
@@ -670,6 +711,9 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "choose" => { s.choosing = !s.choosing }
         "choose-outfit" => { s.choosing_outfit = !s.choosing_outfit }
         "choose-trick" => { s.choosing_trick = !s.choosing_trick }
+        "choose-page" => { s.choosing_page = !s.choosing_page }
+        "hand" => { if rika.touch.Order.read(what[5..what.len()].clone()) is .Some(o) { asked.push(.Hand(o)) } }
+        "undo" => asked.push(.Undo)
         "audio" => {
             s.audio_open = !s.audio_open
             if s.audio_open { asked.push(.AudioRefresh) }

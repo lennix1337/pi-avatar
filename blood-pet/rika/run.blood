@@ -293,6 +293,10 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             }
         }
         rika.EV_PRESS => {
+            if s.on_undo(x, y) {
+                if rika.touch.undo(mut s, w) is .Err(why) { s.notice(notice_text(why)) }
+                return
+            }
             over_sheet = false
             if s.play.parcel is .Some(_) { if s.play.sheet is .Some(r) { over_sheet = px >= r.0.0 && px < r.1.0 && py >= r.0.1 && py < r.1.1 } }
             if !over_sheet && rika.play.take_ball(mut s, px, py) { return }
@@ -399,7 +403,11 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.key_taken = rika.keys.taken(w.keys)
     let hands = s.hands() is .Some(_)
     rika.keys.set_hands(w.keys, hands)
-    rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands)
+    rika.keys.set_armed(w.keys, s.conv.speaking() || (rika.audio.mouth(w.voice) is .Some(_)) || hands || s.hand.is_on())
+    if s.card_open {
+        s.card.hand_why = rika.touch.why_not(mut s)
+        s.card.undo = s.hand.can_undo()
+    }
     if s.card != sent {
         sent = s.card.clone()
         card.show(s.card.clone())
@@ -421,6 +429,8 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Character(stem) => s.choose(w, stem, true, false)
             .Outfit(name) => s.wear(name)
             .Trick(what) => { if s.do_trick(w, what) is .Err(why) { s.notice(notice_text(why)) } }
+            .Hand(order) => { if rika.touch.ask(mut s, w, order) is .Err(why) { s.notice(notice_text(why)) } }
+            .Undo => { if rika.touch.undo(mut s, w) is .Err(why) { s.notice(notice_text(why)) } }
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Size(mode) => s.set_mode(mode)
