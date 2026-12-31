@@ -23,6 +23,16 @@ pub fn card(c: rika.run.Cli) needs { std.sys.Host, rika.ui.Paint } {
             said: "Já achei o erro: a fila travava quando o servidor caía. Falta só rodar os testes.", heard: .Some("e quanto falta?"),
         })
         s.choosing = true
+    } else if c.scene == "card-offline" {
+        s.show(rika.card.CardData {
+            mode: .Disconnected,
+            address: "127.0.0.1:47800",
+            last_error: .Some("Conexão recusada pelo servidor local."),
+            queued: 1,
+            characters: [who("carmim", "Carmim"), who("neve", "Neve")],
+            character: "neve",
+            heard: .Some("oi Rika, pode revisar o PR?"),
+        })
     } else if c.scene == "card-audio" {
         s.show(rika.card.CardData {
             mode: .Connected, board: board(SCENE), mic: .Failed, volume: 0.65, mic_level: 0.50,

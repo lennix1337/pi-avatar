@@ -29,6 +29,7 @@ pub enum Ask {
     RetryMic
     AudioRefresh
     Halt
+    Reconnect
     Open(str)
     Close
 }
@@ -49,6 +50,9 @@ pub struct ImportFeedback {
 @derive(Eq)
 pub struct CardData {
     pub mode: rika.companion.Mode = .Disconnected
+    pub address: str = ""
+    pub last_error: Option<str> = .None
+    pub queued: u64 = 0
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
     pub muted: bool = false
@@ -139,6 +143,7 @@ pub fn CardState.show(mut s: CardState, move data: CardData) {
     }
     if !data.is_connected() { s.in_answer = false }
     if data.import_feedback != s.data.import_feedback && (data.import_feedback is .Some(_)) { s.choosing = true }
+    if data.mode is .Disconnected && (data.heard is .None) && data.queued > 0 { data.heard = s.data.heard.clone() }
     s.data = move data
     s.dirty = true
 }
@@ -158,23 +163,26 @@ priv fn CardState.put_act(mut s: CardState, id: str, move act: Act) {
     s.acts.push((id.clone(), move act))
 }
 
-priv fn CardState.act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
-    if !rika.companion.connected(net) { return }
+priv fn act(mut s: CardState, net: rika.companion.Link, i: u64, action: str, text: Option<str>) {
     let id = ""
     if s.data.board is .Some(b) {
         if i >= b.todo.len() { return }
-        rika.companion.send(net, rika.protocol.act_line(b.todo[i], action, text))
         id = b.todo[i].id.clone()
-    }
+        if !rika.companion.connected(net) {
+            s.put_act(id, .Done { ok: false, text: "Sem conexão com o companion." })
+            return
+        }
+        rika.companion.send(net, rika.protocol.act_line(b.todo[i], action, text))
+    } else { return }
     s.put_act(id, .Sending)
 }
 
 priv fn send(mut s: CardState, net: rika.companion.Link) {
     let words = s.draft.text.trim()
-    // Without a connection the draft stays in the field.
-    if words.len() == 0 || !rika.companion.connected(net) { return }
-    rika.companion.send(net, rika.protocol.text_line(words))
+    if words.len() == 0 { return }
+    rika.companion.send_or_queue(net, rika.protocol.text_line(words))
     s.data.heard = .Some(words)
+    s.data.queued = rika.companion.status(net).queued
     s.draft.clear()
 }
 
@@ -543,6 +551,19 @@ fn view_of(s: CardState) -> rika.ui.El {
         .shadow(3.0, 10.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
         .on_press("card")
         .child(header)
+    if s.data.mode is .Disconnected {
+        let diag = block().border(1.0, rika.theme.WARN).child(heading("CONEXÃO"))
+        if s.data.address.len() > 0 { diag = diag.child(rika.ui.text("Servidor: ${s.data.address}").style(BODY).color(rika.theme.INK).wrapped(2)) }
+        if s.data.last_error is .Some(err) {
+            if err.len() > 0 { diag = diag.child(rika.ui.text(err).style(SMALL).color(rika.theme.BAD).wrapped(3)) }
+        }
+        if s.data.queued > 0 {
+            let queued_text = if s.data.queued == 1 { "1 mensagem na fila para enviar ao reconectar" } else { "${s.data.queued} mensagens na fila para enviar ao reconectar" }
+            diag = diag.child(rika.ui.text(queued_text).style(SMALL).color(rika.theme.MUTED).wrapped(2).pt(2.0))
+        }
+        diag = diag.child(rika.ui.row().w_full().pt(4.0).child(small_button("reconnect", "Tentar agora", rika.theme.ACCENT)))
+        card = card.child(diag)
+    }
     if s.data.notice is .Some(notice) { card = card.child(rika.ui.text(notice).style(BODY).color(rika.theme.WARN).wrapped(3)) }
     if s.data.characters.len() > 0 { card = card.child(character_section(s)) }
     if s.data.outfits.len() > 0 { card = card.child(outfit_section(s)) }
@@ -559,15 +580,17 @@ fn view_of(s: CardState) -> rika.ui.El {
     if connected && (s.data.mic is .Failed) { card = card.child(mic_failed_block(s)) }
     if connected && s.data.key_taken { card = card.child(rika.ui.text("O atalho de falar já é de outro programa.").style(BODY).color(rika.theme.WARN)) }
 
-    if connected {
+    if !(s.data.mode is .Standalone) {
         let on = s.data.mic is .On
         let field = rika.ui.input(s.draft, FIELD, s.has_keys && !s.in_answer, s.caret_shown).grows().style(BODY).color(rika.theme.INK)
-        field.hint = if on { "Ouvindo você" } else { "Escreva para a Rika" }
+        field.hint = if on { "Ouvindo você" } else if !connected { "Sem conexão, Enter envia ao reconectar" } else { "Escreva para a Rika" }
         field.hint_ink = rika.theme.MUTED
         field.caret_ink = rika.theme.ACCENT
+        let disabled_mic = rika.ui.row().size(32.0, 32.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+            .child(rika.ui.icon(.MicCut, 16.0).color(rika.theme.MUTED))
         card = card.child(rika.ui.row().w_full().items_center().apart(8.0)
             .child(rika.ui.row().grows().high(32.0).px(10.0).items_center().radius(2.0).filled(rika.theme.PANE).child(field))
-            .child(button("mic", .Mic, on)))
+            .child(if connected { button("mic", .Mic, on) } else { disabled_mic }))
     } else {
         let offline_copy = match s.data.mode {
             .Standalone => "Modo local: chat e voz desativados",
@@ -673,12 +696,12 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 s.pressed = ""
                 if was == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, true)) }
-                } else if on == was { s.press(net, on, mut asked) }
+                } else if on == was { press(mut s, net, on, mut asked) }
             }
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
             5 => {
                 s.caret_since = now
-                if key == 27 { asked.push(.Close) } else if s.data.is_connected() {
+                if key == 27 { asked.push(.Close) } else if !(s.data.mode is .Standalone) {
                     match key {
                         13 => {
                             if s.in_answer {
@@ -686,7 +709,7 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                                 if words.len() > 0 && s.open_index() is .Some(i) { s.act(net, i, "responder", .Some(words)) }
                             } else { send(mut s, net) }
                         }
-                        9 => { if s.open is .Some(_) { s.in_answer = !s.in_answer } }
+                        9 => { if s.data.is_connected() && (s.open is .Some(_)) { s.in_answer = !s.in_answer } }
                         _ => { let _ = if s.in_answer { s.answer.key(key, a != 0, b != 0) } else { s.draft.key(key, a != 0, b != 0) } }
                     }
                 }
@@ -722,7 +745,7 @@ priv fn CardState.open_index(s: CardState) -> Option<u64> {
     .None
 }
 
-priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: Vec<Ask>) {
+priv fn press(mut s: CardState, net: rika.companion.Link, what: str, mut asked: Vec<Ask>) {
     let part: Vec<str> = [p.clone() for p in what.split(":")]
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
@@ -730,6 +753,7 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "close" => asked.push(.Close)
         "mic" => if s.data.is_connected() { asked.push(.Mic) }
         "halt" => asked.push(.Halt)
+        "reconnect" => asked.push(.Reconnect)
         "panel" => { if s.data.board is .Some(b) { asked.push(.Open(b.panel.clone())) } }
         "link" => { if s.data.board is .Some(b) { if i < b.links.len() { asked.push(.Open(b.links[i].url.clone())) } } }
         "choose" => { s.choosing = !s.choosing }
@@ -767,10 +791,10 @@ priv fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, m
         "choice" => {
             let words = ""
             if s.data.board is .Some(b) { let k = number(part[2]); if i < b.todo.len() && k < b.todo[i].choices.len() { words = b.todo[i].choices[k].clone() } }
-            s.act(net, i, "responder", .Some(words))
+            act(mut s, net, i, "responder", .Some(words))
         }
-        "feito" => s.act(net, i, "feito", .None)
-        "retirar" => s.act(net, i, "retirar", .None)
+        "feito" => act(mut s, net, i, "feito", .None)
+        "retirar" => act(mut s, net, i, "retirar", .None)
         _ => {}
     }
 }

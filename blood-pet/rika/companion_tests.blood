@@ -1,0 +1,179 @@
+namespace rika.companion
+
+priv fn wait_until(timeout_ms: u64, pred: () -> bool) -> bool needs { std.tasks.Tasks } {
+    let deadline = std.perf.now_ns() + timeout_ms * 1_000_000
+    while std.perf.now_ns() < deadline {
+        if pred() { return true }
+        std.tasks.sleep(std.time.millis(10)) catch { _ => return false }
+    }
+    pred()
+}
+
+priv fn read_lines(fd: std.os.Fd, want: u64, timeout_ms: u64) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => {} }
+    let buf = LineBuffer.default()
+    let chunk = std.bytes.Bytes.with_capacity(4096)
+    let out: Vec<str> = []
+    let deadline = std.perf.now_ns() + timeout_ms * 1_000_000
+    while out.len() < want && std.perf.now_ns() < deadline {
+        chunk.clear()
+        let n = try { std.sys.Net.recv_upto(fd, mut chunk, 4096)? } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => {
+                std.tasks.sleep(std.time.millis(5)) catch { _ => break }
+                continue
+            }
+            _ => break
+        }
+        if n == 0 { break }
+        for line in buf.push(chunk.view_of()) { out.push(line.clone()) }
+    }
+    out
+}
+
+priv fn unused_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = try { std.sys.Net.local_port(probe)? } catch { e => { std.sys.Net.close_quiet(move probe); fail e } }
+    std.sys.Net.close_quiet(move probe)
+    port
+}
+
+priv fn start_test_client(l: Link, addr: str, lib: rika.motion.Library) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    run_core(l, addr, lib, { => false }, { move msg => receive(l, move msg) }, { _ => {} }, { => {} })
+}
+
+test "offline queue caps at PENDING_CAP" {
+    let l = Link.new()
+    for i in 0..(PENDING_CAP + 4) {
+        send_or_queue(l, "msg-$i\n")
+    }
+    let st = status(l)
+    assert !st.connected
+    assert st.queued == PENDING_CAP
+    Link.release(move l)
+}
+
+test "error capture records invalid address and refused connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Invalid address (missing port)
+        let l1 = Link.new()
+        let lib1 = rika.motion.Library {}
+        scope {
+            let t = fork { start_test_client(l1, "invalid-address", lib1) }
+            let got = wait_until(1000, { => status(l1).last_error is .Some(_) })
+            assert got
+            let st = status(l1)
+            assert !st.connected
+            assert st.address == "invalid-address"
+            let .Some(err) = st.last_error else { assert false; "" }
+            assert err.len() > 0
+            Link.stop(l1)
+            t.join_ok()
+        }
+        Link.release(move l1)
+
+        // Refused TCP connection on an unused loopback port
+        let port = unused_port()?
+        let addr = "127.0.0.1:$port"
+
+        let l2 = Link.new()
+        let lib2 = rika.motion.Library {}
+        scope {
+            let t = fork { start_test_client(l2, addr, lib2) }
+            let got = wait_until(1500, { => status(l2).last_error is .Some(_) })
+            assert got
+            let st = status(l2)
+            assert !st.connected
+            assert st.address == addr
+            let .Some(err) = st.last_error else { assert false; "" }
+            assert err.len() > 0
+            Link.stop(l2)
+            t.join_ok()
+        }
+        Link.release(move l2)
+    }
+}
+
+test "manual reconnect wakes retry sleep immediately" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let port = unused_port()?
+        let addr = "127.0.0.1:$port"
+
+        let l = Link.new()
+        let lib = rika.motion.Library {}
+        scope {
+            let t = fork { start_test_client(l, addr, lib) }
+            // Wait for the first attempt to fail so run_core() enters the 2s RECONNECT_DELAY sleep.
+            let failed = wait_until(1500, { => status(l).last_error is .Some(_) })
+            let connected_fast = false
+            let no_err = false
+            if failed {
+                if (try std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { reuse_addr: true })).ok() is .Some(listener) {
+                    let started = std.perf.now_ns()
+                    reconnect(l)
+                    if (try std.sys.Net.accept(listener)).ok() is .Some(peer) {
+                        let ok = wait_until(1000, { => status(l).connected })
+                        let elapsed_ns = std.perf.now_ns() - started
+                        let st = status(l)
+                        connected_fast = ok && st.connected && elapsed_ns < 1_000_000_000
+                        no_err = st.last_error is .None
+                        std.sys.Net.close_quiet(move peer)
+                    }
+                    std.sys.Net.close_quiet(move listener)
+                }
+            }
+            Link.stop(l)
+            t.join_ok()
+            assert failed
+            assert connected_fast
+            assert no_err
+        }
+        Link.release(move l)
+    }
+}
+
+test "bounded offline queue flushes after hello and standing on reconnect" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        let port = try { std.sys.Net.local_port(listener)? } catch { e => { std.sys.Net.close_quiet(move listener); fail e } }
+        let addr = "127.0.0.1:$port"
+
+        let l = Link.new()
+        let lib = rika.motion.Library {}
+
+        stand(l, "{\"t\":\"standing\"}\n")
+        // Push PENDING_CAP + 2 lines while offline so the oldest 2 are dropped.
+        let total = PENDING_CAP + 2
+        for i in 0..total {
+            send_or_queue(l, "{\"t\":\"text\",\"text\":\"m$i\"}\n")
+        }
+        let queued_before = status(l).queued
+
+        let got: Vec<str> = []
+        let flushed = false
+        let no_err = false
+        scope {
+            let t = fork { start_test_client(l, addr, lib) }
+            if (try std.sys.Net.accept(listener)).ok() is .Some(peer) {
+                got = read_lines(peer, 2 + PENDING_CAP, 2000)
+                flushed = wait_until(1000, { => status(l).queued == 0 && status(l).connected })
+                no_err = status(l).last_error is .None
+                std.sys.Net.close_quiet(move peer)
+            }
+            Link.stop(l)
+            t.join_ok()
+        }
+        std.sys.Net.close_quiet(move listener)
+        Link.release(move l)
+
+        assert queued_before == PENDING_CAP
+        assert got.len() == 2 + PENDING_CAP
+        assert got[0].contains("\"t\":\"hello\"")
+        assert got[1] == "{\"t\":\"standing\"}"
+        for i in 0..PENDING_CAP {
+            let expected = "{\"t\":\"text\",\"text\":\"m${i + 2}\"}"
+            assert got[2 + i] == expected
+        }
+        assert flushed
+        assert no_err
+    }
+}

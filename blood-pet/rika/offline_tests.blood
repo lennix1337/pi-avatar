@@ -88,7 +88,7 @@ test "card standalone view keeps local controls and disables chat and mic" {
     assert has_press(root, "close")
 }
 
-test "card disconnected view disables chat, mic, and todo actions" {
+test "card disconnected view queues chat and disables mic and todo actions" {
     let s = rika.card.CardState {}
     s.show(rika.card.CardData {
         mode: .Disconnected,
@@ -99,12 +99,11 @@ test "card disconnected view disables chat, mic, and todo actions" {
     s.open = .Some("t1")
     let root = rika.card.view_of(s)
     assert has_text(root, "sem conexão")
-    assert has_text(root, "Sem conexão com o companheiro")
     assert has_text(root, "Indisponível sem conexão")
     assert has_text(root, "Já fiz")
     assert has_text(root, "Retirar")
     assert has_icon(root, .MicCut)
-    assert !has_input(root)
+    assert has_input(root)
     assert !has_press(root, "mic")
     assert !has_press(root, "choice:0:0")
     assert !has_press(root, "feito:0")

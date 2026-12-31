@@ -8,6 +8,7 @@ namespace rika.win32
 shareable extern service Sys {
     fn no_stderr() -> i32 = "rk_win32_no_stderr"
     fn stderr_to(path: [u8]) -> i32 = "rk_win32_stderr_to"
+    fn error_box(title: [u8], msg: [u8]) = "rk_win32_error_box"
     fn dpi_aware() = "rk_win32_dpi_aware"
     fn timer_begin() -> i32 = "rk_win32_timer_begin"
     fn timer_end() = "rk_win32_timer_end"
@@ -100,6 +101,15 @@ pub fn keep_errors() needs { Sys, std.sys.Env } {
     if Sys.no_stderr() == 0 { return }
     let .Some(folder) = std.sys.Env.var("APPDATA") else { return }
     let _ = Sys.stderr_to("${folder}/pi-avatar/pet.log")
+}
+
+/// Shows a native Windows error dialog.
+pub fn error_box(title: str, msg: str) needs { Sys } { Sys.error_box(title, msg) }
+
+/// Logs a fatal error to stderr and opens a native dialog when launched without a console.
+pub fn fatal_error(msg: str) needs { Sys, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+    if Sys.no_stderr() != 0 { Sys.error_box("Rika", msg) }
 }
 
 /// Requests Per-Monitor V2 DPI awareness early at startup so initial monitor work-area

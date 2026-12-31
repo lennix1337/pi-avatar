@@ -382,6 +382,12 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     let mode = rika.companion.mode(w.net)
     s.card.mode = mode
     s.card.mic = if mode is .Connected { rika.audio.mic(w.voice) } else { .Off }
+    let st = rika.companion.status(w.net)
+    s.card.connected = st.connected
+    s.card.address = st.address
+    s.card.last_error = st.last_error
+    s.card.queued = st.queued
+    s.card.mic = rika.audio.mic(w.voice)
     if s.card_open {
         s.card.muted = rika.audio.muted(w.voice)
         s.card.volume = rika.audio.volume(w.voice)
@@ -445,6 +451,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .RetryMic => if rika.companion.mode(w.net) is .Connected { rika.audio.retry_mic(w.voice) }
             .AudioRefresh => { let _ = w.chores.try_send(.RefreshAudio) }
             .Halt => rika.companion.halt(w.net, w.voice)
+            .Reconnect => rika.companion.reconnect(w.net)
             .Open(url) => open(s, url)
             .Close => { if s.card_open { s.toggle_card() } }
         }
@@ -522,7 +529,7 @@ pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Li
 pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     rika.characters.cleanup_staged()
     let .Some(first) = move first_character(root, poses.poses, w.lib) else {
-        std.sys.Stdio.eprintln("no character to show in models/")
+        rika.win32.fatal_error("no character to show in models/")
         return
     }
     let (who, model, figure) = move first
@@ -535,7 +542,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let at = s.view.canvas
     s.last_canvas = .Some(at)
     if rika.Host.open(at.x, at.y, at.width, at.height, 0) == 0 {
-        std.sys.Stdio.eprintln("no window")
+        rika.win32.fatal_error("no window")
         return
     }
     rika.win32.apply_tool_window_style(rika.Host.window())
