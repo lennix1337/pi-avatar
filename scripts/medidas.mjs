@@ -25,6 +25,8 @@ export const measure = (source, centre, gap, far = 0.19, passes = 3) => smoothRi
   return r;
 }), passes);
 export const HIPS = "J_Bip_C_Hips";
+/** How a skirt swings: cloth with weight, that keeps only part of the shape it was drawn with and hangs the rest of the way. */
+export const HANGING = { stiffness: 1.4, gravityPower: 0.6, gravityDir: [0, -1, 0], dragForce: 0.45 };
 export const WAIST_Y = 0.992;
 export const CHAINS = 8;
 export const chainDrops = (c) => (cos(((c + 0.5) / CHAINS) * 2 * PI) < 0 ? [0.05, 0.2, 0.38, 0.58, 0.78] : [0.05, 0.2, 0.4]);
