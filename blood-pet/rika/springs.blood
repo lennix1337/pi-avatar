@@ -134,6 +134,8 @@ pub struct Joint {
     skull: f32 = 0.0
     /// Her chest, for what hangs behind her: it lies on her back when she bends.
     lean: u32
+    /// It comes down over her chest: her arms go by before it.
+    front: bool = false
     /// What lies on a skirt: the two places of it that are under this one, and how far over each it was drawn. It never goes in under them.
     under: [u32; 2]
     over: [f32; 2]
@@ -233,8 +235,8 @@ pub fn SpringState.blow(mut s: SpringState, at: V3, push: V3) {
 /// Which way she looks, without how far she nods or tilts: her hair hangs straight down from a head that bows.
 priv fn heading(q: Q) -> Q { if q.y * q.y + q.w * q.w < 0.0001 { Q { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } } else { Q { x: 0.0, y: q.y, z: 0.0, w: q.w }.unit() } }
 
-/// Out of her sleeves, which are cones from the elbow to the mouth.
-priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32) -> V3 {
+/// Out of her sleeves, which are cones from the elbow to the mouth. `to`: for a lock on her chest, the way to that: an arm goes by before it. ZERO for others.
+priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32, to: V3) -> V3 {
     let at = p
     for c in sleeves {
         let along = at.sub(c.0).dot(c.1) / std.f32.max(c.1.len2(), 0.000001)
@@ -242,7 +244,13 @@ priv fn off_sleeves(sleeves: [(V3, V3, f32)], p: V3, size: f32) -> V3 {
         let k = std.f32.clamp(along, 0.0, 1.0)
         let away = at.sub(c.0.add(c.1.scale(k)))
         let wide = (mix(SLEEVE_AT_ELBOW * size, c.2, k) + SLEEVE_ROOM * size) * std.f32.clamp((1.15 - along) / 0.15, 0.0, 1.0) * std.f32.clamp((along + 0.1) / 0.1, 0.0, 1.0)
-        if away.len2() < wide * wide { at = at.add(away.unit_or(Y).scale(wide - away.length())) }
+        if away.len2() >= wide * wide { continue }
+        let across = to.sub(c.1.scale(to.dot(c.1) / std.f32.max(c.1.len2(), 0.000001)))
+        if across.len2() > 0.09 {
+            let way = across.unit()
+            let ahead = away.dot(way)
+            at = at.add(way.scale(std.f32.sqrt(std.f32.max(ahead * ahead - away.len2() + wide * wide, 0.0)) - ahead))
+        } else { at = at.add(away.unit_or(Y).scale(wide - away.length())) }
     }
     at
 }
@@ -530,7 +538,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     }
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
-                if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale).sub(head).unit_or(axis).scale(length)) }
+                if j.drawn > 0.0 && st.sleeves.len() > 0 { tip = head.add(off_sleeves(st.sleeves, tip, scale, if j.front { front.scale(-1.0) } else { ZERO }).sub(head).unit_or(axis).scale(length)) }
                 if j.drawn > 0.0 {
                     // What it touches bends it as far as it has to, and is remembered.
                     let bent = std.f32.acos(std.f32.clamp(axis.dot(tip.sub(head).unit_or(axis)), -1.0, 1.0))
@@ -632,7 +640,7 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         let way = leads.unit()
         let mine = if first || fresh { way } else { st.late[i].lerp(way, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
         let from = if l.over == NONE { world[node].at() } else { st.ends[l.over.to_u64()] }
-        if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch()).sub(from).unit_or(mine) }
+        if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch(), if s.joints[l.joint.to_u64()].front { front.scale(-1.0) } else { ZERO }).sub(from).unit_or(mine) }
         st.late[i] = mine
         st.ends[i] = from.add(mine.scale(length))
         let turn = Q.arc(way, mine).mul(turns[node])
@@ -906,6 +914,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                     let j = out.joints[i]
                     j.root = root
                     j.lean = chest
+                    j.front = hair && !behind
                     j.rest = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, j.node, rika.ZERO)).unit()
                     // It is drawn wide, to be cut; it hangs closer, and the more the lower.
                     if train { let left = mix(1.0, TRAIN_FALLS, down); j.rest = v3(j.rest.x * (0.5 + 0.5 * left), j.rest.y, j.rest.z * left).unit() }
