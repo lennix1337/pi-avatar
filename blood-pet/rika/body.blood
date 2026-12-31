@@ -311,6 +311,7 @@ pub fn outer_of(m: rika.vrm.VrmModel) -> Vec<f32> {
 pub fn lap_of(m: rika.vrm.VrmModel) -> Vec<f32> {
     let roots: Vec<u32> = [k.node for k in m.skirt]
     for j in m.hair.joints { if j.spin != 0.0 || (j.under[0] != rika.NONE && j.lean == rika.NONE) { roots.push(j.node) } }
+    for w in m.wraps { roots.push(w.node) }
     if roots.is_empty() { return Vec.filled(m.nodes.len(), 0.0) }
     let legs = [m.bones[LEGS[0]].node, m.bones[LEGS[1]].node]
     [if hangs(m.nodes, i.to_u32(), roots) { 1.0f32 } else if hangs(m.nodes, i.to_u32(), legs) { -1.0f32 } else { 0.0f32 } for i in 0..m.nodes.len()]
