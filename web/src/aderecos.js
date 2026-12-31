@@ -35,21 +35,42 @@ export function chaves(lista, t) {
 }
 
 /**
- * Os objetos de luz que alguns movimentos trazem: cada um segue um osso, com lugar, tamanho e força por chaves de tempo.
- * `formas()` devolve o props.json, ou `{}` enquanto ele não chega. `sangue()`: se ela é uma maga de sangue; aí `ice_x` vira `blood_x`.
+ * What some moves bring with them: each thing follows a bone, with its place, size and strength keyed in time.
+ * A name of `models/objects.glb` is a solid object, which comes and goes by its size; the others are shapes of light from props.json.
+ * `formas()` gives props.json, or `{}` until it arrives. `sangue()`, whether she is of blood: then `ice_x` or `x` becomes `blood_x`. `carregar(file)`, the scene of a file of `models`, painted and warm.
  */
-export function criarAderecos({ grupo = new Group(), formas, osso, camera, sangue = () => false }) {
+export function criarAderecos({ grupo = new Group(), formas, osso, camera, sangue = () => false, carregar }) {
   const malhas = new Map(), material = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false }), lugar = new Vector3(), giro = new Quaternion(), euler = new Euler();
-  let livres = [], usados = [];
+  const copias = new Map();
+  let livres = [], usados = [], coisas;
+  /** The copy of an object that is free in this frame; the file is asked for the first time a move brings something. */
+  const objeto = (nome) => {
+    const dele = coisas?.getObjectByName(nome); if (!dele) return undefined;
+    const lista = copias.get(nome) ?? []; copias.set(nome, lista);
+    let o = lista.find((c) => !c.visible); if (!o) { o = dele.clone(); o.visible = false; lista.push(o); grupo.add(o); }
+    return o;
+  };
   return {
     grupo,
     /** `cenas`: movimentos em cena, com `ficha`, `tempo` e `peso`. */
     mostrar(cenas) {
       livres.push(...usados); usados = [];
       for (const o of livres) o.visible = false;
+      for (const lista of copias.values()) for (const o of lista) o.visible = false;
+      if (coisas === undefined && cenas.some(({ ficha }) => ficha.props?.length)) { coisas = null; carregar?.('objects.glb').then((cena) => { coisas = cena; }).catch(() => {}); }
       for (const { ficha, tempo, peso } of cenas) for (const { shape: pedida, bone, keys, turn = [0, 0, 0], over, spin } of ficha.props ?? []) {
-        const [x, y, z, tamanho, forca] = chaves(keys, tempo), dono = osso(bone), dela = `blood_${pedida.replace(/^ice_/, '')}`, shape = sangue() && formas()[dela] ? dela : pedida, tracos = formas()[shape];
-        if (forca * peso < 0.01 || tamanho < 0.01 || !dono || !tracos) continue;
+        const [x, y, z, tamanho, forca] = chaves(keys, tempo), dono = osso(bone), dela = `blood_${pedida.replace(/^ice_/, '')}`;
+        if (forca * peso < 0.01 || tamanho < 0.01 || !dono) continue;
+        const coisa = objeto(sangue() ? dela : pedida);
+        if (coisa) {
+          dono.getWorldQuaternion(giro); coisa.position.copy(dono.getWorldPosition(lugar)).add(lugar.set(x, y, z).applyQuaternion(giro));
+          if (turn === 'camera') coisa.quaternion.identity(); else coisa.quaternion.copy(giro).multiply(giro.setFromEuler(euler.set(...turn.map((g) => g * GRAU))));
+          // A coin turns about its own upright, showing its edge.
+          if (spin) coisa.rotateY(spin * tempo * GRAU);
+          coisa.scale.setScalar(tamanho * min(1, forca * peso)); coisa.visible = true; continue;
+        }
+        const shape = sangue() && formas()[dela] ? dela : pedida, tracos = formas()[shape];
+        if (!tracos) continue;
         if (!malhas.has(shape)) malhas.set(shape, malha(tracos));
         const o = livres.pop() ?? new Mesh(undefined, material.clone()); if (!o.parent) grupo.add(o);
         o.geometry = malhas.get(shape); o.visible = true; o.renderOrder = over ? 52 : 51; o.material.depthTest = !over; o.material.opacity = forca * peso; o.frustumCulled = false;

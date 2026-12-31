@@ -260,6 +260,8 @@ priv fn Renderer.take_up(mut r: Renderer, pose: rika.poses.EvaluatedPose, root: 
                 if size <= large { continue }
                 large = size
                 let own = if shown.prop.turn is .Some(q) { turn.mul(q) } else { rika.ONE }
+                // A coin turns about its own upright, showing its edge.
+                let own = own.mul(rika.Q.ry(shown.prop.spin * shown.t * std.f32.PI / 180.0))
                 let at = place.add(turn.turn(rika.v3(key[1], key[2], key[3])).scale(scale))
                 rika.M4.of(rika.v3(size, size, size), own, at).write(mut matrix, 0)
             }
