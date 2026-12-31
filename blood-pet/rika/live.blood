@@ -19,7 +19,7 @@ const PUFF_NEAR: f32 = 0.7
 /// Her head in the small window, where the gaze and the sparkles were tuned, in points.
 pub const SMALL_HEAD: (f32, f32) = (110.0, 82.0)
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct TrayState {
     pub paused: bool = false
     pub mic: bool = false
@@ -28,6 +28,9 @@ pub struct TrayState {
     pub big: bool = false
     pub eyes: bool = false
     pub touches: bool = false
+    /// File and name of each one he can choose, and the file of the one who is here.
+    pub characters: Vec<(str, str)> = []
+    pub character: str = ""
 }
 
 @derive(Copy, Eq)

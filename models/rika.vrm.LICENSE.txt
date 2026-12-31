@@ -1,6 +1,0 @@
-Title:   AvatarSample_B (shipped here as "Rika")
-Author:  VRoid Project (pixiv Inc.)
-Source:  VRoid Hub, AvatarSample_B, as distributed with moeru-ai/airi (https://github.com/moeru-ai/airi)
-License: https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
-
-Modified: converted from VRM 0.x to VRM 1.0 with smaller textures by scripts/vrm0-to-vrm1.mjs; the design is unchanged.
