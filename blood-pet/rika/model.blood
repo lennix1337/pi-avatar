@@ -114,14 +114,9 @@ pub enum ConstraintKind {
 @derive(Copy)
 pub struct NodeConstraint {
     pub destination: u32, pub source: u32, pub weight: f32, pub kind: ConstraintKind
-    /// What it follows a thigh by, when not always by its weight.
-    pub lap: Lap = .None
+    /// The front of her dress at the crease of her hip: it follows a thigh in part, and whole once that is steep.
+    pub crease: bool = false
 }
-
-/// The front of a skirt at the crease of the hip. `Sewn` goes with a thigh in part, and whole once that is steep; `Carried` takes the cloth along
-/// the thigh, and only as that comes near level: from the first degree it would slide the whole front forward, out from under her waist.
-@derive(Copy)
-pub enum Lap { None, Sewn, Carried }
 
 /// What a skirt bone goes by: its thigh; that thigh, little at a step and in full once it is level; or the same of the lower of the two, which is
 /// how far she sits.
@@ -422,12 +417,8 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         let .Some(v) = g.one("nodes", i) else { break }
         let .Some(c) = rika.list(v, "extensions", "VRMC_node_constraint") else { continue }
         let .Some(body) = c.get_view("constraint") else { continue }
-        let lap = match rika.name_of(v, "name") {
-            "Lap_L" | "Lap_R" => Lap.Sewn
-            "LapOver_L" | "LapOver_R" | "LapTurn_L" | "LapTurn_R" => Lap.Carried
-            _ => Lap.None
-        }
-        if constraint(body, i.to_u32(), count) is .Some(it) { constraints.push(NodeConstraint { lap, ..it }) }
+        let crease = match rika.name_of(v, "name") { "Lap_L" | "Lap_R" => true, _ => false }
+        if constraint(body, i.to_u32(), count) is .Some(it) { constraints.push(NodeConstraint { crease, ..it }) }
     }
 
     // 6. Parse meshes referenced by nodes.

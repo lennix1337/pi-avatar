@@ -85,8 +85,8 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
 /// A thigh this steep, in radians, holds the front of her dress as it lies on it, from the crease of her hip.
 const STEEP: f32 = 2.3
 
-/// From this lift on, in radians, a thigh takes the front of her dress along.
-const CARRIES: f32 = 0.5
+/// From this lift on, in radians, the front of her dress begins to be drawn along a thigh: over a skating crouch.
+const CARRIES: f32 = 0.9
 
 /// How far a thigh that high is on its way from level to steep.
 priv fn steep(lift: f32) -> f32 { std.f32.clamp((lift - LEVEL - 0.2) / (STEEP - LEVEL - 0.2), 0.0, 1.0) }
@@ -94,10 +94,11 @@ priv fn steep(lift: f32) -> f32 { std.f32.clamp((lift - LEVEL - 0.2) / (STEEP - 
 /// A thigh's lift as her dress takes it: little for a step, and in full once it is level.
 priv fn eased(lift: f32) -> f32 { lift * std.f32.min(lift / LEVEL, 1.0) }
 
-/// How much of a thigh's lift takes the front of her dress along it: none for a step or a bent knee, all once it is level.
+/// What the front of her dress takes back of a thigh's lift. A step, a crouch or a stride turns it whole about the crease of her hip: it lies on
+/// the thigh and stays under her waist. From there to level it is drawn on along the thigh instead, to hang past the knee.
 priv fn carried(lift: f32) -> f32 {
     let t = std.f32.clamp((lift - CARRIES) / (LEVEL - CARRIES), 0.0, 1.0)
-    t * t * (3.0 - 2.0 * t)
+    lift * t * t * (3.0 - 2.0 * t)
 }
 
 /// What stands out behind a bent elbow and in front of a bent knee, in metres of her file: the bone there, with what she wears on it.
@@ -192,8 +193,8 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
     for k in m.skirt {
         let thigh = lift_of[if k.right { 1u64 } else { 0u64 }]
         let lifted = match k.goes {
-            .Thigh => if k.fall < SKIRT_FALL { thigh } else { thigh * carried(thigh) }
-            .Knee => thigh * carried(thigh)
+            .Thigh => if k.fall < SKIRT_FALL { thigh } else { carried(thigh) }
+            .Knee => carried(thigh)
             .Seat => eased(std.f32.min(lift_of[0], lift_of[1]))
         }
         // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
@@ -233,12 +234,8 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
             }
             .Rotation => { target = dst_rest.mul(src_rest.inv().mul(s.local[src])).unit() }
         }
-        let lift = lift_of[if c.source == m.bones[LEFT_LEG].node { 0u64 } else { 1u64 }]
-        let weight = match c.lap {
-            .None => c.weight
-            .Sewn => c.weight + (1.0 - c.weight) * steep(lift)
-            .Carried => c.weight * carried(lift)
-        }
+        let weight = c.weight
+        if c.crease { weight += (1.0 - weight) * steep(lift_of[if c.source == m.bones[LEFT_LEG].node { 0u64 } else { 1u64 }]) }
         s.local[dst] = dst_rest.slerp(target, weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
