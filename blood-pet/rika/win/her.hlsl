@@ -183,7 +183,7 @@ float4 shade(VsOut i, bool front) {
             // It thins out towards her eyes: an edge there would be a mask.
             key = min(key, 1.0 - 0.75 * smoothstep(0.0, 1.0, glow.g * min(pixel.z, 1) * 1.25));
             // Past what a calm face shows it is a flat shade with an edge, down to under her eyes: violet for a fright, red where she also burns.
-            float struck = saturate(pixel.z - 1) * smoothstep(0.10, 0.13, glow.g);
+            float struck = saturate(pixel.z - 1) * smoothstep(0.02, lerp(0.75, 0.05, saturate(pixel.y - 1)), glow.g); // a rage ends on an edge, a fright fades
             lit = lerp(lit, lit * lerp(float3(0.56, 0.58, 0.92), float3(0.93, 0.50, 0.48), saturate(pixel.y - 1)), struck);
             key = lerp(key, 1, struck);
         }

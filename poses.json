@@ -228,13 +228,13 @@
   },
   "toons": {
     "squee": {"blush": 0.5, "shapes": {"BRW_Joy": 1.8, "EYE_Joy": 0.98, "EYE_Under": 0.4, "MTH_Joy": 1.0, "MTH_Huge": 0.75, "TON_Flush": 1}},
-    "shock": {"gloom": 2, "shapes": {"BRW_Sorrow": 0.8, "BRW_Surprised": 2.4, "EYE_Wide": 2.3, "EYE_Blank": 1, "TON_Sweat": 1, "EYE_Odd": 0.25, "MTH_Gape": 1.0, "MTH_Skew": 0.5}, "blush": 0},
+    "shock": {"gloom": 2, "shapes": {"BRW_Sorrow": 0.8, "BRW_Surprised": 2.4, "EYE_Wide": 2.3, "EYE_Blank": 1, "TON_Sweat": 1, "EYE_Odd": 0.25, "MTH_Gape": 1.1, "MTH_Skew": 0.9, "TON_Gloom": 1}, "blush": 0},
     "dizzy": {"blush": 0.3, "shapes": {"BRW_Sorrow": 1.5, "BRW_Surprised": 0.8, "EYE_Wide": 1.7, "EYE_Sorrow": 1.2, "EYE_Blank": 1, "TON_Spiral": 1, "MTH_Wave": 1.3, "MTH_Skew": 1.4, "TON_Sweat": 1, "EYE_Odd": 0.35}},
     "starry": {"blush": 0.4, "shapes": {"BRW_Surprised": 1.9, "BRW_Joy": 0.6, "EYE_Wide": 1.05, "TON_Star": 1, "MTH_Joy": 1.0, "MTH_Huge": 0.7, "TON_Flush": 1}},
     "rage": {"gloom": 1.85, "shapes": {"BRW_Angry": 2.6, "EYE_Angry": 2.5, "EYE_Small": 0.85, "EYE_Wide": 0.6, "MTH_Teeth": 1.0, "MTH_Skew": 1.7, "TON_Vein": 1, "EYE_Odd": 0.5}, "blush": 2},
     "sob": {"blush": 0.8, "shapes": {"BRW_Sorrow": 2.1, "EYE_Wide": 1.1, "EYE_Sorrow": 1.5, "MTH_Cry": 0.95, "MTH_Skew": 0.7, "TON_Wet": 1, "TON_Tears": 1}},
     "blank": {"lids": 0.42, "shapes": {"BRW_One": 0.7, "EYE_Small": 0.7, "MTH_Close": 1, "MTH_Large": 1.2, "MTH_Skew": 1.1, "TON_Sweat": 1}},
-    "feral": {"gloom": 1.6, "blush": 0, "shapes": {"BRW_Angry": 1.6, "EYE_Angry": 1.0, "EYE_Wide": 1.2, "EYE_Small": 0.75, "MTH_Joy": 1.0, "MTH_Huge": 0.75, "MTH_Skew": 1.6, "EYE_Odd": 0.55, "BRW_One": 0.5}},
+    "feral": {"gloom": 2, "blush": 0, "shapes": {"BRW_Angry": 1.6, "EYE_Angry": 1.0, "EYE_Wide": 1.35, "EYE_Small": 1.05, "MTH_Joy": 1.0, "MTH_Huge": 0.9, "MTH_Skew": 2.2, "EYE_Odd": 0.55, "BRW_One": 0.9}},
     "cat": {"lids": 0.2, "blush": 0.3, "shapes": {"BRW_Joy": 1.4, "BRW_One": 0.7, "EYE_Fun": 1.0, "EYE_Under": 1.3, "MTH_Cat": 1.4, "MTH_Large": 1.0, "TON_Flush": 1}}
   },
   "emotions": {

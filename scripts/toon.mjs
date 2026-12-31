@@ -10,8 +10,8 @@ const [WIDE, LOW, HIGH] = [80, -16, 134];
 const CELLS = [4, 2];
 /** The part of her face each sheet covers, in mm: from x to x and from height to height. From 0 it is the same on both sides, and one half is drawn.
  * No larger than the drawing on it: that is what keeps its line as sharp as those of her face. */
-const BOXES = { Tears: [0, 72, 8, 92], Sweat: [44, 80, 80, 130], Vein: [-72, -32, 93, 133], Flush: [0, 80, 10, 80] };
-const SHEETS = ["Tears", "Sweat", "Vein", "Flush"], IN_EYES = ["Star", "Spiral", "Wet"];
+const BOXES = { Tears: [0, 72, 8, 92], Sweat: [44, 80, 80, 130], Vein: [-72, -32, 93, 133], Flush: [0, 80, 10, 80], Gloom: [-62, 62, 72, 132] };
+const SHEETS = ["Tears", "Sweat", "Vein", "Flush", "Gloom"], IN_EYES = ["Star", "Spiral", "Wet"];
 /** How much larger than her iris. */
 const GROWN = { Spiral: 1.45, Star: 1.12, Wet: 1.0 };
 export const ADDED = [...IN_EYES, ...SHEETS].map((n) => `Fcl_TON_${n}`);
@@ -92,9 +92,14 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const flip = (list) => list.map(([x, y]) => [x, -y]);
   const lid = flip(lower), x0 = lid[0][0], x1 = lid.at(-1)[0], under = (t) => curve(lid, t);
   const [WATER, DEEP, LIT] = ["#d9efff", "#5b8fca", "#ffffff"];
-  // Her eyes do the crying (`Wet`): one tear hangs from the outer corner and one is on its way down her cheek.
-  const tear = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -9C.8 -4.8 4.4 -1.2 4.4 2.6A4.4 4.4 0 0 1 -4.4 2.6C-4.4 -1.2 -.8 -4.8 0 -9Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.2 / k}" stroke-linejoin="round"/><ellipse cx="-1.5" cy="2.2" rx="1.1" ry="2.0" fill="${LIT}"/></g>`;
-  const [tx, ty] = under(0.86), stream = tear(tx + 1.5, ty + 7.5, 1.5, -8) + tear(tx - 5.5, ty + 31, 1.05, 4);
+  // Her eyes do the crying (`Wet`), and they run over: the water stands along her whole lower lid, with no line where it meets her eye, and hangs from it in
+  // drips of different lengths. A drop on its own is a sticker.
+  const N = 72, brink = (x) => { const k = clamp(lid.findIndex(([q]) => q >= x), 1, lid.length - 1), [p, q] = [lid[k - 1], lid[k]]; return lerp(p[1], q[1], clamp((x - p[0]) / (q[0] - p[0] || 1))); };
+  const round = (u, at, wide, long) => long * max(0, 1 - ((u - at) / wide) ** 2) ** 0.5, hang = (u) => hypot(2.4 * sin(PI * clamp(u)) ** 0.5, round(u, 0.71, 0.19, 27), round(u, 0.29, 0.15, 10));
+  const along = Array.from({ length: N + 1 }, (_, i) => { const u = i / N, x = lerp(x0 + 1.5, x1 - 1.5, u), long = hang(u); return { x, y: brink(x), foot: [x - 0.0032 * long * long, brink(x) + 0.4 + long] }; });
+  const text = (l) => l.map((p) => p.map((q) => q.toFixed(2)).join(" ")).join("L"), foot = along.map((p) => p.foot), at = (u) => lerp(x0 + 1.5, x1 - 1.5, u);
+  const light = (u, long, w) => { const x = at(u), y = brink(x); return stroke([[x, y + 3], [x - 0.3, y + 0.4 * long], [x - 1.2, y + 0.75 * long]], w, LIT, { from: 0.7, to: 0.4 }); };
+  const stream = `<path d="M${text([...along.map(({ x, y }) => [x, y - 2.4]), ...[...foot].reverse()])}Z" fill="${WATER}"/><path d="M${text(foot)}" fill="none" stroke="${ink}" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>${light(0.65, 27, 2.6)}${light(0.25, 9, 1.6)}`;
   const drop = (x, y, k, turn) => `<g transform="translate(${x} ${y}) rotate(${turn}) scale(${k})"><path d="M0 -8.6C1.2 -4.6 4.6 -1.4 4.6 2.4A4.6 4.6 0 0 1 -4.6 2.4C-4.6 -1.4 -1.2 -4.6 0 -8.6Z" fill="${WATER}" stroke="${ink}" stroke-width="${1.35 / k}" stroke-linejoin="round"/>${stroke([[-2.5, 0.2], [-2.6, 2.4], [-1.2, 4.2]], 1.2, LIT, { from: 0.5 })}</g>`;
   const bend = [[1.7, -9.2], [1.9, -3.8], [3.8, -1.9], [9.2, -1.7]];
   const arm = (turn, wide, colour) => `<g transform="rotate(${turn})">${stroke(bend, wide, colour, { from: 0.55, to: 0.55 })}</g>`;
@@ -104,6 +109,8 @@ export async function toonPaint({ ink, blush }, { lower }, box) {
   const star = (x, y, r, fill, turn = 0) => `<path transform="translate(${x} ${y}) rotate(${turn})" d="${Array.from({ length: 10 }, (_, i) => { const a = (i * PI) / 5 - PI / 2, q = i % 2 ? r * 0.5 : r; return `${i ? "L" : "M"}${(q * cos(a)).toFixed(2)} ${(q * sin(a)).toFixed(2)}`; }).join("")}Z" fill="${fill}" stroke="${fill}" stroke-width="1.2" stroke-linejoin="round"/>`;
   const drawn = {
     Tears: stream,
+    // The strokes of a dark thought: straight down from her fringe, each of its own length.
+    Gloom: Array.from({ length: 17 }, (_, i) => { const x = -56 + i * 7, long = [22, 34, 27, 41, 30, 24, 37, 29, 44, 33, 25, 39, 28, 42, 31, 36, 23][i]; return stroke([[x, -124], [x, -124 + long * 0.5], [x, -124 + long]], 1.7, "#5a5390", { opacity: 0.8 }); }).join(""),
     Sweat: drop(64, -106, 2.1, -16),
     Vein: `<g transform="translate(-52 -114) rotate(-9) scale(1.7)">${[4, 94, 184, 274].map((t) => arm(t, 4.0, ink)).join("")}${[4, 94, 184, 274].map((t) => arm(t, 2.7, "#d8304a")).join("")}</g>`,
     Flush: `<radialGradient id="fl"><stop offset="0" stop-color="${blush}" stop-opacity=".62"/><stop offset=".55" stop-color="${blush}" stop-opacity=".40"/><stop offset="1" stop-color="${blush}" stop-opacity="0"/></radialGradient><ellipse cx="45" cy="-43" rx="25" ry="13.5" fill="url(#fl)"/><ellipse cx="0" cy="-41" rx="30" ry="9" fill="url(#fl)" fill-opacity=".28"/>${hatch}`,
