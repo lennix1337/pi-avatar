@@ -19,12 +19,14 @@ priv const VARIANTS: u64 = 6            // each recording of his becomes this ma
 priv const HELLOS: str = "(?:ei|hey|ê|ô|ó|oh|ou|oi|olá|alô|fala|escuta|olha|então|e aí|vem cá|peraí|tá bom|bom dia|boa tarde|boa noite|obrigado|valeu)"
 
 /// The name in the transcribed text. The first of the names is hers; the others are the ways it usually comes out wrong.
-pub struct Spoken { name: str, hers: Re, like: Re, near: Re, before: Re, joined: Re, word: Re }
+pub struct Spoken { name: str, hers: Re, like: Re, foreign: Re, near: Re, before: Re, joined: Re, word: Re }
 pub fn Spoken.new(names: Vec<str>) -> Spoken fails { Broken } {
     let all: Vec<str> = []
     for n in names { all.push(escaped(n)) }
     Spoken {
         name: capital(names[0]), hers: Re.new("(?i)\\b${all[0]}\\b")?, like: Re.new("(?i)\\b(?:${std.text.join(all, "|")})\\b")?
+        // A short call has no context, and the transcription takes it for Russian or Ukrainian: "Гіка.", "Ой, рика.", "Огіка."
+        foreign: Re.new("(?i)(?:^|[^a-zа-яёіїєґ])(о?[гґхрж][иіїйы]+[кґ]+[аяьо])(?:[^a-zа-яёіїєґ]|$)")?
         // Kika, Henrica, Pika, dica: they count only with the sound.
         near: Re.new(r"(?i)\b(?:\w{0,4}[ií][ck]{1,2}h?a|rita|rico|rick)\b")?, before: Re.new("(?i)(?:^|[,.!?]\\s*)(?:$HELLOS\\W+)*$")?, joined: Re.new(r"^\s+(?:em|de|e)\b")?, word: Re.new(r"\w+")?
     }
@@ -34,16 +36,17 @@ fn Spoken.calls(n: Spoken, text: str, which: Re) -> bool {
     for g in which.all(text) { if (g.get_cloned(0) ?? .None) is .Some(m) { if n.before.has(text[0..m.lo].clone()) && !n.joined.has(text[m.hi..].clone()) { return true } } }
     false
 }
-/// 2: her name. 1: a similar one, where someone being called goes. -1: the ordinary word ("uma família rica"). 0: nothing.
-fn Spoken.says(n: Spoken, text: str) -> i64 { if n.hers.has(text) { 2 } else if !n.like.has(text) { 0 } else if n.calls(text, n.like) { 1 } else { -1 } }
+/// 2: her name, in any alphabet. 1: a similar one, where someone being called goes. -1: the ordinary word ("uma família rica"). 0: nothing.
+fn Spoken.says(n: Spoken, text: str) -> i64 { if n.hers.has(text) || n.calls(text, n.foreign) { 2 } else if !n.like.has(text) { 0 } else if n.calls(text, n.like) { 1 } else { -1 } }
 /// The text and the sound together. Without the ear for the sound, any of the words in the text is enough.
 fn Spoken.called(n: Spoken, text: str, sound: Option<i64>) -> bool {
-    let .Some(note) = sound else { return n.like.has(text) }
+    let .Some(note) = sound else { return n.like.has(text) || n.calls(text, n.foreign) }
     match n.says(text) { 2 => true, 1 => note != 0, 0 => note == 2 || (note == 1 && n.calls(text, n.near)), _ => false }
 }
-/// The sound heard the name and the transcription did not: "Henrica, que horas são?" arrives as "Rika, que horas são?".
+/// He called her and the transcription wrote something else: "Henrica, que horas são?" arrives as "Rika, que horas são?".
 fn Spoken.named(n: Spoken, text: str) -> str {
     if n.hers.has(text) { return text.clone() }
+    for g in n.foreign.all(text) { if (g.get_cloned(1) ?? .None) is .Some(m) { return "${text[0..m.lo]}${n.name}${text[m.hi..]}" } }
     let best: f64 = 0.0
     let where_: Option<Span> = .None
     let count: u64 = 0
