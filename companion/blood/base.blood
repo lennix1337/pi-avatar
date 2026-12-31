@@ -1,16 +1,16 @@
-/// O que todo mundo usa: a hora, o sorteio, arquivos, registro e expressões regulares.
+/// What everyone uses: the time, chance, files, the log and regular expressions.
 namespace cerebro
 
 pub bundle World = { Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.os.Libc, std.tasks.Tasks }
 
-// --- a hora
+// --- the time
 
-/// Segundos de um relógio que nunca volta.
+/// Seconds on a clock that never goes back.
 pub fn mono() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e9 }
-/// Segundos desde 1970.
+/// Seconds since 1970.
 pub fn wall() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1.0e9 }
 
-/// Um instante no fuso desta máquina. `weekday`: segunda é 0. `at`: segundos desde 1970.
+/// An instant in this machine's time zone. `weekday`: Monday is 0. `at`: seconds since 1970.
 @derive(Copy)
 pub struct Local { year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, weekday: i64, yday: i64, at: f64, offset: i64 }
 fn offset_at(at: f64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: (at * 1.0e9).to_i64() }) ?? -10_800 }
@@ -25,7 +25,7 @@ fn days_of(year: i64, month: i64, day: i64) -> i64 {
 }
 pub fn local(at: f64) -> Local needs { std.sys.Clock } {
     let offset = offset_at(at)
-    // Uma data estragada não passa do calendário.
+    // A damaged date does not go past the calendar.
     let t = clip(at, -6.0e10, 2.5e11).floor().to_i64() + offset
     let days = floor_div(t, 86_400)
     let left = t - days * 86_400
@@ -44,7 +44,7 @@ pub fn local(at: f64) -> Local needs { std.sys.Clock } {
     }
 }
 pub fn here() -> Local needs { std.sys.Clock } { local(wall()) }
-/// O instante de uma data e hora daqui.
+/// The instant of a local date and time.
 pub fn moment(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> f64 needs { std.sys.Clock } {
     let t = (days_of(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second).to_f64()
     t - offset_at(t - offset_at(t).to_f64()).to_f64()
@@ -55,7 +55,7 @@ pub fn Local.ddmm(l: Local) -> str { "${two(l.day)}/${two(l.month)}" }
 fn is_leap(year: i64) -> bool { (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 }
 pub fn days_in(year: i64, month: i64) -> i64 { match month { 2 => if is_leap(year) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 } }
 
-/// Uma data ISO 8601 em segundos desde 1970. Sem fuso, é a hora daqui.
+/// An ISO 8601 date in seconds since 1970. Without a zone, it is local time.
 pub fn iso_moment(text: str) -> Option<f64> needs { std.sys.Clock } {
     let b = bytes_of(text)
     if b.len() < 10 || b[4] != '-' || b[7] != '-' { return .None }
@@ -98,7 +98,7 @@ pub fn iso_moment(text: str) -> Option<f64> needs { std.sys.Clock } {
     let shift = (h * 3600 + m * 60).to_f64()
     .Some(if b[i] == '+' { base - shift } else { base + shift })
 }
-/// `n` algarismos a partir de `at`, ou -1.
+/// `n` digits from `at` on, or -1.
 fn digits(b: [u8], at: u64, n: u64) -> i64 {
     if at + n > b.len() { return -1 }
     let v: i64 = 0
@@ -109,10 +109,10 @@ fn digits(b: [u8], at: u64, n: u64) -> i64 {
     v
 }
 
-// --- registro e arquivos
+// --- log and files
 
 pub fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
-/// Uma linha no registro, com a hora e quem fala.
+/// One line in the log, with the time and who speaks.
 pub fn note(who: str, line: str) needs { std.sys.Stdio, std.sys.Clock } {
     let l = here()
     let ms = ((l.at - l.at.floor()) * 1000.0).to_i64()
@@ -122,7 +122,7 @@ pub fn tenths(x: f64) -> str { std.text.fmt_f64_fixed_ties_even(x, 1) }
 pub fn cents(x: f64) -> str { std.text.fmt_f64_fixed_ties_even(x, 2) }
 
 pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "." }
-/// Grava por inteiro ou nada: escreve ao lado e troca. A máscara do processo deixa só o dono ler.
+/// Writes all of it or nothing: writes beside it and swaps. The process mask lets only the owner read it.
 pub fn write_whole(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
     let done = try {
         std.sys.Fs.make_dir_all(folder_of(path))?
@@ -130,7 +130,7 @@ pub fn write_whole(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
     }
     done is .Ok(_)
 }
-/// O que ela mesma gravou. Um arquivo estragado sai do caminho, com outro nome, em vez de ser trocado por um vazio na próxima gravação.
+/// What she herself wrote. A damaged file is moved out of the way, under another name, instead of being replaced by an empty one on the next write.
 pub fn read_state(path: str) -> Option<J> needs { World } {
     if !exists(path) { return .None }
     if read_json(path) is .Some(j) { if j.is_object() || j.is_list() { return .Some(j) } }
@@ -141,7 +141,7 @@ pub fn read_state(path: str) -> Option<J> needs { World } {
 pub fn read_json(path: str) -> Option<J> needs { std.sys.Fs } { parsed(std.sys.Fs.read(path) catch { _ => return .None }) }
 pub fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-// --- o sorteio
+// --- chance
 
 pub struct Dice { rng: std.rand.Rng }
 pub fn Dice.new() -> Dice needs { std.sys.Random } {
@@ -154,26 +154,26 @@ pub fn Dice.unit(mut d: Dice) -> f64 { d.rng.unit() }
 pub fn Dice.between(mut d: Dice, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * d.rng.unit() }
 pub fn Dice.below(mut d: Dice, n: u64) -> u64 { if n == 0 { 0 } else { d.rng.below(n) } }
 pub fn Dice.pick(mut d: Dice, from: [str]) -> str { if from.len() == 0 { "" } else { from[d.below(from.len())].clone() } }
-/// Um dos que não são `last`.
+/// One of those that are not `last`.
 pub fn Dice.other(mut d: Dice, from: [str], last: str) -> str {
     let left: Vec<str> = []
     for t in from { if t != last { left.push(t.clone()) } }
     d.pick(left)
 }
-/// `n` letras de um número ao acaso.
+/// `n` letters of a random number.
 pub fn hex_name(n: u64) -> str needs { std.sys.Random } {
     let out = std.bytes.Bytes.new()
     for b in std.sys.Random.bytes(n / 2) ?? [] { out.push_hex(b.to_u64(), 2, .Lower) }
     text_of(out.view_of())
 }
 
-/// O `random.Random("texto")` do Python: a mesma semente dá os mesmos números nos dois. O humor de cada dia nasce daqui.
+/// Python's `random.Random("text")`: the same seed gives the same numbers in both. Each day's mood starts here.
 pub struct Twister { mt: Vec<u32>, at: u64 }
 @overflow(wrap)
 pub fn Twister.of(seed: str) -> Twister {
     let raw = bytes_of(seed).to_vec()
     for b in std.crypto.sha512(seed) { raw.push(b) }
-    // O número é lido do maior para o menor; as chaves, de 32 em 32 bits, do menor para o maior.
+    // The number is read from its high end to its low end; the keys, 32 bits at a time, from low to high.
     let keys: Vec<u32> = []
     let i = raw.len()
     while i > 0 {
@@ -236,14 +236,14 @@ pub fn Twister.between(mut t: Twister, lo: f64, hi: f64) -> f64 {
     lo + (hi - lo) * ((a * 67_108_864.0 + b) / 9_007_199_254_740_992.0)
 }
 
-// --- expressões regulares
+// --- regular expressions
 
 pub struct Re { m: regex.PcreMatcher }
 pub struct Span { lo: u64, hi: u64 }
-/// Uma expressão, com a grafia e o sentido do Python.
+/// An expression, with Python's spelling and meaning.
 pub fn Re.new(pattern: str) -> Re fails { Broken } { Re { m: regex.compile_pcre(pattern) catch { e => fail Broken { what: "expressão recusada: $pattern: ${e.why}" } } } }
 pub fn Re.has(r: Re, text: str) -> bool { regex.PcreMatcher.is_match(r.m, text) }
-/// Onde está cada grupo do primeiro achado a partir de `from`; o 0 é o achado inteiro.
+/// Where each group of the first match from `from` on is; 0 is the whole match.
 pub fn Re.groups(r: Re, text: str, from: u64) -> Option<Vec<Option<Span>>> {
     let .Some(found) = regex.PcreMatcher.captures_at(r.m, text, from) else { return .None }
     let out: Vec<Option<Span>> = []
@@ -254,7 +254,7 @@ pub fn Re.find(r: Re, text: str, from: u64) -> Option<Span> {
     let .Some(g) = regex.PcreMatcher.find_at(r.m, text, from) else { return .None }
     .Some(Span { lo: g.lo, hi: g.hi })
 }
-/// Todos os achados, um depois do outro.
+/// All the matches, one after the other.
 pub fn Re.all(r: Re, text: str) -> Vec<Vec<Option<Span>>> {
     let out: Vec<Vec<Option<Span>>> = []
     let at: u64 = 0
@@ -272,9 +272,9 @@ fn next_char(text: str, at: u64) -> u64 {
     while i < text.len() && !text.is_char_boundary(i) { i += 1 }
     i
 }
-/// O texto do grupo `n`; vazio quando ele não participou.
+/// The text of group `n`; empty when it took no part.
 pub fn part(text: str, groups: Vec<Option<Span>>, n: u64) -> str { if (groups.get_cloned(n) ?? .None) is .Some(s) { text[s.lo..s.hi].clone() } else { "" } }
-/// Troca cada achado por `with`.
+/// Replaces each match with `with`.
 pub fn Re.replace(r: Re, text: str, with: str) -> str {
     let out = ""
     let from: u64 = 0
@@ -288,7 +288,7 @@ pub fn Re.replace(r: Re, text: str, with: str) -> str {
     out.push(text[from..])
     out
 }
-/// Os pedaços entre um achado e outro.
+/// The pieces between one match and the next.
 pub fn Re.split(r: Re, text: str) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0

@@ -2,6 +2,6 @@
 Description=Parte da máquina reservada para a voz da Rika
 
 [Slice]
-# Contra 100 de todo o resto: com a máquina cheia, a voz leva o que pedir. Calada, não segura nada.
+# Against 100 for everything else: with the machine full, the voice takes what it asks for. Quiet, it holds nothing.
 CPUWeight=10000
 MemoryMin=3G

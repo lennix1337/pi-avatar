@@ -1,4 +1,4 @@
-// Ponte para a API em C do ONNX Runtime. A biblioteca é aberta em tempo de execução, pelo caminho dado.
+// Bridge to the C API of ONNX Runtime. The library is opened at run time, from the given path.
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -63,7 +63,7 @@ int32_t rk_ort_open(const uint8_t *path, size_t n) {
     return ok;
 }
 
-// `inter` 0: o padrão da biblioteca.
+// `inter` 0: the library's default.
 uint64_t rk_ort_model(const uint8_t *path, size_t n, int32_t intra, int32_t inter) {
     if (!api) return 0;
     OrtSessionOptions *options = NULL;
@@ -115,7 +115,7 @@ int32_t rk_ort_run(uint64_t model, uint64_t call) {
     return !failed(api->Run(m->session, NULL, (const char *const *)c->name, (const OrtValue *const *)c->in, c->inputs, (const char *const *)m->output, m->outputs, c->out));
 }
 
-// A saída de nome `name` (vazio: a primeira): quantos números tem, a forma e o lugar dela. -1: não existe.
+// The output named `name` (empty: the first): how many numbers it has, its shape and its place. -1: it does not exist.
 int64_t rk_ort_shape(uint64_t model, uint64_t call, const uint8_t *name, size_t n, int64_t *shape, size_t room, uint64_t *at) {
     Model *m = (Model *)(uintptr_t)model;
     Call *c = (Call *)(uintptr_t)call;

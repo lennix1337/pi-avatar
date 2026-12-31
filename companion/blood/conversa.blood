@@ -1,4 +1,4 @@
-/// O texto que chega em pedaços vira frases, e as etiquetas da persona saem dele: emoção, gesto, idioma, riso, movimento, comando.
+/// Text that arrives in pieces becomes sentences, and the persona's tags come out of it: emotion, gesture, language, laugh, movement, command.
 namespace cerebro
 
 pub const EMOTIONS: [str; 13] = ["neutral", "happy", "angry", "sad", "relaxed", "surprised", "smug", "teasing", "embarrassed", "bored", "excited", "confused", "serious"]
@@ -19,11 +19,11 @@ priv const MORE_GESTURES: [str; 5] = ["orb_peek", "orb_warm", "orb_hug", "orb_po
 pub fn is_gesture(name: str) -> bool { among(GESTURES, name) || among(MORE_GESTURES, name) }
 pub fn is_emotion(name: str) -> bool { among(EMOTIONS, name) }
 
-/// Uma frase falada, já sem etiquetas, com o que ela pediu.
+/// A spoken sentence, without tags, with what it asked for.
 pub struct Segment { id: u64 = 0, text: str = "", emotion: Option<str> = .None, gestures: Vec<str> = [], lang: str = "", laugh: str = "", moves: Vec<str> = [], show: str = "", commands: Vec<(str, str)> = [] }
 
 priv const COMMANDS: str = "encaminhar|pc|abrir|decidir|confirmar|jogo|quieta|largar|lembrar|avisos|som|janela|tamanho|magia|arquivo|roupa|assistir"
-/// As expressões das frases e das etiquetas.
+/// The expressions for sentences and tags.
 pub struct Cuts { end: Re, tag_only: Re, alone: Re, abbreviation: Re, open_tag: Re, tag: Re, body: Re, command: Re, stray: Re, cut: Re }
 pub fn Cuts.new() -> Cuts fails { Broken } {
     Cuts {
@@ -74,7 +74,7 @@ pub fn Cuts.segment(c: Cuts, raw: str) -> Segment {
             if out.emotion is .None { out.emotion = .Some(head) }
         } else if tail.is_empty() && is_gesture(head) { out.gestures.push(head) } else if head == "lang" && tail.len() == 2 { out.lang = tail }
     }
-    // A resposta pode acabar no meio de uma etiqueta: o pedaço não é ordem nem fala.
+    // The answer may end in the middle of a tag: the piece is neither an order nor speech.
     out.text = squeeze(c.cut.replace(c.stray.replace(c.tag.replace(left, " "), " "), " "))
     out
 }
@@ -82,7 +82,7 @@ pub fn Cuts.segment(c: Cuts, raw: str) -> Segment {
 priv const MIN_CHARS: u64 = 10
 priv const MAX_CHARS: u64 = 160
 
-/// Junta os pedaços e solta cada frase assim que ela está pronta.
+/// Joins the pieces and lets each sentence go as soon as it is ready.
 pub struct Chunker { buf: str = "" }
 priv fn Cuts.visible(c: Cuts, text: str) -> str { trimmed(c.tag_only.replace(text, "")) }
 pub fn Chunker.feed(mut k: Chunker, c: Cuts, delta: str) -> Vec<str> {
@@ -106,10 +106,10 @@ priv fn Chunker.take(mut k: Chunker, c: Cuts) -> Option<str> {
     for g in c.end.all(buf) {
         let end = if (g.get_cloned(0) ?? .None) is .Some(w) { w.hi } else { continue }
         let candidate = buf[0..end].clone()
-        // Uma etiqueta aberta no meio da frase não pode ser cortada.
+        // A tag that is open in the middle of the sentence must not be cut.
         if count(candidate, '[') != count(candidate, ']') || c.abbreviation.has(candidate) { continue }
         let seen = c.visible(candidate)
-        // "Ué?" e "Não!" são curtas mas completas; só o ponto simples espera.
+        // "Ué?" and "Não!" are short but complete; only the plain full stop waits.
         if chars_in(seen) < MIN_CHARS && !seen.contains("!") && !seen.contains("?") { continue }
         let rest = buf[end..].clone()
         while rest.starts_with(" ") || rest.starts_with("\t") { rest = rest[1..].clone() }
@@ -117,7 +117,7 @@ priv fn Chunker.take(mut k: Chunker, c: Cuts) -> Option<str> {
         return .Some(trimmed(candidate))
     }
     if chars_in(c.visible(buf)) > MAX_CHARS {
-        // A vírgula de dentro de uma etiqueta não é lugar de cortar.
+        // The comma inside a tag is no place to cut.
         let hidden: Vec<Span> = []
         let extra: u64 = 0
         for g in c.open_tag.all(buf) { if (g.get_cloned(0) ?? .None) is .Some(w) {

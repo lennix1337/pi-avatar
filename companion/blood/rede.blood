@@ -1,4 +1,4 @@
-/// Conexões que saem daqui: HTTP simples nesta máquina e na rede dele, e TLS pelo OpenSSL do sistema, com certificado e nome conferidos.
+/// Connections that go out from here: plain HTTP on this machine and on his network, and TLS with the system's OpenSSL, with certificate and name checked.
 namespace cerebro
 
 shareable extern service Ssl {
@@ -19,7 +19,7 @@ shareable extern service Ssl {
     fn shutdown(ssl: u64) -> i32 = "SSL_shutdown"
 }
 
-// external: valores dos cabeçalhos públicos do OpenSSL.
+// external: values from OpenSSL's public headers.
 priv const VERIFY_PEER: i32 = 1
 priv const SET_NAME: i32 = 55
 priv const MIN_VERSION: i32 = 123
@@ -28,7 +28,7 @@ priv const WANT_READ: i32 = 2
 priv const WANT_WRITE: i32 = 3
 priv const ENDED: i32 = 6
 
-/// As autoridades do sistema, uma vez por processo.
+/// The system's authorities, once per process.
 pub fn tls_roots() -> u64 needs { Ssl } {
     let ctx = Ssl.ctx_new(Ssl.method())
     if ctx == 0 || Ssl.ctx_roots(ctx) != 1 || Ssl.ctx_ctrl(ctx, MIN_VERSION, TLS_1_2, 0) != 1 { return 0 }
@@ -36,7 +36,7 @@ pub fn tls_roots() -> u64 needs { Ssl } {
     ctx
 }
 
-/// A conexão falhou.
+/// The connection failed.
 pub struct Lost { why: str }
 fn lost(why: str) -> Lost { Lost { why: why.clone() } }
 pub linear struct Wire { fd: std.os.Fd, ssl: u64 }
@@ -54,7 +54,7 @@ fn dial(host: str, port: u16, until: f64) -> std.os.Fd needs { std.sys.Net, std.
     }
     fail lost("$host não atende")
 }
-/// Só algarismos e pontos: já é um endereço.
+/// Only digits and dots: it is already an address.
 fn among_digits(host: str) -> bool {
     for b in bytes_of(host) { if b != '.' && (b < '0' || b > '9') { return false } }
     true
@@ -89,7 +89,7 @@ fn again(ssl: u64, n: i32, raw: i32, until: f64) -> bool needs { Ssl, std.sys.Po
     match Ssl.error(ssl, n) { WANT_READ => ready(raw, false, left(until)), WANT_WRITE => ready(raw, true, left(until)), _ => false }
 }
 pub fn Wire.raw(w: Wire) -> i32 { w.fd.borrow().raw_fd() }
-/// Alguns bytes em `into`; zero quando o outro lado encerrou.
+/// Some bytes into `into`; zero when the other side ended.
 pub fn Wire.read(w: Wire, mut into: std.bytes.Bytes, until: f64) -> u64 needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lost } {
     if w.ssl == 0 {
         while true {
@@ -133,9 +133,9 @@ pub fn Wire.close(move w: Wire) needs { Ssl, std.sys.Net } {
     std.sys.Net.close_quiet(move fd)
 }
 
-// --- um pedido HTTP
+// --- an HTTP request
 
-/// `http://host:porta/caminho` → se é seguro, o host, a porta e o caminho.
+/// `http://host:port/path` → whether it is secure, the host, the port and the path.
 fn split_url(url: str) -> (bool, str, u16, str) fails { Lost } {
     if !url.starts_with("http://") && !url.starts_with("https://") { fail lost("sem um endereço http") }
     let safe = url.starts_with("https://")
@@ -154,7 +154,7 @@ pub fn head_end(rx: [u8]) -> u64 {
     0
 }
 
-/// O corpo da resposta. Tudo que não é 2xx é falha, como no `urlopen`. `body`: nada para GET.
+/// The body of the answer. Everything that is not 2xx is a failure, as in `urlopen`. `body`: nothing for GET.
 pub fn fetch(tls: u64, url: str, headers: [(str, str)], body: Option<str>, seconds: f64) -> Vec<u8> needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll } fails { Lost } {
     let until = mono() + seconds
     let (safe, host, port, target) = split_url(url)?

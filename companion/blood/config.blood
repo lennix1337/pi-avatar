@@ -1,4 +1,4 @@
-/// A configuração: `companion.json` no perfil, com padrões neutros. O que falta ou tem outro tipo fica no padrão.
+/// The configuration: `companion.json` in the profile, with neutral defaults. What is missing or has another type keeps its default.
 namespace cerebro
 
 pub struct Pace { enabled: bool = true, silence_s: f64 = 300.0, backoff: f64 = 2.0, max_interval_s: f64 = 3600.0, max_unanswered: i64 = 3, jitter: f64 = 0.3, quiet_start_hour: i64 = 0, quiet_end_hour: i64 = 7, active_window_s: f64 = 600.0, harness_cooldown_s: f64 = 600.0, poke_cooldown_s: f64 = 20.0 }
@@ -31,7 +31,7 @@ fn table(j: J, key: str) -> J { if j.at(key) is .Some(v) { if v.is_object() { re
     J.Obj([])
 }
 
-/// Lê a configuração do perfil em `folder`; sem o arquivo, tudo fica no padrão.
+/// Reads the configuration of the profile in `folder`; without the file, everything keeps its default.
 pub fn Config.read(folder: str, file: str) -> Config needs { std.sys.Fs } fails { Broken } {
     let c = Config { profile: folder.clone() }
     let raw = std.sys.Fs.read(file) catch { _ => return c }

@@ -1,13 +1,13 @@
-/// O repertório dela e as etiquetas do corpo: `[corpo:...]` vira `move`, `[mostrar:...]` vira `show` (PROTOCOL.md, "Free body").
+/// Her repertoire and the body tags: `[corpo:...]` becomes `move`, `[mostrar:...]` becomes `show` (PROTOCOL.md, "Free body").
 namespace cerebro
 
-priv const KEEP: u64 = 30              // movimentos guardados
-priv const IN_PROMPT: u64 = 14         // nomes que ela relembra em cada sessão
-priv const OWN_ODDS: f64 = 0.22        // entre as vezes em que falaria sozinha, quantas viram um movimento dela
-priv const SHOW_IDS: i64 = 1_000_000   // longe da numeração de `sound` e `launch`, que também respondem com `did`
+priv const KEEP: u64 = 30              // stored movements
+priv const IN_PROMPT: u64 = 14         // names she recalls in each session
+priv const OWN_ODDS: f64 = 0.22        // of the times she would speak on her own, how many become a movement of hers
+priv const SHOW_IDS: i64 = 1_000_000   // far from the numbering of `sound` and `launch`, which also answer with `did`
 
 pub struct Named { name: str, how: str, used: i64 }
-/// Os movimentos que ela batizou, em palavras, ao lado da memória. `how`: o último, para "de novo". `last`: a frase que ainda aceita uma etiqueta solta; `riders`: as que esperam por ela.
+/// The movements she named, in words, beside the memory. `how`: the last one, for "de novo". `last`: the sentence that still accepts a loose tag; `riders`: the ones that wait for it.
 pub struct Moves { path: str, items: Vec<Named> = [], ids: i64 = 0, shown: Option<(i64, str)> = .None, failed: str = "", how: str = "", moved: bool = false, may_show: bool = false, last: u64 = 0, out: bool = false, riders: Vec<Segment> = [] }
 
 pub fn Moves.open(path: str) -> Moves needs { World } {
@@ -27,7 +27,7 @@ priv fn Moves.save(m: Moves) needs { World } {
     for i in m.items { all.push(obj([("name", js(i.name)), ("how", js(i.how)), ("used", .Int(i.used))])) }
     let _ = write_whole(m.path, J.Arr(all).lines())
 }
-/// Um nome só, uma descrição só; cheio, sai o que ela menos usa.
+/// One name, one description; when full, the one she uses least goes out.
 priv fn Moves.keep(mut m: Moves, name: str, how: str) needs { World } {
     let name = cut(squeeze(name), 40)
     let how = cut(squeeze(how), 240)
@@ -49,7 +49,7 @@ priv fn Moves.keep(mut m: Moves, name: str, how: str) needs { World } {
     m.items = left
     m.save()
 }
-/// O movimento chamado por `text`, e o que sobrou dele: "pose de detetive rápido 2x" → a pose e "rápido 2x".
+/// The movement called by `text`, and what was left of it: "pose de detetive rápido 2x" → the pose and "rápido 2x".
 priv fn Moves.find(mut m: Moves, text: str) -> Option<(Named, str)> needs { World } {
     let asked = plain(text)
     let best: Option<u64> = .None
@@ -109,7 +109,7 @@ pub fn Moves.begin(mut m: Moves, may_show: bool) {
     m.out = false
     m.riders.clear()
 }
-/// Uma etiqueta sem frase própria acompanha a frase anterior: já no ar, sai agora; ainda na fila, espera por ela. Diz se foi o caso, e o que mandar agora.
+/// A tag without a sentence of its own goes with the previous one: if that is already on air, it goes out now; if still in the queue, it waits for it. Says whether that was the case, and what to send now.
 pub fn Moves.ride(mut m: Moves, a: Anatomy, seg: Segment) -> (bool, Option<J>) needs { World } {
     if !seg.text.is_empty() || !seg.laugh.is_empty() {
         m.last = seg.id
@@ -121,7 +121,7 @@ pub fn Moves.ride(mut m: Moves, a: Anatomy, seg: Segment) -> (bool, Option<J>) n
     m.riders.push(Segment { id: m.last, moves: seg.moves.clone(), show: seg.show.clone() })
     (true, .None)
 }
-/// O que mandar ao corpo com esta frase. Só um por vez: outro na mesma frase substituiria este antes de ele aparecer.
+/// What to send to the body with this sentence. One at a time: another in the same sentence would replace this one before it showed.
 pub fn Moves.perform(mut m: Moves, a: Anatomy, seg: Segment) -> Option<J> needs { World } {
     if seg.id == m.last { m.out = true }
     let moves = seg.moves.clone()
@@ -143,7 +143,7 @@ priv fn Moves.show(mut m: Moves, text: str) -> J {
     m.shown = .Some((SHOW_IDS + m.ids, cut(what, 80)))
     obj([("t", js("show")), ("id", .Int(SHOW_IDS + m.ids)), ("to", to), ("how", js(way))])
 }
-/// Sem espaços e aspas nas pontas.
+/// Without spaces and quotes at the ends.
 fn unquoted(text: str) -> str {
     let out = text.clone()
     while true {
@@ -156,7 +156,7 @@ fn unquoted(text: str) -> str {
     }
     out
 }
-/// A resposta do corpo a um `show`. Falso quando o `did` não era daqui.
+/// The body's answer to a `show`. False when the `did` was not from here.
 pub fn Moves.did(mut m: Moves, msg: J) -> bool {
     let .Some(shown) = m.shown.clone() else { return false }
     if !(msg.get("id") is .Int(n) && n == shown.0) { return false }
@@ -168,9 +168,9 @@ pub fn Moves.context(mut m: Moves) -> Vec<str> {
     let failed = std.mem.take(mut m.failed)
     if failed.is_empty() { [] } else { [failed] }
 }
-/// Os nomes que ela pode repetir, para o começo da sessão.
+/// The names she can repeat, for the start of the session.
 pub fn Moves.memory(m: Moves) -> str { if m.items.len() > 0 { "[seus movimentos guardados, para repetir com [corpo: nome]: ${std.text.join(m.names(), ", ")}]\n" } else { "" } }
-/// Às vezes, no lugar de puxar assunto, ela só se mexe. Ocupa a vez da fala: nunca é mais agitação.
+/// Sometimes, instead of starting a subject, she only moves. It takes the line's turn: it is never more agitation.
 pub fn Moves.whim(m: Moves, mut d: Dice) -> Option<Trigger> {
     if d.unit() >= OWN_ODDS { return .None }
     let names = m.names()

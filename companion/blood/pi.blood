@@ -1,11 +1,11 @@
-/// O modelo só pelo Pi: um processo `pi --mode rpc` que fica aberto, sem ferramentas, com a persona como instrução.
+/// The model through Pi only: a `pi --mode rpc` process that stays open, without tools, with the persona as its instruction.
 namespace cerebro
 
-priv const SPARE_S: f64 = 600.0   // sem cota: por quanto tempo o modelo reserva atende antes de tentar o primeiro de novo
-priv const DOWN_S: f64 = 120.0    // o mesmo, quando o provedor caiu ou travou
-priv const FIRST_S: f64 = 8.0     // sem nem uma palavra até aqui, o provedor travou: o normal é perto de 1 s
+priv const SPARE_S: f64 = 600.0   // no quota: for how long the fallback model serves before the first one is tried again
+priv const DOWN_S: f64 = 120.0    // the same, when the provider went down or hung
+priv const FIRST_S: f64 = 8.0     // without a single word by now, the provider hung: the normal is about 1 s
 
-/// Cada conversa tem o seu Pi.
+/// Each conversation has its own Pi.
 pub const CHAT: u64 = 0
 pub const SHORT: u64 = 1
 pub const SIGHT: u64 = 2
@@ -13,7 +13,7 @@ pub const HANDS: u64 = 3
 pub const PLAY: u64 = 4
 
 enum Reply { Delta(str), End, Fail(str) }
-/// `long`: o provedor lembra a conversa por uma hora, e não cinco minutos. `tools`: argumentos de quem tem ferramentas. `run`: muda a cada vez que o processo é aberto.
+/// `long`: the provider remembers the conversation for an hour, not five minutes. `tools`: arguments for the one that has tools. `run`: changes each time the process is opened.
 pub struct Pi {
     model: str, spare: str, system: str, thinking: str = "off", timeout: f64, long: bool = false, tools: Vec<str> = []
     in_use: str = "", spare_until: f64 = 0.0, folder: str = "", pid: i32 = 0, input: i32 = -1, run: u64 = 0, idle: bool = true, held: bool = false, seq: u64 = 0
@@ -52,7 +52,7 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         s.pis[k].input = child.input
         s.pis[k].run += 1
         s.pis[k].idle = true
-        // O processo novo não sabe de nada: a próxima pergunta leva a memória.
+        // The new process knows nothing: the next question carries the memory.
         if k == CHAT {
             s.talk.seed = true
             s.talk.turns = 0
@@ -61,7 +61,7 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
         s.stir()
     }
 }
-/// Fecha a entrada, o que pede ao processo que acabe. Quem lê a saída dele o recolhe.
+/// Closes the input, which asks the process to end. Whoever reads its output collects it.
 pub fn S.pi_close(mut s: S, k: u64) needs { World } {
     if s.pis[k].pid == 0 { return }
     s.pis[k].run += 1
@@ -80,7 +80,7 @@ priv fn pi_restart(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fa
     pi_open(a, st, k)?
 }
 
-/// Lê o processo até ele acabar.
+/// Reads the process until it ends.
 fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) needs { World } {
     let rx = std.bytes.Bytes.new()
     let from: u64 = 0
@@ -136,7 +136,7 @@ fn S.pi_heard(mut s: S, a: App, k: u64, rec: J) needs { World } {
         s.stir()
     }
     if k == HANDS {
-        // Entre uma ferramenta e outra há várias respostas: só a última é o que contar a ele, e o fim é o do agente.
+        // Between one tool and the next there are several answers: only the last is what to tell him, and the end is the agent's.
         match kind {
             "message_start" => s.pis[k].said = ""
             "message_update" => s.pis[k].said.push(delta)
@@ -150,7 +150,7 @@ fn S.pi_heard(mut s: S, a: App, k: u64, rec: J) needs { World } {
     if kind == "message_end" && message.text("role") == "assistant" && message.text("stopReason") != "aborted" { s.pi_emit(k, .End) }
 }
 
-/// Manda um comando e espera a resposta dele. `deaf`: é uma arrumação, que um pedido de parar não interrompe.
+/// Sends a command and waits for its answer. `deaf`: it is tidying up, which a request to stop does not interrupt.
 priv fn command(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, cmd: J, seconds: f64) -> J needs { World } fails { Fault } {
     let (id, input) = locked(a, st) { mut s =>
         s.pis[k].seq += 1
@@ -188,7 +188,7 @@ priv fn pi_ready(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { Wor
         }
     } }
 }
-/// Uma conversa por vez em cada Pi.
+/// One conversation at a time in each Pi.
 priv fn pi_take(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { World } fails { Fault } {
     let _ = until<bool>(a, st, me, -1.0) { mut s => if s.pis[k].held { .None } else {
         s.pis[k].held = true
@@ -201,7 +201,7 @@ priv fn pi_leave(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } {
         s.stir()
     }
 }
-/// Esquece o contexto; quem chama manda a memória de novo no primeiro pedido.
+/// Forgets the context; the caller sends the memory again in the first request.
 pub fn pi_fresh(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { World } fails { Fault } {
     pi_take(a, st, me, k)?
     let done = try {
@@ -229,9 +229,9 @@ priv fn pi_use(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { World
     note("companion.llm", "conversa com $model")
 }
 
-/// O que fazer com cada pedaço da resposta: só juntar; soltar as frases da conversa; ou soltar a fala do sofá assim que ela fecha.
+/// What to do with each piece of the answer: just gather it; let the conversation's sentences go; or let the sofa line go as soon as it closes.
 pub enum Use { Whole, Speech, Film(FilmLine) }
-/// Quem recebe a resposta. `own`: fala que ninguém pediu não repete uma antiga, que está em `lines`.
+/// Who receives the answer. `own`: a line nobody asked for does not repeat an old one, which is in `lines`.
 pub struct Heard_ { use_: Use = .Whole, text: str = "", chunker: Chunker = Chunker {}, lines: Vec<str> = [], own: bool = false, spoke: bool = false }
 fn Heard_.take(mut r: Heard_, a: App, st: view Shared<Mutex<S>>, piece: str) needs { World } {
     r.spoke = true
@@ -241,7 +241,7 @@ fn Heard_.take(mut r: Heard_, a: App, st: view Shared<Mutex<S>>, piece: str) nee
             let all = r.chunker.feed(a.cuts, piece)
             if all.len() > 0 { locked(a, st) { mut s => for raw in all { s.enqueue_new(a, raw, r.own, mut r.lines) } } }
         }
-        // A fala vem antes do resto da resposta: não espera por ele.
+        // The line comes before the rest of the answer: it does not wait for it.
         .Film(line) => if field(r.text, "fala") is .Some(said) {
             let one = FilmLine { line: said, worth: std.num.parse_i64(field(r.text, "nota") ?? "0") ?? 0, gesture: field(r.text, "gesto") ?? "", ..line.clone() }
             locked(a, st) { mut s => { let _ = s.spawn(.FilmSay(one.clone())) } }
@@ -251,7 +251,7 @@ fn Heard_.take(mut r: Heard_, a: App, st: view Shared<Mutex<S>>, piece: str) nee
     }
 }
 
-/// Pergunta e entrega a resposta em pedaços. Parar no meio interrompe a geração. Sem cota ou sem resposta, o modelo reserva assume.
+/// Asks and hands over the answer in pieces. Stopping in the middle interrupts the generation. Without quota or an answer, the fallback model takes over.
 pub fn ask(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, prompt: str, image: str, mut r: Heard_) needs { World } fails { Fault } {
     let first = try { ask_once(a, st, me, k, prompt, image, mut r)? }
     let why = match first {
@@ -328,7 +328,7 @@ priv fn talk_through(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, prompt:
         r.take(a, st, piece)
     }
 }
-/// Uma pergunta em sessão limpa, e a resposta inteira.
+/// A question in a clean session, and the whole answer.
 pub fn answered(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, prompt: str) -> str needs { World } fails { Fault } {
     pi_fresh(a, st, me, k)?
     let r = Heard_ {}

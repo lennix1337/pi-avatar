@@ -1,21 +1,21 @@
-/// O laço: um estado só, com uma tranca, e as tarefas que o mudam. Entre uma espera e outra, a tarefa tem o estado inteiro para ela, como em um laço de eventos; quem espera solta a tranca.
-/// Parar uma tarefa é um pedido: chega na próxima espera dela, uma vez, como `Stopped`.
+/// The loop: a single state, with a lock, and the tasks that change it. Between one wait and the next, a task has the whole state to itself, as in an event loop; whoever waits lets go of the lock.
+/// To stop a task is a request: it arrives at its next wait, once, as `Stopped`.
 namespace cerebro
 
-/// Pediram para esta tarefa parar.
+/// This task was asked to stop.
 pub struct Stopped {}
-/// Por que uma espera não deu em nada: pediram para parar, o prazo acabou, ou o outro lado falhou.
+/// Why a wait came to nothing: it was asked to stop, the time ran out, or the other side failed.
 pub enum Fault { Stopped, Late, Broken(str) }
 priv const BELLS: u64 = 400
-priv const CROWD: u64 = 399   // o sino de quem chegou quando não havia mais nenhum: ninguém o toca
+priv const CROWD: u64 = 399   // the bell of whoever arrived when there was none left: nobody rings it
 
-/// O que está em curso. `bell`: o sino em que ela espera.
+/// What is in progress. `bell`: the bell it waits on.
 pub struct Thread { id: u64, bell: u64, stop: bool = false, over: bool = false, stopped: bool = false }
-/// `threads`: as que correm e as que acabaram há pouco; `crowd`: quantas ficaram na última limpeza.
+/// `threads`: the ones that run and the ones that ended a moment ago; `crowd`: how many were left by the last clean-up.
 pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>, waiting: Vec<u64>, free: Vec<u64>, stirred: bool, crowd: u64 }
 pub fn Loom.new() -> Loom {
     let free: Vec<u64> = []
-    // O sino 0 é de quem abre as tarefas.
+    // Bell 0 belongs to whoever opens the tasks.
     for i in 1..CROWD { free.push(CROWD - i) }
     Loom { threads: [], next: 1, jobs: [], fresh: [], waiting: [], free, stirred: false, crowd: 0 }
 }
@@ -25,7 +25,7 @@ pub fn bells() -> Vec<std.sync.Semaphore> {
     out
 }
 
-/// O estado para uma mudança curta. Quem esperava por ela acorda.
+/// The state for a short change. Whoever was waiting for it wakes up.
 pub fn locked<R: ?Discard>(a: App, st: view Shared<Mutex<S>>, f: (mut S) -> R from { f }) -> R {
     let out = std.sync.Shared.with_mutex(st, f)
     wake(a, st)
@@ -38,7 +38,7 @@ fn wake(a: App, st: view Shared<Mutex<S>>) {
     } else { [] } }
     for b in waiting { a.bells[b].release(1) }
 }
-/// Algo mudou que alguém pode estar esperando.
+/// Something changed that someone may be waiting for.
 pub fn S.stir(mut s: S) { s.loom.stirred = true }
 
 fn S.thread(s: S, id: u64) -> Option<u64> {
@@ -49,11 +49,11 @@ fn S.thread(s: S, id: u64) -> Option<u64> {
     }
     .None
 }
-/// Abre uma tarefa, que começa logo depois.
+/// Opens a task, which starts right after.
 pub fn S.spawn(mut s: S, move job: Job) -> u64 {
     let id = s.loom.next
     s.loom.next += 1
-    // As que acabaram há muito tempo já não interessam a ninguém, e cada espera percorre esta lista.
+    // The ones that ended long ago interest nobody, and every wait goes through this list.
     if s.loom.threads.len() > s.loom.crowd + 100 {
         let kept: Vec<Thread> = []
         let n = s.loom.threads.len()
@@ -68,7 +68,7 @@ pub fn S.spawn(mut s: S, move job: Job) -> u64 {
     s.stir()
     id
 }
-/// Ainda corre. Zero é ninguém.
+/// Still running. Zero is nobody.
 pub fn S.runs(s: S, id: u64) -> bool { if id == 0 { false } else if s.thread(id) is .Some(i) { !s.loom.threads[i].over } else { false } }
 pub fn S.was_stopped(s: S, id: u64) -> bool { if s.thread(id) is .Some(i) { s.loom.threads[i].stopped } else { false } }
 pub fn S.stop(mut s: S, id: u64) {
@@ -79,7 +79,7 @@ pub fn S.stop(mut s: S, id: u64) {
         }
     }
 }
-/// O pedido de parar que esta tarefa ainda não atendeu.
+/// The request to stop that this task has not answered yet.
 priv fn S.asked_to_stop(mut s: S, me: u64) -> bool {
     let .Some(i) = s.thread(me) else { return false }
     let asked = s.loom.threads[i].stop
@@ -87,14 +87,14 @@ priv fn S.asked_to_stop(mut s: S, me: u64) -> bool {
     asked
 }
 
-/// Espera `f` dar um valor. `seconds` negativo: sem prazo. `me` zero: quem espera não é uma tarefa daqui, e usa um sino emprestado.
+/// Waits for `f` to give a value. Negative `seconds`: no time limit. Zero `me`: the one waiting is not a task from here, and uses a borrowed bell.
 pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Fault } {
     let end = mono() + seconds
     let (mine, lent): (u64, bool) = std.sync.Shared.with_mutex(st) { mut s => if s.thread(me) is .Some(i) { (s.loom.threads[i].bell, false) } else { (s.loom.free.pop() catch { _ => CROWD }, true) } }
-    // Posto na lista, o sino vai tocar uma vez, ou sai de lá com `unpost`: nunca sobra um toque nem um lugar.
+    // Once on the list, the bell will ring once, or leaves with `unpost`: no ring and no place is ever left over.
     let posted = false
     while true {
-        // Entra na lista antes de olhar: o que mudar depois disso a acorda.
+        // Joins the list before looking: what changes after that wakes it.
         let goes = std.sync.Shared.with_mutex(st) { mut s =>
             if s.asked_to_stop(me) { return false }
             if !posted && mine != CROWD { s.loom.waiting.push(mine) }
@@ -116,13 +116,13 @@ pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mu
             unpost(a, st, mine, posted, lent)
             fail Fault.Late
         }
-        // Sem sino livre, olha de novo de tempos em tempos.
+        // Without a free bell, it looks again from time to time.
         if mine == CROWD { left = std.num.min(left, 0.05) }
         if a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1)) { posted = false }
     }
     fail Fault.Late
 }
-/// Fim da espera. Se alguém já tirou o sino da lista, o toque dele está a caminho: é gasto aqui.
+/// End of the wait. If someone already took the bell off the list, its ring is on the way: it is used up here.
 priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64, posted: bool, lent: bool) {
     if mine == CROWD { return }
     let taken = std.sync.Shared.with_mutex(st) { mut s =>
@@ -137,21 +137,21 @@ priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64, posted: bool, lent:
     if taken { a.bells[mine].acquire(1) }
     if lent { std.sync.Shared.with_mutex(st) { mut s => s.loom.free.push(mine) } }
 }
-/// Espera sem prazo.
+/// Waits without a time limit.
 pub fn wait_for<R>(a: App, st: view Shared<Mutex<S>>, me: u64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Stopped } {
     until<R>(a, st, me, -1.0, f) catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => fail Stopped {}
     } }
 }
-/// Dorme, e acorda se pedirem para parar.
+/// Sleeps, and wakes if asked to stop.
 pub fn rest(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64) needs { std.sys.Clock } fails { Stopped } {
     let _ = until<bool>(a, st, me, std.num.max(seconds, 0.0)) { mut _s => Option<bool>.None } catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => false
     } }
 }
-/// Espera outra tarefa acabar. Se esta for parada, a outra também é; se a outra foi parada, esta sente.
+/// Waits for another task to end. If this one is stopped, so is the other; if the other was stopped, this one feels it.
 pub fn join(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
     if other == 0 { return }
     let ended = try { wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(s.was_stopped(other)) } }? }
@@ -164,19 +164,19 @@ pub fn join(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.
         }
     }
 }
-/// O mesmo, sem se importar com o fim que ela teve.
+/// The same, without caring how it ended.
 pub fn settle(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
     if other == 0 { return }
     let _ = wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(true) } }?
 }
 
-/// Uma tarefa, do começo ao fim. A que foi parada antes de começar nem começa.
+/// A task, from beginning to end. One that was stopped before it started does not even start.
 priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
     let job: Option<Job> = locked(a, st) { mut s =>
         for i in 0..s.loom.jobs.len() { if s.loom.jobs[i].0 == id {
             let one = s.loom.jobs.remove(i) catch { _ => return .None }
             if !s.asked_to_stop(id) { return .Some(one.1.clone()) }
-            // O que quem a abriu guardou por ela sai aqui, já que o corpo não vai correr.
+            // What the opener kept for it leaves here, since the body will not run.
             if one.1 is .Speak(_) { s.speak_ends(id) }
             return .None
         } }
@@ -192,7 +192,7 @@ priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
         s.stir()
     }
 }
-/// Abre as tarefas à medida que surgem. Só volta se o estado pedir o fim.
+/// Opens the tasks as they appear. Returns only if the state asks for the end.
 pub fn weave(a: App, st: view Shared<Mutex<S>>) needs { World } {
     scope {
         let running = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

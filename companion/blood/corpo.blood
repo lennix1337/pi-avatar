@@ -1,7 +1,7 @@
-/// O corpo livre: ela descreve um movimento em poucas palavras, e aqui ele vira os números de `move` (PROTOCOL.md).
+/// The free body: she describes a movement in a few words, and here it becomes the numbers of `move` (PROTOCOL.md).
 ///
-/// `[corpo: mão direita no queixo, cabeça tomba esquerda, depois dedo aponta frente, 2s]`: vírgula separa o que se mexe ao mesmo tempo, `depois` encadeia, `nome = ...` guarda e `[corpo: nome]` repete. Palavra que ninguém conhece é ignorada.
-/// Graus em (arfagem, guinada, rolagem), centímetros no quadril, metros na mão, com x para fora do corpo. Guinada positiva é para a esquerda dela; rolagem positiva tomba para a direita dela.
+/// `[corpo: mão direita no queixo, cabeça tomba esquerda, depois dedo aponta frente, 2s]`: a comma separates what moves at the same time, `depois` chains, `nome = ...` stores and `[corpo: nome]` repeats. A word nobody knows is ignored.
+/// Degrees in (pitch, yaw, roll), centimetres for the hips, metres for the hand, with x away from the body. Positive yaw is to her left; positive roll leans to her right.
 namespace cerebro
 
 priv const ZERO: [f64; 3] = [0.0, 0.0, 0.0]
@@ -10,19 +10,19 @@ priv const MAX_S: f64 = 12.0
 priv const MIN_S: f64 = 1.3
 priv const IN_S: f64 = 0.3
 priv const OUT_S: f64 = 0.5
-priv const LOWEST: f64 = 14.0   // agachar desce mais do que um pulo sobe: os pés ficam no chão
+priv const LOWEST: f64 = 14.0   // crouching goes down more than a jump goes up: the feet stay on the ground
 const LEFT_HAND: u64 = 0
 const RIGHT_HAND: u64 = 1
 
 @derive(Copy, Eq)
 pub enum Frame { Head, Chest, Hips }
-/// Onde a mão fica, com que forma, e o que o resto do corpo faz para apoiá-la (números da mão direita). `touches`: encosta no corpo, chega por fora e assenta. `id`: duas mãos com o mesmo número são a mesma, e ela não precisa andar.
+/// Where the hand goes, in which shape, and what the rest of the body does to support it (numbers for the right hand). `touches`: it touches the body, arrives from outside and settles. `id`: two hands with the same number are the same, and it does not need to travel.
 @derive(Copy)
 pub struct Hand { id: u64, frame: Frame, wrist: [f64; 3], points: [f64; 3], palm: [f64; 3], pole: [f64; 3], shape: Shape = .Soft, torso: [f64; 3] = [0.0; 3], look: [f64; 3] = [0.0; 3], hips: [f64; 3] = [0.0; 3], touches: bool = false }
 
 @derive(Copy, Eq)
 pub enum Shape { Soft, Open, Flat, Fist, Point, Peace, Chin, Three, Thumb, Pinch, Paw, Cup, Heart }
-/// Dobra dos dedos em graus, da base à ponta; no polegar, o quarto número é a oposição.
+/// Finger bend in degrees, from base to tip; for the thumb, the fourth number is the opposition.
 fn fingers(s: Shape) -> J {
     let (index, middle, ring, little, thumb, spread): ([i64; 3], [i64; 3], [i64; 3], [i64; 3], [i64; 4], i64) = match s {
         .Soft => ([10, 12, 6], [16, 16, 9], [21, 20, 11], [24, 22, 12], [8, 6, 4, 3], 4)
@@ -43,7 +43,7 @@ fn fingers(s: Shape) -> J {
 }
 fn shape_named(name: str) -> Shape { match name { "open" => .Open, "flat" => .Flat, "fist" => .Fist, "point" => .Point, "peace" => .Peace, "chin" => .Chin, "three" => .Three, "thumb" => .Thumb, "pinch" => .Pinch, "paw" => .Paw, "cup" => .Cup, "heart" => .Heart, _ => .Soft } }
 
-/// Os lugares do corpo onde a mão vai, escritos para a mão direita.
+/// The places on the body where the hand goes, written for the right hand.
 fn place(name: str) -> Hand {
     match name {
         "chin" => Hand { id: 1, frame: .Head, wrist: [0.065, -0.105, 0.135], points: [-0.5, 0.85, -0.15], palm: [-0.6, -0.2, -0.75], pole: [0.5, -1.0, 0.1], shape: .Chin, torso: [3.0, 3.0, 1.0], look: [5.0, 4.0, 6.0], hips: [0.8, -0.6, 0.0], touches: true }
@@ -94,11 +94,11 @@ fn place(name: str) -> Hand {
         _ => Hand { id: 28, frame: .Chest, wrist: [0.2, -0.01, 0.25], points: [0.7, 0.4, 0.55], palm: [-0.25, 0.8, 0.55], pole: [0.6, -1.0, -0.3], shape: .Open, torso: [4.0, 5.0, 1.0], look: [1.0, -3.0, 4.0], hips: [0.3, -0.4, 0.8] }
     }
 }
-/// Com as duas mãos, estas não se espelham: uma fica por cima da outra.
+/// With both hands, these are not mirrored: one goes on top of the other.
 fn under(name: str) -> Option<[f64; 3]> {
     .Some(match name { "hug" => [0.02, 0.032, -0.04], "crossed" => [0.03, -0.045, -0.035], "belly" => [-0.005, -0.03, -0.012], "chest" => [0.0, -0.035, -0.012], "lap" => [0.0, -0.012, 0.018], "back" => [0.01, -0.03, -0.015], _ => return .None })
 }
-/// Meio ciclo de cada ação, em segundos, e quantos meios ciclos ela dá quando ninguém diz.
+/// Half a cycle of each action, in seconds, and how many half cycles it takes when nobody says.
 fn beat_of(name: str) -> (f64, i64) { match name { "wave" => (0.22, 6), "clap" => (0.16, 7), "nod" => (0.24, 4), "shake" => (0.21, 5), "hop" => (0.2, 6), "sway" => (0.46, 5), "tap" => (0.17, 6), "poke" => (0.17, 4), "circle" => (0.2, 8), "rub" => (0.22, 5), "tremble" => (0.075, 7), _ => (0.26, 4) } }
 priv const WHERE: [(str, str); 35] = [
     ("nape", r"\b(?:nuca|atras da cabeca|tras da cabeca)\b")
@@ -330,7 +330,7 @@ const TARGET: u64 = 25
 const DECIMAL: u64 = 26
 const AGAIN: u64 = 27
 
-/// Minúsculas, sem acento, com um espaço só.
+/// Lower case, without accents, with single spaces.
 pub fn plain(text: str) -> str {
     let out = ""
     for c in squeeze(lower(text)).chars() {
@@ -350,7 +350,7 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     let n = std.f64.sqrt(summed([v[0] * v[0], v[1] * v[1], v[2] * v[2]]))
     if n == 0.0 { v } else { [v[0] / n, v[1] / n, v[2] / n] }
 }
-/// Soma sem perder os restos.
+/// Adds without losing the remainders.
 fn summed(xs: [f64]) -> f64 {
     let sum: f64 = 0.0
     let lost: f64 = 0.0
@@ -361,12 +361,12 @@ fn summed(xs: [f64]) -> f64 {
     }
     sum + lost
 }
-/// Um apoio do corpo, escrito para a mão direita, do lado que for.
+/// A support of the body, written for the right hand, for whichever side it is.
 fn mirrored(v: [f64; 3], side: u64, hips: bool) -> [f64; 3] { if side == RIGHT_HAND { v } else if hips { [-v[0], v[1], v[2]] } else { [v[0], -v[1], -v[2]] } }
 
 pub struct Beat { what: str, who: str, k: f64 }
 fn beat(what: str, who: str, k: f64) -> Beat { Beat { what: what.clone(), who: who.clone(), k } }
-/// O que acontece ao mesmo tempo. Em `hands`, uma mão pode não ser citada, voltar para baixo ou ir a um lugar.
+/// What happens at the same time. In `hands`, a hand may be left out, go back down or go to a place.
 pub struct Step {
     hands: [Option<Option<Hand>>; 2] = [.None, .None], torso: Option<[f64; 3]> = .None, look: Option<[f64; 3]> = .None, hips: Option<[f64; 3]> = .None, shoulders: Option<[f64; 2]> = .None
     beats: Vec<Beat> = [], times: i64 = 0, seconds: f64 = 0.0, pace: f64 = 1.0, eyes: Option<[f64; 2]> = .None, wink: bool = false, signs: Vec<(str, str)> = [], aim: Option<(u64, J)> = .None, both: bool = false
@@ -375,9 +375,9 @@ fn Step.uses_hands(s: Step) -> bool { s.hands[0] is .Some(_) || s.hands[1] is .S
 fn Step.hand(s: Step, side: u64) -> Option<Hand> { s.hands[side] ?? .None }
 fn Step.moves(s: Step) -> bool { s.uses_hands() || s.torso is .Some(_) || s.look is .Some(_) || s.hips is .Some(_) || s.shoulders is .Some(_) || s.beats.len() > 0 || s.eyes is .Some(_) || s.wink || s.aim is .Some(_) || s.signs.len() > 0 }
 
-/// O que a leitura leva de uma frase para a outra.
+/// What the reading carries from one phrase to the next.
 struct Reader { steps: Vec<Step> = [], face: str = "", subject: str = "", last: u64 = 1, held: [Option<Hand>; 2] = [.None, .None], ids: u64 = 1000 }
-/// Uma mão que mudou de lugar ganha número novo.
+/// A hand that changed place gets a new number.
 fn Reader.fresh(mut r: Reader, h: Hand) -> Hand {
     if h.id != 0 { return h }
     r.ids += 1
@@ -385,7 +385,7 @@ fn Reader.fresh(mut r: Reader, h: Hand) -> Hand {
 }
 
 fn Anatomy.clean(a: Anatomy, t: str) -> str { a.more[DECIMAL].replace(" ${plain(t)} ", ".") }
-/// Sem acento. O que está entre aspas é o que se lê na tela: vai como ela escreveu, codificado para nenhuma palavra dali virar ordem.
+/// Without accents. What is between quotes is what is read on the screen: it goes as she wrote it, encoded so that no word in there becomes an order.
 fn Anatomy.split_safe(a: Anatomy, text: str) -> str {
     let out = ""
     let from: u64 = 0
@@ -410,7 +410,7 @@ fn only_marks(text: str, marks: str) -> bool {
     true
 }
 
-/// As palavras viram passos.
+/// The words become steps.
 fn Anatomy.read(a: Anatomy, description: str) -> Reader {
     let r = Reader {}
     for part in a.more[THEN].split(a.split_safe(description)) {
@@ -424,7 +424,7 @@ fn Anatomy.read(a: Anatomy, description: str) -> Reader {
     }
     r
 }
-/// Sem os sinais `marks` nas pontas.
+/// Without the signs `marks` at the ends.
 fn stripped(text: str, marks: str) -> str {
     let b = bytes_of(text)
     let m = bytes_of(marks)
@@ -501,7 +501,7 @@ fn Anatomy.clause(a: Anatomy, said: str, mut step: Step, mut r: Reader) {
         "hand" => a.set_hands(c, k, mut step, mut r)
         "eyes" => a.set_eyes(c, k, mut step)
         "head" => {
-            // "cabeça cai na mão": é a mão que segura a cabeça.
+            // "cabeça cai na mão": it is the hand that holds the head.
             if a.more[LEAN].groups(c, 0) is .Some(g) {
                 let side: u64 = match part(c, g, 1) { "direit" => RIGHT_HAND, "esquerd" => LEFT_HAND, _ => r.last }
                 let whole = part(c, g, 0)
@@ -521,7 +521,7 @@ fn Anatomy.clause(a: Anatomy, said: str, mut step: Step, mut r: Reader) {
 }
 fn clamp(n: i64, lo: i64, hi: i64) -> i64 { std.num.max(lo, std.num.min(hi, n)) }
 
-/// 1 para a esquerda dela, -1 para a direita, 0 sem lado.
+/// 1 for her left, -1 for her right, 0 without a side.
 fn Anatomy.side_of(a: Anatomy, c: str) -> i64 {
     let left = a.left.has(c)
     if left == a.right.has(c) { 0 } else if left { 1 } else { -1 }
@@ -533,7 +533,7 @@ fn Anatomy.set_hands(a: Anatomy, said: str, k: f64, mut step: Step, mut r: Reade
     for g in a.sided.all(c) { named.push((part(c, g, 0), part(c, g, 1), part(c, g, 2))) }
     let ways: Vec<(str, str, str)> = []
     for n in named { if !n.2.is_empty() { ways.push(n.clone()) } }
-    // "aponta à esquerda" diz a mão e também para onde.
+    // "aponta à esquerda" says both the hand and where to.
     let towards: i64 = 0
     if ways.len() > 0 && a.more[POINTS].has(c) {
         towards = if ways[ways.len() - 1].2 == "esquerd" { 1 } else { -1 }
@@ -575,7 +575,7 @@ fn Anatomy.set_hands(a: Anatomy, said: str, k: f64, mut step: Step, mut r: Reade
     if where_.is_empty() && lateral != 0 && move_ != "sway" && move_ != "wave" { where_ = "side" }
     step.both = both
     for side in sides {
-        // 1: para fora, do lado da própria mão.
+        // 1: outwards, on the hand's own side.
         let outward = if side == LEFT_HAND { lateral } else { -lateral }
         let base = a.target(where_, shape, move_, c, outward, r.held[side], both)
         if a.release.has(c) && (where_.is_empty() || where_ == "down") && move_.is_empty() {
@@ -604,7 +604,7 @@ fn Anatomy.set_hands(a: Anatomy, said: str, k: f64, mut step: Step, mut r: Reade
     if goal is .Some(to) { step.aim = .Some((sides[0], to)) }
     if !move_.is_empty() { step.beats.push(beat(move_, if both { "hands" } else if sides[0] == LEFT_HAND { "left" } else { "right" }, k)) }
     if where_ == "wrist" && !both {
-        // O outro braço traz o pulso para a frente, como quem olha a hora.
+        // The other arm brings the wrist forward, like someone checking the time.
         let other = 1 - sides[0]
         step.hands[other] = .Some(.Some(place("watch")))
         r.held[other] = .Some(place("watch"))
@@ -631,7 +631,7 @@ fn Anatomy.target(a: Anatomy, where_: str, shape: str, move_: str, c: str, outwa
     if where_ == "mouth" && shape == "point" { return place("lips") }
     if where_ == "ear" && both { return place("ears") }
     if where_ == "chin" && shape == "point" { return Hand { id: 0, wrist: [0.055, -0.116, 0.145], points: [-0.35, 0.9, -0.25], palm: [-0.75, -0.1, -0.6], ..place("chin") } }
-    // A ponta do dedo encosta onde a palma encostaria.
+    // The fingertip touches where the palm would.
     if where_ == "cheek" && shape == "point" { return Hand { id: 0, wrist: [0.115, -0.085, 0.12], points: [-0.4, 0.85, -0.3], ..place("cheek") } }
     if where_ == "cheek" && (shape == "fist" || shape == "paw") { return Hand { id: 0, wrist: [0.088, -0.088, 0.105], points: [-0.35, 0.95, -0.1], palm: [-0.8, 0.0, -0.6], ..place("cheek") } }
     if (where_ == "eyes" || where_ == "brow") && shape == "point" { return place("temple") }
@@ -707,7 +707,7 @@ fn Anatomy.set_torso(a: Anatomy, c: str, k: f64, mut step: Step, mut r: Reader) 
     let move_ = first_in(a.moves, c)
     if !move_.is_empty() && !(move_ == "circle" && side != 0) { step.beats.push(beat(turned_beat(move_, [("wave", "sway"), ("tap", "hop"), ("rub", "sway"), ("poke", "hop"), ("openclose", "sway")]), "torso", k)) }
     if c.contains("danca") && !step.uses_hands() {
-        // Dançar com os braços parados parece defeito.
+        // Dancing with still arms looks like a defect.
         for h in [LEFT_HAND, RIGHT_HAND] { step.hands[h] = .Some(.Some(r.fresh(Hand { id: 0, shape: .Fist, ..place("near") }))) }
         step.both = true
         step.beats.push(beat("sway", "hands", k))
@@ -716,7 +716,7 @@ fn Anatomy.set_torso(a: Anatomy, c: str, k: f64, mut step: Step, mut r: Reader) 
         torso = add(torso, [0.0, 17.0 * k * s, 0.0], 1.0)
         look = add(look, [0.0, -5.0 * k * s, 0.0], 1.0)
     } else if side != 0 && move_.is_empty() {
-        // O quadril vai para o outro lado: é ele que segura o peso.
+        // The hips go to the other side: they hold the weight.
         torso = add(torso, [0.0, 0.0, -10.0 * k * s], 1.0)
         look = add(look, [0.0, 0.0, 4.0 * k * s], 1.0)
         hips = add(hips, [-1.8 * k * s, 0.0, 0.0], 1.0)
@@ -726,7 +726,7 @@ fn Anatomy.set_torso(a: Anatomy, c: str, k: f64, mut step: Step, mut r: Reader) 
         hips = add(hips, [0.0, 0.8, 0.8 * k], 1.0)
         look = add(look, [-3.0 * k, 0.0, 0.0], 1.0)
     } else if c.contains("agacha") {
-        // Os pés ficam no chão: os joelhos dobram de verdade, e ela continua olhando para ele.
+        // The feet stay on the ground: the knees really bend, and she keeps looking at him.
         torso = add(torso, [16.0 * k, 0.0, 0.0], 1.0)
         hips = add(hips, [0.0, -13.0 * k, -3.0], 1.0)
         look = add(look, [-8.0 * k, 0.0, 0.0], 1.0)
@@ -739,7 +739,7 @@ fn Anatomy.set_torso(a: Anatomy, c: str, k: f64, mut step: Step, mut r: Reader) 
         hips = add(hips, [0.0, -0.4, -1.8 * k], 1.0)
         look = add(look, [3.0 * k, 0.0, 0.0], 1.0)
     } else if a.ahead.has(c) || (side == 0 && a.more[BOW].has(c)) {
-        // Inclina sem deixar de olhar para ele; na reverência, o olhar desce junto.
+        // Leans without looking away from him; in the bow, the gaze goes down too.
         let bow = c.contains("reverencia") || c.contains("curva")
         torso = add(torso, [(if bow { 20.0 } else { 12.0 }) * k, 0.0, 0.0], 1.0)
         hips = add(hips, [0.0, -0.6, -2.2 * k], 1.0)
@@ -795,13 +795,13 @@ fn Anatomy.set_shoulders(a: Anatomy, c: str, k: f64, mut step: Step) {
     step.shoulders = .Some([if side >= 0 { up } else { 2.0 }, if side <= 0 { up * 0.92 } else { 2.0 }])
 }
 
-// --- dos passos aos números
+// --- from steps to numbers
 
-/// O corpo inteiro em um instante. `asked`: o que as palavras pediram para tronco, olhar e quadril.
+/// The whole body at one instant. `asked`: what the words asked of torso, gaze and hips.
 @derive(Copy)
 struct Pose { torso: [f64; 3] = [0.0; 3], look: [f64; 3] = [0.0; 3], hips: [f64; 3] = [0.0; 3], shoulders: [f64; 2] = [0.0; 2], hands: [Option<Hand>; 2] = [.None, .None], asked: [Option<[f64; 3]>; 3] = [.None, .None, .None], pair: bool = false }
 
-/// O que ela pediu para uma parte, mais o corpo apoiando as mãos.
+/// What she asked of a part, plus the body supporting the hands.
 fn leaned(asked: Option<[f64; 3]>, before: Option<[f64; 3]>, support: [f64; 3]) -> [f64; 3] { if asked is .Some(v) { add(v, support, 0.35) } else { add(support, before ?? ZERO, 0.4) } }
 fn halved(asked: Option<[f64; 3]>, before: Option<[f64; 3]>) -> Option<[f64; 3]> {
     if asked is .Some(_) { return asked }
@@ -810,7 +810,7 @@ fn halved(asked: Option<[f64; 3]>, before: Option<[f64; 3]>) -> Option<[f64; 3]>
 fn posed(step: Step, before: Pose) -> Pose {
     let p = Pose { hands: before.hands, shoulders: step.shoulders ?? [before.shoulders[0] * 0.3, before.shoulders[1] * 0.3] }
     let uses = step.uses_hands()
-    // As duas estavam juntas numa coisa só: a que não foi chamada volta.
+    // The two were together on one thing: the one that was not called goes back.
     if before.pair && uses && !step.both { p.hands = [.None, .None] }
     p.pair = if uses { step.both } else { before.pair }
     for side in 0u64..2 { if step.hands[side] is .Some(h) { p.hands[side] = h } }
@@ -832,7 +832,7 @@ fn posed(step: Step, before: Pose) -> Pose {
 }
 fn away(h: Hand) -> [f64; 3] { unit([-h.palm[0], -h.palm[1], -h.palm[2]]) }
 
-/// A pose no meio-ciclo `i` das ações: para um lado, para o outro, morrendo aos poucos.
+/// The pose at half cycle `i` of the actions: to one side, to the other, dying away.
 fn swung(pose: Pose, beats: Vec<Beat>, i: i64, fade: f64) -> Pose {
     let s: f64 = if i % 2 != 0 { 1.0 } else { -1.0 }
     let angle = i.to_f64() * PI / 2.0
@@ -898,7 +898,7 @@ fn swung(pose: Pose, beats: Vec<Beat>, i: i64, fade: f64) -> Pose {
                     o.look = add(o.look, [3.0 * s * k, 0.0, 0.0], 1.0)
                 }
                 _ => {
-                    // O quadril puxa para um lado, o tronco compensa e a cabeça fica por último.
+                    // The hips pull to one side, the torso makes up for it and the head comes last.
                     o.hips = add(o.hips, [3.8 * s * k, if i % 2 != 0 { -0.8 } else { 0.0 }, 0.0], 1.0)
                     o.torso = add(o.torso, [0.0, 5.0 * s * k, 9.0 * s * k], 1.0)
                     o.look = add(o.look, [0.0, -3.0 * s * k, -7.0 * s * k], 1.0)
@@ -914,7 +914,7 @@ fn hand_beat(h: Hand, what: str, s: f64, sin: f64, cos: f64, k: f64, side: u64, 
     let sways = what == "wave" || what == "sway" || what == "shake"
     if what == "openclose" { return if s > 0.0 { Hand { shape: if h.shape == .Fist { .Open } else { .Fist }, ..h } } else { h } }
     if sways && !h.touches {
-        // As duas mãos vão para o mesmo lado do quarto, e a ponta dos dedos passa do pulso.
+        // Both hands go to the same side of the room, and the fingertips go past the wrist.
         let x = s * k * (if !both || side == RIGHT_HAND { 1.0 } else { -1.0 })
         return Hand { wrist: add(h.wrist, [0.04 * x, -0.006, 0.0], 1.0), points: add(unit(h.points), if h.points[1] > 0.5 { [0.5 * x, 0.0, 0.0] } else { [0.2 * x, 0.15 * x, 0.0] }, 1.0), ..h }
     }
@@ -924,20 +924,20 @@ fn hand_beat(h: Hand, what: str, s: f64, sin: f64, cos: f64, k: f64, side: u64, 
     if what == "tremble" { return Hand { wrist: add(h.wrist, [0.007 * s * k, 0.004 * s, 0.0], 1.0), ..h } }
     if what == "hop" { return Hand { wrist: add(h.wrist, [0.0, 0.03 * s * k, 0.0], 1.0), ..h } }
     if what == "poke" || (what == "tap" && h.shape == .Point && !h.touches && h.palm[1] > -0.7) { return Hand { wrist: add(h.wrist, unit(h.points), 0.02 * s * k), ..h } }
-    // Bater: recua pelas costas da mão e volta ao lugar, sem atravessar.
+    // To tap: goes back along the back of the hand and returns to its place, without going through.
     if s < 0.0 { return h }
     Hand { wrist: add(h.wrist, away(h), 0.034 * k), points: add(unit(h.points), away(h), 0.18 * k), ..h }
 }
 
-/// `spare`: 0 fica sempre; o maior sai primeiro quando passam de doze.
+/// `spare`: 0 always stays; the highest goes first when there are more than twelve.
 struct Key { at: f64, pose: Pose, spare: i64, first: bool = false }
 
-/// Acima ou atrás dela: o caminho é mais comprido.
+/// Above or behind her: the way is longer.
 fn far(hand: Option<Hand>) -> bool {
     let .Some(h) = hand else { return false }
     (h.frame == .Head && (h.wrist[1] > 0.12 || h.wrist[2] < 0.0)) || (h.frame == .Hips && h.wrist[2] < 0.0)
 }
-/// No caminho entre dois lugares, a mão abre um arco por fora: em linha reta ela atravessaria a cabeça ou o corpo.
+/// On the way between two places, the hand makes an arc on the outside: in a straight line it would go through the head or the body.
 fn outside(from: Option<Hand>, to: Option<Hand>) -> Option<Hand> {
     let .Some(a) = from else { return to }
     let .Some(b) = to else { return to }
@@ -945,7 +945,7 @@ fn outside(from: Option<Hand>, to: Option<Hand>) -> Option<Hand> {
     let middle = if b.frame == .Head || a.frame != .Head { b } else { a }
     if a.frame == b.frame { middle = Hand { wrist: add(add(ZERO, a.wrist, 0.5), b.wrist, 0.5), ..b } }
     if far(from) || far(to) {
-        // Dando a volta na cabeça ou nas costas, a palma vira de lado: o giro de trás para a frente não tem outro caminho curto. Longe do ombro e com o cotovelo para baixo: a mão que passa rente ao ombro faz o braço girar de uma vez.
+        // Going around the head or the back, the palm turns sideways: the turn from back to front has no other short way. Far from the shoulder and with the elbow down: a hand that passes close to the shoulder makes the arm spin at once.
         if a.frame != .Hips && b.frame != .Hips { return .Some(Hand { frame: .Head, wrist: [0.22, 0.02, 0.15], points: [0.1, 1.0, 0.1], palm: [-1.0, 0.0, 0.3], pole: [0.6, -1.0, -0.5], touches: false, ..middle }) }
         return .Some(Hand { frame: .Chest, wrist: [0.3, -0.1, 0.12], points: [0.6, 0.0, 0.8], palm: [-0.8, -0.3, 0.2], pole: [0.3, -1.0, -0.7], touches: false, ..middle })
     }
@@ -953,10 +953,10 @@ fn outside(from: Option<Hand>, to: Option<Hand>) -> Option<Hand> {
 }
 fn midway(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0] }
 
-/// Um passo com seus tempos: a chegada, o meio ciclo, quantos, e a pausa.
+/// A step with its times: the arrival, the half cycle, how many, and the pause.
 struct Timed { step: Step, travel: f64, half: f64, count: i64, hold: f64 }
 
-/// A mensagem `move`, ou nada quando nada do que ela escreveu é um movimento. A mesma descrição dá sempre os mesmos números.
+/// The `move` message, or nothing when nothing she wrote is a movement. The same description always gives the same numbers.
 pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Option<J> {
     let r = a.read(description)
     let steps = r.steps.clone()
@@ -968,7 +968,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
         if s.seconds > 0.0 { own.push(s.seconds) }
         if s.pace != 1.0 { paced += 1 }
     }
-    // Um tempo só vale para o movimento inteiro.
+    // A single time is for the whole movement.
     let total: f64 = if own.len() == 1 { own[0] } else { 0.0 }
     let last_pace = steps[steps.len() - 1].pace
     let pace: f64 = if paced == 1 && last_pace != 1.0 { last_pace } else { 0.0 }
@@ -996,7 +996,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
     let room = std.num.max(2, (MAX_KEYS.to_i64() - 1 - 2 * steps.len().to_i64()) / std.num.max(1, swings))
     for i in 0..plan.len() { plan[i].count = std.num.min(plan[i].count, room) }
     if own.len() > 0 {
-        // O tempo que ela pediu estica ou encolhe a pausa, depois o vaivém; a chegada muda menos.
+        // The time she asked for stretches or shrinks the pause, then the back and forth; the arrival changes less.
         let needs: Vec<f64> = []
         for p in plan { needs.push(p.travel + p.half * p.count.to_f64() + p.hold) }
         let sum = summed(needs)
@@ -1031,7 +1031,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
             if far(old.hands[side]) || far(pose.hands[side]) { distant = true }
         }
         if n == 0 {
-            // Um respiro ao contrário antes de sair: o corpo junta impulso.
+            // A breath the other way before leaving: the body gathers momentum.
             keys.push(Key { at: rounded(std.num.min(0.17, travel * 0.34), 2), pose: Pose { torso: add(ZERO, pose.torso, -0.22), look: add([if changed.len() > 0 { 2.5 } else { 0.0 }, 0.0, 0.0], pose.look, -0.18), hips: [-0.25 * pose.hips[0], -0.6, 0.0] }, spare: 2, first: true })
         } else if moved {
             let lets_go = (old.hands[0] is .Some(_) && pose.hands[0] is .None) || (old.hands[1] is .Some(_) && pose.hands[1] is .None)
@@ -1053,7 +1053,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
         t += p.hold
         let ends = n + 1 == plan.len()
         if !ends || p.hold > 0.6 || p.count > 0 {
-            // Ninguém fica parado: enquanto segura a pose, a cabeça e as mãos seguem mudando um nada.
+            // Nobody stands still: while the pose is held, the head and the hands keep changing by a hair.
             let lead: f64 = if pose.hands[RIGHT_HAND] is .Some(_) { 1.0 } else { -1.0 }
             let still = Pose { look: add(pose.look, [-1.5, 2.2 * lead, 1.2 * lead], 1.0), torso: add(pose.torso, [0.8, -1.0 * lead, 0.0], 1.0), ..pose }
             for side in 0u64..2 { if still.hands[side] is .Some(h) { still.hands[side] = .Some(Hand { wrist: add(h.wrist, [0.0, -0.004, 0.0], 1.0), ..h }) } }
@@ -1068,7 +1068,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
         for i in 0..keys.len() { if keys[i].spare == spare && (spare > 0 || i + 1 < keys.len()) { at = i } }
         let _ = try { keys.remove(at)? }
     }
-    // Passos com tempo próprio podem somar mais que o limite.
+    // Steps with their own time may add up to more than the limit.
     let shrink = std.num.min(1.0, (MAX_S - OUT_S) / t)
     let used = [false, false, false, false]
     for k in keys {
@@ -1126,7 +1126,7 @@ pub fn Anatomy.compile(a: Anatomy, description: str, id: str, name: str) -> Opti
 }
 fn open_at(at: f64) -> J { J.Arr([.Num(rounded(at, 2)), .Int(0), .Int(0)]) }
 fn lids_at(at: f64, left: f64, right: f64) -> J { J.Arr([.Num(rounded(at, 2)), .Num(left), .Num(right)]) }
-/// `lowest`: o quanto o segundo número pode descer.
+/// `lowest`: how far down the second number may go.
 fn limited(v: [f64], top: [f64], lowest: f64) -> J {
     let out: Vec<J> = []
     for i in 0..v.len() { out.push(.Num(rounded(std.num.max(if i == 1 { -lowest } else { -top[i] }, std.num.min(top[i], v[i])), 1))) }
@@ -1142,7 +1142,7 @@ fn ints(v: [i64]) -> J {
     for x in v { out.push(.Int(x)) }
     .Arr(out)
 }
-/// As duas mãos nunca são o espelho exato uma da outra.
+/// The two hands are never an exact mirror of each other.
 fn hand_json(hand: Option<Hand>, other: Option<Hand>, side: u64) -> J {
     let .Some(h) = hand else { return .Null }
     let wrist = h.wrist
@@ -1151,7 +1151,7 @@ fn hand_json(hand: Option<Hand>, other: Option<Hand>, side: u64) -> J {
     }
     obj([("frame", js(match h.frame { .Head => "head", .Chest => "chest", .Hips => "hips" })), ("wrist", nums(wrist, 3)), ("points", nums(unit(h.points), 2)), ("palm", nums(unit(h.palm), 2)), ("pole", nums(unit(h.pole), 2)), ("fingers", fingers(h.shape))])
 }
-/// Os últimos dois números de cada linha: o tamanho e o quanto aparece. Inteiros quando são inteiros.
+/// The last two numbers of each line: the size and how much it shows. Integers when they are integers.
 fn mark(at: f64, x: f64, y: f64, z: f64, move size: J, seen: i64) -> J { J.Arr([.Num(at), .Num(x), .Num(y), .Num(z), size, .Int(seen)]) }
 fn lights(step: Step, start: f64, end: f64, mut props: Vec<J>, mut fx: Vec<J>) {
     let left = step.hand(LEFT_HAND) is .Some(_) && step.hand(RIGHT_HAND) is .None

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compila o cérebro em `bin/cerebro`, a não ser que ele já seja destes fontes. Só troca o programa depois de o novo passar na prova.
-# O que estava lá fica ao lado, como `bin/cerebro.anterior`. O compilador fica no cache do usuário.
+# Compiles the brain into `bin/cerebro`, unless it already comes from these sources. Swaps the program only after the new one passes the proof.
+# What was there stays beside it, as `bin/cerebro.anterior`. The compiler stays in the user's cache.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"

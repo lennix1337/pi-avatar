@@ -1,20 +1,20 @@
-/// A voz neural da Microsoft, sem chave: o texto falado vai para o serviço deles. Uma voz nativa por idioma, no mesmo tom.
+/// Microsoft's neural voice, without a key: the spoken text goes to their service. One native voice per language, in the same tone.
 namespace cerebro
 
 shareable extern service Mp3 { fn open(data: [u8], mut out: [f32], mut rate: i64) -> i64 = "rk_mp3" }
 
 priv const HOST: str = "speech.platform.bing.com"
-// Não é segredo: é o identificador público do Edge, igual para todo mundo, como está em `edge_tts/constants.py`.
+// Not a secret: it is Edge's public identifier, the same for everyone, as it is in `edge_tts/constants.py`.
 priv const KEY: str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 priv const EDGE: str = "143.0.3650.75"
 priv const SILENT_UNDER: f32 = 0.01
-// Medido em 28/12: o serviço aceita o pedido e, em cerca de metade das vezes, derruba a conexão 2,5 s depois sem mandar som.
-// Dois pedidos correm juntos, outro entra a cada MORE_S ou assim que um cai, e o primeiro que terminar vale.
+// Measured on 28/12: the service accepts the request and, about half of the time, drops the connection 2.5 s later without sending sound.
+// Two requests run together, another joins every MORE_S or as soon as one drops, and the first to finish counts.
 priv const MORE_S: f64 = 0.8
 priv const ASKS_MOST: u64 = 6
 priv const GIVE_UP_S: f64 = 6.0
 
-/// Os pedidos iguais de uma fala que correm juntos.
+/// The identical requests for one line that run together.
 pub struct Race { id: u64, running: u64 = 0, fell: u64 = 0, why: str = "", won: Option<Piece> = .None }
 
 fn neural_voice(c: Config, text: str, lang: str) -> str {
@@ -31,7 +31,7 @@ fn neural_voice(c: Config, text: str, lang: str) -> str {
         "de" => "de-DE-KatjaNeural", "ko" => "ko-KR-SunHiNeural", "zh" => "zh-CN-XiaoyiNeural", _ => c.remote.neural_voice.clone()
     }
 }
-/// Emoção → quantos Hz e quantos % de ritmo a mais.
+/// Emotion → how many Hz and how many % of pace to add.
 fn neural_mood(emotion: str) -> (i64, i64) {
     match emotion {
         "happy" => (4, 2), "excited" => (8, 5), "surprised" => (8, 3), "teasing" => (3, 0), "smug" => (-2, -2), "embarrassed" => (4, -4)
@@ -48,14 +48,14 @@ fn ssml(c: Config, text: str, emotion: str, lang: str) -> str {
     }
     "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='${neural_voice(c, text, lang)}'><prosody pitch='${signed(c.remote.pitch + up)}Hz' rate='${signed(c.remote.rate + faster)}%' volume='+0%'>$plain</prosody></voice></speak>"
 }
-/// A data como o Edge a escreve, sempre em UTC.
+/// The date the way Edge writes it, always in UTC.
 fn edge_date() -> str needs { std.sys.Clock } {
     let now = wall()
     let t = local(now - offset_at(now).to_f64())
     "${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][t.weekday.to_u64()]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.month.to_u64() - 1]} ${two(t.day)} ${t.year} ${two(t.hour)}:${two(t.minute)}:${two(t.second)} GMT+0000 (Coordinated Universal Time)"
 }
 
-/// Um pedido ao serviço: o MP3 e quando cada palavra soa.
+/// A request to the service: the MP3 and when each word sounds.
 fn ask_edge(tls: u64, cfg: Config, text: str, emotion: str, lang: str) -> (Vec<u8>, Vec<Said>) needs { Ssl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { Lost } {
     let until = mono() + 8.0
     let w = Wire.open(tls, HOST, 443, true, mono() + 4.0)?
@@ -127,7 +127,7 @@ fn path_in(head: str) -> str {
     for line in std.text.split(head, "\r\n") { if line.starts_with("Path:") { return line[5..].clone() } }
     ""
 }
-/// O serviço conta em décimos de microssegundo. Nenhuma fala chega a dez minutos.
+/// The service counts in tenths of a microsecond. No line reaches ten minutes.
 fn seconds_in(d: J, key: str) -> f64 { std.num.clamp((d.num(key) ?? 0.0) / 1.0e7, 0.0, 600.0) }
 fn boundaries(body: str, mut into: Vec<Said>) {
     let Some_ = parsed(bytes_of(body)) ?? .Null
@@ -138,8 +138,8 @@ fn boundaries(body: str, mut into: Vec<Said>) {
     } }
 }
 
-/// O som sem o silêncio das pontas, e as palavras no novo começo.
-/// O serviço devolve quase um segundo de silêncio no fim: entre frases, viraria uma pausa.
+/// The sound without the silence at the ends, and the words on the new start.
+/// The service returns almost a second of silence at the end: between sentences, it would become a pause.
 pub fn cut_ends(audio: [f32], rate: u64, words: [Said]) -> Option<(Vec<f32>, Vec<Said>)> {
     let first = audio.len()
     let last: u64 = 0
@@ -153,7 +153,7 @@ pub fn cut_ends(audio: [f32], rate: u64, words: [Said]) -> Option<(Vec<f32>, Vec
     .Some((resample(audio[from..std.num.min(audio.len(), last + rate / 6)], rate, OUT_RATE), [Said { at: std.num.max(0.0, w.at - gone), long: w.long, text: w.text.clone() } for w in words]))
 }
 pub fn mp3_sound(mp3: [u8]) -> Option<(Vec<f32>, u64)> needs { Mp3 } {
-    // A 48 kbit/s cada byte são 4 amostras; sobra para o dobro.
+    // At 48 kbit/s each byte is 4 samples; there is room for twice as much.
     let out: Vec<f32> = Vec.filled(mp3.len() * 8 + 4096, 0.0)
     let rate: i64 = 0
     let n = Mp3.open(mp3, mut out, mut rate)
@@ -161,7 +161,7 @@ pub fn mp3_sound(mp3: [u8]) -> Option<(Vec<f32>, u64)> needs { Mp3 } {
     out.truncate(n.to_u64())
     .Some((out, rate.to_u64()))
 }
-/// Um dos pedidos da corrida.
+/// One of the requests in the race.
 fn run_one(a: App, st: view Shared<Mutex<S>>, race: u64, text: str, emotion: str, lang: str) needs { World } {
     let why = ""
     let made: Option<Piece> = .None
@@ -238,9 +238,9 @@ fn end_race(a: App, st: view Shared<Mutex<S>>, race: u64) -> str {
     }
 }
 
-// --- frases curtas já gravadas, em disco
+// --- short sentences already recorded, on disk
 
-/// O humor de uma frase que tem gravação; nada se ela não tem.
+/// The mood of a sentence that has a recording; nothing if it has none.
 pub fn recorded_mood(a: App, text: str) -> Option<str> {
     if among(FILLERS, text) { return .Some("neutral") }
     for o in openers(a.cfg.user_name) { if o.0 == text { return .Some(o.1.clone()) } }
@@ -271,7 +271,7 @@ fn keep_phrase(path: str, p: Piece) needs { std.sys.Fs } {
     let _ = write_box(path, [("audio", grid_of("<i2", [p.pcm.len() / 2], p.pcm.clone())), ("mouth", of_floats(flat, [p.mouth.len(), 5]))], true)
 }
 
-/// Uma das bancadas da voz neural.
+/// One of the benches of the neural voice.
 fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     while true {
         let (id, work) = next_order(a, st, me, MOUTH)?
@@ -288,7 +288,7 @@ fn neural_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails
         locked(a, st) { mut s => s.finish(id) }
     }
 }
-/// Grava as frases curtas que ainda não têm gravação.
+/// Records the short sentences that have no recording yet.
 fn record_missing(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     let all: Vec<str> = [f.clone() for f in FILLERS]
     for o in openers(a.cfg.user_name) { all.push(o.0.clone()) }

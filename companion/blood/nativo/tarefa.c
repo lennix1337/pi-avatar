@@ -1,4 +1,4 @@
-// O trabalho pesado corre em uma linha própria do sistema e avisa por um descritor: quem espera não segura as tarefas do Blood.
+// Heavy work runs in a system thread of its own and signals through a descriptor: whoever waits does not hold Blood's tasks.
 #include <malloc.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -57,7 +57,7 @@ uint64_t rk_go_next(uint64_t stream, uint64_t room) { return start((Job){.kind =
 uint64_t rk_go_encode(uint64_t engine, const float *audio, size_t n, uint64_t room) { return start((Job){.kind = ENCODE, .a = engine, .one_n = n * 4, .two_n = room * 4}, audio, NULL); }
 uint64_t rk_go_stop(uint64_t stream) { return start((Job){.kind = STOP, .a = stream}, NULL, NULL); }
 int32_t rk_go_fd(uint64_t job) { return ((Job *)(uintptr_t)job)->fd; }
-// Junta a linha e devolve o resultado; `rk_go_take` lê os números antes, e `rk_go_free` solta tudo.
+// Joins the thread and returns the result; `rk_go_take` reads the numbers first, and `rk_go_free` lets go of everything.
 uint64_t rk_go_end(uint64_t job) {
     Job *j = (Job *)(uintptr_t)job;
     pthread_join(j->thread, NULL);
@@ -72,7 +72,7 @@ void rk_go_free(uint64_t job) {
     free(j);
 }
 
-// Só o dono lê o que este processo escreve.
+// Only the owner reads what this process writes.
 void rk_settle(void) { umask(077); }
-// Devolve ao sistema a memória que a abertura de um modelo usou e largou.
+// Gives back to the system the memory that opening a model used and dropped.
 void rk_trim(void) { malloc_trim(0); }

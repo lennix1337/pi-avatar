@@ -1,7 +1,7 @@
-/// Texto como o Python o vê: em caracteres, sem caixa, em palavras.
+/// Text as Python sees it: in characters, without case, in words.
 namespace cerebro
 
-/// Os primeiros `size` caracteres.
+/// The first `size` characters.
 pub fn cut(text: str, size: u64) -> str {
     let n: u64 = 0
     let b = bytes_of(text)
@@ -14,7 +14,7 @@ pub fn cut(text: str, size: u64) -> str {
 }
 pub fn chars_in(text: str) -> u64 { std.text.char_count(text) }
 
-/// Quantos bytes tem o espaço que começa em `i`; zero quando não há espaço ali.
+/// How many bytes the space that starts at `i` has; zero when there is no space there.
 pub fn blank_at(b: [u8], i: u64) -> u64 {
     if i >= b.len() { return 0 }
     let c = b[i]
@@ -62,7 +62,7 @@ pub fn words(text: str) -> Vec<str> {
 /// `" ".join(text.split())`.
 pub fn squeeze(text: str) -> str { std.text.join(words(text), " ") }
 pub fn lower(text: str) -> str { std.text.lower(text) }
-/// `casefold()`, para as línguas que ela ouve.
+/// `casefold()`, for the languages she hears.
 pub fn folded(text: str) -> str {
     let out = ""
     for c in text.chars() {
@@ -71,12 +71,12 @@ pub fn folded(text: str) -> str {
     }
     out
 }
-/// Uma letra, um algarismo ou `_`, como o `\w`.
+/// A letter, a digit or `_`, like `\w`.
 pub fn is_word(c: std.text.Char) -> bool {
     let u: u32 = c
     u == 95 || std.text.is_alphanumeric(c)
 }
-/// As palavras com pelo menos `least` letras: `\w{least,}`.
+/// The words with at least `least` letters: `\w{least,}`.
 pub fn word_runs(text: str, least: u64) -> Vec<str> {
     let out: Vec<str> = []
     let run = ""
@@ -94,7 +94,7 @@ pub fn word_runs(text: str, least: u64) -> Vec<str> {
     if n >= least && n > 0 { out.push(run) }
     out
 }
-/// O que vem antes e depois do primeiro `mark`; sem ele, tudo fica antes.
+/// What comes before and after the first `mark`; without it, everything is before.
 pub fn parted(text: str, mark: str) -> (str, str) {
     let at = text.find(mark) catch { _ => return (text.clone(), "") }
     (text[0..at].clone(), text[at + mark.len()..].clone())
@@ -113,7 +113,7 @@ pub fn capital(text: str) -> str {
     out
 }
 
-/// A letra sem acento, nas faixas do alfabeto latino; zero quando não é uma delas.
+/// The letter without its accent, in the ranges of the Latin alphabet; zero when it is not one of them.
 fn base_letter(u: u32) -> u8 {
     if u < 0x80 { return u.to_u8() }
     for r in LATIN { if u >= r.0 && u <= r.1 { return r.2 } }
@@ -126,7 +126,7 @@ priv const LATIN: [(u32, u32, u8); 41] = [
     (0x1a0, 0x1a1, 'o'), (0x1af, 0x1b0, 'u'), (0x1cd, 0x1ce, 'a'), (0x1cf, 0x1d0, 'i'), (0x1d1, 0x1d2, 'o'), (0x1d3, 0x1dc, 'u'), (0x218, 0x219, 's'),
     (0x1ea0, 0x1eb7, 'a'), (0x1eb8, 0x1ec7, 'e'), (0x1ec8, 0x1ecb, 'i'), (0x1ecc, 0x1ee3, 'o'), (0x1ee4, 0x1ef1, 'u'), (0x1ef2, 0x1ef9, 'y'),
 ]
-/// Os números das letras.
+/// The numbers of the letters.
 pub fn codes(text: str) -> Vec<u32> {
     let out: Vec<u32> = []
     for c in text.chars() {

@@ -1,9 +1,9 @@
-/// As contas de som: reamostrar, espectro, raízes, percentil. As mesmas do numpy e do scipy.
+/// Sound maths: resampling, spectrum, roots, percentile. The same as numpy's and scipy's.
 namespace cerebro
 
 pub const PI: f64 = 3.141592653589793
 
-/// `round(x, digits)` do Python: o decimal mais perto do valor exato.
+/// Python's `round(x, digits)`: the decimal closest to the exact value.
 pub fn rounded(x: f64, digits: u8) -> f64 {
     let scale: f64 = match digits { 0 => 1.0, 1 => 10.0, 2 => 100.0, 3 => 1000.0, _ => std.f64.pow(10.0, digits.to_f64()) }
     let y = x * scale
@@ -21,7 +21,7 @@ pub fn hanning(n: u64) -> Vec<f64> {
     out
 }
 
-/// `np.percentile(x, q)`, com a interpolação de costume.
+/// `np.percentile(x, q)`, with the usual interpolation.
 pub fn percentile(x: [f64], q: f64) -> f64 {
     let v = x.to_vec()
     v.sort_unstable_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
@@ -42,7 +42,7 @@ fn bessel0(x: f64) -> f64 {
     }
     sum
 }
-/// O filtro do `resample_poly`: janela de Kaiser 5, já com o ganho.
+/// The filter of `resample_poly`: a Kaiser window of 5, gain included.
 fn low_pass(up: u64, down: u64) -> Vec<f64> {
     let widest = std.num.max(up, down)
     let half = 10 * widest
@@ -61,7 +61,7 @@ fn low_pass(up: u64, down: u64) -> Vec<f64> {
     for v in mut h { v = v / total * up.to_f64() }
     h
 }
-/// Muda a frequência de `x` de `from` para `to`, como o `resample_poly` do scipy.
+/// Changes the rate of `x` from `from` to `to`, like scipy's `resample_poly`.
 pub fn resample(x: [f32], from: u64, to: u64) -> Vec<f32> {
     if from == to || x.len() == 0 { return x.to_vec() }
     let g = gcd(from, to)
@@ -72,7 +72,7 @@ pub fn resample(x: [f32], from: u64, to: u64) -> Vec<f32> {
     let count = (x.len() * up + down - 1) / down
     let out: Vec<f32> = Vec.with_capacity(count)
     for i in 0..count {
-        // A saída `i` cai em `i * down`, com o filtro centrado ali.
+        // Output `i` falls on `i * down`, with the filter centred there.
         let at = i * down + half
         let first = if at >= h.len() - 1 { (at - (h.len() - 1) + up - 1) / up } else { 0 }
         let last = std.num.min(at / up, x.len() - 1)
@@ -87,7 +87,7 @@ pub fn resample(x: [f32], from: u64, to: u64) -> Vec<f32> {
     out
 }
 
-/// O espectro de um tamanho fixo. O tamanho se divide em fatores pequenos.
+/// The spectrum of a fixed size. The size is split into small factors.
 pub struct Fft { n: u64, cos: Vec<f64>, sin: Vec<f64>, factors: Vec<u64> }
 pub fn Fft.new(n: u64) -> Fft {
     let cos: Vec<f64> = []
@@ -108,7 +108,7 @@ pub fn Fft.new(n: u64) -> Fft {
     }
     Fft { n, cos, sin, factors }
 }
-/// `|rfft(x)|²`: `n / 2 + 1` números em `out`.
+/// `|rfft(x)|²`: `n / 2 + 1` numbers in `out`.
 pub fn Fft.power(f: Fft, x: [f64], mut out: Vec<f64>) {
     let re: Vec<f64> = Vec.filled(f.n, 0.0)
     let im: Vec<f64> = Vec.filled(f.n, 0.0)
@@ -155,7 +155,7 @@ priv fn Fft.step(f: Fft, x: [f64], from: u64, stride: u64, n: u64, level: u64, a
     }
 }
 
-/// As raízes de um polinômio de coeficientes reais, o maior grau primeiro: `(real, imaginária)`.
+/// The roots of a polynomial with real coefficients, highest degree first: `(real, imaginary)`.
 pub fn roots(poly: [f64]) -> Vec<(f64, f64)> {
     let lo: u64 = 0
     let hi = poly.len()
@@ -173,7 +173,7 @@ pub fn roots(poly: [f64]) -> Vec<(f64, f64)> {
         zr.push(size * 0.8 * std.f64.cos(angle))
         zi.push(size * 0.8 * std.f64.sin(angle))
     }
-    // Aberth: todas as raízes andam juntas, cada uma empurrada pelas outras.
+    // Aberth: all the roots move together, each one pushed by the others.
     for round in 0..200 {
         let far: f64 = 0.0
         for i in 0..n {
@@ -215,7 +215,7 @@ priv fn over(ar: f64, ai: f64, br: f64, bi: f64) -> (f64, f64) {
     if d == 0.0 { return (0.0, 0.0) }
     ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
 }
-/// Resolve `a · x = b`, com `a` de `n` por `n` em fila.
+/// Solves `a · x = b`, with `a` of `n` by `n` in a row.
 pub fn solve(move a: Vec<f64>, move b: Vec<f64>) -> Vec<f64> {
     let n = b.len()
     for c in 0..n {

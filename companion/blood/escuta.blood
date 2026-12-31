@@ -1,4 +1,4 @@
-/// A transcrição: o Parakeet TDT v3, em dois modelos: um resume o mel, o outro escreve pedaço a pedaço.
+/// Transcription: Parakeet TDT v3, in two models: one summarises the mel, the other writes piece by piece.
 namespace cerebro
 
 pub const MIC_SR: u64 = 16_000
@@ -15,7 +15,7 @@ fn open_listener(folder: str, threads: i32) -> Listener needs { Heavy, std.sys.P
         if line[0..at] == "<blk>" { blank = vocab.len() }
         vocab.push(line[0..at].clone().replace("\u{2581}", " "))
     }
-    // A janela de 400 fica no meio dos 512 da conta.
+    // The window of 400 sits in the middle of the 512 of the transform.
     let window: Vec<f64> = Vec.filled(56, 0.0)
     for v in hanning(400) { window.push(v) }
     for i in 0..56 { window.push(0.0) }
@@ -28,7 +28,7 @@ fn best(x: [f32]) -> u64 {
     at
 }
 
-/// O mel de 128 faixas que o modelo espera, já normalizado, e quantos quadros valem.
+/// The mel of 128 bands that the model expects, already normalised, and how many frames count.
 fn Listener.mels(l: Listener, audio: [f32]) -> (Vec<f32>, u64) {
     let n = audio.len()
     let x: Vec<f64> = Vec.filled(n + 512, 0.0)
@@ -61,7 +61,7 @@ fn Listener.mels(l: Listener, audio: [f32]) -> (Vec<f32>, u64) {
     (out, frames)
 }
 
-/// O texto do que foi dito em `audio`, a 16 kHz.
+/// The text of what was said in `audio`, at 16 kHz.
 fn Listener.hear(l: Listener, audio: [f32]) -> str needs { Ort, Heavy, std.sys.Poll } fails { Broken } {
     let (features, frames) = l.mels(audio)
     let second = l.encoder.ask()
