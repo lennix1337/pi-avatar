@@ -7,7 +7,7 @@ import { add, along, clamp, cross, curve, dice, dome, dot, inside, late, lateOf,
 import { CHAINS, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineZ } from "./medidas.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, radialGradient, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { cleavage, crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { fringe, fringePaint } from "./franja.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
@@ -913,10 +913,10 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   recolour(image, (p, x, y) => {
     const l = shade[i++ * 4] / 255;
     if (isLeg(x) && y >= 0.485) {
-      // One tone, a little lighter in front.
+      // One tone, a little lighter in front; the light narrows at her knee, so that thigh and shin read as two.
       const turn = ((x > 0.5 ? x : 1 - x) - 0.818) / 0.24;
       const middle = abs(cos(turn * 2 * PI)) ** 1.6;
-      return [...rgb(middle > 0.35 ? "#543e40" : "#3c2b2e"), 255];
+      return [...rgb(middle > 0.35 + 0.5 * Math.exp(-(((y - 0.708) / 0.022) ** 2)) ? "#543e40" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
     if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < (y < 0.27 ? 0.15 : 0.09))) return [...rgb("#1d1719"), 255];
@@ -926,7 +926,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
     return [...fair(p.slice(0, 3)), 255];
   });
   const seam = (x) => `${line(`M${x} 990V2048`, DEEP, 13)}${line(`M${x} 990V2048`, CRIMSON, 8)}`;
-  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${cleavage("#c98289", "#b9606c")}${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
+  paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#b9606c", 0.62], [0.55, "#cf8088", 0.36], [1, "#e0a0a4", 0]])}${soft("s", 13)}</defs><path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>${cleavage("#c98289", "#b9606c")}${kneeShade("#3c2b2e")}${seam(0.938 * 2048)}${seam(0.062 * 2048)}`]);
 }
 
 // ---- cloth

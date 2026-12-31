@@ -106,7 +106,8 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
   - A full shoulder that ends higher on the outside; thinner just before the elbow.
   - A forearm thickest a palm below the elbow, higher on the thumb side; a flattened wrist, 0.7 of the thickest part.
   - The skin takes this shape, and the sleeve states only how much room it leaves around it. Change the arm in the sheet, never in the sleeve.
-- A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_elbows` in `blood-pet/rika/rig.blood`).
+- A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_joints` in `blood-pet/rika/rig.blood`).
+- A bent knee is the same: thigh and shin are two straight lines, and the kneecap is the corner in front. Behind, thigh and calf cross in a tight crease and keep their fill (`jointed` in `scripts/juntas.mjs`). Straight, the kneecap stands a little ahead (`figure`). Her tights keep a shadow under it and one in the fold (`kneeShade`).
 - The clips have 30 frames per second, and the screen shows more. `Clip.at` (in the panel, `Curva`) runs a curve through them; with straight lines, the speed changes in steps and she shakes.
 - Motion limits belong to the engine, measured on the model, never to the animation. The thigh rises up to the waist of the skirt she wears (`Shape.lap`). Past that, the hip goes higher and the feet stay where they are (`Shape.crouch`). An outfit change measures again.
 - Hanging from his hand, she is not a plank: the body is one pendulum, the legs are another, hinged at the hip, and the head tries to stay upright.
@@ -116,7 +117,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - Arm bent behind the head: the hand goes to the top of the head, not to the nape. With the wrist at shoulder height, the two bones overlap and become a flipper.
 - The panel follows the same rules in `web/src/solido.js`, the clothing ones in `web/src/medida.js` and the movement of the small creatures in `web/src/bichinho.js` and `web/src/bichopose.js`. If you change a number in the pet, change it there too.
 - In a one-handed gesture, the other hand stays where it was: the clip does not carry that arm (`unused` in `scripts/anim/act.mjs`). Passing in front of the body, the forearm opens to the side; pointed at the viewer, it disappears behind the hand (`seen`).
-- Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the tip outward at the elbow. Every mesh goes through `jointed`, and the elbow bends only forward.
+- Between one joint and the next there are bones that no gesture moves (`scripts/juntas.mjs`). They split the twist along the arm, bend halfway at the elbow and knee, and push the corner outward at both. Every mesh goes through `jointed`, and the elbow bends only forward.
 
 ### Small creatures
 - They are drawn by the same light, line and shade as she is, from models of their own (`scripts/build-familiars.mjs`). A flat drawing beside her looks like a sticker.

@@ -30,8 +30,12 @@ export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, wai
     if (legs && py > 0.06) {
       const [ax, az] = [sign(px) * 0.073, along([[0.06, -0.03], [0.36, -0.042], [0.5, -0.012], [0.8, 0.0]], py)];
       const r = hypot(px - ax, pz - az) || 1e-6;
-      const push = (along(leg, py) - 1) * min(r, 0.062) * legs * smooth(0.125, 0.085, r);
+      const own = legs * smooth(0.125, 0.085, r);
+      const push = (along(leg, py) - 1) * min(r, 0.062) * own;
       x += ((px - ax) / r) * push; z += ((pz - az) / r) * push;
+      // From the side her leg is a shallow S: the kneecap a little ahead of the line from thigh to shin, the calf full behind, high enough to show over a boot.
+      const [kneecap, calf] = [0.005 * exp(-(((py - 0.503) / 0.022) ** 2)), 0.006 * exp(-(((py - 0.405) / 0.040) ** 2))];
+      z += (kneecap * (max(0, pz - az) / r) ** 2 - calf * (max(0, az - pz) / r) ** 2) * own;
       if (sign(x) !== sign(px)) x = 0;
     }
     // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
@@ -49,6 +53,9 @@ export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, wai
   const carried = (hung) => { const [, y, z] = move([0.012, hung, 0.1]); return ([px, py, pz]) => [px * 1.3, py + y - hung, pz + z - 0.1]; };
   return (parts) => parts.map((p) => ({ ...p, pos: p.pos.map((q) => limb((p.hung ? carried(p.hung) : move)(q))) }));
 }
+
+/** The shadows her tights or stockings keep at a knee, on the picture of her skin (2048 wide): one under the kneecap and one in the fold behind it. */
+export const kneeShade = (shade) => [(d) => d, (d) => 2048 - d].map((x) => `<path d="M${x(1646)} 1444Q${x(1676)} 1480 ${x(1708)} 1446Q${x(1682)} 1508 ${x(1646)} 1444ZM${x(1884)} 1454Q${x(1920)} 1466 ${x(1958)} 1450Q${x(1922)} 1486 ${x(1884)} 1454Z" fill="${shade}"/>`).join("");
 
 const EYES = 1.37;
 /**

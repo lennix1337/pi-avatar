@@ -11,7 +11,7 @@ import { axisZ, elbowFolds, hugging, measure as measureOut, measuring, ringAt as
 import { hair, hairPaint } from "./neve/cabelo.mjs";
 import { crop, cut, encode, inpaint, linearGradient, loadSource, luma, materials, paintOver, partOf, pieces, png, ramp, recolour, sharp, subset, writeVrm } from "./vroid.mjs";
 import { measured } from "./braco.mjs";
-import { cleavage, crown, figure } from "./figura.mjs";
+import { cleavage, crown, figure, kneeShade } from "./figura.mjs";
 import { LOWERED } from "./juntas.mjs";
 import { paintFace, faceAndEars, shapeFace } from "./rosto.mjs";
 
@@ -769,7 +769,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   paint.body = await paintOver(await encode(image), 2048, 2048, [`<defs>${linearGradient("c", [[0, "#e58f7c", 0.62], [0.55, "#ee9f8c", 0.34], [1, "#f3b09f", 0]])}<filter id="s"><feGaussianBlur stdDeviation="13"/></filter></defs>
     <path d="M860 0H1190V170Q1110 250 1024 262Q940 250 860 170Z" fill="url(#c)" filter="url(#s)"/>
     ${cleavage("#f0b09c", "#dd8d79")}
-    ${stocking(1)}${stocking(-1)}${garter(0)}${garter(1554)}
+    ${stocking(1)}${stocking(-1)}${kneeShade(NAVY.shade)}${garter(0)}${garter(1554)}
     ${[0, 1554].map((x0) => `<path d="M${x0} 1128 ${"q13 24 26 0 ".repeat(19)}V1120H${x0}Z" fill="#2a2160"/>`).join("")}`]);
 }
 

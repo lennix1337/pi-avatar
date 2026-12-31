@@ -77,44 +77,45 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
     }
 }
 
-/// What stands out behind a bent elbow, in metres of her file: the bone there, with what she wears on it.
-const ELBOW: f32 = 0.026
-/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `ELBOW`.
+/// What stands out behind a bent elbow and in front of a bent knee, in metres of her file: the bone there, with what she wears on it.
+const CAP: f32 = 0.026
+/// Bone and skin fill so much of the corner that two straight tubes would make, and never more than this many times `CAP`.
 const CORNER: f32 = 0.7
 const CORNER_MOST: f32 = 0.40
 /// The bone shows as soon as she begins to bend it.
 const EARLY: f32 = 0.34
-/// How much narrower than the arm it is, bent.
+/// How much narrower than the arm an elbow is, bent. A knee stays as wide as her leg.
 const POINTED: f32 = 0.32
 
-/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and the elbow
-/// comes out round like the end of a sock: the bone behind it goes out to where the corner is.
-priv fn VrmModel.point_elbows(m: VrmModel, mut s: RigScratch) {
-    for side in 0..2u64 {
-        let tip = m.elbows[side]
-        let arm = if side == 0 { LEFT_ARM } else { RIGHT_ARM }
-        if tip == rika.NONE || m.bones[arm].node == rika.NONE || m.bones[arm + 1].node == rika.NONE || m.bones[arm + 2].node == rika.NONE { continue }
-        let elbow = s.world[m.bones[arm + 1].node.to_u64()].at()
-        let u = elbow.sub(s.world[m.bones[arm].node.to_u64()].at()).unit()
-        let f = s.world[m.bones[arm + 2].node.to_u64()].at().sub(elbow).unit()
+/// Two tubes that meet at an angle make a corner that is further out than either is thick. Skin that hangs from two bones loses it, and an elbow or a
+/// knee comes out round like the end of a sock: the bone on its outer side goes out to where the corner is.
+priv fn VrmModel.point_joints(m: VrmModel, mut s: RigScratch) {
+    let limbs = [LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG]
+    for k in 0..4u64 {
+        let tip = m.corners[k]
+        let top = limbs[k]
+        if tip == rika.NONE || m.bones[top].node == rika.NONE || m.bones[top + 1].node == rika.NONE || m.bones[top + 2].node == rika.NONE { continue }
+        let joint = s.world[m.bones[top + 1].node.to_u64()].at()
+        let u = joint.sub(s.world[m.bones[top].node.to_u64()].at()).unit()
+        let f = s.world[m.bones[top + 2].node.to_u64()].at().sub(joint).unit()
         // Half of the angle between them.
         let c = std.f32.sqrt(std.f32.clamp((1.0 + u.dot(f)) * 0.5, 0.01, 1.0))
         let out = u.sub(f)
         if out.len2() < 0.0004 { continue }
         let s2 = std.f32.sqrt(1.0 - c * c)
-        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * ELBOW * m.fit.0
-        // It is a point from the side and from the front: the bone behind is a third as wide as the arm.
+        let far = std.f32.min((1.0 / c - 1.0) * CORNER + s2 * EARLY, CORNER_MOST) * CAP * m.fit.0
+        // An elbow is a point from the side and from the front: the bone behind is a third as wide as the arm.
         let n = u.cross(f).unit()
-        let p = POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0)
-        let by = n.scale(p * n.dot(elbow)).add(out.unit().scale(far))
+        let p = if k < 2 { POINTED * std.f32.clamp((s2 - 0.12) / 0.45, 0.0, 1.0) } else { 0.0 }
+        let by = n.scale(p * n.dot(joint)).add(out.unit().scale(far))
         let squeeze = rika.M4.from([
             1.0 - p * n.x * n.x, 0.0 - p * n.x * n.y, 0.0 - p * n.x * n.z, 0.0
             0.0 - p * n.y * n.x, 1.0 - p * n.y * n.y, 0.0 - p * n.y * n.z, 0.0
             0.0 - p * n.z * n.x, 0.0 - p * n.z * n.y, 1.0 - p * n.z * n.z, 0.0
             by.x, by.y, by.z, 1.0
         ])
-        let k = tip.to_u64()
-        s.world[k] = squeeze.mul(s.world[k])
+        let at = tip.to_u64()
+        s.world[at] = squeeze.mul(s.world[at])
     }
 }
 
@@ -205,7 +206,7 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         s.local[dst] = dst_rest.slerp(target, c.weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
-    m.point_elbows(mut s)
+    m.point_joints(mut s)
 }
 
 /// One frame, with her hair and clothes swinging: `dt` since the last frame, `drift` of the window. One hierarchy evaluation

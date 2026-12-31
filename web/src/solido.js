@@ -9,8 +9,9 @@ const CEDE = 0.008;
 const SOLTO = 0.3, PUNHO = 75;
 /** Quantas vezes ela olha de novo depois de desviar, e em quanto tempo desvia, em segundos. */
 const OLHADAS = 4, DESVIA = 0.05;
-/** O osso atrás do cotovelo e o canto que ele faz. Os mesmos números de `rig.blood`. */
-const COTOVELO = 0.026, CANTO = 0.7, CANTO_MAX = 0.4, CEDO = 0.34, FINO = 0.32;
+/** O osso atrás do cotovelo e à frente do joelho e o canto que ele faz. Os mesmos números de `rig.blood`. */
+const PONTA = 0.026, CANTO = 0.7, CANTO_MAX = 0.4, CEDO = 0.34, FINO = 0.32;
+const PONTAS = [['ElbowTip', 'UpperArm', 'LowerArm', 'Hand', FINO], ['KneeTip', 'UpperLeg', 'LowerLeg', 'Foot', 0]];
 /** Quanto a mão anda para cada parte do braço andar um, do meio do antebraço às pontas; e do meio de uma mão ao meio da mão em que ela descansa, em metros. */
 const ALAVANCA = [1.8, 1.6, 1.3, 1, 1, 1, 1], PALMAS = 0.03;
 /** Mão é chata: a grossura dela com os dedos, e até onde vai para os lados. */
@@ -167,13 +168,13 @@ export function criarSolido() {
       const sobe = { left: 0, right: 0 }; for (const [lado, s] of mangas.length ? LADOS : []) { const q = cru(`${lado}LowerArm`).getWorldQuaternion(new Quaternion()); sobe[lado] = 1 - 0.8 * limita((v(s).applyQuaternion(q).y - 0.45) / 0.35); }
       for (const [o, lado, dobra] of mangas) { const angulo = 2 * acos(min(1, abs(o.quaternion.w))), cabe = dobra * sobe[lado]; if (angulo > cabe) { o.quaternion.copy(new Quaternion().slerp(o.quaternion, cabe / angulo)); o.updateMatrix(); } }
     },
-    /** Depois de `vrm.update`: o osso atrás do cotovelo vai até o canto que os dois lados do braço fariam, e afina. */
-    cotovelos() {
-      for (const [lado] of LADOS) {
-        const ponta = vrm.scene.getObjectByName(`ElbowTip_${lado === 'left' ? 'L' : 'R'}`); if (!ponta) continue;
-        ponta.matrixWorldAutoUpdate = false; cru(`${lado}Hand`).updateWorldMatrix(true, false); ponta.parent.updateWorldMatrix(true, false); ponta.updateMatrix(); ponta.matrixWorld.multiplyMatrices(ponta.parent.matrixWorld, ponta.matrix);
-        const [a, b, c] = ['UpperArm', 'LowerArm', 'Hand'].map((p) => v().setFromMatrixPosition(cru(lado + p).matrixWorld)), u = menos(b, a).normalize(), f = menos(c, b).normalize(), meio = sqrt(limita((1 + u.dot(f)) / 2, 0.01, 1)), fora = menos(u, f); if (fora.lengthSq() < 0.0004) continue;
-        const s = sqrt(1 - meio * meio), longe = min((1 / meio - 1) * CANTO + s * CEDO, CANTO_MAX) * COTOVELO, n = u.clone().cross(f).normalize(), p = FINO * limita((s - 0.12) / 0.45), leva = soma(n.clone().multiplyScalar(p * n.dot(b)), fora.normalize(), longe), m = ponta.matrixWorld.clone();
+    /** Depois de `vrm.update`: o osso atrás do cotovelo, ou à frente do joelho, vai até o canto que os dois lados fariam; o do cotovelo afina. */
+    pontas() {
+      for (const [lado] of LADOS) for (const [nome, cima, meio_, fim, fino] of PONTAS) {
+        const ponta = vrm.scene.getObjectByName(`${nome}_${lado === 'left' ? 'L' : 'R'}`); if (!ponta) continue;
+        ponta.matrixWorldAutoUpdate = false; cru(lado + fim).updateWorldMatrix(true, false); ponta.parent.updateWorldMatrix(true, false); ponta.updateMatrix(); ponta.matrixWorld.multiplyMatrices(ponta.parent.matrixWorld, ponta.matrix);
+        const [a, b, c] = [cima, meio_, fim].map((p) => v().setFromMatrixPosition(cru(lado + p).matrixWorld)), u = menos(b, a).normalize(), f = menos(c, b).normalize(), meio = sqrt(limita((1 + u.dot(f)) / 2, 0.01, 1)), fora = menos(u, f); if (fora.lengthSq() < 0.0004) continue;
+        const s = sqrt(1 - meio * meio), longe = min((1 / meio - 1) * CANTO + s * CEDO, CANTO_MAX) * PONTA, n = u.clone().cross(f).normalize(), p = fino * limita((s - 0.12) / 0.45), leva = soma(n.clone().multiplyScalar(p * n.dot(b)), fora.normalize(), longe), m = ponta.matrixWorld.clone();
         ponta.matrixWorld.set(1 - p * n.x * n.x, -p * n.x * n.y, -p * n.x * n.z, leva.x, -p * n.y * n.x, 1 - p * n.y * n.y, -p * n.y * n.z, leva.y, -p * n.z * n.x, -p * n.z * n.y, 1 - p * n.z * n.z, leva.z, 0, 0, 0, 1).multiply(m);
       }
     },

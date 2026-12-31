@@ -148,8 +148,8 @@ pub struct VrmModel {
     /// By their place in `rika.FACES`.
     pub expressions: Vec<Vec<ExpressionBind>>
     pub constraints: Vec<NodeConstraint>
-    /// The bones at the point of each elbow, left and right.
-    pub elbows: [u32; 2] = [rika.NONE; 2]
+    /// The bones at the point of each elbow and in front of each knee: left arm, right arm, left leg, right leg.
+    pub corners: [u32; 4] = [rika.NONE; 4]
     /// Her own file, without what she wears.
     pub own: str = ""
     /// The bones by their names in the file, for clothes that were made on someone else.
@@ -319,7 +319,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
 
     let wide = if outfit { LAP_FALL } else { WIDE_SKIRT_FALL }
     let skirt: Vec<Skirt> = []
-    let elbows: [u32; 2] = [rika.NONE; 2]
+    let corners: [u32; 4] = [rika.NONE; 4]
     for i in 0..count {
         let .Some(v) = g.one("nodes", i) else { break }
         let (right, fall): (bool, f32) = match rika.name_of(v, "name") {
@@ -327,8 +327,10 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
             "J_Sec_R_SkirtFront_01" | "J_Sec_R_SkirtSide_01" => (true, SKIRT_FALL)
             "Skirt_0_0" | "Skirt_1_0" => (false, wide)
             "Skirt_6_0" | "Skirt_7_0" => (true, wide)
-            "ElbowTip_L" => { elbows[0] = i.to_u32(); continue }
-            "ElbowTip_R" => { elbows[1] = i.to_u32(); continue }
+            "ElbowTip_L" => { corners[0] = i.to_u32(); continue }
+            "ElbowTip_R" => { corners[1] = i.to_u32(); continue }
+            "KneeTip_L" => { corners[2] = i.to_u32(); continue }
+            "KneeTip_R" => { corners[3] = i.to_u32(); continue }
             _ => continue
         }
         skirt.push(Skirt { node: i.to_u32(), right, fall })
@@ -454,7 +456,7 @@ priv fn read(g: rika.Glb, there: [u64], half: Half, dyed: bool) -> VrmModel need
         bones
         expressions
         constraints
-        elbows
+        corners
         names
         form
         skin: skin_of
