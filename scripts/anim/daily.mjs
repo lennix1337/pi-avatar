@@ -381,7 +381,7 @@ export const sits = (seated) => ({
 
   // Elbows on her knees and both cheeks in her hands: swings her head to a tune and knocks her heels together.
   sit_cheeks: rest(["neutral", "happy", "excited", "teasing", "bored"], 0.8, () => {
-    const cup = hand("head", [0.078, -0.095, 0.078], [-0.1, 1, 0.12], [-1, 0.1, -0.3], [0.35, -1, 0.35]);
+    const cup = hand("head", [0.062, -0.078, 0.082], [0.28, 1, -0.05], [-0.75, 0.2, -0.65], [0.3, -1, 0.35]);
     return seated(8.8, {
       hips: [[0, 9, 0, 0], [4.4, 10, 0, 0]], torso: [[0, 24, 3, 5], [2.2, 26, -4, -5], [4.4, 24, 4, 6], [5.6, 27, 0, 0], [7.2, 25, -2, -3]], look: [[0, -19, -2, 13], [1.1, -16, 0, 2], [2.2, -20, 3, -13], [3.3, -16, 0, 0], [4.4, -20, -2, 14], [5.5, -23, 0, 2], [6.4, -21, 5, 3], [7.4, -18, -4, -10]],
     }, { left: [[0, cup], [2.2, moved(cup, 0, 0.012)], [4.4, cup]], right: [[0, moved(cup, 0, 0.01)], [2.2, cup], [4.4, moved(cup, 0, 0.012)]], fingers: { left: [[0, "soft"]], right: [[0, "soft"]] },
