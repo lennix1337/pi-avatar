@@ -69,8 +69,8 @@ pub struct Shape {
     /// How far her clothes go out from the middle of her, each way at each height, with her bust, bows and lapels; and where that middle is.
     pub worn: [f32; 672] = [0.0; 672]
     pub axis: [f32; 28] = [0.0; 28]
-    /// How thick each half of an arm is in its sleeve.
-    pub sleeve: [f32; 2] = [0.0; 2]
+    /// How thick each half of an arm is in its sleeve, from place to place down it: a sleeve that is puffed at her shoulder is not at her elbow.
+    pub sleeve: [f32; 14] = [0.0; 14]
     /// Where each bone of `BONES` is at rest, looking the way her rig does.
     pub rest: [rika.V3; 54] = [rika.ZERO; 54]
     /// How far a thigh can rise from where it hangs, in radians: until it is as high as the waist of the skirt she wears. Without one, all the way.
@@ -178,6 +178,11 @@ priv fn Shape.at_head(b: Shape, j: [rika.V3; 4], k: u64) -> (rika.V3, f32, f32, 
 
 priv fn at_rest(m: rika.vrm.VrmModel, s: rika.vrm.RigScratch) -> rika.V3 { if m.bones[HIPS].node == rika.NONE { rika.ZERO } else { place(m, s, HIPS) } }
 
+/// Where that much of the way down half an arm is among its places.
+const PLACES: u64 = 7
+
+priv fn placed(t: f32) -> f32 { std.f32.clamp(t, 0.0, 1.0) * (PLACES.to_f32() - 1.0) }
+
 /// It hangs from one of these bones.
 priv fn hangs(nodes: [rika.vrm.VrmNode], node: u32, from: [u32]) -> bool {
     let i = node
@@ -245,6 +250,8 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     if m.turned { return out }
     m.evaluate_world_matrices(rika.poses.Pose {}, .None, 0.0, 0.0, mut s)
     let around: [Vec<f32>; 3] = [[], [], []]
+    let sleeves: Vec<Vec<f32>> = []
+    for _ in 0..PLACES * 2 { sleeves.push([]) }
     let thigh: Vec<f32> = []
     let across: Vec<Vec<(f32, f32, f32)>> = [[], [], [], []]
     let ways: Vec<Vec<f32>> = []
@@ -271,6 +278,12 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
             if has_head && hers && from.len2() > 0.000001 {
                 let (a, e) = toward(from.unit())
                 ways[std.num.min<u64>(e.to_u64(), DOWN - 1) * AROUND + (a + 0.5).to_u64() % AROUND].push(from.length())
+            }
+            for k in 0..2u64 {
+                if joint[v.joints[best].to_u64()] != m.bones[ARMS[0] + k].node { continue }
+                let (from, to) = (place(m, s, ARMS[0] + k), place(m, s, ARMS[0] + k + 1))
+                let t = placed((p.x - from.x) / std.f32.max(to.x - from.x, 0.001))
+                sleeves[k * PLACES + (t + 0.5).to_u64()].push(rika.v3(0.0, p.y - from.y, p.z - from.z).length())
             }
             if v.weights[best] < 0.5 { continue }
             let node = joint[v.joints[best].to_u64()]
@@ -308,7 +321,16 @@ pub fn Shape.of(m: rika.vrm.VrmModel) -> Shape {
     }
     for k in 0..7u64 { out.skirt[k] = under(mut rings[k], 0.9) }
     out.measure_clothes(m, hips)
-    for k in 0..2u64 { out.sleeve[k] = under(mut around[k], 0.9) }
+    for k in 0..PLACES * 2 { out.sleeve[k] = under(mut sleeves[k], 0.9) }
+    // Where nothing was measured it is as it is next to there.
+    for _ in 0..PLACES {
+        let was = out.sleeve
+        for k in 0..PLACES * 2 {
+            if was[k] > 0.0 { continue }
+            let i = k % PLACES
+            out.sleeve[k] = std.f32.max(if i > 0 { was[k - 1] } else { 0.0 }, if i + 1 < PLACES { was[k + 1] } else { 0.0 })
+        }
+    }
     for k in 0..AROUND * DOWN { out.head[k] = under(mut ways[k], 0.85) }
     // Where nothing was measured she is as she is around it.
     for _ in 0..DOWN {
@@ -828,6 +850,13 @@ pub fn Solid.in_clothes(s: Solid, p: rika.V3, r: f32) -> (f32, rika.V3) {
     (deep / long, turn.turn(n.scale(1.0 / long)))
 }
 
+priv fn Shape.sleeved(b: Shape, half: u64, t: f32) -> f32 {
+    let u = placed(t)
+    let i = std.num.min<u64>(u.to_u64(), PLACES - 2)
+    let (one, two) = (b.sleeve[half * PLACES + i], b.sleeve[half * PLACES + i + 1])
+    one + (two - one) * (u - i.to_f32())
+}
+
 /// Where a lock of hair ends up: on what she wears, over her sleeves and her hands, never in them.
 pub fn Solid.over_clothes(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
     let p = at
@@ -839,9 +868,10 @@ pub fn Solid.over_clothes(s: Solid, at: rika.V3, r: f32) -> rika.V3 {
         let j = s.arms[side]
         for k in 0..4u64 {
             let line = j[k + 1].sub(j[k])
-            let on = j[k].add(line.scale(std.f32.clamp(p.sub(j[k]).dot(line) / std.f32.max(line.len2(), 0.000001), 0.0, 1.0)))
+            let t = std.f32.clamp(p.sub(j[k]).dot(line) / std.f32.max(line.len2(), 0.000001), 0.0, 1.0)
+            let on = j[k].add(line.scale(t))
             let away = p.sub(on)
-            let room = ((if k < 2 { s.shape.sleeve[k] } else if k == 2 { PALM } else { FINGERS }) + r) * s.scale
+            let room = ((if k < 2 { s.shape.sleeved(k, t) } else if k == 2 { PALM } else { FINGERS }) + r) * s.scale
             if away.len2() < room * room { p = on.add(away.unit_or(rika.v3(0.0, 0.0, 1.0)).scale(room)) }
         }
     }

@@ -28,6 +28,8 @@ const LACE: f32 = 0.3
 const FLAT: (f32, f32) = (0.35, 0.005)
 /// Hair that ends over her chin goes with her head; from this far under it, it hangs by itself.
 const HANGS: f32 = 0.15
+/// How far a lock bends where it goes over what she wears, in radians.
+const OVER_BEND: f32 = 0.85
 /// A long lock keeps the curve it was drawn with: how much of its aim comes from there, at its root and at its tip, and not from the joint before it.
 /// Without it a joint aims along one that is already tilted, and the tip goes the wrong way when she moves. Its weight is little, because that curve hangs by itself.
 const DRAWN: (f32, f32) = (0.8, 0.6)
@@ -363,13 +365,17 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                     tip = tip.add(solid.off_head(half, j.radius).sub(half).scale(1.6))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
                 }
+                let most = j.bend
                 if j.lies && solid.is_there {
                     let r = j.radius * FLAT.0 + FLAT.1
+                    let free = tip
                     tip = solid.over_clothes(tip, r)
                     // And what is between two of its joints.
                     let half = head.lerp(tip, 0.5)
                     tip = tip.add(solid.over_clothes(half, r).sub(half).scale(1.2))
                     tip = head.add(tip.sub(head).unit_or(axis).scale(length))
+                    // What she wears bends it as far as it has to.
+                    if tip.far(free) > 0.001 { most = OVER_BEND }
                 }
                 let i = j.first.to_u64()
                 let end = j.last.to_u64()
@@ -403,7 +409,6 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
                 let way = tip.sub(head).unit_or(axis)
                 let angle = std.f32.acos(std.f32.clamp(axis.dot(way), -1.0, 1.0))
                 // The mouth of a sleeve hangs from an arm that is level. Around a raised one it stays open like a flower: it never turns inside out.
-                let most = j.bend
                 if j.limb != NONE {
                     let up = turns[j.limb.to_u64()].turn(v3(j.way, 0.0, 0.0)).y
                     most *= 1.0 - 0.8 * std.f32.clamp((up - 0.45) / 0.35, 0.0, 1.0)
