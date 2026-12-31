@@ -287,7 +287,7 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                 if i == 6 {
                     let gait = env("RIKA_WALK")
                     let (at, facing) = match story { "go-right" => (900.0f32, 1i8), "go-left" => (1300.0f32, -1i8), _ => (1900.0f32, 1i8) }
-                    s.pet.show_walk(at, if gait.len() > 0 { gait } else { "stroll" }, facing, if story == "go-edge" { 3000.0 } else { 260.0 })
+                    s.pet.show_walk(at, if gait.len() > 0 { gait } else { "stroll" }, facing, (std.num.parse_f64(env("RIKA_FAR")) ?? if story == "go-edge" { 3000.0 } else { 260.0 }).to_f32())
                 }
             }
             "lines" => {
