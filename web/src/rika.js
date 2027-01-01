@@ -25,10 +25,56 @@ const ausente = Object.assign(document.createElement('p'), { className: 'rika-fo
 /** Do salto dela na área de trabalho até surgir aqui, em segundos; e, em ms, depois de quanto tempo fora ela acena ao voltar. */
 const SALTO = 0.7, CUMPRIMENTA = 600_000; let saiu = 0, conversa = {};
 /** Quanto a voz dela leva por letra e em cada pausa, em segundos, e o passo de `--vez` no estilo da página. */
-const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24;
+const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24, PARCIAL_MAX = 44;
+if (legenda && !legenda.hasAttribute('aria-live')) { legenda.setAttribute('aria-live', 'polite'); legenda.setAttribute('aria-atomic', 'true'); }
+function injetarEstilosVoz() {
+  if (document.getElementById('rika-voz-estilo')) return;
+  const estilo = Object.assign(document.createElement('style'), {
+    id: 'rika-voz-estilo',
+    textContent: [
+      '.rika-fala.parcial{font-style:italic;opacity:.78;letter-spacing:.01em;transition:opacity .2s ease}',
+      '@keyframes rika-escuta-pulso{0%,100%{opacity:1}50%{opacity:.55}}',
+      '.rika-escuta{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;margin-left:6px;border-radius:9999px;background:rgba(37,42,54,.78);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(56,189,248,.42);color:#dee2f2;font:500 12px/16px Inter,system-ui,-apple-system,sans-serif;user-select:none;white-space:nowrap;vertical-align:middle;box-sizing:border-box;transition:border-color .2s ease,opacity .2s ease}',
+      '.rika-escuta[hidden]{display:none}',
+      '.rika-escuta[data-estado="chamar"]{border-color:rgba(135,146,154,.35);color:rgba(189,200,209,.88)}',
+      '.rika-escuta[data-estado="livre"]{border-color:rgba(56,189,248,.38)}',
+      '.rika-escuta-icone{display:inline-flex;align-items:center;justify-content:center;color:#8ed5ff;flex:none}',
+      '.rika-escuta[data-estado="aberto"] .rika-escuta-icone{animation:rika-escuta-pulso 2s cubic-bezier(.4,0,.6,1) infinite}',
+      '.rika-escuta[data-estado="chamar"] .rika-escuta-icone{color:#87929a;animation:none}',
+      '.rika-escuta-tempo{color:#8ed5ff;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}',
+      '.rika-escuta-rotulo{color:rgba(222,226,242,.88)}',
+      '.rika-escuta[data-estado="chamar"] .rika-escuta-rotulo{color:rgba(189,200,209,.85)}',
+      '.rika-escuta-barra{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(14,19,30,.6)}',
+      '.rika-escuta-progresso{height:100%;width:100%;background:#38bdf8;box-shadow:0 0 8px rgba(56,189,248,.8);transition:width .12s linear}',
+      '.rika-escuta.calmo .rika-escuta-icone,.rika-escuta.calmo .rika-escuta-progresso,.rika-escuta.calmo{animation:none!important;transition:none!important}',
+      '@media (prefers-reduced-motion: reduce){.rika-escuta,.rika-escuta-icone,.rika-escuta-progresso,.rika-fala.parcial{animation:none!important;transition:none!important}}',
+    ].join('\n'),
+  });
+  (document.head ?? document.documentElement).append(estilo);
+}
+injetarEstilosVoz();
+function recortarParcial(texto) {
+  const limpo = texto.trim();
+  const letras = Array.from(limpo);
+  if (letras.length <= PARCIAL_MAX) return limpo;
+  const recorte = letras.slice(-PARCIAL_MAX).join(''), espaco = recorte.indexOf(' ');
+  return `…${espaco > 0 && espaco < recorte.length - 1 ? recorte.slice(espaco + 1) : recorte}`;
+}
+function limparParcial() {
+  if (!legenda?.classList.contains('parcial')) return;
+  clearTimeout(some); legenda.classList.remove('parcial', 'dele'); legenda.textContent = '';
+}
+function ouvirParcial(texto) {
+  if (!legenda) return;
+  const limpo = typeof texto === 'string' ? texto.trim() : '';
+  if (!limpo) { limparParcial(); return; }
+  clearTimeout(some);
+  legenda.classList.add('dele', 'parcial');
+  legenda.textContent = recortarParcial(limpo);
+}
 /** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
 function dizer(texto, dele = false) {
-  clearTimeout(some); legenda.classList.toggle('dele', dele);
+  clearTimeout(some); legenda.classList.remove('parcial'); legenda.classList.toggle('dele', dele);
   let quando = 0; nasceu = performance.now(); legenda.replaceChildren(...(dele ? [texto] : texto.split(/(?<=\s)/).map((palavra) => { const e = Object.assign(document.createElement('i'), { textContent: palavra }); e.style.setProperty('--vez', (quando / VEZ).toFixed(2)); quando += palavra.length * LETRA + (/[,.;:!?…]\s*$/.test(palavra) ? PAUSA : 0); return e; })));
 }
 /** Quando a voz conta o instante de cada palavra, ele vale no lugar da estimativa; as palavras seguintes andam junto. */
@@ -41,10 +87,96 @@ function acertar(palavras, falta) {
   }
 }
 const campo = $('.pedir textarea'), CONVITE = campo?.placeholder;
+const micAtivo = () => microfone.ligado || botoes.mic?.getAttribute('aria-pressed') === 'true';
+let escuta = { modo: 'chamar', total: 0, ate: 0 }, escutaTimer;
+function criarSeloEscuta() {
+  if (!botoes.mic) return null;
+  const selo = Object.assign(document.createElement('div'), { className: 'rika-escuta', hidden: true });
+  selo.setAttribute('role', 'status'); selo.setAttribute('aria-live', 'polite'); selo.setAttribute('aria-atomic', 'true');
+  selo.dataset.estado = 'chamar';
+  selo.classList.toggle('calmo', calmo.matches);
+  const icone = Object.assign(document.createElement('span'), { className: 'rika-escuta-icone' });
+  icone.setAttribute('aria-hidden', 'true');
+  icone.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4"/><path d="M8 6v12"/><path d="M12 3v18"/><path d="M16 6v12"/><path d="M20 10v4"/></svg>';
+  const tempo = Object.assign(document.createElement('span'), { className: 'rika-escuta-tempo', hidden: true });
+  const rotulo = Object.assign(document.createElement('span'), { className: 'rika-escuta-rotulo', textContent: 'Chame: Rika' });
+  const barra = Object.assign(document.createElement('div'), { className: 'rika-escuta-barra', hidden: true });
+  const progresso = Object.assign(document.createElement('div'), { className: 'rika-escuta-progresso' });
+  barra.append(progresso); selo.append(icone, tempo, rotulo, barra);
+  botoes.mic.insertAdjacentElement('afterend', selo);
+  return { selo, tempo, rotulo, barra, progresso };
+}
+const seloEscuta = criarSeloEscuta();
+calmo.addEventListener?.('change', () => { seloEscuta?.selo.classList.toggle('calmo', calmo.matches); });
+function atualizarSeloEscuta() {
+  if (!seloEscuta) return;
+  const { selo, tempo, rotulo, barra, progresso } = seloEscuta;
+  selo.classList.toggle('calmo', calmo.matches);
+  const ativo = micAtivo();
+  selo.hidden = !ativo;
+  if (!ativo) return;
+  selo.dataset.estado = escuta.modo;
+  if (escuta.modo === 'aberto') {
+    const restante = Math.max(0, escuta.ate - performance.now());
+    const segs = `${Math.ceil(restante / 1000)}s`;
+    if (tempo.textContent !== segs) tempo.textContent = segs;
+    tempo.hidden = false;
+    if (rotulo.textContent !== 'Pode falar') rotulo.textContent = 'Pode falar';
+    barra.hidden = false;
+    progresso.style.width = `${escuta.total > 0 ? Math.max(0, Math.min(100, (restante / escuta.total) * 100)) : 0}%`;
+  } else if (escuta.modo === 'livre') {
+    tempo.hidden = true; tempo.textContent = '';
+    if (rotulo.textContent !== 'Livre') rotulo.textContent = 'Livre';
+    barra.hidden = true;
+  } else {
+    tempo.hidden = true; tempo.textContent = '';
+    if (rotulo.textContent !== 'Chame: Rika') rotulo.textContent = 'Chame: Rika';
+    barra.hidden = true;
+  }
+}
+function pararEscuta() {
+  clearInterval(escutaTimer); escutaTimer = undefined;
+  escuta = { modo: 'chamar', total: 0, ate: 0 };
+  atualizarSeloEscuta(); convidar();
+}
+function atender(segundos) {
+  const valor = Number(segundos);
+  if (!Number.isFinite(valor)) return;
+  clearInterval(escutaTimer); escutaTimer = undefined;
+  if (valor < 0) {
+    escuta = { modo: 'livre', total: 0, ate: 0 };
+  } else if (valor > 0) {
+    const total = valor * 1000;
+    escuta = { modo: 'aberto', total, ate: performance.now() + total };
+    escutaTimer = setInterval(() => {
+      if (performance.now() >= escuta.ate) {
+        clearInterval(escutaTimer); escutaTimer = undefined;
+        escuta = { modo: 'chamar', total: 0, ate: 0 };
+        atualizarSeloEscuta(); convidar();
+      } else {
+        atualizarSeloEscuta();
+      }
+    }, 100);
+  } else {
+    escuta = { modo: 'chamar', total: 0, ate: 0 };
+  }
+  atualizarSeloEscuta(); convidar();
+}
 /** O campo de texto diz em que ponto a conversa está. */
-const convidar = () => { if (campo) campo.placeholder = palco.matches('.falando') ? 'Falando' : palco.matches('.pensando') ? 'Pensando' : palco.matches('.ouvindo') ? 'Ouvindo você' : microfone.ligado ? 'Pode falar ou escrever' : CONVITE; };
-const calarLegenda = (ms) => { clearTimeout(some); some = setTimeout(() => { legenda.textContent = ''; }, ms); };
-const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); };
+const convidar = () => {
+  if (!campo) return;
+  campo.placeholder = palco.matches('.falando') ? 'Falando'
+    : palco.matches('.pensando') ? 'Pensando'
+      : palco.matches('.ouvindo') ? 'Ouvindo você'
+        : micAtivo() ? (escuta.modo === 'aberto' || escuta.modo === 'livre' ? 'Pode falar' : 'Diga "Rika" ou escreva')
+          : CONVITE;
+};
+const calarLegenda = (ms) => {
+  clearTimeout(some);
+  if (ms <= 0) { legenda.classList.remove('parcial', 'dele'); legenda.textContent = ''; return; }
+  some = setTimeout(() => { legenda.classList.remove('parcial', 'dele'); legenda.textContent = ''; }, ms);
+};
+const marcar = (botao, ligado) => { botao.setAttribute('aria-pressed', ligado); if (botao === botoes.mic) atualizarSeloEscuta(); };
 const semConexao = () => { dizer('Sem conexão com a Rika agora.'); calarLegenda(4000); };
 function sincronizarConexao(viva) {
   for (const botao of [botoes.mic, botoes.ver]) {
@@ -118,7 +250,7 @@ function mostrar({ id, to, how }) {
   const [x, y] = alvo.onde(); olharPara(x, y, 2.6); corpo.mostrar(how, alvo.onde); enviar({ t: 'did', id, ok: true });
 }
 
-const SO_DELA = new Set(['state', 'say', 'emotion', 'gesture', 'move', 'show', 'beat', 'end', 'heard']);
+const SO_DELA = new Set(['state', 'say', 'emotion', 'gesture', 'move', 'show', 'beat', 'end', 'heard', 'hearing']);
 const recebe = {
   state: (m) => { corpo?.estado(m); palco.classList.toggle('ouvindo', Boolean(m.listening)); palco.classList.toggle('pensando', Boolean(m.thinking && !m.speaking)); palco.classList.toggle('falando', Boolean(m.speaking)); convidar(); },
   say: (m) => { dizer(m.text); sentir(m.emotion); },
@@ -130,7 +262,9 @@ const recebe = {
   mood: (m) => { vida.humor(m.name, m.level); corpo?.animo(...vida.animo()); },
   audio: (m) => acertar(m.words, voz.tocar(m)),
   stop: () => { voz.calar(); corpo?.interromper(); },
-  end: () => { calarLegenda(2500); sentir('neutral'); },
+  end: () => { limparParcial(); calarLegenda(2500); sentir('neutral'); },
+  hearing: (m) => { ouvirParcial(m.text); },
+  attend: (m) => { atender(m.for); },
   // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.
   heard: (m) => { dizer(m.text, true); corpo?.acenar(1); },
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; palco.classList.toggle('mexendo', Boolean(m.hands)); maos.textContent = m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''; },
@@ -151,11 +285,11 @@ function conectar() {
   canal.onopen = () => { espera = 1000; document.body.classList.add('rika-viva'); sincronizarConexao(true); ola(); };
   // Enquanto ela está na área de trabalho, o que diz e faz acontece só lá.
   canal.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.t === 'state') conversa = m; if (!(palco.classList.contains('ausente') && SO_DELA.has(m.t))) { recebe[m.t]?.(m); lar.receber(m); } };
-  canal.onclose = () => { document.body.classList.remove('rika-viva'); sincronizarConexao(false); palco.classList.remove('mexendo'); maos.textContent = ''; corpo?.turma.perder(); recebe.home({ you: true }); lar.receber({ t: 'home', you: true }); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
+  canal.onclose = () => { document.body.classList.remove('rika-viva'); sincronizarConexao(false); palco.classList.remove('mexendo'); maos.textContent = ''; corpo?.turma.perder(); recebe.home({ you: true }); lar.receber({ t: 'home', you: true }); limparParcial(); pararEscuta(); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
 }
 
 async function ligarSom() { if (querSom() && !voz.ligada && await voz.ligar()) { marcar(botoes.som, true); ola(); } }
-function desligarMicrofone() { if (!microfone.ligado) return; microfone.desligar(); enviar({ t: 'mic_off' }); marcar(botoes.mic, false); botoes.mic.style.removeProperty('--nivel'); convidar(); }
+function desligarMicrofone() { limparParcial(); if (!microfone.ligado) return; microfone.desligar(); enviar({ t: 'mic_off' }); marcar(botoes.mic, false); botoes.mic.style.removeProperty('--nivel'); convidar(); }
 
 botoes.som.addEventListener('click', async () => {
   const ligar = !voz.ligada; localStorage.rikaSom = ligar ? 'sim' : 'nao';
