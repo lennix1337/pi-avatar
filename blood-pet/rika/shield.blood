@@ -111,8 +111,8 @@ pub fn Tube.measure(mut out: Tube, m: rika.vrm.VrmModel, near: f32, counts: (rik
     }
 }
 
-/// Numbers for the card: a head of four, two of four for each thigh, and so many for each tube.
-const HEAD: u64 = 20
+/// Numbers for the card: a head of four, two of four for each thigh, one per soft part, then the tubes.
+const HEAD: u64 = 20 + 4 * rika.flesh.COUNT
 /// How a thigh points when it begins to be a lap and when it is one: 1 is straight down.
 const LAP: (f32, f32) = (0.75, 0.20)
 const TUBE: u64 = 716 * 4
