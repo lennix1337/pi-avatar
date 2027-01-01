@@ -402,13 +402,12 @@ pub fn State.mode(s: State) -> rika.config.Mode { s.stream.stage.mode }
 pub fn State.is_big(s: State) -> bool { s.mode().near() }
 
 /// Why nothing that needs room around her or under her feet can be done in this size.
-pub fn State.no_room(s: State) -> Option<str> {
-    match s.mode() {
-        .Medium => .Some("no modo médio")
-        .Big => .Some("no modo grande")
-        .Small => if s.is_switching() { .Some("no modo grande") } else { .None }
-    }
+pub fn no_room_reason(mode: rika.config.Mode, switching: bool) -> Option<str> {
+    if !mode.roams() || switching { .Some("Truques funcionam apenas no modo Pequena.") } else { .None }
 }
+
+/// Why nothing that needs room around her or under her feet can be done in this size.
+pub fn State.no_room(s: State) -> Option<str> { no_room_reason(s.mode(), s.is_switching()) }
 
 /// Neither mode's texts fit while she is between two.
 pub fn State.is_switching(s: State) -> bool { s.stream.switching() }
@@ -1416,4 +1415,14 @@ pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika
         pose.pivot = rika.V2 {}
     }
     pose
+}
+
+test "no_room_reason returns a complete Portuguese sentence outside roaming mode or while switching" {
+    let expected: Option<str> = .Some("Truques funcionam apenas no modo Pequena.")
+    assert no_room_reason(.Medium, false) == expected
+    assert no_room_reason(.Medium, true) == expected
+    assert no_room_reason(.Big, false) == expected
+    assert no_room_reason(.Big, true) == expected
+    assert no_room_reason(.Small, true) == expected
+    assert no_room_reason(.Small, false) == .None
 }
