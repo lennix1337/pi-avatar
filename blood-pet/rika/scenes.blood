@@ -476,10 +476,15 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
             "poke" => { if i == 30 { s.touch(w.lib, "poke_head") } }
             "double" => { if i == 30 { s.touch(w.lib, "poke_double") } }
             "drag" => {
-                if i == 30 { s.pet.start_drag(x, y - 100.0 * grown) } else if i > 30 && i <= 150 { s.pet.move_drag(x - (i - 30).to_f32(), y - 100.0 * grown - (i - 30).to_f32() * 1.5) } else if i == 151 {
-                    let none: Vec<rika.pet_state.WindowCandidate> = []
-                    s.pet.end_drag_with_candidates(none)
+                // At 30 Hz the clock jumps from tick 150 to 152. Cross the
+                // release time instead of waiting for a particular tick.
+                let previous = (frame.to_f32() - 1.0) * 60.0 / hz + 0.01
+                if i >= 30 && previous < 30.0 { s.pet.start_drag(x, y - 100.0 * grown) }
+                if i > 30 && previous < 150.0 {
+                    let travel = std.f32.min((i - 30).to_f32(), 120.0)
+                    s.pet.move_drag(x - travel, y - 100.0 * grown - travel * 1.5)
                 }
+                if i > 150 && previous < 151.0 { s.pet.end_drag_with_candidates([]) }
             }
             _ => {}
         }
