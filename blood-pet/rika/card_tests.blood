@@ -106,3 +106,69 @@ test "offline act records error note and reconnect press asks Reconnect" {
 
     rika.companion.Link.release(move net)
 }
+
+test "small-mode scale slider renders only in Small mode and reset emits SmallScale(1.0, true)" {
+    let s = CardState {}
+    s.show(CardData { size: .Small, small_scale: 1.25 })
+    let small_root = view_of(s)
+    assert has_text(small_root, "Escala")
+    assert has_text(small_root, "125%")
+    assert has_text(small_root, "100%")
+    assert has_text(small_root, "Ctrl + scroll sobre a Rika")
+    assert has_press(small_root, SMALL_SCALE)
+    assert has_press(small_root, "small-scale-reset")
+
+    // Hidden in Medium mode
+    s.show(CardData { size: .Medium, small_scale: 1.25 })
+    let medium_root = view_of(s)
+    assert !has_text(medium_root, "Escala")
+    assert !has_press(medium_root, SMALL_SCALE)
+    assert !has_press(medium_root, "small-scale-reset")
+
+    // Hidden in Big mode
+    s.show(CardData { size: .Big, small_scale: 1.25 })
+    let big_root = view_of(s)
+    assert !has_text(big_root, "Escala")
+    assert !has_press(big_root, SMALL_SCALE)
+    assert !has_press(big_root, "small-scale-reset")
+
+    // Clicking 100% reset asks SmallScale(1.0, true)
+    let net = rika.companion.Link.new()
+    let asked: Vec<Ask> = []
+    s.press(net, "small-scale-reset", mut asked)
+    assert asked.len() == 1
+    let ok = match asked[0] { .SmallScale(v, persist) => (v - 1.0).abs() < 0.001 && persist, _ => false }
+    assert ok
+    rika.companion.Link.release(move net)
+}
+
+test "Stream.her_scale, Stream.resize, and Stream.set_small_scale update Small mode and clamp to SMALL_SCALES" {
+    let fig = rika.stream.Figure.of(0.85, 1.55)
+    let work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+    let screen = rika.stream.Screen { bounds: rika.Rect { x: 0, y: 0, width: 1920, height: 1080 }, work, scale: 1.0 }
+    let st = rika.stream.Stream.new(rika.config.Stage { mode: .Small, small_scale: 1.0 }, fig)
+
+    assert std.f64.abs(st.her_scale(work, 1.5) - 1.5) < 0.001
+
+    // Ctrl+scroll in Small mode steps by 0.05 per notch
+    st.resize(5.0)
+    assert (st.stage.small_scale - 1.25).abs() < 0.001
+    assert st.moving()
+    st.glide(5.0, screen)
+    assert (st.small_scale_now() - 1.25).abs() < 0.001
+    assert std.f64.abs(st.her_scale(work, 1.0) - 1.25) < 0.001
+
+    // Clamps to SMALL_SCALES bounds
+    st.resize(50.0)
+    assert (st.stage.small_scale - rika.config.SMALL_SCALES.1).abs() < 0.001
+    st.set_small_scale(0.1, true)
+    assert (st.stage.small_scale - rika.config.SMALL_SCALES.0).abs() < 0.001
+    st.glide(5.0, screen)
+    assert std.f64.abs(st.her_scale(work, 2.0) - 2.0 * rika.config.SMALL_SCALES.0.to_f64()) < 0.001
+
+    // Medium mode resize still updates stands and leaves small_scale untouched
+    let med = rika.stream.Stream.new(rika.config.Stage { mode: .Medium, small_scale: 1.25, stands: 0.8 }, fig)
+    med.resize(2.0)
+    assert (med.stage.stands - 0.85).abs() < 0.001
+    assert (med.stage.small_scale - 1.25).abs() < 0.001
+}

@@ -416,6 +416,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
         s.card.mic_level = if (mode is .Connected) && card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
     }
     s.card.size = s.mode()
+    s.card.small_scale = s.stream.stage.small_scale
     s.card.outfit = s.wardrobe.selected()
     s.card.blood = s.pet.ice().blood
     s.card.key_taken = rika.keys.taken(w.keys)
@@ -475,6 +476,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Size(mode) => s.set_mode(mode)
+            .SmallScale(scale, persist) => s.set_small_scale(scale, persist)
             .Mic => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
             .Mute => {
                 rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))

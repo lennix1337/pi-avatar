@@ -579,6 +579,12 @@ pub fn State.set_mode(mut s: State, mode: rika.config.Mode) needs { std.sys.Host
     if !was_near { s.stream.slide_from((before.0 - after.0, before.1 - after.1)) }
 }
 
+pub fn State.set_small_scale(mut s: State, scale: f32, persist: bool) {
+    let before = s.stream.stage.small_scale
+    s.stream.set_small_scale(scale, persist)
+    if s.mode() == .Small && s.stream.stage.small_scale != before { s.ground(s.screen.work, s.screen.scale) }
+}
+
 /// One step of what moves her on the screen, then the window goes where she is.
 priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys } {
     let (x, y) = s.feet()
@@ -587,13 +593,15 @@ priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys 
     if !s.headless {
         if rika.win32.point_monitor(at.0, at.1 - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work: m.2, scale: m.3 } }
         let wheel = rika.win32.take_ctrl_wheel()
-        if wheel != 0.0 && s.mode() != .Small { s.stream.resize(wheel) }
+        if wheel != 0.0 { s.stream.resize(wheel) }
     }
     s.stream.reach = s.mask.reach
     let switching = s.is_switching()
     let change = dt / SKATES_SEC
     s.skates = std.f32.clamp(s.skates + if s.pet.skates() { change } else { -change }, 0.0, 1.0)
+    let before_small = s.stream.small_scale_now()
     s.stream.glide(dt, s.screen)
+    if s.mode() == .Small && s.stream.small_scale_now() != before_small { s.ground(s.screen.work, s.screen.scale) }
     // Off her perch only now: it is where she grew from.
     if switching && !s.is_switching() && s.is_big() { s.pet.stand() }
     if s.stream.gone() {
