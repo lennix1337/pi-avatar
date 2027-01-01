@@ -61,6 +61,8 @@ pub fn Weight.step(mut body: Weight, m: rika.vrm.VrmModel, pose: rika.vrm.RigScr
     } else { 0.0f32 }
     let reset = !body.ready || dt <= 0.0 || dt > 0.12
     for i in 0..COUNT {
+        // A chest that her file holds still stays still.
+        if i < 2 && !m.hair.bust { for k in 20 + i * 4..24 + i * 4 { under[k] = 0.0 }; continue }
         let bone = m.bones[BONES[i]]
         if bone.node == rika.NONE { continue }
         let node = bone.node.to_u64()
@@ -110,8 +112,10 @@ pub fn Weight.balance(body: Weight, mut p: rika.Pose, yaw: f32) {
     // the next tilt makes even a fixed pose move by a few micrometres.
     let late = rika.Q.ry(-yaw).turn(body.parts[2].shift.lerp(body.parts[3].shift, 0.5))
     let side = std.f32.clamp(p.hips.x, -0.06, 0.06)
-    let lean = rika.Q.rz(-0.35 * side - 2.8 * late.x)
-    let bend = rika.Q.rx(2.3 * (late.z - late.y - 0.00609))
+    // Only over her feet: in a flip or a dive the weight is not carried by them.
+    let upright = rika.ramp((p.turns[0].turn(rika.v3(0.0, 1.0, 0.0)).y - 0.85) / 0.13)
+    let lean = rika.Q.rz(upright * (-0.35 * side - 2.8 * late.x))
+    let bend = rika.Q.rx(upright * 2.3 * (late.z - late.y - 0.00609))
     p.turns[9] = lean.mul(bend).mul(p.turns[9])
 }
 
