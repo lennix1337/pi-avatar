@@ -479,12 +479,20 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
                 // At 30 Hz the clock jumps from tick 150 to 152. Cross the
                 // release time instead of waiting for a particular tick.
                 let previous = (frame.to_f32() - 1.0) * 60.0 / hz + 0.01
-                if i >= 30 && previous < 30.0 { s.pet.start_drag(x, y - 100.0 * grown) }
+                let grip = y - 100.0 * grown
+                if i >= 30 && previous < 30.0 {
+                    s.drag_active = true
+                    if s.is_big() { s.stream.grab(x.to_i32(), grip.to_i32(), s.view.frame) } else { s.pet.start_drag(x, grip) }
+                }
                 if i > 30 && previous < 150.0 {
                     let travel = std.f32.min((i - 30).to_f32(), 120.0)
-                    s.pet.move_drag(x - travel, y - 100.0 * grown - travel * 1.5)
+                    let (px, py) = (x - travel, grip - travel * 1.5)
+                    if s.is_big() { s.stream.drag(px.to_i32(), py.to_i32()) } else { s.pet.move_drag(px, py) }
                 }
-                if i > 150 && previous < 151.0 { s.pet.end_drag_with_candidates([]) }
+                if i > 150 && previous < 151.0 {
+                    s.drag_active = false
+                    if s.is_big() { s.stream.drop(s.screen) } else { s.pet.end_drag_with_candidates([]) }
+                }
             }
             _ => {}
         }
