@@ -38,7 +38,7 @@ for every body: one JSON per line over TCP (native pet) or one JSON per text fra
 | `stop` | | cuts the audio in progress and drops the queue (he spoke over her) |
 | `board` | `state` (`trabalhando`, `esperando`, `livre`, `sem-sinal`), `title`, `step`, `agents` (`[{name, task, step}]`), `pending` (number), `said`, `panel` (URL) | what she is doing now, for the body's card. Sent on `hello` and on every change |
 | `heard` | `text` | what she understood of what he said |
-| `open` | `url` | opens the URL in the default browser. The body opens only an `http`/`https` URL equal to a `board.links[].url` or to `board.panel` of the last board; it ignores the rest |
+| `open` | `url` | sent only to the active body (`home`, or the most recently used connected body while `home` settles). The desktop pet opens only an `http`/`https` URL equal to a `board.links[].url` or to `board.panel` of the last board in the default browser and ignores the rest; the web panel accepts `http`/`https` URLs, switches screens in place for same-panel routes, and otherwise navigates to the URL |
 | `glance` | `id` | she wants to see the window in front of him. The pet answers with `glance`; if the window is about a password, money or private browsing, it answers empty. With `film: true`, see "Watching together" |
 | `home` | `you` (bool), `body` | where she is now: one body only. `you: false` hides the character in this body and does not cut the conversation |
 | `look` | `name` | becomes this character (name of the `.vrm` file, without the extension) if the body has it; otherwise ignored |

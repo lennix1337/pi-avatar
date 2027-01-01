@@ -59,6 +59,12 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
     return module.create_voice(cfg.voice)
 
 
+def open_url_on(server, url: str) -> None:
+    target = server.home if server.home in server.bodies else server.last_used
+    if target:
+        target.send_json({"t": "open", "url": url})
+
+
 def create_remote(cfg: Config):
     from .brain.avisos import Avisos
     from .games import Games
@@ -88,9 +94,7 @@ def create_remote(cfg: Config):
     work.who = lambda: look.read_text(encoding="utf-8").strip() if look.exists() else "neve"
 
     def open_url(url: str) -> None:
-        # Só o pet abre endereços; o painel ignora `open`, mesmo sendo o último em que ele mexeu.
-        if pet := max((b for b in server.bodies if b.kind == "pet"), key=lambda b: b.used_at, default=None):
-            pet.send_json({"t": "open", "url": url})
+        open_url_on(server, url)
 
     work.open_url = open_url
     work.instant = Instant(server)

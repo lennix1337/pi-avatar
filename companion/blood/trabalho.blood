@@ -244,10 +244,10 @@ pub fn S.work_context(mut s: S, a: App) -> Vec<str> needs { World } {
     if s.work.proposal is .Some(p) { if p.turn == s.work.turn { out.push("você propôs ${p.action} \"${p.item.text("what")}\"${if p.text.is_empty() { "" } else { " com: ${p.text}" }}; se ele confirmar agora, comece com [confirmar]") } }
     out
 }
-/// Only the pet opens addresses; the panel ignores `open`, even when it is the last one he used.
+/// Opens an address on the active body, falling back to the most recently used connected body.
 pub fn S.open_url(mut s: S, url: str) needs { World } {
-    let pet = s.latest({ b => b.kind == "pet" }) ?? 0
-    if pet != 0 { s.send_to(pet, obj([("t", js("open")), ("url", js(url))])) }
+    let target = if s.peer(s.bodies.home) is .Some(_) { s.bodies.home } else { s.latest({ _ => true }) ?? 0 }
+    if target != 0 { s.send_to(target, obj([("t", js("open")), ("url", js(url))])) }
 }
 
 // --- commands his speech sets off

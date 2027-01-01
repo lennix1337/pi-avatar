@@ -1,0 +1,148 @@
+/// Tests for active-body routing of `open` messages in `S.open_url` and its callers.
+namespace cerebro
+
+fn test_state() -> S needs { World } {
+    S {
+        loom: Loom.new(), shop: Shop.new(), bodies: Bodies {}, voice: Voice { natural: .None, synth: 1 }, talk: Talk { state: (false, false, false) }, dice: Dice.new()
+        memory: Memory.open("", 0, 0), initiative: Initiative { cfg: Pace {} }, life: Life.open(""), sense: Sense {}, playing: Playing {}, reflexes: Reflexes {}
+        reminders: Reminders.open(""), moves: Moves.open(""), avisos: Avisos.open("")
+        work: Job_ {}, crew: Crew.new(), diary: Diary {}, instant: Instant {}, hands: Hands_ {}, eyes: Eyes { on: false }, sofa: Sofa {}, games: Games {}
+        name: .None, lesson: Lesson {}, pis: []
+    }
+}
+
+fn test_app() -> App needs { World } fails { Broken } {
+    App {
+        cfg: Config {}, data: "", models: "", weights: "", reserve: "", path: "", env: [], token: "tok", tls: 0, games_at: "http://127.0.0.1:47899", by_sound: false
+        bells: bells(), rules: Rules.new()?, cuts: Cuts.new()?, body: Anatomy.new()?, tones: Tones.new()?
+        lips: Lips.new(), spoken: .None, vad: .None, net: .None
+    }
+}
+
+fn add_test_body(mut s: S, id: u64, kind: str, used_at: f64) {
+    s.bodies.all.push(Peer { id, kind: kind.clone(), used_at })
+    s.bodies.links.push(Link { id, raw: -1, ws: false, tx: [] })
+}
+
+fn sent_of(s: S, id: u64) -> str {
+    if s.link(id) is .Some(i) { text_of(s.bodies.links[i].tx) } else { "" }
+}
+
+fn release_state(move s: S) {
+    let S { loom, .. } = move s
+    Loom.release(move loom)
+}
+
+test "S.open_url delivers to web panel when no pet is connected" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "painel", 10.0)
+        s.bodies.home = 1
+        s.open_url("https://example.test/quadro")
+        let out = sent_of(s, 1)
+        release_state(move s)
+        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+    }
+}
+
+test "S.open_url falls back to latest connected body when home is unset" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "painel", 10.0)
+        s.bodies.home = 0
+        s.open_url("https://example.test/quadro")
+        let out = sent_of(s, 1)
+        release_state(move s)
+        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+    }
+}
+
+test "S.open_url delivers only to focused panel when pet is also connected" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "pet", 20.0)
+        add_test_body(mut s, 2, "painel", 10.0)
+        s.bodies.home = 2
+        s.open_url("https://example.test/quadro")
+        let pet_out = sent_of(s, 1)
+        let panel_out = sent_of(s, 2)
+        release_state(move s)
+        assert(panel_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(pet_out.is_empty())
+    }
+}
+
+test "S.open_url delivers only to pet when panel is unfocused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "pet", 5.0)
+        add_test_body(mut s, 2, "painel", 15.0)
+        s.bodies.home = 1
+        s.open_url("https://example.test/quadro")
+        let pet_out = sent_of(s, 1)
+        let panel_out = sent_of(s, 2)
+        release_state(move s)
+        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(panel_out.is_empty())
+    }
+}
+
+test "S.open_url falls back to latest connected body when home is disconnected" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "pet", 5.0)
+        s.bodies.home = 99
+        s.open_url("https://example.test/quadro")
+        let pet_out = sent_of(s, 1)
+        release_state(move s)
+        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+    }
+}
+
+test "S.open_url is a safe noop when no body is connected" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        s.open_url("https://example.test/quadro")
+        let n = s.bodies.links.len()
+        release_state(move s)
+        assert(n == 0)
+    }
+}
+
+test "board show, abrir command, and game launch deliver open to panel-only session" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => {
+            assert(false)
+            return
+        } }
+        let s = test_state()
+        add_test_body(mut s, 1, "painel", 10.0)
+        s.bodies.home = 1
+        s.games.on = true
+        s.games.pages.push(("Velha", "velha"))
+
+        // 1. Board `show` update
+        let links = J.Arr([
+            obj([("name", js("Quadro")), ("url", js("https://example.test/quadro"))])
+            obj([("name", js("Agenda")), ("url", js("https://example.test/agenda"))])
+        ])
+        let b1 = obj([("state", js("livre")), ("links", links.clone()), ("show", obj([("at", .Num(1.0)), ("url", js("https://example.test/inicial"))]))])
+        s.take_board(a, b1)
+        let b2 = obj([("state", js("livre")), ("links", links), ("show", obj([("at", .Num(2.0)), ("url", js("https://example.test/quadro"))]))])
+        s.take_board(a, b2)
+        let after_board = sent_of(s, 1)
+
+        // 2. Voice `abrir` command and 3. Game launch via shared state
+        let st = std.sync.Shared.new(std.sync.Mutex.new(move s))
+        let abrir_reply = work_command(a, st, 0, "abrir", "Agenda", "abre a agenda") catch { _ => "stopped" }
+        let game_reply = game_order(a, st, "jogar velha")
+        let after_all = locked(a, st) { mut s => sent_of(s, 1) }
+        std.sync.Shared.release_mutex_with(move st) { move s => release_state(move s) }
+
+        assert(after_board.contains("{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n"))
+        assert(abrir_reply.is_empty())
+        assert(game_reply.is_empty())
+        assert(after_all.contains("{\"t\":\"open\",\"url\":\"https://example.test/agenda\"}\n"))
+        assert(after_all.contains("{\"t\":\"open\",\"url\":\"http://127.0.0.1:47899/velha\"}\n"))
+    }
+}
