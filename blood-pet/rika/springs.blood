@@ -852,6 +852,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     }
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
+        if name_of(s, "name") == "Bust" { continue }
         let wants: Vec<u64> = []
         if s.get_view("colliderGroups") is .Some(groups) { for g in 0..groups.len() { if groups.at_view(g) is .Some(gi) { wants.push(gi.as_u64() ?? std.u64.MAX) } } }
         // Strands that are kept out of the same things share them.
