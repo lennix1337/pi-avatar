@@ -129,8 +129,8 @@ pub struct ClickThroughController { priv click_through: Option<bool> = .None }
 pub fn ClickThroughController.new() -> ClickThroughController { ClickThroughController {} }
 
 /// Returns `Some(new_click_through)` only when the Win32 `WS_EX_TRANSPARENT` state must change.
-pub fn ClickThroughController.update(mut c: ClickThroughController, cursor_norm: Option<(f32, f32)>, dragging: bool, mask: AvatarHitMask) -> Option<bool> {
-    let desired = if dragging { false } else if cursor_norm is .Some(at) { !mask.hit_test(at.0, at.1) } else { true }
+pub fn ClickThroughController.update(mut c: ClickThroughController, cursor_norm: Option<(f32, f32)>, dragging: bool, locked: bool, mask: AvatarHitMask) -> Option<bool> {
+    let desired = if locked { true } else if dragging { false } else if cursor_norm is .Some(at) { !mask.hit_test(at.0, at.1) } else { true }
     if c.click_through is .Some(now) {
         if now == desired { return .None }
     }

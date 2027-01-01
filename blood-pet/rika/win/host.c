@@ -323,6 +323,11 @@ int32_t rk_place(int32_t x, int32_t y, int32_t w, int32_t h) {
     return SetWindowPos(g.hwnd, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 int32_t rk_visible(uint32_t on) { if (!g.hwnd) return 1; g.shown = 1; ShowWindow(g.hwnd, on ? SW_SHOWNOACTIVATE : SW_HIDE); return 1; }
+/// Keeps her window above other windows, or lets other windows cover her.
+int32_t rk_topmost(uint32_t on) {
+    if (!g.hwnd) return 1;
+    return SetWindowPos(g.hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0;
+}
 /// Clicks go to what is behind her, or to her.
 int32_t rk_through(uint32_t on) {
     if (!g.hwnd) return 1;

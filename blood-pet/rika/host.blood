@@ -37,6 +37,7 @@ pub shareable extern service Host {
     fn window() -> u64 = "rk_window"
     fn place(x: i32, y: i32, w: i32, h: i32) -> i32 = "rk_place"
     fn visible(on: u32) -> i32 = "rk_visible"
+    fn topmost(on: u32) -> i32 = "rk_topmost"
     /// See `click_through`.
     fn through(on: u32) -> i32 = "rk_through"
     /// Sleeps so many nanoseconds, or until something comes. 0: she has to leave; 1: the time is up; 2: events, or `wake`.
@@ -82,6 +83,9 @@ pub shareable extern service Host {
 
 /// Clicks go to what is behind her, or to her. Says whether it did.
 pub fn click_through(on: bool) -> bool needs { Host } { Host.through(if on { 1 } else { 0 }) != 0 }
+
+/// Keeps her window above other windows, or lets other windows cover her. Says whether it did.
+pub fn topmost(on: bool) -> bool needs { Host } { Host.topmost(if on { 1 } else { 0 }) != 0 }
 
 pub fn next_event() -> Option<HostEvent> needs { Host } {
     let e = HostEvent {}

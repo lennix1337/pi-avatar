@@ -150,10 +150,19 @@ test "recording valid combo, reopening the chat, and confirming server changes" 
     assert rika.companion.status(net).queued == 1
 
     // Restoring the default address goes through the same confirmation.
+    s.data.always_on_top = false
+    s.data.click_through = true
     let reset_asked: Vec<rika.card.Ask> = []
     assert s.press_settings("settings-reset", mut reset_asked)
     assert s.data.talk_key == rika.config.DEFAULT_TALK_KEY
-    assert reset_asked == [.SetTalkKey(rika.config.DEFAULT_TALK_KEY), .SetCompanion(rika.config.DEFAULT_COMPANION, false)]
+    assert s.data.always_on_top == rika.config.DEFAULT_ALWAYS_ON_TOP
+    assert s.data.click_through == rika.config.DEFAULT_CLICK_THROUGH
+    assert reset_asked == [
+        .SetTalkKey(rika.config.DEFAULT_TALK_KEY),
+        .SetAlwaysOnTop(rika.config.DEFAULT_ALWAYS_ON_TOP),
+        .SetClickThrough(rika.config.DEFAULT_CLICK_THROUGH),
+        .SetCompanion(rika.config.DEFAULT_COMPANION, false),
+    ]
     assert !s.change_server(net, rika.config.DEFAULT_COMPANION, false)
     let confirmed: Vec<rika.card.Ask> = []
     assert s.press_settings("confirm-server", mut confirmed)
@@ -182,4 +191,130 @@ test "config save_talk_key and save_companion preserve unknown JSON fields" {
         let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
         assert raw.contains("\"custom_flag\": true")
     }
+}
+
+test "config always_on_top and click_through defaults, persistence, and unknown field preservation" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Defaults when pet.json does not exist yet.
+        assert rika.config.always_on_top() == true
+        assert rika.config.click_through() == false
+
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true}")?
+        rika.config.save_always_on_top(false)
+        rika.config.save_click_through(true)
+
+        assert rika.config.always_on_top() == false
+        assert rika.config.click_through() == true
+        let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw.contains("\"custom_flag\": true")
+        assert raw.contains("\"always_on_top\": false")
+        assert raw.contains("\"click_through\": true")
+    }
+}
+
+test "ClickThroughController lock overrides hit mask and dragging and restores when unlocked" {
+    let mask = rika.hit_mask.AvatarHitMask {
+        capsules: [rika.hit_mask.Capsule2D { a: rika.v2(0.5, 0.2), b: rika.v2(0.5, 0.8), radius: 0.2, zone: .Body }],
+        aspect: 1.0,
+    }
+    let ctrl = rika.hit_mask.ClickThroughController.new()
+
+    // Normal hover over avatar body captures clicks (click-through = false).
+    assert ctrl.update(.Some((0.5, 0.5)), false, false, mask) == .Some(false)
+    assert ctrl.update(.Some((0.5, 0.5)), false, false, mask) is .None
+
+    // Locking click-through forces click-through = true even over body and even when dragging = true.
+    assert ctrl.update(.Some((0.5, 0.5)), true, true, mask) == .Some(true)
+    assert ctrl.update(.Some((0.5, 0.5)), false, true, mask) is .None
+
+    // Unlocking restores hit-mask capture over body.
+    assert ctrl.update(.Some((0.5, 0.5)), false, false, mask) == .Some(false)
+    // Outside avatar body passes clicks through.
+    assert ctrl.update(.Some((0.05, 0.05)), false, false, mask) == .Some(true)
+}
+
+priv fn has_text(e: rika.ui.El, target: str) -> bool {
+    if e.kind is .Text && e.words == target { return true }
+    for kid in e.kids { if has_text(kid, target) { return true } }
+    false
+}
+
+priv fn has_press(e: rika.ui.El, target: str) -> bool {
+    if e.press == target { return true }
+    for kid in e.kids { if has_press(kid, target) { return true } }
+    false
+}
+
+test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide actions" {
+    let s = rika.card.CardState {}
+    s.show(rika.card.CardData { mode: .Connected, always_on_top: true, click_through: false })
+    let _ = s.open_settings(false)
+
+    let root = rika.card.view_of(s)
+    assert has_text(root, "EXIBIÇÃO")
+    assert has_text(root, "Sempre no topo")
+    assert has_text(root, "Ignorar cliques")
+    assert has_text(root, "Ocultar Rika")
+    assert has_press(root, "toggle-topmost")
+    assert has_press(root, "toggle-click-through")
+    assert has_press(root, "hide-rika")
+
+    let asked: Vec<rika.card.Ask> = []
+    assert s.press_settings("toggle-topmost", mut asked)
+    assert !s.data.always_on_top
+    assert s.press_settings("toggle-click-through", mut asked)
+    assert s.data.click_through
+    assert s.press_settings("hide-rika", mut asked)
+    assert asked == [.SetAlwaysOnTop(false), .SetClickThrough(true), .Hide]
+}
+
+test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
+    let visible_menu = rika.run.tray_menu(rika.live.TrayState { hidden: false, always_on_top: true, click_through: false })
+    let saw_topmost = false
+    let saw_click = false
+    let saw_hide = false
+    for item in visible_menu {
+        match item {
+            .Toggle { id, label, on } if id == "topmost" => {
+                assert label == "Sempre no topo"
+                assert on
+                saw_topmost = true
+            }
+            .Toggle { id, label, on } if id == "click_through" => {
+                assert label == "Ignorar cliques"
+                assert !on
+                saw_click = true
+            }
+            .Action { id, label, enabled } if id == "hide" => {
+                assert label == "Ocultar Rika"
+                assert enabled
+                saw_hide = true
+            }
+            _ => {}
+        }
+    }
+    assert saw_topmost && saw_click && saw_hide
+
+    let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true })
+    let saw_show = false
+    let saw_topmost_off = false
+    let saw_click_on = false
+    for item in hidden_menu {
+        match item {
+            .Toggle { id, on, .. } if id == "topmost" => { assert !on; saw_topmost_off = true }
+            .Toggle { id, on, .. } if id == "click_through" => { assert on; saw_click_on = true }
+            .Action { id, label, enabled } if id == "hide" => {
+                assert label == "Mostrar Rika"
+                assert enabled
+                saw_show = true
+            }
+            _ => {}
+        }
+    }
+    assert saw_show && saw_topmost_off && saw_click_on
 }
