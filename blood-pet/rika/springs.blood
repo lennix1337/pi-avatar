@@ -94,7 +94,11 @@ const DRAWN_AIR: f32 = 0.05
 const DRAWN_BEND: f32 = 0.42
 /// The short locks that lie on her skull carry the long ones. They swing on it like something with a weight of its own: how far each joint bends, and how
 /// much of the breeze they take. The middle of her skull, seen from her head: they slide around it, and never go in.
-const TOP_BEND: f32 = 0.30
+/// What the joints bend adds up along a lock, so it goes by where the lock lies, over her brows, at her temples or further back: in front they bend little,
+/// or her fringe lifts off her forehead and the locks beside her face stand out like two tails.
+const TOP_BEND: [f32; 3] = [0.08, 0.10, 0.30]
+/// Where her temples begin and end, in radians around her head from straight ahead.
+const TEMPLES: (f32, f32) = (1.0, 1.4)
 const TOP_AIR: f32 = 0.22
 const SKULL_AT: V3 = V3 { x: 0.0, y: 0.09, z: -0.005 }
 /// Few locks are simulated and many are seen: beside each bone of a long lock there may be one that comes after it, so many seconds late at the root and
@@ -200,10 +204,14 @@ pub struct Wall { from: V3, line: V3, inverse: f32 }
 
 /// A bone that comes after a joint, and the one it hangs from.
 @derive(Copy)
-pub struct Late { node: u32, joint: u32, over: u32, lag: f32 }
+pub struct Late { node: u32, joint: u32, over: u32, lag: f32, lane: u32, air: f32 }
 
 /// Everything on a model that hangs and swings.
-pub struct Springs { pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [], pub lates: Vec<Late> = [] }
+pub struct Springs {
+    pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [], pub lates: Vec<Late> = []
+    /// Her file swings her chest: the soft weight does it in its place (`flesh.blood`).
+    pub bust: bool = false
+}
 
 pub struct SpringState {
     /// Previous and current tip of each joint.
@@ -656,9 +664,20 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         let leads = st.now[l.joint.to_u64()].sub(world[node].at())
         let length = leads.length()
         let way = leads.unit()
-        let mine = if first || fresh { way } else { st.late[i].lerp(way, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
+        let target = way
+        if l.air > 0.0 {
+            let wave = st.clock * 1.85 - s.joints[l.joint.to_u64()].phase - l.lane.to_f32() * 2.4
+            target = way.add(v3(front.z, 0.0, -front.x).scale(l.air * rika.sin(wave)))
+        }
+        let mine = if first || fresh { way } else { st.late[i].lerp(target, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
         let from = if l.over == NONE { world[node].at() } else { st.ends[l.over.to_u64()] }
         if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch(), if s.joints[l.joint.to_u64()].front { front.scale(-1.0) } else { ZERO }).sub(from).unit_or(mine) }
+        let guide = s.joints[l.joint.to_u64()]
+        if l.lane > 0 && guide.lies && solid.is_there && guide.lean != NONE {
+            let behind = turns[guide.lean.to_u64()].turn(v3(0.0, 0.0, -1.0))
+            let tip = from.add(mine.scale(length))
+            mine = solid.over_clothes(tip, guide.radius * FLAT.0 + FLAT.1, behind).sub(from).unit_or(mine)
+        }
         st.late[i] = mine
         st.ends[i] = from.add(mine.scale(length))
         let turn = Q.arc(way, mine).mul(turns[node])
@@ -735,12 +754,20 @@ pub fn Springs.find_late(mut s: Springs, nodes: [rika.vrm.VrmNode]) {
     for k in 0..s.joints.len() {
         let j = s.joints[k]
         if j.drawn == 0.0 { continue }
+        // Siblings are in the same order at every joint. Each follows only its own lane above.
+        let lane = 0u32
+        let down = std.f32.clamp((DRAWN.0 - j.drawn) / (DRAWN.0 - DRAWN.1), 0.0, 1.0)
         for i in 0..nodes.len() {
             if nodes[i].parent != j.node || nodes[i].at.len2() > 0.0000000001 { continue }
             let over = NONE
-            for o in 0..s.lates.len() { if s.joints[s.lates[o].joint.to_u64()].node == nodes[j.node.to_u64()].parent { over = o.to_u32() } }
-            s.lates.push(Late { node: i.to_u32(), joint: k.to_u32(), over, lag: mix(LATE.0, LATE.1, std.f32.clamp((DRAWN.0 - j.drawn) / (DRAWN.0 - DRAWN.1), 0.0, 1.0)) })
-            break
+            for o in 0..s.lates.len() {
+                let prev = s.lates[o]
+                if prev.lane == lane && s.joints[prev.joint.to_u64()].node == nodes[j.node.to_u64()].parent { over = o.to_u32(); break }
+            }
+            let rate = if lane == 0 { 1.0f32 } else { 0.25 + 0.22 * lane.to_f32() }
+            let air = if lane == 0 { 0.0f32 } else { down * (0.013 + 0.005 * lane.to_f32()) }
+            s.lates.push(Late { node: i.to_u32(), joint: k.to_u32(), over, lane, air, lag: mix(LATE.0, LATE.1, down) * rate })
+            lane += 1
         }
     }
 }
@@ -852,6 +879,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     }
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
+        if name_of(s, "name") == "Bust" { out.bust = true; continue }
         let wants: Vec<u64> = []
         if s.get_view("colliderGroups") is .Some(groups) { for g in 0..groups.len() { if groups.at_view(g) is .Some(gi) { wants.push(gi.as_u64() ?? std.u64.MAX) } } }
         // Strands that are kept out of the same things share them.
@@ -930,7 +958,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 first: first.to_u32()
                 last: upto.to_u32()
                 phase: tip * 1.9 + strand.to_f32() * (if hair { 0.45 } else { 0.7 })
-                left: if hair { HAIR_LEFT } else if ribbon { 0.6 } else if skirt { 0.3 } else { 0.6 }
+                left: if hair { HAIR_LEFT } else if ribbon { 0.6 } else if skirt { 0.45 } else { 0.6 }
                 loose: if hair || ribbon { 0.35 + 0.65 * tip } else if collar { 0.0 } else if sewn { SEWN.1 } else { 0.7 }
                 air: if hair { HAIR_AIR } else { CLOTH_AIR }
                 spin: if skirt { SPIN } else { 0.0 }
@@ -944,12 +972,14 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 let .Some(own) = js.at_view(i - from) else { break }
                 let j = out.joints[i]
                 j.root = root
-                j.skull = rest_of(nodes, j.node, j.tail).far(rest_of(nodes, root, SKULL_AT))
+                let lies = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, root, SKULL_AT))
+                let around = std.f32.abs(std.f32.atan2(lies.x, lies.z))
+                j.skull = lies.length()
                 j.stiffness = real(own, "stiffness", 1.0)
                 j.drag = real(own, "dragForce", 0.1)
                 j.rush = 1.0
                 j.turns = HAIR_TURNS.0
-                j.bend = TOP_BEND
+                j.bend = TOP_BEND[if around < TEMPLES.0 { 0 } else if around < TEMPLES.1 { 1 } else { 2 }]
                 j.gravity = v3(0.0, -real(own, "gravityPower", 0.0), 0.0)
                 j.air = (HAIR_AIR.0 * TOP_AIR, HAIR_AIR.1 * TOP_AIR)
                 j.lies = false
