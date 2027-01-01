@@ -183,3 +183,57 @@ test "config save_talk_key and save_companion preserve unknown JSON fields" {
         assert raw.contains("\"custom_flag\": true")
     }
 }
+
+test "tray activation toggles card_open and preserves menu dispatch" {
+    let card_open = false
+    assert rika.run.tray_action(.Activate) == .ToggleCard
+    if rika.run.tray_action(.Activate) is .ToggleCard { card_open = !card_open }
+    assert card_open
+
+    // Menu events dispatch by id without toggling the card directly.
+    assert rika.run.tray_action(.Menu("settings")) == .Menu("settings")
+    if rika.run.tray_action(.Menu("mute")) is .ToggleCard { card_open = !card_open }
+    assert card_open
+
+    // A second tray left-click closes the card again.
+    if rika.run.tray_action(.Activate) is .ToggleCard { card_open = !card_open }
+    assert !card_open
+}
+
+test "avatar right-click requests menu, ignores active drag or misses, and falls back to settings without tray" {
+    let canvas = rika.Rect { x: 100, y: 200, width: 220, height: 280 }
+    let view = rika.stream.View {
+        canvas,
+        frame: canvas,
+        lens: rika.stream.Lens.small(),
+        stand: (110.0, 280.0),
+        k: 280.0 / 1.9,
+        reserve: (0.0, 0.0),
+        half: 0.45,
+        top: 1.65,
+        beyond: [0.0; 4],
+        mix: 0.0,
+        presence: 1.0,
+    }
+    let (rx, ry, rw, rh) = view.region()
+    let mask = rika.hit_mask.AvatarHitMask {
+        capsules: [rika.hit_mask.Capsule2D { a: rika.v2(0.5, 0.4), b: rika.v2(0.5, 0.6), radius: 0.15, zone: .Body }],
+        aspect: rw / rh,
+    }
+    let hit_x = canvas.x + (rx + rw * 0.5).to_i32()
+    let hit_y = canvas.y + (ry + rh * 0.5).to_i32()
+
+    // Right-click on the opaque avatar opens the native popup menu when a tray icon exists.
+    assert rika.run.rclick_action(hit_x, hit_y, false, true, view, mask) == .PopupMenu
+
+    // Right-click during an active left-button drag is ignored.
+    assert rika.run.rclick_action(hit_x, hit_y, true, true, view, mask) == .Ignore
+    assert rika.run.rclick_action(hit_x, hit_y, true, false, view, mask) == .Ignore
+
+    // Right-click outside the avatar hit mask or outside the canvas is ignored.
+    assert rika.run.rclick_action(canvas.x, canvas.y, false, true, view, mask) == .Ignore
+    assert rika.run.rclick_action(canvas.x - 50, canvas.y - 50, false, true, view, mask) == .Ignore
+
+    // Without a tray icon, right-clicking the avatar falls back to opening settings.
+    assert rika.run.rclick_action(hit_x, hit_y, false, false, view, mask) == .OpenSettings
+}

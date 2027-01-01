@@ -27,6 +27,8 @@ pub const EV_DOUBLE: i32 = 4
 pub const EV_HOVER: i32 = 6
 /// `data` files fell on her: `Host.dropped`, or `dropped_files`.
 pub const EV_FILES: i32 = 7
+/// The right button went up over her.
+pub const EV_RCLICK: i32 = 9
 
 /// `win/host.c`: the window and the GPU. `picture`, `body`, `look`, `part` and what drops them may be called from any task; the rest, by the
 /// one that opened it.
