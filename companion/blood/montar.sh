@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-version=0.0.28 sum=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+version=0.0.30 sum=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
 [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ] || { echo "o cérebro só é compilado e roda em Linux arm64" >&2; exit 1; }
 mkdir -p bin
 exec 9>bin/.vez
