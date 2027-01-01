@@ -56,6 +56,8 @@ pub shareable extern service Host {
     fn break_device() = "rk_break"
     fn settle() = "rk_settle"
 
+    fn upload_begin() -> i32 = "rk_upload_begin"
+    fn upload_end() -> i32 = "rk_upload_end"
     fn picture(w: u32, h: u32, levels: u32, blocks: [u8]) -> u64 = "rk_picture"
     fn picture_keep(picture: u64) = "rk_picture_keep"
     fn picture_drop(picture: u64) = "rk_picture_drop"
