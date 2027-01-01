@@ -94,7 +94,11 @@ const DRAWN_AIR: f32 = 0.05
 const DRAWN_BEND: f32 = 0.42
 /// The short locks that lie on her skull carry the long ones. They swing on it like something with a weight of its own: how far each joint bends, and how
 /// much of the breeze they take. The middle of her skull, seen from her head: they slide around it, and never go in.
-const TOP_BEND: f32 = 0.30
+/// What the joints bend adds up along a lock, so it goes by where the lock lies, over her brows, at her temples or further back: in front they bend little,
+/// or her fringe lifts off her forehead and the locks beside her face stand out like two tails.
+const TOP_BEND: [f32; 3] = [0.08, 0.10, 0.30]
+/// Where her temples begin and end, in radians around her head from straight ahead.
+const TEMPLES: (f32, f32) = (1.0, 1.4)
 const TOP_AIR: f32 = 0.22
 const SKULL_AT: V3 = V3 { x: 0.0, y: 0.09, z: -0.005 }
 /// Few locks are simulated and many are seen: beside each bone of a long lock there may be one that comes after it, so many seconds late at the root and
@@ -964,12 +968,14 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
                 let .Some(own) = js.at_view(i - from) else { break }
                 let j = out.joints[i]
                 j.root = root
-                j.skull = rest_of(nodes, j.node, j.tail).far(rest_of(nodes, root, SKULL_AT))
+                let lies = rest_of(nodes, j.node, j.tail).sub(rest_of(nodes, root, SKULL_AT))
+                let around = std.f32.abs(std.f32.atan2(lies.x, lies.z))
+                j.skull = lies.length()
                 j.stiffness = real(own, "stiffness", 1.0)
                 j.drag = real(own, "dragForce", 0.1)
                 j.rush = 1.0
                 j.turns = HAIR_TURNS.0
-                j.bend = TOP_BEND
+                j.bend = TOP_BEND[if around < TEMPLES.0 { 0 } else if around < TEMPLES.1 { 1 } else { 2 }]
                 j.gravity = v3(0.0, -real(own, "gravityPower", 0.0), 0.0)
                 j.air = (HAIR_AIR.0 * TOP_AIR, HAIR_AIR.1 * TOP_AIR)
                 j.lies = false
