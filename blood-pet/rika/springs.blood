@@ -200,7 +200,7 @@ pub struct Wall { from: V3, line: V3, inverse: f32 }
 
 /// A bone that comes after a joint, and the one it hangs from.
 @derive(Copy)
-pub struct Late { node: u32, joint: u32, over: u32, lag: f32 }
+pub struct Late { node: u32, joint: u32, over: u32, lag: f32, lane: u32, air: f32 }
 
 /// Everything on a model that hangs and swings.
 pub struct Springs { pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [], pub lates: Vec<Late> = [] }
@@ -656,9 +656,20 @@ pub fn Springs.step(s: Springs, nodes: [rika.vrm.VrmNode], turned: [(u32, Q)], h
         let leads = st.now[l.joint.to_u64()].sub(world[node].at())
         let length = leads.length()
         let way = leads.unit()
-        let mine = if first || fresh { way } else { st.late[i].lerp(way, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
+        let target = way
+        if l.air > 0.0 {
+            let wave = st.clock * 1.85 - s.joints[l.joint.to_u64()].phase - l.lane.to_f32() * 2.4
+            target = way.add(v3(front.z, 0.0, -front.x).scale(l.air * rika.sin(wave)))
+        }
+        let mine = if first || fresh { way } else { st.late[i].lerp(target, 1.0 - std.f32.exp(-dt / l.lag)).unit_or(way) }
         let from = if l.over == NONE { world[node].at() } else { st.ends[l.over.to_u64()] }
         if st.sleeves.len() > 0 { mine = off_sleeves(st.sleeves, from.add(mine.scale(length)), world[node].stretch(), if s.joints[l.joint.to_u64()].front { front.scale(-1.0) } else { ZERO }).sub(from).unit_or(mine) }
+        let guide = s.joints[l.joint.to_u64()]
+        if l.lane > 0 && guide.lies && solid.is_there && guide.lean != NONE {
+            let behind = turns[guide.lean.to_u64()].turn(v3(0.0, 0.0, -1.0))
+            let tip = from.add(mine.scale(length))
+            mine = solid.over_clothes(tip, guide.radius * FLAT.0 + FLAT.1, behind).sub(from).unit_or(mine)
+        }
         st.late[i] = mine
         st.ends[i] = from.add(mine.scale(length))
         let turn = Q.arc(way, mine).mul(turns[node])
@@ -735,12 +746,20 @@ pub fn Springs.find_late(mut s: Springs, nodes: [rika.vrm.VrmNode]) {
     for k in 0..s.joints.len() {
         let j = s.joints[k]
         if j.drawn == 0.0 { continue }
+        // Siblings are in the same order at every joint. Each follows only its own lane above.
+        let lane = 0u32
+        let down = std.f32.clamp((DRAWN.0 - j.drawn) / (DRAWN.0 - DRAWN.1), 0.0, 1.0)
         for i in 0..nodes.len() {
             if nodes[i].parent != j.node || nodes[i].at.len2() > 0.0000000001 { continue }
             let over = NONE
-            for o in 0..s.lates.len() { if s.joints[s.lates[o].joint.to_u64()].node == nodes[j.node.to_u64()].parent { over = o.to_u32() } }
-            s.lates.push(Late { node: i.to_u32(), joint: k.to_u32(), over, lag: mix(LATE.0, LATE.1, std.f32.clamp((DRAWN.0 - j.drawn) / (DRAWN.0 - DRAWN.1), 0.0, 1.0)) })
-            break
+            for o in 0..s.lates.len() {
+                let prev = s.lates[o]
+                if prev.lane == lane && s.joints[prev.joint.to_u64()].node == nodes[j.node.to_u64()].parent { over = o.to_u32(); break }
+            }
+            let rate = if lane == 0 { 1.0f32 } else { 0.25 + 0.22 * lane.to_f32() }
+            let air = if lane == 0 { 0.0f32 } else { down * (0.013 + 0.005 * lane.to_f32()) }
+            s.lates.push(Late { node: i.to_u32(), joint: k.to_u32(), over, lane, air, lag: mix(LATE.0, LATE.1, down) * rate })
+            lane += 1
         }
     }
 }
