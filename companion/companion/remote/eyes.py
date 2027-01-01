@@ -18,6 +18,7 @@ from typing import Callable
 from ..brain.initiative import Trigger
 from ..brain.llm import QUOTA_ERROR, LLMError, PiRpcLLM
 from . import sofa
+from .bodies import PetRpc
 
 log = logging.getLogger("companion.eyes")
 MAX_JPEG = 2 << 20
@@ -105,8 +106,7 @@ class Eyes:
         self._rest_until = float("-inf")
         self._fresh = False   # a sessão do modelo já está limpa
         self._view: tuple[float, dict] | None = None
-        self._asked: dict[int, asyncio.Future] = {}
-        self._ids = 0
+        self._rpc = PetRpc(server)
         self._looks: deque[float] = deque()
         self._looking: asyncio.Task | None = None
         self._capturing: asyncio.Task | None = None
@@ -119,12 +119,14 @@ class Eyes:
     def changed(self) -> None:
         self._changed = True
 
+    @staticmethod
+    def _parse_view(msg: dict) -> dict | None:
+        view = {k: str(msg.get(k) or "") for k in ("app", "title", "text", "jpeg")}
+        view["people"], view["game"] = msg.get("people") is True, msg.get("game") is True
+        return view if (view["text"] or view["jpeg"]) and len(view["jpeg"]) <= MAX_JPEG else None
+
     def shown(self, msg: dict) -> None:
-        future = self._asked.pop(msg.get("id"), None)
-        if future and not future.done():
-            view = {k: str(msg.get(k) or "") for k in ("app", "title", "text", "jpeg")}
-            view["people"], view["game"] = msg.get("people") is True, msg.get("game") is True
-            future.set_result(view if (view["text"] or view["jpeg"]) and len(view["jpeg"]) <= MAX_JPEG else None)
+        self._rpc.resolve(msg)
 
     def reflex(self) -> None:
         """Ela já reagiu sozinha: não paga um modelo para ver a mesma coisa."""
@@ -183,18 +185,10 @@ class Eyes:
             self._rest_until = self.clock() + REST_S
 
     async def _capture(self, more: dict | None = None) -> dict | None:
-        pet = next((b for b in self.server.bodies if b.kind == "pet"), None)
-        if not pet:
+        msg = await self._rpc.ask({"t": "glance", **(more or {})}, ANSWER_S)
+        if msg is None:
             return None
-        self._ids += 1
-        mine = self._ids
-        future = self._asked[mine] = asyncio.get_running_loop().create_future()
-        pet.send_json({"t": "glance", "id": mine, **(more or {})})
-        try:
-            view = await asyncio.wait_for(future, ANSWER_S)
-        except asyncio.TimeoutError:
-            self._asked.pop(mine, None)
-            return None
+        view = self._parse_view(msg)
         if not more:   # a tira do filme não é a janela de que ele fala
             self._view = (self.clock(), view) if view else None
         return view
@@ -282,8 +276,8 @@ class Eyes:
         """A janela de agora, quando ele aponta para ela. Já costuma estar pronta: a olhada começa quando ele começa a falar."""
         if not POINTS.search(text):
             return None
-        if self._asked:
-            await asyncio.wait(list(self._asked.values()), timeout=0.6)
+        if self._rpc.pending:
+            await self._rpc.wait_pending(0.6)
         elif typed and (not self._view or self.clock() - self._view[0] > TYPED_S):
             # Ele digitou: nenhuma fala começou antes para ela já ter olhado.
             await asyncio.wait([asyncio.create_task(self._capture())], timeout=1.5)

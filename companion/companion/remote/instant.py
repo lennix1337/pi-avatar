@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
+
+from .bodies import PetRpc
 
 ANSWER_S = 1.5
 OPEN_S = 4.0   # a lista de programas pode estar fria
@@ -101,8 +102,7 @@ def site_he_named(name: str, his: str) -> str | None:
 class Instant:
     def __init__(self, server):
         self.server = server
-        self._ids = 0
-        self._asked: dict[int, asyncio.Future] = {}
+        self._rpc = PetRpc(server)
         self._why = ""   # por que o último pedido não deu
 
     async def sound(self, arg: str) -> str | None:
@@ -160,22 +160,9 @@ class Instant:
 
     async def _ask(self, msg: dict, seconds: float) -> bool | None:
         """`None` quando o pet não está ou não respondeu."""
-        pet = next((b for b in self.server.bodies if b.kind == "pet"), None)
-        if not pet:
-            return None
-        self._ids += 1
-        mine = self._ids
-        future = self._asked[mine] = asyncio.get_running_loop().create_future()
-        pet.send_json({**msg, "id": mine})
-        try:
-            return await asyncio.wait_for(future, seconds)
-        except asyncio.TimeoutError:
-            return None
-        finally:
-            self._asked.pop(mine, None)
+        reply = await self._rpc.ask(msg, seconds)
+        return None if reply is None else reply.get("ok") is True
 
     def done(self, msg: dict) -> None:
-        future = self._asked.get(msg.get("id"))
-        if future and not future.done():
+        if self._rpc.resolve(msg):
             self._why = str(msg.get("why") or "")
-            future.set_result(msg.get("ok") is True)
