@@ -45,7 +45,7 @@ typedef struct { ID3D12Resource *vb, *ib; uint8_t *map; D3D12_VERTEX_BUFFER_VIEW
 typedef struct { Pic *base, *glow; uint32_t blend, kind; float line, airy; } Look;
 typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; uint64_t *skin; uint32_t skins; uint64_t under; ID3D12Resource *mats; uint8_t *mmap; uint32_t device; struct Body *next, **at; } Body;
 typedef struct { ID3D12Resource *color, *depth, *flat; uint32_t slot, w, h; } Target;
-typedef struct { ID3D12Resource *r, *up; uint32_t slot, w, h, fresh; } Overlay;
+typedef struct { ID3D12Resource *r, *up[FRAMES]; uint8_t *up_map[FRAMES]; uint64_t up_cap[FRAMES], up_at[FRAMES]; uint32_t slot, w, h, fresh, up_idx; } Overlay;
 typedef struct { uint64_t at; IUnknown *what; uint32_t slot; } Dead;
 typedef struct { ID3D12Resource *r; uint8_t *map; uint64_t size, used; } Ring;
 typedef struct { uint32_t slot; float x, y, w, h, opacity; } Over;
@@ -216,7 +216,7 @@ static void target_drop(Target *t) { bury(t->color, NO_SLOT); bury(t->depth, NO_
 /// handles stay good, of pictures and bodies that show nothing, until who has them drops them.
 static void device_drop(void) {
     wait_for(g.turn); target_drop(&g.her); target_drop(&g.strip);
-    for (int i = 0; i < OVERLAYS; i++) { Overlay *o = &g.overlay[i]; bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o); }
+    for (int i = 0; i < OVERLAYS; i++) { Overlay *o = &g.overlay[i]; bury(o->r, o->slot); for (int f = 0; f < FRAMES; f++) bury(o->up[f], NO_SLOT); memset(o, 0, sizeof *o); }
     for (int i = 0; i < FRAMES; i++) { bury(g.ring[i].r, NO_SLOT); memset(&g.ring[i], 0, sizeof g.ring[i]); DROP(g.back[i]); DROP(g.alloc[i]); }
     AcquireSRWLockExclusive(&kept.lock);
     for (Pic *p = kept.pics; p; p = p->next) DROP(p->r);
@@ -471,18 +471,30 @@ int32_t rk_strip(uint32_t w, uint32_t h) { if (!w || !h) { target_drop(&g.strip)
 int32_t rk_overlay(uint32_t i, uint32_t w, uint32_t h, const uint8_t *px, size_t size) {
     if (i >= OVERLAYS || g.lost) return 0;
     Overlay *o = &g.overlay[i];
-    if (!w || !h) { bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o); return 1; }
+    if (!w || !h) { bury(o->r, o->slot); for (int f = 0; f < FRAMES; f++) bury(o->up[f], NO_SLOT); memset(o, 0, sizeof *o); return 1; }
     if (size < (size_t)w * h * 4) return 0;
     D3D12_RESOURCE_DESC d = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = w, .Height = h, .DepthOrArraySize = 1, .MipLevels = 1, .Format = RGBA, .SampleDesc = {1, 0}};
     if (!o->r || o->w != w || o->h != h) {
-        bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o);
+        bury(o->r, o->slot); o->r = NULL; o->w = 0; o->h = 0; o->fresh = 0;
         uint32_t s = slot_new(); if (s == NO_SLOT) return 0;
-        *o = (Overlay){.r = make(D3D12_HEAP_TYPE_DEFAULT, d, SEEN, NULL), .slot = s, .w = w, .h = h}; if (!o->r) return 0;
+        ID3D12Resource *r = make(D3D12_HEAP_TYPE_DEFAULT, d, SEEN, NULL);
+        if (!r) { AcquireSRWLockExclusive(&dead.lock); dead.taken[s] = 0; ReleaseSRWLockExclusive(&dead.lock); return 0; }
+        o->r = r; o->slot = s; o->w = w; o->h = h;
         ID3D12Device_CreateShaderResourceView(g.dev, o->r, NULL, cpu(g.srv, s, g.ss));
     }
-    bury(o->up, NO_SLOT); o->up = NULL;
-    uint32_t pitch = (w * 4 + 255) & ~255u; o->up = buffer(D3D12_HEAP_TYPE_UPLOAD, (uint64_t)pitch * h, D3D12_RESOURCE_STATE_GENERIC_READ); uint8_t *m; if (!o->up) return 0;
-    TRY(ID3D12Resource_Map(o->up, 0, NULL, (void **)&m)); for (uint32_t y = 0; y < h; y++) memcpy(m + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)w * 4); ID3D12Resource_Unmap(o->up, 0, NULL); return 1;
+    uint32_t f = o->fresh ? o->up_idx : (o->up_idx + 1) % FRAMES;
+    wait_for(o->up_at[f]);
+    uint32_t pitch = (w * 4 + 255) & ~255u;
+    uint64_t need = (uint64_t)pitch * h;
+    if (!o->up[f] || o->up_cap[f] < need) {
+        ID3D12Resource *b = buffer(D3D12_HEAP_TYPE_UPLOAD, need, D3D12_RESOURCE_STATE_GENERIC_READ);
+        uint8_t *m = NULL;
+        if (!b || FAILED(ID3D12Resource_Map(b, 0, NULL, (void **)&m))) { DROP(b); return 0; }
+        bury(o->up[f], NO_SLOT);
+        o->up[f] = b; o->up_map[f] = m; o->up_cap[f] = need; o->up_at[f] = 0;
+    }
+    for (uint32_t y = 0; y < h; y++) memcpy(o->up_map[f] + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)w * 4);
+    o->up_idx = f; o->fresh = 1; return 1;
 }
 /// Lays it over her in the next frame, after the ones before.
 int32_t rk_over(uint32_t i, float x, float y, float w, float h, float opacity) { if (i >= OVERLAYS || g.listed == OVERLAYS * 2) return 0; g.list[g.listed++] = (Over){i, x, y, w, h, opacity}; return 1; }
@@ -597,10 +609,10 @@ int32_t rk_show(const Shot *s) {
     if (!g.begun || !g.her.color) return 0;
     ID3D12GraphicsCommandList *c = g.cl; int back = g.headless ? 0 : g.now; float w = s->region[2], h = s->region[3];
     for (int i = 0; i < OVERLAYS; i++) {
-        Overlay *o = &g.overlay[i]; if (!o->up) continue;
-        D3D12_TEXTURE_COPY_LOCATION a = {o->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, b = {o->up, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {0, {RGBA, o->w, o->h, 1, (o->w * 4 + 255) & ~255u}}};
+        Overlay *o = &g.overlay[i]; if (!o->fresh || !o->r || !o->up[o->up_idx]) continue;
+        D3D12_TEXTURE_COPY_LOCATION a = {o->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, b = {o->up[o->up_idx], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {0, {RGBA, o->w, o->h, 1, (o->w * 4 + 255) & ~255u}}};
         barrier(c, o->r, SEEN, D3D12_RESOURCE_STATE_COPY_DEST); ID3D12GraphicsCommandList_CopyTextureRegion(c, &a, 0, 0, 0, &b, NULL);
-        barrier(c, o->r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN); bury(o->up, NO_SLOT); o->up = NULL;
+        barrier(c, o->r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN); o->up_at[o->up_idx] = g.turn + 1; o->fresh = 0;
     }
     ID3D12GraphicsCommandList_SetDescriptorHeaps(c, 1, &g.srv); ID3D12GraphicsCommandList_SetGraphicsRootSignature(c, g.root); ID3D12GraphicsCommandList_IASetPrimitiveTopology(c, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 

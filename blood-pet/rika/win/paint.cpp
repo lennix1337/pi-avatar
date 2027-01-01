@@ -8,7 +8,10 @@
 #include <shellapi.h>
 #include <immintrin.h>
 #include <math.h>
+#include <string.h>
+#include <list>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <wrl/client.h>
 #include "rk_utf.h"
@@ -41,14 +44,91 @@ static ComPtr<IDWriteFontCollection1> fonts;
 static ComPtr<IWICImagingFactory> wic;
 static ComPtr<IWICBitmap> page;
 static ComPtr<ID2D1RenderTarget> rt;
+static ComPtr<ID2D1SolidColorBrush> solid_brush;
 static ComPtr<ID2D1StrokeStyle> round_;
 static ComPtr<IDWriteRenderingParams> even;
 static int have_w, have_h, W, H;
 static float S = 1;
 static uint8_t encode[4097];
 
+static constexpr size_t FORMAT_CACHE_CAP = 64;
+static constexpr size_t LAYOUT_CACHE_CAP = 128;
+
+static uint32_t fbits(float v) {
+    if (v == 0.0f) v = 0.0f;
+    uint32_t u = 0;
+    memcpy(&u, &v, sizeof u);
+    return u;
+}
+
+struct FormatKey {
+    bool mono;
+    DWRITE_FONT_WEIGHT weight;
+    uint32_t size_bits;
+    bool wrap;
+    uint32_t lines;
+    bool operator==(const FormatKey &o) const {
+        return mono == o.mono && weight == o.weight && size_bits == o.size_bits && wrap == o.wrap && lines == o.lines;
+    }
+};
+
+struct LayoutKey {
+    std::string utf8;
+    FormatKey fmt;
+    uint32_t room_bits;
+    uint32_t align;
+    bool operator==(const LayoutKey &o) const {
+        return align == o.align && room_bits == o.room_bits && fmt == o.fmt && utf8 == o.utf8;
+    }
+};
+
+struct LayoutKeyHash {
+    size_t operator()(const LayoutKey &k) const noexcept {
+        size_t h = std::hash<std::string>{}(k.utf8);
+        auto mix = [&](size_t v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); };
+        mix((size_t)k.fmt.mono);
+        mix((size_t)k.fmt.weight);
+        mix((size_t)k.fmt.size_bits);
+        mix((size_t)k.fmt.wrap);
+        mix((size_t)k.fmt.lines);
+        mix((size_t)k.room_bits);
+        mix((size_t)k.align);
+        return h;
+    }
+};
+
+struct FormatEntry {
+    FormatKey key;
+    ComPtr<IDWriteTextFormat> fmt;
+};
+
+struct LayoutEntry {
+    LayoutKey key;
+    ComPtr<IDWriteTextLayout> layout;
+    DWRITE_TEXT_METRICS metrics;
+};
+
+static std::vector<FormatEntry> format_cache;
+static std::list<LayoutEntry> layout_lru;
+static std::unordered_map<LayoutKey, std::list<LayoutEntry>::iterator, LayoutKeyHash> layout_map;
+
+static void clear_text_caches() {
+    layout_map.clear();
+    layout_lru.clear();
+    format_cache.clear();
+}
+
+static void drop_rt() {
+    solid_brush.Reset();
+    rt.Reset();
+    page.Reset();
+    have_w = 0;
+    have_h = 0;
+}
+
 static bool ready() {
     if (fonts) return true;
+    clear_text_caches();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return false;
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()))) return false;
@@ -68,26 +148,69 @@ static bool ready() {
 // Every value here is linear light and so is the page: that is how the pet and the card have always mixed their colours.
 static D2D1_COLOR_F ink(const float *c) { return D2D1::ColorF(c[0], c[1], c[2], c[3]); }
 
-// `weight` over 1000: that much less, in the typewriter face.
-// One text at one style. Lines are 1.25 sizes high. `lines` 0: as many as it takes; else the last one ends in "…".
-static ComPtr<IDWriteTextLayout> lay(const std::wstring &t, float size, float weight, float room, bool wrap, uint32_t lines) {
-    ComPtr<IDWriteTextFormat> f; ComPtr<IDWriteTextLayout> l;
-    bool mono = weight > 1000; if (mono) weight -= 1000;
-    auto w = mono ? (weight < 600 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_BOLD) : weight < 450 ? DWRITE_FONT_WEIGHT_REGULAR : weight < 550 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_SEMI_BOLD;
-    if (!ready() || FAILED(dw->CreateTextFormat(mono ? L"JetBrains Mono" : L"Inter", fonts.Get(), w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"pt-BR", &f))) return l;
-    f->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-    f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.25f, size * 0.98877f);
-    if (!wrap && lines) { DWRITE_TRIMMING tr = {DWRITE_TRIMMING_GRANULARITY_CHARACTER}; ComPtr<IDWriteInlineObject> dots; dw->CreateEllipsisTrimmingSign(f.Get(), &dots); f->SetTrimming(&tr, dots.Get()); }
-    dw->CreateTextLayout(t.data(), (UINT32)t.size(), f.Get(), room, 1e6f, &l);
-    if (l && wrap && lines) {
-        UINT32 n = 0; l->GetLineMetrics(nullptr, 0, &n);
-        if (n > lines) {
-            std::vector<DWRITE_LINE_METRICS> m(n); l->GetLineMetrics(m.data(), n, &n); UINT32 cut = 0; for (uint32_t i = 0; i < lines; i++) cut += m[i].length;
-            std::wstring s = t.substr(0, cut);
-            for (;;) { while (!s.empty() && (s.back() == L' ' || s.back() == L'\n')) s.pop_back(); ComPtr<IDWriteTextLayout> c; std::wstring e = s + L"…"; dw->CreateTextLayout(e.data(), (UINT32)e.size(), f.Get(), room, 1e6f, &c); UINT32 k = 0; c->GetLineMetrics(nullptr, 0, &k); if (k <= lines || s.empty()) return c; s.pop_back(); }
+static ID2D1SolidColorBrush *solid(const float *c) {
+    if (!rt) return nullptr;
+    if (!solid_brush) { if (FAILED(rt->CreateSolidColorBrush(ink(c), &solid_brush))) return nullptr; }
+    else solid_brush->SetColor(ink(c));
+    return solid_brush.Get();
+}
+
+static ComPtr<IDWriteTextFormat> get_format(const FormatKey &key, float size) {
+    for (size_t i = 0; i < format_cache.size(); i++) {
+        if (format_cache[i].key == key) {
+            if (i + 1 < format_cache.size()) {
+                FormatEntry e = std::move(format_cache[i]);
+                format_cache.erase(format_cache.begin() + (ptrdiff_t)i);
+                format_cache.push_back(std::move(e));
+            }
+            return format_cache.back().fmt;
         }
     }
-    return l;
+    ComPtr<IDWriteTextFormat> f;
+    if (!ready() || FAILED(dw->CreateTextFormat(key.mono ? L"JetBrains Mono" : L"Inter", fonts.Get(), key.weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"pt-BR", &f))) return f;
+    f->SetWordWrapping(key.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.25f, size * 0.98877f);
+    if (!key.wrap && key.lines) { DWRITE_TRIMMING tr = {DWRITE_TRIMMING_GRANULARITY_CHARACTER}; ComPtr<IDWriteInlineObject> dots; dw->CreateEllipsisTrimmingSign(f.Get(), &dots); f->SetTrimming(&tr, dots.Get()); }
+    if (format_cache.size() >= FORMAT_CACHE_CAP) format_cache.erase(format_cache.begin());
+    format_cache.push_back(FormatEntry{key, f});
+    return f;
+}
+
+// `weight` over 1000: that much less, in the typewriter face.
+// One text at one style. Lines are 1.25 sizes high. `lines` 0: as many as it takes; else the last one ends in "…".
+static const LayoutEntry *lay(const uint8_t *t, size_t n, float size, float weight, float room, bool wrap, uint32_t lines, uint32_t align) {
+    bool mono = weight > 1000; if (mono) weight -= 1000;
+    auto w = mono ? (weight < 600 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_BOLD) : weight < 450 ? DWRITE_FONT_WEIGHT_REGULAR : weight < 550 ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    FormatKey fk = {mono, w, fbits(size), wrap, lines};
+    LayoutKey lk = {std::string((const char *)t, n), fk, fbits(room), align ? 1u : 0u};
+    auto it = layout_map.find(lk);
+    if (it != layout_map.end()) {
+        layout_lru.splice(layout_lru.begin(), layout_lru, it->second);
+        return &(*it->second);
+    }
+    auto f = get_format(fk, size); if (!f) return nullptr;
+    std::wstring wide = rk_utf8_to_wstring(t, n);
+    ComPtr<IDWriteTextLayout> l;
+    dw->CreateTextLayout(wide.data(), (UINT32)wide.size(), f.Get(), room, 1e6f, &l);
+    if (l && wrap && lines) {
+        UINT32 count = 0; l->GetLineMetrics(nullptr, 0, &count);
+        if (count > lines) {
+            std::vector<DWRITE_LINE_METRICS> m(count); l->GetLineMetrics(m.data(), count, &count); UINT32 cut = 0; for (uint32_t i = 0; i < lines; i++) cut += m[i].length;
+            std::wstring s = wide.substr(0, cut);
+            for (;;) { while (!s.empty() && (s.back() == L' ' || s.back() == L'\n')) s.pop_back(); ComPtr<IDWriteTextLayout> c; std::wstring e = s + L"…"; dw->CreateTextLayout(e.data(), (UINT32)e.size(), f.Get(), room, 1e6f, &c); UINT32 k = 0; if (c) c->GetLineMetrics(nullptr, 0, &k); if (!c || k <= lines || s.empty()) { l = std::move(c); break; } s.pop_back(); }
+        }
+    }
+    if (!l) return nullptr;
+    if (lk.align) l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    DWRITE_TEXT_METRICS metrics = {};
+    l->GetMetrics(&metrics);
+    if (layout_lru.size() >= LAYOUT_CACHE_CAP) {
+        layout_map.erase(layout_lru.back().key);
+        layout_lru.pop_back();
+    }
+    layout_lru.push_front(LayoutEntry{std::move(lk), std::move(l), metrics});
+    layout_map.emplace(layout_lru.front().key, layout_lru.begin());
+    return &layout_lru.front();
 }
 
 struct Pen final : IDWriteTextRenderer {
@@ -111,17 +234,17 @@ struct Pen final : IDWriteTextRenderer {
 extern "C" {
 /// Width, height and number of lines, in points.
 int32_t rk_paint_measure(const uint8_t *t, size_t n, float size, float weight, float room, uint32_t wrap, uint32_t lines, float *out) {
-    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, room, wrap, lines); if (!l) return 0;
-    DWRITE_TEXT_METRICS m; l->GetMetrics(&m); out[0] = ceilf(m.widthIncludingTrailingWhitespace * 4) / 4; out[1] = m.lineCount * size * 1.25f; out[2] = (float)m.lineCount; return 1;
+    const LayoutEntry *e = lay(t, n, size, weight, room, wrap != 0, lines, 0); if (!e) return 0;
+    out[0] = ceilf(e->metrics.widthIncludingTrailingWhitespace * 4) / 4; out[1] = e->metrics.lineCount * size * 1.25f; out[2] = (float)e->metrics.lineCount; return 1;
 }
 
 /// A new, clear picture of `w` by `h` pixels.
 int32_t rk_paint_begin(int32_t w, int32_t h, float scale) {
     if (!ready() || w <= 0 || h <= 0) return 0;
     if (w > have_w || h > have_h || !rt) {
-        rt.Reset(); page.Reset(); have_w = w; have_h = h; if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat64bppPRGBAHalf, WICBitmapCacheOnLoad, &page))) return 0;
+        drop_rt(); have_w = w; have_h = h; if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat64bppPRGBAHalf, WICBitmapCacheOnLoad, &page))) { have_w = have_h = 0; return 0; }
         D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-        if (FAILED(d2d->CreateWicBitmapRenderTarget(page.Get(), p, &rt))) return 0;
+        if (FAILED(d2d->CreateWicBitmapRenderTarget(page.Get(), p, &rt))) { drop_rt(); return 0; }
     }
     W = w; H = h; S = scale;
     rt->BeginDraw(); rt->SetTransform(D2D1::Matrix3x2F::Identity()); rt->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)w, (float)h), D2D1_ANTIALIAS_MODE_ALIASED); rt->Clear(D2D1::ColorF(0, 0)); rt->PopAxisAlignedClip();
@@ -140,11 +263,11 @@ static void brush(float x, float y, float w, float h, float rough, ID2D1Brush *b
     s->EndFigure(D2D1_FIGURE_END_CLOSED); s->Close(); rt->FillGeometry(g.Get(), b);
 }
 int32_t rk_paint_box(float x, float y, float w, float h, float r, const float *fill, float edge, const float *line) {
-    if (r < 0) { ComPtr<ID2D1SolidColorBrush> b; rt->CreateSolidColorBrush(ink(fill), &b); brush(x, y, w, h, -r, b.Get()); return 1; }
-    r = fminf(r, fminf(w, h) / 2); ComPtr<ID2D1SolidColorBrush> b;
-    if (fill[3] > 0) { rt->CreateSolidColorBrush(ink(fill), &b); rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), b.Get()); }
+    if (r < 0) { ID2D1SolidColorBrush *b = solid(fill); if (!b) return 0; brush(x, y, w, h, -r, b); return 1; }
+    r = fminf(r, fminf(w, h) / 2);
+    if (fill[3] > 0) { ID2D1SolidColorBrush *b = solid(fill); if (!b) return 0; rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), b); }
     // Inside the box, as its padding expects.
-    if (edge > 0 && line[3] > 0) { float e = edge / 2; b.Reset(); rt->CreateSolidColorBrush(ink(line), &b); rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + e, y + e, x + w - e, y + h - e), fmaxf(r - e, 0), fmaxf(r - e, 0)), b.Get(), edge); }
+    if (edge > 0 && line[3] > 0) { float e = edge / 2; ID2D1SolidColorBrush *b = solid(line); if (!b) return 0; rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + e, y + e, x + w - e, y + h - e), fmaxf(r - e, 0), fmaxf(r - e, 0)), b, edge); }
     return 1;
 }
 /// What falls under a box: `down` lower, `blur` is two sigmas. Comes before the box.
@@ -156,27 +279,27 @@ int32_t rk_paint_shadow(float x, float y, float w, float h, float r, float down,
         float qx = fabsf(i + 0.5f - bx) - hw + rr, qy = fabsf(j + 0.5f - by) - hh + rr, d = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - rr;
         px[k] = (uint8_t)(127.5f * erfcf(d / (s * 1.41421356f)) + 0.5f);
     }
-    ComPtr<ID2D1Bitmap> bm; ComPtr<ID2D1SolidColorBrush> b; auto p = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap> bm; auto p = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     if (FAILED(rt->CreateBitmap(D2D1::SizeU(x1 - x0, y1 - y0), px.data(), x1 - x0, p, &bm))) return 0;
-    rt->CreateSolidColorBrush(ink(c), &b); rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED); rt->FillOpacityMask(bm.Get(), b.Get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, D2D1::RectF(x0 / S, y0 / S, x1 / S, y1 / S), D2D1::RectF(0, 0, (float)(x1 - x0), (float)(y1 - y0))); rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    ID2D1SolidColorBrush *b = solid(c); if (!b) return 0; rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED); rt->FillOpacityMask(bm.Get(), b, D2D1_OPACITY_MASK_CONTENT_GRAPHICS, D2D1::RectF(x0 / S, y0 / S, x1 / S, y1 / S), D2D1::RectF(0, 0, (float)(x1 - x0), (float)(y1 - y0))); rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     return 1;
 }
 /// `align` 0 left, 1 middle. In the room `w` wide.
 int32_t rk_paint_text(float x, float y, float w, const uint8_t *t, size_t n, float size, float weight, uint32_t wrap, uint32_t lines, uint32_t align, const float *c) {
-    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, w, wrap, lines); if (!l) return 0; if (align) l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    ComPtr<ID2D1SolidColorBrush> b; rt->CreateSolidColorBrush(ink(c), &b); Pen pen(b.Get()); return SUCCEEDED(l->Draw(nullptr, &pen, x, y));
+    const LayoutEntry *e = lay(t, n, size, weight, w, wrap != 0, lines, align); if (!e) return 0;
+    ID2D1SolidColorBrush *b = solid(c); if (!b) return 0; Pen pen(b); return SUCCEEDED(e->layout->Draw(nullptr, &pen, x, y));
 }
 /// A line through `n / 2` points with round ends.
 int32_t rk_paint_line(const float *p, size_t n, float width, const float *c) {
-    ComPtr<ID2D1PathGeometry> g; ComPtr<ID2D1GeometrySink> s; ComPtr<ID2D1SolidColorBrush> b; d2d->CreatePathGeometry(&g); g->Open(&s);
+    ComPtr<ID2D1PathGeometry> g; ComPtr<ID2D1GeometrySink> s; d2d->CreatePathGeometry(&g); g->Open(&s);
     s->BeginFigure(D2D1::Point2F(p[0], p[1]), D2D1_FIGURE_BEGIN_HOLLOW); for (size_t i = 2; i + 1 < n; i += 2) s->AddLine(D2D1::Point2F(p[i], p[i + 1])); s->EndFigure(D2D1_FIGURE_END_OPEN); s->Close();
-    rt->CreateSolidColorBrush(ink(c), &b); rt->DrawGeometry(g.Get(), b.Get(), width, round_.Get()); return 1;
+    ID2D1SolidColorBrush *b = solid(c); if (!b) return 0; rt->DrawGeometry(g.Get(), b, width, round_.Get()); return 1;
 }
 int32_t rk_paint_clip(float x, float y, float w, float h) { rt->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE); return 1; }
 int32_t rk_paint_unclip(void) { rt->PopAxisAlignedClip(); return 1; }
 
 __attribute__((target("f16c"))) static bool taken(uint8_t *out, int stride) {
-    if (FAILED(rt->EndDraw())) { rt.Reset(); have_w = 0; return false; }
+    if (FAILED(rt->EndDraw())) { drop_rt(); clear_text_caches(); return false; }
     ComPtr<IWICBitmapLock> l; WICRect r = {0, 0, W, H}; UINT st = 0, n = 0; BYTE *p = nullptr; if (FAILED(page->Lock(&r, WICBitmapLockRead, &l))) return false; l->GetStride(&st); l->GetDataPointer(&n, &p);
     const __m128 top = _mm_set1_ps(4096), one = _mm_set1_ps(1), zero = _mm_setzero_ps();
     for (int y = 0; y < H; y++) {
@@ -211,10 +334,10 @@ int32_t rk_paint_folder(const uint8_t *path, size_t n) { std::wstring w = rk_utf
 int32_t rk_paint_self(uint8_t *out, size_t n) { wchar_t w[1024]; DWORD k = GetModuleFileNameW(nullptr, w, 1024); std::string s = rk_utf16_to_string(w, (int)k); if (s.size() > n) return 0; memcpy(out, s.data(), s.size()); return (int32_t)s.size(); }
 /// Where in a line of text a point falls, and where a place in it is: for the field he types in. Places count UTF-8 bytes.
 float rk_paint_caret(const uint8_t *t, size_t n, size_t at, float size, float weight) {
-    auto l = lay(rk_utf8_to_wstring(t, n), size, weight, 1e6f, false, 0); if (!l) return 0; UINT32 k = (UINT32)rk_utf8_to_wstring(t, at).size(); float x, y; DWRITE_HIT_TEST_METRICS m; l->HitTestTextPosition(k, FALSE, &x, &y, &m); return x;
+    const LayoutEntry *e = lay(t, n, size, weight, 1e6f, false, 0, 0); if (!e) return 0; UINT32 k = (UINT32)rk_utf8_to_wstring(t, at).size(); float x, y; DWRITE_HIT_TEST_METRICS m; e->layout->HitTestTextPosition(k, FALSE, &x, &y, &m); return x;
 }
 size_t rk_paint_place(const uint8_t *t, size_t n, float x, float size, float weight) {
-    std::wstring w = rk_utf8_to_wstring(t, n); auto l = lay(w, size, weight, 1e6f, false, 0); if (!l) return 0; BOOL after, in; DWRITE_HIT_TEST_METRICS m; l->HitTestPoint(x, 1, &after, &in, &m);
+    const LayoutEntry *e = lay(t, n, size, weight, 1e6f, false, 0, 0); if (!e) return 0; std::wstring w = rk_utf8_to_wstring(t, n); BOOL after, in; DWRITE_HIT_TEST_METRICS m; e->layout->HitTestPoint(x, 1, &after, &in, &m);
     size_t cut = (size_t)m.textPosition + (after ? (size_t)m.length : 0); if (cut > w.size()) cut = w.size(); return (size_t)rk_utf16_utf8_len(w.data(), (int)cut);
 }
 
