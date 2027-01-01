@@ -141,6 +141,7 @@ priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)]) -> Dressed needs { 
     }
     for p in mut m.parts {
         let moves = p.morphs.len() > 0
+        if m.body.has && p.material < m.materials.len() && m.materials[p.material].u.kind != 3 { rika.flesh.bind(mut p.vertices) }
         let _ = rika.Host.part(body, p.vertices, p.indices, p.skin.to_u32(), std.num.min(p.material, rika.NONE.to_u64()).to_u32(), if moves { 1 } else { 0 })
         p.indices = []
         if !moves { p.vertices = [] }
@@ -413,7 +414,9 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let drift = s.take_drift()
     if s.puff is .Some(p) { r.frame.blow(p.0, p.1) }
     s.puff = .None
-    for f in std.mem.take(mut s.film) { r.step(f.0, 1.0 / 60.0, f.1) }
+    r.frame.weight.press = std.mem.replace(mut s.press_body, .None)
+    if s.film_dt > 0.0 { dt = std.mem.replace(mut s.film_dt, 0.0) }
+    for f in std.mem.take(mut s.film) { r.step(f.0, dt, f.1) }
     r.step(pose, dt, drift)
 
     // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.

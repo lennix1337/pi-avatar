@@ -3,6 +3,7 @@
 //
 //   npm i --prefix <temp dir> sharp
 //   SHARP_FROM=<temp dir> node scripts/build-carmim.mjs <AvatarSample_A.vrm> <AvatarSample_B.vrm> <out.vrm>
+import { followers, layers } from "./locks.mjs";
 import { add, along, carry, clamp, cross, curve, dice, dome, dot, inside, late, lateOf, lerp, looseEnd, mix, mixSkins, mul, rgb, sheet, skinFrom, smooth, standing, strand, sub, svg, swing, unit } from "./pano.mjs";
 import { topHair } from "./topo.mjs";
 import { CHAINS, HANGING, HIPS, WAIST_Y, armSkin, elbowFolds, chainDrops, direction, legSkin, measure, measuring, ringAt, skirtSkin, spineOut, spineZ } from "./medidas.mjs";
@@ -83,6 +84,7 @@ function hang(name, points, heights, { stiffness, radius, soft = 0.45, gravity =
   const names = heights.map((y, k) => bone(`Hair_${name}_${k}`, k ? `Hair_${name}_${k - 1}` : HEAD, curve(points, reach(points, y))));
   const last = names.length - 1;
   if (trails) for (const name of names.slice(0, -1)) bone(lateOf(name), name, bones.get(name).at);
+  if (group === "HairBack") for (const name of names.slice(0, -1)) followers(bone, name, bones.get(name).at);
   springs.push({ name: group, colliderGroups: ["upper"], joints: names.map((node, k) => (k === last ? { node } : { node, hitRadius: radius, stiffness: stiffness * lerp(1, soft, k / max(1, last - 1)), gravityPower: gravity, gravityDir: [0, -1, 0], dragForce: lerp(0.40, 0.28, k / last) })) });
   return (y) => strand(names, heights, y, HEAD);
 }
@@ -223,6 +225,8 @@ const CURTAIN = {
     const m = i % 2 ? 1 : -1, s = m * (0.70 + 0.12 * (i >> 1));
     wearMane(hair.back, `stray${i}`, lower, { ...wave(s), s, half: 0.040, y: 0.90 + 0.055 * (i >> 1), sway: 0.05, curl: m * (0.10 + 0.04 * (i >> 1)), free: [0.40, 0.75], tail: 0.36, point: 0.8, lift: (u, v) => 0.0105 * smooth(0.05, 0.42, v), root: 0.02, flick: 0.018, limit: 1.25, rows: 30, columns: 4, box: hairBox(7), skin: held(s, 0.8) });
   }
+
+  layers({ back: hair.back, guides: chains, surface: backAt, away: awayAt, paint: hairBox, fine: hairBox(7), hems: [0.92, 0.86, 0.90, 0.83, 0.87, 0.84, 0.91, 0.85, 0.94], count: 11 });
 
   // The fringe: a curtain with an even hem, cut by thin slits.
   hair.curtain = fringe({ ...CURTAIN, at: onHead, skin: still });
