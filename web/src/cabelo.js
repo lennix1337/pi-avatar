@@ -18,8 +18,8 @@ const PENDE = 0.15;
 const DEPOIS = [0.03, 0.08];
 /** Grossura da manga larga no cotovelo, em metros. */
 const MANGA = 0.048;
-/** The short locks that lie on her skull and carry the long ones (as in `springs.blood`): how far each joint bends, how much of the breeze it takes, and the middle of her skull seen from her head. */
-const TOPO = { dobra: 0.30, vento: 0.22, cranio: new Vector3(0, 0.09, -0.005) }, noTopo = (o) => /^Hair_Top/.test(o?.name ?? '');
+/** The short locks that lie on her skull and carry the long ones (as in `springs.blood`): how far each joint bends, over her brows, at her temples and further back, where the temples begin and end around her head, how much of the breeze they take, and the middle of her skull seen from her head. */
+const TOPO = { dobra: [0.08, 0.10, 0.30], temporas: [1.0, 1.4], vento: 0.22, cranio: new Vector3(0, 0.09, -0.005) }, noTopo = (o) => /^Hair_Top/.test(o?.name ?? '');
 /** What holds a lock: past the locks on her skull it is her head. */
 const presa = (o) => { while (noTopo(o)) o = o.parent; return o; };
 const meio = new Vector3(), eixo = new Vector3(), mira = new Vector3(), ida = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m4 = new Matrix4(), um = new Vector3(1, 1, 1);
@@ -63,14 +63,15 @@ export function criarCabelo() {
   /** A joint on her skull swings around it: it bends so far and no further, and never goes in. */
   function deitar(junta) {
     const longe = junta.child.getWorldPosition(new Vector3()).distanceTo(cabeca.localToWorld(ida.copy(TOPO.cranio))), passo = junta.update.bind(junta);
+    const repouso = cabeca.worldToLocal(junta.child.getWorldPosition(new Vector3())).sub(TOPO.cranio), volta = Math.abs(Math.atan2(repouso.x, repouso.z)), dobra = TOPO.dobra[volta < TOPO.temporas[0] ? 0 : volta < TOPO.temporas[1] ? 1 : 2];
     junta.update = (dt) => {
       passo(dt);
       m4.multiplyMatrices(junta.bone.parent.matrixWorld, junta._initialLocalMatrix); eixo.copy(junta._boneAxis).transformDirection(m4); mira.setFromMatrixPosition(junta.bone.matrixWorld);
       const vao = ida.copy(junta._currentTail).sub(mira).normalize(), torto = eixo.angleTo(vao), certo = new Vector3();
-      if (torto > TOPO.dobra) vao.copy(eixo).applyQuaternion(q.setFromAxisAngle(certo.crossVectors(eixo, vao).normalize(), TOPO.dobra));
+      if (torto > dobra) vao.copy(eixo).applyQuaternion(q.setFromAxisAngle(certo.crossVectors(eixo, vao).normalize(), dobra));
       certo.copy(vao).multiplyScalar(junta._worldSpaceBoneLength).add(mira);
       const centro = cabeca.localToWorld(eixo.copy(TOPO.cranio)), dentro = certo.distanceTo(centro) < longe; if (dentro) certo.sub(centro).setLength(longe).add(centro);
-      if (dentro || torto > TOPO.dobra) apontar(junta, certo);
+      if (dentro || torto > dobra) apontar(junta, certo);
     };
   }
   /** Quem é das mechas compridas passa a mirar na curva do desenho; as de trás se seguram umas nas outras e deitam nas costas dela. */
