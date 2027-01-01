@@ -130,9 +130,9 @@ export function pendant(top, normal, up, wide, long, skin, box = [0, 0, 1, 1]) {
 /**
  * A soft bow. Each loop is one ribbon that leaves the knot, turns and comes back behind, open at the top and bottom so that its lining
  * shows; it is gathered at the knot and full at the end. `boxes`: { loop, lining, tail, knot }; `piped`: the cord on its edges, or with no `hems` on its ends alone; `rest(p)`:
- * keeps the tails off what is under them.
+ * keeps the tails off what is under them; `root` and `gap`: how tall each loop is where it leaves the knot, and how far from the middle.
  */
-export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, rest = (p) => p, hang, loops }) {
+export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.36, boxes, depth = 0.24, rise = 0.12, piped = 0, hems = [-1, 1], wide = 0.46, knot = true, tilt = 0, root = 0.10, gap = 0.03, rest = (p) => p, hang, loops }) {
   const place0 = frameOf(centre, normal, up);
   const place = (x, y, z) => place0(x * size, y * size, z * size);
   const [cloth, cords] = [[], []];
@@ -140,11 +140,11 @@ export function softBow({ centre, normal, up, size, skin, tails = 0, spread = 0.
     const at = (t, w) => {
       const x = (1 - cos(2 * PI * t)) / 2; // 0 at the knot, 1 where it turns
       const behind = smooth(0.45, 0.62, t);
-      const half = lerp(0.10, wide, smooth(-0.05, 0.92, x) ** 0.9) * (1 - 0.20 * smooth(0.72, 1, x) ** 1.5);
+      const half = lerp(root, wide, smooth(-0.05, 0.92, x) ** 0.9) * (1 - 0.20 * smooth(0.72, 1, x) ** 1.5);
       const gather = 0.040 * cos(w * PI * 2.6 + s * 0.5) * (1 - x) ** 0.8 * smooth(0, 0.25, x);
       const z = depth * sin(2 * PI * t) * x ** 0.35 * (1 - 0.32 * w * w) + (t < 0.5 ? gather : -gather);
       const lean = rise * x - 0.10 * x ** 3 + s * tilt * x;
-      return place(s * (0.03 + x * (1 - 0.13 * w * w)), w * half * (1 - 0.06 * behind) + lean - 0.12 * behind * x, 0.04 + z);
+      return place(s * (gap + x * (1 - 0.13 * w * w)), w * half * (1 - 0.06 * behind) + lean - 0.12 * behind * x, 0.04 + z);
     };
     // `loops(side, root, turn)`: a bone of its own for this loop, and the skin so far from the knot (0) to where it turns (1).
     const turns = loops?.(s, at(0, 0), at(0.5, 0));

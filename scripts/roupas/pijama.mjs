@@ -165,7 +165,8 @@ export default function pijama(kit) {
     parts, bones, springs,
     wear: {
       Body: { keep: ([x, y]) => abs(x) > 0.515 || (y > 1.235 && abs(x) < 0.075) },
-      ...keepAt("plait"),
+      // The night cap replaces her daytime accessories, including the bow on the plait.
+      ...keepAt(),
     },
     materials: {
       Shirt: { map: "shirt", ...COLD }, ShirtBack: { map: "shirt", tint: "#a7b0dc", twoSided: false, outline: 0, shade: "#b9bbe6" }, ShirtInside: { map: "lining", twoSided: false, outline: 0, shade: "#b9bbe6" }, Collar: { map: "collar", alpha: "OPAQUE", ...COLD },

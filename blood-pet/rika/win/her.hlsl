@@ -55,7 +55,7 @@ float3 key_way() { return -normalize(light[2].xyz); }
 StructuredBuffer<float4> under : register(t4);
 #define WAYS 48
 #define ROWS 56
-#define FIRST 5
+#define FIRST 16
 #define TUBE 716
 static const float SHIELD_ROOM = 0.0025, SHIELD_ENDS = 3, SHIELD_FAR = 0.45, SHIELD_BENDS = 0.05;
 
@@ -152,14 +152,26 @@ float3 slimmed(float3 p, float leg) {
         * smoothstep(-0.30, 0.15, away.y / max(length(away), 0.001));
 }
 
+// The joint slots have room for four bind-pose mask samples. No extra stream.
+float3 give(float x, uint4 packed) {
+    uint4 part = packed >> 28;
+    float4 w = ((packed >> 16) & 4095) * (1.0 / 4095.0);
+    float4 d = under[part.x] * w.x + under[part.y] * w.y;
+    if (w.z > 0) d += under[part.z] * w.z + under[part.w] * w.w;
+    d.x += d.w * (2 * smoothstep(-0.045, 0.045, x) - 1);
+    return d.xyz;
+}
+
 struct VsIn { float3 position : P; float3 normal : N; float2 uv : UV; uint4 joints : J; float4 weights : W; };
 struct VsOut { float4 pos : SV_Position; float3 normal : N; float2 uv : UV; float3 at : AT; };
 
 [RootSignature(ROOT)]
 VsOut vs_main(VsIn v) {
+    uint4 packed = v.joints; v.joints &= 65535;
     float4x4 m = joints[v.joints.x].m * v.weights.x + joints[v.joints.y].m * v.weights.y + joints[v.joints.z].m * v.weights.z + joints[v.joints.w].m * v.weights.w;
     // The last row says how much of this point lies over her trunk, as her sleeves do, and how much of it is skirt.
     float over_her = m[3][0], skirt = m[3][1]; m[3] = float4(0, 0, 0, 1);
+    if (packed.x > 65535) v.position += give(v.position.x, packed);
     float4 world = mul(m, float4(v.position, 1));
     VsOut o;
     o.normal = normalize(mul((float3x3)m, v.normal));

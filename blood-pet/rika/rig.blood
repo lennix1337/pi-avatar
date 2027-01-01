@@ -31,6 +31,7 @@ pub struct RigFrame {
     pub hit_bones: Vec<(u64, rika.V3)> = []
     pub scratch: RigScratch = RigScratch {}
     pub hair: rika.SpringState = rika.SpringState {}
+    pub weight: rika.flesh.Weight = rika.flesh.Weight {}
     pub yields: rika.body.Yield = rika.body.Yield {}
 }
 
@@ -273,6 +274,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
         let pose = c.clone()
         // In her own size, as she was measured.
         let ledge = if live.ledge is .Some(l) { Option<rika.stream.Ledge>.Some(rika.stream.Ledge { high: (l.high - live.root_bob_y - m.fit.1) / m.fit.0, ..l }) } else { Option<rika.stream.Ledge>.None }
+        out.weight.balance(mut pose, live.root_yaw)
         m.body.settle(mut pose, mut out.yields, dt, ledge)
         m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
     } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
@@ -290,7 +292,10 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     if live.clip is .Some(c) { solid.grips = c.grips }
     let floor = if m.sits_on(out.scratch.world) is .Some(y) { Option<f32>.Some(if live.floor is .Some(f) { std.f32.max(f, y) } else { y }) } else { live.floor }
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, floor)
-    if solid.is_there { m.lay(solid, out.hair, out.scratch.world, mut out.under) }
+    if solid.is_there {
+        m.lay(solid, out.hair, out.scratch.world, mut out.under)
+        out.weight.step(m, out.scratch, solid, dt, drift, mut out.under)
+    }
     m.finish_frame(mut out)
 }
 
@@ -325,7 +330,10 @@ pub fn VrmModel.lay(m: VrmModel, solid: rika.body.Solid, hair: rika.SpringState,
 }
 
 /// Her clothes changed while she moved: the hair goes on from where it was.
-pub fn VrmModel.keep_swinging(m: VrmModel, mut frame: RigFrame, was: VrmModel, before: RigFrame) { m.hair.follow(mut frame.hair, was.hair, before.hair) }
+pub fn VrmModel.keep_swinging(m: VrmModel, mut frame: RigFrame, was: VrmModel, before: RigFrame) {
+    m.hair.follow(mut frame.hair, was.hair, before.hair)
+    frame.weight = before.weight.clone()
+}
 
 /// Where a bone is this frame, how it turns from its rest and how large she is.
 pub fn VrmModel.bone_frame(m: VrmModel, frame: RigFrame, bone: str) -> Option<(rika.V3, rika.Q, f32)> {
@@ -711,6 +719,7 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             pose.turns = f.turns
             pose.hips = f.hips
             let t1 = std.perf.now_ns()
+            out.weight.balance(mut pose, 0.0)
             m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None)
             let t2 = std.perf.now_ns()
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
@@ -721,6 +730,7 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, 1.0 / 60.0, rika.ZERO, .None)
             let t4 = std.perf.now_ns()
             m.lay(solid, out.hair, out.scratch.world, mut out.under)
+            out.weight.step(m, out.scratch, solid, 1.0 / 60.0, rika.ZERO, mut out.under)
             spent[5] += std.perf.now_ns() - t4
             m.finish_frame(mut out)
             let t5 = std.perf.now_ns()
