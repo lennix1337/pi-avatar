@@ -151,6 +151,17 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
       Object.assign(e.style, { position: 'absolute', zIndex: 3, left: `${x}px`, top: `${y}px`, width: '74px', height: '74px', margin: '-37px', pointerEvents: 'none', background: `radial-gradient(circle, ${miolo} 0 3%, ${cor}88 12%, ${cor}22 38%, #0000 66%), conic-gradient(#0000 0 4%, ${raio}aa 6% 7%, #0000 9% 29%, ${raio}aa 31% 32%, #0000 34% 54%, ${raio}aa 56% 57%, #0000 59% 79%, ${raio}aa 81% 82%, #0000 84%)`, maskImage: 'radial-gradient(circle, #000 20%, #0000 68%)', mixBlendMode: 'screen' });
       e.animate([{ opacity: 0, scale: 0.2 }, { opacity: 1, scale: 1, offset: 0.3 }, { opacity: 0, scale: 1.25, rotate: '35deg' }], { duration: 900, easing: 'ease-out' }).finished.finally(() => e.remove());
     },
+    /** Lista somente leitura das lembranças visíveis no quarto, para navegação por teclado. */
+    listar() {
+      if (!cabe() || foto.style.opacity === '0') return [];
+      mirar();
+      const { dy } = enquadre();
+      return arranjo.postos.filter((i) => !escondidas.has(i.id)).map((i) => {
+        const [a, b, c] = i.em;
+        ponto.set(a, b + dy + (i.onde === 'fio' ? 0.09 - 0.115 : 0.09), c).project(camera);
+        return { tipo: 'lembranca', id: i.id, texto: i.label, cor: casa.brilho[1], x: ponto.x, y: ponto.y };
+      });
+    },
     /** A lembrança que está em `x`, `y` da tela dela (de -1 a 1): a frase, a cor e o lugar do alto dela, ou nada. */
     apontar(x, y) {
       if (!cabe() || foto.style.opacity === '0') return undefined;
