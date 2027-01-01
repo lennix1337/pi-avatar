@@ -7,8 +7,8 @@ const BONES: [u64; 11] = [10, 10, 0, 0, 1, 5, 2, 6, 15, 19, 9]
 const NAMES: [str; 11] = ["chest-L", "chest-R", "seat-L", "seat-R", "thigh-L", "thigh-R", "calf-L", "calf-R", "arm-L", "arm-R", "belly"]
 /// Angular frequency, damping ratio, free fraction of mass, soft limit in metres.
 const RESPONSE: [(f32, f32, f32, f32); 6] = [
-    (23.0, 0.64, 0.28, 0.014), (25.0, 0.70, 0.28, 0.012), (31.0, 0.68, 0.22, 0.010),
-    (38.0, 0.73, 0.16, 0.006), (32.0, 0.70, 0.20, 0.008), (26.0, 0.73, 0.24, 0.010),
+    (23.0, 0.62, 0.31, 0.017), (24.0, 0.65, 0.38, 0.018), (29.0, 0.63, 0.30, 0.015),
+    (36.0, 0.70, 0.22, 0.009), (30.0, 0.64, 0.28, 0.012), (25.0, 0.68, 0.34, 0.015),
 ]
 
 @derive(Copy)
@@ -111,7 +111,7 @@ pub fn Weight.balance(body: Weight, mut p: rika.Pose, yaw: f32) {
     let late = rika.Q.ry(-yaw).turn(body.parts[2].shift.lerp(body.parts[3].shift, 0.5))
     let side = std.f32.clamp(p.hips.x, -0.06, 0.06)
     let lean = rika.Q.rz(-0.35 * side - 2.8 * late.x)
-    let bend = rika.Q.rx(2.3 * (late.z - late.y - 0.00413))
+    let bend = rika.Q.rx(2.3 * (late.z - late.y - 0.00609))
     p.turns[9] = lean.mul(bend).mul(p.turns[9])
 }
 

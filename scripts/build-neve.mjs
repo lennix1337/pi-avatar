@@ -551,7 +551,7 @@ const addBow = (options, bright = gold) => { const { cloth, cords } = softBow({ 
   const normal = unit([0, 0.34, 1]);
   const up = [0, 1, 0];
   const centre = add(clothAt(0, y).pos, mul(normal, 0.003));
-  addBow({ centre, normal, up, size: 0.068, skin, tails: 1.15, spread: 0.46, piped: 0.0011, knot: false, rest: (p) => lie(p, 0.0135), ...swingingBow({ bone, springs }, "Trim_Chest", CHEST, skin, normal) });
+  addBow({ centre, normal, up, size: 0.068, skin, tails: 1.15, spread: 0.46, piped: 0.0011, knot: false, root: 0.34, gap: -0.02, rest: (p) => lie(p, 0.0135), ...swingingBow({ bone, springs }, "Trim_Chest", CHEST, skin, normal) });
   const [goldFrom, gemsFrom, smallFrom] = [gold.length, gems.length, small.length];
   const heart = add(centre, mul(normal, 0.0125));
   gold.push(...setting(heart, normal, up, 0.0118, 0.0138, 0.0021, skin, { beads: 12, bead: 0.0017 }));
