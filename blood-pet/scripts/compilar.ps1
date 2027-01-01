@@ -1,5 +1,5 @@
-﻿# Compila o pet: `compilar.ps1 [-Saida arquivo.exe] [-SoConferir]`. Precisa de `preparar.ps1`, do Clang 19 ou mais novo e do Visual C++.
-param([string]$Saida, [switch]$SoConferir)
+﻿# Compila o pet: `compilar.ps1 [-Saida arquivo.exe] [-SoConferir] [-Testar]`. Precisa de `preparar.ps1`, do Clang 19 ou mais novo e do Visual C++.
+param([string]$Saida, [switch]$SoConferir, [switch]$Testar)
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot
 if (-not $Saida) { $Saida = "$raiz\target\pi-avatar.exe" }
@@ -12,9 +12,10 @@ if (-not $env:VCToolsInstallDir) {
 $clang = @("${env:VCINSTALLDIR}Tools\Llvm\x64\bin", "$env:ProgramFiles\LLVM\bin") | Where-Object { Test-Path "$_\clang.exe" } | Select-Object -First 1
 if (-not $clang) { throw 'Não achei o Clang.' }
 $env:PATH = "$raiz\.blood\bin;$clang;$env:PATH"
-New-Item -ItemType Directory -Force (Split-Path $Saida) | Out-Null
+if (-not $Testar) { New-Item -ItemType Directory -Force (Split-Path $Saida) | Out-Null }
 Push-Location $raiz
 try {
+    if ($Testar) { blood test --engine native --release; exit $LASTEXITCODE }
     blood check
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if (-not $SoConferir) { blood build rika.main -o $Saida; exit $LASTEXITCODE }
