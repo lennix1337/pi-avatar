@@ -12,6 +12,7 @@ const FIELD: str = "field"
 const ANSWER: str = "answer"
 const SERVER: str = "server"
 const VOLUME: str = "vol"
+const SMALL_SCALE: str = "small-scale"
 
 /// What he asked for on it; the pet answers.
 @derive(Eq)
@@ -26,6 +27,7 @@ pub enum Ask {
     Add
     Folder
     Size(rika.config.Mode)
+    SmallScale(f32, bool)
     Mic
     Mute
     Volume(f32, bool)
@@ -40,6 +42,9 @@ pub enum Ask {
     RecordingKey(bool)
     SetTalkKey(str)
     SetCompanion(str, bool)
+    SetAlwaysOnTop(bool)
+    SetClickThrough(bool)
+    Hide
 }
 
 const TITLE: rika.ui.TextStyle = rika.ui.TextStyle { size: 14.0, weight: 700.0, mono: true }
@@ -65,6 +70,7 @@ pub struct CardData {
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
     pub size: rika.config.Mode = .Small
+    pub small_scale: f32 = 1.0
     pub muted: bool = false
     pub volume: f32 = 1.0
     pub mic_level: f32 = 0.0
@@ -97,6 +103,10 @@ pub struct CardData {
     pub talk_key: str = rika.config.DEFAULT_TALK_KEY
     /// Active companion `host:port` address.
     pub companion: str = rika.config.DEFAULT_COMPANION
+    /// Whether the avatar window stays above other windows.
+    pub always_on_top: bool = rika.config.DEFAULT_ALWAYS_ON_TOP
+    /// Whether mouse clicks pass through the avatar in all size modes.
+    pub click_through: bool = rika.config.DEFAULT_CLICK_THROUGH
     /// Sequence number of the last hotkey rebind applied by `rika.keys`.
     pub key_seq: u64 = 0
     /// Her last words, and his since then.
@@ -532,21 +542,27 @@ priv fn available_tricks(blood: bool) -> Vec<(str, str)> {
 /// Folded, it is one line with how many tricks are available for this character.
 priv fn trick_section(s: CardState) -> rika.ui.El {
     let tricks = available_tricks(s.data.blood)
-    let summary = match s.data.size {
-        .Small => "${tricks.len()} disponíveis"
-        .Medium => "no modo médio"
-        .Big => "no modo grande"
-    }
+    let roams = s.data.size.roams()
+    let summary = if roams { "${tricks.len()} disponíveis" } else { "Só no modo Pequena" }
     let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
         rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-trick")
             .child(rika.ui.text("Truques").style(BODY).color(rika.theme.MUTED))
             .child(rika.ui.text(summary).style(SMALL).color(rika.theme.MUTED).truncate().grows())
             .child(rika.ui.icon(if s.choosing_trick { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing_trick { return section }
-    let ink = if s.data.size.roams() { rika.theme.ACCENT } else { rika.theme.MUTED }
-    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
-    for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, ink)) }
-    section.child(list)
+    if roams {
+        let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
+        for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, rika.theme.ACCENT)) }
+        return section.child(list)
+    }
+    let switch_btn = rika.ui.row().px(8.0).py(4.0).radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("size:small")
+        .child(rika.ui.text("Mudar para Pequena").style(SMALL).color(rika.theme.ACCENT))
+    let notice = rika.ui.row().w_full().px(8.0).py(6.0).apart(8.0).items_center().radius(3.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+        .child(rika.ui.text("Truques precisam do modo Pequena.").style(SMALL).color(rika.theme.MUTED).wrapped(3).grows())
+        .child(switch_btn)
+    let list = rika.ui.row().w_full().flex_wrap().apart(6.0)
+    for t in tricks { list = list.child(disabled_small_button(t.1)) }
+    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(notice).child(list))
 }
 
 const WINDOW_BUTTONS: [(str, str); 9] = [("large", "Maximizar"), ("full", "Tela cheia"), ("away", "Minimizar"), ("before", "Voltar ao normal"), ("grow", "Maior"), ("shrink", "Menor"), ("left", "Esquerda"), ("right", "Direita"), ("monitor", "Outra tela")]
@@ -578,20 +594,54 @@ priv fn page_section(s: CardState) -> rika.ui.El {
     section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(hand_row("Janela", WINDOW_BUTTONS, s.data)).child(hand_row("Página", PAGE_BUTTONS, s.data)))
 }
 
-/// Her three sizes side by side, the one she is in marked.
+/// Her three sizes side by side, the one she is in marked; in Small mode, includes an inline scale slider.
 priv fn size_section(s: CardState) -> rika.ui.El {
-    let row = rika.ui.row().w_full().px(10.0).py(6.0).apart(6.0).items_center().radius(3.0).filled(rika.theme.PANE)
+    let head = rika.ui.row().w_full().apart(6.0).items_center()
         .child(rika.ui.text("Tamanho").style(BODY).color(rika.theme.MUTED).grows())
     for m in rika.config.MODES {
         let on = m == s.data.size
         let choice = small_button("size:${m.name()}", m.label(), if on { rika.theme.WARN } else { rika.theme.ACCENT })
         if on { choice = choice.border(1.0, rika.theme.WARN.alpha(0.45)) }
-        row = row.child(choice)
+        head = head.child(choice)
     }
-    row
+    let box = rika.ui.col().w_full().px(10.0).py(6.0).apart(8.0).radius(3.0).filled(rika.theme.PANE).child(head)
+    if !(s.data.size is .Small) { return box }
+
+    let lo = rika.config.SMALL_SCALES.0
+    let hi = rika.config.SMALL_SCALES.1
+    let clamped = std.f32.clamp(s.data.small_scale, lo, hi)
+    let frac = std.f32.clamp((clamped - lo) / (hi - lo), 0.0, 1.0)
+    let pct = std.f32.round(clamped * 100.0).to_i32()
+    let scale_track = rika.ui.row().grows().high(18.0).items_center().on_press(SMALL_SCALE)
+        .child(rika.ui.row().w_full().high(6.0).radius(3.0).filled(rika.theme.BACK)
+            .child(rika.ui.el().w_frac(frac).high(6.0).radius(3.0).filled(rika.theme.ACCENT)))
+    // Only a changed size has a reset; the place stays, so the slider does not move under his pointer.
+    let reset_btn = rika.ui.row().wide(44.0).justify_end()
+    if pct != 100 {
+        reset_btn = reset_btn.child(rika.ui.row().px(6.0).py(3.0).radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("small-scale-reset")
+            .child(rika.ui.text("100%").style(LABEL).color(rika.theme.INK)))
+    }
+    let controls = rika.ui.col().w_full().apart(4.0).pb(2.0)
+        .child(rika.ui.row().w_full().items_center().apart(8.0)
+            .child(rika.ui.text("Escala").style(SMALL).color(rika.theme.MUTED))
+            .child(scale_track)
+            .child(rika.ui.row().wide(38.0).justify_end().child(rika.ui.text("$pct%").style(LABEL).color(rika.theme.INK)))
+            .child(reset_btn))
+        .child(rika.ui.text("Ctrl + scroll sobre a Rika").style(SMALL).color(rika.theme.MUTED.alpha(0.75)))
+    box.child(controls)
 }
 
-/// In-card settings drawer: push-to-talk hotkey capture and companion server address.
+priv fn toggle_row(press: str, label: str, on: bool) -> rika.ui.El {
+    let knob = rika.ui.el().size(14.0, 14.0).radius(7.0).filled(if on { rika.theme.BACK } else { rika.theme.MUTED })
+    let track = rika.ui.row().size(36.0, 20.0).px(3.0).items_center().radius(10.0)
+        .filled(if on { rika.theme.WARN } else { rika.theme.LINE })
+    if on { track = track.justify_end() } else { track = track.border(1.0, rika.theme.MUTED.alpha(0.4)) }
+    rika.ui.row().w_full().py(3.0).px(4.0).apart(8.0).items_center().radius(3.0).over(rika.theme.BACK).on_press(press)
+        .child(rika.ui.text(label).style(BODY).color(rika.theme.INK).grows())
+        .child(track.child(knob))
+}
+
+/// In-card settings drawer: push-to-talk hotkey capture, display controls, and companion server address.
 priv fn settings_section(s: CardState) -> rika.ui.El {
     let drawer = block().apart(10.0).border(1.0, rika.theme.LINE)
 
@@ -617,6 +667,17 @@ priv fn settings_section(s: CardState) -> rika.ui.El {
         hotkey = hotkey.child(rika.ui.text("Pressione modificador + tecla, ou Esc para cancelar.").style(SMALL).color(rika.theme.MUTED).wrapped(2))
     }
     drawer = drawer.child(hotkey)
+
+    drawer = drawer.child(rika.ui.el().w_full().high(1.0).filled(rika.theme.LINE))
+
+    let display = rika.ui.col().w_full().apart(6.0).child(heading("EXIBIÇÃO"))
+        .child(toggle_row("toggle-topmost", "Sempre no topo", s.data.always_on_top))
+        .child(toggle_row("toggle-click-through", "Ignorar cliques", s.data.click_through))
+        .child(
+            rika.ui.row().w_full().high(30.0).px(10.0).apart(6.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("hide-rika")
+                .child(rika.ui.icon(.EyeOff, 14.0).color(rika.theme.ACCENT))
+                .child(rika.ui.text("Ocultar Rika").style(SMALL).color(rika.theme.INK)))
+    drawer = drawer.child(display)
 
     drawer = drawer.child(rika.ui.el().w_full().high(1.0).filled(rika.theme.LINE))
 
@@ -724,7 +785,7 @@ priv fn mic_failed_block(s: CardState) -> rika.ui.El {
             .child(rika.ui.icon(.Warn, 16.0).color(rika.theme.WARN))
             .child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.INK).wrapped(2).grows()))
     if s.data.mic_error.len() > 0 {
-        box = box.child(rika.ui.text(s.data.mic_error).style(SMALL).color(rika.theme.MUTED).wrapped(2))
+        box = box.child(rika.ui.text(s.data.mic_error).style(SMALL).color(rika.theme.MUTED).wrapped(4))
     }
     box.child(rika.ui.row().w_full().apart(6.0)
         .child(rika.ui.row().grows().py(5.0).px(8.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("mic-retry")
@@ -851,6 +912,18 @@ priv fn CardState.under(s: CardState, x: f32, y: f32) -> Option<u64> {
 priv fn CardState.volume_at(s: CardState, x: f32) -> Option<f32> {
     for p in s.spots {
         if p.press == VOLUME && p.w > 0.0 { return .Some(std.f32.clamp((x - p.x) / p.w, 0.0, 1.0)) }
+    }
+    .None
+}
+
+priv fn CardState.small_scale_at(s: CardState, x: f32) -> Option<f32> {
+    let lo = rika.config.SMALL_SCALES.0
+    let hi = rika.config.SMALL_SCALES.1
+    for p in s.spots {
+        if p.press == SMALL_SCALE && p.w > 0.0 {
+            let frac = std.f32.clamp((x - p.x) / p.w, 0.0, 1.0)
+            return .Some(lo + frac * (hi - lo))
+        }
     }
     .None
 }
@@ -1007,6 +1080,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                         s.set_caret(place, key != 0)
                     } else if s.pressed == VOLUME {
                         if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
+                    } else if s.pressed == SMALL_SCALE {
+                        if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, false)) }
                     }
                 }
             }
@@ -1017,6 +1092,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 let _ = rika.ui.Paint.card_cursor(which)
                 if key != 0 && s.pressed == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
+                } else if key != 0 && s.pressed == SMALL_SCALE {
+                    if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, false)) }
                 } else if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER || s.pressed == SERVER) {
                     for p in s.spots {
                         if p.press != s.pressed { continue }
@@ -1031,6 +1108,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 s.pressed = ""
                 if was == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, true)) }
+                } else if was == SMALL_SCALE {
+                    if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, true)) }
                 } else if on == was { s.press(net, on, mut asked) }
             }
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
@@ -1150,14 +1229,35 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             if std.mem.take(mut s.server_confirm) is .Some(addr) { asked.push(.SetCompanion(addr, true)) }
             true
         }
+        "toggle-topmost" => {
+            let next = !s.data.always_on_top
+            s.data.always_on_top = next
+            asked.push(.SetAlwaysOnTop(next))
+            true
+        }
+        "toggle-click-through" => {
+            let next = !s.data.click_through
+            s.data.click_through = next
+            asked.push(.SetClickThrough(next))
+            true
+        }
+        "hide-rika" => {
+            if s.cancel_recording() { asked.push(.RecordingKey(false)) }
+            asked.push(.Hide)
+            true
+        }
         "settings-reset" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             s.key_feedback = .None
             s.awaiting_key_seq = true
             s.seen_key_seq = s.data.key_seq
             s.data.talk_key = rika.config.DEFAULT_TALK_KEY
+            s.data.always_on_top = rika.config.DEFAULT_ALWAYS_ON_TOP
+            s.data.click_through = rika.config.DEFAULT_CLICK_THROUGH
             s.server_error = .None
             asked.push(.SetTalkKey(rika.config.DEFAULT_TALK_KEY))
+            asked.push(.SetAlwaysOnTop(rika.config.DEFAULT_ALWAYS_ON_TOP))
+            asked.push(.SetClickThrough(rika.config.DEFAULT_CLICK_THROUGH))
             asked.push(.SetCompanion(rika.config.DEFAULT_COMPANION, false))
             true
         }
@@ -1172,6 +1272,7 @@ pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mu
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
         "size" => { if rika.config.Mode.read(what[5..]) is .Some(mode) { asked.push(.Size(mode)) } }
+        "small-scale-reset" => asked.push(.SmallScale(1.0, true))
         "close" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             asked.push(.Close)
@@ -1283,6 +1384,61 @@ test "pressing remove emits Ask.Remove with character stem" {
     s.press(net, "remove:neve-2", mut asked)
     assert asked.len() == 1
     let ok = match asked[0] { .Remove(stem) => stem == "neve-2", _ => false }
+    assert ok
+    rika.companion.Link.release(move net)
+}
+
+test "trick_section disables tricks and offers switch to small mode in Medium and Big modes" {
+    let chars: Vec<rika.characters.Character> = [
+        rika.characters.Character { stem: "neve", name: "Neve", own: "neve.vrm", path: "neve.vrm", bundled: true },
+    ]
+    for mode in [rika.config.Mode.Medium, rika.config.Mode.Big] {
+        let s = CardState { choosing_trick: false }
+        s.show(CardData { size: mode, characters: chars.clone(), character: "neve" })
+        let collapsed = trick_section(s)
+        let collapsed_texts: Vec<str> = []
+        collect_texts(collapsed, mut collapsed_texts)
+        assert collapsed_texts.contains("Só no modo Pequena")
+        assert !collapsed_texts.contains("no modo médio")
+        assert !collapsed_texts.contains("no modo grande")
+
+        s.choosing_trick = true
+        let expanded = trick_section(s)
+        let presses: Vec<str> = []
+        let texts: Vec<str> = []
+        collect_presses(expanded, mut presses)
+        collect_texts(expanded, mut texts)
+        assert texts.contains("Só no modo Pequena")
+        assert texts.contains("Truques precisam do modo Pequena.")
+        assert texts.contains("Mudar para Pequena")
+        assert texts.contains("Subir")
+        assert texts.contains("Castelo")
+        assert presses.contains("size:small")
+        for p in presses { assert !p.starts_with("trick:") }
+    }
+
+    let small = CardState { choosing_trick: true }
+    small.show(CardData { size: .Small, characters: chars, character: "neve" })
+    let small_tree = trick_section(small)
+    let small_presses: Vec<str> = []
+    let small_texts: Vec<str> = []
+    collect_presses(small_tree, mut small_presses)
+    collect_texts(small_tree, mut small_texts)
+    assert small_texts.contains("12 disponíveis")
+    assert !small_texts.contains("Truques precisam do modo Pequena.")
+    assert !small_presses.contains("size:small")
+    let trick_count: u64 = 0
+    for p in small_presses { if p.starts_with("trick:") { trick_count += 1 } }
+    assert trick_count == 12
+}
+
+test "pressing size:small emits Ask.Size(.Small)" {
+    let s = CardState {}
+    let net = rika.companion.Link.new()
+    let asked: Vec<Ask> = []
+    s.press(net, "size:small", mut asked)
+    assert asked.len() == 1
+    let ok = match asked[0] { .Size(m) => m == .Small, _ => false }
     assert ok
     rika.companion.Link.release(move net)
 }

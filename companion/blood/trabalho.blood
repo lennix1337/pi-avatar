@@ -244,10 +244,15 @@ pub fn S.work_context(mut s: S, a: App) -> Vec<str> needs { World } {
     if s.work.proposal is .Some(p) { if p.turn == s.work.turn { out.push("você propôs ${p.action} \"${p.item.text("what")}\"${if p.text.is_empty() { "" } else { " com: ${p.text}" }}; se ele confirmar agora, comece com [confirmar]") } }
     out
 }
-/// Only the pet opens addresses; the panel ignores `open`, even when it is the last one he used.
+/// The pet opens it in the PC's browser. A screen of the panel (the ports of `DESTE_PAINEL` in web/src/rika.js) opens
+/// in the panel he is looking at; without a pet, whatever body there is gets the address.
 pub fn S.open_url(mut s: S, url: str) needs { World } {
+    let home = if s.peer(s.bodies.home) is .Some(_) { s.bodies.home } else { 0 }
+    let panel_screen = url.contains(":8723/") || url.contains(":8725/")
+    let here = if s.peer(home) is .Some(i) { panel_screen && s.bodies.all[i].kind == "painel" } else { false }
     let pet = s.latest({ b => b.kind == "pet" }) ?? 0
-    if pet != 0 { s.send_to(pet, obj([("t", js("open")), ("url", js(url))])) }
+    let target = if here || (pet == 0 && home != 0) { home } else if pet != 0 { pet } else { s.latest({ _ => true }) ?? 0 }
+    if target != 0 { s.send_to(target, obj([("t", js("open")), ("url", js(url))])) }
 }
 
 // --- commands his speech sets off
