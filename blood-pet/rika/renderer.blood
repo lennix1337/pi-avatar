@@ -1,5 +1,5 @@
 /// Draws her:
-/// - 2x supersampling + 4x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
+/// - 2x supersampling + 2x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
 /// - Linear-light sRGB mipmaps + 8x anisotropic filtering for crisp HD textures
 /// - Pictures laid over her for speech bubbles & sparkles
 /// - Live pose-aware `AvatarHitMask` publication for per-avatar click-through (zero GPU readback)
@@ -283,7 +283,7 @@ pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
     r.put_down()
     rika.Host.body_drop(r.body.body)
     r.body = Dressed {}
-    let _ = rika.Host.target(0, 0)
+    let _ = rika.Host.target(0, 0, 0)
     let _ = rika.Host.strip(0, 0)
     r.out_size = (0, 0)
     r.strip = (0, 0)
@@ -298,7 +298,7 @@ priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool, more: bool
     // In strides: what grows a little will grow more. A change of size asks for all of it at once.
     r.out_size = if exact || fresh { size } else if !more { (std.num.max(w, size.0), std.num.max(h, size.1)) } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
     let k: u32 = if r.supersampled() { 2 } else { 1 }
-    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k)
+    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k, if k == 2 { 1 } else { 0 })
 }
 /// 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
 /// width (the big mode over about 55% of a 1440p screen) the pixels are small enough.
