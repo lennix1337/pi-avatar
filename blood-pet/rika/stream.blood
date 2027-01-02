@@ -193,6 +193,7 @@ pub struct Stream {
     priv tall: f32
     priv size: f32
     priv stands: f32
+    priv small_scale: f32
     /// What is left of the way from where she was in the size before, in pixels, and how much of it, 1 to 0.
     priv slide: (f32, f32)
     priv slid: f32
@@ -249,6 +250,7 @@ pub fn Stream.new(stage: rika.config.Stage, figure: Figure) -> Stream {
         tall: one_if(stage.mode is .Medium)
         size: stage.size
         stands: stage.stands
+        small_scale: std.f32.clamp(stage.small_scale, rika.config.SMALL_SCALES.0, rika.config.SMALL_SCALES.1)
         slide: (0.0, 0.0)
         slid: 0.0
         presence: 0.0
@@ -290,8 +292,10 @@ pub fn Stream.halfway(mut s: Stream, blend: f32) { s.blend = blend }
 /// Between two modes.
 pub fn Stream.switching(s: Stream) -> bool { (s.blend > 0.0 && s.blend < 1.0) || (s.blend < 1.0 && s.tall > 0.0 && s.tall < 1.0) }
 
+pub fn Stream.small_scale_now(s: Stream) -> f32 { s.small_scale }
+
 pub fn Stream.moving(s: Stream) -> bool {
-    s.switching() || s.slid > 0.0 || (s.size - s.stage.size).abs() > 0.001 || (s.stands - s.stage.stands).abs() > 0.001 || s.presence < 1.0 || (s.shrink - 1.0).abs() > 0.01
+    s.switching() || s.slid > 0.0 || (s.size - s.stage.size).abs() > 0.001 || (s.stands - s.stage.stands).abs() > 0.001 || (s.small_scale - s.stage.small_scale).abs() > 0.001 || s.presence < 1.0 || (s.shrink - 1.0).abs() > 0.01
 }
 
 /// Nothing of her is left to draw.
@@ -312,9 +316,9 @@ pub fn Stream.slide_from(mut s: Stream, by: (f32, f32)) {
     s.slid = 1.0
 }
 
-/// The scale her window and her steps are measured in: the screen's, or as much larger as she stands in the medium size.
+/// The scale her window and her steps are measured in: the screen's (scaled in small mode), or as much larger as she stands in the medium size.
 pub fn Stream.her_scale(s: Stream, work: rika.Rect, dpi: f64) -> f64 {
-    if !(s.stage.mode is .Medium) { return dpi }
+    if !(s.stage.mode is .Medium) { return dpi * s.small_scale.to_f64() }
     (s.stage.stands * work.height.to_f32() / s.figure.stature * SMALL_HEIGHT / HEIGHT).to_f64()
 }
 
@@ -333,14 +337,20 @@ priv fn Stream.big_anchor(s: Stream, screen: Screen) -> (f32, f32) {
     (across.to_f32(), down.to_f32())
 }
 
-/// The wheel over her, in the big and in the medium size.
+/// The wheel over her, in all three sizes.
 pub fn Stream.resize(mut s: Stream, notches: f32) {
-    if s.stage.mode is .Medium {
-        s.stage.stands = std.f32.clamp(s.stage.stands + notches * 0.025, rika.config.STANDS.0, rika.config.STANDS.1)
-    } else {
-        s.stage.size = std.f32.clamp(s.stage.size + notches * 0.025, rika.config.SIZES.0, rika.config.SIZES.1)
+    match s.stage.mode {
+        .Small => s.stage.small_scale = std.f32.clamp(s.stage.small_scale + notches * 0.05, rika.config.SMALL_SCALES.0, rika.config.SMALL_SCALES.1)
+        .Medium => s.stage.stands = std.f32.clamp(s.stage.stands + notches * 0.025, rika.config.STANDS.0, rika.config.STANDS.1)
+        .Big => s.stage.size = std.f32.clamp(s.stage.size + notches * 0.025, rika.config.SIZES.0, rika.config.SIZES.1)
     }
     s.save_in = .Some(SAVE_DELAY_SEC)
+}
+
+/// Direct scale adjustment for the roaming small mode (e.g. from the companion card slider).
+pub fn Stream.set_small_scale(mut s: Stream, scale: f32, persist: bool) {
+    s.stage.small_scale = std.f32.clamp(scale, rika.config.SMALL_SCALES.0, rika.config.SMALL_SCALES.1)
+    s.save_in = .Some(if persist { 0.0 } else { SAVE_DELAY_SEC })
 }
 
 /// Large, so many pixels to one side of where he put her. It is not kept.
@@ -391,10 +401,10 @@ pub fn Stream.reach_beyond(mut s: Stream, beyond: [f32; 4]) { s.beyond = [beyond
 /// The canvas for a screen: the largest size with every arm open, less what would hang above the screen.
 pub fn Stream.canvas_size(s: Stream, screen_height: f32, scale: f32) -> (i32, i32) {
     let big = Lens.big(s.figure)
-    let small = HEIGHT * scale / SMALL_HEIGHT
+    let small = HEIGHT * scale * rika.config.SMALL_SCALES.1 / SMALL_HEIGHT
     let largest = std.f32.max(rika.config.SIZES.1 * screen_height / big.height, small)
     let whole = std.f32.max((s.figure.top - big.floor) * largest, (s.figure.top - Lens.small().floor) * small)
-    let height = std.f32.min(whole, screen_height + HEIGHT * scale * 0.03)
+    let height = std.f32.min(whole, screen_height + HEIGHT * scale * rika.config.SMALL_SCALES.1 * 0.03)
     (2 * std.f32.ceil(s.figure.half * largest).to_i32(), std.f32.ceil(height).to_i32())
 }
 
@@ -444,7 +454,7 @@ pub fn Stream.view(mut s: Stream, screen: Screen, feet: (f32, f32)) -> View {
     let near = Lens.small()
     let far = Lens.big(s.figure)
     let tall = screen.bounds.height.to_f32()
-    let ks = HEIGHT * scale / SMALL_HEIGHT
+    let ks = HEIGHT * scale * s.small_scale / SMALL_HEIGHT
     let kb = s.size * tall / far.height * s.shrink
     let goal = std.f32.max(s.stage.size, s.size) * tall / far.height
     let lens = near.mix(far, t)
@@ -464,7 +474,8 @@ pub fn Stream.view(mut s: Stream, screen: Screen, feet: (f32, f32)) -> View {
     let rest_of: f32 = 1.0 - t
     let beyond: [f32; 4] = [s.beyond[0] * rest_of, s.beyond[1] * rest_of, s.beyond[2] * rest_of, s.beyond[3] * rest_of]
     let now = area(s.figure, beyond, k, lens.floor)
-    let a = area(s.figure, beyond, ks, near.floor)
+    let small_goal = HEIGHT * scale * std.f32.max(s.small_scale, s.stage.small_scale) / SMALL_HEIGHT
+    let a = area(s.figure, beyond, small_goal, near.floor)
     let b = area(s.figure, beyond, goal, far.floor)
     let c = if u > 0.0 || s.stage.mode is .Medium { area(s.figure, beyond, std.f32.max(s.stands, s.stage.stands) * work / stature, near.floor) } else { a }
     let ends: (f32, f32) = if s.switching() { (std.f32.max(std.f32.max(a.0, b.0), c.0), std.f32.max(std.f32.max(a.1, b.1), c.1)) } else {
@@ -517,6 +528,8 @@ pub fn Stream.glide(mut s: Stream, dt: f32, screen: Screen) {
     s.slid = toward(s.slid, 0.0, dt / SWITCH_SEC)
     s.stands += (s.stage.stands - s.stands) * ease(dt, 14.0)
     if (s.stands - s.stage.stands).abs() < 0.001 { s.stands = s.stage.stands }
+    s.small_scale += (s.stage.small_scale - s.small_scale) * ease(dt, 14.0)
+    if (s.small_scale - s.stage.small_scale).abs() < 0.001 { s.small_scale = s.stage.small_scale }
     s.presence = toward(s.presence, one_if(!(s.leaving || s.away)), dt / FADE_SEC)
     s.size += (s.stage.size - s.size) * ease(dt, 14.0)
     if (s.size - s.stage.size).abs() < 0.001 { s.size = s.stage.size }

@@ -4,7 +4,8 @@
   "type": "module",
   "description": "O corpo da Rika no navegador: um módulo que o painel carrega.",
   "scripts": {
-    "build": "esbuild src/rika.js --bundle --minify --format=esm --target=es2022 --outfile=dist/rika.js && esbuild src/microfone.js --minify --outfile=dist/microfone.js"
+    "build": "esbuild src/rika.js --bundle --minify --format=esm --target=es2022 --outfile=dist/rika.js && esbuild src/microfone.js --minify --outfile=dist/microfone.js",
+    "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@pixiv/three-vrm": "3.7.0",

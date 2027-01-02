@@ -265,6 +265,18 @@ priv fn deliver(l: Link, voice: rika.audio.Link, move msg: rika.protocol.Incomin
 
 priv fn io_error_text(e: std.sys.IoError) -> str {
     match e.kind {
+        .TimedOut => "Tempo esgotado ao conectar ao companion.",
+        .Denied | .NotPermitted => "Conexão bloqueada pelo sistema ou firewall.",
+        .BrokenPipe | .UnexpectedEof => "A conexão com o companion foi interrompida.",
+        .NotFound => "Endereço do companion não encontrado.",
+        .Invalid => "Endereço do companion inválido.",
+        .WouldBlock => "O companion não respondeu a tempo.",
+        .Exists | .NotDir | .IsDir | .NotEmpty | .Other { .. } => "Não foi possível conectar ao companion.",
+    }
+}
+
+priv fn io_error_detail(e: std.sys.IoError) -> str {
+    match e.kind {
         .Other { code } => "${e.kind.message()} ($code)",
         _ => e.kind.message(),
     }
@@ -272,12 +284,12 @@ priv fn io_error_text(e: std.sys.IoError) -> str {
 
 priv fn dns_error_text(e: std.sys.DnsError) -> str {
     match e {
-        .InvalidHost { host } => "endereço inválido: $host",
-        .NotFound { host } => "host não encontrado: $host",
-        .TemporaryFailure { host } => "falha temporária de DNS: $host",
-        .ServerFailure { host } => "falha no servidor de DNS: $host",
-        .OutOfMemory { .. } => "falta de memória ao resolver DNS",
-        .Platform { host, code } => "erro de DNS para $host ($code)",
+        .InvalidHost { host } => "Endereço inválido: $host",
+        .NotFound { host } => "Servidor não encontrado: $host",
+        .TemporaryFailure { host } => "Falha temporária ao localizar o servidor: $host",
+        .ServerFailure { host } => "Falha ao localizar o servidor: $host",
+        .OutOfMemory { .. } => "Falta de memória ao localizar o servidor.",
+        .Platform { host, .. } => "Não foi possível localizar o servidor: $host",
     }
 }
 
@@ -286,15 +298,20 @@ priv fn set_error(l: Link, seen: u64, err: Option<str>) {
 }
 
 /// Where `addr` (`host:port`) is, every way there is to get there.
-priv fn places(addr: str) -> Result<Vec<std.sys.SocketAddr>, str> needs { std.sys.Dns } {
+priv fn places(addr: str) -> Result<Vec<std.sys.SocketAddr>, str> needs { std.sys.Dns, std.sys.Stdio } {
     try { return .Ok([std.sys.SocketAddr.parse(addr)?]) } catch { _ => {} }
-    let at = try { addr.rfind(":")? } catch { _ => return .Err("endereço inválido: $addr") }
-    let port = try { std.num.parse_u64(addr[at + 1..])? } catch { _ => return .Err("porta inválida em $addr") }
-    if port > 65_535 { return .Err("porta inválida em $addr") }
+    let at = try { addr.rfind(":")? } catch { _ => return .Err("Endereço inválido: $addr") }
+    let port = try { std.num.parse_u64(addr[at + 1..])? } catch { _ => return .Err("Porta inválida em $addr") }
+    if port > 65_535 { return .Err("Porta inválida em $addr") }
     let host = addr[..at].clone()
-    let ips = try { std.sys.Dns.resolve(host)? } catch { e => return .Err(dns_error_text(e)) }
-    let addrs = try { std.sys.SocketAddr.from_dns(ips, port.to_u16())? } catch { _ => return .Err("endereço inválido: $addr") }
-    if addrs.is_empty() { return .Err("nenhum endereço encontrado para $addr") }
+    let ips = try { std.sys.Dns.resolve(host)? } catch {
+        e => {
+            if e is .Platform { host, code } { std.sys.Stdio.eprintln("companion dns ($host): os error $code") }
+            return .Err(dns_error_text(e))
+        }
+    }
+    let addrs = try { std.sys.SocketAddr.from_dns(ips, port.to_u16())? } catch { _ => return .Err("Endereço inválido: $addr") }
+    if addrs.is_empty() { return .Err("Nenhum endereço encontrado para $addr") }
     .Ok(addrs)
 }
 
@@ -339,7 +356,9 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
                 std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: CONNECT_TIMEOUT_NS }))?
             } catch {
                 std.sys.IoError { kind, path } => {
-                    last_err = .Some(io_error_text(std.sys.IoError { kind, path }))
+                    let err = std.sys.IoError { kind, path }
+                    std.sys.Stdio.eprintln("companion connect ($target): ${io_error_detail(err)}")
+                    last_err = .Some(io_error_text(err))
                     continue
                 }
             }
@@ -362,8 +381,12 @@ priv fn run_core(l: Link, addr: str, lib: rika.motion.Library, audible: () -> bo
                 run_session(l, fd, lib, audible, on_msg, wake, seen)?
                 end_err = .Some("conexão encerrada pelo servidor")
             } catch {
-                std.sys.IoError { kind, path } => { end_err = .Some(io_error_text(std.sys.IoError { kind, path })) }
-                Gone {} => { end_err = .Some("conexão perdida") }
+                std.sys.IoError { kind, path } => {
+                    let err = std.sys.IoError { kind, path }
+                    std.sys.Stdio.eprintln("companion session ($target): ${io_error_detail(err)}")
+                    end_err = .Some(io_error_text(err))
+                }
+                Gone {} => { end_err = .Some("Conexão perdida.") }
             }
             std.sys.Net.close_quiet(move fd)
             l.on.store(false, .Release)
@@ -510,5 +533,39 @@ pub fn run_replay(l: Link, path: str, voice: rika.audio.Link, lib: rika.motion.L
         }
         deliver(l, voice, e.1.clone())
         wake()
+    }
+}
+
+test "io_error_text and dns_error_text return plain Portuguese without English IoKind or OS error codes" {
+    let kinds: Vec<std.sys.IoKind> = [
+        .NotFound, .Denied, .Exists, .NotDir, .IsDir, .Invalid,
+        .Other { code: 10061 }, .Other { code: -2004287484 },
+        .NotEmpty, .TimedOut, .BrokenPipe, .UnexpectedEof, .WouldBlock, .NotPermitted,
+    ]
+    for k in kinds {
+        let raw = k.message()
+        let msg = io_error_text(std.sys.IoError { kind: k, path: "" })
+        assert msg.len() > 0
+        assert msg != raw
+        assert !msg.contains("10061")
+        assert !msg.contains("-2004287484")
+        assert !msg.contains("(")
+        assert !msg.contains(")")
+    }
+
+    let dns_cases: Vec<std.sys.DnsError> = [
+        .InvalidHost { host: "bad host" },
+        .NotFound { host: "rika.local" },
+        .TemporaryFailure { host: "rika.local" },
+        .ServerFailure { host: "rika.local" },
+        .OutOfMemory { host: "rika.local" },
+        .Platform { host: "rika.local", code: 11001 },
+    ]
+    for d in dns_cases {
+        let msg = dns_error_text(d)
+        assert msg.len() > 0
+        assert !msg.contains("11001")
+        assert !msg.contains("(")
+        assert !msg.contains(")")
     }
 }

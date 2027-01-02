@@ -50,6 +50,27 @@ const char *const NO_DEVICE = "The requested audio device is not available. It m
 const char *const INVALIDATED = "The stream configuration is no longer valid and must be rebuilt.";
 const char *const UNSUPPORTED = "The requested stream configuration is not supported by the device.";
 
+const char *const MIC_ERR_NO_DEVICE = "O microfone selecionado não foi encontrado ou foi desconectado. Verifique a conexão e tente novamente.";
+const char *const MIC_ERR_INVALIDATED = "O microfone foi desconectado ou alterado. Tente novamente ou escolha outro dispositivo.";
+const char *const MIC_ERR_UNSUPPORTED = "O formato deste microfone não é compatível. Tente escolher outro dispositivo.";
+const char *const MIC_ERR_DENIED = "O acesso ao microfone foi bloqueado pelo Windows. Verifique as permissões de privacidade.";
+const char *const MIC_ERR_BUSY = "O microfone está sendo usado por outro aplicativo. Feche o outro programa ou escolha outro dispositivo.";
+const char *const MIC_ERR_GENERIC = "Não foi possível iniciar o microfone. Tente novamente ou escolha outro dispositivo.";
+
+struct Issue {
+    std::string tech;
+    std::string user;
+    bool empty() const { return tech.empty(); }
+};
+
+const char *mic_user_message(HRESULT h) {
+    if (h == AUDCLNT_E_DEVICE_INVALIDATED || h == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return MIC_ERR_NO_DEVICE;
+    if (h == AUDCLNT_E_UNSUPPORTED_FORMAT) return MIC_ERR_UNSUPPORTED;
+    if (h == E_ACCESSDENIED || h == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)) return MIC_ERR_DENIED;
+    if (h == AUDCLNT_E_DEVICE_IN_USE || h == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) return MIC_ERR_BUSY;
+    return MIC_ERR_GENERIC;
+}
+
 std::string sanitize_field(std::string s) {
     for (char &c : s) {
         if (c == '\t' || c == '\r' || c == '\n') c = ' ';
@@ -71,6 +92,7 @@ std::string why(const char *what, HRESULT h) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     return std::string(what) + ": " + s + " (os error " + std::to_string((long)h) + ")";
 }
+Issue issue_hr(const char *what, HRESULT h) { return {why(what, h), mic_user_message(h)}; }
 
 HRESULT devices(ComPtr<IMMDeviceEnumerator> &out) { return CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&out)); }
 ComPtr<IMMDevice> default_device(EDataFlow flow) {
@@ -219,7 +241,7 @@ struct Stream {
     uint32_t rate;
     std::wstring wanted_id;
     std::wstring pinned_id;
-    std::string error;
+    Issue error;
     std::atomic<bool> broken{false};
     HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr), sound = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr), opened = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -240,44 +262,44 @@ struct Stream {
         WaitForSingleObject(opened, INFINITE);
         return error.empty();
     }
-    void failed(const std::string &e) {
-        std::fprintf(stderr, "áudio: %s\n", e.c_str());
-        { std::lock_guard<std::mutex> hold(heard_lock); last_error = e; }
+    void failed(const Issue &e) {
+        std::fprintf(stderr, "áudio: %s\n", e.tech.c_str());
+        { std::lock_guard<std::mutex> hold(heard_lock); last_error = flow == eCapture ? e.user : e.tech; }
         broken = true;
         if (flow == eCapture) SetEvent(heard_event);
     }
 
-    std::string prepare() {
+    Issue prepare() {
         bool pinned = false;
         ComPtr<IMMDevice> dev = resolve_device(flow, wanted_id, pinned);
-        if (!dev) return NO_DEVICE;
+        if (!dev) return {NO_DEVICE, MIC_ERR_NO_DEVICE};
         pinned_id = pinned ? wanted_id : L"";
         HRESULT h = pinned ? dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client) : activate(flow, client);
-        if (FAILED(h)) return why("Failed to build audio client", h);
+        if (FAILED(h)) return issue_hr("Failed to build audio client", h);
         DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         if (flow == eRender) {
             // The stream runs at the rate of the sentence: Windows takes it to the one of the device.
             flags |= AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-            if (!rate) return UNSUPPORTED;
+            if (!rate) return {UNSUPPORTED, MIC_ERR_UNSUPPORTED};
         } else {
             WAVEFORMATEX *mix = nullptr;
             h = client->GetMixFormat(&mix);
-            if (FAILED(h)) return why("Failed to get mix format", h);
+            if (FAILED(h)) return issue_hr("Failed to get mix format", h);
             kind = kind_of(mix); channels = mix->nChannels; rate = mix->nSamplesPerSec;
             CoTaskMemFree(mix);
-            if (kind == Kind::Other || !channels || !rate) return UNSUPPORTED;
+            if (kind == Kind::Other || !channels || !rate) return {UNSUPPORTED, MIC_ERR_UNSUPPORTED};
         }
         WAVEFORMATEXTENSIBLE f = format(kind, channels, rate);
-        if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, &f.Format, nullptr))) return why("Failed to initialize audio client", h);
-        if (FAILED(h = client->SetEventHandle(sound))) return why("Failed to set event handle", h);
-        if (FAILED(h = client->GetBufferSize(&room))) return why("Failed to get buffer size", h);
+        if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, &f.Format, nullptr))) return issue_hr("Failed to initialize audio client", h);
+        if (FAILED(h = client->SetEventHandle(sound))) return issue_hr("Failed to set event handle", h);
+        if (FAILED(h = client->GetBufferSize(&room))) return issue_hr("Failed to get buffer size", h);
         h = flow == eRender ? client->GetService(IID_PPV_ARGS(&render)) : client->GetService(IID_PPV_ARGS(&capture));
-        if (FAILED(h)) return why(flow == eRender ? "Failed to get render client" : "Failed to get capture client", h);
-        if (FAILED(h = client->GetService(IID_PPV_ARGS(&clock)))) return why("Failed to get audio clock", h);
+        if (FAILED(h)) return issue_hr(flow == eRender ? "Failed to get render client" : "Failed to get capture client", h);
+        if (FAILED(h = client->GetService(IID_PPV_ARGS(&clock)))) return issue_hr("Failed to get audio clock", h);
         REFERENCE_TIME late = 0;
-        if (FAILED(h = client->GetStreamLatency(&late))) return why("Failed to get stream latency", h);
+        if (FAILED(h = client->GetStreamLatency(&late))) return issue_hr("Failed to get stream latency", h);
         latency = std::max<int64_t>(late, 0) * 100;
-        return "";
+        return {};
     }
 
     void serve() {
@@ -286,23 +308,23 @@ struct Stream {
         error = prepare();
         ComPtr<IMMDeviceEnumerator> all; ComPtr<Watch> watch = Microsoft::WRL::Make<Watch>(flow, pinned_id, changed);
         HRESULT h = S_OK;
-        if (error.empty() && (FAILED(h = devices(all)) || FAILED(h = all->RegisterEndpointNotificationCallback(watch.Get())))) error = why("Failed to watch the devices", h);
+        if (error.empty() && (FAILED(h = devices(all)) || FAILED(h = all->RegisterEndpointNotificationCallback(watch.Get())))) error = issue_hr("Failed to watch the devices", h);
         bool good = error.empty(), watched = good;
         SetEvent(opened);
         if (good) {
-            if (FAILED(h = client->Start())) { failed(why("Failed to start audio client", h)); good = false; }
-            if (good && flow == eRender && (FAILED(h = clock->GetFrequency(&frequency)) || !frequency)) { failed(why("Failed to get audio clock frequency", h)); good = false; }
+            if (FAILED(h = client->Start())) { failed(issue_hr("Failed to start audio client", h)); good = false; }
+            if (good && flow == eRender && (FAILED(h = clock->GetFrequency(&frequency)) || !frequency)) { failed(issue_hr("Failed to get audio clock frequency", h)); good = false; }
             HANDLE wait[] = {stop, sound, changed};
             while (good) {
                 DWORD at = WaitForMultipleObjects(3, wait, FALSE, INFINITE);
                 if (at == WAIT_OBJECT_0) break;
                 if (at == WAIT_OBJECT_0 + 2) {
                     bool still = !pinned_id.empty() ? (active_device_by_id(flow, pinned_id) != nullptr) : (default_device(flow) != nullptr);
-                    failed(still ? INVALIDATED : NO_DEVICE);
+                    failed(still ? Issue{INVALIDATED, MIC_ERR_INVALIDATED} : Issue{NO_DEVICE, MIC_ERR_NO_DEVICE});
                     break;
                 }
-                if (at != WAIT_OBJECT_0 + 1) { failed("Failed to wait for audio event"); break; }
-                std::string e = flow == eRender ? play() : hear();
+                if (at != WAIT_OBJECT_0 + 1) { failed({"Failed to wait for audio event", MIC_ERR_GENERIC}); break; }
+                Issue e = flow == eRender ? play() : hear();
                 if (!e.empty()) { failed(e); break; }
             }
             client->Stop();
@@ -313,18 +335,18 @@ struct Stream {
     }
 
     /// Fills what the speaker has room for, and learns when that will be heard.
-    std::string play() {
+    Issue play() {
         UINT32 waiting = 0;
         HRESULT h = client->GetCurrentPadding(&waiting);
-        if (FAILED(h)) return why("Failed to get current padding", h);
+        if (FAILED(h)) return issue_hr("Failed to get current padding", h);
         UINT32 frames = room - waiting;
-        if (!frames) return "";
+        if (!frames) return {};
         BYTE *to = nullptr;
-        if (FAILED(h = render->GetBuffer(frames, &to))) return why("Failed to get buffer", h);
+        if (FAILED(h = render->GetBuffer(frames, &to))) return issue_hr("Failed to get buffer", h);
         float *out = (float *)to;
         std::fill(out, out + frames, 0.0f);
         UINT64 position = 0, at = 0;
-        if (FAILED(h = clock->GetPosition(&position, &at))) return why("Failed to get clock position", h);
+        if (FAILED(h = clock->GetPosition(&position, &at))) return issue_hr("Failed to get clock position", h);
         // What was handed over and is not out yet comes first.
         auto ns = [](UINT64 n, UINT64 per_sec) { return (int64_t)(n / per_sec * 1'000'000'000 + n % per_sec * 1'000'000'000 / per_sec); };
         int64_t now = (int64_t)at * 100, buffered = std::max<int64_t>(ns(written, rate) - ns(position, frequency), 0);
@@ -342,9 +364,9 @@ struct Stream {
                 voice.pos += n;
             }
         }
-        if (FAILED(h = render->ReleaseBuffer(frames, 0))) return why("Failed to release buffer", h);
+        if (FAILED(h = render->ReleaseBuffer(frames, 0))) return issue_hr("Failed to release buffer", h);
         written += frames;
-        return "";
+        return {};
     }
 
     float sample(const BYTE *p, size_t i) const {
@@ -356,16 +378,16 @@ struct Stream {
         }
     }
     /// Mixes to mono and averages down to 16 kHz.
-    std::string hear() {
+    Issue hear() {
         for (;;) {
             UINT32 frames = 0;
             HRESULT h = capture->GetNextPacketSize(&frames);
-            if (FAILED(h)) return why("Failed to get packet", h);
-            if (!frames) return "";
+            if (FAILED(h)) return issue_hr("Failed to get packet", h);
+            if (!frames) return {};
             BYTE *p = nullptr; DWORD flags = 0;
             h = capture->GetBuffer(&p, &frames, &flags, nullptr, nullptr);
             if (h == AUDCLNT_S_BUFFER_EMPTY) continue;
-            if (FAILED(h)) return why("Failed to get buffer", h);
+            if (FAILED(h)) return issue_hr("Failed to get buffer", h);
             for (size_t i = 0; i < frames; i++) {
                 float mono = 0;
                 for (WORD c = 0; c < channels; c++) mono += sample(p, i * channels + c);
@@ -383,7 +405,7 @@ struct Stream {
                     SetEvent(heard_event);
                 }
             }
-            if (FAILED(h = capture->ReleaseBuffer(frames))) return why("Failed to release capture buffer", h);
+            if (FAILED(h = capture->ReleaseBuffer(frames))) return issue_hr("Failed to release capture buffer", h);
         }
     }
 };
@@ -395,7 +417,8 @@ int32_t open(Stream *&slot, EDataFlow flow, uint32_t rate, std::wstring id) {
     delete slot;
     slot = new Stream(flow, rate, std::move(id));
     if (slot->open()) return 1;
-    { std::lock_guard<std::mutex> hold(heard_lock); last_error = slot->error; }
+    std::fprintf(stderr, "áudio: %s\n", slot->error.tech.c_str());
+    { std::lock_guard<std::mutex> hold(heard_lock); last_error = flow == eCapture ? slot->error.user : slot->error.tech; }
     delete slot;
     slot = nullptr;
     return 0;

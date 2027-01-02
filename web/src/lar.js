@@ -33,6 +33,8 @@ export function criarLar({ palco, tela, calmo, livre }) {
     },
     /** O cursor ou o dedo em `x`, `y` da tela dela (de -1 a 1): a lembrança que está ali. Com ele em cima dela, ela não sai da frente. */
     apontar(x, y) { const quem = quarto?.apontar(x, y); if (!quem && !morada?.longe) tocou = performance.now(); return quem; },
+    /** Lista somente leitura das lembranças visíveis no quarto. */
+    listar() { return quarto?.listar() ?? []; },
     /** Para a bancada. */
     get morada() { return morada; },
   };
