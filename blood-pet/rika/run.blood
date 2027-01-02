@@ -155,12 +155,13 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let placed = s.view.canvas
 
         // What he does with the mouse on her.
-        while rika.next_event() is .Some(e) { mouse(mut s, w, window, e, mut over_sheet) }
+        while rika.next_event() is .Some(e) { mouse(mut s, w, window, e, mut over_sheet, tray) }
         let quit = false
         if tray is .Some(icon) {
             while icon.event() is .Some(e) {
-                match e {
-                    .Activate => if s.hidden { set_hidden(mut s, false) }
+                match tray_action(e) {
+                    // A click on the icon brings a hidden Rika back before it does anything else.
+                    .ToggleCard => if s.hidden { set_hidden(mut s, false) } else { s.toggle_card() }
                     .Menu(id) => { quit = menu(mut s, w, id) || quit }
                 }
             }
@@ -263,6 +264,47 @@ fn open(s: rika.live.State, url: str) needs { rika.tray.Sys, std.sys.Stdio } {
     if s.test_instance { std.sys.Stdio.eprintln("open $url") } else { let _ = rika.tray.open_url(url) }
 }
 
+/// Result of handling a single `TrayEvent` in the main loop.
+@derive(Eq)
+pub enum TrayAction {
+    ToggleCard
+    Menu(str)
+}
+
+/// Decides what the main loop should do for a `TrayEvent`.
+pub fn tray_action(e: rika.tray.TrayEvent) -> TrayAction {
+    match e {
+        .Activate => .ToggleCard
+        .Menu(id) => .Menu(id.clone())
+    }
+}
+
+/// Result of handling an `EV_RCLICK` on the avatar window.
+@derive(Copy, Eq)
+pub enum RClickAction {
+    Ignore
+    PopupMenu
+    OpenSettings
+}
+
+/// Decides what a right-click at desktop pixel `(sx, sy)` should do.
+pub fn rclick_action(sx: i32, sy: i32, drag_active: bool, has_tray: bool, view: rika.stream.View, mask: rika.hit_mask.AvatarHitMask) -> RClickAction {
+    if drag_active { return .Ignore }
+    let (rx, ry, rw, rh) = view.region()
+    if rw <= 0.0 || rh <= 0.0 { return .Ignore }
+    let nx = ((sx - view.canvas.x).to_f32() - rx) / rw
+    let ny = ((sy - view.canvas.y).to_f32() - ry) / rh
+    if mask.hit_zone(nx, ny) is .None { return .Ignore }
+    if has_tray { .PopupMenu } else { .OpenSettings }
+}
+
+fn open_settings(mut s: rika.live.State) {
+    s.card_click = .None
+    s.card_open = true
+    s.card_open_settings = true
+    s.card_toggled = .Some(std.perf.now_ns())
+}
+
 fn set_hidden(mut s: rika.live.State, hidden: bool) needs { rika.Host } {
     if s.hidden == hidden { return }
     s.hidden = hidden
@@ -316,12 +358,7 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
             s.touches = !s.touches
             rika.config.save_touches(s.touches)
         }
-        "settings" => {
-            s.card_click = .None
-            s.card_open = true
-            s.card_open_settings = true
-            s.card_toggled = .Some(std.perf.now_ns())
-        }
+        "settings" => open_settings(mut s)
         "mute" => {
             rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
             let _ = w.chores.try_send(.SaveVoiceAudio(rika.audio.persisted_volume(w.voice), rika.audio.muted(w.voice)))
@@ -335,10 +372,17 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
     false
 }
 
-fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEvent, mut over_sheet: bool) needs { std.sys.Host, rika.All } {
+fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEvent, mut over_sheet: bool, tray: Option<rika.tray.Tray>) needs { std.sys.Host, rika.All } {
     let (x, y) = (e.sx, e.sy)
     let (px, py) = (x.to_f32(), y.to_f32())
     match e.kind {
+        rika.EV_RCLICK => {
+            match rclick_action(x, y, s.drag_active, tray is .Some(_), s.view, s.mask) {
+                .Ignore => {}
+                .PopupMenu => { if tray is .Some(icon) { icon.popup() } }
+                .OpenSettings => open_settings(mut s)
+            }
+        }
         rika.EV_HOVER => rika.parcel.sees_file(mut s, e.data != 0)
         rika.EV_FILES => {
             let files = rika.dropped_files()
@@ -444,6 +488,7 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
 }
 
 fn notice_text(why: str) -> str {
+    if why == "no modo médio" || why == "no modo grande" { return "Truques funcionam apenas no modo Pequena." }
     if why.is_empty() { return "" }
     let c = why.byte(0)
     if c >= 'a' && c <= 'z' { "${std.text.from_scalar((c - 32).to_u32())}${why[1..]}" } else { why.clone() }
@@ -473,6 +518,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
         s.card.mic_level = if (mode is .Connected) && card.audio_open { std.f32.round(rika.audio.level(w.voice) * 50.0) / 50.0 } else { 0.0 }
     }
     s.card.size = s.mode()
+    s.card.small_scale = s.stream.stage.small_scale
     s.card.outfit = s.wardrobe.selected()
     s.card.blood = s.pet.ice().blood
     s.card.always_on_top = s.always_on_top
@@ -534,6 +580,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             .Add => { if rika.tray.open_file(window, "Escolha um personagem", "Personagem VRM", "vrm") is .Err(e) { s.notice("Não consegui abrir a janela de arquivos: $e.") } }
             .Folder => { if rika.characters.folder() is .Some(dir) { let _ = rika.ui.Paint.folder(std.bytes.of_str(dir)) } }
             .Size(mode) => s.set_mode(mode)
+            .SmallScale(scale, persist) => s.set_small_scale(scale, persist)
             .Mic => if rika.companion.mode(w.net) is .Connected { rika.audio.toggle_mic(w.voice) }
             .Mute => {
                 rika.audio.set_muted(w.voice, w.net, !rika.audio.muted(w.voice))
@@ -652,7 +699,7 @@ pub fn first_character(root: str, poses: rika.poses.PoseMap, lib: rika.motion.Li
 pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live.Wires) needs { std.sys.Host, std.tasks.Tasks, rika.All } {
     if !c.test_instance { rika.characters.cleanup_staged() }
     let .Some(first) = move first_character(root, poses.poses, w.lib) else {
-        rika.win32.fatal_error("no character to show in models/")
+        rika.win32.fatal_error("Nenhum personagem encontrado na pasta models/. Adicione um arquivo .vrm e abra a Rika novamente.")
         return
     }
     let (who, model, figure) = move first
@@ -666,7 +713,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     let at = s.view.canvas
     s.last_canvas = .Some(at)
     if rika.Host.open(at.x, at.y, at.width, at.height, 0) == 0 {
-        rika.win32.fatal_error("no window")
+        rika.win32.fatal_error("Não foi possível abrir a janela da Rika. Reinicie o aplicativo ou verifique o driver de vídeo.")
         return
     }
     rika.win32.apply_tool_window_style(rika.Host.window())

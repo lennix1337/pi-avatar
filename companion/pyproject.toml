@@ -28,6 +28,7 @@ remote = ["numpy", "scipy", "soundfile", "onnxruntime", "onnx-asr", "supertonic"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+voice-logic = ["numpy", "scipy", "soundfile"]
 
 [build-system]
 requires = ["hatchling"]
