@@ -61,10 +61,10 @@ priv fn VrmModel.local_turn(m: VrmModel, r: HumanoidBoneRig, turn: rika.Q) -> ri
     r.under.mul(q).mul(r.over).mul(r.rest).unit()
 }
 
-/// Only an arm that hangs opens; a raised one stays as it is.
-priv fn VrmModel.open_arm(m: VrmModel, turn: rika.Q, side: f32, placed: f32) -> rika.Q {
+/// Only an arm that hangs opens, by `open` radians; a raised one stays as it is.
+pub fn opened(turn: rika.Q, side: f32, open: f32, placed: f32) -> rika.Q {
     let hangs = std.f32.clamp((-turn.turn(rika.v3(side, 0.0, 0.0)).y - 0.72) / 0.2, 0.0, 1.0) * (1.0 - placed)
-    rika.Q.rz(side * m.arms_open * hangs).mul(turn)
+    rika.Q.rz(side * open * hangs).mul(turn)
 }
 
 priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about: rika.Q, hips: u32, shift: rika.V3) {
@@ -179,8 +179,8 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
             let turn = c.turns[i]
             // Without that bone, the one below does its part.
             if i == CHEST && no_upper_chest && c.has[UPPER_CHEST] { turn = turn.mul(c.turns[UPPER_CHEST]) }
-            if i == LEFT_ARM { turn = m.open_arm(turn, 1.0, c.placed[0]) }
-            if i == RIGHT_ARM { turn = m.open_arm(turn, -1.0, c.placed[1]) }
+            if i == LEFT_ARM { turn = opened(turn, 1.0, m.arms_open, c.placed[0]) }
+            if i == RIGHT_ARM { turn = opened(turn, -1.0, m.arms_open, c.placed[1]) }
             s.local[r.node.to_u64()] = m.local_turn(r, turn)
             if i == LEFT_LEG || i == RIGHT_LEG {
                 let down = turn.turn(rika.v3(0.0, -1.0, 0.0))
@@ -275,7 +275,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
         // In her own size, as she was measured.
         let ledge = if live.ledge is .Some(l) { Option<rika.stream.Ledge>.Some(rika.stream.Ledge { high: (l.high - live.root_bob_y - m.fit.1) / m.fit.0, ..l }) } else { Option<rika.stream.Ledge>.None }
         out.weight.balance(mut pose, live.root_yaw)
-        m.body.settle(mut pose, mut out.yields, dt, ledge)
+        m.body.settle(mut pose, mut out.yields, dt, ledge, m.arms_open)
         m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
     } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
     if live.tilt != 0.0 {
@@ -912,9 +912,10 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             clip.at(std.f32.rem_euclid(k.to_f32() / 60.0, clip.seconds), mut f)
             pose.turns = f.turns
             pose.hips = f.hips
+            pose.placed = [0.0; 2]
             let t1 = std.perf.now_ns()
             out.weight.balance(mut pose, 0.0)
-            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None)
+            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None, m.arms_open)
             let t2 = std.perf.now_ns()
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
             let t3 = std.perf.now_ns()

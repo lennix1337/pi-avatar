@@ -847,12 +847,18 @@ priv fn Shape.elbow_out(b: Shape, c: Core, a: Arm, side: u64) -> f32 {
 }
 
 /// Both arms where a body lets them be. `free`: how much each hand is hers to move; one that holds something stays.
-/// `ledge`: what is before her to lean on.
-pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Option<rika.stream.Ledge>) {
+/// `ledge`: what is before her to lean on. `open`: how much further out her hanging arms are drawn; they are left that way, and placed, so a pose is settled once.
+pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Option<rika.stream.Ledge>, open: f32) {
     if !b.has { return }
     b.crouch(mut p)
     let (top, rises) = (-9.0f32, 0.0f32)
     if ledge is .Some(l) { top = b.lean_on(mut p, mut y, dt, l.high, l.how); rises = l.rises } else { y.rests = [0.0; 2] }
+    // She is measured as she is drawn: what keeps her arms out of her has to see them where they are.
+    let placed = p.placed
+    for side in 0..2u64 {
+        p.turns[ARMS[side]] = rika.vrm.opened(p.turns[ARMS[side]], side_of(side).x, open, placed[side])
+        p.placed[side] = 1.0
+    }
     let c = b.core(p)
     let chest = c.turns[3]
     // She gives way in a moment, never at once: a pose that touches her for an instant does not throw the arm.
@@ -950,7 +956,7 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
     for side in 0..2u64 {
         y.hand[side] = y.hand[side].lerp(back.turn(now[side].wrist.sub(was[side].wrist)), k)
         y.elbow[side] = y.elbow[side].lerp(back.turn(now[side].elbow.sub(was[side].elbow)), k)
-        let mine = 1.0 - p.placed[side]
+        let mine = 1.0 - placed[side]
         let done = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
         // On the ledge her elbow has its place.
         y.swivel[side] += (b.elbow_out(c, done, side) * loose[side] - y.swivel[side]) * k
@@ -1232,7 +1238,8 @@ pub fn Shape.check(b: Shape, m: rika.vrm.VrmModel, name: str, solid: bool, clip:
         clip.at(t, mut f)
         pose.turns = f.turns
         pose.hips = f.hips
-        if solid { b.settle(mut pose, mut give, 1.0 / 60.0, .None) }
+        pose.placed = [0.0; 2]
+        if solid { b.settle(mut pose, mut give, 1.0 / 60.0, .None, m.arms_open) }
         m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
         let arm = [joints(m, s, 0, b.hand), joints(m, s, 1, b.hand)]
         let bend: [f32; 2] = [0.0, 0.0]
@@ -1335,7 +1342,8 @@ pub fn check_hair(root: str, file: str, only: [str], lib: rika.motion.Library) n
             clip.at(k.to_f32() / 60.0, mut f)
             pose.turns = f.turns
             pose.hips = f.hips
-            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None)
+            pose.placed = [0.0; 2]
+            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None, m.arms_open)
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
             let hips = m.bones[HIPS].node.to_u64()
             let stands = m.body.stand(m, s)
@@ -1434,7 +1442,8 @@ pub fn check_sleeves(root: str, file: str, only: [str], lib: rika.motion.Library
             clip.at(k.to_f32() / 60.0, mut f)
             pose.turns = f.turns
             pose.hips = f.hips
-            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None)
+            pose.placed = [0.0; 2]
+            m.body.settle(mut pose, mut give, 1.0 / 60.0, .None, m.arms_open)
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut s)
             let hips = m.bones[HIPS].node.to_u64()
             let stands = m.body.stand(m, s)
