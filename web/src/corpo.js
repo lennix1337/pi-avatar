@@ -102,7 +102,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   /** Puts the body in the room spot where she is, and the window light on her. */
   function situar(sobe) {
     const { x, y, z, vira, longe } = casa, s = vrm.scene; s.position.set(x, (sobe - 1) * FUNDO + y, z); s.rotation.y = vrm.meta.metaVersion === '0' ? PI + vira : vira;
-    // Back there she looks smaller and more whole: the drawing bar fades out lower down.
+    // Back there she looks smaller and more whole: the bottom edge of the drawing fades out lower down.
     if (longe > 0.5 !== fundo) { fundo = !fundo; tela.style.maskImage = fundo && tela.dataset.orbe ? 'linear-gradient(#000 66%, transparent 84%)' : ''; }
   }
 
@@ -157,7 +157,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
     // To blink one eye only, the other stays open, no matter how happy she is. Smile, joy, blink and gesture each close the whole eye: together, never more than that, or the eyelid would keep going down the cheek.
     const riso = min(1, cara.expr[0] * (fala > 0.05 ? 0.55 : 0.8)), alegre = limitar((cara.shapes.EYE_Joy ?? 0) * (1 - abs(esquerdo - direito)), 1 - riso), alegreE = limitar((cara.shapes.EYE_Joy_L ?? 0) * (1 - abs(esquerdo - direito)), 1 - riso - alegre);
     const palpebra = limitar(max(cara.lids, piscar < 0 ? sin((-piscar / 0.16) * PI) : 0) * (1 - max(esquerdo, direito)), 1 - riso - alegre - alegreE), ambos = riso + alegre + palpebra, fechaE = limitar(esquerdo, 1 - ambos - alegreE), fechaD = limitar(direito, 1 - ambos), aberto = 1 - min(1, ambos + min(alegreE + fechaE, fechaD));
-    // The eyebrow rises on the strong syllable, less when the face is closed.
+    // The eyebrow rises on the strong syllable, except when the face is stern.
     const sobrancelha = quieto ? 0 : min(0.4, enfase * 0.9) * (1 - min(1, cara.shapes.BRW_Angry * 1.4)), cede = 1 - 0.8 * min(1, fala * 1.4 + aberta + redonda); for (const t of TRACOS) for (const [malha, i] of tracos[t] ?? []) malha.morphTargetInfluences[i] = t === 'BRW_Surprised' ? cara.shapes[t] + sobrancelha : t === 'BRW_Angry' || t === 'EYE_Angry' ? cara.shapes[t] * (1 - 0.7 * curvada) : t === 'BRW_Sorrow' ? max(cara.shapes[t], 0.9 * curvada) : t === 'EYE_Sorrow' ? max(cara.shapes[t], 1.6 * curvada) * aberto : t === 'EYE_Joy' ? alegre : t === 'EYE_Joy_L' ? alegreE : cara.shapes[t] * (t.startsWith('MTH') ? cede : t.startsWith('EYE') && t !== 'EYE_Small' ? aberto : 1);
     rosto.setValue('blink', palpebra); rosto.setValue('blinkLeft', fechaE); rosto.setValue('blinkRight', fechaD);
     // A strong face takes the place of all that.
