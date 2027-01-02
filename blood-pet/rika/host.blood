@@ -39,6 +39,7 @@ pub shareable extern service Host {
     fn window() -> u64 = "rk_window"
     fn place(x: i32, y: i32, w: i32, h: i32) -> i32 = "rk_place"
     fn visible(on: u32) -> i32 = "rk_visible"
+    fn topmost(on: u32) -> i32 = "rk_topmost"
     /// See `click_through`.
     fn through(on: u32) -> i32 = "rk_through"
     /// Sleeps so many nanoseconds, or until something comes. 0: she has to leave; 1: the time is up; 2: events, or `wake`.
@@ -58,6 +59,8 @@ pub shareable extern service Host {
     fn break_device() = "rk_break"
     fn settle() = "rk_settle"
 
+    fn upload_begin() -> i32 = "rk_upload_begin"
+    fn upload_end() -> i32 = "rk_upload_end"
     fn picture(w: u32, h: u32, levels: u32, blocks: [u8]) -> u64 = "rk_picture"
     fn picture_keep(picture: u64) = "rk_picture_keep"
     fn picture_drop(picture: u64) = "rk_picture_drop"
@@ -66,7 +69,7 @@ pub shareable extern service Host {
     fn part(body: u64, vertices: [rika.vrm.VrmVertex], indices: [u32], skin: u32, look: u32, moves: u32) -> i32 = "rk_part"
     fn body_drop(body: u64) = "rk_body_drop"
 
-    fn target(w: u32, h: u32) -> i32 = "rk_target"
+    fn target(w: u32, h: u32, twice: u32) -> i32 = "rk_target"
     fn strip(w: u32, h: u32) -> i32 = "rk_strip"
     /// Keeps a picture to lay over her: `w * h * 4` bytes of blue, green, red and alpha, already multiplied by it. Up to 32 of them. 0 by 0 gives it back.
     fn overlay(slot: u32, w: u32, h: u32, pixels: [u8]) -> i32 = "rk_overlay"
@@ -84,6 +87,9 @@ pub shareable extern service Host {
 
 /// Clicks go to what is behind her, or to her. Says whether it did.
 pub fn click_through(on: bool) -> bool needs { Host } { Host.through(if on { 1 } else { 0 }) != 0 }
+
+/// Keeps her window above other windows, or lets other windows cover her. Says whether it did.
+pub fn topmost(on: bool) -> bool needs { Host } { Host.topmost(if on { 1 } else { 0 }) != 0 }
 
 pub fn next_event() -> Option<HostEvent> needs { Host } {
     let e = HostEvent {}
