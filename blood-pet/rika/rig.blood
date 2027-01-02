@@ -61,10 +61,10 @@ priv fn VrmModel.local_turn(m: VrmModel, r: HumanoidBoneRig, turn: rika.Q) -> ri
     r.under.mul(q).mul(r.over).mul(r.rest).unit()
 }
 
-/// Only an arm that hangs opens; a raised one stays as it is.
-priv fn VrmModel.open_arm(m: VrmModel, turn: rika.Q, side: f32, placed: f32) -> rika.Q {
+/// Only an arm that hangs opens, by `open` radians; a raised one stays as it is.
+pub fn opened(turn: rika.Q, side: f32, open: f32, placed: f32) -> rika.Q {
     let hangs = std.f32.clamp((-turn.turn(rika.v3(side, 0.0, 0.0)).y - 0.72) / 0.2, 0.0, 1.0) * (1.0 - placed)
-    rika.Q.rz(side * m.arms_open * hangs).mul(turn)
+    rika.Q.rz(side * open * hangs).mul(turn)
 }
 
 priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about: rika.Q, hips: u32, shift: rika.V3) {
@@ -86,6 +86,9 @@ priv fn VrmModel.recompute(m: VrmModel, mut s: RigScratch, root: rika.M4, about:
 /// A thigh this steep, in radians, holds the front of her dress as it lies on it, from the crease of her hip.
 const STEEP: f32 = 2.3
 
+/// When her knees are drawn up to her chest, in radians: the cloth over them has gone around them and lies beside them.
+const DRAWN: f32 = 2.13
+
 /// From this lift on, in radians, the front of her dress begins to be drawn along a thigh: over a skating crouch.
 const CARRIES: f32 = 0.9
 
@@ -99,12 +102,6 @@ priv fn eased(lift: f32) -> f32 { lift * std.f32.min(lift / LEVEL, 1.0) }
 priv fn sits(lift: f32) -> f32 {
     let t = std.f32.clamp((lift - CARRIES) / (LEVEL - CARRIES), 0.0, 1.0)
     t * t * (3.0 - 2.0 * t)
-}
-
-/// So far of the way from one place of a bone to another.
-priv fn between(a: rika.M4, b: rika.M4, t: f32) -> rika.M4 {
-    let much = std.simd.f32x4.splat(t)
-    rika.M4 { x: a.x + (b.x - a.x) * much, y: a.y + (b.y - a.y) * much, z: a.z + (b.z - a.z) * much, w: a.w + (b.w - a.w) * much }
 }
 
 /// What the front of her dress takes back of a thigh's lift. A step, a crouch or a stride turns it whole about the crease of her hip: it lies on
@@ -179,8 +176,8 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
             let turn = c.turns[i]
             // Without that bone, the one below does its part.
             if i == CHEST && no_upper_chest && c.has[UPPER_CHEST] { turn = turn.mul(c.turns[UPPER_CHEST]) }
-            if i == LEFT_ARM { turn = m.open_arm(turn, 1.0, c.placed[0]) }
-            if i == RIGHT_ARM { turn = m.open_arm(turn, -1.0, c.placed[1]) }
+            if i == LEFT_ARM { turn = opened(turn, 1.0, m.arms_open, c.placed[0]) }
+            if i == RIGHT_ARM { turn = opened(turn, -1.0, m.arms_open, c.placed[1]) }
             s.local[r.node.to_u64()] = m.local_turn(r, turn)
             if i == LEFT_LEG || i == RIGHT_LEG {
                 let down = turn.turn(rika.v3(0.0, -1.0, 0.0))
@@ -214,7 +211,11 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         // A knee higher than her hip tips the cloth up over it by half as much: hanging straight it would stay below.
         let falls = if k.fall < SKIRT_FALL { lifted } else { std.f32.min(lifted, 0.5 * (lifted + LEVEL)) }
         // Past level, what was drawn on along her thigh slides back: it would stand out over her knee, up to her chin.
-        if k.goes is .Knee { falls *= 1.0 - steep(thigh) }
+        // Late, while the knee is still coming up, so the cloth rides over it before it falls to the sides.
+        if k.goes is .Knee {
+            let slide = steep(thigh)
+            falls *= 1.0 - slide * slide
+        }
         let turn = rika.Q.rx((if m.turned { -falls } else { falls }) * k.fall)
         s.local[k.node.to_u64()] = s.local[k.node.to_u64()].mul(turn)
         if k.fall < SKIRT_FALL { s.draped.push((k.node, turn)) }
@@ -253,16 +254,44 @@ pub fn VrmModel.evaluate_world_matrices(m: VrmModel, pose: rika.poses.Pose, clip
         s.local[dst] = dst_rest.slerp(target, weight).unit()
     }
     m.recompute(mut s, root, about, hips, shift)
+    // Once the thigh is level, the cloth over it turns about the same place: lifting the knee further must not carry its root up the body.
+    for k in m.skirt {
+        if k.goes is .Knee {
+            let thigh = lift_of[if k.right { 1u64 } else { 0u64 }]
+            let level = std.f32.PI * 0.5
+            if thigh > level {
+                let parent = m.nodes[k.node.to_u64()].parent
+                if parent != rika.NONE {
+                    let offset = s.world[k.node.to_u64()].at().sub(s.world[parent.to_u64()].at())
+                    let axis = about.turn(rika.v3(1.0, 0.0, 0.0))
+                    let folded = rika.Q.about(axis, thigh - level).turn(offset)
+                    let down = folded.sub(offset)
+                    // The cloth slips from over the knees to behind them: it goes around the outside of each knee, never through it.
+                    let along = std.f32.clamp((thigh - level) / (DRAWN - level), 0.0, 1.0)
+                    let side = if k.right { -1.0 } else { 1.0 }
+                    let arc = std.f32.sin(std.f32.PI * along)
+                    let around = about.turn(rika.v3(1.0, 0.0, 0.0)).scale(side * 0.11 * m.fit.0 * arc)
+                    let ahead = about.turn(rika.v3(0.0, 0.0, 1.0)).scale(0.12 * m.fit.0 * arc)
+                    s.world[k.node.to_u64()] = moved(rika.ONE, down.add(around).add(ahead)).mul(s.world[k.node.to_u64()])
+                }
+            }
+        }
+    }
     // Cloth that lies around a thigh turns with it. On a seat it lies on her lap instead, where the chains over it are drawn; with her knees
     // drawn up it is around her thighs again.
     let seat = std.f32.min(lift_of[0], lift_of[1])
-    let sat = sits(seat) * (1.0 - steep(seat))
+    let along = std.f32.clamp((seat - LEVEL) / (DRAWN - LEVEL), 0.0, 1.0)
+    let sat = sits(seat) * (1.0 - along * along)
     for w in m.wraps {
         let lift = lift_of[if w.right { 1u64 } else { 0u64 }]
         let near = 1.0 - SETTLES * std.f32.sin(std.f32.min(lift, LEVEL))
-        let lies = s.world[w.node.to_u64()].mul(rika.M4.of(rika.v3(1.0, 1.0, near), rika.ONE, rika.ZERO))
+        let lies = s.world[w.node.to_u64()]
         let with = s.world[w.knee.to_u64()].mul(moved(rika.ONE, w.off))
-        s.world[w.node.to_u64()] = between(lies, with, sat)
+        // Turn the bone instead of blending two matrices, which folds the cloth flat where they cross.
+        let turn = s.turns[w.node.to_u64()].slerp(s.turns[w.knee.to_u64()], sat)
+        let at = lies.at().add(with.at().sub(lies.at()).scale(sat))
+        let scale = rika.v3(m.fit.0, m.fit.0, m.fit.0 * (1.0 + (near - 1.0) * (1.0 - sat)))
+        s.world[w.node.to_u64()] = rika.M4.of(scale, turn, at)
     }
     m.point_joints(mut s)
 }
@@ -275,7 +304,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
         // In her own size, as she was measured.
         let ledge = if live.ledge is .Some(l) { Option<rika.stream.Ledge>.Some(rika.stream.Ledge { high: (l.high - live.root_bob_y - m.fit.1) / m.fit.0, ..l }) } else { Option<rika.stream.Ledge>.None }
         out.weight.balance(mut pose, live.root_yaw)
-        m.body.settle(mut pose, mut out.yields, dt, ledge)
+        m.body.settle(mut pose, mut out.yields, dt, ledge, m.arms_open)
         m.evaluate_world_matrices(live.pose, .Some(pose), live.root_yaw, live.root_bob_y, mut out.scratch)
     } else { m.evaluate_world_matrices(live.pose, .None, live.root_yaw, live.root_bob_y, mut out.scratch) }
     if live.tilt != 0.0 {
@@ -294,6 +323,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, floor)
     if solid.is_there {
         m.lay(solid, out.hair, out.scratch.world, mut out.under)
+        out.weight.lively = live.lively
         out.weight.step(m, out.scratch, solid, dt, drift, mut out.under)
     }
     m.finish_frame(mut out)
@@ -595,6 +625,199 @@ pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec
     out
 }
 
+/// What can pass through what, as `touching` counts it: each of `TOUCH_FROM` into each of `TOUCH_TO`. An arm is what moves with its bones, skin
+/// and the tight sleeve on it; what of a sleeve swings on its own is apart, and so is what swings on her trunk.
+pub const TOUCH_FROM: [str; 6] = ["braço", "antebraço", "mão", "saia", "manga do braço", "manga do antebraço"]
+pub const TOUCH_TO: [str; 7] = ["busto", "tronco", "quadril", "coxa", "canela", "saia", "pano solto"]
+pub const TOUCHES: u64 = 42
+const NOTHING: u8 = 255
+/// The side of a box of the search, in metres of her file, and how many boxes away a surface is still found: deeper than her trunk is thick.
+const BOX: f32 = 0.06
+const AWAY: u64 = 3
+
+/// What each vertex is when two things of her meet, as what goes in and as what is gone into; and each vertex as the card gets it.
+pub struct Marks { pub goes: Vec<Vec<u8>> = [], pub into: Vec<Vec<u8>> = [], pub drawn: Vec<Vec<VrmVertex>> = [] }
+
+pub fn VrmModel.marks(m: VrmModel) -> Marks {
+    let out = Marks {}
+    let kinds = m.cloth_of()
+    let rest = m.body.rest
+    let swings: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for j in m.hair.joints { swings[j.node.to_u64()] = true }
+    // 3 her thigh, 4 her shin and foot.
+    let legs: Vec<u8> = Vec.filled(m.nodes.len(), 0)
+    for i in m.topo_order {
+        let k = i.to_u64()
+        let up = m.nodes[k].parent
+        if up != rika.NONE { legs[k] = legs[up.to_u64()] }
+        for leg in [LEFT_LEG, RIGHT_LEG] {
+            if i == m.bones[leg].node { legs[k] = 3 }
+            if i == m.bones[leg + 1].node { legs[k] = 4 }
+        }
+    }
+    for part in m.parts {
+        let (goes, into): (Vec<u8>, Vec<u8>) = ([], [])
+        let joint: [u32] = m.skins[part.skin].joints
+        let drawn = part.vertices.clone()
+        if m.materials[part.material].u.kind != 3 { rika.flesh.bind(mut drawn) }
+        for v in part.vertices {
+            let best: u64 = 0
+            for c in 1..4u64 { if v.weights[c] > v.weights[best] { best = c } }
+            let node = joint[v.joints[best].to_u64()].to_u64()
+            let (kind, x) = (kinds[node], v.position[0].abs())
+            let (from, to): (u8, u8) = (NOTHING, NOTHING)
+            if m.materials[part.material].u.kind != 3 && kind != HEAD_ALL {
+                if kind == ARM_CLOTH || kind == ARM_CLOTH + 1 || kind >= HAND_SKIN {
+                    let arm = if v.position[0] > 0.0 { LEFT_ARM } else { RIGHT_ARM }
+                    // Around her shoulder it is sewn on.
+                    if rika.v3(v.position[0], v.position[1], v.position[2]).far(rest[arm]) > SEWN {
+                        from = if kind >= HAND_SKIN || x > rest[arm + 2].x.abs() { 2u8 } else if x > rest[arm + 1].x.abs() { 1u8 } else { 0u8 }
+                        if from != 2 && swings[node] { from += 4 }
+                    }
+                } else if kind == SKIRT_CLOTH { from = 3; to = 5 } else if swings[node] { to = 6 } else if legs[node] != 0 { to = legs[node] } else {
+                    let bust = (x - 0.065).abs() < 0.065 && (v.position[1] - rest[CHEST].y - 0.092).abs() < 0.065 && v.position[2] > rest[CHEST].z + 0.05
+                    to = if v.position[1] < rest[HIPS].y + 0.02 { 2u8 } else if bust { 0u8 } else { 1u8 }
+                }
+            }
+            goes.push(from)
+            into.push(to)
+        }
+        out.goes.push(move goes)
+        out.into.push(move into)
+        out.drawn.push(move drawn)
+    }
+    out
+}
+
+/// A vertex where the soft part under it has carried it, as `give` in `her.hlsl`.
+priv fn given(under: [f32], v: VrmVertex) -> VrmVertex {
+    let out = v
+    if v.joints[0] > 65535 && under.len() >= (5 + rika.flesh.COUNT) * 4 {
+        let d: [f32; 4] = [0.0; 4]
+        for c in 0..4u64 {
+            let (part, much) = ((v.joints[c] >> 28).to_u64(), ((v.joints[c] >> 16) & 4095).to_f32() / 4095.0)
+            if much > 0.0 { for i in 0..4u64 { d[i] += under[part * 4 + i] * much } }
+        }
+        d[0] += d[3] * (2.0 * rika.ramp((v.position[0] + 0.045) / 0.09) - 1.0)
+        for i in 0..3u64 { out.position[i] += d[i] }
+    }
+    for c in 0..4u64 { out.joints[c] = out.joints[c] & 65535 }
+    out
+}
+
+priv fn VrmModel.place(m: VrmModel, world: [rika.M4], bone: u64) -> rika.V3 { world[m.bones[bone].node.to_u64()].at() }
+
+/// The nearest point to `p` on a line of bones.
+priv fn nearest_on(line: [rika.V3; 5], p: rika.V3) -> rika.V3 {
+    let (best, far) = (line[0], std.f32.MAX)
+    for k in 0..4u64 {
+        let along = line[k + 1].sub(line[k])
+        let on = line[k].add(along.scale(std.f32.clamp(p.sub(line[k]).dot(along) / std.f32.max(along.len2(), 0.000001), 0.0, 1.0)))
+        if p.sub(on).len2() < far { far = p.sub(on).len2(); best = on }
+    }
+    best
+}
+
+/// The box that a place is in, of those around her, with her hips at a metre up.
+priv fn touched(p: rika.V3) -> Option<(u64, u64, u64)> {
+    let (x, y, z) = (p.x / BOX + 15.0, p.y / BOX, p.z / BOX + 15.0)
+    if x < 0.0 || y < 0.0 || z < 0.0 || x >= 30.0 || y >= 36.0 || z >= 30.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
+}
+
+/// How deep, in metres of her file, each pair of `TOUCH_FROM` and `TOUCH_TO` is this frame, from vertex to surface as both are drawn, and at how
+/// many points past what she gives. Her body, her skirt and what else swings are each looked for on their own, so that a loose piece never hides
+/// what is behind it. A skirt is looked for in her legs only, and `lapped` says that the card lays it on her lap, which is not done here: then
+/// nothing is measured against it. Slow; only for the checks.
+pub fn VrmModel.touching(m: VrmModel, marks: Marks, world: [rika.M4], mut skins: Vec<Vec<f32>>, under: [f32], lapped: bool) -> [(f32, u32); 42] {
+    m.skin_from_world(world, mut skins)
+    let middle = world[m.bones[HIPS].node.to_u64()].at().sub(rika.v3(0.0, m.fit.0, 0.0))
+    // Down the middle of her trunk, of each leg, and of her skirt.
+    let hips = m.place(world, HIPS)
+    let bones: [[rika.V3; 5]; 4] = [
+        [hips.sub(rika.v3(0.0, 0.2 * m.fit.0, 0.0)), m.place(world, 9), m.place(world, CHEST), m.place(world, UPPER_CHEST), m.place(world, 12)],
+        [m.place(world, LEFT_LEG), m.place(world, LEFT_LEG + 1), m.place(world, LEFT_LEG + 2), m.place(world, LEFT_LEG + 2), m.place(world, LEFT_LEG + 2)],
+        [m.place(world, RIGHT_LEG), m.place(world, RIGHT_LEG + 1), m.place(world, RIGHT_LEG + 2), m.place(world, RIGHT_LEG + 2), m.place(world, RIGHT_LEG + 2)],
+        [hips.add(rika.v3(0.0, 0.2 * m.fit.0, 0.0)), hips, hips.sub(rika.v3(0.0, 0.3 * m.fit.0, 0.0)), hips.sub(rika.v3(0.0, 0.6 * m.fit.0, 0.0)), hips.sub(rika.v3(0.0, 0.9 * m.fit.0, 0.0))],
+    ]
+    let (side, tall) = (30u64, 36u64)
+    let first: Vec<u32> = Vec.filled(side * side * tall, rika.NONE)
+    let next: Vec<u32> = []
+    let cloth: Vec<(rika.V3, rika.V3, u8)> = []
+    let probes: Vec<(rika.V3, u8)> = []
+    for part in 0..m.parts.len() {
+        let skin: [f32] = skins[m.parts[part].skin]
+        let joint: [u32] = m.skins[m.parts[part].skin].joints
+        for n in 0..marks.drawn[part].len() {
+            let (from, to) = (marks.goes[part][n], marks.into[part][n])
+            if to == NOTHING && (from == NOTHING || n % 3 != 0) { continue }
+            let v = given(under, marks.drawn[part][n])
+            let still = placed(v, skin)
+            let p = still
+            let much: f32 = 0.0
+            for c in 0..4u64 { much += v.weights[c] * m.outer[joint[v.joints[c].to_u64()].to_u64()] }
+            if much > 0.0 { p = p.add(rika.shield.off_trunk(under, p).scale(much)) }
+            let at = p.sub(middle).scale(1.0 / m.fit.0)
+            if from != NOTHING && n % 3 == 0 { probes.push((at, from)) }
+            if to == NOTHING { continue }
+            let tip = v
+            for i in 0..3u64 { tip.position[i] += v.normal[i] * 0.01 }
+            let normal = placed(tip, skin).sub(still).unit()
+            // Only the outside of a surface is something to be in: a lining and the back of a frill face in.
+            let line: u64 = if to == 5 { 3u64 } else if to == 3 || to == 4 { if marks.drawn[part][n].position[0] > 0.0 { 1u64 } else { 2u64 } } else { 0u64 }
+            if normal.dot(p.sub(nearest_on(bones[line], p))) < 0.0 { continue }
+            let .Some(c) = touched(at) else { continue }
+            let i = c.0 + side * (c.2 + side * c.1)
+            next.push(first[i])
+            first[i] = cloth.len().to_u32()
+            cloth.push((at, normal, to))
+        }
+    }
+    let out: [(f32, u32); 42] = [(0.0, 0); 42]
+    let most = BOX * AWAY.to_f32()
+    for probe in probes {
+        let (p, from) = probe
+        let .Some(c) = touched(p) else { continue }
+        // Of her body, her skirt and what else swings: the one surface that is nearest, under the face of it and not off the edge of an open one.
+        let near: [f32; 3] = [most; 3]
+        let deep: [f32; 3] = [0.0; 3]
+        let into: [u64; 3] = [0; 3]
+        for ring in 0..AWAY + 1 {
+            for y in 0..ring * 2 + 1 {
+                for z in 0..ring * 2 + 1 {
+                    for x in 0..ring * 2 + 1 {
+                        // Only the shell of this ring; the ones inside it were looked in already.
+                        if x != 0 && x != ring * 2 && y != 0 && y != ring * 2 && z != 0 && z != ring * 2 { continue }
+                        if c.0 + x < ring || c.1 + y < ring || c.2 + z < ring { continue }
+                        let (i, j, l) = (c.0 + x - ring, c.1 + y - ring, c.2 + z - ring)
+                        if i >= side || j >= tall || l >= side { continue }
+                        let k = first[i + side * (l + side * j)]
+                        while k != rika.NONE {
+                            let q = cloth[k.to_u64()]
+                            let far = q.0.far(p)
+                            let what: u64 = if q.2 < 5 { 0 } else { (q.2 - 4).to_u64() }
+                            if far < near[what] && (from != 3 || q.2 == 3 || q.2 == 4) {
+                                near[what] = far
+                                into[what] = q.2.to_u64()
+                                let under = q.0.sub(p).dot(q.1)
+                                deep[what] = if under > 0.6 * far { under } else { 0.0 }
+                            }
+                            k = next[k.to_u64()]
+                        }
+                    }
+                }
+            }
+            // What is nearer than the boxes looked in so far is found; her skirt and loose pieces are thin and need no further.
+            if ring >= 2 && near[0] <= BOX * ring.to_f32() { break }
+        }
+        for what in 0..3u64 {
+            if deep[what] <= 0.0 || (what == 1 && lapped) { continue }
+            let i = from.to_u64() * 7 + into[what]
+            out[i] = (std.f32.max(out[i].0, deep[what]), out[i].1 + if deep[what] > rika.body.GIVES { 1u32 } else { 0u32 })
+        }
+    }
+    out
+}
+
 /// Any model stands as tall as the window was laid out for, soles on the taskbar line.
 pub fn VrmModel.fit_to_window(mut m: VrmModel, view_proj: rika.M4) {
     let tall: f32 = 0.76
@@ -718,9 +941,10 @@ pub fn time(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks
             clip.at(std.f32.rem_euclid(k.to_f32() / 60.0, clip.seconds), mut f)
             pose.turns = f.turns
             pose.hips = f.hips
+            pose.placed = [0.0; 2]
             let t1 = std.perf.now_ns()
             out.weight.balance(mut pose, 0.0)
-            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None)
+            m.body.settle(mut pose, mut out.yields, 1.0 / 60.0, .None, m.arms_open)
             let t2 = std.perf.now_ns()
             m.evaluate_world_matrices(rika.poses.Pose {}, .Some(pose), 0.0, 0.0, mut out.scratch)
             let t3 = std.perf.now_ns()

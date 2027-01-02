@@ -34,7 +34,8 @@ const CURTAIN = {
   slits: [[-0.90, 0, 0], [-0.66, 0.026, 0.0034], [-0.27, 0.030, 0.0046], [0.10, 0.020, 0.0030], [0.41, 0.034, 0.0050], [0.67, 0.024, 0.0030], [0.90, 0, 0]],
   ends: [[0.02, -1], [0.03, -0.5], [-0.01, -0.4], [0.045, 0.3], [0.0, 0.5], [0.03, 1]],
   // Round over her brows, and at her temples it comes down and becomes the lock beside her face.
-  round: 0.055, hem: (theta) => -0.075 - 0.08 * theta ** 2 - 0.36 * smooth(0.46, 0.92, abs(theta)) ** 1.5, low: -0.62, clear: true,
+  sweep: (theta) => 0.14 * smooth(0.86, 0.2, abs(theta)),
+  round: 0.115, hem: (theta) => -0.015 - 0.16 * (theta + 0.15) ** 2 - 0.36 * smooth(0.46, 0.92, abs(theta)) ** 1.5, low: -0.62, clear: true,
 };
 /** The height where the light lies on her head, and where the picture has it. */
 const BAND = SKULL[1] + UP * sin(0.60);
@@ -327,7 +328,13 @@ export function hair({ bone, springs, lie }) {
     const main = Array.from({ length: 40 }, (_, k) => middle(k / 39));
     const skin = chain(NAMES, [1.385, 1.310, 1.235, 1.160, 1.085, 1.010].map((y, k) => { const p = main.reduce((a, b) => (abs(b[1] - y) < abs(a[1] - y) ? b : a)); return lie([p[0], y, p[2]], 0.02); }), { hitRadius: 0.026, stiffness: 1.0, gravityPower: 0.12, gravityDir: [0, -1, 0], dragForce: 0.4 });
     const own = (p) => skin(p[1]);
-    const rest = (gap) => (p) => { const k = smooth(1.33, 1.22, p[1]); return k ? add(mul(p, 1 - k), mul(lie(p, gap), k)) : p; };
+    // Below her shoulder, bring the tapered ends in over the bodice, clear of her sleeves.
+    const rest = (gap) => (p) => {
+      const k = smooth(1.33, 1.22, p[1]);
+      const end = smooth(1.24, 1.09, p[1]);
+      const q = [lerp(p[0], m * 0.065, 0.38 * end), p[1], p[2]];
+      return k ? add(mul(q, 1 - k), mul(lie(q, gap), k)) : p;
+    };
     front.push(...piece({
       // On her head the piece follows the round of it between its borders.
       at: (u, v) => { const [a, b] = borders.map((line) => line(v)); const flat = add(mul(a, 1 - u), mul(b, u)); const head = smooth(1.43, 1.50, flat[1]); return head ? add(mul(flat, 1 - head), mul(onHead(m * lerp(0.80, 1.59, u), Math.asin(clamp((flat[1] - SKULL[1] - 0.004) / UP + 0.004, 0, 0.9975)), 0.004), head)) : flat; },
@@ -395,9 +402,10 @@ export async function hairPaint() {
   const ovals = [oval(84, 6, 7, 21) + oval(120, -10, 6, 15), "", oval(110, 0, 7, 20) + oval(142, 14, 4.5, 11), "", oval(134, 4, 6, 16)];
   const light = svg(W / 2, H / 2, `<rect width="${W}" height="${H}" fill="#000"/><filter id="s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter><g fill="#b4b0b8" filter="url(#s)">${ovals.map((o, k) => column(k, o)).join("")}</g>`, `0 0 ${W} ${H}`);
   return { hair: await png(sharp(picture).removeAlpha()), hairLight: await png(sharp(light).removeAlpha()), ...await fringePaint({
-    wide: 0.86, low: CURTAIN.low, end: CURTAIN.hem, colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: (theta) => lerp(22, 12, smooth(0.5, 0.85, abs(theta))),
+    wide: 0.86, low: CURTAIN.low, end: (theta) => CURTAIN.hem(theta) + 0.18 * smooth(0.26, 0, abs(theta + 0.27)), colours: { base: LIT, deep: SHADE, line: "#7d7496", light: "#b4b0b8" }, fade: (theta) => lerp(15, 9, smooth(0.5, 0.85, abs(theta))),
     // Above every slit the line goes on; two or three more follow the fall.
-    lines: [[-0.74, -0.24, 0.86, 1.1], [-0.65, -0.12, 0.44, 0.9], [-0.34, -0.06, 0.38, 0.9], [-0.27, -0.02, 0.98, 1.25], [0.03, -0.06, 0.30, 0.8], [0.10, -0.03, 0.66, 1.1], [0.41, -0.02, 1.04, 1.25], [0.47, -0.07, 0.40, 0.9], [0.68, -0.14, 0.62, 1.1], [0.76, -0.26, 0.92, 0.9], [-0.40, 0.66, 1.12, 0.7], [0.22, 0.86, 1.22, 0.7]],
+    lines: [[-0.74, -0.24, 0.86, 1.1], [-0.65, -0.12, 0.44, 0.9], [-0.34, -0.06, 0.38, 0.9], [-0.27, 0.16, 0.98, 1.25], [0.03, -0.06, 0.30, 0.8], [0.10, -0.03, 0.66, 1.1], [0.41, -0.02, 1.04, 1.25], [0.47, -0.07, 0.40, 0.9], [0.68, -0.14, 0.62, 1.1], [0.76, -0.26, 0.92, 0.9], [-0.40, 0.66, 1.12, 0.7], [0.22, 0.86, 1.22, 0.7]],
+    shades: [[-0.65, -0.56, 0.36], [0.406, 0.48, 0.33], [0.68, 0.79, 0.54]],
     ovals: [[-0.56, 0.50, 1.0, 3.6], [-0.33, 0.52, 0.7, 2.2], [-0.06, 0.54, 1.3, 4.6], [0.01, 0.50, 0.7, 2.0], [0.42, 0.52, 1.1, 3.4]],
   }) };
 }

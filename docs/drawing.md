@@ -22,7 +22,7 @@ Neve and Carmim of December 2026, next to major productions, from most to least 
 | A separate shadow color for face, hair and clothes, vivid and never gray | Neople | the `shade` of each material |
 | More lines on the hair and collar, instead of more texture | Neople | an outline on each lock and lines painted with a fine tip |
 | Brows and lashes visible over the bangs | Neople, *Star Rail* | the `lash` material, drawn again on top. The iris too, but only through a clear fringe: drawn nearer than that, it shows through a closed lid |
-| Light face, with a drawn shadow rather than one computed from the mesh | *Re:Zero*, *Guilty Gear Xrd*, *Genshin* | the face is a single tone, wherever she turns; the shadow starts at the ear and neck |
+| Light face, with a drawn shadow rather than one computed from the mesh | *Re:Zero*, *Guilty Gear Xrd*, *Genshin* | paint the fringe, nose and chin shadows on the face, and the lip shadow on the moving mouth |
 | Drawn hair highlights that fade out of the light and at the sides | *Star Rail* | the material's `light` image |
 | Any flaw in the normals becomes a blotch | *Guilty Gear Xrd* | smooth normals, no `normal map` |
 
@@ -38,13 +38,13 @@ The light exists twice: in the pet, in `blood-pet/rika/win/her.hlsl`; in the pan
 ### Light and shadow
 - Two tones with a clean edge. A third one only deep in a fold.
 - The shadow shifts hue: skin toward coral, white toward lilac or rosy cream, black toward wine or night blue, gold toward reddish brown.
-- What is in front casts a shadow on what is behind. The face is the exception: nothing casts a shadow on it. With the head raised, any blotch there reads as bone.
+- What is in front casts a shadow on what is behind. On the face, draw hard-edged shadows instead of projecting them from the mesh. Check their placement with the chin high.
 - Pure white is only for the highlights of the eyes, the hair and metal.
 
 ### Face
-The house style is that of the *Re:Zero* anime: a short, full face, large high eyes, a tiny nose and mouth. Copy the way of drawing, never the character.
+Use the line and color of the *Re:Zero* anime, never the character. Neve and Carmim are women in their twenties. Draw a longer taper from cheekbone to chin, almond eyes with lifted outer corners and a colored lower lip. Neve has a soft gaze and a swept fringe. Carmim has a sharper wing, a beauty mark and an uneven smile.
 
-These measurements come from the front face sheet, divided by the face width at eye height. Outside them, the face turns into a doll.
+These measurements from the front face sheet, divided by the face width at eye height, are references, not targets for an adult jaw.
 
 | Measurement | *Re:Zero* | *Relink* and *Ryza 3* |
 |---|---|---|
@@ -68,9 +68,9 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - Inside the iris: a dark rim that opens below, where the light comes out; a dark top; two lines of light around a thin pupil; a large highlight above and a small one on the opposite side.
 - A shut eye is one line. Over the top it is joy, under it is sleep or a blink. A slope towards the nose is anger (`shutEyes` in `scripts/rosto.mjs`).
 - The white of the eye is never white: it is light, with a shadow on top.
-- The nose is a minimal mark. The mouth is a thin line, narrower than the distance between the pupils, with darker corners and a short shadow under the lip.
+- The nose is a minimal mark. The mouth has a dark seam and a small light on the lower lip. Move the lip with the mouth, not the skin texture.
 - The chin is small, with a rounded tip.
-- The blush is wide and faint, with two or three thin strokes.
+- Use a broken wash across both cheekbones and the bridge of the nose, never circles. Keep it in the mood map, not the base complexion. Anger gets no blush.
 
 ### Expression
 - Her face is where every feeling comes from, so each one must be read in a second, without its name. Test it blind (`docs/judge.md`).
@@ -117,7 +117,7 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - A collar that stands has bones of its own (`Collar_*`, `standing` in `scripts/pano.mjs`): cloth pinned to her neck goes through her jaw as soon as she turns.
 - Several things shut her eyes at once: a smile, the eyes of joy, a blink, a gesture. Each brings the lid all the way down, so their sum is held at one (`shut_once` in `poses.blood`).
 - A wide sleeve is cloth, not a bell. Its strands (`Sleeve_*`) go around the mouth, tied to each other; they fall and hit the arm (`springs.blood`). Each strand stays on its own side of the hand, or a bent wrist cuts through the cloth. The strands also lie on what else she wears, and two sleeves that meet lie flat on the face between the arms, so that neither goes into the other. A bell pinned to one bone merges one sleeve into the other. The lining closes around the arm near the mouth. So with a bent arm, what is behind (the sleeve itself, a lock) does not show inside it.
-- Compare the whole outline, overlaid on the sheet, never a single width. These are half width by height below the eyes, all in pupil distances: 0.50 → 0.78; 0.62 → 0.73; 0.72 → 0.65; 0.86 → 0.49; 0.94 → 0.38; 1.02 → 0.25; 1.10 → 0.08; the chin ends at 1.14. Five percent narrower all around already looks like bone. `cheeks` in each `build-*.mjs` shapes the curve: near 1 or above, because the base model is already round.
+- Compare the whole outline, overlaid on the sheet, never a single width. These are half width by height below the eyes, all in pupil distances: 0.50 → 0.78; 0.62 → 0.73; 0.72 → 0.65; 0.86 → 0.49; 0.94 → 0.38; 1.02 → 0.25; 1.10 → 0.08; the chin ends at 1.14. Keep the width at the temples. Taper the lower cheek with `cheeks` in each `build-*.mjs` and check the outline with the head bowed.
 - The arm is not a tube and is never the same on both sides. Its sheet is in `ARM`, in `scripts/braco.mjs`: how far it measures up, down, forward and back at each height.
   - A full shoulder that ends higher on the outside; thinner just before the elbow.
   - A forearm thickest a palm below the elbow, higher on the thumb side; a flattened wrist, 0.7 of the thickest part.
@@ -125,6 +125,8 @@ Each character has her own in `FACE`, in her `scripts/build-*.mjs`. The VRoid fa
 - A bent elbow is two straight lines and a short corner, not a curve. Two bent tubes make a corner that sticks out 1.41 radii at 90°; on Elsa's sheet it sticks out 1.25. The engine computes this corner every frame (`point_joints` in `blood-pet/rika/rig.blood`).
 - A bent knee is the same: thigh and shin are two straight lines, and the kneecap is the corner in front. Behind, thigh and calf cross in a tight crease and keep their fill (`jointed` in `scripts/juntas.mjs`). Straight, the kneecap stands a little ahead (`figure`). Her tights keep a shadow under it and one in the fold (`kneeShade`).
 - The clips have 30 frames per second, and the screen shows more. `Clip.at` (in the panel, `Curva`) runs a curve through them; with straight lines, the speed changes in steps and she shakes.
+- A new clip needs nothing for talk or transitions. The engine reads its posture from its own frames (`posture.blood`): how far the trunk leans, whether the hips are down, which hands carry weight. Talk and gestures are added over a seated, leaning or lying clip, and leave those arms and the legs alone.
+- A change of clip takes as long as its distance asks (`BODY_MOST` and `TRUNK_WEIGHT` in `motion.blood`): the trunk first, then the arms and the head. Lying down takes longer than turning (`TIPPING`). Lying down and getting up, from a seat or from standing, she goes by `sit_side` with her knees folded (`VIA`). A stunt or a clip that travels answers at once. After a new clip, run `--check-motion models/neve.vrm` and read its `posture` line and its pairs.
 - Motion limits belong to the engine, measured on the model, never to the animation. The thigh rises up to the waist of the skirt she wears (`Shape.lap`). Past that, the hip goes higher and the feet stay where they are (`Shape.crouch`). An outfit change measures again.
 - Hanging from his hand, she is not a plank: the body is one pendulum, the legs are another, hinged at the hip, and the head tries to stay upright.
 - Thrown, she flies with the speed of the hand. The spin also comes from the hand (`Tumble`) and completes its turns in time for the feet to find the floor. On the floor she does not stop dead: she runs, slides or skates on her ice or blood (`landings_going`).

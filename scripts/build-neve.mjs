@@ -63,31 +63,36 @@ const locks = hair({ bone, springs, lie });
 
 // ---------------------------------------------------------------- face
 const SKIN_CROP = [0, 0, 0.5, 0.5];
-// Young and gentle: tall round eyes whose outer corner falls a little, full cheeks, a small mouth.
+// A gentle adult face: swept lashes, a long taper from cheekbone to chin and a rose lip.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.42]],
-  eye: { wide: 1.04, high: 1.12, slant: 0.02, brow: 5.4, apart: 1.3 },
+  acting: { gaspDrop: -0.005, sadLift: 0.0017, level: 0.20 },
+  eye: { wide: 1.12, high: 0.92, slant: 0.125, brow: 2.8, apart: 0.4 },
   mouth: { narrow: 0.62, down: 7 },
-  short: -0.06,
-  full: 2.2,
+  short: -0.155,
+  full: 1.2,
   chin: 3.5,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.12], [1.065], [1.065], [1.03], [1.01], [0.985], [1]],
+  cheeks: [[1.03], [1.00], [0.992], [0.976], [0.976], [0.986], [1]],
   iris: {
-    wide: 1.1, high: 1.28, up: 0.4, size: [10.4, 13.0], pupil: 0.17, shade: 0.34, line: 1.5, gap: 34,
-    colours: { rim: "#2b1c33", dark: "#5b2a86", body: "#8a45c4", light: "#c07be8", glow: "#f7cbf4", heart: "#9fd8e8" },
-    light: (rx, ry) => `<ellipse cx="${-rx * 0.62}" cy="${-ry * 0.50}" rx="2.9" ry="3.0" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.6 -.5l-.7 1.9l-2.5 .4Z" fill="#fff"/>`,
+    wide: 1.1, high: 1.28, up: 0.85, size: [11.2, 12.7], pupil: 0.22, shade: 0.22, line: 1.5, gap: 34,
+    colours: { rim: "#2b1c33", dark: "#40205f", body: "#8b42cc", light: "#cb8dff", glow: "#bef6ff", heart: "#9fd8e8" },
+    light: (rx, ry) => `<ellipse cx="${-rx * 0.62}" cy="${-ry * 0.35}" rx="2.9" ry="3.0" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.6 -.5l-.7 1.9l-2.5 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#2f2534", pale: "#7b7088", thick: 4.0, lid: 2.2, wing: [5.6, -0.2], outer: 0.52, points: [0.36, 0.46],
+    colour: "#2f2534", pale: "#7b7088", thick: 4.8, lid: 2.6, wing: [7.6, 2.5], outer: 0.52, points: [0.36, 0.46],
     hairs: [[0.02, 0.8, -3.4, 1.5, 2.6], [0.06, 1.8, -3.8, 1.5, 0.9], [0.12, 3.4, -3.2, 1.3], [0.20, 4.6, -1.6, 1.1], [0.86, 3.4, 2.6, 1.1], [0.93, 2.8, 4.2, 1.2]],
     fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#4b3e63", thick: 3.3, arch: 2.4, tilt: -2.2 },
+  brow: { colour: "#4b3e63", thick: 2.7, arch: 2.9, tilt: -0.8 },
   white: { colour: "#fbf9fc", shade: "#d3c8dd" },
-  mouthLine: { thick: 1.1, strokes: [[[-11.6, 12.9], [-7.8, 10.6], [-3.4, 9.8], [-0.1, 9.6]], [[0.1, 9.6], [3.4, 9.8], [7.8, 10.6], [11.6, 12.9]]] },
+  mouthLine: {
+    shapes: { Fcl_MTH_Surprised: [-6.8, -5.1, 4.6, 18.3], Fcl_MTH_Angry: [0.3, -8.6, 2.8, 0] },
+    thick: 1.35, strokes: [[[-14.2, 11.0], [-9.2, 8.0], [-4.0, 7.3], [-0.1, 7.5]], [[0.1, 7.5], [4.0, 7.3], [9.2, 8.0], [14.2, 11.0]]],
+    lip: { colour: "#ed8b91", wide: 0.84, high: 5.2 },
+  },
   fangs: [366],
-  skin: { ink: "#4a3238", nose: 36.3, blush: { colour: "#f9a8a4", much: 0.40, at: [49, 42], size: [20, 15], spark: [52, 49.5] } },
+  skin: { ink: "#4a3238", nose: 36.3, fringe: "M-80 -124H80V-74Q68 -85 56 -99L53 -96Q32 -98 17 -104L18 -101Q-6 -101 -20 -111Q-29 -104 -46 -101L-47 -104Q-63 -94 -80 -75Z", blush: { colour: "#f9a8a4", at: [49, 44] } },
 };
 const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
 {
@@ -224,7 +229,7 @@ const neckRing = measureOut(torso, [0, 1.268, spineZ(1.268)], 0.006, 0.09);
 const collarAt = (theta, v, out = 0) => {
   const r = min(ringAt(neckRing, theta), 0.050) + 0.0022 + 0.0035 * (1 - smooth(0, 0.7, v)) + out;
   const tip = 0.0015 * petal(theta) * v * v, d = direction(theta), wide = r + tip * 0.42;
-  return { at: [d[0] * wide, 1.2570 + tip + (0.0350 - 0.0155 * smooth(-0.2, 0.8, cos(theta))) * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
+  return { at: [d[0] * wide, 1.2570 + tip + (0.0310 - 0.0165 * smooth(-0.6, 0.7, cos(theta))) * v - 0.004 * cos(theta) * v + 0.010 * sin(theta) ** 2 * (1 - v), spineZ(1.265) + d[2] * wide], out: unit([d[0], 0.1, d[2]]), skin: mixSkins([[[[CHEST, 1]], 1 - 0.75 * smooth(0.05, 0.6, v)], [[[NECK, 1]], 0.75 * smooth(0.05, 0.6, v) + 1e-6]]) };
 };
 const collarStands = standing({ bone, springs }, CHEST, NECK, PETALS * 2, (u, v) => collarAt((u - 0.5) * 2 * PI, v).at, true);
 // Its petals bend it so little that light falls on it as on one round: by its own slopes the shade would break into teeth.
@@ -411,9 +416,11 @@ const SMALL = { ...RIBBON, petal: [0, 0.5, 0.25, 1], inner: [0.25, 0.5, 0.5, 1],
 const cloth = pieces(partOf(B, /Shoes/));
 const FLUTES = 6;
 const GATHERS = 18;
-const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.532 };
+const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.524 };
 const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) => p.y[0] > 1.1 && p.pos.length > 400 && (s === "L" ? p.x[0] > 0 : p.x[1] < 0))]));
 const bareArm = measured([...arms.L.pos, ...arms.R.pos]);
+// How far on each side of the elbow a loose sleeve bends, in metres.
+const SLEEVE_BEND = 0.08;
 function sleeve(s) {
   const x0 = s === "L" ? 1 : -1;
   const arm = arms[s];
@@ -428,7 +435,7 @@ function sleeve(s) {
     const { middle, radius, skin } = slice(out);
     const fitted = radius + 0.0065;
     // A small puff under the band, close to her arm down to the elbow, and from there it opens.
-    const loose = 0.0375 + 0.0018 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0585 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
+    const loose = 0.0375 + 0.0018 * smooth(0.206, 0.226, out) * smooth(0.275, 0.232, out) + 0.0510 * smooth(0.345, SLEEVE.hem, out) ** 1.05;
     // Loose cloth bends over a wider stretch than the elbow, so it does not crease into itself.
     const loosely = smooth(0.25, 0.29, out);
     const around = [-0.055, -0.03, 0.03, 0.055].map((x) => [slice(out + x).skin, loosely]);
@@ -486,13 +493,13 @@ function sleeve(s) {
   // The band that holds the sleeve is edged with gold.
   const ringOfGold = (index, more, wide) => piping(steps(32).map((u) => { const { out, middle, r, skin } = profile[index]; const a = u * 2 * PI; const p = [x0 * out, middle[0] + cos(a) * (r + more), middle[1] + sin(a) * (r + more)]; return { at: p, out: [0, cos(a), sin(a)], skin: mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]) }; }), wide, { closed: true, around: 5 });
   const cuffRow = round(((SLEEVE.cuff - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS);
-  gold.push(ringOfGold(0, 0.0005, 0.0019), ringOfGold(cuffRow, 0.0008, 0.0019));
+  gold.push(...[ringOfGold(0, 0.0005, 0.0019), ringOfGold(cuffRow, 0.0008, 0.0019)].map((part) => ({ ...part, elbow: SLEEVE_BEND })));
   {
     const { out, middle, r, skin } = profile[round(cuffRow / 2)];
     const way = unit([0, 0.94, 0.34]);
     const centre = [x0 * out, middle[0] + way[1] * (r + 0.001), middle[1] + way[2] * (r + 0.001)];
-    gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
-    gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
+    gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }).map((part) => ({ ...part, elbow: SLEEVE_BEND })));
+    gems.push({ ...gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3), elbow: SLEEVE_BEND });
   }
   // The arm goes into the dark of the sleeve: all dark where it meets the lining, or it would end like a stump, then a shade with a clean edge that ends before the wrist.
   const shadow = sheet(20, 6, (u, v) => {
@@ -500,7 +507,9 @@ function sleeve(s) {
     return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
   }, (p) => [0, p[1] - tight.middle[0], p[2] - tight.middle[1]]);
   // The lining only goes as deep as it is seen: at the elbow it would show through the folds.
-  return { outer: tube(0, 0, false), lining: tube(round(((0.445 - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS), 0.0055, true), closing, veil, shadow };
+  // A loose sleeve turns over a long stretch of the elbow: over a short one it folds on itself.
+  const loose = (part) => ({ ...part, elbow: SLEEVE_BEND });
+  return { outer: loose(tube(0, 0, false)), lining: loose(tube(round(((0.445 - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS), 0.0055, true)), closing: loose(closing), veil: loose(veil), shadow: loose(shadow) };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
@@ -739,6 +748,7 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   const stocking = (m) => {
     const X = (u) => (m > 0 ? u : 2048 - u);
     return `<rect x="${m > 0 ? 0 : 1554}" y="1212" width="494" height="836" fill="${NAVY.lit}"/>
+      <path d="M${X(330)} 1260Q${X(312)} 1330 ${X(320)} 1426Q${X(287)} 1316 ${X(330)} 1260Z" fill="${NAVY.light}"/>
       <path d="M${X(0)} 1212H${X(120)}Q${X(70)} 1600 ${X(120)} 2048H${X(0)}Z M${X(494)} 1212H${X(430)}Q${X(462)} 1600 ${X(420)} 2048H${X(494)}Z" fill="${NAVY.shade}"/>
       ${[40, 160, 280, 400].map((x) => crystal(X(x), 1318, 17, "#6660b0", { heart: false })).join("")}`;
   };
@@ -761,9 +771,10 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
   const placket = 0.125;
   paint.bodice = await paintOver(await solid(W, H, `<rect width="${W}" height="${H}" fill="${WHITE.lit}"/>
     ${both((to, m) => `
+      ${ink(to([[0.35, 1.127], [0.56, 1.144], [0.78, 1.144], [0.93, 1.135]]), 26, "#ffffff", { belly: 0.45 })}
       ${fold(to([[1.40, 1.122], [1.05, 1.114], [0.78, 1.098]]), 15, WHITE.shade, WHITE.ink)}
       ${fold(to([[0.70, 1.180], [0.55, 1.166], [0.45, 1.142], [0.41, 1.116]]), 13, WHITE.shade, WHITE.ink, { inked: 0.28 })}
-      ${ink(to([[0.17, 1.070], [0.42, 1.074], [0.66, 1.081], [0.95, 1.098]]), 34, WHITE.shade, { belly: 0.5 })}
+      ${ink(to([[0.17, 1.070], [0.42, 1.074], [0.66, 1.081], [0.95, 1.098]]), 55, WHITE.shade, { belly: 0.5 })}
       ${fold(to([[0.66, 1.062], [0.64, 1.086], [0.57, 1.106]]), 11, WHITE.shade, WHITE.ink, { inked: 0.3 })}
       ${fold(to([[1.9, 1.118], [2.2, 1.09], [2.4, 1.05]]), 14, WHITE.shade, WHITE.ink)}
       ${ink(to([[placket + 0.045, 1.262], [placket + 0.03, 1.18], [placket + 0.02, 1.12], [placket + 0.015, 1.06]]), 13, WHITE.shade, { belly: 0.5, blunt: 0.7 })}
@@ -1008,7 +1019,7 @@ const meshes = [
 ];
 
 topHair({ bones, springs, head: HEAD, onHead: (theta, y) => { const p = onHead(theta, Math.asin(clamp((y - SKULL[1]) / 0.127)), 0.006); return [p[0], y, p[2]]; }, heights: [1.516, 1.472, 1.424, 1.372], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair_|(A_)?J_Sec_Hair|Ribbon_(Bow|Flower))/.test(name) });
-const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.024, spread: 0.006, arm: bareArm });
+const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 0.895, bust: 0.032, spread: 0.006, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.83, wide: 0.95, size: 0.94, full: 0.026, under: 1.385 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);

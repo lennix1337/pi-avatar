@@ -266,7 +266,7 @@ export function writeVrm(output, { name: title, version, generator, from, bones:
       const used = [...new Set(p.idx)];
       const remap = new Map(used.map((v, i) => [v, g.pos.length + i]));
       for (const v of used) {
-        const skin = jointed(long, p.skin[v], p.pos[v], kneeBlunt);
+        const skin = jointed(long, p.skin[v], p.pos[v], kneeBlunt, p.elbow);
         g.pos.push(proportioned(skin, p.pos[v])); g.nor.push(p.nor[v]); g.uv.push(p.uv[v]); g.skin.push(skin);
         g.targets?.forEach((t, k) => { t.pos.push(p.targets[k].pos[v]); t.nor.push(p.targets[k].nor[v]); });
       }

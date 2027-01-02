@@ -61,6 +61,8 @@ const SEAT_WAIT_SEC: f32 = 20.0
 const BED: u64 = 0xffff_ffff_ffff_fffe
 pub const IDLE_STRETCH_SEC: f32 = 45.0
 pub const LONG_IDLE_SLEEP_SEC: f32 = 120.0
+/// After talk wakes her eyes in her sleep, how long before she dozes off again.
+const WAKEFUL_SEC: f32 = 6.0
 /// Height of her hips in the small window until her model says its own.
 const HIPS_DIP: f32 = 113.0
 /// Half of her, skirt and all: how near the side of the screen her middle comes when she stands tall, and her window
@@ -466,6 +468,8 @@ pub struct PetStateMachine {
     priv sent: bool = false
     /// Too tall to leave the floor: no windows, no throws, none of her magic.
     priv grounded: bool = false
+    /// Seconds her eyes stay open though she sleeps.
+    priv wakeful: f32 = 0.0
     priv candidate_window: Option<WindowCandidate> = .None
     /// What he asked for, and how much longer she may take.
     priv wish: Option<(Trick, f32)> = .None
@@ -780,13 +784,15 @@ pub fn PetStateMachine.arrive(mut s: PetStateMachine) {
 /// He works: she keeps still where she is, without waves or climbs.
 pub fn PetStateMachine.set_calm(mut s: PetStateMachine, calm: bool) { s.calm = calm }
 
-pub fn PetStateMachine.set_hold(mut s: PetStateMachine, hold: bool) {
-    s.hold = hold && !s.sent && s.wish.is_none()
+/// `hold`: keep where she is. `wanted`: something needs her on her feet, so she wakes for it; talk alone does not.
+pub fn PetStateMachine.set_hold(mut s: PetStateMachine, hold: bool, wanted: bool) {
+    if hold || wanted { s.wakeful = WAKEFUL_SEC }
+    s.hold = (hold || wanted) && !s.sent && s.wish.is_none()
     if !s.hold || !(s.behavior is .Auto) { return }
     s.notify_user_activity()
     if s.walk.is_some() {
         if !s.called { s.stop_walking() }
-    } else if s.mode is .Sleep {
+    } else if s.mode is .Sleep && wanted {
         s.rest()
     }
 }
@@ -1409,7 +1415,7 @@ priv fn PetStateMachine.step_ice(mut s: PetStateMachine, dt: f32, was: (f32, f32
         s.ice.along((from.to_f32(), to.to_f32()), [from == left, to == right])
     }
     let asleep = s.in_bed()
-    s.ice.tuck(dt, asleep)
+    s.ice.tuck(dt, asleep, s.wakeful > 0.0)
     s.ice.step(dt, (her.0, her.1 - sole))
 }
 
@@ -2135,6 +2141,7 @@ priv fn PetStateMachine.advance(mut s: PetStateMachine, dt: f32) {
     if s.behavior is .Auto { s.idle_since_interaction_sec += dt }
 
     s.state_elapsed += dt
+    s.wakeful = std.f32.max(s.wakeful - dt, 0.0)
     s.step_skid(dt)
     s.seat_wait = std.f32.max(s.seat_wait - dt, 0.0)
     if s.wish is .Some(w) {
@@ -2250,12 +2257,13 @@ pub fn PetStateMachine.snapshot(s: PetStateMachine) -> PetSnapshot {
         y: std.f32.round(s.y).to_i32()
         facing: s.facing
         pose: s.pose.clone()
-        expression: s.expression.clone()
+        // "relaxed" shuts her eyes: woken by talk she looks at him.
+        expression: if sleeping_local && s.wakeful > 0.0 { "neutral" } else { s.expression.clone() }
         cue: s.cue()
         walking: !s.paused && s.mode is .Walk
         dragging: s.dragging
         paused: s.paused
-        eyes_closed: sleeping_local
+        eyes_closed: sleeping_local && s.wakeful <= 0.0
         sleeping_local
         swing: s.swing
         trail: s.legs - s.swing
@@ -2263,4 +2271,21 @@ pub fn PetStateMachine.snapshot(s: PetStateMachine) -> PetSnapshot {
         hand: s.turns_about()
         should_render: !s.paused
     }
+}
+
+test "talking leaves her asleep, and something to do gets her up" {
+    let pet = PetStateMachine.new(rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }, 1.0, 1, rika.gait.Moves {})
+    // Tall, she dozes where she stands, so no climb to the bed is needed.
+    pet.set_grounded(true)
+    pet.tire()
+    for _ in 0..1200 { let _ = pet.step(1.0 / 60.0) }
+    assert pet.mode is .Sleep
+    assert pet.snapshot().eyes_closed
+    pet.set_hold(true, false)
+    assert pet.mode is .Sleep
+    assert !pet.snapshot().eyes_closed
+    for _ in 0..420 { let _ = pet.step(1.0 / 60.0) }
+    assert pet.snapshot().eyes_closed
+    pet.set_hold(false, true)
+    assert pet.mode is .Idle
 }
