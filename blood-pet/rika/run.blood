@@ -108,6 +108,10 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         rika.tray.TrayItem.action("mute", if s.muted { "Ligar voz" } else { "Silenciar voz" }),
         rika.tray.TrayItem.action("eyes", if s.eyes { "Não olhar a tela" } else { "Deixar olhar a tela" }),
         rika.tray.TrayItem.action("touches", if s.touches { "Não mexer no mouse e nas janelas" } else { "Deixar mexer no mouse e nas janelas" }),
+        .Separator,
+        .Toggle { id: "topmost", label: "Sempre no topo", on: s.always_on_top },
+        .Toggle { id: "click_through", label: "Ignorar cliques", on: s.click_through },
+        rika.tray.TrayItem.action("hide", if s.hidden { "Mostrar Rika" } else { "Ocultar Rika" }),
         rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
         .Separator,
@@ -154,7 +158,12 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         while rika.next_event() is .Some(e) { mouse(mut s, w, window, e, mut over_sheet) }
         let quit = false
         if tray is .Some(icon) {
-            while icon.event() is .Some(e) { if e is .Menu(id) { quit = menu(mut s, w, id) || quit } }
+            while icon.event() is .Some(e) {
+                match e {
+                    .Activate => if s.hidden { set_hidden(mut s, false) }
+                    .Menu(id) => { quit = menu(mut s, w, id) || quit }
+                }
+            }
         }
         if quit { break }
 
@@ -163,6 +172,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         step_card(mut s, w, mut card, mut sent, window)
         if rika.win32.asked() {
             // He started the program again: here she is.
+            if s.hidden { set_hidden(mut s, false) }
             s.pet.set_paused(false)
             s.pacer.reset()
             s.touch(w.lib, "hello")
@@ -172,6 +182,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let state = rika.live.TrayState {
             mode,
             paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, size: s.mode(),
+            hidden: s.hidden, always_on_top: s.always_on_top, click_through: s.click_through_locked,
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
             outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
@@ -185,7 +196,10 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         }
 
         let (changed, rest) = (false, 0.1f64)
-        if s.pet.is_paused() {
+        if s.hidden {
+            // Hidden: skip animation ticks, cursor hit-testing, and GPU rendering.
+            s.glass.clear()
+        } else if s.pet.is_paused() {
             // Still keep click-through responsive while paused at 10 Hz
             let _ = s.update_cursor_interactions(0.1, s.pet.snapshot())
         } else {
@@ -208,7 +222,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
             }
         }
         // While her brain works his PC, a pointer that was just put somewhere goes through her.
-        let yields = s.through || rika.follow.yields(s)
+        let yields = s.through || s.click_through_locked || rika.follow.yields(s)
         if yields != through {
             through = yields
             let _ = rika.click_through(through)
@@ -216,7 +230,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         if s.pet.is_paused() { s.glass.clear() }
         s.glass.present(window)
         // Dragging and dropping move her between two steps.
-        if changed || s.view.canvas != placed {
+        if !s.hidden && (changed || s.view.canvas != placed) {
             if s.last_canvas != Option.Some(s.view.canvas) {
                 // Alone among the frames that move the window, the one that brings it back under her has to be shown whole.
                 let hop = (s.last_canvas is .Some(_)) && !s.is_big() && !s.is_switching()
@@ -249,9 +263,48 @@ fn open(s: rika.live.State, url: str) needs { rika.tray.Sys, std.sys.Stdio } {
     if s.test_instance { std.sys.Stdio.eprintln("open $url") } else { let _ = rika.tray.open_url(url) }
 }
 
+fn set_hidden(mut s: rika.live.State, hidden: bool) needs { rika.Host } {
+    if s.hidden == hidden { return }
+    s.hidden = hidden
+    if hidden {
+        s.drag_active = false
+        s.press_origin_px = .None
+        s.press_window_pt = .None
+        if s.card_open { s.toggle_card() }
+        s.glass.clear()
+        let _ = rika.Host.visible(0)
+    } else {
+        let _ = rika.topmost(s.always_on_top)
+        let _ = rika.Host.visible(1)
+        s.pacer.reset()
+    }
+}
+
+fn set_always_on_top(mut s: rika.live.State, on: bool) needs { std.sys.Host, rika.Host } {
+    s.always_on_top = on
+    s.card.always_on_top = on
+    let _ = rika.topmost(on)
+    rika.config.save_always_on_top(on)
+}
+
+fn set_click_through(mut s: rika.live.State, on: bool) needs { std.sys.Host } {
+    s.click_through_locked = on
+    s.card.click_through = on
+    if on {
+        s.drag_active = false
+        s.press_origin_px = .None
+        s.press_window_pt = .None
+        s.through = true
+    }
+    rika.config.save_click_through(on)
+}
+
 /// What he picked in the menu. Whether she goes.
 fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std.sys.Host, rika.All } {
     match id {
+        "hide" => set_hidden(mut s, !s.hidden)
+        "topmost" => set_always_on_top(mut s, !s.always_on_top)
+        "click_through" => set_click_through(mut s, !s.click_through_locked)
         "pause" => {
             let next = !s.pet.is_paused()
             s.pet.set_paused(next)
@@ -422,6 +475,8 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.size = s.mode()
     s.card.outfit = s.wardrobe.selected()
     s.card.blood = s.pet.ice().blood
+    s.card.always_on_top = s.always_on_top
+    s.card.click_through = s.click_through_locked
     s.card.key_taken = rika.keys.taken(w.keys)
     s.card.key_seq = rika.keys.applied(w.keys)
     let hands = s.hands() is .Some(_)
@@ -512,7 +567,17 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
                 s.card.companion = addr.clone()
                 rika.config.save_companion(addr)
             }
+            .SetAlwaysOnTop(on) => set_always_on_top(mut s, on)
+            .SetClickThrough(on) => set_click_through(mut s, on)
+            .Hide => set_hidden(mut s, true)
         }
+    }
+    if !s.card_open {
+        s.card_shown = false
+        let _ = card.cancel_recording()
+        rika.keys.set_paused(w.keys, false)
+        let _ = rika.ui.Paint.card_hide()
+        return
     }
     if bring_front || card.is_dirty() || card.at is .None { card.at = .None } else if card.at is .Some(was) {
         if was == at { return }
@@ -605,6 +670,7 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
         return
     }
     rika.win32.apply_tool_window_style(rika.Host.window())
+    let _ = rika.topmost(s.always_on_top)
     let r = rika.renderer.Renderer.new(who.path, move model, rika.props.Shapes.load("$root/models/anim"), MEASURE_WARMUP_SEC, c.frames_file is .Some(_))
     s.pet.set_blood(r.model.blood)
     let online = (c.companion is .Some(_)) || (c.replay is .Some(_))
