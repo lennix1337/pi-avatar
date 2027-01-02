@@ -28,8 +28,9 @@ export default function pijama(kit) {
     fall: (theta, y, r) => {
       if (y === 1.13) (bust ??= []).push(r);
       if (y >= 1.13) return y > 1.24 && cos(theta) > 0.4 ? min(r, lerp(0.075, 0.05, smooth(1.24, 1.275, y))) : min(r, 0.2 - 0.098 * smooth(0.8, 0.97, abs(sin(theta))));
-      const hang = ringAt(bust, theta) - (spineZ(y) - spineZ(1.13)) * cos(theta);
-      return max(r, lerp(hang, ringAt(hips, theta) + 0.012, smooth(1.12, 0.85, y))) + (0.0035 * sin(theta * 7 + 1) + 0.0022 * sin(theta * 13)) * smooth(1.08, 0.86, y);
+      // It falls from her bust and comes back in at her waist, loose but not a box.
+      const hang = lerp(ringAt(bust, theta) - (spineZ(y) - spineZ(1.13)) * cos(theta), r + 0.016, 0.72 * smooth(1.11, 1.02, y));
+      return max(r, lerp(hang, ringAt(hips, theta) + 0.012, smooth(1.045, 0.85, y))) + (0.0035 * sin(theta * 7 + 1) + 0.0022 * sin(theta * 13)) * smooth(1.08, 0.86, y);
     },
   });
   // Its hem swings on four bones, two in front and two behind, and her legs push it.

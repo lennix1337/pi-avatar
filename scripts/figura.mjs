@@ -40,7 +40,7 @@ export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, wai
     }
     // Fullest a little below its middle, a long slope above and a short turn under it; it also shows at both sides of her from the front.
     // Close together: each side leans to the middle, and falls away faster towards it than towards her arm.
-    const [across, high] = [abs(px), exp(-(((py - 1.116) / (py < 1.116 ? 0.030 : 0.052)) ** 2)) * smooth(-0.005, 0.05, pz)];
+    const [across, high] = [abs(px), exp(-(((py - 1.116) / (py < 1.116 ? 0.031 : 0.062)) ** 2)) * smooth(-0.005, 0.05, pz)];
     const breast = bust * exp(-(((across - 0.043) / (across < 0.043 ? 0.034 : 0.052)) ** 2)) * high;
     // The middle stays as it is, so that what hangs there is not squeezed.
     const together = 0.012 * smooth(0.012, 0.040, across) * exp(-((max(0, across - 0.034) / 0.045) ** 2)) * high;

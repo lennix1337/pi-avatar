@@ -95,8 +95,15 @@ export function measuring({ trunk, arms, legs, upper, hug = false }) {
   // ---- around the chest
   /** Cloth over her chest and shoulders, one ring at each height of `heights`, top to bottom. `gap(y)`: its room; `fall(theta, y, r)`: how it hangs; `swing`: how much of it goes with the skirt bones at the hem, the rest with her hips. */
   function top({ heights, gap, fall = (_, __, r) => r, columns = 96, hang = 0.12, swing = 1, smoothing = 2 }) {
-    const rings = heights.map((y) => (y < 0.83 ? Array(RING).fill(0) : measure(trunk, [0, y, spineZ(y)], gap(y))).map((r, i) => fall((i / RING) * 2 * PI, y, r)));
-    for (let pass = 0; pass < smoothing; pass++) for (let i = 1; i < rings.length - 1; i++) rings[i] = rings[i].map((r, k) => (rings[i - 1][k] + 2 * r + rings[i + 1][k]) / 4);
+    const made = heights.map((y) => (y < 0.83 ? Array(RING).fill(0) : measure(trunk, [0, y, spineZ(y)], gap(y), 0.19, 0)).map((r, i) => fall((i / RING) * 2 * PI, y, r)));
+    // Cloth settles outwards: it bridges what is hollow and rests on what stands out, and never presses it flat.
+    let rings = made.map((ring) => [...ring]);
+    for (let pass = 0; pass < smoothing + 4; pass++) {
+      rings = rings.map((ring) => smoothRing(ring, 1));
+      rings = rings.map((ring, i) => (i && i < rings.length - 1 ? ring.map((r, k) => (rings[i - 1][k] + 2 * r + rings[i + 1][k]) / 4) : ring));
+      rings = rings.map((ring, i) => ring.map((r, k) => max(r, made[i][k])));
+    }
+    rings = rings.map((ring) => smoothRing(ring, 1));
     const at = (theta, y) => {
       const i = clamp(heights.findLastIndex((h) => y <= h), 0, heights.length - 2);
       const r = lerp(ringAt(rings[i], theta), ringAt(rings[i + 1], theta), clamp((heights[i] - y) / (heights[i] - heights[i + 1])));

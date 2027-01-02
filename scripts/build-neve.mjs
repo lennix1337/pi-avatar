@@ -1008,7 +1008,7 @@ const meshes = [
 ];
 
 topHair({ bones, springs, head: HEAD, onHead: (theta, y) => { const p = onHead(theta, Math.asin(clamp((y - SKULL[1]) / 0.127)), 0.006); return [p[0], y, p[2]]; }, heights: [1.516, 1.472, 1.424, 1.372], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair_|(A_)?J_Sec_Hair|Ribbon_(Bow|Flower))/.test(name) });
-const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.024, spread: 0.006, arm: bareArm });
+const shaped = figure({ hips: 1.14, thighs: 1.13, calves: 1.12, ankles: 0.84, waist: 1.02, bust: 0.032, spread: 0.006, arm: bareArm });
 for (const m of meshes) if (m.name === "Body" || m.name === "Chest") m.parts = shaped(m.parts);
 const head = crown({ high: 0.83, wide: 0.95, size: 0.94, full: 0.026, under: 1.385 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
