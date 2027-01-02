@@ -20,6 +20,8 @@ const gauss = (x, w) => exp(-((x / w) ** 2));
  * drop, bounce, sway: hips; list, twist: pelvis; counter: shoulders against it; face, chest, look: how much each turns to the camera;
  * arms: [forward swing, middle, away from the body, elbow, elbow swing, lag of the hands]; beat: how long after the legs the arms
  * turn, in cycles; trunk: lean the way she goes; head: pitch of her face, held whatever the body does.
+ * For a run: curl: forward bend of the spine on top of the lean; ahead: hips in front of the line of her feet;
+ * hold: part of the stop she stays leaning; skid: how far ahead she plants the foot she turns on.
  */
 const WALK = { duty: 0.61, mid: 0.41, lane: 0.034, strike: 19, push: 50, tip: 0, lift: 0.04, kick: 0.85, roll: 0.27, drop: 0.032, bounce: 0.044, sway: 0.044, list: 9, twist: 11, counter: 9, face: -30, chest: -48, look: -58, trunk: 5, head: 1, nod: 2.4, tilt: 3, arms: [31, -3, 9.5, 15, 13, 0.11], beat: 0, shoulders: 0, hands: "relaxed", steps: 2, start: 1.15, stop: 1, foot: -11 };
 export const GAITS = {
@@ -28,7 +30,7 @@ export const GAITS = {
   skip: { ...WALK, seconds: 0.9, stride: 1.12, contacts: [{ at: 0, long: 0.17, s: 0 }, { at: 0.31, long: 0.26, s: 0.2, lift: 0.055 }], strike: 6, push: 52, lift: 0.14, kick: 0.7, drop: 0.018, height: [[0, -0.012], [0.07, -0.03], [0.17, 0.05], [0.24, 0.078], [0.31, 0.02], [0.38, -0.02]], sway: 0.016, list: 5, twist: 7, counter: 9, trunk: 4, head: -5, nod: 3, tilt: 6, arms: [38, 2, 24, 34, 18, 0.08], hands: "soft", emotion: "excited", start: 1.1 },
   tiptoe: { ...WALK, seconds: 1.5, stride: 0.56, duty: 0.66, mid: 0.42, strike: 0, push: 12, tip: 36, lift: 0.075, drop: 0.01, bounce: 0.01, sway: 0.032, list: 4.2, twist: 5, counter: 3, chest: -55, look: -64, trunk: 8, head: -3, nod: 1, tilt: 3, arms: [9, 12, 26, 52, 6, 0.1], shoulders: 7, hands: "soft", emotion: "embarrassed", start: 1.35, stop: 1.15 },
   // A light run: she lands on the ball, the heel kicks up behind, the knee drives forward and the other arm with it.
-  run: { ...WALK, seconds: 0.66, stride: 1.42, duty: 0.3, mid: 0, strike: -14, push: 57, lift: 0.29, kick: 0.55, roll: 0.15, drop: 0, height: [[0, -0.008], [0.18, -0.034], [0.32, 0], [0.43, 0.042]], sway: 0.01, list: 4, twist: 9, counter: 11, face: -16, chest: -28, look: -42, trunk: 23, head: 3, nod: 1.6, tilt: 2, arms: [42, -6, 17, 86, 14, 0.04], beat: -0.12, hands: "fist", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
+  run: { ...WALK, seconds: 0.66, stride: 1.42, duty: 0.3, mid: 0, strike: -14, push: 57, lift: 0.29, kick: 0.55, roll: 0.15, drop: 0, height: [[0, -0.008], [0.18, -0.034], [0.32, 0], [0.43, 0.042]], sway: 0.01, list: 4, twist: 9, counter: 11, face: -16, chest: -28, look: -42, trunk: 23, curl: 10, ahead: 0.05, hold: 0.55, skid: 0.3, head: 3, nod: 1.6, tilt: 2, arms: [42, -6, 17, 86, 14, 0.04], beat: -0.12, hands: "fist", emotion: "excited", steps: 4, start: 1.4, stop: 1.1 },
   drag: { ...WALK, seconds: 1.7, stride: 0.54, duty: 0.7, mid: 0.42, lane: 0.045, strike: 3, push: 24, lift: 0.012, drop: 0.024, bounce: 0.008, sway: 0.032, list: 5, twist: 5, counter: 3, chest: -48, look: -56, trunk: 12, head: 11, nod: 3, tilt: 7, arms: [11, 9, 8, 8, 6, 0.16], shoulders: -4, emotion: "bored", start: 1.5, stop: 1.3 },
   firm: { ...WALK, seconds: 1, stride: 1.16, duty: 0.6, strike: 24, push: 52, bounce: 0.036, sway: 0.032, list: 6.5, twist: 8, counter: 9, face: -26, chest: -42, look: -50, trunk: 7, head: -2, nod: 0.8, tilt: 0.6, arms: [31, -3, 15, 34, 16, 0.05], hands: "fist", emotion: "serious" },
 };
@@ -72,7 +74,7 @@ function body(g, f, k, yaw, lean) {
   const pelvis = yaw.hips + twist, chest = yaw.chest + counter;
   // She leans the way she goes, however she is turned to the camera.
   q.hips = M.deg(lean, 0, 0).multiply(M.deg(0, pelvis, 0)).multiply(M.deg(0, 0, list));
-  const nod = g.nod * cowave(2 * f - 0.35) * k, torso = [nod * 0.5, chest - pelvis, -list * 1.35 + 0.8 * wave(f - 0.1) * k];
+  const nod = g.nod * cowave(2 * f - 0.35) * k, torso = [nod * 0.5 + (g.curl ?? 0) * k, chest - pelvis, -list * 1.35 + 0.8 * wave(f - 0.1) * k];
   M.SPINE.forEach((b, i) => { const s = [0.3, 0.35, 0.35][i]; q[b] = M.deg(torso[0] * s, torso[1] * s, torso[2] * s); });
   // Her head stays level and on its way while the body works under it.
   const under = M.SPINE.reduce((a, b) => a.multiply(q[b]), q.hips.clone());
@@ -87,7 +89,7 @@ function body(g, f, k, yaw, lean) {
     q[`${side}Hand`] = M.deg(4 + 4 * hand, -s * (2 + 6 * hand), -s * (g.hands === "fist" ? 0 : 3 - 3 * hand));
   }
   const height = g.height ? M.curve(g.height, 0.5)(half) : g.bounce * WEIGHT(half);
-  return { q, x: g.sway * wave(f + 0.03) * k, y: -g.drop * k + height * k, s: 0.006 * wave(2 * f) * k };
+  return { q, x: g.sway * wave(f + 0.03) * k, y: -g.drop * k + height * k, s: (0.006 * wave(2 * f) + (g.ahead ?? 0)) * k };
 }
 
 /** Puts it together: `plan` for the feet, `at(t)` → { root, f, k, yaw, idle, way, y } for the rest. */
@@ -194,7 +196,12 @@ function stop(g, still) {
   leaveInTime(plan, 0.26 * min(1, T + 0.2));
   const root = (t) => (t <= 0 ? pace * t : finish * (1 - (1 - min(1, t / g.stop)) ** (fade + 1)));
   const f = M.curve([[-T, -1], [0, 0], [0.08 * T, 0.08], ...times.map((t, i) => [t, 0.5 * (i + 1)]), [end + 1, 0.5 * N + 0.12]]), turn = times[N - 2];
-  const at = (t) => ({ root: root(t), f: f(t), k: 1 - smooth((t - 0.12 * T) / (g.stop - 0.05)), idle: smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.8 - late) / (g.stop - turn * 0.8 + 0.2))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14), lean: -(3 + g.trunk * 0.5) * gauss(t - turn, 0.24) * smooth(t / times[0]) });
+  // A run keeps its lean while she still covers ground, and she straightens as she comes to rest.
+  const up = g.hold && ((t) => smooth((t - g.hold * g.stop) / (end - g.hold * g.stop - 0.05)));
+  const calm = up ? (t) => 1 - up(t) : (t) => 1 - smooth((t - 0.12 * T) / (g.stop - 0.05));
+  const rest = up || ((t) => smooth((t - 0.4 * T) / (end - 0.4 * T - 0.05)));
+  const back = up ? () => 0 : (t) => -(3 + g.trunk * 0.5) * gauss(t - turn, 0.24) * smooth(t / times[0]);
+  const at = (t) => ({ root: root(t), f: f(t), k: calm(t), idle: rest(t), yaw: between(steady(g), facing, (late) => smooth((t - turn * 0.8 - late) / (g.stop - turn * 0.8 + 0.2))), y: -0.014 * gauss(t - times[N - 1] - 0.06, 0.14), lean: back(t) });
   return perform(end, false, plan, at, g, (t) => still.at(t - end));
 }
 
@@ -202,17 +209,21 @@ function stop(g, still) {
 function turn(g, still) {
   const { lands, make } = steps(g), T = g.seconds, pace = max(0.42, min(0.62, T * 0.5)), times = [0.5 * T, 0.5 * T + pace, 0.5 * T + 2 * pace], end = times[2], plan = cycle(g, -2, 0), hold = held(g);
   plan.right = plan.right.filter((c) => c.a < 0);
-  const pivot = lands + 0.11, back = pivot - 0.16 - g.stride * 0.12, finish = back - 0.5 * g.stride + lands;
+  const pivot = lands + (g.skid ?? 0.11), back = pivot - 0.16 - g.stride * 0.12, finish = back - 0.5 * g.stride + lands;
+  // With a skid she never slides back before she turns.
+  const brake = pivot - (g.skid ? 0.12 : 0.08);
   plan.right.push({ ...make(times[0], pace + max(0.05, hold * T), pivot, "right"), yaw: CAMERA - 4, x: 0.012, strike: g.strike * 0.4, push: g.push * 0.7 });
   // From there on, the steady gait seen in a mirror: the feet swap and the far lane stays the far lane.
   const ahead = cycle(g, -1, 1);
   for (const side of SIDES) plan[side].push(...ahead[side === "left" ? "right" : "left"].filter((c) => c.a > -0.55 * T).map((c, i) => ({ ...c, own: i > 0 || Boolean(g.contacts), a: end + c.a, b: end + c.b, s: finish - c.s, yaw: -180 - c.yaw })));
   const first = plan.left.find((c) => c.a > 0.1); first.a = min(first.a, times[1]);
   leaveInTime(plan, 0.27);
-  const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], [times[0], pivot - 0.08], [times[0] + 0.35 * pace, pivot - 0.045], [times[1], mix(first.s + lands * 0.4, first.s, 0.5)], [end - 0.08 * T, finish + 0.08 * g.stride], [end, finish], [end + T, finish - g.stride]]);
+  const root = M.curve([[-T, -g.stride], [0, 0], [0.08 * T, 0.08 * g.stride], [times[0], brake], [times[0] + 0.35 * pace, brake + 0.035], [times[1], mix(first.s + lands * 0.4, first.s, 0.5)], [end - 0.08 * T, finish + 0.08 * g.stride], [end, finish], [end + T, finish - g.stride]]);
   const f = M.curve([[-T, -1], [0, 0], [0.08 * T, 0.08], [times[0], 0.5], [times[1], 1], [end - 0.08 * T, 1.42], [end, 1.5], [end + T, 2.5]]), away = { hips: -180 - g.face, chest: -180 - g.chest, head: -180 - g.look }, middle = times[0] + 0.15 * pace;
   const round = (t) => smooth((t - 0.12 * T) / (end - 0.2 * T));
-  const at = (t) => ({ root: root(t), f: f(t), k: 1 - 0.55 * gauss(t - middle, 0.3), way: cos(PI * round(t)), yaw: between(steady(g), away, (late) => round(t - late)), y: -0.018 * gauss(t - middle, 0.2), lean: -4 * gauss(t - times[0], 0.2) * smooth(t / times[0]) - 4 * gauss(t - times[1], 0.2) * smooth((end - t) / 0.2) });
+  // A run's lean changes sides when her speed does, not when her face comes round.
+  const side = g.skid ? (t) => smooth((t - 0.22) / 0.52) : round, check = g.skid ? 0 : 4;
+  const at = (t) => ({ root: root(t), f: f(t), k: 1 - 0.55 * gauss(t - middle, 0.3), way: cos(PI * side(t)), yaw: between(steady(g), away, (late) => round(t - late)), y: -0.018 * gauss(t - middle, 0.2), lean: -check * gauss(t - times[0], 0.2) * smooth(t / times[0]) - 4 * gauss(t - times[1], 0.2) * smooth((end - t) / 0.2) });
   return perform(end, false, plan, at, g, still.at);
 }
 

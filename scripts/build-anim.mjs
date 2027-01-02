@@ -15,7 +15,7 @@ import { bed } from "./anim/bed.mjs";
 import { crew } from "./anim/crew.mjs";
 import { idles, over, sits, talks, under } from "./anim/daily.mjs";
 import { SHAPES } from "./anim/props.mjs";
-import { faults, held, verdict } from "./anim/check.mjs";
+import { faults, held, reclines, verdict } from "./anim/check.mjs";
 import { gaits } from "./anim/gaits.mjs";
 import { stances } from "./anim/stances.mjs";
 import { stunts } from "./anim/stunts.mjs";
@@ -411,10 +411,10 @@ fs.writeFileSync(path.join(out, "props.json"), `{\n${Object.entries(SHAPES).map(
 // `root`: [time, ahead, up] in hip heights, the ground she covers while the clip plays.
 const petOut = path.join(out, "pet"), pet = { ...gaits(BASE_LOOP), ...stunts(BASE_LOOP, CLIPS.sit_idle.make(), take), ...bed() };
 fs.mkdirSync(petOut, { recursive: true });
-for (const [name, { motion: m }] of Object.entries(pet)) {
+for (const [name, { motion: m, root }] of Object.entries(pet)) {
   loosen(m);
   if (only.length && !only.some((x) => name.startsWith(x))) continue;
-  wrong.push([name, faults(name, m, { kind: "move" })]);
+  wrong.push([name, [...faults(name, m, { kind: "move" }), ...(name.startsWith("walk_run") ? reclines(m, root) : [])]]);
   const size = M.writeVrma(path.join(petOut, `${name}.vrma`), m, name, M.BONES, 0.06); total += size;
   console.log(`pet/${name.padEnd(20)} ${(m.n / m.fps).toFixed(1).padStart(5)} s ${(size / 1024).toFixed(0).padStart(4)} KB`);
 }

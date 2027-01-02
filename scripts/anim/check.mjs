@@ -57,6 +57,17 @@ export function faults(name, m, { kind, bones, stance } = {}) {
   }
   return out;
 }
+/** A run must lean the way it covers ground. `root`: [time, ahead, up] in hip heights, as the index has it. */
+export function reclines(m, root) {
+  const at = (t) => { const i = root.findIndex((k) => k[0] >= t), b = root[i < 0 ? root.length - 1 : i], a = root[Math.max(0, (i < 0 ? root.length : i) - 1)]; return b[0] > a[0] ? a[1] + (b[1] - a[1]) * clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : b[1]; };
+  const leans = [];
+  for (let i = 1; i < m.n - 1; i += 1) {
+    const speed = (at((i + 1) / FPS) - at((i - 1) / FPS)) * FPS / 2; if (Math.abs(speed) < 0.4) continue;
+    const w = world(m, i), d = w.neck.p.clone().sub(w.hips.p); leans.push(Math.atan2(d.x * Math.sign(speed), d.y) * DEG);
+  }
+  const worst = Math.min(...leans);
+  return worst < 3 ? [["corre para trás", `${worst.toFixed(1)}° em ${leans.filter((x) => x < 3).length} quadros`]] : [];
+}
 /** What all of them add up to, worst first. */
 export function verdict(all) {
   const sums = {}; for (const [name, list] of all) for (const [what, much] of list) (sums[what] ??= []).push(`${name} ${much}`);
