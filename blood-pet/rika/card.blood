@@ -539,21 +539,27 @@ priv fn available_tricks(blood: bool) -> Vec<(str, str)> {
 /// Folded, it is one line with how many tricks are available for this character.
 priv fn trick_section(s: CardState) -> rika.ui.El {
     let tricks = available_tricks(s.data.blood)
-    let summary = match s.data.size {
-        .Small => "${tricks.len()} disponíveis"
-        .Medium => "no modo médio"
-        .Big => "no modo grande"
-    }
+    let roams = s.data.size.roams()
+    let summary = if roams { "${tricks.len()} disponíveis" } else { "Só no modo Pequena" }
     let section = rika.ui.col().w_full().radius(3.0).filled(rika.theme.PANE).child(
         rika.ui.row().w_full().px(10.0).py(8.0).apart(8.0).items_center().radius(3.0).over(rika.theme.LINE).on_press("choose-trick")
             .child(rika.ui.text("Truques").style(BODY).color(rika.theme.MUTED))
             .child(rika.ui.text(summary).style(SMALL).color(rika.theme.MUTED).truncate().grows())
             .child(rika.ui.icon(if s.choosing_trick { .Up } else { .Down }, 16.0).color(rika.theme.MUTED)))
     if !s.choosing_trick { return section }
-    let ink = if s.data.size.roams() { rika.theme.ACCENT } else { rika.theme.MUTED }
-    let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
-    for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, ink)) }
-    section.child(list)
+    if roams {
+        let list = rika.ui.row().w_full().px(10.0).pb(10.0).flex_wrap().apart(6.0)
+        for t in tricks { list = list.child(small_button("trick:${t.0}", t.1, rika.theme.ACCENT)) }
+        return section.child(list)
+    }
+    let switch_btn = rika.ui.row().px(8.0).py(4.0).radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("size:small")
+        .child(rika.ui.text("Mudar para Pequena").style(SMALL).color(rika.theme.ACCENT))
+    let notice = rika.ui.row().w_full().px(8.0).py(6.0).apart(8.0).items_center().radius(3.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE)
+        .child(rika.ui.text("Truques precisam do modo Pequena.").style(SMALL).color(rika.theme.MUTED).wrapped(3).grows())
+        .child(switch_btn)
+    let list = rika.ui.row().w_full().flex_wrap().apart(6.0)
+    for t in tricks { list = list.child(disabled_small_button(t.1)) }
+    section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(notice).child(list))
 }
 
 const WINDOW_BUTTONS: [(str, str); 9] = [("large", "Maximizar"), ("full", "Tela cheia"), ("away", "Minimizar"), ("before", "Voltar ao normal"), ("grow", "Maior"), ("shrink", "Menor"), ("left", "Esquerda"), ("right", "Direita"), ("monitor", "Outra tela")]
@@ -752,7 +758,7 @@ priv fn mic_failed_block(s: CardState) -> rika.ui.El {
             .child(rika.ui.icon(.Warn, 16.0).color(rika.theme.WARN))
             .child(rika.ui.text("Não consegui abrir o microfone.").style(BODY).color(rika.theme.INK).wrapped(2).grows()))
     if s.data.mic_error.len() > 0 {
-        box = box.child(rika.ui.text(s.data.mic_error).style(SMALL).color(rika.theme.MUTED).wrapped(2))
+        box = box.child(rika.ui.text(s.data.mic_error).style(SMALL).color(rika.theme.MUTED).wrapped(4))
     }
     box.child(rika.ui.row().w_full().apart(6.0)
         .child(rika.ui.row().grows().py(5.0).px(8.0).center().radius(2.0).filled(rika.theme.LINE).over(rika.theme.BACK).on_press("mic-retry")
@@ -1332,6 +1338,61 @@ test "pressing remove emits Ask.Remove with character stem" {
     s.press(net, "remove:neve-2", mut asked)
     assert asked.len() == 1
     let ok = match asked[0] { .Remove(stem) => stem == "neve-2", _ => false }
+    assert ok
+    rika.companion.Link.release(move net)
+}
+
+test "trick_section disables tricks and offers switch to small mode in Medium and Big modes" {
+    let chars: Vec<rika.characters.Character> = [
+        rika.characters.Character { stem: "neve", name: "Neve", own: "neve.vrm", path: "neve.vrm", bundled: true },
+    ]
+    for mode in [rika.config.Mode.Medium, rika.config.Mode.Big] {
+        let s = CardState { choosing_trick: false }
+        s.show(CardData { size: mode, characters: chars.clone(), character: "neve" })
+        let collapsed = trick_section(s)
+        let collapsed_texts: Vec<str> = []
+        collect_texts(collapsed, mut collapsed_texts)
+        assert collapsed_texts.contains("Só no modo Pequena")
+        assert !collapsed_texts.contains("no modo médio")
+        assert !collapsed_texts.contains("no modo grande")
+
+        s.choosing_trick = true
+        let expanded = trick_section(s)
+        let presses: Vec<str> = []
+        let texts: Vec<str> = []
+        collect_presses(expanded, mut presses)
+        collect_texts(expanded, mut texts)
+        assert texts.contains("Só no modo Pequena")
+        assert texts.contains("Truques precisam do modo Pequena.")
+        assert texts.contains("Mudar para Pequena")
+        assert texts.contains("Subir")
+        assert texts.contains("Castelo")
+        assert presses.contains("size:small")
+        for p in presses { assert !p.starts_with("trick:") }
+    }
+
+    let small = CardState { choosing_trick: true }
+    small.show(CardData { size: .Small, characters: chars, character: "neve" })
+    let small_tree = trick_section(small)
+    let small_presses: Vec<str> = []
+    let small_texts: Vec<str> = []
+    collect_presses(small_tree, mut small_presses)
+    collect_texts(small_tree, mut small_texts)
+    assert small_texts.contains("12 disponíveis")
+    assert !small_texts.contains("Truques precisam do modo Pequena.")
+    assert !small_presses.contains("size:small")
+    let trick_count: u64 = 0
+    for p in small_presses { if p.starts_with("trick:") { trick_count += 1 } }
+    assert trick_count == 12
+}
+
+test "pressing size:small emits Ask.Size(.Small)" {
+    let s = CardState {}
+    let net = rika.companion.Link.new()
+    let asked: Vec<Ask> = []
+    s.press(net, "size:small", mut asked)
+    assert asked.len() == 1
+    let ok = match asked[0] { .Size(m) => m == .Small, _ => false }
     assert ok
     rika.companion.Link.release(move net)
 }
