@@ -23,6 +23,8 @@ pub enum TrayItem {
     Action { id: str, label: str, enabled: bool }
     /// One of several: the one that is on has a mark.
     Choice { id: str, label: str, on: bool }
+    /// An independent on/off setting: shown with a checkmark when on.
+    Toggle { id: str, label: str, on: bool }
     Separator
 }
 
@@ -32,6 +34,7 @@ pub fn TrayItem.enabled(item: TrayItem, enabled: bool) -> TrayItem {
     match item {
         .Action { id, label, .. } => .Action { id: id.clone(), label: label.clone(), enabled }
         .Choice { id, label, on } => .Choice { id: id.clone(), label: label.clone(), on }
+        .Toggle { id, label, on } => .Toggle { id: id.clone(), label: label.clone(), on }
         .Separator => .Separator
     }
 }
@@ -88,6 +91,7 @@ priv fn send_menu(menu: Vec<TrayItem>) needs { Sys } {
         match item {
             .Action { id, label, enabled } => Sys.item(id, menu_label(label), if enabled { 1 } else { 0 })
             .Choice { id, label, on } => Sys.item(id, menu_label(label), if on { 2 } else { 1 })
+            .Toggle { id, label, on } => Sys.item(id, menu_label(label), if on { 3 } else { 1 })
             .Separator => Sys.item("", "", 0)
         }
     }
