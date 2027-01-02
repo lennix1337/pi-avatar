@@ -117,6 +117,8 @@ pub struct Ice {
     pub blood: bool = false
     /// Seconds of its own, for what glitters.
     pub clock: f32 = 0.0
+    /// She is talked to in her bed: no dreams over it.
+    pub awake: bool = false
 }
 
 /// How the desktop becomes the world she is drawn in.
@@ -145,7 +147,8 @@ pub fn Ice.moves(s: Ice) -> bool {
 }
 
 /// The blanket comes up over her when she sleeps, and goes back when she sits up.
-pub fn Ice.tuck(mut s: Ice, dt: f32, asleep: bool) {
+pub fn Ice.tuck(mut s: Ice, dt: f32, asleep: bool, awake: bool) {
+    s.awake = awake
     for p in mut s.pieces {
         if p.shape is .Bed { cover } { p.shape = .Bed { cover: std.f32.clamp(cover + (if asleep { dt / 1.6 } else { -dt / 0.7 }), 0.0, 1.0) } }
     }
@@ -247,6 +250,7 @@ pub fn Ice.strip(s: Ice, place: Place) -> Option<[f32; 4]> {
 pub fn Ice.draw(s: Ice, frost: bool, place: Place, lib: rika.motion.Library, mut out: Vec<rika.props.PropVertex>) {
     let w = Work.on(mut out)
     w.blood = s.blood
+    w.awake = s.awake
     for i in 0..s.pieces.len() {
         let p = s.pieces[i]
         if !(p.t >= 0.0 && (p.shape is .Frost) == frost) { continue }
@@ -402,6 +406,7 @@ pub struct Work {
     blood: bool = false
     /// Of the blood mage: blocks and prisms are black lacquer and not crystal.
     lacquer: bool = false
+    awake: bool = false
 }
 
 pub fn Work.on(mut out: Vec<rika.props.PropVertex>) -> Work {
@@ -1321,7 +1326,7 @@ fn Work.bed(mut w: Work, p: Piece, at: rika.V3, tall: f32, cover: f32) {
     }
     w.cloth(pillow, 9, { _, _ => rika.v3(0.90, 0.93, 1.0) })
     w.blanket(p, tall, smooth(cover), q)
-    if cover > 0.6 && w.broken == 0.0 { w.dreams(p.t, q.put(0.60, tall + 0.30, 0.0), side, smooth((cover - 0.6) * 2.5)) }
+    if cover > 0.6 && w.broken == 0.0 && !w.awake { w.dreams(p.t, q.put(0.60, tall + 0.30, 0.0), side, smooth((cover - 0.6) * 2.5)) }
     w.mist(p, at, 1.1, 11)
     w.dust(p, go(at, 0.0, tall * 0.7, 0.0), 1.5, tall + 0.3, 30)
 }

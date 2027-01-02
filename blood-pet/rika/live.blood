@@ -404,7 +404,7 @@ pub fn State.bubble_text(s: State) -> Option<(str, str, [u8; 3])> {
     // The conversation owns the bubble (subtitles), and the open card says it all.
     if s.conv.is_active() || s.card_shown || s.mode() != .Small { return .None }
     if s.active_mood() is .Some(m) { return .Some((m.bubble_text.clone(), m.detail.clone(), m.accent_rgb)) }
-    if s.pet.snapshot().sleeping_local { return .Some(("Zzz...", "", [78u8, 70u8, 63u8])) }
+    if s.pet.snapshot().eyes_closed { return .Some(("Zzz...", "", [78u8, 70u8, 63u8])) }
     .None
 }
 
@@ -1102,8 +1102,8 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     }
     if mood is .Some(m) {
         if m.mood is .Sleep { s.pet.tire() }
-        // In his hand or in the air she is not at work.
-        if (m.mood is .Sleep) || s.pet.in_bed() || (s.pet.snapshot().mode is .Carried | .Fall | .Land | .Climb) { mood = .None }
+        // Asleep, in his hand or in the air she is not at work.
+        if (m.mood is .Sleep) || (s.pet.snapshot().mode is .Sleep | .Carried | .Fall | .Land | .Climb) { mood = .None }
     }
     let big = s.is_big()
     let night = if s.idle_and_hour is .Some(i) { i.1 < 6 || i.1 >= 23 } else { false }
@@ -1111,7 +1111,9 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.pet.set_feeling(rika.pet_state.Feeling { mood: s.conv.frame().emotion, working, drowsy: s.ambient_drowsiness > 0.4, night })
     let petted = s.delight.holds() && !s.drag_active && !(mode is .Sleep) && !s.play.is_on() && (s.show is .None)
     if petted && (mode is .Wave | .Cheer | .React | .Stretch) { s.pet.stand_still() }
-    s.pet.set_hold(petted || (mood is .Some(_)) || talking || s.card_shown || big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.follow.busy() || s.hand.is_on() || s.hand.can_undo() || s.play.is_on() || (s.blender.free.is_playing() && !hugs))
+    let stays = petted || (mood is .Some(_)) || talking || s.card_shown
+    let wanted = big || s.moments.eager() || s.crew.wants_her() || s.dancing || (s.show is .Some(_)) || s.follow.busy() || s.hand.is_on() || s.hand.can_undo() || s.play.is_on() || (s.blender.free.is_playing() && !hugs)
+    s.pet.set_hold(stays, wanted)
     let snap = s.pet.step(dt_sec)
     let at_ease = (snap.mode is .Idle | .Sit) && (snap.cue is .None) && (mood is .None) && !talking && !big && !s.card_shown && !s.drag_active && !s.manners.calm && !s.stream.away && (s.show is .None) && !s.follow.busy() && !s.blender.free.is_playing() && !petted
     let beat = if s.pretend_beat is .Some(b) { Option<rika.beat.Beat>.Some(b) } else if s.headless { Option<rika.beat.Beat>.None } else { rika.beat.now(w.beat) }
@@ -1141,7 +1143,8 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     }
     if s.delight.take_thanks() && !s.conv.is_active() { s.blender.toon.offer(rika.toon.CAT, 0.35); if s.moments.thank(w.lib) is .Some(kind) { s.conv.handle(.Gesture(kind)) } }
 
-    let (target_pose, mood_expr, eyes_closed, harness_mood) = if mood is .Some(m) { (m.pose.clone(), m.expression.clone(), m.eyes_closed, Option<rika.harness.HarnessMood>.Some(m.mood)) } else { (snap.pose.clone(), snap.expression.clone(), snap.eyes_closed, Option<rika.harness.HarnessMood>.None) }
+    // A mood shows on her face and in a gesture; seated, she stays seated.
+    let (target_pose, mood_expr, eyes_closed, harness_mood) = if mood is .Some(m) { (if snap.mode is .Sit { snap.pose.clone() } else { m.pose.clone() }, m.expression.clone(), m.eyes_closed, Option<rika.harness.HarnessMood>.Some(m.mood)) } else { (snap.pose.clone(), snap.expression.clone(), snap.eyes_closed, Option<rika.harness.HarnessMood>.None) }
     let target_expression = if s.delight.happy_boost_sec > 0.0 { "happy" } else { mood_expr }
     let gaze = !snap.walking && !eyes_closed && !s.drag_active && !(snap.mode is .Fall | .Climb) && (s.blender.free.eyes() is .None)
     let film = if !eyes_closed && !(snap.mode is .Walk | .Climb | .Fall | .Carried) && s.delight.cursor_proximity < 0.25 { s.watches } else { Option<rika.sofa.Pose>.None }
