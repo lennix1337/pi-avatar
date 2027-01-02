@@ -8,6 +8,8 @@ const BOARD_POSE_SEC: f32 = 15.0
 const FAST_FPS: f64 = 120.0
 /// What is left of her while he reaches for something behind.
 const GLASS: f32 = 0.3
+/// Subtle translucency veil while manual click-through lock is active.
+const CLICK_THROUGH_VEIL: f32 = 0.65
 /// He has not touched anything for this long: he settled down to watch.
 const SETTLED_SEC: u32 = 45
 /// The eyes look every second and a half.
@@ -29,6 +31,9 @@ pub struct TrayState {
     pub size: rika.config.Mode = .Small
     pub eyes: bool = false
     pub touches: bool = false
+    pub hidden: bool = false
+    pub always_on_top: bool = rika.config.DEFAULT_ALWAYS_ON_TOP
+    pub click_through: bool = rika.config.DEFAULT_CLICK_THROUGH
     /// File and name of each one he can choose, and the file of the one who is here.
     pub characters: Vec<(str, str)> = []
     pub character: str = ""
@@ -68,6 +73,12 @@ pub struct State {
     pub mask: rika.hit_mask.AvatarHitMask
     /// Clicks go through her window now: the loop tells the window.
     pub through: bool
+    /// Session-only visibility flag: hidden from screen without exiting.
+    pub hidden: bool
+    /// Whether her window stays above other windows (persisted).
+    pub always_on_top: bool
+    /// Manual click-through lock across all size modes (persisted).
+    pub click_through_locked: bool
 
     pub scale: f64
     pub my_pid: u32
@@ -108,6 +119,7 @@ pub struct State {
     pub head: (f32, f32)
     /// Where the cursor was, from her head, in metres.
     pub passing: Option<rika.V2>
+    pub press_body: Option<rika.V2> = .None
     pub puff: Option<(rika.V3, rika.V3)>
     pub next_act: f64
     pub sense: rika.sense.Sense
@@ -144,6 +156,7 @@ pub struct State {
     /// What the last step cost.
     pub step_ms: f32
     /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    pub film_dt: f32 = 0.0
     pub film: Vec<(rika.poses.EvaluatedPose, rika.V3)>
     /// A link the companion asked to open, already checked.
     pub open_url: Option<str>
@@ -336,6 +349,11 @@ pub struct Start {
 
 pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires) -> State
     needs { std.sys.Host, rika.win32.Sys } {
+    State.new_with_pid(start, move library, figure, w, rika.win32.my_pid())
+}
+
+pub fn State.new_with_pid(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires, my_pid: u32) -> State
+    needs { std.sys.Host } {
     let pet = rika.pet_state.PetStateMachine.new(start.work, start.scale, 0x2026_1123, w.lib.ways.clone())
     pet.read_env()
     pet.set_hips(hips_in_points(figure))
@@ -351,11 +369,14 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
     blender.toon = rika.toon.Toons.seeded(seed)
     let harness = rika.harness.HarnessWatcher.new(start.state_file)
     let _ = harness.poll()
+    let always_on_top = if start.headless { rika.config.DEFAULT_ALWAYS_ON_TOP } else { rika.config.always_on_top() }
+    let click_through_locked = if start.headless { rika.config.DEFAULT_CLICK_THROUGH } else { rika.config.click_through() }
     State {
         headless: start.headless, test_instance: start.test_instance, act: start.act.clone(),
         blender, pet, pacer: rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS), harness, preview_mood: .None,
-        delight: rika.delight.DelightController.new(), click_through: rika.hit_mask.ClickThroughController.new(), mask: rika.hit_mask.AvatarHitMask {}, through: false,
-        scale: start.scale, my_pid: rika.win32.my_pid(), last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
+        delight: rika.delight.DelightController.new(), click_through: rika.hit_mask.ClickThroughController.new(), mask: rika.hit_mask.AvatarHitMask {}, through: click_through_locked,
+        hidden: false, always_on_top, click_through_locked,
+        scale: start.scale, my_pid, last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
         last_harness_poll_t: -10.0, last_env_poll_t: -10.0, sense_desktop: start.forced is .Auto, next_sense_t: 0.0, ambient_drowsiness: 0.0, cached_candidates: [],
         forced_preview: false, preview_motion: false, press_origin_px: .None, press_window_pt: .None, drag_active: false, tray_state: TrayState {},
         board_mood: .None, board_pose_sec: 0.0,
@@ -365,7 +386,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, hand: rika.touch.Hand.new(), enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
-        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone() }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone(), always_on_top, click_through: click_through_locked }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed), glass: rika.mark.Glass.new(), follow: rika.follow.Follow.new(), may_see: start.headless, see_in: 0.0,
     }
@@ -579,6 +600,12 @@ pub fn State.set_mode(mut s: State, mode: rika.config.Mode) needs { std.sys.Host
     if !was_near { s.stream.slide_from((before.0 - after.0, before.1 - after.1)) }
 }
 
+pub fn State.set_small_scale(mut s: State, scale: f32, persist: bool) {
+    let before = s.stream.stage.small_scale
+    s.stream.set_small_scale(scale, persist)
+    if s.mode() == .Small && s.stream.stage.small_scale != before { s.ground(s.screen.work, s.screen.scale) }
+}
+
 /// One step of what moves her on the screen, then the window goes where she is.
 priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys } {
     let (x, y) = s.feet()
@@ -587,13 +614,15 @@ priv fn State.glide(mut s: State, dt: f32) needs { std.sys.Host, rika.win32.Sys 
     if !s.headless {
         if rika.win32.point_monitor(at.0, at.1 - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work: m.2, scale: m.3 } }
         let wheel = rika.win32.take_ctrl_wheel()
-        if wheel != 0.0 && s.mode() != .Small { s.stream.resize(wheel) }
+        if wheel != 0.0 { s.stream.resize(wheel) }
     }
     s.stream.reach = s.mask.reach
     let switching = s.is_switching()
     let change = dt / SKATES_SEC
     s.skates = std.f32.clamp(s.skates + if s.pet.skates() { change } else { -change }, 0.0, 1.0)
+    let before_small = s.stream.small_scale_now()
     s.stream.glide(dt, s.screen)
+    if s.mode() == .Small && s.stream.small_scale_now() != before_small { s.ground(s.screen.work, s.screen.scale) }
     // Off her perch only now: it is where she grew from.
     if switching && !s.is_switching() && s.is_big() { s.pet.stand() }
     if s.stream.gone() {
@@ -897,7 +926,7 @@ priv fn State.mind_him(mut s: State, w: Wires, now: f64, dt: f32) needs { rika.t
         }
         s.next_move = now + 2.5
     }
-    let solid = if m.glass { GLASS } else { 1.0f32 }
+    let solid = if m.glass { GLASS } else if s.click_through_locked { CLICK_THROUGH_VEIL } else { 1.0f32 }
     s.veil += (solid - s.veil) * (1.0 - std.f32.exp(-dt * if m.glass { 26.0f32 } else { 7.0f32 }))
     if s.elsewhere && !s.stream.away && (s.going is .None) {
         let left = if s.is_big() { Option<f32>.None } else { s.pet.depart() }
@@ -1202,7 +1231,7 @@ pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pe
     // Through her, as if she were not there.
     let there = rika.win32.cursor_position_px()
     let on_chip = if there is .Some(c) { s.on_undo(c.0, c.1) } else { false }
-    let cursor = if (s.manners.glass && !on_chip) || s.stream.away { Option<(i32, i32)>.None } else { there }
+    let cursor = if s.click_through_locked || (s.manners.glass && !on_chip) || s.stream.away { Option<(i32, i32)>.None } else { there }
     let (rx, ry, rw, rh) = s.view.region()
     let canvas = s.view.canvas
     let norm: Option<(f32, f32)> = .None
@@ -1220,7 +1249,7 @@ pub fn State.update_cursor_interactions(mut s: State, dt_sec: f32, snap: rika.pe
     // A failed platform update leaves the applied state unchanged and is retried next frame.
     let over_toy = if cursor is .Some(c) { s.play.takes(c.0, c.1, s.scale.to_f32()) } else { false }
     let keep = s.drag_active || (s.press_origin_px is .Some(_)) || s.crew.is_pointed() || over_toy || (on_chip && !s.stream.away)
-    if s.click_through.update(norm, keep, s.mask) is .Some(desired) { s.through = desired }
+    if s.click_through.update(norm, keep, s.click_through_locked, s.mask) is .Some(desired) { s.through = desired }
 
     let head = s.mask.head_center() ?? rika.v2(0.5, 0.30)
     s.head = s.in_frame(canvas.x.to_f64() + (rx + head.x * rw).to_f64(), canvas.y.to_f64() + (ry + head.y * rh).to_f64())

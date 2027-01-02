@@ -1,7 +1,7 @@
 /// Delightful touches: her head follows his pointer, and how she takes a caress.
 namespace rika.delight
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Sparkle {
     pub x: f32
     pub y: f32

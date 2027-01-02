@@ -1,6 +1,7 @@
 // Neve's hair: over her head it is one smooth cap, cut into a few broad pieces that touch each other down to her waist. Only there do
 // they part, and each ends in a curved point. A few thin ones leave the shape. No lock begins at the crown: there it would stand off as a
 // strip. The paint is flat; the inside is a lilac grey.
+import { followers, layers } from "../locks.mjs";
 import { add, along, clamp, cross, curve, dice, dot, finish, late, lateOf, lerp, mixSkins, mul, sheet, smooth, strand, sub, svg, unit } from "../pano.mjs";
 import { ink } from "../enfeites.mjs";
 import { fringe, fringePaint } from "../franja.mjs";
@@ -153,7 +154,7 @@ export function hair({ bone, springs, lie }) {
   const lates = new Set();
   const chain = (names, places, joint, group = "Hair") => {
     names.forEach((name, k) => bone(name, k ? names[k - 1] : HEAD, places[k]));
-    if (group === "HairBack") names.slice(0, -1).forEach((name, k) => { bone(lateOf(name), name, places[k]); lates.add(lateOf(name)); });
+    if (group === "HairBack") names.slice(0, -1).forEach((name, k) => { bone(lateOf(name), name, places[k]); lates.add(lateOf(name)); followers(bone, name, places[k]); });
     springs.push({ name: group, colliderGroups: ["upper"], joints: names.map((node, k) => (k === names.length - 1 ? { node } : { node, ...joint, hitRadius: lerp(joint.hitRadius, joint.tipRadius ?? joint.hitRadius, k / (names.length - 1)), tipRadius: undefined })) });
     return (y) => strand(names, places.map((p) => p[1]), y, HEAD);
   };
@@ -278,6 +279,7 @@ export function hair({ bone, springs, lie }) {
         }));
       }
     });
+    layers({ back, guides: chains, surface: over, away: outOf, paint: outside, fine: FINE, hems: BROAD.map((piece) => piece[2]), count: 8 });
     /** What is inside stays inside: this far under the broad pieces, towards her back. */
     const inside = (gap) => (p) => { const s = Math.asin(clamp((p[0] / along(REACH, p[1])) * sin(1.32), -0.97, 0.97)) / 1.32, k = smooth(1.36, 1.26, p[1]); return [p[0], p[1], lerp(p[2], max(p[2], behind(s, p[1])[2] + gap), k)]; };
     // The inside, seen between the ends of the broad pieces and from the front on both sides of her.

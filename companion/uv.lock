@@ -1330,6 +1330,11 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+voice-logic = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "soundfile" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1359,6 +1364,11 @@ provides-extras = ["voice", "remote"]
 dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
+]
+voice-logic = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "soundfile" },
 ]
 
 [[package]]

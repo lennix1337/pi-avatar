@@ -30,6 +30,29 @@ const VARIA = [8, 20], REPOUSO = 'idle';
 const TROCA = 0.42;
 /** Brincadeira com o orbe chama atenção: entre duas passa pelo menos este tempo, em segundos. */
 const BRINCA = 50;
+/** Limite de animações mantidas na memória: evita crescer sem fim ao longo da sessão. */
+const LIMITE = 48;
+
+/** Clipes essenciais da conversa para pré-carregar na abertura: ouvir, pensar e até duas falas neutras. */
+export function escolherBase(catalogo) {
+  const base = ['listen', 'think'].filter((n) => Boolean(catalogo?.[n]));
+  const falas = Object.keys(catalogo ?? {})
+    .filter((n) => catalogo[n]?.kind === 'talk' && Array.isArray(catalogo[n].emotions) && catalogo[n].emotions.includes('neutral'))
+    .slice(0, 2);
+  return [...new Set([...base, ...falas])];
+}
+
+/** Baixa os clipes pedidos com concorrência limitada, ignorando falhas isoladas para não travar a abertura. */
+export async function precarregar(nomes, trazer, limite = 3) {
+  let i = 0;
+  const correr = async () => {
+    while (i < nomes.length) {
+      const nome = nomes[i++];
+      try { await trazer(nome); } catch {}
+    }
+  };
+  await Promise.all(Array.from({ length: min(limite, nomes.length) }, correr));
+}
 
 /**
  * Camada de animação: uma pilha de clipes sobre o repouso, cada um entrando e saindo com peso próprio.
@@ -39,7 +62,43 @@ const BRINCA = 50;
 export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   const guardados = new Map();
   let vrm, mixer, prontos = new Map(), pilha = [], humor = 'neutral', descanso = 'neutral', postura, proxima = 12, brincou = 0, ultima, pedido = 0;
-  const trazer = (nome) => { if (!guardados.has(nome)) guardados.set(nome, baixar(nome).catch((erro) => { guardados.delete(nome); throw erro; })); return guardados.get(nome); };
+  const enxugar = (manter) => {
+    while (guardados.size > LIMITE) {
+      let antigo;
+      for (const chave of guardados.keys()) {
+        if (chave !== REPOUSO && chave !== manter && !pilha.some((c) => c.nome === chave)) {
+          antigo = chave;
+          break;
+        }
+      }
+      if (!antigo) break;
+      guardados.delete(antigo);
+      const pronto = prontos.get(antigo);
+      if (pronto) {
+        for (const [, acao] of pronto.acoes) {
+          acao.stop();
+          mixer?.uncacheClip(acao.getClip());
+        }
+        prontos.delete(antigo);
+      }
+    }
+  };
+  const trazer = (nome) => {
+    if (guardados.has(nome)) {
+      const promessa = guardados.get(nome);
+      guardados.delete(nome);
+      guardados.set(nome, promessa);
+      return promessa;
+    }
+    let promessa;
+    promessa = baixar(nome).catch((erro) => {
+      if (guardados.get(nome) === promessa) guardados.delete(nome);
+      throw erro;
+    });
+    guardados.set(nome, promessa);
+    enxugar(nome);
+    return promessa;
+  };
 
   async function preparar(nome) {
     const dono = vrm, vrma = await trazer(nome);

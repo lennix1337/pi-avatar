@@ -59,11 +59,6 @@
   .sem-animacao .cai, .sem-animacao .ultima::before, .sem-animacao .pensa .mao { animation: none; }
   .sem-animacao .pensa .mao { transform: translateX(calc(var(--casa) * 3)); }
   .sem-animacao .mao, .sem-animacao .placar div { transition: none; }
-  @media (prefers-reduced-motion: reduce) {
-    .cai, .ultima::before, .pensa .mao { animation: none; }
-    .pensa .mao { transform: translateX(calc(var(--casa) * 3)); }
-    .mao, .placar div { transition: none; }
-  }
 </style>
 </head>
 <body>
@@ -85,7 +80,7 @@
   <div>
     <div class="mesa" id="mesa">
       <div class="mao" id="mao" aria-hidden="true"><span class="ficha rika"></span></div>
-      <div class="tabuleiro" id="tabuleiro" role="grid" aria-readonly="true" aria-label="Tabuleiro de Lig 4, 6 linhas por 7 colunas"></div>
+      <div class="tabuleiro" id="tabuleiro" role="table" aria-label="Tabuleiro de Lig 4, 6 linhas por 7 colunas"></div>
       <div class="colunas" id="colunas"></div>
     </div>
     <div class="numeros" id="numeros" aria-hidden="true"></div>
@@ -192,7 +187,7 @@ function desenha(linha) {
     const nova = ultima && ultima[0] === l && ultima[1] === c, q = mesa[l][c];
     const venceu = Boolean(linha?.some(([a, b]) => a === l && b === c));
     const desc = `Linha ${L - l}, coluna ${c + 1}: ${q ? dono(q) : 'vazia'}${nova ? ', última jogada' : ''}${venceu ? ', sequência vencedora' : ''}`;
-    return `<div class="casa" role="gridcell" aria-label="${esc(desc)}">${q ? `<span class="ficha ${cor(q)} ${nova ? 'cai ultima' : ''} ${venceu ? 'quatro' : ''}" aria-hidden="true" style="--altura:${L - l}"></span>` : ''}</div>`;
+    return `<div class="casa" role="cell" aria-label="${esc(desc)}">${q ? `<span class="ficha ${cor(q)} ${nova ? 'cai ultima' : ''} ${venceu ? 'quatro' : ''}" aria-hidden="true" style="--altura:${L - l}"></span>` : ''}</div>`;
   }).join('')}</div>`).join('');
   $('mesa').className = `mesa ${fim ? 'acabou' : ''} ${!fim && vez === 'R' ? 'pensa' : ''} ${sua ? 'sua' : ''}`;
   $('numeros').innerHTML = [...Array(C).keys()].map((c) => `<span class="${ultima?.[1] === c ? 'dela' : ''}">${c + 1}</span>`).join('');
@@ -216,8 +211,9 @@ $('contra').onclick = () => troca('contra'); $('ver').onclick = () => troca('ver
 const prefereSemAnimacao = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const aplicaAnimacao = (reduzir) => { $('sem-animacao').checked = reduzir; document.body.classList.toggle('sem-animacao', reduzir); };
 aplicaAnimacao(Boolean(prefereSemAnimacao?.matches));
-$('sem-animacao').onchange = (e) => aplicaAnimacao(e.target.checked);
-prefereSemAnimacao?.addEventListener?.('change', (e) => aplicaAnimacao(e.matches));
+let escolhaManual = false;
+$('sem-animacao').onchange = (e) => { escolhaManual = true; aplicaAnimacao(e.target.checked); };
+prefereSemAnimacao?.addEventListener?.('change', (e) => { if (!escolhaManual) aplicaAnimacao(e.matches); });
 mesa = Array.from({ length: L }, () => Array(C).fill(null)); desenha(); conecta();
 </script>
 </body>

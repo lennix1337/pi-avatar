@@ -11,7 +11,7 @@ import { FORTES, criarCaras } from './caras.js';
 import { criarCorpoLivre, lerMovimento, roteiroDeMostrar } from './corpolivre.js';
 import { criarLuz } from './luz.js';
 import { criarMagia } from './magia.js';
-import { criarMovimentos } from './movimentos.js';
+import { criarMovimentos, escolherBase, precarregar } from './movimentos.js';
 import { NA_FRENTE } from './morar.js';
 import { criarPresenca, mola } from './presenca.js';
 import { criarRoupas, respiro } from './roupas.js';
@@ -234,11 +234,10 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   let naTela = true;
   const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela && (vinda.aqui || vinda.lugar > 0)) chamada = requestAnimationFrame(quadro); };
   document.addEventListener('visibilitychange', ligar); new IntersectionObserver(([e]) => { naTela = e.isIntersecting; ligar(); }).observe(tela); ligar();
-  // O catálogo e os clipes chegam depois da primeira imagem; os da conversa vêm antes, para a fala não esperar. Os gestos vêm nas folgas, para sair na hora em que ela os pede.
-  const folga = () => new Promise((ok) => { (window.requestIdleCallback ?? setTimeout)(ok, window.requestIdleCallback ? { timeout: 2000 } : 60); });
+  // O catálogo chega depois da primeira imagem; só os clipes essenciais da conversa são pré-carregados e o restante vem sob demanda.
   const catalogo = fetch(animacao('index.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then(async (f) => { fichas = f; movimentos.estado(estado); return f; });
   fetch(animacao('props.json')).then((r) => (r.ok ? r.json() : {})).then((f) => { formas = f; }).catch(() => {});
-  catalogo.then(async (f) => { for (const n of Object.keys(f).filter((o) => f[o].kind === 'talk' || o === 'listen' || o === 'think')) await movimentos.trazer(n).catch(() => {}); for (const n of Object.keys(f)) { if (!['gesture', 'orb', 'idle', 'rest', 'move'].includes(f[n].kind)) continue; await folga(); await movimentos.trazer(n).catch(() => {}); } });
+  catalogo.then((f) => precarregar(escolherBase(f), movimentos.trazer));
   return {
     vestir,
     /** Do que é a magia dela: `gelo` ou `sangue`. */
