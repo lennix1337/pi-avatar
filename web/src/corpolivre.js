@@ -2,11 +2,11 @@ import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 
 const { min, max, abs, sqrt, exp, atan2, acos, sign, round, PI } = Math, GRAU = PI / 180;
 const LADOS = [['left', 1], ['right', -1]], QUADRO = { chest: 'upperChest', head: 'head', hips: 'hips' }, ABAIXO = { chest: 0.187, head: 0, hips: 0.42 };
-/** Como o giro do tronco e o da cabeça se repartem pelos ossos, e quanto cada um chega depois do anterior, em segundos. */
+/** How the trunk's and the head's rotation split across the bones, and how much each lags behind the previous, in seconds. */
 const PARTES = { torso: [['spine', 0.3, 0], ['chest', 0.35, 0.04], ['upperChest', 0.35, 0.08]], look: [['neck', 0.4, 0.02], ['head', 0.6, 0.06]] };
-/** Atraso do cotovelo em relação ao ombro, do pulso em relação ao cotovelo, e da mão direita quando as duas se mexem. */
+/** Delay of the elbow relative to the shoulder, of the wrist relative to the elbow, and of the right hand when both move. */
 const ELO = 0.035, OUTRA = 0.045;
-/** Limites do pulso e do antebraço, em graus, e quanto do giro da mão fica no antebraço: estes corpos não têm ossos de torção. */
+/** Limits of the wrist and forearm, in degrees, and how much of the hand's rotation stays in the forearm: these bodies have no twist bones. */
 const DOBRA = 80, TORCE = 90, NO_ANTEBRACO = 0.6;
 const CHAVES = 12, SEGUNDOS = 12, ATRASO = { Little: 0, Ring: 0.02, Middle: 0.04, Thumb: 0.05, Index: 0.06 }, ABRE = { Index: 1, Middle: 0.2, Ring: -0.6, Little: -1.4 };
 const DEDO = { Index: [2, 4, 2], Middle: [64, 88, 52], Ring: [70, 90, 55], Little: [72, 88, 54], Thumb: [32, 28, 30, 11], spread: 0 };
@@ -14,7 +14,7 @@ const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), v3 = (a) => new Vector
 const limite = (x, a = 0, b = 1) => min(b, max(a, x)), macio = (t) => { const x = limite(t); return x * x * x * (x * (x * 6 - 15) + 10); };
 const euler = new Euler(), graus = (x, y, z) => new Quaternion().setFromEuler(euler.set(x * GRAU, y * GRAU, z * GRAU));
 
-/** Curva cúbica monótona por `[tempo, ...valores]`: passa pelas chaves sem parar nelas e nunca vai além do que elas dizem. */
+/** Monotonic cubic curve through `[time, ...values]`: passes through the keys without stopping at them and never goes beyond what they say. */
 export function curva(chaves) {
   const t = chaves.map((k) => k[0]), n = t.length, rampa = (i, c) => {
     if (i <= 0 || i >= n - 1) return 0;
@@ -29,7 +29,7 @@ export function curva(chaves) {
   };
 }
 
-/** Giro da mão que aponta os dedos para `dedos` e vira a palma para `palma`. */
+/** Hand rotation that points the fingers to `dedos` and turns the palm to `palma`. */
 function giroDaMao(s, dedos, palma) {
   const x = dedos.clone().normalize().multiplyScalar(s), y = palma.clone().negate(); y.addScaledVector(x, -y.dot(x)).normalize();
   return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x, y, x.clone().cross(y)));
@@ -39,8 +39,8 @@ const numeros = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.i
 const maoBoa = (m) => m === null || (m && QUADRO[m.frame] && ['wrist', 'points', 'palm', 'pole'].every((c) => numeros(m[c], 3)) && ['Index', 'Middle', 'Ring', 'Little', 'Thumb'].every((d) => Array.isArray(m.fingers?.[d]) && m.fingers[d].every(Number.isFinite)));
 
 /**
- * Lê um `move` do cérebro (companion/PROTOCOL.md, "Corpo livre") e devolve o roteiro que `criarCorpoLivre` toca, ou `undefined` se ele veio torto.
- * Canal que uma chave não cita mantém o valor anterior.
+ * Reads a `move` from the brain (companion/PROTOCOL.md, "Free body") and returns the script that `criarCorpoLivre` plays, or `undefined` if it came in wrong.
+ * A channel a key does not mention keeps its previous value.
  */
 export function lerMovimento(m) {
   const { keys, seconds } = m, largura = { torso: 3, look: 3, hips: 3, shoulders: 2 };
@@ -55,7 +55,7 @@ export function lerMovimento(m) {
     if (!keys.some((k) => k[lado]) && m.aim?.hand !== lado) continue;
     let antes = null; const lista = keys.map((k) => { antes = k[lado] === undefined ? antes : k[lado]; return [k.at, antes]; }); if (keys[0].at > 0) lista.unshift([0, null]);
     if (m.aim?.hand === lado && !lista.some(([, a]) => a)) lista.forEach((k, i) => { if (i) k[1] = { frame: 'chest', wrist: [0.2, 0.05, 0.3], points: [0, 0, 1], palm: [0, -1, 0], pole: [0.7, -1, -0.2], fingers: DEDO }; });
-    // Antes de a mão entrar e depois de sair, vale o alvo mais próximo: o que muda é só o peso.
+    // Before the hand enters and after it leaves, the nearest target applies: only the weight changes.
     const cheia = lista.map(([t, a], i) => [t, a ?? lista.slice(i).find((k) => k[1])?.[1] ?? lista.slice(0, i).findLast((k) => k[1])[1]]), giros = cheia.map(([, a]) => giroDaMao(s, new Vector3(a.points[0] * s, a.points[1], a.points[2]), new Vector3(a.palm[0] * s, a.palm[1], a.palm[2])));
     giros.forEach((q, i) => { if (i && q.dot(giros[i - 1]) < 0) q.set(-q.x, -q.y, -q.z, -q.w); });
     maos[lado] = { s, chaves: cheia, entra: curva(lista.map(([t, a]) => [t, a ? 1 : 0])), pulso: curva(cheia.map(([t, a]) => [t, ...a.wrist])), giro: curva(cheia.map(([t], i) => [t, ...giros[i].toArray()])), cotovelo: curva(cheia.map(([t, a]) => [t, ...a.pole])), estica: curva(cheia.map(([t, a]) => [t, a.estica ?? 0.93])), rolo: 0 };
@@ -64,13 +64,13 @@ export function lerMovimento(m) {
   const vira = max(...keys.map((k) => abs((k.torso?.[1] ?? 0) + (k.look?.[1] ?? 0))));
   return {
     canais, maos, mira, segundos: seconds,
-    /** Quando a primeira mão chega ao lugar, em segundos; 0 se as mãos não entram. */
+    /** When the first hand reaches the place, in seconds; 0 if the hands do not enter. */
     chega: min(...Object.values(maos).map(({ entra, chaves }) => chaves.find(([t]) => entra(t)[0] === 1)[0]), Infinity) % Infinity || 0,
     ficha: { in: limite(m.in ?? 0.3, 0.1, 1), out: limite(m.out ?? 0.45, 0.1, 1.5), reach: [max(mira ? 0.05 : -0.2, ...pontas.map(([p, d, f]) => p[1] - ABAIXO[f] + d.y * 0.16)), max(mira ? 0.45 : 0.17, ...pontas.map(([p, d]) => abs(p[0] + d.x * 0.16)))], arms: LADOS.some(([l]) => maos[l]), turns: vira > 24, loop: m.loop === true, ...(m.face && { face: m.face }), ...(m.eyes && { eyes: m.eyes }), ...(m.mouth && { mouth: m.mouth }), props: m.props ?? [], fx: m.fx ?? [] },
   };
 }
 
-/** Mostrar algo na página: o corpo inteiro vai junto, para o lado de `x`, `y` (de -1 a 1 a partir dela). */
+/** Show something on the page: the whole body goes along, to the side of `x`, `y` (from -1 to 1 from her). */
 export function roteiroDeMostrar(how, x, y) {
   const lado = x >= 0 ? 'left' : 'right', s = sign(x) || 1, k = min(1, abs(x) + 0.25) * s, mao = (estica) => ({ frame: 'chest', wrist: [0.2, 0.05, 0.3], points: [0, 0, 1], palm: [0, -1, 0], pole: [0.7, -1, -0.25], fingers: DEDO, estica });
   const antes = { at: 0.18, torso: [2, -4 * k, 0], look: [3, -3 * k, 0], hips: [0, -0.7, 0] }, corpo = (at, f = 1, mais = {}) => ({ at, torso: [2 - 3 * y, 12 * k * f, -2 * k], look: [-9 * y, 11 * k * f, 3 * k], hips: [1.2 * k, -0.2, 0.6], ...mais });
@@ -81,15 +81,15 @@ export function roteiroDeMostrar(how, x, y) {
 }
 
 /**
- * Toca os roteiros por cima do que o corpo já faz: soma o giro do tronco, da cabeça e do quadril, e leva as mãos aos alvos.
- * `osso(nome)` devolve o osso normalizado; `guardar(osso)` lembra o giro dele, para ser desfeito no quadro seguinte.
+ * Plays the scripts over what the body already does: adds the rotation of the trunk, head and hips, and takes the hands to the targets.
+ * `osso(name)` returns the normalized bone; `guardar(bone)` remembers its rotation, to be undone on the next frame.
  */
 export function criarCorpoLivre({ osso, guardar }) {
   const p = new Vector3(), q = new Quaternion(), soma = new Quaternion(); let quadril;
   const somar = (nome, x, y, z, peso) => { const o = osso(nome); if (!o) return; guardar(o); o.quaternion.premultiply(soma.identity().slerp(graus(x, y, z), peso)); };
   const quadro = (nome) => { const o = osso(QUADRO[nome]) ?? osso('chest'); o.updateWorldMatrix(true, false); return { p: o.getWorldPosition(new Vector3()), q: o.getWorldQuaternion(new Quaternion()) }; };
 
-  /** Leva a mão ao alvo com dois ossos, o cotovelo para `polo`; `exato` para no alvo em vez de só apontar, e o que passa do alcance é trazido para perto. */
+  /** Takes the hand to the target with two bones, the elbow to `polo`; `exato` stops at the target instead of just pointing, and what is out of reach is brought closer. */
   function braco(lado, mao, t, peso, alvo, exato) {
     const { s } = mao, ossos = ['UpperArm', 'LowerArm', 'Hand'].map((o) => osso(lado + o)), [cima, baixo, ponta] = ossos, a = baixo.position.length(), b = ponta.position.length();
     cima.updateWorldMatrix(true, true); const ombro = cima.getWorldPosition(new Vector3()), raiz = cima.parent.getWorldQuaternion(new Quaternion());
@@ -106,7 +106,7 @@ export function criarCorpoLivre({ osso, guardar }) {
     const base = (ao, solto) => { const r = solto.position.clone().addScaledVector(Y, -solto.position.y).normalize(); return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(ao, eixo, ao.clone().cross(eixo)).multiply(new Matrix4().makeBasis(r, Y, r.clone().cross(Y)).transpose())); };
     const q1 = base(cotovelo.clone().normalize(), baixo), q2 = base(rumo.multiplyScalar(d).sub(cotovelo).normalize(), ponta);
 
-    // O giro da mão em torno do braço vai em parte para o antebraço; o que sobra dobra o pulso.
+    // The hand's rotation around the arm goes partly to the forearm; what is left bends the wrist.
     const local = q2.clone().invert().multiply(giro); let volta = 2 * atan2(local.x, local.w); volta -= 2 * PI * round((volta - mao.rolo) / (2 * PI)); mao.rolo = volta;
     const dobra = local.multiply(q.setFromAxisAngle(X, -volta)).clone(); if (dobra.w < 0) dobra.set(-dobra.x, -dobra.y, -dobra.z, -dobra.w);
     const quanto = 2 * acos(min(1, dobra.w)) / GRAU; if (quanto > DOBRA) dobra.copy(new Quaternion().slerp(dobra, DOBRA / quanto));
@@ -115,7 +115,7 @@ export function criarCorpoLivre({ osso, guardar }) {
     ossos.forEach((o, i) => { guardar(o); o.quaternion.slerp(metas[i], peso * mao.entra(t - i * ELO)[0]); });
     dedos(lado, mao, t, peso * mao.entra(t - 2 * ELO)[0]);
   }
-  /** Cada dedo muda de forma um pouco depois do outro, do mindinho ao indicador. */
+  /** Each finger changes shape a little after the other, from the little finger to the index. */
   function dedos(lado, { s, chaves }, t, peso) {
     for (const [dedo, tarde] of Object.entries(ATRASO)) (dedo === 'Thumb' ? ['Metacarpal', 'Proximal', 'Distal'] : ['Proximal', 'Intermediate', 'Distal']).forEach((junta, i) => {
       const o = osso(lado + dedo + junta); if (!o) return;
@@ -127,29 +127,29 @@ export function criarCorpoLivre({ osso, guardar }) {
   }
 
   return {
-    /** Tira do quadril o que o quadro anterior somou. */
+    /** Removes from the hips what the previous frame added. */
     desfazer() { if (quadril) { quadril.o.position.copy(quadril.antes); quadril = undefined; } },
-    /** `cenas`: os roteiros em cena, com `livre`, `tempo` e `peso`. Vem antes do olhar e da respiração, que somam por cima. */
+    /** `cenas`: the scripts in scene, with `livre`, `tempo` and `peso`. Comes before the look and the breathing, which add on top. */
     tronco(cenas) {
       for (const { livre: { canais, maos }, tempo: t, peso } of cenas) {
         for (const [canal, ossos] of Object.entries(PARTES)) if (canais[canal]) for (const [nome, parte, tarde] of ossos) { const [x, y, z] = canais[canal](t - tarde); somar(nome, x * parte, y * parte, z * parte, peso); }
         if (canais.hips) { const o = osso('hips'), [x, y, z] = canais.hips(t); quadril ??= { o, antes: o.position.clone() }; o.position.add(p.set(x, y, z).multiplyScalar(peso / 100)); }
         const ombros = canais.shoulders?.(t - 0.04) ?? [0, 0];
         for (const [i, [lado, s]] of LADOS.entries()) {
-          // Mão que sobe leva o ombro junto.
+          // A hand that rises carries the shoulder along.
           const mao = maos[lado], sobe = mao && mao.chaves[0][1].frame !== 'hips' ? limite((mao.pulso(t)[1] + 0.12) / 0.45) * mao.entra(t)[0] : 0, z = s * (ombros[i] + sobe * 13);
           if (z) somar(`${lado}Shoulder`, 0, 0, z, peso); if (sobe) somar('spine', 0, 0, s * sobe * 1.6, peso);
         }
       }
     },
-    /** As mãos vêm por último, porque os alvos andam com a cabeça e o peito. `alvo` é o ponto do mundo que a mão de `mira` aponta. */
+    /** The hands come last, because the targets move with the head and chest. `alvo` is the world point the `mira` hand points at. */
     bracos(cenas) {
       for (const { livre: { maos, mira, alvo, exato }, tempo, peso } of cenas) for (const [lado] of LADOS) {
         const mao = maos[lado]; if (!mao || peso < 0.001) continue;
         const t = tempo - (lado === 'right' && maos.left ? OUTRA : 0); if (mao.entra(t)[0] > 0) braco(lado, mao, t, peso, mira === lado ? alvo?.() : undefined, exato);
       }
     },
-    /** Quanto o roteiro ocupa a mão deste lado, de 0 a 1. */
+    /** How much the script occupies this side's hand, from 0 to 1. */
     ocupa: ({ livre: { maos }, tempo, peso }, lado) => (maos[lado] ? peso * maos[lado].entra(tempo)[0] : 0),
   };
 }

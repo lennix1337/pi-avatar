@@ -4,28 +4,28 @@ import { BANCO } from './planta.js';
 import { desfazer, juntar } from './quarto.js';
 
 const { sin, cos, hypot, atan2, random, min, max, PI } = Math, suave = (x) => { const p = min(1, max(0, x)); return p * p * p * (p * (p * 6 - 15) + 10); }, MINUTO = 60;
-/** Onde ela está: desvio em metros da frente, giro do corpo, quanto está longe do orbe, quanto o olhar é da cena (e não de quem olha) e se anda. */
+/** Where she is: offset in meters from the front, body turn, how far from the orb, how much the look is of the scene (not of the viewer) and whether she walks. */
 export const NA_FRENTE = Object.freeze({ x: 0, y: 0, z: 0, vira: 0, longe: 0, alheia: 0, andando: false });
-/** Passo no quarto, em metros por segundo, e o quanto o quadril dos clipes sentados fica acima e atrás do chão deles. */
+/** Step in the room, in meters per second, and how much the hips of the seated clips sit above and behind their floor. */
 const PASSO = 0.62, SENTA = { alto: 0.421, atras: 0.3 };
 const JANELA = { x: -0.3, z: -0.66, vira: -1.72 }, SENTADA = ['sit_idle', 'sit_hum', 'sit_side', 'sit_chin', 'sit_swing', 'sit_cross', 'sit_back', 'sit_hug'];
-/** Entre uma volta pelo quarto e outra, em segundos: à toa, e com trabalho andando. */
+/** Between one walk around the room and another, in seconds: idle, and working while walking. */
 const PAUSA = [35, 90], PAUSA_TRABALHO = [5 * MINUTO, 9 * MINUTO], REGA = 3 * 60 * MINUTO;
 
 const CONCHA = { Index: [18, 26, 14], Middle: [20, 28, 15], Ring: [22, 29, 16], Little: [24, 30, 17], Thumb: [10, 10, 8, 10] }, GARRA = { Index: [40, 52, 30], Middle: [44, 56, 32], Ring: [48, 58, 34], Little: [50, 58, 34], Thumb: [18, 16, 14, 18] }, ABERTA = { Index: [8, 10, 6], Middle: [12, 14, 8], Ring: [16, 18, 10], Little: [18, 20, 11], Thumb: [8, 6, 4] };
 const oferta = { frame: 'chest', wrist: [0.075, 0.075, 0.24], points: [-0.5, 0.35, 0.8], palm: [-0.35, 1, -0.1], pole: [0.8, -1, -0.2], fingers: CONCHA };
-/** Leva nas duas mãos, acima do orbe, para a lembrança aparecer. */
+/** Carries in both hands, above the orb, for the memory to appear. */
 const LEVAR = { seconds: 4, face: 'happy', loop: true, in: 0.45, out: 0.4, keys: [{ at: 0, left: oferta, right: oferta, look: [9, 0, 0] }, { at: 4, left: oferta, right: oferta, look: [9, 0, 0] }] };
 const pose = (estica, dedos) => ({ frame: 'chest', wrist: [0.2, 0.05, 0.3], points: [0, 0, 1], palm: [0, -1, 0], pole: [0.7, -1, -0.25], fingers: dedos, estica });
-/** Uma mão vai a um ponto e fica nele de `chega` a `sai`. */
+/** A hand goes to a point and stays there from `chega` to `sai`. */
 const ate = (hand, chega, sai, dedos, { olha = 0, tomba = 0 } = {}) => { const s = hand === 'left' ? 1 : -1, corpo = (at, k, mais) => ({ at, torso: [3 * k, 5 * s * k, tomba * s * k], look: [olha * k, 24 * s * k, -4 * s * k], ...mais }); return { seconds: sai + 0.7, in: 0.3, out: 0.5, aim: { hand }, keys: [corpo(0.12, -0.3), corpo(chega, 1, { [hand]: pose(0.93, dedos) }), corpo(sai, 1, { [hand]: pose(0.93, dedos) }), corpo(sai + 0.4, 0.3, { [hand]: pose(0.8, dedos) })] }; };
-/** O canto em que ela para para mexer num lugar da prateleira ou do peitoril, de lado, e a mão que fica para a parede. */
+/** The corner where she stops to fiddle with a spot on the shelf or windowsill, sideways, and the hand that stays toward the wall. */
 const paraMexer = ([x, , z]) => (x < 0 ? { x: x + 0.36, z: z + 0.32, vira: -1.2, mao: 'right' } : { x: x - 0.36, z: z + 0.36, vira: 1.2, mao: 'left' });
 
 /**
- * A vida dela no quarto quando nada acontece: olha pela janela, senta, lê, mexe nas lembranças, rega a planta e cochila de noite; e põe no lugar a lembrança que chega.
- * O corpo pergunta a cada quadro onde ela está (`mover`), e qualquer conversa ou ordem a traz para a frente na hora (`chamar`).
- * `livre()` diz se nada a ocupa; `situacao()`, `{ humor, trabalhando }`; `guardada(item)` avisa que a lembrança foi para o lugar; `aoSair(longe)`, que ela deixou a frente ou voltou.
+ * Her life in the room when nothing happens: looks out the window, sits, reads, fiddles with memories, waters the plant and dozes at night; and puts in place the memory that arrives.
+ * The body asks each frame where she is (`mover`), and any conversation or order brings her to the front at once (`chamar`).
+ * `livre()` says if nothing occupies her; `situacao()`, `{ humor, trabalhando }`; `guardada(item)` warns the memory went to its place; `aoSair(longe)`, that she left the front or came back.
  */
 export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, aoSair }) {
   const { cena, osso, nevar, banhar, enquadre } = corpo.mundo, casa = { ...NA_FRENTE }, fila = [], ponto = new Vector3(), outro = new Vector3();
@@ -33,18 +33,18 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
 
   function* durante(s, f) { for (let t = 0; t < s;) { t += yield; f?.(min(1, t / s), t); } }
   const virar = (de, para, k) => de + atan2(sin(para - de), cos(para - de)) * k;
-  /** Anda até um canto do quarto e chega virada para `vira`. */
+  /** Walks to a corner of the room and arrives turned toward `vira`. */
   function* andar({ x, z, vira }, depressa = 1) {
     const de = { ...casa }, dx = x - de.x, dz = z - de.z, d = hypot(dx, dz); if (d < 0.02) { yield* durante(0.5, (p) => { casa.vira = virar(de.vira, vira, suave(p)); }); return; }
     const rumo = atan2(dx, dz), s = max(0.9, d / PASSO / depressa), solta = de.longe ? 0 : 0.3; casa.andando = true;
-    // Solta o orbe antes de sair, e só o segura outra vez quando chega.
+    // Releases the orb before leaving, and only holds it again on arrival.
     if (solta) yield* durante(solta, (p) => { casa.longe = suave(p); });
     corpo.clipe('walk', { ritmo: 0.95 }); let parou = false;
     yield* durante(s, (p, t) => { const k = p * p * (3 - 2 * p), entra = suave(t / 0.45), sai = suave((t - s + 0.6) / 0.6), dela = virar(de.vira, rumo, entra); casa.x = de.x + dx * k; casa.z = de.z + dz * k; casa.vira = virar(dela, vira, sai); casa.alheia = max(de.alheia * (1 - p), sin(p * PI) * 0.8); if (s - t < 0.3 && !parou) { parou = true; corpo.largarPasso(); } });
     casa.andando = false;
   }
   function* paraCasa() { yield* andar(NA_FRENTE); yield* durante(0.45, (p) => { casa.longe = 1 - suave(p); casa.alheia *= 0.8; }); Object.assign(casa, NA_FRENTE); }
-  /** Volta num salto leve, de onde estiver: ele chamou. */
+  /** Returns in a light hop, from wherever she is: he called. */
   function* saltar() {
     const de = { ...casa }, d = hypot(de.x, de.z); voltando = true; casa.andando = true; corpo.largar(); if (d > 0.2) nevar();
     yield* durante(0.42 + 0.3 * d, (p) => { const k = 1 - (1 - p) ** 2 * (1 + 2 * p), e = suave(p * 0.5 + k * 0.5); casa.x = de.x * (1 - e); casa.z = de.z * (1 - e); casa.y = de.y * (1 - suave(p * d * 1.8 + p * 0.6)) + 0.05 * sin(p * PI) * min(1, d * 2); casa.vira = virar(de.vira, 0, suave(p * 1.15)); casa.alheia = de.alheia * (1 - suave(p * 2)); casa.longe = de.longe * (1 - suave((p - 0.55) / 0.45)); });
@@ -57,10 +57,10 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
     yield* durante(2.2, (p, t) => { casa.y = alto * suave((t - 0.35) / 0.8); if (t > 1.65 && !posto) { posto = true; corpo.clipe(clipe, {}); } }); casa.andando = false;
   }
   function* levantar() { const de = casa.y; corpo.clipe('stand_up', {}); casa.andando = true; yield* durante(1.65, (p, t) => { casa.y = de * (1 - suave((t - 0.45) / 0.75)); casa.alheia *= 0.96; }); casa.andando = false; }
-  /** O olhar fica na cena: na janela, no livro, no que ela tem na mão. */
+  /** The gaze stays on the scene: at the window, in the book, in what she holds. */
   const mergulhar = (para) => durante(0.7, (p) => { casa.alheia += (para - casa.alheia) * p; });
 
-  /** Um objeto de verdade nas mãos dela, até `soltar`. */
+  /** A real object in her hands, until `soltar`. */
   function segurar(grupo, onde) { naMao = { grupo, onde, cresce: 0 }; grupo.scale.setScalar(0.001); cena.add(grupo); }
   function soltar() { if (!naMao) return; cena.remove(naMao.grupo); desfazer(naMao.grupo); naMao = undefined; }
   function acompanhar(dt) { if (!naMao) return; naMao.cresce = min(1, naMao.cresce + dt / 0.45); const k = naMao.cresce; naMao.grupo.scale.setScalar(max(0.001, k < 1 ? suave(k) * (1 + 0.25 * sin(k * PI)) : 1)); naMao.onde(naMao.grupo); }
@@ -82,7 +82,7 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
     *regar() {
       const planta = quarto.postos.find(({ kind }) => kind === 'planta'); if (!planta) return;
       const canto = paraMexer(planta.em), lado = canto.vira < 0 ? 1 : -1; yield* andar({ ...canto, x: canto.x + 0.05 * lado }); corpo.largar(); yield* mergulhar(1); regou = relogio;
-      // A mão para acima e antes da planta; o bico aponta para ela e as gotas caem dali.
+      // The hand stops above and before the plant; the spout points at it and the drops fall from there.
       const agua = juntar(regador()), gotas = new Group(), alvo = noLugar(planta, 0.16 * lado, 0.225, 0.06); for (let i = 0; i < 7; i += 1) { const g = juntar([gota()]); g.fase = i / 7; gotas.add(g); }
       let inclina = 0; agua.rotation.order = 'YXZ'; segurar(agua, (g) => { osso(`${canto.mao}Hand`).getWorldPosition(g.position); g.position.y -= 0.035; g.position.x -= 0.05 * lado; g.rotation.set(0.95 * inclina, -PI / 2 * lado, 0); }); cena.add(gotas); gotas.visible = false;
       try {
@@ -95,7 +95,7 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
       } finally { cena.remove(gotas); for (const g of gotas.children) desfazer(g); soltar(); }
       yield* durante(1.2);
     },
-    /** A lembrança nova: aparece nas mãos dela, ela a olha, leva até o lugar e a põe. */
+    /** The new memory: appears in her hands, she looks at it, carries it to the place and sets it down. */
     *guardar(item) {
       const canto = paraMexer(item.em), grupo = quarto.solta(item);
       try {
@@ -106,7 +106,7 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
       } finally { guardar(item); setTimeout(soltarDepois(grupo), 900); }
     },
   };
-  /** A foto do quarto demora um instante para trazer a lembrança: até lá, a de verdade fica no lugar. */
+  /** The room photo takes a moment to bring the memory: until then, the real one stays in place. */
   function soltarDepois(grupo) { return () => { if (naMao?.grupo === grupo) soltar(); }; }
   function guardar(item) { if (!fila.includes(item)) return; fila.splice(fila.indexOf(item), 1); if (naMao) { const g = naMao.grupo, alvo = noLugar(item), de = g.position.clone(); let t = 0; naMao.onde = () => { t = min(1, t + 0.06); g.position.lerpVectors(de, alvo, suave(t)); g.rotation.y = item.giro; }; } quarto.brilhar(item.em); guardada(item); }
 
@@ -121,13 +121,13 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
 
   return {
     get longe() { return longe; },
-    /** O que ela tem na mão vai junto, depois que o corpo do quadro está pronto. */
+    /** What she holds goes along, after the frame's body is ready. */
     acompanhar,
-    /** Começa já uma volta, para a bancada: `janela`, `sentar`, `ler`, `mexer`, `regar` ou `dormir`. */
+    /** Already starts a round, to the bench: `janela`, `sentar`, `ler`, `mexer`, `regar` or `dormir`. */
     ir(nome) { parar(); anterior = nome; rotina = passeio(nome); rotina.next(); },
     chegou(item) { fila.push(item); },
     chamar() { proxima = max(proxima, 20); if ((!casa.longe && !rotina) || voltando) return; parar(); rotina = saltar(); rotina.next(); },
-    /** Ela foi para a área de trabalho: na volta, está na frente. */
+    /** She went to the work area: on return, she is in front. */
     largar() { parar(); voltando = false; foi = relogio; for (const item of [...fila]) guardar(item); soltar(); },
     mover(dt, agora) {
       relogio = agora; quarto.mover(agora, calmo()); if (foi !== undefined && agora - foi > 0.62) { foi = undefined; Object.assign(casa, NA_FRENTE); }
