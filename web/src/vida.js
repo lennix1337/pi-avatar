@@ -1,13 +1,13 @@
 const { random } = Math, MINUTO = 60_000;
-/** Os últimos movimentos que não se repetem, e o respiro entre dois que ninguém pediu. */
+/** The latest movements kept from repeating, and the pause between two that nobody requested. */
 const LEMBRA = 6, RESPIRO = 20_000;
-/** A emoção em que cada humor descansa; a mesma tabela de `resting`, no pet. */
+/** The emotion each mood settles into; the same `resting` table as in the pet. */
 const DESCANSO = { calma: 'neutral', alegre: 'happy', empolgada: 'excited', carinhosa: 'relaxed', sonolenta: 'relaxed', manhosa: 'embarrassed', chateada: 'sad', brava: 'angry' };
 const PASSOS = ['work', 'read', 'look', 'write', 'test', 'ship'], URGENTE = new Set(['sale', 'broke', 'decide', 'poke', 'poke_again']);
 
 /**
- * O que ela faz sem o cérebro mandar: reage ao que muda no trabalho, ao toque dele, à madrugada e ao silêncio.
- * `momentos()` devolve o moments.json; `sabe(nome)` diz se este corpo tem o movimento; `quem()`, a personagem, que pode ter a lista dela (`poke@carmim`); `ocupada()`, se ela está numa conversa ou num gesto.
+ * What she does without the brain commanding: reacts to what changes at work, to his touch, to the late night, and to silence.
+ * `momentos()` returns moments.json; `sabe(nome)` says whether this body has the movement; `quem()`, the character, which may have its own list (`poke@carmim`); `ocupada()`, whether she is in a conversation or a gesture.
  */
 export function criarVida({ momentos, quem, sabe, ocupada, fazer }) {
   const agora = () => performance.now(), feitos = [], sabido = {};
@@ -20,7 +20,7 @@ export function criarVida({ momentos, quem, sabe, ocupada, fazer }) {
     ultimo = agora(); feitos.push(nome); if (feitos.length > LEMBRA) feitos.shift();
     fazer(nome); return nome;
   }
-  /** Guarda por alguns segundos o que aconteceu enquanto ela falava ou fazia outra coisa. */
+  /** Keeps for a few seconds what happened while she was speaking or doing something else. */
   const contar = (momento) => { espera = [...espera.filter((e) => e.momento !== momento), { momento, ate: agora() + (URGENTE.has(momento) ? 30_000 : 8000) }].sort((a, b) => URGENTE.has(b.momento) - URGENTE.has(a.momento)); passar(); };
   function passar() {
     const t = agora(); espera = espera.filter((e) => e.ate > t);
@@ -35,7 +35,7 @@ export function criarVida({ momentos, quem, sabe, ocupada, fazer }) {
     else if (sozinha) acontecer('alone');
   }
 
-  /** O humor de fundo, com a força dele: a última notícia pesa por alguns minutos; sem notícia, vale a hora e a solidão. */
+  /** The background mood and its strength: the latest news carries weight for a few minutes; with no news, the hour and loneliness count. */
   function animo() {
     const t = agora(), idade = t - marca.quando, hora = new Date().getHours();
     if (sabido.falhas > 0 || sabido.estado === 'sem-sinal') return ['serious', 0.35];
@@ -48,18 +48,18 @@ export function criarVida({ momentos, quem, sabe, ocupada, fazer }) {
 
   return {
     acontecer, passar, animo,
-    /** O humor de horas, que o cérebro guarda e vale nos dois corpos. */
+    /** The hours-long mood, stored by the brain and valid for both bodies. */
     humor(nome, nivel = 0.5) { if (DESCANSO[nome]) humor = [DESCANSO[nome], 0.18 + 0.3 * nivel]; },
-    /** Ele mexeu no mouse, digitou ou falou. */
+    /** He moved the mouse, typed, or spoke. */
     presente() { contato = agora(); },
-    /** A aba voltou à vista. */
+    /** The tab came back into view. */
     voltou() { if (agora() - longe > 5 * MINUTO) contar('back'); contato = agora(); },
     saiu() { longe = agora(); },
-    /** Vários toques seguidos cansam. */
+    /** Several touches in a row tire her. */
     tocada() { const t = agora(); toques = t - toque < 6000 ? toques + 1 : 1; toque = contato = t; if (toques < 5 || toques % 3 === 0) acontecer(toques > 3 ? 'poke_again' : 'poke'); },
-    /** Números e estados do trabalho; a primeira leitura só é guardada. */
+    /** Work numbers and states; the first reading is only stored. */
     fatos(lidos) {
-      // Sem sinal, a equipe e os números vêm vazios: não é notícia.
+      // Without signal, the team and numbers come empty: that is not news.
       const novos = lidos.estado === 'sem-sinal' ? { estado: lidos.estado } : Object.fromEntries(Object.entries(lidos).filter(([, v]) => v !== undefined)), antes = { ...sabido }; Object.assign(sabido, novos);
       const subiu = (c) => antes[c] !== undefined && novos[c] > antes[c], desceu = (c) => novos[c] !== undefined && novos[c] < antes[c], virou = (estado) => antes.estado && antes.estado !== estado && novos.estado === estado;
       const sente = (nome) => { marca = { nome, quando: agora() }; };
