@@ -1,5 +1,5 @@
 /// Draws her:
-/// - 2x supersampling + 4x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
+/// - 2x supersampling + 2x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
 /// - Linear-light sRGB mipmaps + 8x anisotropic filtering for crisp HD textures
 /// - Pictures laid over her for speech bubbles & sparkles
 /// - Live pose-aware `AvatarHitMask` publication for per-avatar click-through (zero GPU readback)
@@ -85,6 +85,9 @@ pub struct Renderer {
     pub path: str
     pub model: rika.vrm.VrmModel
     priv body: Dressed
+    /// Cached 4x4 white and black placeholder textures for the current GPU device.
+    priv white: u64
+    priv black: u64
     /// One or none.
     priv before: Vec<Before>
     /// One or none.
@@ -114,19 +117,20 @@ pub struct Renderer {
 /// `shapes`: of `models/anim`. After `Host.open`.
 pub fn Renderer.new(path: str, move model: rika.vrm.VrmModel, move shapes: rika.props.Shapes, warmup_sec: f64, logs_frames: bool) -> Renderer {
     Renderer {
-        path: path.clone(), model, body: Dressed {}, before: [], familiar: [], things: [], wears: .None, folded: .None, round: 0, frame: rika.vrm.RigFrame {}, shape: unseen(), morphed: [], shapes, triangles: []
+        path: path.clone(), model, body: Dressed {}, white: 0, black: 0, before: [], familiar: [], things: [], wears: .None, folded: .None, round: 0, frame: rika.vrm.RigFrame {}, shape: unseen(), morphed: [], shapes, triangles: []
         out_size: (0, 0), strip: (0, 0), last_frame: std.perf.now_ns(), metrics: RenderMetrics.new(warmup_sec), logs_frames
     }
 }
 
-/// Sends a model to the GPU: its textures one at a time, but for those that are `there`, then its meshes. It can run away from the thread that draws.
-priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)]) -> Dressed needs { rika.Host } {
-    let white = rika.Host.picture(4, 4, 1, rika.pack_plain([255, 255, 255, 255]))
-    let black = rika.Host.picture(4, 4, 1, rika.pack_plain([0, 0, 0, 255]))
+/// Sends a model to the GPU in one batched command list: its textures (reusing `there` and cached placeholders), then its meshes. It can run away from the thread that draws.
+priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)], mut white: u64, mut black: u64) -> Dressed needs { rika.Host } {
+    let batched = rika.Host.upload_begin() != 0
+    if white == 0 { white = rika.Host.picture(4, 4, 1, rika.pack_plain([255, 255, 255, 255])) }
+    if black == 0 { black = rika.Host.picture(4, 4, 1, rika.pack_plain([0, 0, 0, 255])) }
     // By glTF texture index.
     let views: Vec<(u64, u64)> = []
     for s in m.shared { for t in there { if t.0 == s.1 { views.push((s.0, t.1)) } } }
-    let mine: Vec<u64> = [white, black]
+    let mine: Vec<u64> = []
     for t in move m.take_textures() {
         let (i, p) = move t
         let picture = rika.Host.picture(p.w, p.h, p.levels, p.blocks)
@@ -141,10 +145,12 @@ priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)]) -> Dressed needs { 
     }
     for p in mut m.parts {
         let moves = p.morphs.len() > 0
+        if m.body.has && p.material < m.materials.len() && m.materials[p.material].u.kind != 3 { rika.flesh.bind(mut p.vertices) }
         let _ = rika.Host.part(body, p.vertices, p.indices, p.skin.to_u32(), std.num.min(p.material, rika.NONE.to_u64()).to_u32(), if moves { 1 } else { 0 })
         p.indices = []
         if !moves { p.vertices = [] }
     }
+    if batched { let _ = rika.Host.upload_end() }
     let shared: Vec<(u64, u64)> = []
     for s in m.shared { for v in views { if v.0 == s.0 { shared.push((s.1, v.1)) } } }
     // The materials keep them from here on.
@@ -156,11 +162,15 @@ priv fn found(views: [(u64, u64)], texture: Option<u64>, other: u64) -> u64 {
     other
 }
 
-/// `dress` for the task of the wardrobe: what is `there` was kept for it until now.
-pub fn fold(move next: NextModel, name: str, round: u64, there: [(u64, u64)]) -> Folded needs { rika.Host } {
+/// `dress` for the task of the wardrobe: what is `there` and `placeholders` were kept for it until now.
+pub fn fold(move next: NextModel, name: str, round: u64, there: [(u64, u64)], placeholders: (u64, u64)) -> Folded needs { rika.Host } {
     let NextModel { path, model } = move next
-    let body = dress(mut model, there)
+    let white = placeholders.0
+    let black = placeholders.1
+    let body = dress(mut model, there, mut white, mut black)
     for t in there { rika.Host.picture_drop(t.1) }
+    rika.Host.picture_drop(white)
+    rika.Host.picture_drop(black)
     Folded { round, name: name.clone(), path, model, body }
 }
 
@@ -187,7 +197,7 @@ priv fn Renderer.ensure_gpu(mut r: Renderer) -> bool needs { std.sys.Fs, std.tas
             r.model = move again
         }
     }
-    r.body = dress(mut r.model, [])
+    r.body = dress(mut r.model, [], mut r.white, mut r.black)
     r.shape = unseen()
     r.body.body != 0
 }
@@ -213,7 +223,7 @@ priv fn Renderer.call(mut r: Renderer, s: rika.live.State) -> u64 needs { std.sy
     if r.familiar.len() > 0 { if r.familiar[0].bat != bat { r.send_away() } }
     if r.familiar.is_empty() {
         let model = match move rika.vrm.VrmModel.load_familiar(std.path.join(s.root, if bat { "models/familiar-bat.glb" } else { "models/familiar-cat.glb" })) { .Ok(m) => move m, .Err(_) => return 0 }
-        let body = dress(mut model, [])
+        let body = dress(mut model, [], mut r.white, mut r.black)
         r.familiar.push(Pet { bat, model, body })
     }
     let seen: u64 = 0
@@ -243,7 +253,7 @@ priv fn Renderer.take_up(mut r: Renderer, pose: rika.poses.EvaluatedPose, root: 
     // Read with her, so that the first move that holds something does not wait for the file.
     if r.things.is_empty() {
         let model = match move rika.vrm.VrmModel.load_familiar(std.path.join(root, "models/objects.glb")) { .Ok(m) => move m, .Err(_) => return 0 }
-        let body = dress(mut model, [])
+        let body = dress(mut model, [], mut r.white, mut r.black)
         r.things.push(Things { model, body })
     }
     if pose.props.is_empty() { return 0 }
@@ -282,7 +292,11 @@ pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
     r.put_down()
     rika.Host.body_drop(r.body.body)
     r.body = Dressed {}
-    let _ = rika.Host.target(0, 0)
+    rika.Host.picture_drop(r.white)
+    rika.Host.picture_drop(r.black)
+    r.white = 0
+    r.black = 0
+    let _ = rika.Host.target(0, 0, 0)
     let _ = rika.Host.strip(0, 0)
     r.out_size = (0, 0)
     r.strip = (0, 0)
@@ -297,7 +311,7 @@ priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool, more: bool
     // In strides: what grows a little will grow more. A change of size asks for all of it at once.
     r.out_size = if exact || fresh { size } else if !more { (std.num.max(w, size.0), std.num.max(h, size.1)) } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
     let k: u32 = if r.supersampled() { 2 } else { 1 }
-    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k)
+    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k, if k == 2 { 1 } else { 0 })
 }
 /// 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
 /// width (the big mode over about 55% of a 1440p screen) the pixels are small enough.
@@ -315,7 +329,9 @@ priv fn Renderer.change_clothes(mut r: Renderer, mut w: rika.wardrobe.Wardrobe, 
         // A round of its own, so that what arrives for a GPU that is gone goes nowhere.
         r.round += 1
         for s in r.body.shared { rika.Host.picture_keep(s.1) }
-        l.send(move next, name, r.round, r.body.shared.clone())
+        rika.Host.picture_keep(r.white)
+        rika.Host.picture_keep(r.black)
+        l.send(move next, name, r.round, r.body.shared.clone(), (r.white, r.black))
         sent = true
     }
     while move l.arrived(sent) is .Some(f) {
@@ -413,7 +429,9 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let drift = s.take_drift()
     if s.puff is .Some(p) { r.frame.blow(p.0, p.1) }
     s.puff = .None
-    for f in std.mem.take(mut s.film) { r.step(f.0, 1.0 / 60.0, f.1) }
+    r.frame.weight.press = std.mem.replace(mut s.press_body, .None)
+    if s.film_dt > 0.0 { dt = std.mem.replace(mut s.film_dt, 0.0) }
+    for f in std.mem.take(mut s.film) { r.step(f.0, dt, f.1) }
     r.step(pose, dt, drift)
 
     // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.

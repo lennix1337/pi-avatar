@@ -10,6 +10,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .app import FILLERS, Companion
 from .brain import persona
@@ -59,8 +60,18 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
     return module.create_voice(cfg.voice)
 
 
+# As portas do painel, as mesmas de `DESTE_PAINEL` em web/src/rika.js: só as telas dele o painel abre.
+PANEL_PORTS = (8723, 8725)
+
+
 def open_url_on(server, url: str) -> None:
-    target = server.home if server.home in server.bodies else server.last_used
+    """O pet abre no navegador do PC. Uma tela do painel abre no painel que ele olha; sem pet, no corpo que houver."""
+    home = server.home if server.home in server.bodies else None
+    pet = max((b for b in server.bodies if b.kind == "pet"), key=lambda b: b.used_at, default=None)
+    if home and home.kind == "painel" and urlsplit(url).port in PANEL_PORTS:
+        target = home
+    else:
+        target = pet or home or server.last_used
     if target:
         target.send_json({"t": "open", "url": url})
 

@@ -27,9 +27,9 @@ def test_open_url_delivers_to_panel_only_session():
     server.bodies.append(panel)
     server.home = panel
 
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
 
-    assert panel_sent == [{"t": "open", "url": "https://example.test/quadro"}]
+    assert panel_sent == [{"t": "open", "url": "https://example.test:8725/quadro"}]
 
 
 def test_open_url_falls_back_to_last_used_when_home_unset_during_settle():
@@ -38,9 +38,9 @@ def test_open_url_falls_back_to_last_used_when_home_unset_during_settle():
     server.bodies.append(panel)
     server.home = None
 
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
 
-    assert panel_sent == [{"t": "open", "url": "https://example.test/quadro"}]
+    assert panel_sent == [{"t": "open", "url": "https://example.test:8725/quadro"}]
 
 
 def test_open_url_delivers_to_focused_panel_when_pet_also_connected():
@@ -50,10 +50,23 @@ def test_open_url_delivers_to_focused_panel_when_pet_also_connected():
     server.bodies.extend([pet, panel])
     server.home = panel
 
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
 
-    assert panel_sent == [{"t": "open", "url": "https://example.test/quadro"}]
+    assert panel_sent == [{"t": "open", "url": "https://example.test:8725/quadro"}]
     assert pet_sent == []
+
+
+def test_open_url_outside_the_panel_goes_to_the_pc_even_when_panel_focused():
+    server = BodyServer("127.0.0.1", 0, 0, "tok")
+    pet, pet_sent = _make_body("pet", used_at=5.0)
+    panel, panel_sent = _make_body("painel", used_at=15.0)
+    server.bodies.extend([pet, panel])
+    server.home = panel
+
+    open_url_on(server, "https://example.test/artigo")
+
+    assert pet_sent == [{"t": "open", "url": "https://example.test/artigo"}]
+    assert panel_sent == []
 
 
 def test_open_url_delivers_to_pet_when_panel_unfocused():
@@ -63,9 +76,9 @@ def test_open_url_delivers_to_pet_when_panel_unfocused():
     server.bodies.extend([pet, panel])
     server.home = pet
 
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
 
-    assert pet_sent == [{"t": "open", "url": "https://example.test/quadro"}]
+    assert pet_sent == [{"t": "open", "url": "https://example.test:8725/quadro"}]
     assert panel_sent == []
 
 
@@ -76,15 +89,15 @@ def test_open_url_falls_back_to_last_used_when_home_disconnected():
     server.bodies.append(pet)
     server.home = stale_panel
 
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
 
-    assert pet_sent == [{"t": "open", "url": "https://example.test/quadro"}]
+    assert pet_sent == [{"t": "open", "url": "https://example.test:8725/quadro"}]
     assert stale_sent == []
 
 
 def test_open_url_noop_without_connected_bodies():
     server = BodyServer("127.0.0.1", 0, 0, "tok")
-    open_url_on(server, "https://example.test/quadro")
+    open_url_on(server, "https://example.test:8725/quadro")
     assert server.bodies == []
 
 
@@ -99,19 +112,19 @@ async def test_panel_only_callers_deliver_open_for_board_show_abrir_and_games(tm
 
     # 1. Board `show` update
     links = [
-        {"name": "Quadro", "url": "https://example.test/quadro"},
-        {"name": "Agenda", "url": "https://example.test/agenda"},
+        {"name": "Quadro", "url": "https://example.test:8725/quadro"},
+        {"name": "Agenda", "url": "https://example.test:8725/agenda"},
     ]
-    work._take({"state": "livre", "links": links, "show": {"at": 1, "url": "https://example.test/inicial"}})
+    work._take({"state": "livre", "links": links, "show": {"at": 1, "url": "https://example.test:8725/inicial"}})
     assert panel_sent == []
-    work._take({"state": "livre", "links": links, "show": {"at": 2, "url": "https://example.test/quadro"}})
-    assert panel_sent[-1] == {"t": "open", "url": "https://example.test/quadro"}
+    work._take({"state": "livre", "links": links, "show": {"at": 2, "url": "https://example.test:8725/quadro"}})
+    assert panel_sent[-1] == {"t": "open", "url": "https://example.test:8725/quadro"}
 
     # 2. Voice `abrir` command
     work.begin_turn()
     reply = await work.command("abrir", "Agenda", "abre a agenda")
     assert reply is None
-    assert panel_sent[-1] == {"t": "open", "url": "https://example.test/agenda"}
+    assert panel_sent[-1] == {"t": "open", "url": "https://example.test:8725/agenda"}
 
     # 3. Game launch
     cfg = Config(profile_dir=str(tmp_path))

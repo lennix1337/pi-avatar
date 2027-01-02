@@ -1,6 +1,6 @@
 const { min } = Math, ANEL_S = 2.8, simples = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 /** A legenda dela repete o que ela acabou de dizer: procurar ali acharia sempre a própria fala. */
-const DELA = '.rika-fala, .rika-fora, .rika-erro, script, style, noscript, template';
+const DELA = '.rika-fala, .rika-fora, .rika-erro, .rika-escuta, script, style, noscript, template';
 
 const aVista = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
 

@@ -125,7 +125,18 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
       if (!apontado) return undefined;
       lugar.copy(apontado.em).project(camera); return { id: apontado.quem.id, texto: frase(apontado.quem) + (sobra ? ` · e mais ${sobra}` : ''), cor: apontado.quem.color, x: lugar.x, y: lugar.y };
     },
-    tocar() { if (apontado) apontado.contente = 1.2; return apontado?.quem.id; },
+    /** Lista somente leitura dos espíritos ativos na tela dela, para navegação por teclado. */
+    listar() {
+      const lista = [];
+      for (const e of todos) {
+        if (!e.em || e.t < 0 || e.fim >= 0) continue;
+        lugar.copy(e.em).project(camera);
+        lista.push({ tipo: 'espirito', id: e.quem.id, texto: frase(e.quem) + (sobra ? ` · e mais ${sobra}` : ''), cor: e.quem.color, x: lugar.x, y: lugar.y });
+      }
+      return lista;
+    },
+    focar(id) { apontado = id ? todos.find((e) => e.quem.id === id && e.fim < 0) : undefined; },
+    tocar(id) { const alvo = id ? todos.find((e) => e.quem.id === id && e.fim < 0) : apontado; if (alvo) alvo.contente = 1.2; return alvo?.quem.id; },
   };
 }
 const QUENTE = new Color('#ffd98a').convertLinearToSRGB();

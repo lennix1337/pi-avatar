@@ -38,10 +38,10 @@ test "S.open_url delivers to web panel when no pet is connected" {
         let s = test_state()
         add_test_body(mut s, 1, "painel", 10.0)
         s.bodies.home = 1
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let out = sent_of(s, 1)
         release_state(move s)
-        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n")
     }
 }
 
@@ -50,10 +50,10 @@ test "S.open_url falls back to latest connected body when home is unset" {
         let s = test_state()
         add_test_body(mut s, 1, "painel", 10.0)
         s.bodies.home = 0
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let out = sent_of(s, 1)
         release_state(move s)
-        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(out == "{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n")
     }
 }
 
@@ -63,12 +63,27 @@ test "S.open_url delivers only to focused panel when pet is also connected" {
         add_test_body(mut s, 1, "pet", 20.0)
         add_test_body(mut s, 2, "painel", 10.0)
         s.bodies.home = 2
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let pet_out = sent_of(s, 1)
         let panel_out = sent_of(s, 2)
         release_state(move s)
-        assert(panel_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(panel_out == "{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n")
         assert(pet_out.is_empty())
+    }
+}
+
+test "S.open_url sends an address outside the panel to the pet even when the panel is focused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let s = test_state()
+        add_test_body(mut s, 1, "pet", 5.0)
+        add_test_body(mut s, 2, "painel", 15.0)
+        s.bodies.home = 2
+        s.open_url("https://example.test/artigo")
+        let pet_out = sent_of(s, 1)
+        let panel_out = sent_of(s, 2)
+        release_state(move s)
+        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test/artigo\"}\n")
+        assert(panel_out.is_empty())
     }
 }
 
@@ -78,11 +93,11 @@ test "S.open_url delivers only to pet when panel is unfocused" {
         add_test_body(mut s, 1, "pet", 5.0)
         add_test_body(mut s, 2, "painel", 15.0)
         s.bodies.home = 1
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let pet_out = sent_of(s, 1)
         let panel_out = sent_of(s, 2)
         release_state(move s)
-        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n")
         assert(panel_out.is_empty())
     }
 }
@@ -92,17 +107,17 @@ test "S.open_url falls back to latest connected body when home is disconnected" 
         let s = test_state()
         add_test_body(mut s, 1, "pet", 5.0)
         s.bodies.home = 99
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let pet_out = sent_of(s, 1)
         release_state(move s)
-        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n")
+        assert(pet_out == "{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n")
     }
 }
 
 test "S.open_url is a safe noop when no body is connected" {
     provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
         let s = test_state()
-        s.open_url("https://example.test/quadro")
+        s.open_url("https://example.test:8725/quadro")
         let n = s.bodies.links.len()
         release_state(move s)
         assert(n == 0)
@@ -123,12 +138,12 @@ test "board show, abrir command, and game launch deliver open to panel-only sess
 
         // 1. Board `show` update
         let links = J.Arr([
-            obj([("name", js("Quadro")), ("url", js("https://example.test/quadro"))])
-            obj([("name", js("Agenda")), ("url", js("https://example.test/agenda"))])
+            obj([("name", js("Quadro")), ("url", js("https://example.test:8725/quadro"))])
+            obj([("name", js("Agenda")), ("url", js("https://example.test:8725/agenda"))])
         ])
-        let b1 = obj([("state", js("livre")), ("links", links.clone()), ("show", obj([("at", .Num(1.0)), ("url", js("https://example.test/inicial"))]))])
+        let b1 = obj([("state", js("livre")), ("links", links.clone()), ("show", obj([("at", .Num(1.0)), ("url", js("https://example.test:8725/inicial"))]))])
         s.take_board(a, b1)
-        let b2 = obj([("state", js("livre")), ("links", links), ("show", obj([("at", .Num(2.0)), ("url", js("https://example.test/quadro"))]))])
+        let b2 = obj([("state", js("livre")), ("links", links), ("show", obj([("at", .Num(2.0)), ("url", js("https://example.test:8725/quadro"))]))])
         s.take_board(a, b2)
         let after_board = sent_of(s, 1)
 
@@ -139,10 +154,10 @@ test "board show, abrir command, and game launch deliver open to panel-only sess
         let after_all = locked(a, st) { mut s => sent_of(s, 1) }
         std.sync.Shared.release_mutex_with(move st) { move s => release_state(move s) }
 
-        assert(after_board.contains("{\"t\":\"open\",\"url\":\"https://example.test/quadro\"}\n"))
+        assert(after_board.contains("{\"t\":\"open\",\"url\":\"https://example.test:8725/quadro\"}\n"))
         assert(abrir_reply.is_empty())
         assert(game_reply.is_empty())
-        assert(after_all.contains("{\"t\":\"open\",\"url\":\"https://example.test/agenda\"}\n"))
+        assert(after_all.contains("{\"t\":\"open\",\"url\":\"https://example.test:8725/agenda\"}\n"))
         assert(after_all.contains("{\"t\":\"open\",\"url\":\"http://127.0.0.1:47899/velha\"}\n"))
     }
 }

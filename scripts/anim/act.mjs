@@ -231,8 +231,10 @@ export function act(base, seconds, { hips, turns = {}, left, right, fingers: sha
     for (const a of arms) {
       const up = clamp((a.at(t)[1] + 0.12 + (frames && a.frames[0][1].frame === "wall" ? frames(t).wall.p.y - 1.2 : 0)) / 0.45) * a.on(t) * (a.frames[0][1].frame === "hips" ? 0 : 1);
       // It dips before it goes up and goes a little too far before it stays: the bend of the way itself, seen from a moment ahead.
+      // Her knees and back take part: the preparation and the settling show even when she is small.
       const snap = (2 * a.on(t + 0.04) - a.on(t - 0.06) - a.on(t + 0.14)) * lean;
       m.q[`${a.side}Shoulder`][i].premultiply(deg(0, 0, a.s * snap * 30)); m.q.spine[i].premultiply(deg(-snap * 14, 0, a.s * snap * 8)); m.q.spine[i].premultiply(deg(0, 0, a.s * up * 1.6 * lean)); m.p[i].x -= a.s * up * 0.006 * lean;
+      m.p[i].y += Math.max(-0.035, Math.min(snap * 0.06, 0.008));
     }
     const pose = { ...m, n: 1, p: [m.p[i]], q: Object.fromEntries(BONES.map((x) => [x, [m.q[x][i]]])) };
     for (const a of arms) {
