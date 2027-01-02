@@ -44,6 +44,7 @@ pub enum Ask {
     SetCompanion(str, bool)
     SetAlwaysOnTop(bool)
     SetClickThrough(bool)
+    Recenter
     Hide
 }
 
@@ -674,6 +675,10 @@ priv fn settings_section(s: CardState) -> rika.ui.El {
         .child(toggle_row("toggle-topmost", "Sempre no topo", s.data.always_on_top))
         .child(toggle_row("toggle-click-through", "Ignorar cliques", s.data.click_through))
         .child(
+            rika.ui.row().w_full().high(30.0).px(10.0).apart(6.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("recenter-rika")
+                .child(rika.ui.icon(.Target, 14.0).color(rika.theme.ACCENT))
+                .child(rika.ui.text("Trazer para tela principal").style(SMALL).color(rika.theme.INK)))
+        .child(
             rika.ui.row().w_full().high(30.0).px(10.0).apart(6.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("hide-rika")
                 .child(rika.ui.icon(.EyeOff, 14.0).color(rika.theme.ACCENT))
                 .child(rika.ui.text("Ocultar Rika").style(SMALL).color(rika.theme.INK)))
@@ -1239,6 +1244,10 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             let next = !s.data.click_through
             s.data.click_through = next
             asked.push(.SetClickThrough(next))
+            true
+        }
+        "recenter-rika" => {
+            asked.push(.Recenter)
             true
         }
         "hide-rika" => {

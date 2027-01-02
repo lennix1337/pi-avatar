@@ -377,6 +377,21 @@ pub fn Stream.drop(mut s: Stream, screen: Screen) {
     s.save_in = .Some(SAVE_DELAY_SEC)
 }
 
+/// Clears active drags, glide offsets, and cached canvas corner so the view snaps cleanly to a new monitor.
+pub fn Stream.recenter_view(mut s: Stream) {
+    s.held = .None
+    s.over = 0.0
+    s.falls = 0.0
+    s.stepped = 0.0
+    s.steps_to = 0.0
+    s.aside = 0.0
+    s.slide = (0.0, 0.0)
+    s.slid = 0.0
+    s.corner = .None
+    s.last_anchor = .None
+    s.save_in = .None
+}
+
 /// What is under her arms in the big mode. The top of the taskbar, which covers what is under it; where there is none, the edge of the screen.
 @derive(Copy)
 pub struct Ledge {
