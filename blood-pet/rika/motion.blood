@@ -20,6 +20,17 @@ const LAYER_MOST: (f32, f32) = (5.0, 30.0)
 /// The same for her hips, in hip heights.
 const HIPS_MOST: (f32, f32) = (1.2, 6.0)
 const LASTS_MOST: f32 = 2.2
+/// And how much longer for each radian her trunk tips over: lying down and getting up are all of her weight.
+const TIPPING: f32 = 0.6
+/// From lying to sitting up and back she goes by this seated pose, a hand on the seat and her legs folded to a
+/// side: a change that tips her trunk this much bends towards it for so long.
+const VIA: str = "sit_side"
+const VIA_TILT: f32 = 0.7
+/// Each of the two halves, there and on from there, takes about this long.
+const VIA_SEC: f32 = 0.9
+/// Meanwhile her knees fold this far, in radians, so that her legs do not swing down straight under her.
+const TUCK: f32 = 2.6
+const TUCK_SEC: f32 = 2.0
 /// Her trunk carries her weight: it turns this much slower than a limb.
 const TRUNK_WEIGHT: f32 = 1.8
 /// Her arms and then her head arrive this much after her hips and trunk.
@@ -325,6 +336,12 @@ pub struct Motion {
     priv source: [u64; 54] = [0; 54]
     /// The run of the body clip last frame.
     priv body_run: u32 = 0
+    /// Tilt of the body clip's posture last frame.
+    priv body_tilt: f32 = 0.0
+    priv body_down: bool = false
+    /// Seconds left on the way through `VIA`, and since it began.
+    priv via: f32 = 0.0
+    priv via_age: f32 = TUCK_SEC
     priv started: bool = false
     /// How much of her is a clip, for the made-up sway to step back.
     pub amount: f32 = 0.0
@@ -661,6 +678,18 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
     let soon = Frame {}
     let leads = false
     let (posture, run): (Posture, u32) = if m.body is .Some(b) { (lib.postures[b.clip], b.run) } else { (Posture {}, 0) }
+    let tipped: f32 = (posture.tilt - m.body_tilt).abs()
+    if run != m.body_run && posture.down && m.body_down && tipped > VIA_TILT && !whole {
+        m.via = VIA_SEC
+        m.via_age = 0.0
+    }
+    let landed = m.via > 0.0 && m.via <= dt
+    m.via = std.f32.max(m.via - dt, 0.0)
+    m.via_age += dt
+    let via = if m.via > 0.0 && posture.down { lib.named(VIA) } else { Option<u64>.None }
+    if via is .Some(v) { posture = lib.postures[v] }
+    // Which of the two the layers are laid over.
+    let over: u64 = run.to_u64() | (if via.is_some() { 1u64 << 31 } else { 0 })
     // What the body clip alone has, for what is laid over it.
     let base = goal
     for layer in 0..3u64 {
@@ -673,18 +702,28 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
             now.mirror()
             later.mirror()
         }
+        let bends = layer == 0 && via.is_some()
+        if bends {
+            if via is .Some(v) {
+                let way: view Clip = lib.clips[v]
+                way.at(0.0, mut later)
+                if p.mirror { later.mirror() }
+                for i in 0..N { if way.has[i] { now.turns[i] = later.turns[i] } }
+                later = now
+            }
+        }
         let from: u64 = if clip.upper || (layer > 0 && (!grounded || posture.down)) { UPPER } else { 0 }
         for i in from..N {
             if !clip.has[i] { continue }
             if layer == 0 {
                 goal.turns[i] = now.turns[i]
                 base.turns[i] = now.turns[i]
-                source[i] = p.run.to_u64()
+                source[i] = p.run.to_u64() | (if bends { 1u64 << 31 } else { 0 })
             } else {
                 if i >= UPPER && posture.keeps(i) { continue }
                 goal.turns[i] = if i < UPPER { now.turns[i] } else { posture.over(i, base.turns[i], now.turns[i], lib.upright[i]) }
                 // A new posture under a layer is a new source too.
-                source[i] = (p.run.to_u64() << 32) | run.to_u64()
+                source[i] = (p.run.to_u64() << 32) | over
             }
             fade[i] = clip.fade_in
         }
@@ -697,6 +736,12 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
             goal.hips = if seated { rika.ZERO } else { now.hips }
             next_hips = if seated { rika.ZERO } else { later.hips }
         }
+    }
+
+    if m.via_age < TUCK_SEC {
+        let bend: f32 = rika.ramp(m.via_age / 0.35) * rika.ramp((TUCK_SEC - m.via_age) / 0.6)
+        let knee = rika.Q.scaled(rika.v3(TUCK, 0.0, 0.0))
+        for i in [2u64, 6u64] { goal.turns[i] = goal.turns[i].slerp(knee, bend) }
     }
 
     if !m.started {
@@ -725,8 +770,11 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
         if source[i] >= (1u64 << 32) || m.source[i] >= (1u64 << 32) { layered = true }
     }
     m.source = source
-    let body_changed = run != m.body_run
+    let body_changed = run != m.body_run || landed
     m.body_run = run
+    m.body_down = posture.down
+    let swung: f32 = (posture.tilt - m.body_tilt).abs()
+    m.body_tilt = posture.tilt
     let shift = rika.ZERO
     let speed_left = rika.ZERO
     if changed[0] {
@@ -748,6 +796,13 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
             lasts[0] = std.f32.max(lasts[0], time_for(shift.length(), HIPS_MOST))
             lasts[1] = std.f32.max(lasts[1], lasts[0] * ARMS_AFTER)
             lasts[2] = std.f32.max(lasts[2], lasts[0] * HEAD_AFTER)
+            let weight: f32 = 1.0 + TIPPING * swung
+            for part in 0..3u64 { lasts[part] *= weight }
+            // By the way through `VIA` she gets there before she goes on.
+            if m.via > 0.0 || landed {
+                let after: [f32; 3] = [1.0, ARMS_AFTER, HEAD_AFTER]
+                for part in 0..3u64 { lasts[part] = std.f32.min(lasts[part], VIA_SEC * after[part]) }
+            }
         }
         for part in 0..3u64 { lasts[part] = std.f32.min(lasts[part], LASTS_MOST) }
     }

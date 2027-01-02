@@ -410,7 +410,7 @@ export const sits = (seated) => ({
 
   // Turned a little to one side, one leg over the other and the boot keeping time: the lady of the window.
   sit_cross: rest(["neutral", "smug", "serious", "teasing", "relaxed"], 0.8, () => {
-    const low = hand("hips", [0.0, 0.115, 0.26], [-0.6, -0.25, 0.7], [0, -1, 0.15], [1, -0.3, -0.3]), over = moved(low, 0.035, 0.024, 0.01), kick = [0, 1, 2, 3].flatMap((i) => [[0.4 + i * 0.7, 30, 34], [0.75 + i * 0.7, 15, 20]]), shown = hand("chest", [0.17, 0.05, 0.23], [0.1, 0.85, 0.5], [-0.25, -0.2, 1], [0.7, -1, -0.2]);
+    const low = hand("hips", [0.0, 0.24, 0.29], [-0.6, -0.25, 0.7], [0, -1, 0.15], [1, -0.3, -0.3]), over = moved(low, 0.035, 0.024, 0.01), kick = [0, 1, 2, 3].flatMap((i) => [[0.4 + i * 0.7, 30, 34], [0.75 + i * 0.7, 15, 20]]), shown = hand("chest", [0.17, 0.05, 0.23], [0.1, 0.85, 0.5], [-0.25, -0.2, 1], [0.7, -1, -0.2]);
     return seated(9, {
       hips: [[0, -3, 30, 3], [4.5, -3, 33, 3]], torso: [[0, -3, -17, -5], [2.4, -5, -21, -5], [5, -2, -14, -3], [7, -5, -22, -6]], look: [[0, -4, -9, 3], [1.8, -6, -3, 6], [3.4, -3, -19, 2], [4.8, 4, -19, 5], [5.8, 3, -21, 9], [6.7, -7, -4, 4], [7.8, -4, -8, 7]],
     }, { left: [[0, low], [4.5, moved(low, 0, 0.004)]], right: [[0, over], [3.9, over], [4.8, shown], [5.6, moved(shown, 0.01, 0.012)], [6.7, over]], fingers: { left: [[0, "soft"]], right: [[0, "flat"], [4.6, "open", 0.4], [6.6, "flat", 0.5]] },
