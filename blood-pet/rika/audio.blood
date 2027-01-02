@@ -454,6 +454,34 @@ priv fn reason() -> str needs { Sys } {
     std.text.from_utf8_lossy(buf[0..n])
 }
 
+/// Ensures user-facing microphone errors are plain Portuguese without raw WASAPI text or OS codes.
+pub fn localize_mic_error(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return "Não foi possível iniciar o microfone. Tente novamente ou escolha outro dispositivo."
+    }
+    let low = std.text.lower(trimmed)
+    if low.contains("not available") || low.contains("disconnected") || low.contains("-2004287484") || low.contains("-2147023728") {
+        return "O microfone selecionado não foi encontrado ou foi desconectado. Verifique a conexão e tente novamente."
+    }
+    if low.contains("no longer valid") || low.contains("must be rebuilt") {
+        return "O microfone foi desconectado ou alterado. Tente novamente ou escolha outro dispositivo."
+    }
+    if low.contains("not supported") || low.contains("-2004287480") {
+        return "O formato deste microfone não é compatível. Tente escolher outro dispositivo."
+    }
+    if low.contains("access is denied") || low.contains("acesso negado") || low.contains("-2147024891") {
+        return "O acesso ao microfone foi bloqueado pelo Windows. Verifique as permissões de privacidade."
+    }
+    if low.contains("in use") || low.contains("-2004287478") || low.contains("-2004287474") {
+        return "O microfone está sendo usado por outro aplicativo. Feche o outro programa ou escolha outro dispositivo."
+    }
+    if low.contains("failed to ") || low.contains("(os error") {
+        return "Não foi possível iniciar o microfone. Tente novamente ou escolha outro dispositivo."
+    }
+    trimmed
+}
+
 // ------------------------------------------------------------------------------- microphone
 
 pub fn mic(l: Link) -> Mic {
@@ -652,7 +680,8 @@ pub fn run_mic(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Stdio } {
                 set_mic(l, .On)
             } else {
                 let err = reason()
-                set_mic_error(l, err)
+                let user_err = localize_mic_error(err)
+                set_mic_error(l, user_err)
                 if mic(l) != .Failed {
                     std.sys.Stdio.eprintln("sem microfone: $err")
                     rika.companion.send(net, rika.protocol.mic_off_line())
@@ -756,4 +785,32 @@ priv fn Gate.pass(mut g: Gate, l: Link, chunk: [i16], always: bool) -> Vec<Vec<i
     }
     if g.before.len() > BEFORE { let _ = try g.before.remove(0) }
     []
+}
+
+test "localize_mic_error translates WASAPI errors and strips OS error codes" {
+    let disconnected = localize_mic_error("The requested audio device is not available. It may have been disconnected.")
+    assert disconnected == "O microfone selecionado não foi encontrado ou foi desconectado. Verifique a conexão e tente novamente."
+
+    let invalidated = localize_mic_error("The stream configuration is no longer valid and must be rebuilt.")
+    assert invalidated == "O microfone foi desconectado ou alterado. Tente novamente ou escolha outro dispositivo."
+
+    let unsupported = localize_mic_error("The requested stream configuration is not supported by the device.")
+    assert unsupported == "O formato deste microfone não é compatível. Tente escolher outro dispositivo."
+
+    let denied = localize_mic_error("Failed to initialize audio client: Access is denied. (os error -2147024891)")
+    assert denied == "O acesso ao microfone foi bloqueado pelo Windows. Verifique as permissões de privacidade."
+
+    let busy = localize_mic_error("Failed to initialize audio client: Device in use (os error -2004287478)")
+    assert busy == "O microfone está sendo usado por outro aplicativo. Feche o outro programa ou escolha outro dispositivo."
+
+    let generic = localize_mic_error("Failed to start audio client: Unknown error (os error -2147467259)")
+    assert generic == "Não foi possível iniciar o microfone. Tente novamente ou escolha outro dispositivo."
+    assert !generic.contains("Failed to")
+    assert !generic.contains("os error")
+
+    let empty = localize_mic_error("")
+    assert empty == "Não foi possível iniciar o microfone. Tente novamente ou escolha outro dispositivo."
+
+    let already_pt = "O microfone selecionado não foi encontrado ou foi desconectado. Verifique a conexão e tente novamente."
+    assert localize_mic_error(already_pt) == already_pt
 }

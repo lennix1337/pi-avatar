@@ -211,18 +211,21 @@ priv fn Mode.word(m: Mode) -> str {
 }
 
 /// The size she is in; how high she is in the big one, as a fraction of the screen, and in the medium one, of the work
-/// area; and where he left her feet line in the big one (bottom centre of the frame, desktop pixels).
+/// area; how large she is in the small one; and where he left her feet line in the big one (bottom centre of the frame, desktop pixels).
 @derive(Copy, Eq)
 pub struct Stage {
     pub mode: Mode = .Small
     pub size: f32 = 0.45
     pub stands: f32 = 0.9
+    pub small_scale: f32 = 1.0
     pub at: Option<(i32, i32)> = .None
 }
 
 pub const SIZES: (f32, f32) = (0.30, 0.80)
 /// Lower, she is no longer the tall one; higher, her hair leaves the screen.
 pub const STANDS: (f32, f32) = (0.5, 0.95)
+/// Continuous scale multiplier for the roaming small mode (60% to 180%).
+pub const SMALL_SCALES: (f32, f32) = (0.60, 1.80)
 
 pub fn Stage.default() -> Stage { Stage {} }
 
@@ -239,6 +242,8 @@ pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
     s.size = std.f32.clamp(s.size, SIZES.0, SIZES.1)
     if file.get_view("stands") is .Some(v) { if v.as_f64() is .Some(x) { s.stands = x.to_f32() } }
     s.stands = std.f32.clamp(s.stands, STANDS.0, STANDS.1)
+    if file.get_view("small_scale") is .Some(v) { if v.as_f64() is .Some(x) { s.small_scale = x.to_f32() } }
+    s.small_scale = std.f32.clamp(s.small_scale, SMALL_SCALES.0, SMALL_SCALES.1)
     if file.get_view("mode") is .Some(v) {
         if v.as_str_view() is .Some(word) { for m in MODES { if word == m.word() { s.mode = m } } }
     }
@@ -252,5 +257,41 @@ pub fn Stage.save(s: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let mode = rika.protocol.json_str(s.mode.word())
     let size = thousandths(s.size)
     let stands = thousandths(s.stands)
-    if s.at is .Some(at) { change([("mode", mode), ("size", size), ("stands", stands), ("x", "${at.0}"), ("y", "${at.1}")]) } else { change([("mode", mode), ("size", size), ("stands", stands)]) }
+    let small_scale = thousandths(std.f32.clamp(s.small_scale, SMALL_SCALES.0, SMALL_SCALES.1))
+    if s.at is .Some(at) {
+        change([("mode", mode), ("size", size), ("small_scale", small_scale), ("stands", stands), ("x", "${at.0}"), ("y", "${at.1}")])
+    } else {
+        change([("mode", mode), ("size", size), ("small_scale", small_scale), ("stands", stands)])
+    }
+}
+
+test "Stage.load defaults missing small_scale, clamps to SMALL_SCALES, and round-trips Stage.save" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Missing small_scale defaults to 1.0.
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"mode\":\"pequeno\"}")?
+        let def_stage = Stage.load()
+        assert (def_stage.small_scale - 1.0).abs() < 0.001
+
+        // Below minimum clamps to SMALL_SCALES.0 (0.60).
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"small_scale\":0.1}")?
+        let low_stage = Stage.load()
+        assert (low_stage.small_scale - SMALL_SCALES.0).abs() < 0.001
+
+        // Above maximum clamps to SMALL_SCALES.1 (1.80).
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"small_scale\":3.2}")?
+        let high_stage = Stage.load()
+        assert (high_stage.small_scale - SMALL_SCALES.1).abs() < 0.001
+
+        // Save persists small_scale rounded to thousandths and reloads accurately.
+        let custom = Stage { mode: .Small, small_scale: 1.25 }
+        custom.save()
+        let reloaded = Stage.load()
+        assert reloaded.mode == .Small
+        assert (reloaded.small_scale - 1.25).abs() < 0.001
+    }
 }
