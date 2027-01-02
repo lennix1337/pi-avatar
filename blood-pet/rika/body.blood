@@ -853,12 +853,6 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
     b.crouch(mut p)
     let (top, rises) = (-9.0f32, 0.0f32)
     if ledge is .Some(l) { top = b.lean_on(mut p, mut y, dt, l.high, l.how); rises = l.rises } else { y.rests = [0.0; 2] }
-    // She is measured as she is drawn: what keeps her arms out of her has to see them where they are.
-    let placed = p.placed
-    for side in 0..2u64 {
-        p.turns[ARMS[side]] = rika.vrm.opened(p.turns[ARMS[side]], side_of(side).x, open, placed[side])
-        p.placed[side] = 1.0
-    }
     let c = b.core(p)
     let chest = c.turns[3]
     // She gives way in a moment, never at once: a pose that touches her for an instant does not throw the arm.
@@ -956,11 +950,8 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
     for side in 0..2u64 {
         y.hand[side] = y.hand[side].lerp(back.turn(now[side].wrist.sub(was[side].wrist)), k)
         y.elbow[side] = y.elbow[side].lerp(back.turn(now[side].elbow.sub(was[side].elbow)), k)
-        let mine = 1.0 - placed[side]
+        let mine = 1.0 - p.placed[side]
         let done = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
-        // On the ledge her elbow has its place.
-        y.swivel[side] += (b.elbow_out(c, done, side) * loose[side] - y.swivel[side]) * k
-        if y.swivel[side].abs() > 0.001 { done = b.swivelled(done, side, y.swivel[side]) }
         done.turns[0] = hinged(done, side)
         if y.rests[side] > 0.001 {
             // Her palm is down: her forearm turns with it, not her wrist alone.
@@ -973,6 +964,19 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
         p.turns[a] = done.above.inv().mul(done.turns[0]).unit()
         p.turns[a + 1] = done.turns[0].inv().mul(done.turns[1]).unit()
         p.turns[a + 2] = done.turns[1].inv().mul(done.turns[2]).unit()
+        // Her upper arm is measured as she is drawn, her hanging arm opened: left that way, and placed.
+        p.turns[a] = rika.vrm.opened(p.turns[a], side_of(side).x, open, p.placed[side])
+        p.placed[side] = 1.0
+        // On the ledge her elbow has its place.
+        let drawn = b.arm_of(p, c, side)
+        y.swivel[side] += (b.elbow_out(c, drawn, side) * loose[side] - y.swivel[side]) * k
+        if y.swivel[side].abs() > 0.001 {
+            let turned = b.swivelled(drawn, side, y.swivel[side])
+            turned.turns[0] = hinged(turned, side)
+            p.turns[a] = turned.above.inv().mul(turned.turns[0]).unit()
+            p.turns[a + 1] = turned.turns[0].inv().mul(turned.turns[1]).unit()
+            p.turns[a + 2] = turned.turns[1].inv().mul(turned.turns[2]).unit()
+        }
     }
 }
 
