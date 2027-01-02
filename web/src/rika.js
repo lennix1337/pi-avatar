@@ -18,7 +18,7 @@ const enviar = (msg) => {
   try { canal.send(JSON.stringify(msg)); return true; } catch { return false; }
 };
 const ola = () => { enviar({ t: 'hello', version: '1', body: 'painel', audio: voz.ligada }); enviar({ t: 'screen', name: telaAberta }); olhando = undefined; olhar(); };
-/** Ela é uma só: está aqui enquanto ele olha para o painel, e na área de trabalho no resto do tempo. */
+/** There is only one of her: she is here while he looks at the panel, and on the desktop the rest of the time. */
 let olhando;
 function olhar() { const agora = document.hidden ? 'escondida' : document.hasFocus() ? 'olhando' : 'sem foco'; if (agora !== olhando) { olhando = agora; enviar({ t: 'seen', on: agora === 'olhando', hidden: document.hidden }); } }
 const ausente = Object.assign(document.createElement('p'), { className: 'rika-fora', textContent: 'Estou na sua área de trabalho' });
@@ -37,11 +37,11 @@ function anunciar(texto, modo = 'polite') {
   if (!limpo) { regiao.textContent = ''; return; }
   if (regiao.textContent === limpo) { regiao.textContent = ''; timersAviso[modo] = setTimeout(() => { regiao.textContent = limpo; }, 50); } else regiao.textContent = limpo;
 }
-/** Do salto dela na área de trabalho até surgir aqui, em segundos; e, em ms, depois de quanto tempo fora ela acena ao voltar. */
+/** From her jump on the desktop until she appears here, in seconds; and, in ms, how long she is away before she waves on return. */
 const SALTO = 0.7, CUMPRIMENTA = 600_000; let saiu = 0, conversa = {};
-/** Quanto a voz dela leva por letra e em cada pausa, em segundos, e o passo de `--vez` no estilo da página. */
+/** How long her voice takes per letter and at each pause, in seconds, and the step of `--vez` in the page style. */
 const LETRA = 0.066, PAUSA = 0.2, VEZ = 0.24, PARCIAL_MAX = 44;
-/** Folha construída, não um `<style>`: a página do painel só aceita o estilo dela (CSP). */
+/** Constructed stylesheet, not a `<style>`: the panel page accepts only its own style (CSP). */
 function injetarEstilosVoz() {
   const folha = new CSSStyleSheet();
   folha.replaceSync([
@@ -84,13 +84,13 @@ function ouvirParcial(texto) {
   legenda.classList.add('dele', 'parcial');
   legenda.textContent = recortarParcial(limpo);
 }
-/** A fala dela acende palavra por palavra, no ritmo da voz; a dele chega pronta. */
+/** Her speech lights up word by word, at the voice rhythm; his arrives ready. */
 function dizer(texto, dele = false, urgente = false) {
   clearTimeout(some); legenda.classList.remove('parcial'); legenda.classList.toggle('dele', dele);
   let quando = 0; nasceu = performance.now(); legenda.replaceChildren(...(dele ? [texto] : texto.split(/(?<=\s)/).map((palavra) => { const e = Object.assign(document.createElement('i'), { textContent: palavra }); e.style.setProperty('--vez', (quando / VEZ).toFixed(2)); quando += palavra.length * LETRA + (/[,.;:!?…]\s*$/.test(palavra) ? PAUSA : 0); return e; })));
   anunciar(texto, urgente ? 'assertive' : 'polite');
 }
-/** Quando a voz conta o instante de cada palavra, ele vale no lugar da estimativa; as palavras seguintes andam junto. */
+/** When the voice gives the instant of each word, it is used instead of the estimate; the following words move along with it. */
 function acertar(palavras, falta) {
   const letras = legenda.querySelectorAll('i'), ja = (performance.now() - nasceu) / 1000;
   for (const [i, em] of palavras ?? []) {
@@ -177,7 +177,7 @@ function atender(segundos) {
   atualizarSeloEscuta(); convidar();
 }
 let ultimoEstadoConversa = '';
-/** O campo de texto diz em que ponto a conversa está. */
+/** The text field says what point the conversation is at. */
 const convidar = () => {
   const estado = palco.matches('.falando') ? 'Falando'
     : palco.matches('.pensando') ? 'Pensando'
@@ -231,13 +231,13 @@ function erroMicrofone(erro) {
 const vida = criarVida({ momentos: () => momentos, quem: () => personagem, sabe: (nome) => corpo?.sabe(nome), ocupada: () => !corpo || document.hidden || corpo.ocupada(), fazer: (nome) => corpo.gesto(nome) });
 const danca = criarDanca({ livre: () => corpo && !document.hidden && !corpo.ocupada() && !palco.classList.contains('ausente'), dancar: (nome, compasso) => corpo.dancar(nome, compasso) });
 const lar = criarLar({ palco, tela, calmo: () => calmo.matches, livre: () => corpo && !corpo.ocupada() && !palco.matches('.falando, .ouvindo, .pensando') });
-/** Sem cartão do dia ainda não houve venda. */
+/** Without the day card there has not yet been a sale. */
 const vendas = (hoje) => (hoje ? Number(hoje.figures?.find(({ label }) => /^vendas?$/.test(label))?.value) || 0 : undefined);
 
-/** Ela olha para um pedaço da página. */
+/** She looks at a part of the page. */
 const mirar = (e, s) => { const { left, top, width, height } = e.getBoundingClientRect(); olharPara(left + width / 2, top + height / 2, s); };
 function olharPara(x, y, s) { const r = tela.getBoundingClientRect(); corpo?.olhar(Math.max(-1, Math.min(1, (x - r.left - r.width / 2) / innerWidth * 2)), Math.max(-0.6, Math.min(0.6, -(y - r.top - r.height * 0.35) / innerHeight * 1.4)), s); }
-/** O cursor perto dela mexe o cabelo, e na cabeça é carinho. */
+/** The cursor near her moves the hair, and on the head it is affection. */
 let rastro;
 function passou({ clientX, clientY, timeStamp }) {
   const r = tela.getBoundingClientRect(), x = (clientX - r.left) / r.width * 2 - 1, y = 1 - (clientY - r.top) / r.height * 2, dt = (timeStamp - rastro?.quando) / 1000;
@@ -245,10 +245,10 @@ function passou({ clientX, clientY, timeStamp }) {
   if (dt < 0.2) corpo?.passar(x, y, (x - rastro.x) / dt, (y - rastro.y) / dt);
   rastro = { x, y, quando: timeStamp };
 }
-/** Apontar para um espírito da turma diz quem é e o que faz; para uma lembrança do quarto, o que ela lembra. */
+/** Pointing at a crew spirit says who it is and what it does; at a room memory, what she remembers. */
 const etiqueta = criarEtiqueta(); let turma = [];
 function apontar({ clientX, clientY, target }) { const r = tela.getBoundingClientRect(); const x = (clientX - r.left) / r.width * 2 - 1, y = 1 - (clientY - r.top) / r.height * 2, quem = (palco.classList.contains('ausente') ? undefined : corpo?.turma.apontar(x, y)) ?? (target === tela ? lar.apontar(x, y) : undefined); etiqueta.mostrar(quem, r); return quem; }
-/** O orbe acompanha: séria, ele firma e escurece. */
+/** The orb follows: when she is serious, it steadies and darkens. */
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 /** The house and the orb are of whoever she is. */
 const morar = () => { palco.dataset.magia = corpo.magia; lar.casa(corpo.magia); };
@@ -261,7 +261,7 @@ async function vestir() {
   vestindo = false; morar(); corpo.surgir(); tela.style.visibility = '';
 }
 
-/** O que está escrito na página, o cursor, a parte aberta ou um ponto dela: devolve onde fica agora, em pixels, e o elemento, se houver. */
+/** What is written on the page, the cursor, the open part, or a point of it: returns where it is now, in pixels, and the element, if any. */
 const meio = (e) => () => { const { left, top, width, height } = e.getBoundingClientRect(); return [left + width / 2, top + height / 2]; };
 function alvoDe({ text, cursor, window: janela, at } = {}) {
   if (typeof text === 'string') { const e = acharTexto(text); return e && { onde: meio(e), e }; }
@@ -292,7 +292,7 @@ const recebe = {
   end: () => { limparParcial(); calarLegenda(2500); sentir('neutral'); },
   hearing: (m) => { ouvirParcial(m.text); },
   attend: (m) => { atender(m.for); },
-  // O aceno sai na hora: a resposta em voz ainda leva um ou dois segundos.
+  // The wave goes out immediately: the voice response still takes one or two seconds.
   heard: (m) => { dizer(m.text, true); corpo?.acenar(1); },
   board: (m) => { if (!daPagina) vida.fatos({ estado: m.state, espera: m.pending, equipe: m.agents?.length, vendas: vendas(m.today) }); if (m.state && palco.matches('.canto')) palco.dataset.estado = m.state; atualizarMaos(m.hands ? `No seu PC: ${m.hands.step || 'começando'}` : ''); },
   crew: ({ spirits }) => { turma = spirits ?? []; corpo?.turma.contar(turma); },
@@ -304,13 +304,13 @@ const recebe = {
   },
   outfit: ({ name }) => { localStorage.rikaRoupa = name; corpo?.roupa(name); },
   look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
-  // O painel único troca de tela sem recarregar; outra página qualquer segue o endereço.
+  // The single panel changes screens without reloading; any other page follows the address.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
 };
 function conectar() {
   canal = new WebSocket(new URL('ws', aqui).href.replace(/^http/, 'ws'));
   canal.onopen = () => { espera = 1000; document.body.classList.add('rika-viva'); sincronizarConexao(true); ola(); };
-  // Enquanto ela está na área de trabalho, o que diz e faz acontece só lá.
+  // While she is on the desktop, what she says and does happens only there.
   canal.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.t === 'state') conversa = m; if (!(palco.classList.contains('ausente') && SO_DELA.has(m.t))) { recebe[m.t]?.(m); lar.receber(m); } };
   canal.onclose = () => { document.body.classList.remove('rika-viva'); sincronizarConexao(false); atualizarMaos(''); corpo?.turma.perder(); recebe.home({ you: true }); lar.receber({ t: 'home', you: true }); limparParcial(); pararEscuta(); desligarMicrofone(); voz.calar(); conversa = {}; recebe.state({}); setTimeout(conectar, espera); espera = Math.min(espera * 2, 30_000); };
 }
@@ -405,11 +405,11 @@ tela.addEventListener('keydown', (e) => {
   }
 });
 tela.addEventListener('blur', limparFocoTela);
-// A página do painel sabe mais do que o quadro que o cérebro manda: quando ela conta, vale só ela.
+// The panel page knows more than the state frame the brain sends: when it reports, only its report counts.
 palco.addEventListener('fatos', ({ detail }) => { daPagina = true; vida.fatos(detail); const nova = $('.precisa > .nova'); if (nova && nova !== vista) { vista = nova; mirar(nova, 2.2); } });
 palco.addEventListener('tela', ({ detail }) => { telaAberta = detail; enviar({ t: 'screen', name: detail }); const aberta = $('.fora .tela'); if (aberta) mirar(aberta, 1.8); });
 setInterval(() => { vida.passar(); danca.passar(); corpo?.animo(...vida.animo()); }, 5000);
-// Ele escreve, ela lê.
+// He writes, she reads.
 campo?.addEventListener('input', () => mirar(campo, 1.6)); campo?.form.addEventListener('submit', () => corpo?.acenar(0.8));
 palco.addEventListener('entregue', ({ detail }) => enviar({ t: 'wrote', text: detail }));
 for (const sinal of ['pointermove', 'keydown', 'scroll']) addEventListener(sinal, vida.presente, { passive: true });
@@ -461,7 +461,7 @@ function mostrarErroCorpo(erro) {
   }
   tentouRetentar = false;
 }
-// Uma personagem que só existe no PC dele não está aqui: fica a de casa.
+// A character that exists only on his PC is not here: the home one stays.
 function iniciarCorpo(retentativa = false) {
   if (corpo || carregandoCorpo) return;
   carregandoCorpo = true;

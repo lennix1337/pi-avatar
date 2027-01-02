@@ -5,13 +5,13 @@ import { PANO, ajustarMalha, ajuste, paraOsso, semCabeca, tingir } from './medid
 const { min, max } = Math;
 /** Lets the page draw a frame; a hidden page draws none, and waiting for one there would hold the change until he came back. */
 export const respiro = () => (document.hidden ? undefined : new Promise((ok) => { requestAnimationFrame(ok); setTimeout(ok, 100); }));
-/** A roupa que vem no arquivo dela. */
+/** The clothing that comes in her file. */
 export const PADRAO = 'padrao';
-/** Quando a geada começa a subir depois que ela começa a girar, e quanto leva, em segundos: a volta do clipe. */
+/** When the frost starts rising after she starts spinning, and how long it takes, in seconds: the clip's turn. */
 const ESPERA = 0.6, SOBE = 1.15;
-/** De onde a onde a geada sobe, em metros a partir da base da cabeça: o que a página mostra dela. */
+/** From where to where the frost rises, in meters from the base of the head: what the page shows of it. */
 const DE = -0.68, ATE = 0.55;
-/** As malhas que são roupa; o rosto e o esqueleto ficam. */
+/** The meshes that are clothing; the face and skeleton stay. */
 const PECAS = ['BodyMesh', 'HairMesh'];
 
 const DECLARA = 'uniform float gelo, geloY, geloT, lado; varying vec3 vGelo;\n';
@@ -20,7 +20,7 @@ float sorteio(vec3 p) { vec3 q = fract(p * vec3(.1031, .1030, .0973)); q += dot(
 float ruido(vec3 p) { vec3 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f); vec2 e = vec2(0., 1.);
   return mix(mix(mix(sorteio(i), sorteio(i + e.yxx), u.x), mix(sorteio(i + e.xyx), sorteio(i + e.yyx), u.x), u.y), mix(mix(sorteio(i + e.xxy), sorteio(i + e.yxy), u.x), mix(sorteio(i + e.xyy), sorteio(i + e.yyy), u.x), u.y), u.z); }
 `;
-/** Acima da linha, a roupa que sai; abaixo, a que entra, saindo do gelo. O rosto (lado 0) fica dos dois lados. A mesma conta de \`vrm.wgsl\`. */
+/** Above the line, the outgoing clothing; below, the incoming one, coming out of the ice. The face (side 0) stays on both sides. The same calculation as \`vrm.wgsl\`. */
 const GEADA = `if (gelo > .5) {
   float cristais = ruido(vGelo * 26.) * .6 + ruido(vGelo * 61.) * .4, acima = vGelo.y - geloY - .045 * sin(atan(vGelo.x, vGelo.z) * 3. + geloT * 5.) - .1 * (cristais - .5);
   if ((lado > 1.5 && acima < 0.) || (lado > .5 && lado < 1.5 && acima >= 0.)) discard;
@@ -31,10 +31,10 @@ const GEADA = `if (gelo > .5) {
 `;
 
 /**
- * O guarda-roupa: `models/roupas/index.json` diz o que há e o cérebro, o que ela veste.
- * Cada roupa é um VRM inteiro cujo rosto, cabelo e pele apontam para o arquivo dela; daqui só entram as malhas do corpo e do cabelo, no esqueleto que já está em cena,
- * então o movimento, a fala e o balanço do cabelo não param. Só a roupa em uso fica na memória. Cortada em outro corpo, a roupa vem na medida dela (`medida.js`), e o cabelo e a pele são os dela.
- * `carregar(endereco)` devolve o VRM; `endereco(nome)`, o de um arquivo de models; `arrumar(malhas)` prepara malhas novas; `aquecer(malhas)` as põe na placa de vídeo sem travar a página.
+ * The wardrobe: `models/roupas/index.json` says what exists and the brain says what she wears.
+ * Each outfit is a full VRM whose face, hair and skin point to her file; from here only the body and hair meshes enter, on the skeleton already in the scene,
+ * so movement, speech and hair sway do not stop. Only the outfit in use stays in memory. Cut on another body, the outfit is adjusted to her measurements (`medida.js`), and the hair and skin are hers.
+ * `carregar(endereco)` returns the VRM; `endereco(nome)`, that of a models file; `arrumar(malhas)` prepares new meshes; `aquecer(malhas)` puts them on the video card without freezing the page.
  */
 export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   const uniformes = { gelo: { value: 0 }, geloY: { value: 0 }, geloT: { value: 0 } };
@@ -42,7 +42,7 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   const pecasDe = (cena) => PECAS.map((nome) => cena.getObjectByName(nome)).filter(Boolean);
   const materiais = (o) => [o.material ?? []].flat();
 
-  /** Ensina a geada aos materiais uma vez, ao carregar: compilar no meio da troca travaria. */
+  /** Teaches the frost to materials once, at load: compiling in the middle of the swap would freeze. */
   function gelar(raiz, lado) {
     raiz.traverse((o) => { for (const m of materiais(o)) {
       if (m.userData.lado) { m.userData.lado.value = lado; continue; }
@@ -61,28 +61,28 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     const ficha = (await fetch(endereco('roupas/index.json')).then((r) => (r.ok ? r.json() : {})))[nome];
     return ficha && ((ficha.of ?? 'neve') === corpo || vrm.forma) ? `roupas/${ficha.file}` : undefined;
   }
-  /** Baixa a roupa e a deixa pronta para entrar; devolve as malhas, presas ao esqueleto dela. */
+  /** Downloads the outfit and leaves it ready to enter; returns the meshes, bound to her skeleton. */
   async function trazer(nome) {
     const arquivo = await arquivoDe(nome); if (!arquivo) return undefined;
     const nova = await carregar(endereco(arquivo)), dono = vrm, ossos = [], juntas = [], elos = [], deOutra = nome !== PADRAO && nova.meta?.name !== dono.meta?.name && nova.forma?.count === dono.forma?.count, pecas = pecasDe(nova.scene).filter((p) => !deOutra || p.name === 'BodyMesh');
-    // Osso que ela já tem é o dela; o que a roupa traz (cachecol, ponta da touca) entra debaixo do dela.
+    // A bone she already has is hers; what the outfit brings (scarf, hat tip) enters under hers.
     const dela = new Map(); dono.scene.traverse((o) => { if (!dela.has(o.name)) dela.set(o.name, o); });
     const vindos = new Set(), osso = (o) => { if (dela.has(o.name) && !(deOutra && PANO.test(o.name))) return dela.get(o.name); if (vindos.has(o)) return o; vindos.add(o); const pai = osso(o.parent); if (o.parent !== pai) { ossos.push([pai, o]); } return o; };
     if (deOutra) await medir(nova, pecas[0], dela);
     for (const p of pecas) p.traverse((m) => { if (m.isSkinnedMesh) m.bind(new Skeleton(m.skeleton.bones.map(osso), m.skeleton.boneInverses), m.bindMatrix); });
-    // Um grupo de colisores que ela tem com esse nome é o dela; a parede que só a roupa traz passa para os ossos dela.
+    // A collider group she has with that name is hers; the wall that only the outfit brings is transferred to her bones.
     const grupos = dono.springBoneManager.colliderGroups, grupo = (g) => grupos.find((meu) => meu.name === g.name) ?? (ossos.push(...g.colliders.filter((c) => dela.has(c.parent?.name)).map((c) => [dela.get(c.parent.name), c])), g);
     for (const j of nova.springBoneManager.joints) if (vindos.has(j.bone)) { const nossa = new VRMSpringBoneJoint(j.bone, j.child, j.settings, j.colliderGroups.map(grupo)); nossa.center = dela.get(j.center?.name) ?? null; juntas.push(nossa); }
-    // O que copia um osso dela passa a copiar o que está em cena.
+    // Whatever copies a bone of hers starts copying the one in the scene.
     for (const e of nova.nodeConstraintManager?.constraints ?? []) if (vindos.has(e.destination)) { e.source = osso(e.source); elos.push(e); }
     for (const p of pecas) p.removeFromParent();
     for (const [pai, o] of ossos) o.removeFromParent();
     VRMUtils.deepDispose(nova.scene); for (const p of pecas) { gelar(p, 1); } if (deOutra) dosDois(pele); arrumar(pecas); await aquecer(pecas);
     return { nome, pecas, ossos, juntas, elos, dono };
   }
-  /** A pele aparece dos dois lados da geada: é a mesma antes e depois. */
+  /** The skin appears on both sides of the frost: it is the same before and after. */
   const dosDois = (material) => { for (const m of [material ?? []].flat()) if (m.userData.lado) m.userData.lado.value = 0; };
-  /** Leva a roupa de outro corpo à medida dela: pontos, ossos de pano e tinta. */
+  /** Brings another body's outfit to her measurements: points, cloth bones and paint. */
   async function medir(nova, peca, dela) {
     const mede = ajuste(nova.forma, vrm.forma), aqui = new Map(), lugar = (o) => { if (!aqui.has(o)) aqui.set(o, dela.has(o.name) && !PANO.test(o.name) && repouso.get(o.name) || mede(...o.getWorldPosition(new Vector3()).toArray(), new Vector3())); return aqui.get(o); };
     nova.scene.updateMatrixWorld(true); const cabeca = nova.humanoid.getRawBoneNode('head'), naCabeca = (o) => { for (let p = o; p; p = p.parent) if (p === cabeca) return true; return false; }, malhas = []; peca.traverse((m) => { if (m.isSkinnedMesh) malhas.push(m); });
@@ -95,7 +95,7 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     for (const [o, p] of aqui) if (PANO.test(o.name) || !dela.has(o.name)) o.position.copy(p).sub(lugar(o.parent));
     if (vrm.magia === 'blood' && nova.magia !== 'blood') tingir(tinta);
   }
-  /** Põe a roupa pronta; a de antes sai agora ou quando a geada passar. */
+  /** Puts the ready outfit on; the previous one leaves now or when the frost passes. */
   function por({ nome, pecas, ossos, juntas, elos }, comGeada) {
     const antigas = pecasDe(vrm.scene).filter((p) => pecas.some((n) => n.name === p.name)), sobras = extras; veste = nome; extras = { ossos, juntas, elos };
     for (const [pai, o] of ossos) pai.add(o);
@@ -105,7 +105,7 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     for (const p of antigas) { gelar(p, 2); p.traverse((o) => { o.castShadow = false; }); } if (pecas.length === 1) dosDois(pele);
     vrm.scene.add(...pecas);
     saem = () => {
-      // A pele ainda está em uso.
+      // The skin is still in use.
       for (const p of antigas) { p.removeFromParent(); const dela = []; p.traverse((o) => { if (o.material === pele) dela.push(o); }); for (const o of dela) { o.removeFromParent(); o.geometry.dispose(); } VRMUtils.deepDispose(p); }
       for (const e of sobras.elos) vrm.nodeConstraintManager?.deleteConstraint(e);
       for (const j of sobras.juntas) vrm.springBoneManager.deleteJoint(j);
@@ -117,18 +117,18 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   const buscar = () => { if (!vindo && quer !== (pronta?.nome ?? veste)) { const nome = quer; vindo = trazer(nome).catch((erro) => { console.warn(`roupa ${nome}:`, erro); }).then((r) => { vindo = undefined; if (r && r.dono === vrm) pronta = r; else if (!r && quer === nome) quer = veste; buscar(); }); } return vindo; };
 
   return {
-    /** Outra personagem, ou ela de novo: `nome` é o arquivo dela. Volta quando a roupa escolhida já está nela. */
+    /** Another character, or her again: `nome` is her file. Returns when the chosen outfit is already on her. */
     async dona(novo, nome) {
       vrm = novo; corpo = nome; veste = PADRAO; pronta = undefined; saem = undefined; tempo = undefined; uniformes.gelo.value = 0; extras = { ossos: [], juntas: [], elos: [] }; gelar(vrm.scene, 0);
       vrm.scene.updateMatrixWorld(true); repouso = new Map(); pele = undefined; vrm.scene.traverse((o) => { if (o.isBone && !repouso.has(o.name)) repouso.set(o.name, o.getWorldPosition(new Vector3())); if (o.isSkinnedMesh && materiais(o)[0]?.name === 'Body') pele = o.material; });
       if (quer !== PADRAO) { const r = await trazer(quer).catch(() => undefined); if (r && r.dono === vrm) por(r, false); }
     },
-    /** O nome do índice; um que não existe não muda nada. */
+    /** The index name; one that does not exist changes nothing. */
     querer(nome) { quer = nome; if (vrm) buscar(); },
-    /** Sem ninguém vendo, troca na hora. */
+    /** With nobody watching, swaps immediately. */
     escondida() { if (saem) saem(); if (pronta) { por(pronta, false); pronta = undefined; } },
     trocando: () => tempo !== undefined,
-    /** A cada quadro: com ela `livre`, começa a troca e chama `girar()`. `cabeca`: a altura da base da cabeça. */
+    /** Every frame: when she is `livre`, starts the swap and calls `girar()`. `cabeca`: the height of the base of the head. */
     mover(dt, livre, cabeca, girar) {
       if (tempo === undefined) {
         if (!pronta || !livre) return undefined;
