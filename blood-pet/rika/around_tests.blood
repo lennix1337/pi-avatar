@@ -1,0 +1,197 @@
+namespace rika.around_tests
+
+// Unit tests for overlay dirty tracking, GPU fade opacity separation, and device-loss recovery.
+
+priv struct Counts {
+    layout: u64 = 0
+    raster: u64 = 0
+    upload: u64 = 0
+}
+
+priv fn release_wires(move w: rika.live.Wires) {
+    let rika.live.Wires { lib: _, net, voice, keys, eyes, sofa, beat, who, clothes, hunt, errands, pc, pc_ask, chores } = move w
+    rika.companion.Link.release(move net)
+    rika.audio.Link.release(move voice)
+    rika.keys.Link.release(move keys)
+    rika.eyes.Link.release(move eyes)
+    rika.sofa.Link.release(move sofa)
+    rika.beat.Link.release(move beat)
+    rika.characters.Link.release(move who)
+    rika.wardrobe.Link.release(move clothes)
+    rika.target.Link.release(move hunt)
+    rika.parcel.Link.release(move errands)
+    std.sync.Shared.release_mutex(move pc)
+    std.sync.Channel.release(move pc_ask)
+    std.sync.Channel.release(move chores)
+}
+
+priv fn make_test_state(mode: rika.config.Mode) -> rika.live.State needs { std.sys.Host } {
+    let work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+    let w = rika.run.wires(rika.motion.Library {}, true)
+    let start = rika.live.Start { headless: true, work, scale: 1.0 }
+    let s = rika.live.State.new_with_pid(start, rika.poses.PoseLibrary { poses: rika.poses.PoseMap {}, emotions: rika.conversation.EmotionProfiles {} }, rika.stream.Figure.of(0.85, 1.55), w, 42)
+    release_wires(move w)
+    if mode != .Small {
+        s.stream = rika.stream.Stream.new(rika.config.Stage { mode }, s.stream.figure)
+        s.stream.glide(10.0, s.screen)
+        s.view = s.stream.view(s.screen, (960.0, 1040.0))
+        s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2)
+    }
+    s.view.presence = 1.0
+    s
+}
+
+priv fn run_update(mut pictures: rika.around.Pictures, s: rika.live.State, mut counts: Counts) -> Vec<rika.around.Placed> {
+    let n_layout = 0u64
+    let n_raster = 0u64
+    let n_upload = 0u64
+    let placed = pictures.update_with(
+        s,
+        1.0,
+        { mut page, mut tree, w, h => {
+            n_layout += 1
+            // Emit one deterministic mark whenever a non-empty tree is laid out.
+            if !tree.kids.is_empty() {
+                page.marks.push(.Box { x: 4.0, y: 4.0, w: std.f32.min(w, 120.0), h: std.f32.min(h, 28.0), round: 2.0, fill: rika.theme.BACK, edge: 0.0, line: rika.ui.NOTHING })
+            }
+        } },
+        { _, _, _, _, _, _, mut _ => {
+            n_raster += 1
+            true
+        } },
+        { _, _, _, _ => { n_upload += 1 } },
+    )
+    counts.layout += n_layout
+    counts.raster += n_raster
+    counts.upload += n_upload
+    placed
+}
+
+test "static overlays perform zero layout, raster, and upload calls across 60 frames" {
+    provide { std.sys.Host } {
+        let s = make_test_state(.Small)
+        s.conv.handle(.Say { id: "s1", text: "Olá! Tudo bem por aí?", emotion: .Some(.Neutral) })
+        for _ in 0..30 { s.conv.step(1.0 / 60.0) }
+        s.card.notice = .Some("Aviso estático")
+        s.ear.state = .Open
+
+        let pictures = rika.around.Pictures {}
+        let counts = Counts {}
+        let first = run_update(mut pictures, s, mut counts)
+        assert first.len() == 3
+        assert counts.layout == 3
+        assert counts.raster == 3
+        assert counts.upload == 3
+
+        counts = Counts {}
+        for _ in 0..60 {
+            let placed = run_update(mut pictures, s, mut counts)
+            assert placed.len() == 3
+        }
+        assert counts.layout == 0
+        assert counts.raster == 0
+        assert counts.upload == 0
+    }
+}
+
+test "small and big subtitle fade frames perform zero CPU re-rasterization and update Placed.opacity" {
+    provide { std.sys.Host } {
+        for mode in [rika.config.Mode.Small, rika.config.Mode.Big] {
+            let s = make_test_state(mode)
+            s.conv.handle(.Say { id: "fade1", text: "Subtítulo com fade suave.", emotion: .Some(.Neutral) })
+            s.conv.step(0.02)
+
+            let pictures = rika.around.Pictures {}
+            let counts = Counts {}
+            let init = run_update(mut pictures, s, mut counts)
+            assert init.len() == 1
+            assert init[0].slot == 0
+            let prev_opacity = init[0].opacity
+            assert prev_opacity > 0.0 && prev_opacity < 1.0
+
+            counts = Counts {}
+            let saw_change = false
+            for frame in 0..60 {
+                if frame == 25 { s.conv.handle(.End { id: "fade1" }) }
+                let dt = if frame == 26 { 2.5f32 } else { 1.0 / 60.0 }
+                s.conv.step(dt)
+                let placed = run_update(mut pictures, s, mut counts)
+                if s.subtitle() is .Some(v) {
+                    if v.opacity > 0.0 {
+                        assert placed.len() == 1
+                        assert std.f32.abs(placed[0].opacity - s.view.presence * v.opacity) < 0.0001
+                        if std.f32.abs(placed[0].opacity - prev_opacity) > 0.01 { saw_change = true }
+                        prev_opacity = placed[0].opacity
+                    }
+                }
+            }
+            assert saw_change
+            assert counts.layout == 0
+            assert counts.raster == 0
+            assert counts.upload == 0
+        }
+    }
+}
+
+test "ear bubble fade and note chip fade use GPU opacity without re-rasterizing" {
+    provide { std.sys.Host } {
+        let s = make_test_state(.Big)
+        s.ear.state = .Waiting
+        s.ear.step(1.0 / 60.0, rika.ear.Now { mic: .Off })
+        s.card.board = .Some(rika.protocol.Board { state: .Esperando, pending: 2 })
+        s.note_sec = 0.9
+
+        let pictures = rika.around.Pictures {}
+        let counts = Counts {}
+        let first = run_update(mut pictures, s, mut counts)
+        assert first.len() == 2
+        assert first[0].slot == 0
+        assert first[1].slot == 1
+
+        counts = Counts {}
+        for step in 1..20 {
+            s.ear.step(1.0 / 60.0, rika.ear.Now { mic: .Off })
+            s.note_sec = std.f32.max(0.9 - step.to_f32() * 0.04, 0.05)
+            let placed = run_update(mut pictures, s, mut counts)
+            assert placed.len() == 2
+            assert std.f32.abs(placed[0].opacity - s.view.presence * s.ear.bubble_opacity()) < 0.0001
+            assert std.f32.abs(placed[1].opacity - s.view.presence * s.note_sec) < 0.0001
+        }
+        assert counts.layout == 0
+        assert counts.raster == 0
+        assert counts.upload == 0
+    }
+}
+
+test "subtitle builders do not bake fade alpha into El trees" {
+    let v = rika.conversation.SubtitleView { lines: ["Linha de teste"], more_above: false, opacity: 0.25, his: false }
+    let big = rika.bubble.big_subtitle(v, 400.0, 200.0)
+    assert big.opacity == 1.0
+    let small = rika.bubble.subtitle_bubble(v)
+    assert small.opacity == 1.0
+    // Pill fill alpha should stay 0.94 regardless of v.opacity = 0.25.
+    assert std.f32.abs(small.kids[0].fill.a - 0.94) < 0.001
+}
+
+test "device loss reset clears cached keys and re-uploads all active overlays" {
+    provide { std.sys.Host } {
+        let s = make_test_state(.Small)
+        s.conv.handle(.Say { id: "loss1", text: "Recuperando dispositivo.", emotion: .Some(.Neutral) })
+        for _ in 0..20 { s.conv.step(1.0 / 60.0) }
+        s.card.notice = .Some("Nota ativa")
+
+        let pictures = rika.around.Pictures {}
+        let counts = Counts {}
+        let _ = run_update(mut pictures, s, mut counts)
+        assert counts.upload == 2
+
+        // Simulate device loss reset as in run.blood:236.
+        counts = Counts {}
+        pictures = rika.around.Pictures {}
+        let restored = run_update(mut pictures, s, mut counts)
+        assert restored.len() == 2
+        assert counts.layout == 2
+        assert counts.raster == 2
+        assert counts.upload == 2
+    }
+}
