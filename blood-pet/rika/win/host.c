@@ -49,7 +49,7 @@ typedef struct Body { Part *part; uint32_t parts; Look *look; uint32_t looks; ui
 typedef struct { ID3D12Resource *color, *depth, *flat; uint32_t slot, w, h, samples; } Target;
 /// What draws in her room, for one number of samples.
 typedef struct { ID3D12PipelineState *solid, *deep, *seen, *blend, *hidden, *over, *line; } Inks;
-typedef struct { ID3D12Resource *r, *up; uint32_t slot, w, h, fresh; } Overlay;
+typedef struct { ID3D12Resource *r, *up[FRAMES]; uint8_t *up_map[FRAMES]; uint64_t up_cap[FRAMES], up_at[FRAMES]; uint32_t slot, w, h, fresh, up_idx; } Overlay;
 typedef struct { uint64_t at; IUnknown *what; uint32_t slot; } Dead;
 typedef struct { ID3D12Resource *r; uint8_t *map; uint64_t size, used; } Ring;
 typedef struct { uint32_t slot; float x, y, w, h, opacity; } Over;
@@ -71,8 +71,15 @@ static struct {
     ID3D12QueryHeap *clock; ID3D12Resource *ticks; double step[STEPS]; uint32_t timed[FRAMES], frames;
     HANDLE timer, wake;
 } g;
-/// What sends pictures and meshes, one at a time. It has the lock while the device is made again.
-static struct { SRWLOCK lock; ID3D12CommandAllocator *alloc; ID3D12GraphicsCommandList *cl; ID3D12Fence *fence; HANDLE done; uint64_t turn; } up;
+/// What sends pictures and meshes, batched or one at a time. It has the lock while the device is made again.
+enum { STAGE_INIT = 48u * 1024u * 1024u, STAGE_MAX = 64u * 1024u * 1024u };
+static struct {
+    SRWLOCK lock; volatile LONG owner;
+    ID3D12CommandAllocator *alloc; ID3D12GraphicsCommandList *cl; ID3D12Fence *fence; HANDLE done; uint64_t turn;
+    int batch, open, dirty;
+    ID3D12Resource *stage; uint8_t *smap; uint64_t scap, sused;
+    ID3D12Resource **overflow; uint32_t nover, rover;
+} up;
 static struct { SRWLOCK lock; Dead *all; uint32_t n, room; uint8_t taken[SLOTS]; } dead;
 /// Every picture and body there is, whoever holds it.
 static struct { SRWLOCK lock; Pic *pics; Body *bodies; } kept;
@@ -176,7 +183,7 @@ static int backs(void) {
 }
 
 static int device_on(IDXGIFactory6 *fa, IDXGIAdapter1 *ad) {
-    g.device++; g.lost = 0; g.turn = 0; g.begun = 0; memset(g.at, 0, sizeof g.at); up.turn = 0;
+    g.device++; g.lost = 0; g.turn = 0; g.begun = 0; memset(g.at, 0, sizeof g.at); up.turn = 0; up.open = 0; up.dirty = 0; up.batch = 0; up.sused = 0;
     TRY(D3D12CreateDevice((IUnknown *)ad, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&g.dev));
     D3D12_COMMAND_QUEUE_DESC qd = {0}; TRY(ID3D12Device_CreateCommandQueue(g.dev, &qd, &IID_ID3D12CommandQueue, (void **)&g.q));
     for (int i = 0; i < FRAMES; i++) TRY(ID3D12Device_CreateCommandAllocator(g.dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void **)&g.alloc[i]));
@@ -232,7 +239,7 @@ static void target_drop(Target *t) { bury(t->color, NO_SLOT); bury(t->depth, NO_
 /// handles stay good, of pictures and bodies that show nothing, until who has them drops them.
 static void device_drop(void) {
     wait_for(g.turn); target_drop(&g.her); target_drop(&g.strip);
-    for (int i = 0; i < OVERLAYS; i++) { Overlay *o = &g.overlay[i]; bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o); }
+    for (int i = 0; i < OVERLAYS; i++) { Overlay *o = &g.overlay[i]; bury(o->r, o->slot); for (int f = 0; f < FRAMES; f++) bury(o->up[f], NO_SLOT); memset(o, 0, sizeof *o); }
     for (int i = 0; i < FRAMES; i++) { bury(g.ring[i].r, NO_SLOT); memset(&g.ring[i], 0, sizeof g.ring[i]); DROP(g.back[i]); DROP(g.alloc[i]); }
     AcquireSRWLockExclusive(&kept.lock);
     for (Pic *p = kept.pics; p; p = p->next) DROP(p->r);
@@ -242,6 +249,9 @@ static void device_drop(void) {
     dead.n = 0; memset(dead.taken, 0, sizeof dead.taken); g.listed = 0;
     DROP(g.visual); DROP(g.target); DROP(g.dc); if (g.ready) { CloseHandle(g.ready); g.ready = NULL; } DROP(g.sc);
     inks_drop(&g.few); inks_drop(&g.many); DROP(g.blit); DROP(g.frost); DROP(g.far_); DROP(g.lit); DROP(g.light); DROP(g.root);
+    for (uint32_t i = 0; i < up.nover; i++) DROP(up.overflow[i]);
+    free(up.overflow); up.overflow = NULL; up.nover = 0; up.rover = 0;
+    DROP(up.stage); up.smap = NULL; up.scap = 0; up.sused = 0; up.open = 0; up.dirty = 0; up.batch = 0;
     DROP(g.rtv); DROP(g.dsv); DROP(g.srv); DROP(g.cl); DROP(g.fence); DROP(up.cl); DROP(up.alloc); DROP(up.fence); DROP(g.q); DROP(g.dev);
 }
 
@@ -374,43 +384,119 @@ void rk_settle(void) { if (!g.begun) wait_for(g.turn); reap(); }
 
 // ------------------------------------------------------------------------------------------------ what is sent
 
-static int up_begin(void) { if (g.lost || !up.cl) return 0; ID3D12CommandAllocator_Reset(up.alloc); ID3D12GraphicsCommandList_Reset(up.cl, up.alloc, NULL); return 1; }
-static int up_end(void) {
-    ID3D12GraphicsCommandList_Close(up.cl); ID3D12CommandList *l = (ID3D12CommandList *)up.cl; ID3D12CommandQueue_ExecuteCommandLists(g.q, 1, &l);
-    ID3D12CommandQueue_Signal(g.q, up.fence, ++up.turn); ID3D12Fence_SetEventOnCompletion(up.fence, up.turn, up.done); WaitForSingleObject(up.done, INFINITE);
-    return ID3D12Device_GetDeviceRemovedReason(g.dev) == S_OK;
+static int up_enter(void) {
+    LONG me = (LONG)GetCurrentThreadId();
+    if (InterlockedOr(&up.owner, 0) == me) return 0;
+    AcquireSRWLockExclusive(&up.lock);
+    InterlockedExchange(&up.owner, me);
+    return 1;
 }
-static ID3D12Resource *carried(const void *data, uint64_t size) {
-    ID3D12Resource *u = buffer(D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ); void *m;
-    if (!u || FAILED(ID3D12Resource_Map(u, 0, NULL, &m))) { DROP(u); return NULL; }
-    memcpy(m, data, size); ID3D12Resource_Unmap(u, 0, NULL); return u;
+static void up_leave(int took) {
+    if (took) { InterlockedExchange(&up.owner, 0); ReleaseSRWLockExclusive(&up.lock); }
+}
+static void up_drop_overflow(void) {
+    for (uint32_t i = 0; i < up.nover; i++) DROP(up.overflow[i]);
+    up.nover = 0;
+}
+static int up_begin(void) {
+    if (g.lost || !up.cl) return 0;
+    if (FAILED(told(ID3D12CommandAllocator_Reset(up.alloc), __LINE__)) || FAILED(told(ID3D12GraphicsCommandList_Reset(up.cl, up.alloc, NULL), __LINE__))) return 0;
+    up.open = 1; up.dirty = 0; up.sused = 0; return 1;
+}
+static int up_end(void) {
+    if (!up.open) return 0;
+    up.open = 0;
+    int ok = SUCCEEDED(told(ID3D12GraphicsCommandList_Close(up.cl), __LINE__));
+    if (ok && up.dirty) {
+        ID3D12CommandList *l = (ID3D12CommandList *)up.cl; ID3D12CommandQueue_ExecuteCommandLists(g.q, 1, &l);
+        ID3D12CommandQueue_Signal(g.q, up.fence, ++up.turn); ID3D12Fence_SetEventOnCompletion(up.fence, up.turn, up.done); WaitForSingleObject(up.done, INFINITE);
+        ok = ID3D12Device_GetDeviceRemovedReason(g.dev) == S_OK;
+        if (!ok) g.lost = 1;
+    }
+    up.dirty = 0; up.sused = 0; up_drop_overflow(); return ok;
+}
+static int up_flush(void) { return up_end() && up_begin(); }
+static uint8_t *up_overflow(uint64_t size, ID3D12Resource **buf, uint64_t *off) {
+    ID3D12Resource *o = buffer(D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_STATE_GENERIC_READ); void *m = NULL;
+    if (!o || FAILED(ID3D12Resource_Map(o, 0, NULL, &m))) { DROP(o); return NULL; }
+    if (up.nover == up.rover) {
+        uint32_t room = up.rover ? up.rover * 2 : 8;
+        ID3D12Resource **next = realloc(up.overflow, room * sizeof *up.overflow);
+        if (!next) { DROP(o); return NULL; }
+        up.overflow = next; up.rover = room;
+    }
+    up.overflow[up.nover++] = o; *buf = o; *off = 0; return (uint8_t *)m;
+}
+static uint8_t *up_stage(uint64_t size, uint64_t align, ID3D12Resource **buf, uint64_t *off) {
+    if (!size || !up.open) return NULL;
+    uint64_t at = (up.sused + align - 1) & ~(align - 1);
+    if (up.stage && at + size <= up.scap) { up.sused = at + size; *buf = up.stage; *off = at; return up.smap + at; }
+    if (up.stage && up.dirty) {
+        if (!up_flush()) return NULL;
+        if (size <= up.scap) { up.sused = size; *buf = up.stage; *off = 0; return up.smap; }
+    }
+    if (size <= STAGE_MAX) {
+        uint64_t cap = up.scap ? up.scap : (uint64_t)STAGE_INIT;
+        while (cap < size) cap *= 2;
+        if (cap > STAGE_MAX) cap = STAGE_MAX;
+        DROP(up.stage); up.smap = NULL; up.scap = 0; up.sused = 0;
+        ID3D12Resource *s = buffer(D3D12_HEAP_TYPE_UPLOAD, cap, D3D12_RESOURCE_STATE_GENERIC_READ); void *m = NULL;
+        if (s && SUCCEEDED(ID3D12Resource_Map(s, 0, NULL, &m))) {
+            up.stage = s; up.smap = (uint8_t *)m; up.scap = cap; up.sused = size; *buf = up.stage; *off = 0; return up.smap;
+        }
+        DROP(s);
+    }
+    return up_overflow(size, buf, off);
+}
+
+/// Starts a batched GPU upload on this thread: `rk_picture` and `rk_part` share one command list until `rk_upload_end`.
+int32_t rk_upload_begin(void) {
+    int took = up_enter();
+    if (up.batch > 0) { up.batch++; return 1; }
+    if (!up_begin()) { up_leave(took); return 0; }
+    up.batch = 1; return 1;
+}
+/// Submits and waits on the active upload batch started by `rk_upload_begin`.
+int32_t rk_upload_end(void) {
+    if (InterlockedOr(&up.owner, 0) != (LONG)GetCurrentThreadId() || up.batch <= 0) return 0;
+    if (--up.batch > 0) return 1;
+    int ok = up_end();
+    up_leave(1); return ok;
 }
 
 /// Every level of a picture, in BC7 blocks. Gives its handle, or 0. Who asks for it holds it: `rk_picture_drop`.
 uint64_t rk_picture(uint32_t w, uint32_t h, uint32_t levels, const uint8_t *blocks, size_t size) {
-    AcquireSRWLockExclusive(&up.lock); Pic *p = NULL; uint32_t slot = slot_new();
+    int took = up_enter(); Pic *p = NULL; uint32_t slot = NO_SLOT; ID3D12Resource *r = NULL; int opened = 0;
+    if (g.lost || !up.cl || !w || !h || !levels || levels > 16) goto out;
+    if (up.batch && !up.open) goto out;
+    slot = slot_new(); if (slot == NO_SLOT) goto out;
     D3D12_RESOURCE_DESC t = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = w, .Height = h, .DepthOrArraySize = 1, .MipLevels = (UINT16)levels, .Format = DXGI_FORMAT_BC7_UNORM_SRGB, .SampleDesc = {1, 0}};
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[16]; UINT rows[16]; UINT64 rb[16], total, asks = 0; ID3D12Resource *u = NULL, *r = NULL; uint8_t *m;
-    if (slot == NO_SLOT || levels > 16 || !up_begin()) goto out;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[16]; UINT rows[16]; UINT64 rb[16], total = 0, asks = 0;
     ID3D12Device_GetCopyableFootprints(g.dev, &t, 0, levels, 0, fp, rows, rb, &total);
     for (uint32_t l = 0; l < levels; l++) asks += rows[l] * rb[l];
-    if (asks <= size) { u = buffer(D3D12_HEAP_TYPE_UPLOAD, total, D3D12_RESOURCE_STATE_GENERIC_READ); r = make(D3D12_HEAP_TYPE_DEFAULT, t, D3D12_RESOURCE_STATE_COPY_DEST, NULL); }
-    if (u && r && SUCCEEDED(ID3D12Resource_Map(u, 0, NULL, (void **)&m))) {
-        const uint8_t *from = blocks;
-        for (uint32_t l = 0; l < levels; l++) for (UINT i = 0; i < rows[l]; i++, from += rb[l]) memcpy(m + fp[l].Offset + (size_t)i * fp[l].Footprint.RowPitch, from, rb[l]);
-        ID3D12Resource_Unmap(u, 0, NULL);
-        for (uint32_t l = 0; l < levels; l++) {
-            D3D12_TEXTURE_COPY_LOCATION a = {r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = l}, b = {u, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = fp[l]};
-            ID3D12GraphicsCommandList_CopyTextureRegion(up.cl, &a, 0, 0, 0, &b, NULL);
-        }
-        barrier(up.cl, r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN);
-        ID3D12Device_CreateShaderResourceView(g.dev, r, NULL, cpu(g.srv, slot, g.ss));
-        p = calloc(1, sizeof *p); *p = (Pic){r, slot, 1, g.device}; r = NULL; JOIN(kept.pics, p);
+    if (asks > size) goto out;
+    r = make(D3D12_HEAP_TYPE_DEFAULT, t, D3D12_RESOURCE_STATE_COPY_DEST, NULL);
+    p = calloc(1, sizeof *p);
+    if (!r || !p) { free(p); p = NULL; goto out; }
+    if (!up.batch) { if (!up_begin()) { free(p); p = NULL; goto out; } opened = 1; }
+    ID3D12Resource *u = NULL; uint64_t off = 0;
+    uint8_t *m = up_stage(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, &u, &off);
+    if (!m) { free(p); p = NULL; goto out; }
+    const uint8_t *from = blocks;
+    for (uint32_t l = 0; l < levels; l++) for (UINT i = 0; i < rows[l]; i++, from += rb[l]) memcpy(m + fp[l].Offset + (size_t)i * fp[l].Footprint.RowPitch, from, rb[l]);
+    for (uint32_t l = 0; l < levels; l++) {
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed = fp[l]; placed.Offset += off;
+        D3D12_TEXTURE_COPY_LOCATION a = {r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = l}, b = {u, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = placed};
+        ID3D12GraphicsCommandList_CopyTextureRegion(up.cl, &a, 0, 0, 0, &b, NULL);
     }
-    up_end();
+    barrier(up.cl, r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN);
+    up.dirty = 1;
+    ID3D12Device_CreateShaderResourceView(g.dev, r, NULL, cpu(g.srv, slot, g.ss));
+    *p = (Pic){r, slot, 1, g.device}; r = NULL; JOIN(kept.pics, p);
 out:
+    if (opened) up_end();
     if (!p && slot != NO_SLOT) { AcquireSRWLockExclusive(&dead.lock); dead.taken[slot] = 0; ReleaseSRWLockExclusive(&dead.lock); }
-    DROP(u); DROP(r); ReleaseSRWLockExclusive(&up.lock); return (uint64_t)(uintptr_t)p;
+    DROP(r); up_leave(took); return (uint64_t)(uintptr_t)p;
 }
 void rk_picture_keep(uint64_t h) { if (h) InterlockedIncrement(&((Pic *)(uintptr_t)h)->refs); }
 void rk_picture_drop(uint64_t h) {
@@ -420,39 +506,54 @@ void rk_picture_drop(uint64_t h) {
 
 /// One model on the GPU, empty: `rk_look` and `rk_part` fill it.
 uint64_t rk_body(uint32_t looks, uint32_t skins) {
-    AcquireSRWLockExclusive(&up.lock); Body *b = NULL;
+    int took = up_enter(); Body *b = NULL;
     if (!g.lost && g.dev) {
         b = calloc(1, sizeof *b); b->device = g.device; b->looks = looks; b->skins = skins; b->look = calloc(looks + 1, sizeof *b->look); b->skin = calloc(skins + 1, sizeof *b->skin);
         b->mats = buffer(D3D12_HEAP_TYPE_UPLOAD, (uint64_t)(looks + 1) * 256, D3D12_RESOURCE_STATE_GENERIC_READ); if (b->mats) ID3D12Resource_Map(b->mats, 0, NULL, (void **)&b->mmap);
         JOIN(kept.bodies, b);
     }
-    ReleaseSRWLockExclusive(&up.lock); return (uint64_t)(uintptr_t)b;
+    up_leave(took); return (uint64_t)(uintptr_t)b;
 }
 /// A material with its two pictures, which stay as long as it does.
 int32_t rk_look(uint64_t body, uint32_t i, const float *look, uint64_t base, uint64_t glow, uint32_t blend) {
     Body *b = (Body *)(uintptr_t)body; if (!b || i >= b->looks || !base || !glow) return 0;
-    AcquireSRWLockExclusive(&up.lock); int ok = b->mmap != NULL;
+    int took = up_enter(); int ok = b->mmap != NULL;
     if (ok) { memcpy(b->mmap + i * 256, look, 96); rk_picture_keep(base); rk_picture_keep(glow); b->look[i] = (Look){(Pic *)(uintptr_t)base, (Pic *)(uintptr_t)glow, blend, ((const uint32_t *)look)[20], look[19], look[22]}; }
-    ReleaseSRWLockExclusive(&up.lock); return ok;
+    up_leave(took); return ok;
 }
 /// One mesh. `moves`: its vertices change while she speaks.
 int32_t rk_part(uint64_t body, const void *v, size_t vn, const uint32_t *i, size_t n, uint32_t skin, uint32_t look, uint32_t moves) {
     Body *b = (Body *)(uintptr_t)body; if (!b) return 0;
-    AcquireSRWLockExclusive(&up.lock); int ok = 0; Part p = {.n = (uint32_t)n, .skin = skin, .look = look}; uint64_t vs = vn * 64, is = n * 4; ID3D12Resource *ui = NULL, *uv = NULL;
+    int took = up_enter(); int ok = 0, opened = 0; Part p = {.n = (uint32_t)n, .skin = skin, .look = look}; uint64_t vs = (uint64_t)vn * 64, is = (uint64_t)n * 4;
     // An empty one keeps its place.
     if (!vn || !n) { p.n = 0; ok = 1; goto out; }
-    if (b->device != g.device || !up_begin()) goto out;
-    ui = carried(i, is); p.ib = buffer(D3D12_HEAP_TYPE_DEFAULT, is, D3D12_RESOURCE_STATE_COMMON);
-    if (moves) { p.vb = buffer(D3D12_HEAP_TYPE_UPLOAD, vs * FRAMES, D3D12_RESOURCE_STATE_GENERIC_READ); if (p.vb && SUCCEEDED(ID3D12Resource_Map(p.vb, 0, NULL, (void **)&p.map))) for (int f = 0; f < FRAMES; f++) memcpy(p.map + vs * f, v, vs); }
-    else { uv = carried(v, vs); p.vb = buffer(D3D12_HEAP_TYPE_DEFAULT, vs, D3D12_RESOURCE_STATE_COMMON); }
-    if (ui && p.ib && p.vb && (moves ? p.map != NULL : uv != NULL)) {
-        ID3D12GraphicsCommandList_CopyBufferRegion(up.cl, p.ib, 0, ui, 0, is); if (uv) ID3D12GraphicsCommandList_CopyBufferRegion(up.cl, p.vb, 0, uv, 0, vs);
-        p.v = (D3D12_VERTEX_BUFFER_VIEW){ID3D12Resource_GetGPUVirtualAddress(p.vb), (UINT)vs, 64}; p.i = (D3D12_INDEX_BUFFER_VIEW){ID3D12Resource_GetGPUVirtualAddress(p.ib), (UINT)is, DXGI_FORMAT_R32_UINT}; ok = 1;
+    if (b->device != g.device || g.lost || !up.cl || (up.batch && !up.open)) goto out;
+    p.ib = buffer(D3D12_HEAP_TYPE_DEFAULT, is, D3D12_RESOURCE_STATE_COMMON);
+    if (moves) {
+        p.vb = buffer(D3D12_HEAP_TYPE_UPLOAD, vs * FRAMES, D3D12_RESOURCE_STATE_GENERIC_READ);
+        if (p.vb && SUCCEEDED(ID3D12Resource_Map(p.vb, 0, NULL, (void **)&p.map))) for (int f = 0; f < FRAMES; f++) memcpy(p.map + vs * f, v, vs);
+    } else {
+        p.vb = buffer(D3D12_HEAP_TYPE_DEFAULT, vs, D3D12_RESOURCE_STATE_COMMON);
     }
-    up_end();
+    if (!p.ib || !p.vb || (moves && !p.map)) goto out;
+    if (!up.batch) { if (!up_begin()) goto out; opened = 1; }
+    ID3D12Resource *u = NULL; uint64_t off = 0;
+    uint8_t *m = up_stage(moves ? is : is + vs, 4, &u, &off);
+    if (!m) goto out;
+    memcpy(m, i, is);
+    ID3D12GraphicsCommandList_CopyBufferRegion(up.cl, p.ib, 0, u, off, is);
+    if (!moves) {
+        memcpy(m + is, v, vs);
+        ID3D12GraphicsCommandList_CopyBufferRegion(up.cl, p.vb, 0, u, off + is, vs);
+    }
+    up.dirty = 1;
+    p.v = (D3D12_VERTEX_BUFFER_VIEW){ID3D12Resource_GetGPUVirtualAddress(p.vb), (UINT)vs, 64};
+    p.i = (D3D12_INDEX_BUFFER_VIEW){ID3D12Resource_GetGPUVirtualAddress(p.ib), (UINT)is, DXGI_FORMAT_R32_UINT};
+    ok = 1;
 out:
-    DROP(ui); DROP(uv); if (!ok) { DROP(p.vb); DROP(p.ib); p.n = 0; p.map = NULL; }
-    b->part = realloc(b->part, (b->parts + 1) * sizeof p); b->part[b->parts++] = p; ReleaseSRWLockExclusive(&up.lock); return ok;
+    if (opened) up_end();
+    if (!ok) { DROP(p.vb); DROP(p.ib); p.n = 0; p.map = NULL; }
+    b->part = realloc(b->part, (b->parts + 1) * sizeof p); b->part[b->parts++] = p; up_leave(took); return ok;
 }
 /// Its memory goes back once no frame uses it.
 void rk_body_drop(uint64_t body) {
@@ -487,18 +588,30 @@ int32_t rk_strip(uint32_t w, uint32_t h) { if (!w || !h) { target_drop(&g.strip)
 int32_t rk_overlay(uint32_t i, uint32_t w, uint32_t h, const uint8_t *px, size_t size) {
     if (i >= OVERLAYS || g.lost) return 0;
     Overlay *o = &g.overlay[i];
-    if (!w || !h) { bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o); return 1; }
+    if (!w || !h) { bury(o->r, o->slot); for (int f = 0; f < FRAMES; f++) bury(o->up[f], NO_SLOT); memset(o, 0, sizeof *o); return 1; }
     if (size < (size_t)w * h * 4) return 0;
     D3D12_RESOURCE_DESC d = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = w, .Height = h, .DepthOrArraySize = 1, .MipLevels = 1, .Format = RGBA, .SampleDesc = {1, 0}};
     if (!o->r || o->w != w || o->h != h) {
-        bury(o->r, o->slot); bury(o->up, NO_SLOT); memset(o, 0, sizeof *o);
+        bury(o->r, o->slot); o->r = NULL; o->w = 0; o->h = 0; o->fresh = 0;
         uint32_t s = slot_new(); if (s == NO_SLOT) return 0;
-        *o = (Overlay){.r = make(D3D12_HEAP_TYPE_DEFAULT, d, SEEN, NULL), .slot = s, .w = w, .h = h}; if (!o->r) return 0;
+        ID3D12Resource *r = make(D3D12_HEAP_TYPE_DEFAULT, d, SEEN, NULL);
+        if (!r) { AcquireSRWLockExclusive(&dead.lock); dead.taken[s] = 0; ReleaseSRWLockExclusive(&dead.lock); return 0; }
+        o->r = r; o->slot = s; o->w = w; o->h = h;
         ID3D12Device_CreateShaderResourceView(g.dev, o->r, NULL, cpu(g.srv, s, g.ss));
     }
-    bury(o->up, NO_SLOT); o->up = NULL;
-    uint32_t pitch = (w * 4 + 255) & ~255u; o->up = buffer(D3D12_HEAP_TYPE_UPLOAD, (uint64_t)pitch * h, D3D12_RESOURCE_STATE_GENERIC_READ); uint8_t *m; if (!o->up) return 0;
-    TRY(ID3D12Resource_Map(o->up, 0, NULL, (void **)&m)); for (uint32_t y = 0; y < h; y++) memcpy(m + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)w * 4); ID3D12Resource_Unmap(o->up, 0, NULL); return 1;
+    uint32_t f = o->fresh ? o->up_idx : (o->up_idx + 1) % FRAMES;
+    wait_for(o->up_at[f]);
+    uint32_t pitch = (w * 4 + 255) & ~255u;
+    uint64_t need = (uint64_t)pitch * h;
+    if (!o->up[f] || o->up_cap[f] < need) {
+        ID3D12Resource *b = buffer(D3D12_HEAP_TYPE_UPLOAD, need, D3D12_RESOURCE_STATE_GENERIC_READ);
+        uint8_t *m = NULL;
+        if (!b || FAILED(ID3D12Resource_Map(b, 0, NULL, (void **)&m))) { DROP(b); return 0; }
+        bury(o->up[f], NO_SLOT);
+        o->up[f] = b; o->up_map[f] = m; o->up_cap[f] = need; o->up_at[f] = 0;
+    }
+    for (uint32_t y = 0; y < h; y++) memcpy(o->up_map[f] + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)w * 4);
+    o->up_idx = f; o->fresh = 1; return 1;
 }
 /// Lays it over her in the next frame, after the ones before.
 int32_t rk_over(uint32_t i, float x, float y, float w, float h, float opacity) { if (i >= OVERLAYS || g.listed == OVERLAYS * 2) return 0; g.list[g.listed++] = (Over){i, x, y, w, h, opacity}; return 1; }
@@ -613,10 +726,10 @@ int32_t rk_show(const Shot *s) {
     if (!g.begun || !g.her.color) return 0;
     ID3D12GraphicsCommandList *c = g.cl; const Inks *ink = g.her.samples == g.least ? &g.few : &g.many; int back = g.headless ? 0 : g.now; float w = s->region[2], h = s->region[3];
     for (int i = 0; i < OVERLAYS; i++) {
-        Overlay *o = &g.overlay[i]; if (!o->up) continue;
-        D3D12_TEXTURE_COPY_LOCATION a = {o->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, b = {o->up, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {0, {RGBA, o->w, o->h, 1, (o->w * 4 + 255) & ~255u}}};
+        Overlay *o = &g.overlay[i]; if (!o->fresh || !o->r || !o->up[o->up_idx]) continue;
+        D3D12_TEXTURE_COPY_LOCATION a = {o->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, b = {o->up[o->up_idx], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {0, {RGBA, o->w, o->h, 1, (o->w * 4 + 255) & ~255u}}};
         barrier(c, o->r, SEEN, D3D12_RESOURCE_STATE_COPY_DEST); ID3D12GraphicsCommandList_CopyTextureRegion(c, &a, 0, 0, 0, &b, NULL);
-        barrier(c, o->r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN); bury(o->up, NO_SLOT); o->up = NULL;
+        barrier(c, o->r, D3D12_RESOURCE_STATE_COPY_DEST, SEEN); o->up_at[o->up_idx] = g.turn + 1; o->fresh = 0;
     }
     ID3D12GraphicsCommandList_SetDescriptorHeaps(c, 1, &g.srv); ID3D12GraphicsCommandList_SetGraphicsRootSignature(c, g.root); ID3D12GraphicsCommandList_IASetPrimitiveTopology(c, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -675,14 +788,14 @@ int32_t rk_read(uint8_t *out, size_t n) {
     if (g.begun || g.lost || n < (size_t)g.w * g.h * 4) return 0;
     ID3D12Resource *b = g.back[g.headless ? 0 : g.now]; D3D12_RESOURCE_DESC d = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D, .Width = g.w, .Height = g.h, .DepthOrArraySize = 1, .MipLevels = 1, .Format = RGBA, .SampleDesc = {1, 0}};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT64 total; ID3D12Device_GetCopyableFootprints(g.dev, &d, 0, 1, 0, &fp, NULL, NULL, &total);
-    AcquireSRWLockExclusive(&up.lock); ID3D12Resource *rb = buffer(D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_STATE_COPY_DEST); int ok = 0;
+    int took = up_enter(); ID3D12Resource *rb = buffer(D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_STATE_COPY_DEST); int ok = 0;
     if (rb && up_begin()) {
         barrier(up.cl, b, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION a = {rb, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = fp}, f = {b, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        ID3D12GraphicsCommandList_CopyTextureRegion(up.cl, &a, 0, 0, 0, &f, NULL); barrier(up.cl, b, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT); up_end();
+        ID3D12GraphicsCommandList_CopyTextureRegion(up.cl, &a, 0, 0, 0, &f, NULL); barrier(up.cl, b, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT); up.dirty = 1; up_end();
         uint8_t *m; if (SUCCEEDED(ID3D12Resource_Map(rb, 0, NULL, (void **)&m))) { for (int y = 0; y < g.h; y++) memcpy(out + (size_t)y * g.w * 4, m + (size_t)y * fp.Footprint.RowPitch, (size_t)g.w * 4); ok = 1; }
     }
-    DROP(rb); ReleaseSRWLockExclusive(&up.lock); return ok;
+    DROP(rb); up_leave(took); return ok;
 }
 /// The memory of the graphics card this program uses, in bytes.
 uint64_t rk_memory(void) {

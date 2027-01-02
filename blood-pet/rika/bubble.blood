@@ -36,7 +36,7 @@ pub fn big_subtitle(v: rika.conversation.SubtitleView, width: f32, height: f32) 
     let ink = if v.his { rika.Color { r: 1.0, g: 0.42, b: 0.45, a: 1.0 } } else { rika.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
     let edge = rika.Color { r: 0.012, g: 0.010, b: 0.012, a: 1.0 }
     let reach = size * 0.085
-    let lines = rika.ui.col().absolute(0.0, height * 0.965 - line * v.lines.len().to_f32()).wide(width).seen_as(v.opacity)
+    let lines = rika.ui.col().absolute(0.0, height * 0.965 - line * v.lines.len().to_f32()).wide(width)
     for words in v.lines {
         let one = rika.ui.el().size(width, line)
         for step in 0..12 {
@@ -52,26 +52,23 @@ priv fn copy_of(words: str, dx: f32, dy: f32, width: f32, line: f32, style: rika
     rika.ui.row().absolute(dx, dy).size(width, line).center().child(rika.ui.text(words).style(style).color(ink))
 }
 
-/// Word-wrapped subtitle pill with its tail; the whole thing fades with `opacity`.
+/// Word-wrapped subtitle pill with its tail; whole-overlay fade opacity is applied on the GPU.
 pub fn subtitle_bubble(v: rika.conversation.SubtitleView) -> rika.ui.El {
-    // It fades by its colours: this window does not draw a see-through group.
-    let fade = v.opacity
-    let paper = rika.theme.BACK.alpha(0.94 * fade)
+    let paper = rika.theme.BACK.alpha(0.94)
     let accent = if v.his { HIS_ACCENT } else { SUBTITLE_ACCENT }
     let lines = rika.ui.col().items_center()
     for i in 0..v.lines.len() {
         let shown = if i == 0 && v.more_above { "…${v.lines[i]}" } else { v.lines[i].clone() }
-        lines = lines.child(rika.ui.text(shown).style(rika.ui.TextStyle { size: rika.conversation.SUBTITLE_FONT_PT, weight: 500.0 }).color(rika.theme.INK.alpha(fade)))
+        lines = lines.child(rika.ui.text(shown).style(rika.ui.TextStyle { size: rika.conversation.SUBTITLE_FONT_PT, weight: 500.0 }).color(rika.theme.INK))
     }
     let pill = rika.ui.row().center().px(10.0).py(SUBTITLE_PAD_Y).most_w(rika.pet_state.PET_WINDOW_WIDTH - 20.0).radius(3.0).filled(paper)
-        .border(1.2, rgb(accent, 0.75 * fade)).shadow(2.0, 8.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 * fade }).child(lines)
-    let tail = rika.ui.el().size(8.0, SUBTITLE_TAIL_PT).radius(2.5).filled(paper).border(1.0, rgb(accent, 0.6 * fade))
+        .border(1.2, rgb(accent, 0.75)).shadow(2.0, 8.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 }).child(lines)
+    let tail = rika.ui.el().size(8.0, SUBTITLE_TAIL_PT).radius(2.5).filled(paper).border(1.0, rgb(accent, 0.6))
     rika.ui.col().w_full().items_center().pt(SUBTITLE_TOP_PAD).apart(SUBTITLE_TAIL_GAP).child(pill).child(tail)
 }
 
-/// One short line, whatever happens: what she works on, or what waits for him, in turns with what is being done for it at
-/// this moment. `clock` turns them; `lively` makes the dot breathe.
-pub fn work_bubble(words: str, detail: str, accent: [u8; 3], clock: f32, lively: bool) -> rika.ui.El {
+/// Active text, text fade, and dot breathing alpha for `work_bubble` at `clock`.
+pub fn work_bubble_frame(words: str, detail: str, clock: f32, lively: bool) -> (str, f32, f32) {
     let (words_sec, detail_sec) = (7.0f32, 4.0f32)
     let t = std.f32.rem_euclid(clock, words_sec + detail_sec)
     let (says, age, left) = if detail.len() == 0 { (words.clone(), 1.0f32, 1.0f32) }
@@ -79,6 +76,17 @@ pub fn work_bubble(words: str, detail: str, accent: [u8; 3], clock: f32, lively:
         else { (detail.clone(), t - words_sec, words_sec + detail_sec - t) }
     let seen = std.f32.clamp(std.f32.min(age, left) / 0.22, 0.0, 1.0)
     let breath = if lively { 0.55 + 0.45 * rika.sin(clock * 3.2) } else { 1.0f32 }
+    (says, seen, breath)
+}
+
+/// One short line, whatever happens: what she works on, or what waits for him, in turns with what is being done for it at
+/// this moment. `clock` turns them; `lively` makes the dot breathe.
+pub fn work_bubble(words: str, detail: str, accent: [u8; 3], clock: f32, lively: bool) -> rika.ui.El {
+    let (says, seen, breath) = work_bubble_frame(words, detail, clock, lively)
+    work_bubble_from(says, accent, seen, breath)
+}
+
+pub fn work_bubble_from(says: str, accent: [u8; 3], seen: f32, breath: f32) -> rika.ui.El {
     let label = rika.ui.text(says).style(rika.ui.TextStyle { size: 11.0, weight: 600.0 }).color(rika.theme.INK.alpha(seen)).most_w(BUBBLE_ROOM).truncate()
     let dot = rika.ui.el().size(6.0, 6.0).radius(3.0).filled(rgb(of_u8(accent), breath))
     let pill = rika.ui.row().center().apart(6.0).px(9.0).py(4.0).radius(3.0).filled(rika.theme.BACK).border(1.2, rgb(of_u8(accent), 0.75)).child(dot).child(label)
