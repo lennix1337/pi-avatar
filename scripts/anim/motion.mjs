@@ -5,7 +5,7 @@ import { MeshoptDecoder } from "../../web/node_modules/three/examples/jsm/libs/m
 import { readGlb as readGlbFile, writeGlb } from "../glb.mjs";
 
 await MeshoptDecoder.ready;
-export { Quaternion, Vector3 };
+export { Quaternion };
 export const FPS = 30;
 export const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 const RAD = Math.PI / 180;
@@ -38,7 +38,7 @@ export const SPINE = ["spine", "chest", "upperChest"];
 export const UPPER = BONES.filter((b) => b !== "hips" && !LEGS.includes(b));
 
 /** Reads a GLB into its JSON and an accessor reader. */
-export function readGlb(file) {
+function readGlb(file) {
   const { json, bin } = readGlbFile(file);
   const views = json.bufferViews.map((v) => {
     const c = v.extensions?.EXT_meshopt_compression;
@@ -158,10 +158,10 @@ export function continuous(m) {
   for (const list of Object.values(m.q)) for (let i = 0; i < list.length; i += 1) { list[i].normalize(); if (i ? list[i].dot(list[i - 1]) < 0 : list[i].w < 0) list[i].set(-list[i].x, -list[i].y, -list[i].z, -list[i].w); }
   return m;
 }
-export const twistOf = (q, axis) => { const d = q.x * axis.x + q.y * axis.y + q.z * axis.z, t = new Quaternion(axis.x * d, axis.y * d, axis.z * d, q.w); return t.lengthSq() < 1e-9 ? new Quaternion() : t.normalize(); };
+const twistOf = (q, axis) => { const d = q.x * axis.x + q.y * axis.y + q.z * axis.z, t = new Quaternion(axis.x * d, axis.y * d, axis.z * d, q.w); return t.lengthSq() < 1e-9 ? new Quaternion() : t.normalize(); };
 const X = V(1), I = new Quaternion();
 /** Moves part of the hand roll to the forearm, and what an elbow bends sideways to the roll of the upper arm: the hand stays where it was. */
-export function untwist(m, share = 0.6) {
+function untwist(m, share = 0.6) {
   for (const s of ["left", "right"]) for (let i = 0; i < m.n; i += 1) {
     const low = m.q[`${s}LowerArm`][i], way = V(s === "left" ? 1 : -1).applyQuaternion(low), roll = new Quaternion().setFromAxisAngle(X, -Math.atan2(way.y, way.z) * ease(Math.hypot(way.y, way.z) / 0.35));
     m.q[`${s}UpperArm`][i].multiply(roll); low.premultiply(roll.invert());
@@ -183,12 +183,6 @@ const fromSamples = (list, loop) => continuous({ fps: FPS, n: list.length, loop,
 /** Resamples with a time map: output frame → source frame. */
 export const remap = (m, n, map, loop = m.loop) => fromSamples(Array.from({ length: n }, (_, i) => sample(m, map(i))), loop);
 
-/** Turns a take into a loop: its last `k` frames melt into the frames before its start. */
-export function closeLoop(m, k) {
-  const n = m.n - k, out = [];
-  for (let i = 0; i < n; i += 1) { const a = sample({ ...m, loop: false }, i + k); if (i >= n - k) { const b = sample({ ...m, loop: false }, i - (n - k)), w = ease((i - (n - k) + 1) / (k + 1)); a.p.lerp(b.p, w); for (const bone of BONES) a.q[bone].slerp(b.q[bone], w); } out.push(a); }
-  return fromSamples(out, true);
-}
 /** Plays a loop `times` times in a row. */
 export const repeat = (m, times) => remap({ ...m, loop: true }, m.n * times, (i) => i);
 
@@ -196,17 +190,9 @@ export const repeat = (m, times) => remap({ ...m, loop: true }, m.n * times, (i)
 export function edit(m, bones, change) { for (const b of [bones].flat()) m.q[b].forEach((q, i) => change(q, i, i / FPS)); return continuous(m); }
 /** Adds a fixed or time-varying rotation, in degrees, in the parent space of each bone. */
 export const add = (m, turns, weight = () => 1) => { for (const [b, t] of Object.entries(turns)) edit(m, b, (q, i, s) => { const r = typeof t === "function" ? t(s, i) : t; q.premultiply(I.clone().slerp(deg(...r), weight(s, i))); }); return m; };
-export function mean(list) { const base = list[0], sum = new Quaternion(0, 0, 0, 0); for (const q of list) { const s = q.dot(base) < 0 ? -1 : 1; sum.set(sum.x + q.x * s, sum.y + q.y * s, sum.z + q.z * s, sum.w + q.w * s); } return sum.normalize(); }
+function mean(list) { const base = list[0], sum = new Quaternion(0, 0, 0, 0); for (const q of list) { const s = q.dot(base) < 0 ? -1 : 1; sum.set(sum.x + q.x * s, sum.y + q.y * s, sum.z + q.z * s, sum.w + q.w * s); } return sum.normalize(); }
 /** Scales how far bones travel around their own average. */
 export function amplitude(m, bones, k) { for (const b of [bones].flat()) { const c = mean(m.q[b]), inv = c.clone().invert(); edit(m, b, (q) => { const d = inv.clone().multiply(q); if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w); const a = 2 * Math.acos(clamp(d.w, -1, 1)), s = Math.sqrt(Math.max(0, 1 - d.w * d.w)); if (s > 1e-6) q.copy(c).multiply(new Quaternion().setFromAxisAngle(V(d.x / s, d.y / s, d.z / s), a * k)); }); } return m; }
-/** Gaussian smoothing over time. */
-export function smooth(m, bones, frames) {
-  const r = Math.ceil(frames * 2), at = (l, i) => l[m.loop ? (i + l.length * 4) % l.length : clamp(i, 0, l.length - 1)];
-  for (const b of [bones].flat()) m.q[b] = m.q[b].map((c, i) => { const s = new Quaternion(0, 0, 0, 0); for (let d = -r; d <= r; d += 1) { const q = at(m.q[b], i + d), w = Math.exp(-(d * d) / (2 * frames * frames)) * (q.dot(c) < 0 ? -1 : 1); s.set(s.x + q.x * w, s.y + q.y * w, s.z + q.z * w, s.w + q.w * w); } return s.normalize(); });
-  return continuous(m);
-}
-/** Blends bones toward another motion of the same length. */
-export function mix(m, other, bones, weight = 1) { for (const b of [bones].flat()) edit(m, b, (q, i, s) => q.slerp(sample(other, i).q[b], typeof weight === "function" ? weight(s, i) : weight)); return m; }
 /** Swaps left and right. */
 export function mirror(m) {
   const out = clone(m), flip = (b) => b.replace(/^left|^right/, (s) => (s === "left" ? "right" : "left"));
@@ -223,7 +209,7 @@ export function world(m, i) {
 }
 
 /** Two-bone solver: puts the end joint on `target`, bending toward `pole`; softens past `soft` of its full length. */
-export function reach(m, i, [upper, lower, end], target, pole, bendAxisSign, w = world(m, i), soft = 0.97) {
+function reach(m, i, [upper, lower, end], target, pole, bendAxisSign, w = world(m, i), soft = 0.97) {
   const root = w[upper].p, a = REST.local[lower].length(), b = REST.local[end].length(), to = target.clone().sub(root), full = (a + b) * 0.999;
   let d = to.length(); d = Math.max(Math.abs(a - b) + 0.01, d > full * soft ? full * (soft + (1 - soft) * (1 - Math.exp(-(d / full - soft) / (1 - soft)))) : d);
   const dir = to.normalize(), side = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize(), cos = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
