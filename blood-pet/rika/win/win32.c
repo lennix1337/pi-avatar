@@ -249,6 +249,44 @@ int32_t rk_win32_listener(const uint8_t *path, size_t n, uint32_t i, uint8_t *na
     return got;
 }
 
+static const WCHAR AUTOSTART_KEY[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const WCHAR AUTOSTART_VALUE[] = L"Rika";
+
+/// 1 when `Rika` has a non-empty string value in `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`.
+int32_t rk_win32_autostart_get(void) {
+    DWORD size = 0;
+    LSTATUS s = RegGetValueW(HKEY_CURRENT_USER, AUTOSTART_KEY, AUTOSTART_VALUE, RRF_RT_REG_SZ, NULL, NULL, &size);
+    return s == ERROR_SUCCESS && size > sizeof(WCHAR) ? 1 : 0;
+}
+
+/// Registers or removes the quoted executable path under `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` (`Rika`).
+/// Returns `ERROR_SUCCESS` (0) on success or a Win32 error code on failure.
+uint32_t rk_win32_autostart_set(int32_t on) {
+    HKEY key = NULL;
+    if (on) {
+        WCHAR exe[4096];
+        DWORD len = GetModuleFileNameW(NULL, exe, 4096);
+        if (len == 0 || len >= 4096) return len == 0 ? GetLastError() : ERROR_INSUFFICIENT_BUFFER;
+        WCHAR quoted[4096 + 3];
+        quoted[0] = L'"';
+        memcpy(quoted + 1, exe, len * sizeof(WCHAR));
+        quoted[len + 1] = L'"';
+        quoted[len + 2] = L'\0';
+        LSTATUS s = RegCreateKeyExW(HKEY_CURRENT_USER, AUTOSTART_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+        if (s != ERROR_SUCCESS) return (uint32_t)s;
+        DWORD bytes = (len + 3) * (DWORD)sizeof(WCHAR);
+        s = RegSetValueExW(key, AUTOSTART_VALUE, 0, REG_SZ, (const BYTE *)quoted, bytes);
+        RegCloseKey(key);
+        return (uint32_t)s;
+    }
+    LSTATUS s = RegOpenKeyExW(HKEY_CURRENT_USER, AUTOSTART_KEY, 0, KEY_SET_VALUE, &key);
+    if (s == ERROR_FILE_NOT_FOUND) return ERROR_SUCCESS;
+    if (s != ERROR_SUCCESS) return (uint32_t)s;
+    s = RegDeleteValueW(key, AUTOSTART_VALUE);
+    RegCloseKey(key);
+    return s == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : (uint32_t)s;
+}
+
 // ------------------------------------------------------------------------------- the picture on the screen
 
 /// A piece of the desktop at another size, as red, green and blue. `smooth`: every point counts, not one in many.

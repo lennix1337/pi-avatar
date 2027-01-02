@@ -32,6 +32,13 @@ pub const DEFAULT_COMPANION: str = "127.0.0.1:47800"
 pub const DEFAULT_TALK_KEY: str = "Ctrl+Alt+R"
 pub const DEFAULT_ALWAYS_ON_TOP: bool = true
 pub const DEFAULT_CLICK_THROUGH: bool = false
+pub const DEFAULT_FPS_CAP: u32 = 165
+pub const FPS_CAP_RANGE: (u32, u32) = (15, 165)
+pub const FPS_PRESETS: [u32; 4] = [30, 60, 120, 165]
+
+pub fn clamp_fps_cap(fps: u32) -> u32 { std.num.clamp(fps, FPS_CAP_RANGE.0, FPS_CAP_RANGE.1) }
+
+pub const DEFAULT_START_WITH_WINDOWS: bool = false
 
 pub fn companion() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("companion") }
 
@@ -98,6 +105,28 @@ pub fn save_always_on_top(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Std
 pub fn click_through() -> bool needs { std.sys.Env, std.sys.Fs } { flag("click_through") ?? DEFAULT_CLICK_THROUGH }
 
 pub fn save_click_through(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("click_through", if on { "true" } else { "false" })]) }
+
+/// Maximum frame rate cap in FPS, clamped to `15..=165` (defaults to 165, which leaves her pace alone).
+pub fn fps_cap() -> u32 needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = read() else { return DEFAULT_FPS_CAP }
+    if file.get_view("fps_cap") is .Some(v) {
+        if v.as_f64() is .Some(x) {
+            let clamped = std.f64.clamp(x, FPS_CAP_RANGE.0.to_f64(), FPS_CAP_RANGE.1.to_f64())
+            return clamp_fps_cap(std.f64.round(clamped).to_u32())
+        }
+    }
+    DEFAULT_FPS_CAP
+}
+
+pub fn save_fps_cap(fps: u32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let clamped = clamp_fps_cap(fps)
+    change([("fps_cap", "$clamped")])
+}
+
+/// Launch Rika automatically when Windows starts (defaults to false).
+pub fn start_with_windows() -> bool needs { std.sys.Env, std.sys.Fs } { flag("start_with_windows") ?? DEFAULT_START_WITH_WINDOWS }
+
+pub fn save_start_with_windows(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("start_with_windows", if on { "true" } else { "false" })]) }
 
 /// One change at a time, whichever thread asks: the file of the lock stays in the folder for temporary ones.
 priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -334,5 +363,44 @@ test "Stage.load and Stage.save round-trip pet_x and pet_y without affecting Big
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"mode\":\"pequeno\",\"pet_x\":500}")?
         let partial = Stage.load()
         assert partial.pet_at is .None
+    }
+}
+
+test "fps_cap defaults missing or invalid values, clamps to 15..=165, and round-trips save_fps_cap" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Missing file defaults to DEFAULT_FPS_CAP.
+        assert fps_cap() == DEFAULT_FPS_CAP
+
+        // Missing key and invalid type take the default.
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true}")?
+        assert fps_cap() == DEFAULT_FPS_CAP
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"fps_cap\":\"fast\"}")?
+        assert fps_cap() == DEFAULT_FPS_CAP
+
+        // Out-of-range values clamp to FPS_CAP_RANGE (15..=165).
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"fps_cap\":5}")?
+        assert fps_cap() == FPS_CAP_RANGE.0
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"fps_cap\":-10}")?
+        assert fps_cap() == FPS_CAP_RANGE.0
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"fps_cap\":240}")?
+        assert fps_cap() == FPS_CAP_RANGE.1
+
+        // save_fps_cap clamps, persists, and preserves unknown fields.
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true}")?
+        save_fps_cap(30)
+        assert fps_cap() == 30
+        let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw.contains("\"custom_flag\": true")
+        assert raw.contains("\"fps_cap\": 30")
+
+        save_fps_cap(999)
+        assert fps_cap() == FPS_CAP_RANGE.1
+        save_fps_cap(1)
+        assert fps_cap() == FPS_CAP_RANGE.0
     }
 }
