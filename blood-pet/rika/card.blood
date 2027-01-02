@@ -12,6 +12,7 @@ const FIELD: str = "field"
 const ANSWER: str = "answer"
 const SERVER: str = "server"
 const VOLUME: str = "vol"
+const SMALL_SCALE: str = "small-scale"
 
 /// What he asked for on it; the pet answers.
 @derive(Eq)
@@ -26,6 +27,7 @@ pub enum Ask {
     Add
     Folder
     Size(rika.config.Mode)
+    SmallScale(f32, bool)
     Mic
     Mute
     Volume(f32, bool)
@@ -68,6 +70,7 @@ pub struct CardData {
     pub board: Option<rika.protocol.Board> = .None
     pub mic: rika.audio.Mic = .Off
     pub size: rika.config.Mode = .Small
+    pub small_scale: f32 = 1.0
     pub muted: bool = false
     pub volume: f32 = 1.0
     pub mic_level: f32 = 0.0
@@ -591,17 +594,37 @@ priv fn page_section(s: CardState) -> rika.ui.El {
     section.child(rika.ui.col().w_full().px(10.0).pb(10.0).apart(8.0).child(hand_row("Janela", WINDOW_BUTTONS, s.data)).child(hand_row("Página", PAGE_BUTTONS, s.data)))
 }
 
-/// Her three sizes side by side, the one she is in marked.
+/// Her three sizes side by side, the one she is in marked; in Small mode, includes an inline scale slider.
 priv fn size_section(s: CardState) -> rika.ui.El {
-    let row = rika.ui.row().w_full().px(10.0).py(6.0).apart(6.0).items_center().radius(3.0).filled(rika.theme.PANE)
+    let head = rika.ui.row().w_full().apart(6.0).items_center()
         .child(rika.ui.text("Tamanho").style(BODY).color(rika.theme.MUTED).grows())
     for m in rika.config.MODES {
         let on = m == s.data.size
         let choice = small_button("size:${m.name()}", m.label(), if on { rika.theme.WARN } else { rika.theme.ACCENT })
         if on { choice = choice.border(1.0, rika.theme.WARN.alpha(0.45)) }
-        row = row.child(choice)
+        head = head.child(choice)
     }
-    row
+    let box = rika.ui.col().w_full().px(10.0).py(6.0).apart(8.0).radius(3.0).filled(rika.theme.PANE).child(head)
+    if !(s.data.size is .Small) { return box }
+
+    let lo = rika.config.SMALL_SCALES.0
+    let hi = rika.config.SMALL_SCALES.1
+    let clamped = std.f32.clamp(s.data.small_scale, lo, hi)
+    let frac = std.f32.clamp((clamped - lo) / (hi - lo), 0.0, 1.0)
+    let pct = std.f32.round(clamped * 100.0).to_i32()
+    let scale_track = rika.ui.row().grows().high(18.0).items_center().on_press(SMALL_SCALE)
+        .child(rika.ui.row().w_full().high(6.0).radius(3.0).filled(rika.theme.BACK)
+            .child(rika.ui.el().w_frac(frac).high(6.0).radius(3.0).filled(rika.theme.ACCENT)))
+    let reset_btn = rika.ui.row().px(6.0).py(3.0).radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("small-scale-reset")
+        .child(rika.ui.text("100%").style(LABEL).color(if pct == 100 { rika.theme.MUTED } else { rika.theme.INK }))
+    let controls = rika.ui.col().w_full().apart(4.0).pb(2.0)
+        .child(rika.ui.row().w_full().items_center().apart(8.0)
+            .child(rika.ui.text("Escala").style(SMALL).color(rika.theme.MUTED))
+            .child(scale_track)
+            .child(rika.ui.row().wide(38.0).justify_end().child(rika.ui.text("$pct%").style(LABEL).color(rika.theme.INK)))
+            .child(reset_btn))
+        .child(rika.ui.text("Ctrl + scroll sobre a Rika").style(SMALL).color(rika.theme.MUTED.alpha(0.75)))
+    box.child(controls)
 }
 
 priv fn toggle_row(press: str, label: str, on: bool) -> rika.ui.El {
@@ -889,6 +912,18 @@ priv fn CardState.volume_at(s: CardState, x: f32) -> Option<f32> {
     .None
 }
 
+priv fn CardState.small_scale_at(s: CardState, x: f32) -> Option<f32> {
+    let lo = rika.config.SMALL_SCALES.0
+    let hi = rika.config.SMALL_SCALES.1
+    for p in s.spots {
+        if p.press == SMALL_SCALE && p.w > 0.0 {
+            let frac = std.f32.clamp((x - p.x) / p.w, 0.0, 1.0)
+            return .Some(lo + frac * (hi - lo))
+        }
+    }
+    .None
+}
+
 priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
 
 priv fn CardState.can_edit(s: CardState) -> bool {
@@ -1041,6 +1076,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                         s.set_caret(place, key != 0)
                     } else if s.pressed == VOLUME {
                         if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
+                    } else if s.pressed == SMALL_SCALE {
+                        if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, false)) }
                     }
                 }
             }
@@ -1051,6 +1088,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 let _ = rika.ui.Paint.card_cursor(which)
                 if key != 0 && s.pressed == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, false)) }
+                } else if key != 0 && s.pressed == SMALL_SCALE {
+                    if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, false)) }
                 } else if key != 0 && (s.pressed == FIELD || s.pressed == ANSWER || s.pressed == SERVER) {
                     for p in s.spots {
                         if p.press != s.pressed { continue }
@@ -1065,6 +1104,8 @@ pub fn CardState.step(mut s: CardState, net: rika.companion.Link, scale: f32, no
                 s.pressed = ""
                 if was == VOLUME {
                     if s.volume_at(x) is .Some(v) { asked.push(.Volume(v, true)) }
+                } else if was == SMALL_SCALE {
+                    if s.small_scale_at(x) is .Some(v) { asked.push(.SmallScale(v, true)) }
                 } else if on == was { s.press(net, on, mut asked) }
             }
             4 => { s.scroll -= key.to_f32() / 120.0 * 60.0 }
@@ -1227,6 +1268,7 @@ pub fn CardState.press(mut s: CardState, net: rika.companion.Link, what: str, mu
     let i = if part.len() > 1 { number(part[1]) } else { 0 }
     match part[0] {
         "size" => { if rika.config.Mode.read(what[5..]) is .Some(mode) { asked.push(.Size(mode)) } }
+        "small-scale-reset" => asked.push(.SmallScale(1.0, true))
         "close" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             asked.push(.Close)
