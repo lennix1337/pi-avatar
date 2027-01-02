@@ -53,6 +53,8 @@ shareable extern service Sys {
     fn memory_load() -> u32 = "rk_win32_memory_load"
     fn disk_free() -> u64 = "rk_win32_disk_free"
     fn listener(path: [u8], i: u32, mut name: [u8], mut began: u64, mut stopped: u64) -> i32 = "rk_win32_listener"
+    fn autostart_get() -> i32 = "rk_win32_autostart_get"
+    fn autostart_set(on: i32) -> u32 = "rk_win32_autostart_set"
     fn copy(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, smooth: i32, mut out: [u8]) -> i32 = "rk_win32_copy"
     fn look(x: i32, y: i32, w: i32, h: i32, to_w: i32, to_h: i32, mut out: [u8]) -> i32 = "rk_screen_look"
     fn look_close() = "rk_screen_close"
@@ -680,6 +682,16 @@ pub fn take_ctrl_wheel() -> f32 needs { Sys } { Sys.wheel().to_f32() / 120.0 }
 pub fn place_window(hwnd: u64, r: rika.Rect, with_frame: bool) needs { Sys } { Sys.place(hwnd, r.x, r.y, r.width, r.height, if with_frame { 1 } else { 0 }) }
 
 pub fn apply_tool_window_style(hwnd: u64) needs { Sys } { Sys.tool_window(hwnd) }
+
+/// Whether Rika is registered under `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`.
+pub fn start_with_windows() -> bool needs { Sys } { Sys.autostart_get() != 0 }
+
+/// Registers or removes Rika's quoted executable path in `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`.
+pub fn set_start_with_windows(on: bool) -> Result<(), str> needs { Sys } {
+    let error = Sys.autostart_set(if on { 1 } else { 0 })
+    if error == 0 { return .Ok(()) }
+    .Err("Não consegui atualizar o início com o Windows (erro $error).")
+}
 
 priv struct MockWindow {
     id: u64
