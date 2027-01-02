@@ -1,17 +1,17 @@
 import { BufferGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, Points, ShaderMaterial, Vector3 } from 'three';
 
 const { sin, cos, exp, min, max, hypot, PI, abs, floor } = Math, CABEM = 6, RASTRO = 3, TAMANHO = 0.03, FOLGA = 3.4;
-/** A despedida, em segundos, no compasso do gesto `crew_light`: a volta, até as mãos dela, a luz no coração, e a saída. */
+/** The farewell, in seconds, to the beat of the `crew_light` gesture: the return, to her hands, the light in the heart, and the exit. */
 const VOLTA = 1.5, ENTREGA = 3, PARTE = 4.1, SAI = 0.9;
-/** Quando, em `crew_hand`, a luz sai das mãos dela, e quanto a seguinte demora mais. */
+/** When, in `crew_hand`, the light leaves her hands, and how much the next one takes longer. */
 const DADO = 1.3, SEGUINTE = 0.25;
 const ESTADOS = ['working', 'waiting', 'done', 'sleeping'];
-/** Lugares em volta dela, em metros, a partir da base da cabeça: longe do rosto e das mãos. */
+/** Places around her, in meters, from the head base: away from the face and the hands. */
 const LUGARES = [[-0.3, -0.02, 0.05], [0.31, -0.06, 0.05], [0.36, -0.22, 0.08], [-0.35, -0.2, 0.08], [-0.31, -0.37, 0.12], [0.32, -0.4, 0.12]];
 const VERTICE = `
 attribute vec3 cor; attribute vec4 dados, gesto; uniform float escala; varying vec3 tinta; varying vec4 d, g;
 void main() { tinta = cor; d = dados; g = gesto; vec4 q = viewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * q; gl_PointSize = d.y < .01 ? 0. : ${FOLGA.toFixed(1)} * d.x * escala / -q.z; }`;
-// d: tamanho, luz, enfeite (-1: só um ponto de luz), inclinação; g: olhos (0 abertos, 1 felizes, 2 fechados), anel, olhar x e y.
+// d: size, light, ornament (-1: just a light point), tilt; g: eyes (0 open, 1 happy, 2 closed), ring, look x and y.
 const PONTO = `
 varying vec3 tinta; varying vec4 d, g; uniform float t;
 float oval(vec2 p, vec2 r) { return (length(p / r) - 1.) * min(r.x, r.y); }
@@ -45,12 +45,12 @@ void main() {
   a = min(1., a) * d.y; gl_FragColor = vec4(cor * a, a);
 }`;
 
-/** O começo do que ele lê quando aponta para um deles. */
+/** The start of what he reads when pointing at one of them. */
 const frase = (q) => ({ sleeping: `${q.name}: descansando`, done: `${q.name}: terminou`, waiting: `${q.name} espera você: ${q.task}`, working: `${q.name}: ${q.task}` })[q.state];
 
 /**
- * A turma em volta dela (`crew`, no PROTOCOL.md): os mesmos espíritos do pet, menores, com a mesma cor e o mesmo enfeite para cada nome.
- * Tudo cabe num desenho só; sem ninguém trabalhando, não há o que mexer nem desenhar. `cabeca()` é a altura da base da cabeça, em metros.
+ * The crew around her (`crew`, in PROTOCOL.md): the same spirits as the pet, smaller, with the same color and the same ornament for each name.
+ * Everything fits in a single drawing; with no one working, there is nothing to move or draw. `cabeca()` is the height of the head base, in meters.
  */
 export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
   let todos = [], sobra = 0, sabida = false, relogio = 0, apontado, pontos;
@@ -61,13 +61,13 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
   }
   const onde = (nome) => osso(nome)?.getWorldPosition(outro), maos = () => { const e = onde('leftHand')?.clone(), d = onde('rightHand'); return e && d ? e.add(d).multiplyScalar(0.5).add({ x: 0, y: 0.05, z: 0.04 }) : alvo.set(0, cabeca() - 0.3, 0.25).clone(); };
   const peito = () => (onde('upperChest') ?? onde('chest') ?? outro.set(0, cabeca() - 0.15, 0)).clone().add({ x: 0, y: 0.02, z: 0.16 });
-  /** Cada enfeite tem um jeito de voar. */
+/** Each ornament has its own way of flying. */
   function voo(e) {
     const t = e.t + e.proprio * 40, k = e.quem.look;
     return k === 0 ? [0.03 * sin(t * 2.5), 0.05 * abs(sin(t * 2.5)) - 0.02] : k === 1 ? [0.01 * sin(t * 0.6), 0.025 * sin(t * 1.15)] : k === 3 ? [0.055 * sin(0.75 * sin(t * 1.25)), 0.055 * (1 - cos(0.75 * sin(t * 1.25)))] : k === 6 ? [0.035 * cos(t * 0.75), 0.035 * sin(t * 0.75)]
       : k === 7 ? [0.018 * sin(t * 3.1), 0.03 * sin(t * 1.9) + 0.009 * sin(t * 6.1)] : k === 9 ? [0.055 * sin(t * 1.1), 0.03 * sin(t * 2.2)] : [0.05 * sin(t * (0.6 + 0.05 * k)), 0.022 * sin(t * 1.4 + k)];
   }
-  /** Para onde vai e com que vontade; vontade zero é ficar preso nela. */
+/** Where it goes and with what will; zero will is to stay stuck to her. */
   function rumo(e, ordem) {
     const [x, y, z] = LUGARES[e.lugar % CABEM], s = x < 0 ? -1 : 1, casa = alvo.set(x, cabeca() + y, z);
     if (e.fim >= 0) return [casa.add({ x: s * 0.08, y: 0.22, z: -0.05 }), 3.4];
@@ -94,9 +94,9 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
       if (novos) gesto('crew_hand'); else if (acabou) gesto('crew_light');
       return Boolean(novos || acabou);
     },
-    /** Ninguém conta mais nada. */
+/** Nobody counts anymore. */
     perder() { sabida = false; sobra = 0; for (const e of todos) if (e.fim < 0) e.fim = 0; },
-    /** Um passo de tudo; `quieto`: ele pediu menos movimento. */
+/** A step of everything; `quieto`: he asked for less movement. */
     mover(dt, quieto) {
       if (!todos.length) { if (pontos) pontos.visible = false; return; }
       if (!pontos) criar(); pontos.visible = true; relogio += dt; todos = todos.filter((e) => e.fim < SAI);
@@ -110,7 +110,7 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
         if (vontade) e.em.addScaledVector(e.v, dt);
         const rapido = hypot(e.v.x, e.v.y), suave = (x) => { const p = min(1, max(0, x)); return p * p * (3 - 2 * p); }, aqui = suave(e.t / 0.35) * (1 - suave((e.fim - 0.45) / 0.3)), espera = e.quem.state === 'waiting', feliz = e.quem.state === 'done' || e.contente > 0;
         if (!dorme) e.rastro.forEach((r, n) => { r.lerp(n ? e.rastro[n - 1] : e.em, 1 - exp(-dt * 14)); por(r, e.cor, [TAMANHO * (0.62 - 0.14 * n), min(0.55, rapido * 1.3) * aqui, -1, 0]); });
-        // O que ele faz: uma centelha gira em volta de quem trabalha, e a luz de quem termina vai para o coração dela.
+        // What he does: a spark spins around whoever works, and the light of whoever finishes goes to her heart.
         if (e.quem.state === 'working' && e.fim < 0) { const a = relogio * 2.1 + e.proprio * 9, pulsa = 0.6 + 0.4 * sin(relogio * 7 + e.proprio * 20); por(lugar.set(cos(a) * TAMANHO * 2.1, sin(a) * TAMANHO * 0.9, sin(a) * TAMANHO).add(e.em), e.cor, [TAMANHO * 0.34, pulsa * aqui, -1, 0]); }
         if (e.quem.state === 'done' && e.fim < 0) { const vai = suave((e.neste - ENTREGA) / 0.55), k = 1 - suave((e.neste - ENTREGA - 0.5) / 0.3); por(lugar.copy(e.em).add({ x: 0, y: TAMANHO * 1.6, z: 0.01 }).lerp(peito(), vai), QUENTE, [TAMANHO * 0.8 * k, k, -1, 0]); }
         const mira = dorme || espera || apontado === e ? [0, 0] : [max(-1, min(1, -e.em.x * 3)), max(-1, min(1, (cabeca() - e.em.y) * 3))];
@@ -118,14 +118,14 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
       }
       pontos.geometry.setDrawRange(0, i); for (const a of [position, cor, dados, jeito]) a.needsUpdate = true;
     },
-    /** Quem está neste ponto da tela dela (de -1 a 1): a frase, a cor e o lugar, ou nada. */
+/** Who is at this point of her screen (from -1 to 1): the phrase, the color and the place, or nothing. */
     apontar(x, y) {
       let perto = 1; apontado = undefined;
       for (const e of todos) { if (!e.em || e.t < 0 || e.fim >= 0) continue; lugar.copy(e.em).project(camera); const raio = (TAMANHO * 1.8) / ((camera.position.z - e.em.z) * Math.tan((camera.fov * PI) / 360)), longe = hypot((lugar.x - x) * camera.aspect, lugar.y - y) / raio; if (longe < perto) { perto = longe; apontado = e; } }
       if (!apontado) return undefined;
       lugar.copy(apontado.em).project(camera); return { id: apontado.quem.id, texto: frase(apontado.quem) + (sobra ? ` · e mais ${sobra}` : ''), cor: apontado.quem.color, x: lugar.x, y: lugar.y };
     },
-    /** Lista somente leitura dos espíritos ativos na tela dela, para navegação por teclado. */
+/** Read-only list of the spirits active on her screen, for keyboard navigation. */
     listar() {
       const lista = [];
       for (const e of todos) {

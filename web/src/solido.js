@@ -1,28 +1,28 @@
 import { Quaternion, Vector3 } from 'three';
 
 const { sqrt, min, max, abs, exp, acos, PI } = Math;
-/** Uma malha tem dobras e babados: só esta parte dela conta como corpo. */
+/** A mesh has folds and ruffles: only this part of it counts as body. */
 const CONTA = 0.6;
-/** Pano e carne cedem isto antes de aparecer, em metros. */
+/** Cloth and flesh give this much before showing, in meters. */
 const CEDE = 0.008;
-/** Braço caído nunca trava: guarda esta dobra, em radianos. Punho dobra no máximo isto, em graus. */
+/** A hanging arm never locks: keeps this fold, in radians. Wrist bends at most this much, in degrees. */
 const SOLTO = 0.3, PUNHO = 75;
-/** Quantas vezes ela olha de novo depois de desviar, e em quanto tempo desvia, em segundos. */
+/** How many times she looks again after dodging, and how long dodging takes, in seconds. */
 const OLHADAS = 4, DESVIA = 0.05;
-/** O osso atrás do cotovelo e à frente do joelho e o canto que ele faz. Os mesmos números de `rig.blood`. */
+/** The bone behind the elbow and in front of the knee and the corner it makes. The same numbers as `rig.blood`. */
 const PONTA = 0.026, CANTO = 0.7, CANTO_MAX = 0.4, CEDO = 0.34, FINO = 0.32;
 const PONTAS = [['ElbowTip', 'UpperArm', 'LowerArm', 'Hand', FINO], ['KneeTip', 'UpperLeg', 'LowerLeg', 'Foot', 0]];
-/** Quanto a mão anda para cada parte do braço andar um, do meio do antebraço às pontas; e do meio de uma mão ao meio da mão em que ela descansa, em metros. */
+/** How much the hand moves for each part of the arm moving one, from mid-forearm to the tips; and from the middle of a hand to the middle of the hand it rests on, in meters. */
 const ALAVANCA = [1.8, 1.6, 1.3, 1, 1, 1, 1], PALMAS = 0.03;
-/** Mão é chata: a grossura dela com os dedos, e até onde vai para os lados. */
+/** The hand is flat: its thickness with the fingers, and how far it reaches sideways. */
 const GROSSURA = 0.026, LARGURA = 0.055;
 
-/** O quanto cada pedaço de um fio da manga dobra, em radianos: pano pende, não vira do avesso. */
+/** How much each piece of a sleeve thread bends, in radians: cloth hangs, does not turn inside out. */
 const DOBRA_MANGA = [0.62, 0.55];
 
-/** A cabeça é tão longe do meio quanto a malha diz, em tantas direções em volta e tantas de cima a baixo; e do osso ao meio dela, em metros. */
+/** The head is as far from the center as the mesh says, in so many directions around and so many top to bottom; and from the bone to its center, in meters. */
 const VOLTA = 16, DESCE = 8, MEIO = 0.095;
-/** O pescoço cede esta parte do que um braço entra na cabeça, até este tanto, em radianos. */
+/** The neck gives this much of what an arm enters the head, up to this much, in radians. */
 const CEDE_PESCOCO = 0.4, PENDE = 0.35;
 
 const TRONCO = ['hips', 'spine', 'chest', 'upperChest'], LADOS = [['left', 1], ['right', -1]];
@@ -32,14 +32,14 @@ const arco = (de, para) => new Quaternion().setFromUnitVectors(de, para), rumo =
 const ate = (todos, parte) => { if (!todos.length) return 0; todos.sort((a, b) => a - b); return todos[Math.floor(parte * (todos.length - 1))]; };
 
 /**
- * O corpo dela é sólido: tira antebraço e mão de dentro do tronco e da cabeça, não deixa um braço entrar no outro nem o cotovelo travar, e dá ponta de osso ao cotovelo dobrado.
- * As mesmas regras do pet, em `body.blood` e `rig.blood`; mudou lá, mude aqui.
+ * Her body is solid: takes forearm and hand out of the trunk and head, keeps one arm from entering another nor the elbow locking, and gives a bone tip to the bent elbow.
+ * The same rules as the pet, in `body.blood` and `rig.blood`; changed there, change here.
  */
 export function criarSolido() {
   let vrm, corpo, desvio, mangas = [], porCima = 0; const cedeu = v();
   const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), cru = (nome) => vrm.humanoid.getRawBoneNode(nome);
 
-  /** Mede-se de pé, de braços abertos, pela malha que veste. */
+/** Measured standing, arms open, by the mesh she wears. */
   function medir() {
     vrm.scene.updateWorldMatrix(true, true);
     const nomes = [...TRONCO, 'neck', 'head', ...LADOS.flatMap(([l]) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand'].map((p) => l + p))]; if (nomes.some((n) => !osso(n))) return undefined;
@@ -62,9 +62,9 @@ export function criarSolido() {
     const altura = { hips: lugar.spine.y - lugar.hips.y, spine: lugar.chest.y - lugar.spine.y, chest: lugar.upperChest.y - lugar.chest.y, upperChest: lugar.neck.y - lugar.upperChest.y };
     const fatia = (n) => { const t = fatias[n], frente = ate(t.map((q) => q[2]), 0.93), tras = ate(t.map((q) => q[2]), 0.07); return { meio: v(0, 0, (frente + tras) / 2), larga: ate(t.map((q) => abs(q[0])), 0.9), funda: (frente - tras) / 2, baixo: n === 'hips' ? -0.08 : 0, alto: altura[n] }; };
     const f = Object.fromEntries(Object.keys(fatias).map((n) => [n, fatia(n)]));
-    // A cintura tem pouco que é só dela: é o que está entre o quadril e o peito.
+    // The waist has little that is only hers: it is what is between the hips and the chest.
     for (const [n, a, b] of [['spine', 'hips', 'chest'], ['chest', 'spine', 'upperChest']]) { const menor = min(f[a].larga, f[b].larga) * 0.8; if (f[n].larga < menor) Object.assign(f[n], { larga: menor, funda: min(f[a].funda, f[b].funda) * 0.85, meio: f[a].meio.clone().lerp(f[b].meio, 0.5) }); }
-    // Onde nada foi medido, ela é como é em volta.
+    // Where nothing was measured, she is as she is around.
     let cabeca = jeitos.map((t) => ate(t, 0.85)); for (let vez = 0; vez < DESCE; vez += 1) cabeca = cabeca.map((x, k, era) => { if (x) return x; const l = Math.floor(k / VOLTA) * VOLTA, i = k - l, perto = [era[l + ((i + 1) % VOLTA)], era[l + ((i + VOLTA - 1) % VOLTA)], era[k - VOLTA], era[k + VOLTA]].filter(Boolean); return perto.length ? perto.reduce((a, b) => a + b) / perto.length : 0; });
     return { lugar, cabeca, braco: ate(cima, CONTA), fatias: TRONCO.map((n) => f[n]), antebraco: ate(braco.LowerArm, CONTA), mao: ate(braco.Hand, CONTA), palma: ate(pontas, 0.95) };
   }
@@ -72,15 +72,15 @@ export function criarSolido() {
   const dentro = (s, em, giro, p, r) => {
     const q = gira(volta(giro), menos(p, em)).sub(s.meio); if (q.y < s.baixo || q.y > s.alto) return [0];
     const a = s.larga + r, b = s.funda + r, longe = sqrt((q.x / a) ** 2 + (q.z / b) ** 2); if (longe >= 1) return [0];
-    // As mãos trabalham na frente dela: o que não está atrás sai pela frente.
+    // The hands work in front of her: what is not behind comes out in front.
     const fora = rumo(v(q.x / a, 0, q.z / b + limita((q.z / b + 0.35) / 0.3) * 1.6), v(0, 0, 1)), u = (fora.x / a) ** 2 + (fora.z / b) ** 2, w = (q.x * fora.x) / a ** 2 + (q.z * fora.z) / b ** 2;
     return [(sqrt(w * w - u * (longe * longe - 1)) - w) / u, gira(giro, fora)];
   };
   const naLinha = (b, k) => (k < 4 ? b.cotovelo.clone().lerp(b.pulso, 0.4 + 0.2 * k) : b.pulso.clone().lerp(b.nos, (k - 3) / 3)), grosso = (k) => (k < 4 ? corpo.antebraco : corpo.mao);
 
-  /** Para que lado do meio da cabeça, em lugares de `cabeca`. */
+/** Which side of the head's center, in places of `cabeca`. */
   function direcao(d) { const a = (Math.atan2(d.x, d.z) / (2 * PI)) * VOLTA; return [a < 0 ? a + VOLTA : a, (acos(limita(d.y, -1, 1)) / PI) * DESCE]; }
-  /** Quanto um braço entra na cabeça, por onde sai, quanto pulso e cotovelo andam para ele andar um, e onde é. */
+/** How much an arm enters the head, where it comes out, how much wrist and elbow move for it to move one, and where it is. */
   function naCabeca(em, giro, b) {
     let pior = [0]; const meio = soma(em, gira(giro, v(0, MEIO)));
     for (let k = 0; k < 11; k += 1) {
@@ -91,7 +91,7 @@ export function criarSolido() {
     return pior;
   }
 
-  /** Tronco e braços da pose de agora, a partir do quadril. */
+/** Trunk and arms of the current pose, from the hips. */
   function ler() {
     const l = corpo.lugar, giros = [osso('hips').quaternion.clone()], em = [l.hips.clone()];
     for (const [i, n] of ['spine', 'chest', 'upperChest', 'neck', 'head'].entries()) { const antes = ['hips', 'spine', 'chest', 'upperChest', 'neck'][i]; em.push(soma(em[i], gira(giros[i], menos(l[n], l[antes])))); giros.push(vezes(giros[i], osso(n).quaternion)); }
@@ -103,7 +103,7 @@ export function criarSolido() {
     return { giros: [...giros.slice(0, 4), giros[5]], em: [...em.slice(0, 4), em[5]], pescoco: em[4], bracos };
   }
 
-  /** A mesma mão, com o pulso em `pulso` e o cotovelo tão perto de `cotovelo` quanto o braço deixa. */
+/** The same hand, with the wrist at `pulso` and the elbow as close to `cotovelo` as the arm allows. */
   function dobrar(b, pulso, cotovelo, solto) {
     const { um, dois, s, ombro } = b, maior = sqrt(um * um + dois * dois + 2 * um * dois * Math.cos(solto)), linha = menos(pulso, ombro), longe = limita(linha.length(), abs(um - dois) + 0.02, maior), way = rumo(linha, v(0, -1));
     const fim = soma(ombro, way, longe), em = (um * um - dois * dois + longe * longe) / (2 * longe), off = sqrt(max(um * um - em * em, 0)), fora = menos(cotovelo, ombro), polo = soma(fora, way, -fora.dot(way)).multiplyScalar(50);
@@ -114,7 +114,7 @@ export function criarSolido() {
     return { ...b, cotovelo: junta, pulso: fim, giros: [cima, baixo, mao], nos: soma(fim, gira(mao, v(s)), corpo.palma) };
   }
 
-  /** Cotovelo é dobradiça: o braço gira no ombro até ficar de costas para o canto, e o antebraço, que não muda, cruza os ossos até o pulso. */
+/** The elbow is a hinge: the arm turns at the shoulder until it faces away from the corner, and the forearm, unchanged, crosses the bones to the wrist. */
   function dobradica(b) {
     const u = menos(b.cotovelo, b.ombro).normalize(), f = menos(b.pulso, b.cotovelo).normalize(), quanto = limita((acos(limita(u.dot(f), -1, 1)) - 0.12) / 0.45), canto = soma(u.clone().multiplyScalar(u.dot(f)), f, -1), costas = gira(b.giros[0], v(0, 0, -1)); costas.addScaledVector(u, -costas.dot(u));
     if (quanto <= 0 || canto.lengthSq() < 1e-6 || costas.lengthSq() < 1e-6) return b.giros[0];
@@ -126,11 +126,11 @@ export function criarSolido() {
       vrm = nova; corpo = medir(); desvio = undefined; mangas = [];
       vrm.scene.traverse((o) => { const [, lado, fio] = /^Sleeve_([LR])_\d+_([01])$/.exec(o.name) ?? []; if (lado) mangas.push([o, lado === 'L' ? 'left' : 'right', DOBRA_MANGA[fio]]); });
     },
-    /** Depois que tudo já mexeu nos braços. `presas`: quanto cada mão, esquerda e direita, está presa a uma coisa e não desvia. `guardar(osso)` desfaz no quadro seguinte. */
+/** After everything has already moved the arms. `presas`: how much each hand, left and right, is held by something and does not deviate. `guardar(bone)` undoes on the next frame. */
     acomodar(dt, presas, guardar) {
       if (!corpo) return;
       let { giros, em, pescoco, bracos: era } = ler(); const peito = giros[3], calma = desvio && dt > 0 ? 1 - exp(-dt / DESVIA) : 1;
-      // O braço que passa por cima da cabeça se apoia nela, e o pescoço cede.
+      // The arm passing over the head rests on it, and the neck gives.
       const pende = v(); for (const b of era) { const [fundo, fora, , , p] = naCabeca(em[4], giros[4], b); if (fundo > CEDE) { const de = menos(p, pescoco); pende.addScaledVector(de.clone().cross(fora), (-CEDE_PESCOCO * (fundo - CEDE)) / max(de.lengthSq(), 0.004)); } }
       if (pende.length() > PENDE) pende.setLength(PENDE); cedeu.lerp(gira(volta(peito), pende), calma);
       if (cedeu.lengthSq() > 1e-6) { guardar(osso('neck')); osso('neck').quaternion.premultiply(new Quaternion().setFromAxisAngle(cedeu.clone().normalize(), cedeu.length())); ({ giros, em, bracos: era } = ler()); }
@@ -140,8 +140,8 @@ export function criarSolido() {
           let pior = naCabeca(em[4], giros[4], b); for (let k = 0; k < 7; k += 1) { const p = naLinha(b, k); corpo.fatias.forEach((f, x) => { const bate = dentro(f, em[x], giros[x], p, grosso(k)); if (bate[0] > pior[0]) pior = [...bate, 1, 0.6]; }); }
           return pior[0] > CEDE / 2 ? dobrar(era[i], soma(b.pulso, pior[1], (pior[0] - CEDE / 2) * pior[2]), soma(b.cotovelo, pior[1], (pior[0] - CEDE / 2) * pior[3]), solto[i]) : b;
         });
-        // Um braço no outro: o da frente sai mais, o de trás entra um pouco.
-        // Mãos deitadas uma na outra: a face em comum, qual está por cima e quanto uma entra na outra. Não trocam de lugar enquanto se tocam.
+        // One arm on the other: the front one comes out more, the back one enters a little.
+        // Hands lying on each other: the common face, which is on top and how much one enters the other. They do not swap places while touching.
         const adiante = gira(peito, v(0, 0, 1)), faces = agora.map((b) => { const f = gira(b.giros[2], v(0, 1)); return f.dot(adiante) < 0 ? f.negate() : f; }), face = rumo(soma(faces[0], faces[1]), adiante), palma = (b) => b.pulso.clone().lerp(b.nos, 0.4);
         const longe = palma(agora[0]).distanceTo(palma(agora[1])), deitadas = longe < 0.2 && faces.every((f) => f.dot(adiante) > 0.55); if (longe > 0.2) porCima = 0; porCima ||= menos(palma(era[0]), palma(era[1])).dot(adiante) >= 0 ? 1 : -1;
         let funda = 0;
@@ -163,12 +163,12 @@ export function criarSolido() {
         [b.acima, ...feito.giros].forEach((acima, n, todos) => { if (n === 3) return; guardar(partes[n]); partes[n].quaternion.copy(volta(acima)).multiply(todos[n + 1]).normalize(); });
       });
     },
-    /** Depois de `vrm.update`: a boca da manga pende do braço nivelado e, em volta do erguido, fica aberta como flor. */
+/** After `vrm.update`: the sleeve's mouth hangs from the leveled arm and, around the raised one, opens like a flower. */
     mangas() {
       const sobe = { left: 0, right: 0 }; for (const [lado, s] of mangas.length ? LADOS : []) { const q = cru(`${lado}LowerArm`).getWorldQuaternion(new Quaternion()); sobe[lado] = 1 - 0.8 * limita((v(s).applyQuaternion(q).y - 0.45) / 0.35); }
       for (const [o, lado, dobra] of mangas) { const angulo = 2 * acos(min(1, abs(o.quaternion.w))), cabe = dobra * sobe[lado]; if (angulo > cabe) { o.quaternion.copy(new Quaternion().slerp(o.quaternion, cabe / angulo)); o.updateMatrix(); } }
     },
-    /** Depois de `vrm.update`: o osso atrás do cotovelo, ou à frente do joelho, vai até o canto que os dois lados fariam; o do cotovelo afina. */
+/** After `vrm.update`: the bone behind the elbow, or in front of the knee, goes to the corner the two sides would make; the elbow one thins. */
     pontas() {
       for (const [lado] of LADOS) for (const [nome, cima, meio_, fim, fino] of PONTAS) {
         const ponta = vrm.scene.getObjectByName(`${nome}_${lado === 'left' ? 'L' : 'R'}`); if (!ponta) continue;
