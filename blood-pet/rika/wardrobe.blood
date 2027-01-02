@@ -190,7 +190,7 @@ pub fn Wardrobe.step(mut w: Wardrobe, l: Link, lib: rika.motion.Library, dt: f32
             w.wears = std.mem.replace(mut w.coming, .None) ?? ""
             w.change = .None
             w.ready = false
-            rika.config.save_outfit(w.wears, l.headless)
+            let _ = rika.config.save_outfit(w.wears, l.headless)
         }
         return .None
     }
