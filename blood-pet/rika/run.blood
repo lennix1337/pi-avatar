@@ -27,6 +27,8 @@ pub struct Cli {
     pub scene: str = ""
     pub scale: f32 = 2.0
     pub size: Option<(i32, i32)> = .None
+    /// Optional FPS cap override (`--fps-cap <n>`, clamped to `15..=165`).
+    pub fps_cap: Option<u32> = .None
 }
 
 pub fn read_cli(args: Vec<str>) -> Cli needs { std.sys.Env, std.sys.Fs } {
@@ -50,6 +52,13 @@ pub fn read_cli(args: Vec<str>) -> Cli needs { std.sys.Env, std.sys.Fs } {
             "--size" => {
                 let part: Vec<str> = [p.clone() for p in (next ?? "").split("x")]
                 if part.len() == 2 { c.size = .Some((rika.live.number(part, 0, 0), rika.live.number(part, 1, 0))) }
+            }
+            "--fps-cap" => {
+                if next is .Some(v) {
+                    if (try std.num.parse_u64(v)).ok() is .Some(n) {
+                        c.fps_cap = .Some(rika.config.clamp_fps_cap(std.num.min(n, rika.config.FPS_CAP_RANGE.1.to_u64()).to_u32()))
+                    }
+                }
             }
             _ => {
                 took = false
@@ -101,6 +110,9 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
     menu.push(.Separator)
     menu.push(rika.tray.TrayItem.action("", "Tamanho").enabled(false))
     for m in rika.config.MODES { menu.push(.Choice { id: "size:${m.name()}", label: m.label(), on: m == s.size }) }
+    menu.push(.Separator)
+    menu.push(rika.tray.TrayItem.action("", "Limite de FPS").enabled(false))
+    for fps in rika.config.FPS_PRESETS { menu.push(.Choice { id: "fps:$fps", label: "$fps FPS", on: fps == s.fps_cap }) }
     menu.push(.Separator)
     let rest: Vec<rika.tray.TrayItem> = [
         rika.tray.TrayItem.action("mic", if s.mic { "Fechar o microfone" } else { "Falar com a Rika" }).enabled(s.mode is .Connected),
@@ -184,7 +196,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let state = rika.live.TrayState {
             mode,
             paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, size: s.mode(),
-            hidden: s.hidden, always_on_top: s.always_on_top, click_through: s.click_through_locked, start_with_windows: s.start_with_windows,
+            hidden: s.hidden, always_on_top: s.always_on_top, click_through: s.click_through_locked, fps_cap: s.fps_cap, start_with_windows: s.start_with_windows,
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
             outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
@@ -342,6 +354,15 @@ fn set_click_through(mut s: rika.live.State, on: bool) needs { std.sys.Host } {
     rika.config.save_click_through(on)
 }
 
+fn set_fps_cap(mut s: rika.live.State, fps: u32) needs { std.sys.Host } {
+    let cap = rika.config.clamp_fps_cap(fps)
+    s.fps_cap = cap
+    s.card.fps_cap = cap
+    s.pacer.set_pace(rika.pacing.TARGET_FPS, cap.to_f64())
+    s.pacer.reset()
+    rika.config.save_fps_cap(cap)
+}
+
 fn set_start_with_windows(mut s: rika.live.State, on: bool) -> bool needs { std.sys.Host, rika.win32.Sys } {
     if !s.headless && !s.test_instance {
         if rika.win32.set_start_with_windows(on) is .Err(why) {
@@ -383,6 +404,10 @@ fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std
         "quit" => return true
         _ => if id.starts_with("size:") {
             if rika.config.Mode.read(id[5..]) is .Some(mode) { s.set_mode(mode) }
+        } else if id.starts_with("fps:") {
+            if (try std.num.parse_u64(id[4..])).ok() is .Some(n) {
+                set_fps_cap(mut s, std.num.min(n, rika.config.FPS_CAP_RANGE.1.to_u64()).to_u32())
+            }
         } else if id.starts_with("who:") { s.choose(w, id[4..].clone(), true, false) } else if id.starts_with("outfit:") { s.wear(id[7..].clone()) }
     }
     false
@@ -539,6 +564,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.blood = s.pet.ice().blood
     s.card.always_on_top = s.always_on_top
     s.card.click_through = s.click_through_locked
+    s.card.fps_cap = s.fps_cap
     s.card.start_with_windows = s.start_with_windows
     s.card.key_taken = rika.keys.taken(w.keys)
     s.card.key_seq = rika.keys.applied(w.keys)
@@ -633,6 +659,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             }
             .SetAlwaysOnTop(on) => set_always_on_top(mut s, on)
             .SetClickThrough(on) => set_click_through(mut s, on)
+            .SetFpsCap(fps) => set_fps_cap(mut s, fps)
             .SetStartWithWindows(on) => {
                 if !set_start_with_windows(mut s, on) {
                     sent = s.card.clone()
@@ -727,7 +754,8 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     }
     let (who, model, figure) = move first
     let (work, scale) = rika.win32.primary_work_area()
-    let start = rika.live.Start { test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale }
+    let start_fps_cap = if c.fps_cap is .Some(n) { Option<u32>.Some(n) } else if c.measure_secs is .Some(_) { Option<u32>.Some(rika.config.DEFAULT_FPS_CAP) } else { Option<u32>.None }
+    let start = rika.live.Start { test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale, fps_cap: start_fps_cap }
     let s = rika.live.State.new(start, poses.clone(), figure, w)
     // Where the first frame will put it: she must not appear elsewhere first.
     if rika.win32.point_monitor(work.x + work.width / 2, work.bottom() - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work, scale } }
