@@ -126,11 +126,22 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
   }
   /** What changes slowly, read once per second: whether there is aurora or snow and which light comes in. */
   const lerAr = (t) => { if (ar && abs(t - ar.t) < 1) return ar; const [, , , , , cor, claro] = casa.ceu(agora()), noite = ehNoite(agora()), cai = nevando(); return ar = { t, cor, claro, aurora: noite ? 1 : 0, neve: cai ? 1 : 0, vivo: cabe() && foto.style.opacity !== '0' && (noite || cai) }; };
-  let largura = 0; new ResizeObserver(() => { const l = tela.clientWidth; if (!l || l === largura) return; const primeira = !largura; largura = l; if (!primeira) { marca = ''; conferir(); } }).observe(tela);
-  setInterval(() => { if (!document.hidden) conferir(); }, 60_000); document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
+  let largura = 0; const observador = new ResizeObserver(() => { const l = tela.clientWidth; if (!l || l === largura) return; const primeira = !largura; largura = l; if (!primeira) { marca = ''; conferir(); } }); observador.observe(tela);
+  const aoVisivel = () => { if (!document.hidden) conferir(); };
+  const relogioQuarto = setInterval(aoVisivel, 60_000); document.addEventListener('visibilitychange', aoVisivel);
 
   return {
     conferir,
+    destruir() {
+      pedido += 1;
+      observador.disconnect();
+      clearInterval(relogioQuarto);
+      document.removeEventListener('visibilitychange', aoVisivel);
+      cena.remove(vidro, tapa);
+      vidro.geometry.dispose(); vidro.material.dispose();
+      tapa.geometry?.dispose(); tapa.material.dispose();
+      foto.remove();
+    },
     get postos() { return arranjo.postos; },
     itens(lista) { itens = lista.filter((i) => i && typeof i.id === 'string' && LEMBRANCAS[i.kind] && Number.isFinite(i.at)); arranjo = arrumar(itens, casa.dela); },
     /** Whose house it is, `gelo` or `sangue`: she moves in with her memories. */

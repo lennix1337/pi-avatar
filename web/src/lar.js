@@ -25,8 +25,16 @@ export function criarLar({ palco, tela, calmo, livre }) {
     receber: (m) => recebe[m.t]?.(m),
     /** She became another one: `gelo` or `sangue` says whose house it is. */
     casa(qual) { casa = qual; quarto?.casa(qual); if (itens) mobiliar(); },
+    /** Tears down the room and routine before recreating the body. */
+    sair() {
+      morada?.largar();
+      quarto?.destruir();
+      morada = undefined;
+      quarto = undefined;
+    },
     /** The body arrived: the room appears behind it. */
     entrar(corpo) {
+      if (quarto || morada) { morada?.largar(); quarto?.destruir(); morada = undefined; quarto = undefined; }
       const anel = palco.querySelector('.anel'); quarto = criarQuarto({ palco, tela, calmo, ...corpo.mundo }); quarto.casa(casa);
       morada = criarMorada({ corpo, quarto, calmo, situacao: () => ({ humor, trabalhando }), livre: () => livre() && !fora && !document.hidden && palco.clientWidth >= 150 && performance.now() - tocou > 8000, guardada: (item) => { quarto.mostrar(item.id); lembrar(); }, aoSair: (longe) => { if (anel) Object.assign(anel.style, { zIndex: longe ? 1 : '', pointerEvents: longe ? 'none' : '', filter: longe ? 'drop-shadow(0 0 2px #04111c) drop-shadow(0 0 4px #04111c)' : '' }); } });
       corpo.morar(morada); quarto.tingir({ humor, roupa }); if (fora) quarto.ausente(true); mobiliar(); quarto.conferir();

@@ -5,6 +5,7 @@ import { criarDanca } from './danca.js';
 import { criarLar } from './lar.js';
 import { acharTexto, criarAnel } from './mostrar.js';
 import { criarEtiqueta } from './etiqueta.js';
+import { criarControladorLook, criarRecuperacaoCorpo } from './recuperacao.js';
 
 const $ = (busca) => document.querySelector(busca), aqui = new URL('.', import.meta.url), arquivo = (nome) => new URL(nome, aqui).href;
 const palco = $('.reator'), tela = $('canvas.rika'), legenda = $('.rika-fala'), maos = $('.rika-maos'), DESTE_PAINEL = ['8723', '8725'], botoes = { mic: $('.rika-mic'), som: $('.rika-som'), ver: $('.rika-ver') }, voz = new Voz(), microfone = new Microfone();
@@ -252,14 +253,16 @@ function apontar({ clientX, clientY, target }) { const r = tela.getBoundingClien
 const sentir = (emocao) => { corpo?.humor(emocao); palco.classList.toggle('seria', emocao === 'serious'); };
 /** The house and the orb are of whoever she is. */
 const morar = () => { palco.dataset.magia = corpo.magia; lar.casa(corpo.magia); };
-/** He never sees the wrong one: the old one leaves at once, and the new one leaps in when she is ready. */
-let vestindo = false;
-async function vestir() {
-  if (!corpo || vestindo) return;
-  vestindo = true; tela.style.visibility = 'hidden';
-  for (let nome; nome !== personagem;) { nome = personagem; await corpo.vestir(modelo(nome)).catch((erro) => console.warn(`${nome}:`, erro)); }
-  vestindo = false; morar(); corpo.surgir(); tela.style.visibility = '';
-}
+const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`);
+/** Only updates character state and localStorage after the swap completes cleanly. */
+const controladorLook = criarControladorLook({
+  obterAtual: () => personagem,
+  definirAtual: (nome) => { personagem = nome; },
+  obterCorpo: () => corpo,
+  modelo,
+  salvar: (nome) => { localStorage.rikaPersonagem = nome; },
+  morar,
+});
 
 /** What is written on the page, the cursor, the open part, or a point of it: returns where it is now, in pixels, and the element, if any. */
 const meio = (e) => () => { const { left, top, width, height } = e.getBoundingClientRect(); return [left + width / 2, top + height / 2]; };
@@ -303,7 +306,7 @@ const recebe = {
     if (!you) { saiu = performance.now(); calarLegenda(0); anel.tirar(); anunciar(ausente.textContent, 'polite'); } else if (performance.now() - saiu > CUMPRIMENTA) setTimeout(() => corpo?.gesto('wave'), 1500);
   },
   outfit: ({ name }) => { localStorage.rikaRoupa = name; corpo?.roupa(name); },
-  look: ({ name }) => { if (name !== personagem) { personagem = localStorage.rikaPersonagem = name; vestir(); } },
+  look: ({ name }) => { controladorLook.receber(name); },
   // The single panel changes screens without reloading; any other page follows the address.
   open: ({ url }) => { const destino = URL.parse(url); if (!/^https?:$/.test(destino?.protocol)) return; const aqui = DESTE_PAINEL.includes(destino.port) ? destino.pathname + destino.search : destino.href; if (document.dispatchEvent(new CustomEvent('abrir', { detail: aqui, cancelable: true }))) location.href = aqui; },
 };
@@ -422,13 +425,35 @@ document.addEventListener('visibilitychange', () => { olhar(); if (!document.hid
 
 sincronizarConexao(false);
 conectar();
-const modelo = (nome) => arquivo(`${encodeURIComponent(nome)}.vrm`);
-let erroCorpo, carregandoCorpo = false, tentouRetentar = false;
+let erroCorpo, statusCorpo, carregandoCorpo = false, tentouRetentar = false;
 function limparErroCorpo() { erroCorpo?.remove(); erroCorpo = undefined; }
+function limparStatusCorpo() { statusCorpo?.remove(); statusCorpo = undefined; }
+function mostrarStatusCorpo(tituloTexto, detalheTexto) {
+  if (getComputedStyle(palco).position === 'static') palco.style.position = 'relative';
+  if (!statusCorpo) {
+    statusCorpo = Object.assign(document.createElement('div'), { className: 'rika-recuperando' });
+    statusCorpo.setAttribute('role', 'status');
+    statusCorpo.setAttribute('aria-live', 'polite');
+    Object.assign(statusCorpo.style, { position: 'absolute', inset: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', pointerEvents: 'none', zIndex: '9' });
+    const cartao = document.createElement('div');
+    Object.assign(cartao.style, { width: '100%', maxWidth: '260px', background: 'rgba(23, 31, 51, 0.82)', backdropFilter: 'blur(12px)', border: '1px solid rgba(125, 211, 252, 0.3)', borderRadius: '14px', padding: '18px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '8px', color: '#dae2fd', fontFamily: 'Inter, system-ui, -apple-system, sans-serif', boxShadow: '0 10px 28px rgba(6, 14, 32, 0.38)' });
+    const titulo = Object.assign(document.createElement('p'), { className: 'rika-recuperando-titulo' });
+    Object.assign(titulo.style, { margin: '0', fontSize: '14px', lineHeight: '20px', fontWeight: '500', color: '#dae2fd' });
+    const detalhe = Object.assign(document.createElement('p'), { className: 'rika-recuperando-detalhe' });
+    Object.assign(detalhe.style, { margin: '0', fontSize: '12px', lineHeight: '18px', color: '#bec8ce' });
+    cartao.append(titulo, detalhe);
+    statusCorpo.append(cartao);
+    palco.append(statusCorpo);
+  }
+  const titulo = statusCorpo.querySelector('.rika-recuperando-titulo'), detalhe = statusCorpo.querySelector('.rika-recuperando-detalhe');
+  if (titulo) titulo.textContent = tituloTexto;
+  if (detalhe) detalhe.textContent = detalheTexto;
+}
 function motivoErroCorpo(erro) {
   return /webgl|context/i.test(erro?.message ?? '') ? 'O WebGL não está disponível neste navegador.' : 'O WebGL ou o modelo não respondeu.';
 }
-function mostrarErroCorpo(erro) {
+function mostrarErroCorpo(erro, opcoes = {}) {
+  limparStatusCorpo();
   if (getComputedStyle(palco).position === 'static') palco.style.position = 'relative';
   if (!erroCorpo) {
     erroCorpo = Object.assign(document.createElement('div'), { className: 'rika-erro' });
@@ -439,7 +464,7 @@ function mostrarErroCorpo(erro) {
     const icone = document.createElement('div');
     Object.assign(icone.style, { width: '48px', height: '48px', borderRadius: '9999px', background: 'rgba(6, 14, 32, 0.72)', border: '1px solid rgba(137, 146, 152, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7dd3fc' });
     icone.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 4v10l-7 4-7-4V7l7-4z"/><path d="M12 12l7-4"/><path d="M12 12v9"/><path d="M12 12L5 8"/></svg>';
-    const titulo = Object.assign(document.createElement('p'), { textContent: 'Não foi possível carregar o avatar 3D' });
+    const titulo = Object.assign(document.createElement('p'), { className: 'rika-erro-titulo', textContent: 'Não foi possível carregar o avatar 3D' });
     Object.assign(titulo.style, { margin: '0', fontSize: '15px', lineHeight: '22px', fontWeight: '500', color: '#dae2fd' });
     const detalhe = Object.assign(document.createElement('p'), { className: 'rika-erro-detalhe' });
     Object.assign(detalhe.style, { margin: '0', fontSize: '13px', lineHeight: '19px', color: '#bec8ce' });
@@ -450,27 +475,42 @@ function mostrarErroCorpo(erro) {
     erroCorpo.append(cartao);
     palco.append(erroCorpo);
   }
-  const detalhe = erroCorpo.querySelector('.rika-erro-detalhe'), tentar = erroCorpo.querySelector('.rika-tentar');
-  if (detalhe) detalhe.textContent = motivoErroCorpo(erro);
+  const titulo = erroCorpo.querySelector('.rika-erro-titulo'), detalhe = erroCorpo.querySelector('.rika-erro-detalhe'), tentar = erroCorpo.querySelector('.rika-tentar');
+  if (titulo) titulo.textContent = opcoes.titulo ?? 'Não foi possível carregar o avatar 3D';
+  if (detalhe) detalhe.textContent = opcoes.detalhe ?? motivoErroCorpo(erro);
   if (tentar) {
     tentar.removeAttribute('aria-disabled');
     tentar.removeAttribute('aria-busy');
     tentar.textContent = 'Tentar novamente';
     tentar.style.opacity = '';
-    if (tentouRetentar && (!document.activeElement || document.activeElement === document.body)) tentar.focus();
+    if ((tentouRetentar || opcoes.foco) && (!document.activeElement || document.activeElement === document.body || document.activeElement === tela)) tentar.focus();
   }
   tentouRetentar = false;
 }
+const recuperacaoCorpo = criarRecuperacaoCorpo({
+  mostrarStatus: mostrarStatusCorpo,
+  limparStatus: limparStatusCorpo,
+  mostrarErro: mostrarErroCorpo,
+  limparErro: limparErroCorpo,
+});
 // A character that exists only on his PC is not here: the home one stays.
 function iniciarCorpo(retentativa = false) {
-  if (corpo || carregandoCorpo) return;
+  if (carregandoCorpo) return;
+  if (corpo && !retentativa) return;
+  recuperacaoCorpo.limpar();
+  if (corpo) {
+    lar.sair();
+    corpo.destruir();
+    corpo = undefined;
+    palco.classList.remove('com-rika');
+  }
   carregandoCorpo = true;
   tentouRetentar = retentativa;
   const tentar = erroCorpo?.querySelector('.rika-tentar');
   if (tentar) { tentar.setAttribute('aria-disabled', 'true'); tentar.setAttribute('aria-busy', 'true'); tentar.textContent = 'Carregando...'; tentar.style.opacity = '0.85'; }
   const primeira = personagem;
-  criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), roupa: localStorage.rikaRoupa, animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches })
-    .then(async (c) => { const focoNoErro = Boolean(erroCorpo?.contains(document.activeElement)); carregandoCorpo = false; tentouRetentar = false; limparErroCorpo(); corpo = c; if (focoNoErro) tela.focus(); if (personagem === primeira) morar(); else await vestir(); lar.entrar(c); if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); })
+  criarCorpo(tela, { modelo: modelo(primeira), reserva: modelo('neve'), roupa: localStorage.rikaRoupa, animacao: (nome) => arquivo(`anim/${nome}`), boca: () => { const visemas = voz.boca(); palco.voz = Math.min(1, visemas.reduce((a, b) => a + b, 0)); return visemas; }, brilho: () => palco.brilho, orbe: (onde) => { palco.orbe = onde; }, aoCarinho: () => { vida.presente(); enviar({ t: 'poke', kind: 'pat' }); }, calmo: () => calmo.matches, aoContexto: recuperacaoCorpo.aoContexto })
+    .then(async (c) => { const focoNoErro = Boolean(erroCorpo?.contains(document.activeElement)); carregandoCorpo = false; tentouRetentar = false; limparErroCorpo(); corpo = c; if (focoNoErro) tela.focus(); morar(); if (controladorLook.pendente()) await controladorLook.vestir(); lar.entrar(c); if (turma.length) corpo.turma.contar(turma); if (palco.classList.contains('ausente')) corpo.presente(false); palco.classList.add('com-rika'); if (localStorage.rikaRoupa) corpo.roupa(localStorage.rikaRoupa); fetch(arquivo('anim/moments.json')).then((r) => (r.ok ? r.json() : {})).then((m) => { momentos = m; vida.acontecer('hello'); }).catch(() => corpo.gesto('wave')); })
     .catch((erro) => { carregandoCorpo = false; console.error('a Rika não apareceu:', erro); mostrarErroCorpo(erro); });
 }
 iniciarCorpo();
