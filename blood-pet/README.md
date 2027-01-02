@@ -12,8 +12,9 @@ It replaced a pet in Rust (`rune-pet`), which stays in the Git history up to #11
 You need Visual C++ and Clang (the one in Visual Studio or a standalone one).
 
 ```powershell
-pwsh blood-pet/scripts/preparar.ps1    # downloads Blood to blood-pet/.blood, once
-pwsh blood-pet/scripts/compilar.ps1    # blood-pet/target/pi-avatar.exe
+pwsh blood-pet/scripts/preparar.ps1            # downloads Blood to blood-pet/.blood, once
+pwsh blood-pet/scripts/compilar.ps1 -Testar    # Blood unit tests
+pwsh blood-pet/scripts/compilar.ps1            # blood-pet/target/pi-avatar.exe
 .\blood-pet\target\pi-avatar.exe --test-instance --no-companion --stay-open-ms 20000
 .\blood-pet\target\pi-avatar.exe --snap foto.png --scene card-full
 ```

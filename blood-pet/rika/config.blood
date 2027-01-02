@@ -30,6 +30,8 @@ priv fn flag(key: str) -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
 
 pub const DEFAULT_COMPANION: str = "127.0.0.1:47800"
 pub const DEFAULT_TALK_KEY: str = "Ctrl+Alt+R"
+pub const DEFAULT_ALWAYS_ON_TOP: bool = true
+pub const DEFAULT_CLICK_THROUGH: bool = false
 
 pub fn companion() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("companion") }
 
@@ -86,6 +88,16 @@ pub fn save_eyes(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { 
 pub fn touches() -> bool needs { std.sys.Env, std.sys.Fs } { flag("touches") ?? true }
 
 pub fn save_touches(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("touches", if on { "true" } else { "false" })]) }
+
+/// She stays above other windows (defaults to true).
+pub fn always_on_top() -> bool needs { std.sys.Env, std.sys.Fs } { flag("always_on_top") ?? DEFAULT_ALWAYS_ON_TOP }
+
+pub fn save_always_on_top(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("always_on_top", if on { "true" } else { "false" })]) }
+
+/// Mouse clicks pass through her in all size modes (defaults to false).
+pub fn click_through() -> bool needs { std.sys.Env, std.sys.Fs } { flag("click_through") ?? DEFAULT_CLICK_THROUGH }
+
+pub fn save_click_through(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("click_through", if on { "true" } else { "false" })]) }
 
 /// One change at a time, whichever thread asks: the file of the lock stays in the folder for temporary ones.
 priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

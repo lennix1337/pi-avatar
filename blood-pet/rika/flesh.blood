@@ -1,0 +1,211 @@
+/// Soft parts carried by the skeleton. Positions on the screen are world metres;
+/// excursions and the field shared by skin and clothes are in her own metres.
+namespace rika.flesh
+
+pub const COUNT: u64 = 11
+const BONES: [u64; 11] = [10, 10, 0, 0, 1, 5, 2, 6, 15, 19, 9]
+const NAMES: [str; 11] = ["chest-L", "chest-R", "seat-L", "seat-R", "thigh-L", "thigh-R", "calf-L", "calf-R", "arm-L", "arm-R", "belly"]
+/// Angular frequency, damping ratio, free fraction of mass, soft limit in metres.
+const RESPONSE: [(f32, f32, f32, f32); 6] = [
+    (16.0, 0.53, 0.70, 0.032), (24.0, 0.65, 0.38, 0.018), (29.0, 0.63, 0.30, 0.015),
+    (36.0, 0.70, 0.22, 0.009), (30.0, 0.64, 0.28, 0.012), (25.0, 0.68, 0.34, 0.015),
+]
+
+@derive(Copy)
+priv struct Mass {
+    at: rika.V3 = rika.ZERO, speed: rika.V3 = rika.ZERO
+    offset: rika.V3 = rika.ZERO, rate: rika.V3 = rika.ZERO
+    shift: rika.V3 = rika.ZERO
+}
+
+pub struct Weight {
+    parts: [Mass; 11] = [Mass {}; 11]
+    pub press: Option<rika.V2> = .None
+    ready: bool = false
+}
+
+/// Solve the underdamped oscillator exactly between changes of the carrier's
+/// velocity. A change of velocity is an impulse, not a force per rendered frame.
+priv fn Mass.follow(mut a: Mass, index: u64, at: rika.V3, drift: rika.V3, scale: f32, dt: f32, reset: bool, contact: rika.V3, tap: rika.V3) {
+    let (w, damping, free, limit) = RESPONSE[index / 2]
+    let spring = w * w
+    // The chest is drawn as it hangs: as loose as it is, it sags no further than 6 mm.
+    let sag = if index < 2 { 0.006 } else { 9.81 * free / spring }
+    let rest = contact.add(rika.v3(0.0, -sag, 0.0))
+    if reset {
+        a.offset = rest
+        a.rate = rika.ZERO
+        a.speed = rika.ZERO
+    } else {
+        let speed = at.sub(a.at).add(drift).scale(1.0 / (scale * dt))
+        let v = a.rate.add(a.speed.sub(speed).at_most(2.5).scale(free)).add(tap)
+        a.speed = speed
+        let decay = damping * w
+        let freq = std.f32.sqrt(spring - decay * decay)
+        let e = std.f32.exp(-decay * dt)
+        let c = e * std.f32.cos(freq * dt)
+        let s = e * std.f32.sin(freq * dt) / freq
+        let x = a.offset.sub(rest)
+        a.offset = rest.add(x.scale(c + decay * s)).add(v.scale(s))
+        a.rate = v.scale(c - decay * s).sub(x.scale(spring * s))
+    }
+    a.at = at
+    a.shift = a.offset.scale(limit / std.f32.sqrt(limit * limit + a.offset.len2()))
+}
+
+/// The anchors sit off the rotation axes, so a turn or a breath moves them too.
+/// The same order appears in the vertex shader, after the two thighs of the lap.
+pub fn Weight.step(mut body: Weight, m: rika.vrm.VrmModel, pose: rika.vrm.RigScratch, solid: rika.body.Solid, dt: f32, drift: rika.V3, mut under: [f32]) {
+    let scale = m.fit.0
+    let pat = if body.press is .Some(p) && m.bones[13].node != rika.NONE {
+        let head = pose.world[m.bones[13].node.to_u64()].at().flat()
+        rika.ramp(1.0 - p.sub(head).length() / (0.22 * scale))
+    } else { 0.0f32 }
+    let reset = !body.ready || dt <= 0.0 || dt > 0.12
+    for i in 0..COUNT {
+        let bone = m.bones[BONES[i]]
+        if bone.node == rika.NONE { continue }
+        let node = bone.node.to_u64()
+        let turn = pose.turns[node].mul(bone.over.mul(bone.rest).inv())
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let local = match i / 2 {
+            0 => rika.v3(side * 0.065, 0.092, 0.085)
+            1 => rika.v3(side * 0.067, -0.055, -0.075)
+            2 => rika.v3(0.0, -0.15, 0.018)
+            3 => rika.v3(0.0, -0.135, -0.018)
+            4 => rika.v3(side * 0.105, -0.012, 0.0)
+            _ => rika.v3(0.0, 0.02, 0.065)
+        }
+        let at = pose.world[node].at().add(turn.turn(local.scale(scale)))
+        let contact = rika.ZERO
+        if i == 2 || i == 3 {
+            // A single raised knee is a step, not a seat.
+            contact.y = 0.014 * std.f32.min(under[7], under[15])
+        }
+        for arm in 0..2u64 {
+            if i == 8 + arm { continue }
+            let (near, part, _) = solid.on_arm(arm, at)
+            if part == 0 { continue }
+            let away = at.sub(near)
+            let depth = 0.106 - away.length() / scale
+            if depth > 0.0 { contact = contact.add(away.unit().scale(0.007 * rika.ramp(depth / 0.036))) }
+        }
+        let push = if body.press is .Some(p) { 0.38 * rika.ramp(1.0 - p.sub(at.flat()).length() / (0.17 * scale)) } else { 0.0 }
+        let tap = rika.v3(0.0, if i < 2 || i == 8 || i == 9 { -0.18 * pat } else { 0.0 }, -push)
+        body.parts[i].follow(i, at, drift, scale, dt, reset, contact, tap)
+        let shift = turn.inv().turn(body.parts[i].shift)
+        let k = 20 + i * 4
+        under[k] = shift.x
+        under[k + 1] = shift.y
+        under[k + 2] = shift.z
+        under[k + 3] = std.f32.abs(shift.y) * 0.20
+    }
+    body.ready = true
+    body.press = .None
+}
+
+/// Follow the weight already crossing from foot to foot in the clip. Let the
+/// spine finish the step and catch the landing without moving a planted foot.
+pub fn Weight.balance(body: Weight, mut p: rika.Pose, yaw: f32) {
+    if !body.ready || !p.has[9] { return }
+    // Drive the spine from below it. Feeding its own acceleration back into
+    // the next tilt makes even a fixed pose move by a few micrometres.
+    let late = rika.Q.ry(-yaw).turn(body.parts[2].shift.lerp(body.parts[3].shift, 0.5))
+    let side = std.f32.clamp(p.hips.x, -0.06, 0.06)
+    // Only over her feet: in a flip or a dive the weight is not carried by them.
+    let upright = rika.ramp((p.turns[0].turn(rika.v3(0.0, 1.0, 0.0)).y - 0.85) / 0.13)
+    let lean = rika.Q.rz(upright * (-0.35 * side - 2.8 * late.x))
+    let bend = rika.Q.rx(upright * 2.3 * (late.z - late.y - 0.00609))
+    p.turns[9] = lean.mul(bend).mul(p.turns[9])
+}
+
+/// Stop each motion on its last sample and keep the bones still for a second.
+/// Report the last excursion over 0.25 mm from the final equilibrium.
+pub fn check(file: str, lib: rika.motion.Library) needs { std.sys.Host, std.tasks.Tasks } {
+    let m = match rika.vrm.VrmModel.load(file) {
+        .Ok(m) => move m,
+        .Err(why) => { std.sys.Stdio.eprintln("$file: $why"); return }
+    }
+    if !m.body.has { std.sys.Stdio.eprintln("Missing body"); return }
+    std.sys.Stdio.eprintln("hz,motion,part,peak_mm,settle_ms,drift_mm")
+    for hz in [30u64, 60u64] {
+        let dt = 1.0f32 / hz.to_f32()
+        for name in ["rest", "walk", "turn", "jump_joy", "drag_drop", "wave", "bow", "tap", "pat", "sit_down"] {
+            let still = name == "rest" || name == "tap" || name == "pat" || name == "turn" || name == "drag_drop"
+            let .Some(index) = lib.names.lookup(if still { "idle_waist" } else { name }) else { std.sys.Stdio.eprintln("Missing $name"); return }
+            let clip: view rika.motion.Clip = lib.clips[index]
+            let end = if name == "walk" { hz * 2 } else if still { hz } else { std.f32.round(clip.seconds / dt).to_u64() }
+            let out = rika.vrm.RigFrame {}
+            let pose = rika.Pose { has: clip.has }
+            let f = rika.motion.Frame {}
+            let origin = [rika.ZERO; 11]
+            let peak = [0.0f32; 11]
+            let tail = [[rika.ZERO; 11]; 61]
+            let previous = rika.ZERO
+            // Let the initial pose settle before recording any travel.
+            for frame in 0..=end + 2 * hz {
+                let j = if frame < hz { 0u64 } else { frame - hz }
+                let t = std.num.min(j, end).to_f32() * dt
+                clip.at(if still { 0.0 } else { t }, mut f)
+                pose.turns = f.turns
+                pose.hips = f.hips
+                let yaw = if name == "turn" { 1.6f32 * rika.ramp(t) } else { 0.0f32 }
+                let at = if name == "drag_drop" { rika.v3(0.45 * rika.ramp(t * 1.7), 0.4 * (rika.ramp(t * 2.0) - std.f32.pow(std.f32.max((t - 0.7) / 0.3, 0.0), 2.0)), 0.0) } else { rika.ZERO }
+                let live = rika.poses.EvaluatedPose {
+                    pose: rika.poses.Pose {}, clip: .Some(pose.clone()), root_yaw: yaw, root_bob_y: 0.0, tilt: 0.0, pivot: rika.V2 {},
+                    floor: .None, ledge: .None, expressions: rika.Face {}, mood: (0.0, 0.0), props: [], clouds: []
+                }
+                if name == "tap" && j == end { out.weight.press = .Some(out.weight.parts[10].at.flat()) }
+                if name == "pat" && j == end { out.weight.press = .Some(out.scratch.world[m.bones[13].node.to_u64()].at().flat()) }
+                m.evaluate_live_frame(live, dt, at.sub(previous), mut out)
+                previous = at
+                if frame < hz { continue }
+                for k in 0..COUNT {
+                    let d = out.weight.parts[k].shift
+                    if j == 0 { origin[k] = d }
+                    peak[k] = std.f32.max(peak[k], d.far(origin[k]))
+                    if j >= end { tail[j - end][k] = d }
+                }
+            }
+            for k in 0..COUNT {
+                let last = 0u64
+                for j in 0..hz { if tail[j][k].far(tail[hz][k]) > 0.00025 { last = j + 1 } }
+                let mm = std.text.fmt_f64_fixed((peak[k] * 1000.0).to_f64(), 3)
+                let drift = std.text.fmt_f64_fixed((tail[hz][k].far(tail[hz - hz / 4][k]) * 1000.0).to_f64(), 5)
+                std.sys.Stdio.eprintln("$hz,$name,${NAMES[k]},$mm,${last * 1000 / hz},$drift")
+            }
+        }
+    }
+}
+
+/// At upload, sample the same smooth field for skin, trim and cloth. glTF joint
+/// numbers use only the low half of each word. Above each goes a 4-bit index
+/// in `under` and a 12-bit weight. The rest positions never need sampling again.
+pub fn bind(mut vertices: [rika.vrm.VrmVertex]) {
+    for v in mut vertices {
+        let (x, y, z) = (v.position[0].abs(), v.position[1], v.position[2])
+        if y >= 1.32 || y <= 0.135 || x >= 0.29 { continue }
+        let left = rika.ramp((v.position[0] + 0.045) / 0.09)
+        let w = [0.0f32; 6]
+        if y > 0.99 {
+            w[0] = rika.ramp((z - 0.012) / 0.08) * rika.ramp((y - 0.99) / 0.105) * rika.ramp((1.245 - y) / 0.10) * rika.ramp((0.165 - x) / 0.062)
+            w[4] = rika.ramp((x - 0.10) / 0.06) * rika.ramp((0.29 - x) / 0.09) * rika.ramp((y - 1.07) / 0.11) * rika.ramp((1.32 - y) / 0.07)
+        } else {
+            // The loose hem keeps its own springs.
+            let near = rika.ramp((0.27 - std.f32.sqrt(x * x + z * z)) / 0.12)
+            w[1] = near * rika.ramp((y - 0.69) / 0.11) * rika.ramp((0.985 - y) / 0.145) * rika.ramp((0.06 - z) / 0.12)
+            w[2] = near * rika.ramp((y - 0.46) / 0.15) * rika.ramp((0.87 - y) / 0.145)
+            w[3] = near * rika.ramp((y - 0.135) / 0.15) * rika.ramp((0.447 - y) / 0.117)
+        }
+        w[5] = rika.ramp((y - 0.87) / 0.07) * rika.ramp((1.075 - y) / 0.105) * rika.ramp((z + 0.01) / 0.08) * rika.ramp((0.15 - x) / 0.07)
+        let slot = 0u64
+        for i in 0..COUNT {
+            let side = if i == 10 { 1.0f32 } else if i % 2 == 0 { left } else { 1.0 - left }
+            let amount = std.f32.round(w[i / 2] * side * 4095.0).to_u32()
+            if amount == 0 { continue }
+            v.joints[slot] = v.joints[slot] | ((5 + i.to_u32()) << 28) | (amount << 16)
+            slot += 1
+            if slot == 4 { break }
+        }
+    }
+}

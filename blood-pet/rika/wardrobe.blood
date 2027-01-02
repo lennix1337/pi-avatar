@@ -86,7 +86,7 @@ pub fn name_of(path: str) -> str {
 /// What the task does away from the thread that draws. `round`: whoever asked and does not wait any more drops the answer.
 pub enum Job {
     Read { round: u64, name: str, own: str, path: str, there: Vec<u64> }
-    Send { round: u64, name: str, next: rika.renderer.NextModel, there: Vec<(u64, u64)> }
+    Send { round: u64, name: str, next: rika.renderer.NextModel, there: Vec<(u64, u64)>, placeholders: (u64, u64) }
 }
 pub struct Read { pub round: u64, pub name: str, pub got: Result<rika.renderer.NextModel, str> }
 
@@ -106,7 +106,7 @@ pub fn Link.release(move l: Link) {
     std.sync.Channel.release(move read)
     std.sync.Channel.release(move sent)
 }
-pub fn Link.send(l: Link, move next: rika.renderer.NextModel, name: str, round: u64, move there: Vec<(u64, u64)>) { let _ = l.jobs.send(Job.Send { round, name: name.clone(), next, there }) }
+pub fn Link.send(l: Link, move next: rika.renderer.NextModel, name: str, round: u64, move there: Vec<(u64, u64)>, placeholders: (u64, u64)) { let _ = l.jobs.send(Job.Send { round, name: name.clone(), next, there, placeholders }) }
 const LONG: u64 = 60_000_000_000
 /// What is on the GPU by now.
 pub fn Link.arrived(l: Link, sent: bool) -> Option<rika.renderer.Folded> {
@@ -126,7 +126,7 @@ pub fn run(l: Link) needs { std.sys.Fs, std.tasks.Tasks, rika.Host } {
                 }
                 let _ = l.read.send(Read { round, name, got })
             }
-            .Send { round, name, next, there } => { let _ = l.sent.send(rika.renderer.fold(move next, name, round, there)) }
+            .Send { round, name, next, there, placeholders } => { let _ = l.sent.send(rika.renderer.fold(move next, name, round, there, placeholders)) }
         }
         rika.Host.wake()
     }
