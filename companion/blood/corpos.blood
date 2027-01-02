@@ -10,7 +10,7 @@ priv const RELOAD_S: f64 = 2.5
 priv const HIS_ACTIONS: [str; 7] = ["text", "wrote", "poke", "crewtap", "see", "act", "halt"]
 
 /// An open connection: what is still to be written to it. Whoever writes it closes it.
-pub struct Link { id: u64, raw: i32, ws: bool, tx: Vec<u8>, sending: u64 = 0, gone: bool = false, over: bool = false }
+pub struct Link { id: u64, raw: i32, ws: bool, tx: Vec<u8>, sending: u64 = 0, gone: bool = false, over: bool = false, writer: u64 = 0 }
 /// A connected body. `used_at`: the last time he used it. `seen_at`: since when he has been looking at this panel; 0, he is not.
 pub struct Peer { id: u64, kind: str = "?", audio: bool = false, used_at: f64 = 0.0, screen: str = "", seen_at: f64 = 0.0 }
 pub struct Bodies { all: Vec<Peer> = [], home: u64 = 0, settling: u64 = 0, ids: u64 = 0, links: Vec<Link> = [] }
@@ -19,18 +19,21 @@ fn S.link(s: S, id: u64) -> Option<u64> {
     .None
 }
 fn S.link_gone(s: S, id: u64) -> bool { if s.link(id) is .Some(i) { s.bodies.links[i].gone } else { true } }
+fn S.wake_link(mut s: S, i: u64) { s.wake_task(s.bodies.links[i].writer) }
 /// A new connection, with what to send first.
 fn S.connect(mut s: S, raw: i32, ws: bool, first: str) -> u64 {
     s.bodies.ids += 1
     let id = s.bodies.ids
-    s.bodies.links.push(Link { id, raw, ws, tx: bytes_of(first).to_vec() })
-    let _ = s.spawn(.Writer(id, raw))
+    let writer = s.spawn(.Writer(id, raw))
+    s.bodies.links.push(Link { id, raw, ws, tx: bytes_of(first).to_vec(), writer })
     id
 }
 /// Whoever read the connection has left: whoever writes finishes and closes it.
 fn S.hang_up(mut s: S, id: u64) {
-    if s.link(id) is .Some(i) { s.bodies.links[i].over = true }
-    s.stir()
+    if s.link(id) is .Some(i) {
+        s.bodies.links[i].over = true
+        s.wake_link(i)
+    }
 }
 
 fn S.peer(s: S, id: u64) -> Option<u64> {
@@ -76,7 +79,7 @@ pub fn S.send_text(mut s: S, id: u64, text: str) needs { World } {
         s.bodies.links[i].tx.push_bytes(bytes_of(text))
         s.bodies.links[i].tx.push('\n')
     }
-    s.stir()
+    s.wake_link(i)
 }
 pub fn S.send_to(mut s: S, id: u64, msg: J) needs { World } { s.send_text(id, msg.tight()) }
 /// To all but `but`. Only the body she is in looks for what to show.
@@ -140,7 +143,6 @@ fn S.leaves(mut s: S, a: App, id: u64) needs { World } {
     s.settle_in(if id == s.bodies.home && s.bodies.all.len() > 0 { RELOAD_S } else { 0.0 })
     if s.mic_at(id) is .Some(at) && s.voice.mics[at].worker == 0 { s.mic_leaves(a, id) }
     note("companion.bodies", "$kind saiu")
-    s.stir()
 }
 
 /// A message from a body. What has no shape is ignored.
@@ -324,8 +326,9 @@ fn take_some(a: App, st: view Shared<Mutex<S>>, id: u64, raw: i32, mut p: std.sy
 /// Writes what piles up for a connection, in order. Whoever writes closes the connection.
 fn write_link(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, raw: i32) needs { World } {
     while true {
-        let next = try { wait_for<Option<Vec<u8>>>(a, st, me) { mut s =>
+        let next = try { wait_for<Option<Vec<u8>>>(a, st, me, TOPIC_DIRECT) { mut s =>
             let .Some(i) = s.link(id) else { return Option<Option<Vec<u8>>>.Some(.None) }
+            if s.bodies.links[i].writer == 0 { s.bodies.links[i].writer = me }
             if s.bodies.links[i].gone { return .Some(.None) }
             s.bodies.links[i].sending = 0
             if s.bodies.links[i].tx.len() == 0 { return if s.bodies.links[i].over { .Some(.None) } else { .None } }
@@ -338,12 +341,12 @@ fn write_link(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, raw: i32) nee
     }
     locked(a, st) { mut s =>
         if s.link(id) is .Some(i) { s.bodies.links[i].gone = true }
-        s.stir()
     }
     std.os.Libc.shutdown(raw, 2) ?? 0
     // Whoever reads may still be on the descriptor: it closes only when the reader leaves.
-    let _ = try { wait_for<bool>(a, st, me) { mut s =>
+    let _ = try { wait_for<bool>(a, st, me, TOPIC_DIRECT) { mut s =>
         let .Some(i) = s.link(id) else { return Option<bool>.Some(true) }
+        if s.bodies.links[i].writer == 0 { s.bodies.links[i].writer = me }
         if !s.bodies.links[i].over { return .None }
         let _ = try { s.bodies.links.remove(i)? }
         .Some(true)
@@ -499,7 +502,7 @@ fn frame_to(a: App, st: view Shared<Mutex<S>>, id: u64, opcode: u8, payload: [u8
             let out = std.bytes.Bytes.new()
             http.ws_encode_frame_into(mut out, true, opcode, payload, .None)
             s.bodies.links[i].tx.push_bytes(out.view_of())
-            s.stir()
+            s.wake_link(i)
         }
     }
 }

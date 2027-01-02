@@ -163,7 +163,7 @@ fn put_all(mut out: Vec<str>, more_: Vec<str>) { for x in more_ { out.push(x.clo
 
 pub fn main_loop(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     while true {
-        let one = wait_for<Utterance>(a, st, me) { mut s => if s.voice.heard.len() > 0 { .Some(s.voice.heard.remove(0) ?? Utterance { text: "" }) } else { .None } }?
+        let one = wait_for<Utterance>(a, st, me, TOPIC_VOICE) { mut s => if s.voice.heard.len() > 0 { .Some(s.voice.heard.remove(0) ?? Utterance { text: "" }) } else { .None } }?
         answer_him(a, st, me, one)?
     }
 }
@@ -512,7 +512,7 @@ fn speak_turn(a: App, st: view Shared<Mutex<S>>, me: u64, x: Start, mut end: Out
         let worded = false
         let first = true
         while true {
-            let item = until<Item>(a, st, me, if filler { a.cfg.filler_after_s } else { -1.0 }) { mut s => if s.talk.queue.len() > 0 { .Some(s.talk.queue.remove(0) ?? Item.Done) } else { .None } } catch { e => match e {
+            let item = until<Item>(a, st, me, TOPIC_TALK, if filler { a.cfg.filler_after_s } else { -1.0 }) { mut s => if s.talk.queue.len() > 0 { .Some(s.talk.queue.remove(0) ?? Item.Done) } else { .None } } catch { e => match e {
                 .Stopped => fail Stopped {}
                 .Late | .Broken(_) => {
                     filler = false
@@ -610,7 +610,7 @@ fn write_turn(a: App, st: view Shared<Mutex<S>>, me: u64, prompt: str, own: bool
             let line = s.talk.ready.clone()
             s.enqueue(a, line)
             s.talk.queue.push(.Done)
-            s.stir()
+            s.signal(TOPIC_TALK)
         }
         return
     }
@@ -627,7 +627,7 @@ fn write_turn(a: App, st: view Shared<Mutex<S>>, me: u64, prompt: str, own: bool
     locked(a, st) { mut s =>
         for raw in rest_ { s.enqueue_new(a, raw, own, mut r.lines) }
         s.talk.queue.push(end.clone())
-        s.stir()
+        s.signal(TOPIC_TALK)
     }
 }
 fn S.enqueue_new(mut s: S, a: App, raw: str, own: bool, mut heard: Vec<str>) {
@@ -643,7 +643,7 @@ fn S.enqueue_new(mut s: S, a: App, raw: str, own: bool, mut heard: Vec<str>) {
 fn S.enqueue(mut s: S, a: App, raw: str) {
     s.talk.segs += 1
     s.talk.queue.push(.Seg(Segment { id: s.talk.segs, ..a.cuts.segment(raw) }))
-    s.stir()
+    s.signal(TOPIC_TALK)
 }
 /// Fills the silence without holding the queue: the first real sentence goes to the voice while this one still plays.
 fn S.say_filler(mut s: S) needs { World } {
