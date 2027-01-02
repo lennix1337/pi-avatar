@@ -97,5 +97,5 @@ export const drawMouth = ({ fangs, mouthLine: { lip } }) => {
   return svg(512, 512, `<rect width="512" height="512" fill="#6d2230"/><ellipse cx="256" cy="262" rx="196" ry="112" fill="#ee8e90"/><ellipse cx="256" cy="286" rx="134" ry="98" fill="#f6a6a4"/>
     <path d="M0 0H512Q430 46 256 50Q82 46 0 0Z" fill="#fffdfb"/>${fangs.map((x) => `<path d="M${x - 24} 28L${x} 100L${x + 24} 28Z" fill="#fffdfb"/>`).join("")}
     <rect y="256" width="512" height="150" fill="#4a1722"/><path d="M34 268Q256 262 478 268Q492 330 470 392Q256 400 42 392Q20 330 34 268Z" fill="#fffdfb"/><path d="M34 268Q256 262 478 268L481 284Q256 280 31 284Z" fill="#d9cdd6"/><path d="${joint}" stroke="#4a2c38" stroke-width="8" stroke-linejoin="round" fill="none"/>${long}
-    <rect y="412" width="256" height="100" fill="#3a1a20"/><rect x="256" y="412" width="256" height="100" fill="${lip?.colour ?? "#3a1a20"}"/>${lip ? `<ellipse cx="384" cy="464" rx="34" ry="11" fill="#fff" fill-opacity=".6"/>` : ""}`);
+    <rect y="412" width="256" height="100" fill="#3a1a20"/><rect x="256" y="412" width="256" height="100" fill="${lip?.colour ?? "#3a1a20"}"/>${lip ? `<path d="M319 473Q383 488 449 472Q376 505 319 473Z" fill="#893b4c" fill-opacity=".65"/><ellipse cx="377" cy="455" rx="29" ry="9" fill="#fff" fill-opacity=".6"/>` : ""}`);
 };

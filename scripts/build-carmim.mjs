@@ -299,6 +299,7 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
+  acting: { gaspDrop: -0.009, sadLift: 0.0006, level: 0.19 },
   eye: { wide: 1.16, high: 0.81, slant: 0.155, brow: 1.2, apart: 0.5 },
   mouth: { narrow: 0.70, down: 6 },
   short: -0.185,
@@ -325,31 +326,9 @@ const FACE = {
     thick: 1.4, strokes: [[[-15.2, 12.6], [-10.0, 8.5], [-4.6, 7.5], [-1.0, 7.7]], [[1.0, 7.7], [4.6, 7.3], [10.0, 7.9], [15.2, 10.6]]],
     lip: { colour: "#de5668", wide: 0.88, high: 5.9 },
   },
-  skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
+  skin: { ink: "#3c1a20", nose: 35.3, fringe: "M-80 -124H80V-69Q63 -92 43 -92L49 -85Q27 -97 15 -99L23 -84Q-4 -95 -20 -104Q-53 -106 -80 -77Z", blush: { colour: "#f59a98", at: [48, 41] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
-{
-  // The diagonal fringe hides a high brow. Keep the arch below it when she gasps,
-  // and let the inner end lead when she is sad. Excitement uses the wide eye too,
-  // so only the gasp releases the upward pull at the outer corners.
-  for (const [name, part] of Object.entries(face)) {
-    const lid = name.startsWith("lid");
-    if (!lid && name !== "skin" && name !== "parts" && name !== "white") continue;
-    const brow = lid && part.pos.every((p) => p[1] > 1.38);
-    const gasp = part.targets[part.targetNames.indexOf("Fcl_MTH_Surprised")];
-    const sorrow = part.targets[part.targetNames.indexOf("Fcl_BRW_Sorrow")];
-    part.pos.forEach(([x, y, z], i) => {
-      const out = abs(x) - 0.04;
-      if (brow) {
-        gasp.pos[i] = add(gasp.pos[i], [0, -0.009 - 0.18 * out, 0]);
-        sorrow.pos[i] = [0, 0.0006 - 0.19 * out, 0.0006];
-      } else if (z > 0.03) {
-        const eye = smooth(1.7, 1, hypot(out / 0.026, (y - 1.369) / 0.017));
-        gasp.pos[i] = add(gasp.pos[i], [0, eye * (0.22 * (y - 1.369) - 0.19 * out), 0]);
-      }
-    });
-  }
-}
 
 // ---------------------------------------------------------------- the coat
 const shoulders = (theta, y, r) => {

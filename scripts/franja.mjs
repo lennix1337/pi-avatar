@@ -35,7 +35,8 @@ export function fringe({ at, slits, hem, low, lift = 0.006, ends, round = 0.075,
         const theta = mid + lerp(open(left), -open(right), u) + (sweep ? sweep(mid) * clamp((0.86 - rise) / 0.96) ** 1.8 : 0) - (i ? 0 : root * (1 - u) * smooth(0.62, 1.05, rise));
         const body = smooth(1.2, 0.1, rise);
         part.pos.push(at(theta * smooth(TOP + 0.35, 1.05, rise), rise, lift * smooth(-0.25, 0.35, rise) + 0.002 + body * ((i % 2 && !clear ? 0.0014 : 0) + 0.0034 * sqrt(max(0, 1 - x * x)) - 0.0022) - (deep ? 0.0004 + 0.002 * smooth(1, 0.6, v) : 0)));
-        part.uv.push([(theta / wide + 1) / 2, (TOP - rise) / (TOP - low)]);
+        // The ink on a transparent fringe follows the sweep of each lock, not the vertical behind it.
+        part.uv.push([((clear ? mid : theta) / wide + 1) / 2, (TOP - rise) / (TOP - low)]);
         part.skin.push(null);
       }
       for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLUMNS; c++) { const k = r * (COLUMNS + 1) + c; part.idx.push(k, k + COLUMNS + 1, k + 1, k + 1, k + COLUMNS + 1, k + COLUMNS + 2); }

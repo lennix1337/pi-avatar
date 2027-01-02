@@ -146,6 +146,7 @@ export function shapeFace(B, style, extra = () => {}) {
   const rim = openings(skin);
   shutEyes([skin, ...Object.entries(face).filter(([name]) => name.startsWith("lid")).map(([, p]) => p)], names, rim);
   oneCurve(face, names, rim);
+  expressionArcs(face, style.acting);
   face.under = underLine(skin, names, rim);
   return { face, targetNames: names, rim: { ...rim, spine }, toon: toons(face, names, "J_Bip_C_Head", heart) };
 }
@@ -254,6 +255,29 @@ function oneCurve(face, names, { upper }) {
     });
   }
 }
+function expressionArcs(face, { gaspDrop, sadLift, level }) {
+  // A high brow disappears behind the fringe. Keep the arch below it when she gasps,
+  // and let the inner end lead when she is sad. Excitement uses the wide eye too,
+  // so only the gasp releases the upward pull at the outer corners.
+  for (const [name, part] of Object.entries(face)) {
+    const lid = name.startsWith("lid");
+    if (!lid && name !== "skin" && name !== "parts" && name !== "white") continue;
+    const brow = lid && part.pos.every((p) => p[1] > 1.38);
+    const gasp = part.targets[part.targetNames.indexOf("Fcl_MTH_Surprised")];
+    const sorrow = part.targets[part.targetNames.indexOf("Fcl_BRW_Sorrow")];
+    part.pos.forEach(([x, y, z], i) => {
+      const out = abs(x) - 0.04;
+      if (brow) {
+        gasp.pos[i] = add(gasp.pos[i], [0, gaspDrop - 0.18 * out, 0]);
+        sorrow.pos[i] = [0, sadLift - 0.19 * out, 0.0006];
+      } else if (z > 0.03) {
+        const eye = smooth(1.7, 1, hypot(out / 0.026, (y - 1.369) / 0.017));
+        gasp.pos[i] = add(gasp.pos[i], [0, eye * (0.22 * (y - 1.369) - level * out), 0]);
+      }
+    });
+  }
+}
+
 /** The edges of her upper and her lower lip, from her right to her left. */
 function lipsOf(skin) {
   const { loop, key } = rimOf(skin, (points) => points.filter(([, [x, y, z]]) => abs(x) < 0.03 && y > 1.295 && y < 1.335 && z > 0.03).sort((a, b) => a[1][0] - b[1][0])[0][0]);
@@ -348,31 +372,36 @@ function drawIris({ iris }) {
   const body = `<defs>${linearGradient("ir", [[0, c.dark], [0.34, c.dark], [0.56, c.body], [0.84, c.light], [1, c.light]])}${radialGradient("ig", [[0, c.glow, 1], [0.62, c.glow, 0.95], [1, c.glow, 0]])}<clipPath id="ic"><ellipse ${oval(1)}/></clipPath></defs>
     <ellipse ${oval(1)} fill="url(#ir)"/><g clip-path="url(#ic)">
       <path d="M${f(-rx * 1.1)} ${f(-ry * 1.1)}H${f(rx * 1.1)}V${f(-ry * iris.shade)}Q0 ${f(-ry * (iris.shade + 0.26))} ${f(-rx * 1.1)} ${f(-ry * iris.shade)}Z" fill="${c.rim}" fill-opacity=".80"/>
-      ${lens(0.56, 0.34, 0.80)} fill="url(#ig)"/>
+      ${lens(0.69, 0.37, 0.72)} fill="url(#ig)"/>
       ${lens(iris.pupil + 0.24, 0.56, 0.02)} fill="${c.light}" fill-opacity=".85"/>${lens(iris.pupil + 0.13, 0.52, 0)} fill="${c.dark}"/>
       ${lens(iris.pupil, 0.42, -0.02)} fill="${c.rim}"/>${lens(iris.pupil * 0.38, 0.27, 0)} fill="${c.heart ?? c.glow}"/>
+      <path d="M-8 2Q-6 6 -3 6L-5 7Q-8 6 -8 2ZM8 1Q7 5 4 6L6 6Q8 5 8 1Z" fill="${c.glow}" fill-opacity=".85"/>
       <path d="${rim(1)}" fill="none" stroke="${c.rim}" stroke-width="${iris.line}" stroke-linecap="round"/></g>`;
   return { body, light: iris.light(rx * 0.86, ry * 0.92) };
 }
 
-/** What is on her skin: the fold of the lid, a point for the nose, the mouth, and soft colour with a grain of light on the cheeks. */
-function drawSkin(_, { skin }) {
-  const { blush } = skin;
-  const [bx, by] = blush.at;
-  return `<defs>${radialGradient("bl", [[0, blush.colour, blush.much], [0.40, blush.colour, blush.much * 0.72], [1, blush.colour, 0]])}</defs>
-    ${mirrored(`<ellipse cx="${bx}" cy="${-by}" rx="${blush.size[0]}" ry="${blush.size[1]}" fill="url(#bl)"/><ellipse cx="${blush.spark[0]}" cy="${-blush.spark[1]}" rx="1.7" ry="1.55" fill="#fff" fill-opacity=".92"/>`)}
-    <circle cx="0" cy="${-(skin.nose + 5.6)}" r="6.4" fill="url(#bl)"/><ellipse cx="0" cy="${-(skin.nose + 5.8)}" rx="0.95" ry="1.35" fill="#fff" fill-opacity=".92"/>
+/** Cel shadows stay on the face; only the wash on her cheeks follows her mood. */
+function drawSkin({ skin }) {
+  return `<g fill="#d78280" fill-opacity=".39">
+    <path d="${skin.fringe}"/>
+    <path d="M-2 -${skin.nose + 3}l5 3 -4 2 -2 -1Z"/>
+    <path d="M-38 10Q-12 31 0 29Q17 29 38 9L25 36H-25Z"/>
+    </g>
+    <path d="M-1 -${skin.nose + 6}l1.7 -1 .2 2.4 -1.4 .2Z" fill="#fff"/>
     ${ink([[-0.35, skin.nose + 0.7], [0.35, skin.nose - 1.0]], (t) => 1.15 * sin(PI * (0.15 + 0.75 * t)), skin.ink)}
     ${skin.more ?? ""}`;
 }
 
-/** Where her face changes with what she feels: red for a blush over cheeks and nose, green for the shade that falls from her brow, blue for strokes. */
+/** Red carries the wash, green the shadow across her eyes, blue the strokes on her cheeks. */
 function drawMoods({ skin }) {
   const [bx, by] = skin.blush.at;
   const strokes = [-7.5, -4, -0.5, 3].map((d) => ink([[bx + d + 1.3, by + 3.6], [bx + d - 1.3, by - 3.2]], taper(0.95, 0.25, 0.55), "#0000ff")).join("");
-  return `<defs>${radialGradient("mb", [[0, "#f00", 1], [0.5, "#f00", 0.7], [1, "#f00", 0]])}${linearGradient("mg", [[0, "#0f0", 1], [0.42, "#0f0", 1], [1, "#0f0", 0]])}</defs>
+  return `<defs><filter id="wash" x="-30%" y="-70%" width="160%" height="240%"><feGaussianBlur stdDeviation="4.5 3.5"/></filter>${linearGradient("mg", [[0, "#0f0", 1], [0.42, "#0f0", 1], [1, "#0f0", 0]])}</defs>
     <g style="mix-blend-mode:screen"><rect x="-80" y="-124" width="160" height="72" fill="url(#mg)"/></g>
-    <g style="mix-blend-mode:screen">${mirrored(`<ellipse cx="${bx - 6}" cy="${-by}" rx="30" ry="14" fill="url(#mb)"/>`)}<ellipse cx="0" cy="${-by - 1}" rx="24" ry="5" fill="url(#mb)" fill-opacity=".5"/></g>
+    <g style="mix-blend-mode:screen" filter="url(#wash)" transform="translate(0 ${-by})" fill="#f00">
+      <path d="M-71 -7Q-62 -11 -48 -7L-35 -5L-19 3Q-40 2 -49 8L-64 4Z M20 1Q34 -4 44 -4Q61 -10 68 -8L64 2L48 6L36 3Z" fill-opacity=".75"/>
+      <path d="M-30 1Q-5 -9 25 0Q6 4 -30 1Z" fill-opacity=".48"/>
+    </g>
     <g style="mix-blend-mode:screen">${mirrored(strokes)}</g>`;
 }
 
@@ -434,7 +463,7 @@ export async function paintFace({ face, rim }, style, base, box) {
     mouth,
     toon: await toonPaint({ ink: style.skin.ink, blush: style.skin.blush.colour }, rim, IRIS_BOX),
     moods: await png(sharp(await encode(moods)).removeAlpha()),
-    face: await png(sharp(await encode(await lay(base, face.skin, drawSkin(rim, style), box)))),
+    face: await png(sharp(await encode(await lay(base, face.skin, drawSkin(style), box)))),
     lines: await png(blank(W, W).composite([{ input: lines, left: 0, top: 0 }, { input: whites, left: 0, top: W / 2 }])),
     eyes: await png(blank(W, 1024).composite([{ input: one, left: 0, top: 0 }, { input: two, left: 1024, top: 0 }])),
   };

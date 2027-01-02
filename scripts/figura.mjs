@@ -13,7 +13,7 @@ const { hypot, min, max, exp, abs, sign } = Math;
  */
 export function figure({ hips, thighs, lower = 1, calves, ankles, knees = 1, waist, bust, spread = 0, arm, sheet }) {
   const limb = arm ? reshapeArm(arm, sheet) : (p) => p;
-  const round = [[0.74, hips], [0.86, hips], [0.95, 1 + (hips - 1) * 0.45], [1.03, waist], [1.09, 1], [1.14, 1]];
+  const round = [[0.74, hips], [0.86, hips], [0.92, lerp(hips, waist, 0.26)], [0.98, lerp(hips, waist, 0.82)], [1.018, waist], [1.052, lerp(waist, 1, 0.34)], [1.09, 1], [1.14, 1]];
   // A drawn thigh stays full to its middle and comes down to the knee in one long line; the calf is full too, a third of the way under the knee.
   const leg = [[0.06, 1], [0.13, ankles], [0.21, 1 + (calves - 1) * 0.9], [0.30, calves], [0.37, calves], [0.44, 1 + (calves - 1) * 0.6], [0.51, 1.16 * knees], [0.565, 1.38 * lower], [0.62, 1.34 * lower], [0.68, 1.22 * lower], [0.74, thighs], [0.80, thighs]];
   const move = ([x, y, z]) => {
@@ -85,5 +85,7 @@ export function crown({ high, wide, size = 1, full: volume = 0, under = 1.480 })
 
 /** Where her breasts meet, on the picture of her skin (2048 wide): a soft shade that opens upwards, and a line that ends in a point. */
 export const cleavage = (shade, line) => `<filter id="between" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="7"/></filter>
+    <path d="M1004 308Q944 266 822 256Q939 251 1004 308ZM1044 308Q1104 266 1226 256Q1109 251 1044 308Z" fill="${shade}" fill-opacity=".74"/>
+    <path d="M1008 321Q1024 332 1040 321Q1024 340 1008 321Z" fill="${line}" fill-opacity=".48"/>
     <path d="M1024 376Q1012 450 988 512Q1010 560 1011 620H1037Q1038 560 1060 512Q1036 450 1024 376Z" fill="${shade}" fill-opacity=".62" filter="url(#between)"/>
     <path d="M1024 396Q1028 480 1027.500 620H1020.500Q1020 480 1024 396Z" fill="${line}" fill-opacity=".85"/>`;
