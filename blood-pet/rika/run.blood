@@ -111,6 +111,7 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         .Separator,
         .Toggle { id: "topmost", label: "Sempre no topo", on: s.always_on_top },
         .Toggle { id: "click_through", label: "Ignorar cliques", on: s.click_through },
+        .Toggle { id: "start_with_windows", label: "Iniciar com o Windows", on: s.start_with_windows },
         rika.tray.TrayItem.action("hide", if s.hidden { "Mostrar Rika" } else { "Ocultar Rika" }),
         rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
@@ -183,7 +184,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
         let state = rika.live.TrayState {
             mode,
             paused: s.pet.is_paused(), mic: (mode is .Connected) && (rika.audio.mic(w.voice) is .On), muted: rika.audio.muted(w.voice), eyes: rika.eyes.open(w.eyes), touches: s.touches, size: s.mode(),
-            hidden: s.hidden, always_on_top: s.always_on_top, click_through: s.click_through_locked,
+            hidden: s.hidden, always_on_top: s.always_on_top, click_through: s.click_through_locked, start_with_windows: s.start_with_windows,
             panel: if s.card.board is .Some(b) { b.panel.len() > 0 } else { false },
             characters: [(c.stem.clone(), c.name.clone()) for c in s.card.characters], character: s.card.character.clone(),
             outfits: [(o.id.clone(), o.label.clone()) for o in s.card.outfits], outfit: s.wardrobe.selected(),
@@ -341,12 +342,27 @@ fn set_click_through(mut s: rika.live.State, on: bool) needs { std.sys.Host } {
     rika.config.save_click_through(on)
 }
 
+fn set_start_with_windows(mut s: rika.live.State, on: bool) -> bool needs { std.sys.Host, rika.win32.Sys } {
+    if !s.headless && !s.test_instance {
+        if rika.win32.set_start_with_windows(on) is .Err(why) {
+            s.card.start_with_windows = s.start_with_windows
+            s.notice(why)
+            return false
+        }
+        rika.config.save_start_with_windows(on)
+    }
+    s.start_with_windows = on
+    s.card.start_with_windows = on
+    true
+}
+
 /// What he picked in the menu. Whether she goes.
 fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std.sys.Host, rika.All } {
     match id {
         "hide" => set_hidden(mut s, !s.hidden)
         "topmost" => set_always_on_top(mut s, !s.always_on_top)
         "click_through" => set_click_through(mut s, !s.click_through_locked)
+        "start_with_windows" => { let _ = set_start_with_windows(mut s, !s.start_with_windows) }
         "pause" => {
             let next = !s.pet.is_paused()
             s.pet.set_paused(next)
@@ -523,6 +539,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
     s.card.blood = s.pet.ice().blood
     s.card.always_on_top = s.always_on_top
     s.card.click_through = s.click_through_locked
+    s.card.start_with_windows = s.start_with_windows
     s.card.key_taken = rika.keys.taken(w.keys)
     s.card.key_seq = rika.keys.applied(w.keys)
     let hands = s.hands() is .Some(_)
@@ -616,6 +633,12 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
             }
             .SetAlwaysOnTop(on) => set_always_on_top(mut s, on)
             .SetClickThrough(on) => set_click_through(mut s, on)
+            .SetStartWithWindows(on) => {
+                if !set_start_with_windows(mut s, on) {
+                    sent = s.card.clone()
+                    card.show(s.card.clone())
+                }
+            }
             .Hide => set_hidden(mut s, true)
         }
     }

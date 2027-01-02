@@ -152,15 +152,18 @@ test "recording valid combo, reopening the chat, and confirming server changes" 
     // Restoring the default address goes through the same confirmation.
     s.data.always_on_top = false
     s.data.click_through = true
+    s.data.start_with_windows = true
     let reset_asked: Vec<rika.card.Ask> = []
     assert s.press_settings("settings-reset", mut reset_asked)
     assert s.data.talk_key == rika.config.DEFAULT_TALK_KEY
     assert s.data.always_on_top == rika.config.DEFAULT_ALWAYS_ON_TOP
     assert s.data.click_through == rika.config.DEFAULT_CLICK_THROUGH
+    assert s.data.start_with_windows == rika.config.DEFAULT_START_WITH_WINDOWS
     assert reset_asked == [
         .SetTalkKey(rika.config.DEFAULT_TALK_KEY),
         .SetAlwaysOnTop(rika.config.DEFAULT_ALWAYS_ON_TOP),
         .SetClickThrough(rika.config.DEFAULT_CLICK_THROUGH),
+        .SetStartWithWindows(rika.config.DEFAULT_START_WITH_WINDOWS),
         .SetCompanion(rika.config.DEFAULT_COMPANION, false),
     ]
     assert !s.change_server(net, rika.config.DEFAULT_COMPANION, false)
@@ -306,16 +309,18 @@ priv fn has_press(e: rika.ui.El, target: str) -> bool {
 
 test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide actions" {
     let s = rika.card.CardState {}
-    s.show(rika.card.CardData { mode: .Connected, always_on_top: true, click_through: false })
+    s.show(rika.card.CardData { mode: .Connected, always_on_top: true, click_through: false, start_with_windows: false })
     let _ = s.open_settings(false)
 
     let root = rika.card.view_of(s)
     assert has_text(root, "EXIBIÇÃO")
     assert has_text(root, "Sempre no topo")
     assert has_text(root, "Ignorar cliques")
+    assert has_text(root, "Iniciar com o Windows")
     assert has_text(root, "Ocultar Rika")
     assert has_press(root, "toggle-topmost")
     assert has_press(root, "toggle-click-through")
+    assert has_press(root, "toggle-start-with-windows")
     assert has_press(root, "hide-rika")
 
     let asked: Vec<rika.card.Ask> = []
@@ -323,14 +328,50 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
     assert !s.data.always_on_top
     assert s.press_settings("toggle-click-through", mut asked)
     assert s.data.click_through
+    assert s.press_settings("toggle-start-with-windows", mut asked)
+    assert s.data.start_with_windows
+    assert s.press_settings("toggle-start-with-windows", mut asked)
+    assert !s.data.start_with_windows
     assert s.press_settings("hide-rika", mut asked)
-    assert asked == [.SetAlwaysOnTop(false), .SetClickThrough(true), .Hide]
+    assert asked == [
+        .SetAlwaysOnTop(false),
+        .SetClickThrough(true),
+        .SetStartWithWindows(true),
+        .SetStartWithWindows(false),
+        .Hide,
+    ]
 }
 
-test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
-    let visible_menu = rika.run.tray_menu(rika.live.TrayState { hidden: false, always_on_top: true, click_through: false })
+test "config start_with_windows default, persistence, and unknown field preservation" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        assert rika.config.start_with_windows() == false
+
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"always_on_top\":false}")?
+        rika.config.save_start_with_windows(true)
+        assert rika.config.start_with_windows() == true
+        assert rika.config.always_on_top() == false
+        let raw_on = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw_on.contains("\"custom_flag\": true")
+        assert raw_on.contains("\"start_with_windows\": true")
+
+        rika.config.save_start_with_windows(false)
+        assert rika.config.start_with_windows() == false
+        let raw_off = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw_off.contains("\"custom_flag\": true")
+        assert raw_off.contains("\"start_with_windows\": false")
+    }
+}
+
+test "tray menu syncs hide/show label and topmost/click-through/start-with-windows checkmarks" {
+    let visible_menu = rika.run.tray_menu(rika.live.TrayState { hidden: false, always_on_top: true, click_through: false, start_with_windows: true })
     let saw_topmost = false
     let saw_click = false
+    let saw_autostart = false
     let saw_hide = false
     for item in visible_menu {
         match item {
@@ -344,6 +385,11 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
                 assert !on
                 saw_click = true
             }
+            .Toggle { id, label, on } if id == "start_with_windows" => {
+                assert label == "Iniciar com o Windows"
+                assert on
+                saw_autostart = true
+            }
             .Action { id, label, enabled } if id == "hide" => {
                 assert label == "Ocultar Rika"
                 assert enabled
@@ -352,16 +398,18 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
             _ => {}
         }
     }
-    assert saw_topmost && saw_click && saw_hide
+    assert saw_topmost && saw_click && saw_autostart && saw_hide
 
-    let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true })
+    let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true, start_with_windows: false })
     let saw_show = false
     let saw_topmost_off = false
     let saw_click_on = false
+    let saw_autostart_off = false
     for item in hidden_menu {
         match item {
             .Toggle { id, on, .. } if id == "topmost" => { assert !on; saw_topmost_off = true }
             .Toggle { id, on, .. } if id == "click_through" => { assert on; saw_click_on = true }
+            .Toggle { id, on, .. } if id == "start_with_windows" => { assert !on; saw_autostart_off = true }
             .Action { id, label, enabled } if id == "hide" => {
                 assert label == "Mostrar Rika"
                 assert enabled
@@ -370,5 +418,5 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
             _ => {}
         }
     }
-    assert saw_show && saw_topmost_off && saw_click_on
+    assert saw_show && saw_topmost_off && saw_click_on && saw_autostart_off
 }
