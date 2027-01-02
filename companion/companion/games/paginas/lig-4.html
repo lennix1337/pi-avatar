@@ -26,9 +26,11 @@
   :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   label { display: flex; gap: 8px; align-items: center; color: var(--fraco); font-size: 15px; }
   input { width: 18px; height: 18px; accent-color: var(--gelo-2); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
   .mesa { position: relative; padding-top: calc(var(--casa) * 1.05); }
   .tabuleiro { position: relative; display: grid; grid-template-columns: repeat(7, var(--casa)); padding: 12px; border-radius: 26px; background: linear-gradient(#3f7fc4, #22548f); box-shadow: inset 0 2px 0 #ffffff66, 0 26px 60px #02091a99; }
+  .tabuleiro [role="row"] { display: contents; }
   .casa { width: var(--casa); height: var(--casa); display: grid; place-items: center; }
   .casa::before { content: ""; grid-area: 1/1; width: 84%; height: 84%; border-radius: 50%; background: var(--noite); box-shadow: inset 0 5px 10px #000a, 0 1px 0 #ffffff40; }
   .casa .ficha { grid-area: 1/1; width: 84%; height: 84%; z-index: 1; }
@@ -49,12 +51,15 @@
   @keyframes procura { from { transform: translateX(calc(var(--casa) * 1)); } to { transform: translateX(calc(var(--casa) * 5)); } }
   .colunas { position: absolute; inset: 0 12px; display: grid; grid-template-columns: repeat(7, 1fr); z-index: 2; }
   .colunas button { background: none; border-radius: 18px; }
-  .sua .colunas button:not(:disabled):hover { background: #ffffff1a; }
-  .colunas button:disabled { cursor: default; }
+  .sua .colunas button:not([aria-disabled="true"]):hover { background: #ffffff1a; }
+  .colunas button[aria-disabled="true"] { cursor: default; }
   .numeros { display: grid; grid-template-columns: repeat(7, var(--casa)); padding: 8px 12px 0; text-align: center; color: var(--fraco); }
   .numeros .dela { color: #fff; font-weight: 700; }
   @media (max-width: 900px) { main { gap: 20px; } aside { width: 100%; max-width: 540px; gap: 14px; } #aviso { min-height: 2.8em; } }
-  @media (prefers-reduced-motion: reduce) { .cai, .ultima::before { animation: none; } }
+  .sem-animacao .cai, .sem-animacao .ultima::before, .sem-animacao .pensa .mao { animation: none; }
+  .sem-animacao .pensa .mao { transform: translateX(calc(var(--casa) * 3)); }
+  .sem-animacao .mao, .sem-animacao .placar div { transition: none; }
+
 </style>
 </head>
 <body>
@@ -63,22 +68,23 @@
     <h1>Lig 4</h1>
     <p id="aviso" role="status">Chamando a Rika…</p>
     <div class="placar">
-      <div id="p-rika"><span class="ficha rika"></span><span id="n-rika">Rika</span><b id="v-rika">0</b></div>
-      <div id="p-outro"><span class="ficha outro"></span><span id="n-outro">Você</span><b id="v-outro">0</b></div>
+      <div id="p-rika"><span class="ficha rika" aria-hidden="true"></span><span id="n-rika">Rika</span><span class="sr-only" id="vez-rika"></span><b id="v-rika">0</b></div>
+      <div id="p-outro"><span class="ficha outro" aria-hidden="true"></span><span id="n-outro">Você</span><span class="sr-only" id="vez-outro"></span><b id="v-outro">0</b></div>
     </div>
     <div class="modos">
-      <button id="contra">Jogar contra ela</button>
-      <button id="ver">Ver ela contra o PC</button>
+      <button type="button" id="contra" aria-pressed="true">Jogar contra ela</button>
+      <button type="button" id="ver" aria-pressed="false">Ver ela contra o PC</button>
       <label><input type="checkbox" id="esperto" checked> O PC joga bem</label>
+      <label><input type="checkbox" id="sem-animacao"> Reduzir animações</label>
     </div>
   </aside>
   <div>
     <div class="mesa" id="mesa">
-      <div class="mao" id="mao"><span class="ficha rika"></span></div>
-      <div class="tabuleiro" id="tabuleiro"></div>
+      <div class="mao" id="mao" aria-hidden="true"><span class="ficha rika"></span></div>
+      <div class="tabuleiro" id="tabuleiro" role="table" aria-label="Tabuleiro de Lig 4, 6 linhas por 7 colunas"></div>
       <div class="colunas" id="colunas"></div>
     </div>
-    <div class="numeros" id="numeros"></div>
+    <div class="numeros" id="numeros" aria-hidden="true"></div>
   </div>
 </main>
 <script>
@@ -174,24 +180,41 @@ function solta(c) {
 }
 
 // A tela
+const esc = (s) => String(s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 function desenha(linha) {
   const cor = (q) => (q === 'R' ? 'rika' : 'outro'), sua = !fim && vez === 'O' && modo === 'contra';
-  $('tabuleiro').innerHTML = [...Array(L).keys()].reverse().map((l) => [...Array(C).keys()].map((c) => {
+  const dono = (q) => (q === 'R' ? `ficha de ${nome}` : modo === 'ver' ? 'ficha do PC' : 'sua ficha');
+  $('tabuleiro').innerHTML = [...Array(L).keys()].reverse().map((l) => `<div role="row">${[...Array(C).keys()].map((c) => {
     const nova = ultima && ultima[0] === l && ultima[1] === c, q = mesa[l][c];
-    return `<div class="casa">${q ? `<span class="ficha ${cor(q)} ${nova ? 'cai ultima' : ''} ${linha?.some(([a, b]) => a === l && b === c) ? 'quatro' : ''}" style="--altura:${L - l}"></span>` : ''}</div>`;
-  }).join('')).join('');
+    const venceu = Boolean(linha?.some(([a, b]) => a === l && b === c));
+    const desc = `Linha ${L - l}, coluna ${c + 1}: ${q ? dono(q) : 'vazia'}${nova ? ', última jogada' : ''}${venceu ? ', sequência vencedora' : ''}`;
+    return `<div class="casa" role="cell" aria-label="${esc(desc)}">${q ? `<span class="ficha ${cor(q)} ${nova ? 'cai ultima' : ''} ${venceu ? 'quatro' : ''}" aria-hidden="true" style="--altura:${L - l}"></span>` : ''}</div>`;
+  }).join('')}</div>`).join('');
   $('mesa').className = `mesa ${fim ? 'acabou' : ''} ${!fim && vez === 'R' ? 'pensa' : ''} ${sua ? 'sua' : ''}`;
   $('numeros').innerHTML = [...Array(C).keys()].map((c) => `<span class="${ultima?.[1] === c ? 'dela' : ''}">${c + 1}</span>`).join('');
-  [...$('colunas').children].forEach((b, c) => { b.disabled = !sua || livre(c) < 0; });
-  $('p-rika').className = !fim && vez === 'R' ? 'vez' : ''; $('p-outro').className = !fim && vez === 'O' ? 'vez' : '';
+  [...$('colunas').children].forEach((b, c) => {
+    const cheia = livre(c) < 0, bloqueada = !sua || cheia;
+    b.setAttribute('aria-disabled', String(bloqueada));
+    b.setAttribute('aria-label', cheia ? `Coluna ${c + 1} (cheia)` : !sua ? `Coluna ${c + 1} (aguardando)` : `Coluna ${c + 1}`);
+  });
+  const vezRika = !fim && vez === 'R', vezOutro = !fim && vez === 'O';
+  $('p-rika').className = vezRika ? 'vez' : ''; $('p-outro').className = vezOutro ? 'vez' : '';
+  $('vez-rika').textContent = vezRika ? ' (vez atual)' : ''; $('vez-outro').textContent = vezOutro ? ' (vez atual)' : '';
   $('n-outro').textContent = modo === 'ver' ? 'PC' : 'Você'; $('v-rika').textContent = vitorias.R; $('v-outro').textContent = vitorias.O;
   $('contra').className = modo === 'contra' ? 'atual' : ''; $('ver').className = modo === 'ver' ? 'atual' : '';
+  $('contra').setAttribute('aria-pressed', String(modo === 'contra')); $('ver').setAttribute('aria-pressed', String(modo === 'ver'));
   $('contra').textContent = modo === 'contra' && partida ? 'Nova partida contra ela' : 'Jogar contra ela'; $('ver').textContent = modo === 'ver' ? 'Nova partida, ela contra o PC' : 'Ver ela contra o PC';
 }
-$('colunas').innerHTML = [...Array(C).keys()].map((c) => `<button aria-label="Coluna ${c + 1}" disabled></button>`).join('');
+$('colunas').innerHTML = [...Array(C).keys()].map((c) => `<button type="button" aria-label="Coluna ${c + 1}" aria-disabled="true"></button>`).join('');
 [...$('colunas').children].forEach((b, c) => { b.onclick = () => { if (!fim && vez === 'O' && modo === 'contra' && livre(c) >= 0) solta(c); }; });
 const troca = (m) => { if (m !== modo) vitorias.R = vitorias.O = 0; nova(m); };
 $('contra').onclick = () => troca('contra'); $('ver').onclick = () => troca('ver');
+const prefereSemAnimacao = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const aplicaAnimacao = (reduzir) => { $('sem-animacao').checked = reduzir; document.body.classList.toggle('sem-animacao', reduzir); };
+aplicaAnimacao(Boolean(prefereSemAnimacao?.matches));
+let escolhaManual = false;
+$('sem-animacao').onchange = (e) => { escolhaManual = true; aplicaAnimacao(e.target.checked); };
+prefereSemAnimacao?.addEventListener?.('change', (e) => { if (!escolhaManual) aplicaAnimacao(e.matches); });
 mesa = Array.from({ length: L }, () => Array(C).fill(null)); desenha(); conecta();
 </script>
 </body>

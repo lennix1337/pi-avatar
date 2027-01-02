@@ -14,12 +14,12 @@ const DESENHO = [0.8, 0.6], RIGIDEZ = [0.3, 0.08], SOLTURA = [0.03, 0.02], PRESS
 const PESO = 0.163, PUXA = 0.92, ROCA = 0.18;
 /** What ends above her chin tilts with her head, as her fringe does; only what goes this far below it, in metres, hangs by itself. */
 const PENDE = 0.15;
-/** Ao lado de cada osso das mechas de trás há um que chega depois, em segundos na raiz e na ponta: parado o cabelo é um só, em movimento se abre em fios. */
+/** Base delay at the root and tip, in seconds. Each loose layer has its own rate. */
 const DEPOIS = [0.03, 0.08];
 /** Grossura da manga larga no cotovelo, em metros. */
 const MANGA = 0.048;
-/** The short locks that lie on her skull and carry the long ones (as in `springs.blood`): how far each joint bends, how much of the breeze it takes, and the middle of her skull seen from her head. */
-const TOPO = { dobra: 0.30, vento: 0.22, cranio: new Vector3(0, 0.09, -0.005) }, noTopo = (o) => /^Hair_Top/.test(o?.name ?? '');
+/** The short locks that lie on her skull and carry the long ones (as in `springs.blood`): how far each joint bends, over her brows, at her temples and further back, where the temples begin and end around her head, how much of the breeze they take, and the middle of her skull seen from her head. */
+const TOPO = { dobra: [0.08, 0.10, 0.30], temporas: [1.0, 1.4], vento: 0.22, cranio: new Vector3(0, 0.09, -0.005) }, noTopo = (o) => /^Hair_Top/.test(o?.name ?? '');
 /** What holds a lock: past the locks on her skull it is her head. */
 const presa = (o) => { while (noTopo(o)) o = o.parent; return o; };
 const meio = new Vector3(), eixo = new Vector3(), mira = new Vector3(), ida = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m4 = new Matrix4(), um = new Vector3(1, 1, 1);
@@ -43,7 +43,7 @@ const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * si
  * `mover(t, quieto)` atualiza o vento; `soprar` empurra o que está perto de um ponto, em metros.
  */
 export function criarCabelo() {
-  let juntas = [], sopros = [], antes = 0, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map(), modos = new WeakMap(), pisou;
+  let juntas = [], sopros = [], antes = 0, breeze = false, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map(), modos = new WeakMap(), pisou;
   const daCabeca = new Quaternion(), dasCostas = new Quaternion(), cena = new Quaternion();
   /** Mangas largas como estão penduradas: cone do cotovelo ao meio da boca. */
   function medirMangas() {
@@ -63,14 +63,15 @@ export function criarCabelo() {
   /** A joint on her skull swings around it: it bends so far and no further, and never goes in. */
   function deitar(junta) {
     const longe = junta.child.getWorldPosition(new Vector3()).distanceTo(cabeca.localToWorld(ida.copy(TOPO.cranio))), passo = junta.update.bind(junta);
+    const repouso = cabeca.worldToLocal(junta.child.getWorldPosition(new Vector3())).sub(TOPO.cranio), volta = Math.abs(Math.atan2(repouso.x, repouso.z)), dobra = TOPO.dobra[volta < TOPO.temporas[0] ? 0 : volta < TOPO.temporas[1] ? 1 : 2];
     junta.update = (dt) => {
       passo(dt);
       m4.multiplyMatrices(junta.bone.parent.matrixWorld, junta._initialLocalMatrix); eixo.copy(junta._boneAxis).transformDirection(m4); mira.setFromMatrixPosition(junta.bone.matrixWorld);
       const vao = ida.copy(junta._currentTail).sub(mira).normalize(), torto = eixo.angleTo(vao), certo = new Vector3();
-      if (torto > TOPO.dobra) vao.copy(eixo).applyQuaternion(q.setFromAxisAngle(certo.crossVectors(eixo, vao).normalize(), TOPO.dobra));
+      if (torto > dobra) vao.copy(eixo).applyQuaternion(q.setFromAxisAngle(certo.crossVectors(eixo, vao).normalize(), dobra));
       certo.copy(vao).multiplyScalar(junta._worldSpaceBoneLength).add(mira);
       const centro = cabeca.localToWorld(eixo.copy(TOPO.cranio)), dentro = certo.distanceTo(centro) < longe; if (dentro) certo.sub(centro).setLength(longe).add(centro);
-      if (dentro || torto > TOPO.dobra) apontar(junta, certo);
+      if (dentro || torto > dobra) apontar(junta, certo);
     };
   }
   /** Quem é das mechas compridas passa a mirar na curva do desenho; as de trás se seguram umas nas outras e deitam nas costas dela. */
@@ -113,8 +114,12 @@ export function criarCabelo() {
           if (cai) { mira.setFromMatrixPosition(junta.bone.matrixWorld); const l = ida.subVectors(cai, mira).length(); e.acima.puxa.copy(ida).multiplyScalar((PUXA * (l - junta._worldSpaceBoneLength)) / max(l, 1e-6)); }
           if (mangas.length) { eixo.copy(junta._currentTail); foraDaManga(eixo); if (!eixo.equals(junta._currentTail)) apontar(junta, eixo); }
         };
-        const depois = junta.bone.children.find((o) => o.name.endsWith('_late'));
-        if (depois) { depois.matrixAutoUpdate = depois.matrixWorldAutoUpdate = false; e.depois = { osso: depois, rumo: null, fim: new Vector3(), atraso: misto(...DEPOIS, r) }; }
+        // Each sibling follows the same lane on the joint above, as in Springs.find_late.
+        e.followers = junta.bone.children.filter((o) => o.name.endsWith('_late')).map((osso, lane) => {
+          osso.matrixAutoUpdate = osso.matrixWorldAutoUpdate = false;
+          const atraso = misto(...DEPOIS, r) * (lane ? 0.25 + 0.22 * lane : 1);
+          return { osso, rumo: null, fim: new Vector3(), atraso, air: lane ? r * (0.013 + 0.005 * lane) : 0, phase: r * 1.9 + lane * 2.4 + mechas.length * 0.45 };
+        });
         return e;
       });
       // From the tip up: what pulls at each joint as it was drawn, and so what has to hold it there.
@@ -127,7 +132,8 @@ export function criarCabelo() {
         const perto = saias.map((j) => [j, onde(j)]).map(([j, p]) => [j, p, p.distanceTo(e.ponta)]).filter(([, , d]) => d < 0.22).sort((a, b) => a[2] - b[2]).slice(0, 2);
         e.sobre = perto.map(([j, p]) => { const fora = p.clone().setY(0).normalize(); return [j, max(0, e.ponta.clone().sub(p).dot(fora))]; });
       }
-      desenhadas.push(...elos); if (atras) mechas.push(elos); else if (elos[0].depois) tardias.push(elos.filter((e) => e.depois));
+      desenhadas.push(...elos); if (atras) mechas.push(elos);
+      elos[0].followers.forEach((_, lane) => tardias.push(elos.filter((e) => e.followers[lane]).map((e) => ({ junta: e.junta, depois: e.followers[lane] }))));
     }
     mechas.sort((a, b) => a[0].ponta.x - b[0].ponta.x);
     mechas.forEach((elos, i) => {
@@ -135,7 +141,6 @@ export function criarCabelo() {
         const outro = lado?.reduce((a, b) => (Math.abs(b.ponta.y - e.ponta.y) < Math.abs(a.ponta.y - e.ponta.y) ? b : a));
         if (outro && Math.abs(outro.ponta.y - e.ponta.y) < 0.06) e.lados.push([outro, outro.ponta.distanceTo(e.ponta), 0.55, 1.08 + 0.55 * ((n + 1) / elos.length) ** 3]);
       }
-      tardias.push(elos.filter((e) => e.depois));
     });
   }
   /** She walks and turns in the room, and what hangs from her goes with her most of the way. */
@@ -165,7 +170,9 @@ export function criarCabelo() {
       for (const { junta, depois: d } of elos) {
         const { bone } = junta; ida.setFromMatrixPosition(junta.child.matrixWorld.multiplyMatrices(bone.matrixWorld, junta.child.matrix)); mira.setFromMatrixPosition(bone.matrixWorld);
         const vao = ida.sub(mira).length(); ida.normalize();
-        d.rumo = d.rumo ? d.rumo.lerp(ida, 1 - exp(-dt / d.atraso)).normalize() : ida.clone();
+        const target = eixo.copy(ida);
+        if (breeze && d.air) target.x += d.air * sin(antes * 1.85 - d.phase);
+        d.rumo = d.rumo ? d.rumo.lerp(target, 1 - exp(-dt / d.atraso)).normalize() : ida.clone();
         if (mangas.length) { const guia = eixo.copy(ida), de = fim ?? mira, p = d.fim.copy(de).addScaledVector(d.rumo, vao); foraDaManga(p); d.rumo.copy(p).sub(de).normalize(); ida.copy(guia); }
         bone.getWorldQuaternion(q2).premultiply(q.setFromUnitVectors(ida, d.rumo));
         const de = fim ?? mira; d.osso.matrixWorld.compose(de, q2, um.setScalar(bone.matrixWorld.getMaxScaleOnAxis())); fim = d.fim.copy(de).addScaledVector(d.rumo, vao);
@@ -204,6 +211,7 @@ export function criarCabelo() {
       const dt = min(0.05, max(0, t - antes)); antes = t;
       for (const s of sopros) s.idade += dt;
       sopros = sopros.filter((s) => s.idade < SOPRO_S);
+      breeze = !quieto;
       const forte = quieto ? 0 : rajada(t);
       const deSopro = new Map(desenhadas.map((e) => [e.junta, e.sopro]));
       for (const { junta, v, m, ponta, atraso, peso, cabelo, topo } of juntas) {

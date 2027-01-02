@@ -204,21 +204,26 @@ async def test_instant_why_propagation_and_boolean_results():
     assert pet.sent[-1] == {"t": "trick", "name": "up", "id": 1}
     # Unknown ID must not overwrite _why or resolve the pending request.
     instant.done({"t": "did", "id": 999, "ok": False, "why": "outra personagem"})
-    assert instant._why == ""
 
     instant.done({"t": "did", "id": 1, "ok": False, "why": "sem janela"})
     # Duplicate ID must not overwrite _why.
     instant.done({"t": "did", "id": 1, "ok": False, "why": "outra personagem"})
 
     assert await trick_task == WHY_NOT["sem janela"]
-    assert instant._why == "sem janela"
+
+    # Concurrent replies retain their own reasons even when both arrive before either caller resumes.
+    first = asyncio.create_task(instant.trick("subir"))
+    second = asyncio.create_task(instant.trick("lua"))
+    await asyncio.sleep(0)
+    instant.done({"t": "did", "id": 2, "ok": False, "why": "sem janela"})
+    instant.done({"t": "did", "id": 3, "ok": False, "why": "agora não"})
+    assert await asyncio.gather(first, second) == [WHY_NOT["sem janela"], WHY_NOT["agora não"]]
 
     # ok=True returns None from trick() (no error phrase).
     ok_task = asyncio.create_task(instant.trick("lua"))
     await asyncio.sleep(0)
-    instant.done({"t": "did", "id": 2, "ok": True})
+    instant.done({"t": "did", "id": 4, "ok": True})
     assert await ok_task is None
-    assert instant._why == ""
 
     # Missing pet returns NO_BODY.
     no_pet_instant = Instant(make_server())

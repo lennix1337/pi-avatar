@@ -11,6 +11,7 @@ The previous one, in Rust, stays in the Git history up to #119 (`git show 15e054
 ```powershell
 pwsh blood-pet/scripts/preparar.ps1               # once: Blood goes to blood-pet/.blood
 pwsh blood-pet/scripts/compilar.ps1 -SoConferir   # types, in seconds
+pwsh blood-pet/scripts/compilar.ps1 -Testar       # Blood unit tests
 pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.exe
 .\blood-pet\target\pi-avatar.exe --snap foto.png --scene walk --scale 2   # image without opening a window
 ```
@@ -20,7 +21,7 @@ pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.e
 - Character, outfit, face or hair: read `docs/drawing.md` first. The art style is that of the *Re:Zero* anime. Put the result next to one of its character sheets. Pass the judge (`docs/judge.md`) before you show it to the owner.
 - Magic: a new shape in `rika/ice.blood` needs a Carmim version in `rika/blood.blood`. Give it another shape, not only another color. Look at both characters, on a dark and on a white background.
 - Performance: `blood-pet/scripts/medir.ps1`, with no game and no build running on the PC. A `rustc` alongside changes every timing.
-- Companion: `uv run pytest` in `companion/`, and `./companion/blood/conferir.sh` for the Blood brain and FFI static checks (`blood check`, `cargo check --locked`, and `clang -O2 -Wall -fsyntax-only` on Linux x86_64/arm64).
+- Companion: `uv run --locked --group voice-logic pytest tests voice-tests` in `companion/`, and `./companion/blood/conferir.sh` for the Blood brain and FFI static checks (`blood check`, `cargo check --locked`, and `clang -O2 -Wall -fsyntax-only` on Linux x86_64/arm64).
 - Web: `npm ci --ignore-scripts && npm run build` in `web/`, then `git diff --exit-code -- web/dist` from the repository root.
 
 ## Writing Blood here

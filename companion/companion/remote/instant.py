@@ -103,12 +103,11 @@ class Instant:
     def __init__(self, server):
         self.server = server
         self._rpc = PetRpc(server)
-        self._why = ""   # por que o último pedido não deu
 
     async def sound(self, arg: str) -> str | None:
         """Devolve a frase a dizer quando não deu certo."""
         what = parse(arg)
-        ok = await self._ask({"t": "sound", **what}, ANSWER_S) if what else None
+        ok, _ = await self._ask({"t": "sound", **what}, ANSWER_S) if what else (None, "")
         return None if ok else NOTHING_PLAYS if ok is False and arg.strip().lower() in MEDIA else NO_PET
 
     async def trick(self, arg: str) -> str | None:
@@ -116,8 +115,8 @@ class Instant:
         name = TRICKS.get(arg.strip().lower())
         if not name:
             return "[confused] Essa magia eu não conheço."
-        ok = await self._ask({"t": "trick", "name": name}, ANSWER_S)
-        return None if ok else WHY_NOT.get(self._why if ok is False else "", NO_BODY)
+        ok, why = await self._ask({"t": "trick", "name": name}, ANSWER_S)
+        return None if ok else WHY_NOT.get(why if ok is False else "", NO_BODY)
 
     async def window(self, arg: str) -> str | None:
         """A janela em que ele está. Devolve a frase a dizer quando não dá."""
@@ -134,35 +133,35 @@ class Instant:
         return await self._hand("page", what)
 
     async def _hand(self, kind: str, what: str) -> str | None:
-        ok = await self._ask({"t": kind, "do": what}, ANSWER_S)
-        return None if ok else WINDOW_NOT.get(self._why if ok is False else "", NO_BODY)
+        ok, why = await self._ask({"t": kind, "do": what}, ANSWER_S)
+        return None if ok else WINDOW_NOT.get(why if ok is False else "", NO_BODY)
 
     async def size(self, arg: str) -> str | None:
         """O tamanho dela. Devolve a frase a dizer quando não dá."""
         what = SIZE.get(arg.strip().lower())
         if not what:
             return "[confused] Pequena, média ou grande?"
-        ok = await self._ask({"t": "size", "do": what}, ANSWER_S)
-        return None if ok else SIZE_NOT.get(self._why if ok is False else "", NO_BODY)
+        ok, why = await self._ask({"t": "size", "do": what}, ANSWER_S)
+        return None if ok else SIZE_NOT.get(why if ok is False else "", NO_BODY)
 
     async def file(self, arg: str) -> str | None:
         """O que fazer com o arquivo que ele deixou nos braços dela. Devolve a frase a dizer quando não dá."""
         errand = ERRANDS.get(arg.strip().lower())
         if not errand:
             return "[confused] Quer que eu abra, mostre na pasta ou devolva?"
-        ok = await self._ask({"t": "file", "do": errand}, OPEN_S)
-        return None if ok else NOT_DONE.get(self._why, "[sad] Não consegui mexer nele agora.") if ok is False else NO_BODY
+        ok, why = await self._ask({"t": "file", "do": errand}, OPEN_S)
+        return None if ok else NOT_DONE.get(why, "[sad] Não consegui mexer nele agora.") if ok is False else NO_BODY
 
     async def open(self, name: str, his: str) -> bool:
         """Um programa instalado ou um site; `False` quando não achou, e aí é com as mãos."""
         site = site_he_named(name, his)
-        return bool(await self._ask({"t": "launch", **({"site": site} if site else {"program": name.strip()[:60]})}, OPEN_S))
+        ok, _ = await self._ask({"t": "launch", **({"site": site} if site else {"program": name.strip()[:60]})}, OPEN_S)
+        return bool(ok)
 
-    async def _ask(self, msg: dict, seconds: float) -> bool | None:
+    async def _ask(self, msg: dict, seconds: float) -> tuple[bool | None, str]:
         """`None` quando o pet não está ou não respondeu."""
         reply = await self._rpc.ask(msg, seconds)
-        return None if reply is None else reply.get("ok") is True
+        return (None, "") if reply is None else (reply.get("ok") is True, str(reply.get("why") or ""))
 
     def done(self, msg: dict) -> None:
-        if self._rpc.resolve(msg):
-            self._why = str(msg.get("why") or "")
+        self._rpc.resolve(msg)

@@ -10,6 +10,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .app import FILLERS, Companion
 from .brain import persona
@@ -59,6 +60,22 @@ def create_voice(cfg: Config, text: bool = False, instant: bool = False) -> Voic
     return module.create_voice(cfg.voice)
 
 
+# As portas do painel, as mesmas de `DESTE_PAINEL` em web/src/rika.js: só as telas dele o painel abre.
+PANEL_PORTS = (8723, 8725)
+
+
+def open_url_on(server, url: str) -> None:
+    """O pet abre no navegador do PC. Uma tela do painel abre no painel que ele olha; sem pet, no corpo que houver."""
+    home = server.home if server.home in server.bodies else None
+    pet = max((b for b in server.bodies if b.kind == "pet"), key=lambda b: b.used_at, default=None)
+    if home and home.kind == "painel" and urlsplit(url).port in PANEL_PORTS:
+        target = home
+    else:
+        target = pet or home or server.last_used
+    if target:
+        target.send_json({"t": "open", "url": url})
+
+
 def create_remote(cfg: Config):
     from .brain.avisos import Avisos
     from .games import Games
@@ -88,9 +105,7 @@ def create_remote(cfg: Config):
     work.who = lambda: look.read_text(encoding="utf-8").strip() if look.exists() else "neve"
 
     def open_url(url: str) -> None:
-        # Só o pet abre endereços; o painel ignora `open`, mesmo sendo o último em que ele mexeu.
-        if pet := max((b for b in server.bodies if b.kind == "pet"), key=lambda b: b.used_at, default=None):
-            pet.send_json({"t": "open", "url": url})
+        open_url_on(server, url)
 
     work.open_url = open_url
     work.instant = Instant(server)

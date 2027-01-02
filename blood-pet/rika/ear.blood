@@ -157,44 +157,88 @@ priv fn Ear.words(e: Ear) -> str {
     if e.word is .Some(w) { w.0.clone() } else { "" }
 }
 
-/// In the colours: this window does not draw a see-through group.
+/// Whole-overlay fade opacity for `Ear.bubble`, applied on the GPU.
+pub fn Ear.bubble_opacity(e: Ear) -> f32 { e.shown }
+
+/// Compact dirty-tracking key for `Ear.bubble`, excluding whole-overlay fade opacity (`e.shown`).
+@derive(Eq)
+pub struct BubbleKey {
+    words: str
+    hears: bool
+    thinks: bool
+    k: f32
+    levels: Option<[f32; 7]>
+    dot_clock: f32
+    open_bar: Option<f32>
+}
+
+pub fn Ear.bubble_key(e: Ear, k: f32) -> Option<BubbleKey> {
+    let words = e.words()
+    if words.len() == 0 { return .None }
+    let (hears, thinks) = (e.hears(), words == "Pensando")
+    let pop: f32 = if e.called is .Some(t) { 1.0 + 0.30 * std.f32.exp(-t * 7.0) * std.f32.cos(t * 13.0) } else { 1.0 }
+    let has_bars = hears || (e.state is .Open) && !thinks
+    let levels = if has_bars { Option<[f32; 7]>.Some(e.levels) } else { Option<[f32; 7]>.None }
+    let dot_clock = if !has_bars && thinks { e.clock } else { 0.0f32 }
+    let open_bar = if (e.state is .Open) && !thinks {
+        if e.open is .Some(left) { Option<f32>.Some(std.f32.min(left / 8.0, 1.0)) } else { Option<f32>.None }
+    } else { Option<f32>.None }
+    .Some(BubbleKey { words, hears, thinks, k: k * pop, levels, dot_clock, open_bar })
+}
+
+/// Compact dirty-tracking key for `Ear.mark`.
+@derive(Copy, Eq)
+pub struct MarkKey {
+    state: Hearing
+    k: f32
+    level: f32
+    ring: f32
+}
+
+pub fn Ear.mark_key(e: Ear, k: f32) -> Option<MarkKey> {
+    if e.state is .Closed { return .None }
+    let level = if e.state is .Waiting | .Hears { e.level } else { 0.0f32 }
+    let ring = if e.called is .Some(t) { std.f32.min(t / 0.55, 1.0) } else { 1.0f32 }
+    .Some(MarkKey { state: e.state, k, level, ring })
+}
+
 priv fn seen(c: rika.Color, k: f32) -> rika.Color { c.alpha(c.a * k) }
 
-/// In the place of her speech, `k` times its small size.
+/// In the place of her speech, `k` times its small size. Whole-overlay fade (`e.shown`) is applied on the GPU.
 pub fn Ear.bubble(e: Ear, k: f32) -> Option<rika.ui.El> {
     let words = e.words()
     if words.len() == 0 { return .None }
-    let (hears, thinks, a) = (e.hears(), words == "Pensando", e.shown)
+    let (hears, thinks) = (e.hears(), words == "Pensando")
     // It jumps when he calls her, and while she hears him it is full of her color: no other word of hers looks like that.
     let pop: f32 = if e.called is .Some(t) { 1.0 + 0.30 * std.f32.exp(-t * 7.0) * std.f32.cos(t * 13.0) } else { 1.0 }
     let k = k * pop
     let (back, front) = if hears { (rika.theme.ACCENT, rika.theme.BACK) } else { (rika.theme.BACK, rika.theme.ACCENT) }
     let ink = if words == "Seu microfone está sem som" { rika.theme.WARN } else { rika.theme.ACCENT }
-    let pill = rika.ui.row().center().apart(7.0 * k).px(10.0 * k).py(5.0 * k).radius(3.0 * k).filled(seen(back, a)).border(1.2 * k, seen(ink, 0.8 * a))
-        .shadow(2.0, 8.0, seen(rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 }, a))
+    let pill = rika.ui.row().center().apart(7.0 * k).px(10.0 * k).py(5.0 * k).radius(3.0 * k).filled(back).border(1.2 * k, seen(ink, 0.8))
+        .shadow(2.0, 8.0, rika.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.16 })
     if hears || (e.state is .Open) && !thinks {
         let bars = rika.ui.row().items_center().apart(2.0 * k).high(14.0 * k)
         for i in 0..BARS {
             // The newest in the middle, going outwards.
             let far = if i > BARS / 2 { i - BARS / 2 } else { BARS / 2 - i }
             let v = e.levels[BARS - 1 - far] * (1.0 - 0.13 * far.to_f32())
-            bars = bars.child(rika.ui.el().size(2.6 * k, (3.0 + 11.0 * v) * k).radius(1.3 * k).filled(seen(front, a)))
+            bars = bars.child(rika.ui.el().size(2.6 * k, (3.0 + 11.0 * v) * k).radius(1.3 * k).filled(front))
         }
         pill = pill.child(bars)
     } else if thinks {
         let dots = rika.ui.row().items_center().apart(3.0 * k).high(14.0 * k)
         for i in 0..3 {
             let up = std.f32.max(rika.sin(e.clock * 5.5 - i.to_f32() * 0.9), 0.0)
-            dots = dots.child(rika.ui.el().size(4.4 * k, 4.4 * k).radius(2.2 * k).filled(seen(rika.theme.ACCENT, (0.35 + 0.65 * up) * a)))
+            dots = dots.child(rika.ui.el().size(4.4 * k, 4.4 * k).radius(2.2 * k).filled(seen(rika.theme.ACCENT, 0.35 + 0.65 * up)))
         }
         pill = pill.child(dots)
     }
-    let says = rika.ui.col().items_center().apart(2.0 * k).child(rika.ui.text(words).style(rika.ui.TextStyle { size: 11.5 * k, weight: 600.0 }).color(seen(if hears { rika.theme.BACK } else { rika.theme.INK }, a)))
+    let says = rika.ui.col().items_center().apart(2.0 * k).child(rika.ui.text(words).style(rika.ui.TextStyle { size: 11.5 * k, weight: 600.0 }).color(if hears { rika.theme.BACK } else { rika.theme.INK }))
     if (e.state is .Open) && !thinks {
         if e.open is .Some(left) {
             // What is left of the time to go on.
-            says = says.child(rika.ui.el().size(52.0 * k, 2.0 * k).radius(k).filled(seen(rika.theme.ACCENT, 0.18 * a))
-                .child(rika.ui.el().size(52.0 * k * std.f32.min(left / 8.0, 1.0), 2.0 * k).radius(k).filled(seen(rika.theme.ACCENT, a))))
+            says = says.child(rika.ui.el().size(52.0 * k, 2.0 * k).radius(k).filled(seen(rika.theme.ACCENT, 0.18))
+                .child(rika.ui.el().size(52.0 * k * std.f32.min(left / 8.0, 1.0), 2.0 * k).radius(k).filled(rika.theme.ACCENT)))
         }
     }
     .Some(pill.child(says))

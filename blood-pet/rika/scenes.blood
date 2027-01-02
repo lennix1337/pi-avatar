@@ -224,7 +224,7 @@ const TRACED: [str; 8] = ["leftFoot", "leftToes", "rightFoot", "rightToes", "hip
 fn Trace.frame(mut t: Trace, mut s: rika.live.State, w: rika.live.Wires, i: u64) -> (rika.poses.EvaluatedPose, rika.V3) {
     let pose = s.evaluate_frame_pose(w.lib)
     let drift = s.take_drift()
-    t.model.evaluate_live_frame(pose, FRAME, drift, mut t.rig)
+    t.model.evaluate_live_frame(pose, s.film_dt, drift, mut t.rig)
     let nothing: Vec<rika.props.PropVertex> = []
     rika.play.draw_with_her(mut s, { b => t.model.bone_frame(t.rig, b) }, mut nothing)
     s.crew.feel({ b => t.model.bone_frame(t.rig, b) })
@@ -277,7 +277,8 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
     let path = env("RIKA_TRACE")
     let trace: Vec<Trace> = []
     if path.len() > 0 || (story == "lines" && needs_bones) { if move rika.run.first_character(s.root, s.blender.all, w.lib) is .Some(found) { let (_, model, _) = move found; trace.push(Trace { model, rig: rika.vrm.RigFrame {}, lines: "", path }) } }
-    let hz = (std.num.parse_f64(env("RIKA_HZ")) ?? 60.0).to_f32()
+    let hz = std.f32.clamp((std.num.parse_f64(env("RIKA_HZ")) ?? 60.0).to_f32(), 1.0, 240.0)
+    s.film_dt = 1.0 / hz
     let done: f32 = -1.0
     let pressed = false
     let hand_was: (f32, f32) = (0.0, 0.0)
@@ -475,9 +476,22 @@ fn film(mut s: rika.live.State, w: rika.live.Wires, story: str, seconds: f32) ne
             "poke" => { if i == 30 { s.touch(w.lib, "poke_head") } }
             "double" => { if i == 30 { s.touch(w.lib, "poke_double") } }
             "drag" => {
-                if i == 30 { s.pet.start_drag(x, y - 100.0 * grown) } else if i > 30 && i <= 150 { s.pet.move_drag(x - (i - 30).to_f32(), y - 100.0 * grown - (i - 30).to_f32() * 1.5) } else if i == 151 {
-                    let none: Vec<rika.pet_state.WindowCandidate> = []
-                    s.pet.end_drag_with_candidates(none)
+                // At 30 Hz the clock jumps from tick 150 to 152. Cross the
+                // release time instead of waiting for a particular tick.
+                let previous = (frame.to_f32() - 1.0) * 60.0 / hz + 0.01
+                let grip = y - 100.0 * grown
+                if i >= 30 && previous < 30.0 {
+                    s.drag_active = true
+                    if s.is_big() { s.stream.grab(x.to_i32(), grip.to_i32(), s.view.frame) } else { s.pet.start_drag(x, grip) }
+                }
+                if i > 30 && previous < 150.0 {
+                    let travel = std.f32.min((i - 30).to_f32(), 120.0)
+                    let (px, py) = (x - travel, grip - travel * 1.5)
+                    if s.is_big() { s.stream.drag(px.to_i32(), py.to_i32()) } else { s.pet.move_drag(px, py) }
+                }
+                if i > 150 && previous < 151.0 {
+                    s.drag_active = false
+                    if s.is_big() { s.stream.drop(s.screen) } else { s.pet.end_drag_with_candidates([]) }
                 }
             }
             _ => {}

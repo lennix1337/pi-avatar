@@ -1040,7 +1040,7 @@ pub fn Solid.in_hand(s: Solid, p: rika.V3) -> f32 {
 }
 
 /// The nearest point to `p` on an arm, from the shoulder to the end of its middle finger, and on which of its four pieces and how far along it.
-priv fn Solid.on_arm(s: Solid, side: u64, p: rika.V3) -> (rika.V3, u64, f32) {
+pub fn Solid.on_arm(s: Solid, side: u64, p: rika.V3) -> (rika.V3, u64, f32) {
     let j = s.arms[side]
     let (best, far) = ((j[0], 0u64, 0.0f32), std.f32.MAX)
     for k in 0..4u64 {
