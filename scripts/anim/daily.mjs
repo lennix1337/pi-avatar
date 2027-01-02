@@ -36,7 +36,7 @@ const flung = (x = 0.36, y = 0.12, z = 0.1) => hand("chest", [x, y, z], [0.9, 0.
 const before = hand("hips", [0.15, 0.05, 0.225], [-0.2, -0.35, 1], [-0.7, -0.6, 0], [0.85, -0.2, -0.7]), beside = hand("hips", [0.24, 0.0, 0.03], [0.1, -1, 0.2], [-0.9, 0, -0.3], [0.8, 0, -0.9]);
 const cradle = hand("chest", [-0.035, -0.135, 0.165], [-1, 0.12, 0.05], [0, 0.9, -0.45], [0.8, -0.7, -0.1]);
 /** Arms folded in a cross under the bust: the left hand is tucked under the right arm, and the right one lies open round the left upper arm. */
-export const under = hand("chest", [-0.075, -0.13, 0.03], [-0.7, 0.0, -0.7], [0.55, 0.2, -0.8], [1, -0.8, 0.0]), over = hand("chest", [-0.09, -0.085, 0.165], [-0.8, 0.25, -0.54], [-0.5, -0.3, -0.81], [1.1, -0.5, 0.6]);
+export const under = hand("chest", [-0.001, -0.072, 0.095], [-0.545, 0.018, -0.138], [0.723, -0.607, -1.825], [1.386, -0.646, 0.544]), over = hand("chest", [0.012, -0.008, 0.234], [-1.908, -0.31, -0.412], [-3.681, -0.251, -3.034], [1.218, -0.272, 0.301]);
 
 const idle = (emotions, weight, make, more = {}) => ({ kind: "idle", emotions, weight, in: 0.5, out: 0.6, make, ...more });
 const talk = (emotions, weight, make, more = {}) => ({ kind: "talk", loop: true, emotions, weight, in: 0.5, out: 0.6, make, ...more });

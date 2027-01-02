@@ -596,11 +596,15 @@ pub fn VrmModel.cloth_in_cloth(m: VrmModel, world: [rika.M4], mut skins: Vec<Vec
     out
 }
 
-/// What can pass through what, as `touching` counts it: each of `TOUCH_FROM` into each of `TOUCH_TO`.
-pub const TOUCH_FROM: [str; 4] = ["braço", "antebraço", "mão", "saia"]
-pub const TOUCH_TO: [str; 6] = ["busto", "tronco", "quadril", "coxa", "canela", "saia"]
-pub const TOUCHES: u64 = 24
+/// What can pass through what, as `touching` counts it: each of `TOUCH_FROM` into each of `TOUCH_TO`. An arm is what moves with its bones, skin
+/// and the tight sleeve on it; what of a sleeve swings on its own is apart, and so is what swings on her trunk.
+pub const TOUCH_FROM: [str; 6] = ["braço", "antebraço", "mão", "saia", "manga do braço", "manga do antebraço"]
+pub const TOUCH_TO: [str; 7] = ["busto", "tronco", "quadril", "coxa", "canela", "saia", "pano solto"]
+pub const TOUCHES: u64 = 42
 const NOTHING: u8 = 255
+/// The side of a box of the search, in metres of her file, and how many boxes away a surface is still found: deeper than her trunk is thick.
+const BOX: f32 = 0.06
+const AWAY: u64 = 3
 
 /// What each vertex is when two things of her meet, as what goes in and as what is gone into; and each vertex as the card gets it.
 pub struct Marks { pub goes: Vec<Vec<u8>> = [], pub into: Vec<Vec<u8>> = [], pub drawn: Vec<Vec<VrmVertex>> = [] }
@@ -609,6 +613,8 @@ pub fn VrmModel.marks(m: VrmModel) -> Marks {
     let out = Marks {}
     let kinds = m.cloth_of()
     let rest = m.body.rest
+    let swings: Vec<bool> = Vec.filled(m.nodes.len(), false)
+    for j in m.hair.joints { swings[j.node.to_u64()] = true }
     // 3 her thigh, 4 her shin and foot.
     let legs: Vec<u8> = Vec.filled(m.nodes.len(), 0)
     for i in m.topo_order {
@@ -635,8 +641,11 @@ pub fn VrmModel.marks(m: VrmModel) -> Marks {
                 if kind == ARM_CLOTH || kind == ARM_CLOTH + 1 || kind >= HAND_SKIN {
                     let arm = if v.position[0] > 0.0 { LEFT_ARM } else { RIGHT_ARM }
                     // Around her shoulder it is sewn on.
-                    if rika.v3(v.position[0], v.position[1], v.position[2]).far(rest[arm]) > SEWN { from = if kind >= HAND_SKIN || x > rest[arm + 2].x.abs() { 2u8 } else if x > rest[arm + 1].x.abs() { 1u8 } else { 0u8 } }
-                } else if kind == SKIRT_CLOTH { from = 3; to = 5 } else if legs[node] != 0 { to = legs[node] } else {
+                    if rika.v3(v.position[0], v.position[1], v.position[2]).far(rest[arm]) > SEWN {
+                        from = if kind >= HAND_SKIN || x > rest[arm + 2].x.abs() { 2u8 } else if x > rest[arm + 1].x.abs() { 1u8 } else { 0u8 }
+                        if from != 2 && swings[node] { from += 4 }
+                    }
+                } else if kind == SKIRT_CLOTH { from = 3; to = 5 } else if swings[node] { to = 6 } else if legs[node] != 0 { to = legs[node] } else {
                     let bust = (x - 0.065).abs() < 0.065 && (v.position[1] - rest[CHEST].y - 0.092).abs() < 0.065 && v.position[2] > rest[CHEST].z + 0.05
                     to = if v.position[1] < rest[HIPS].y + 0.02 { 2u8 } else if bust { 0u8 } else { 1u8 }
                 }
@@ -680,16 +689,17 @@ priv fn nearest_on(line: [rika.V3; 5], p: rika.V3) -> rika.V3 {
     best
 }
 
-/// The box of 6 cm that a place is in, of those around her, with her hips at a metre up.
+/// The box that a place is in, of those around her, with her hips at a metre up.
 priv fn touched(p: rika.V3) -> Option<(u64, u64, u64)> {
-    let (x, y, z) = (p.x / 0.06 + 15.0, p.y / 0.06, p.z / 0.06 + 15.0)
-    if x < 1.0 || y < 1.0 || z < 1.0 || x >= 29.0 || y >= 35.0 || z >= 29.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
+    let (x, y, z) = (p.x / BOX + 15.0, p.y / BOX, p.z / BOX + 15.0)
+    if x < 0.0 || y < 0.0 || z < 0.0 || x >= 30.0 || y >= 36.0 || z >= 30.0 { .None } else { .Some((x.to_u64(), y.to_u64(), z.to_u64())) }
 }
 
 /// How deep, in metres of her file, each pair of `TOUCH_FROM` and `TOUCH_TO` is this frame, from vertex to surface as both are drawn, and at how
-/// many points past what she gives. A skirt is looked for in her legs only: `lapped` says that the card lays it on her lap, which is not done
-/// here. Slow; only for the checks.
-pub fn VrmModel.touching(m: VrmModel, marks: Marks, world: [rika.M4], mut skins: Vec<Vec<f32>>, under: [f32], lapped: bool) -> [(f32, u32); 24] {
+/// many points past what she gives. Her body, her skirt and what else swings are each looked for on their own, so that a loose piece never hides
+/// what is behind it. A skirt is looked for in her legs only, and `lapped` says that the card lays it on her lap, which is not done here: then
+/// nothing is measured against it. Slow; only for the checks.
+pub fn VrmModel.touching(m: VrmModel, marks: Marks, world: [rika.M4], mut skins: Vec<Vec<f32>>, under: [f32], lapped: bool) -> [(f32, u32); 42] {
     m.skin_from_world(world, mut skins)
     let middle = world[m.bones[HIPS].node.to_u64()].at().sub(rika.v3(0.0, m.fit.0, 0.0))
     // Down the middle of her trunk, of each leg, and of her skirt.
@@ -724,7 +734,7 @@ pub fn VrmModel.touching(m: VrmModel, marks: Marks, world: [rika.M4], mut skins:
             for i in 0..3u64 { tip.position[i] += v.normal[i] * 0.01 }
             let normal = placed(tip, skin).sub(still).unit()
             // Only the outside of a surface is something to be in: a lining and the back of a frill face in.
-            let line: u64 = if to == 5 { 3u64 } else if to >= 3 { if marks.drawn[part][n].position[0] > 0.0 { 1u64 } else { 2u64 } } else { 0u64 }
+            let line: u64 = if to == 5 { 3u64 } else if to == 3 || to == 4 { if marks.drawn[part][n].position[0] > 0.0 { 1u64 } else { 2u64 } } else { 0u64 }
             if normal.dot(p.sub(nearest_on(bones[line], p))) < 0.0 { continue }
             let .Some(c) = touched(at) else { continue }
             let i = c.0 + side * (c.2 + side * c.1)
@@ -733,29 +743,48 @@ pub fn VrmModel.touching(m: VrmModel, marks: Marks, world: [rika.M4], mut skins:
             cloth.push((at, normal, to))
         }
     }
-    let out: [(f32, u32); 24] = [(0.0, 0); 24]
+    let out: [(f32, u32); 42] = [(0.0, 0); 42]
+    let most = BOX * AWAY.to_f32()
     for probe in probes {
         let (p, from) = probe
         let .Some(c) = touched(p) else { continue }
-        // The one surface that is nearest: under the face of it, and not off the edge of an open one.
-        let (near, deep, into) = (0.06f32, 0.0f32, 0u64)
-        for i in 0..27u64 {
-            let k = first[c.0 + i % 3 - 1 + side * (c.2 + i / 3 % 3 - 1 + side * (c.1 + i / 9 - 1))]
-            while k != rika.NONE {
-                let q = cloth[k.to_u64()]
-                let far = q.0.far(p)
-                if far < near && (from != 3 || q.2 == 3 || q.2 == 4) {
-                    near = far
-                    into = q.2.to_u64()
-                    let under = q.0.sub(p).dot(q.1)
-                    deep = if under > 0.6 * far { under } else { 0.0 }
+        // Of her body, her skirt and what else swings: the one surface that is nearest, under the face of it and not off the edge of an open one.
+        let near: [f32; 3] = [most; 3]
+        let deep: [f32; 3] = [0.0; 3]
+        let into: [u64; 3] = [0; 3]
+        for ring in 0..AWAY + 1 {
+            for y in 0..ring * 2 + 1 {
+                for z in 0..ring * 2 + 1 {
+                    for x in 0..ring * 2 + 1 {
+                        // Only the shell of this ring; the ones inside it were looked in already.
+                        if x != 0 && x != ring * 2 && y != 0 && y != ring * 2 && z != 0 && z != ring * 2 { continue }
+                        if c.0 + x < ring || c.1 + y < ring || c.2 + z < ring { continue }
+                        let (i, j, l) = (c.0 + x - ring, c.1 + y - ring, c.2 + z - ring)
+                        if i >= side || j >= tall || l >= side { continue }
+                        let k = first[i + side * (l + side * j)]
+                        while k != rika.NONE {
+                            let q = cloth[k.to_u64()]
+                            let far = q.0.far(p)
+                            let what: u64 = if q.2 < 5 { 0 } else { (q.2 - 4).to_u64() }
+                            if far < near[what] && (from != 3 || q.2 == 3 || q.2 == 4) {
+                                near[what] = far
+                                into[what] = q.2.to_u64()
+                                let under = q.0.sub(p).dot(q.1)
+                                deep[what] = if under > 0.6 * far { under } else { 0.0 }
+                            }
+                            k = next[k.to_u64()]
+                        }
+                    }
                 }
-                k = next[k.to_u64()]
             }
+            // What is nearer than the boxes looked in so far is found; her skirt and loose pieces are thin and need no further.
+            if ring >= 2 && near[0] <= BOX * ring.to_f32() { break }
         }
-        if deep <= 0.0 || (from == 3 && lapped) { continue }
-        let i = from.to_u64() * 6 + into
-        out[i] = (std.f32.max(out[i].0, deep), out[i].1 + if deep > rika.body.GIVES { 1u32 } else { 0u32 })
+        for what in 0..3u64 {
+            if deep[what] <= 0.0 || (what == 1 && lapped) { continue }
+            let i = from.to_u64() * 7 + into[what]
+            out[i] = (std.f32.max(out[i].0, deep[what]), out[i].1 + if deep[what] > rika.body.GIVES { 1u32 } else { 0u32 })
+        }
     }
     out
 }

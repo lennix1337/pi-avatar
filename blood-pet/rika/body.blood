@@ -34,6 +34,9 @@ pub const GIVES: f32 = 0.008
 /// Her bust is round before each half of her chest, this far around; and it gives so much to an arm before the arm has to give way, in metres.
 const BUST_ROUND: f32 = 0.052
 const BUST_GIVES: f32 = 0.012
+/// How thick her upper arm counts against her trunk, in metres, and how far her elbow goes round for it at the most, in radians.
+const ABOVE: f32 = 0.028
+const ELBOW_OUT: f32 = 1.5
 
 /// Her head is as far from its middle as it was measured, so many ways around and so many from its top down.
 const AROUND: u64 = 16
@@ -507,7 +510,7 @@ const YIELDS: f32 = 0.05
 /// How far each hand and elbow is kept from where the clip wants them, in her chest's space.
 @derive(Copy)
 pub struct Yield {
-    hand: [rika.V3; 2] = [rika.ZERO; 2], elbow: [rika.V3; 2] = [rika.ZERO; 2], nod: rika.V3 = rika.ZERO, fresh: bool = true, over: f32 = 0.0
+    hand: [rika.V3; 2] = [rika.ZERO; 2], elbow: [rika.V3; 2] = [rika.ZERO; 2], swivel: [f32; 2] = [0.0; 2], nod: rika.V3 = rika.ZERO, fresh: bool = true, over: f32 = 0.0
     /// How far each arm is on its way to the ledge and whether it goes there, where its wrist and its elbow are on it and where they were
     /// before she changed how she leans, how long she has been this way and which way it is.
     rests: [f32; 2] = [0.0; 2], idle: [bool; 2] = [false; 2], wrist: [rika.V3; 2] = [rika.ZERO; 2], joint: [rika.V3; 2] = [rika.ZERO; 2]
@@ -810,6 +813,39 @@ priv fn Shape.lying(b: Shape, a: Arm, side: u64, mut y: Yield, dt: f32, top: (f3
     b.bend(from, side, a.wrist.lerp(y.wrist[side].add(rika.v3(plays.x, std.f32.max(plays.y, 0.0), plays.z)), w), a.elbow.lerp(y.joint[side], w), 0.0)
 }
 
+/// How deep her upper arm is in what she wears on her trunk, her bust with it: what she wears as it was measured all around her.
+priv fn Shape.above_in(b: Shape, c: Core, a: Arm) -> f32 {
+    let on = Solid { shape: b, at: c.at, turns: c.turns, is_there: true }
+    let deep: f32 = 0.0
+    for k in 0..4u64 { deep = std.f32.max(deep, on.in_clothes(a.shoulder.lerp(a.elbow, 0.45 + 0.15 * k.to_f32()), ABOVE).0) }
+    deep
+}
+
+/// The same arm with its elbow turned by `angle` about the line from her shoulder to her wrist: her hand stays where it was.
+priv fn Shape.swivelled(b: Shape, a: Arm, side: u64, angle: f32) -> Arm {
+    let way = a.wrist.sub(a.shoulder).unit_or(rika.v3(0.0, -1.0, 0.0))
+    b.bend(a, side, a.wrist, a.shoulder.add(rika.Q.about(way, angle).turn(a.elbow.sub(a.shoulder))), 0.0)
+}
+
+/// How far her elbow has to go round, away from her side, for her upper arm to be out of her; or as near to it as it gets.
+priv fn Shape.elbow_out(b: Shape, c: Core, a: Arm, side: u64) -> f32 {
+    let was = b.above_in(c, a)
+    if was <= GIVES { return 0.0 }
+    let way = a.wrist.sub(a.shoulder).unit_or(rika.v3(0.0, -1.0, 0.0))
+    let sign: f32 = if way.cross(a.elbow.sub(a.shoulder)).dot(c.turns[3].turn(side_of(side))) >= 0.0 { 1.0 } else { -1.0 }
+    let (best, least, last, before) = (0.0f32, was, 0.0f32, was)
+    for k in 1..9u64 {
+        let angle = ELBOW_OUT * k.to_f32() / 8.0
+        let deep = b.above_in(c, b.swivelled(a, side, sign * angle))
+        // Between the last look and this one it came out: no further than that.
+        if deep <= GIVES { return sign * (last + (angle - last) * std.f32.clamp((before - GIVES) / std.f32.max(before - deep, 0.0001), 0.0, 1.0)) }
+        if deep < least { best = angle; least = deep }
+        last = angle
+        before = deep
+    }
+    sign * best
+}
+
 /// Both arms where a body lets them be. `free`: how much each hand is hers to move; one that holds something stays.
 /// `ledge`: what is before her to lean on.
 pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Option<rika.stream.Ledge>) {
@@ -916,6 +952,9 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
         y.elbow[side] = y.elbow[side].lerp(back.turn(now[side].elbow.sub(was[side].elbow)), k)
         let mine = 1.0 - p.placed[side]
         let done = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
+        // On the ledge her elbow has its place.
+        y.swivel[side] += (b.elbow_out(c, done, side) * loose[side] - y.swivel[side]) * k
+        if y.swivel[side].abs() > 0.001 { done = b.swivelled(done, side, y.swivel[side]) }
         done.turns[0] = hinged(done, side)
         if y.rests[side] > 0.001 {
             // Her palm is down: her forearm turns with it, not her wrist alone.
@@ -1349,7 +1388,7 @@ pub fn check_touch(root: str, file: str, only: [str], lib: rika.motion.Library) 
         let .Some(index) = lib.names.lookup(name) else { continue }
         let clip: view rika.motion.Clip = lib.clips[index]
         let (out, f, pose): (rika.vrm.RigFrame, rika.motion.Frame, rika.Pose) = (rika.vrm.RigFrame {}, rika.motion.Frame {}, rika.Pose { has: clip.has })
-        let worst: [(f32, f32); 24] = [(0.0, 0.0); 24]
+        let worst: [(f32, f32); 42] = [(0.0, 0.0); 42]
         let (hair, looks) = (0.0f32, 0.0f32)
         for k in 0..std.num.max<u64>((clip.seconds * 60.0).to_u64(), 1) {
             clip.at(k.to_f32() / 60.0, mut f)
@@ -1369,7 +1408,7 @@ pub fn check_touch(root: str, file: str, only: [str], lib: rika.motion.Library) 
         }
         if looks == 0.0 { continue }
         for i in 0..rika.vrm.TOUCHES {
-            if worst[i].0 > GIVES { std.sys.Stdio.eprintln("$name,${rika.vrm.TOUCH_FROM[i / 6]},${rika.vrm.TOUCH_TO[i % 6]},${mm(worst[i].0)},${std.text.fmt_f64_fixed((worst[i].1 / looks).to_f64(), 2)}") }
+            if worst[i].0 > GIVES { std.sys.Stdio.eprintln("$name,${rika.vrm.TOUCH_FROM[i / 7]},${rika.vrm.TOUCH_TO[i % 7]},${mm(worst[i].0)},${std.text.fmt_f64_fixed((worst[i].1 / looks).to_f64(), 2)}") }
         }
         if hair > GIVES { std.sys.Stdio.eprintln("$name,cabelo,roupa,${mm(hair)},0") }
     }
