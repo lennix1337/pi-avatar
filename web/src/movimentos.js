@@ -4,9 +4,9 @@ import { AnimationClip, AnimationMixer, Interpolant } from 'three';
 const { random, min, max } = Math;
 const suave = (p) => p * p * p * (p * (p * 6 - 15) + 10);
 const PARTES = { pernas: /^hips$|Leg|Foot|Toes/, tronco: /^(spine|chest|upperChest|neck|head)$/, esquerdo: /^left(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/, direito: /^right(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/ };
-/** Um gesto de uma mão só não traz o outro braço: ele continua onde estava. */
+/** A one-hand gesture does not bring the other arm along: it stays where it was. */
 const BRACO = ['esquerdo', 'direito'];
-/** Os clipes têm 30 quadros por segundo: ligados em linha reta, a velocidade dela muda em degraus. Aqui uma curva só passa por todos, como em `Clip.at` do pet. */
+/** The clips have 30 frames per second: connected with straight lines, her speed changes in steps. Here one curve passes through all of them, as in the pet's `Clip.at`. */
 const QUADROS = 30;
 class Curva extends Interpolant {
   interpolate_(i, t0, t, t1) {
@@ -26,14 +26,14 @@ function curvar(faixa, duracao, laco) {
   return nova;
 }
 const VARIA = [8, 20], REPOUSO = 'idle';
-/** Entrar por cima de braços já em movimento, ou soltar o orbe, pede mais tempo do que sair do repouso. */
+/** Entering over arms already moving, or releasing the orb, takes more time than leaving rest. */
 const TROCA = 0.42;
-/** Brincadeira com o orbe chama atenção: entre duas passa pelo menos este tempo, em segundos. */
+/** Orb play draws attention: at least this much time, in seconds, passes between two plays. */
 const BRINCA = 50;
-/** Limite de animações mantidas na memória: evita crescer sem fim ao longo da sessão. */
+/** Limit for animations kept in memory: prevents endless growth during the session. */
 const LIMITE = 48;
 
-/** Clipes essenciais da conversa para pré-carregar na abertura: ouvir, pensar e até duas falas neutras. */
+/** Essential conversation clips to preload at opening: listen, think, and up to two neutral lines. */
 export function escolherBase(catalogo) {
   const base = ['listen', 'think'].filter((n) => Boolean(catalogo?.[n]));
   const falas = Object.keys(catalogo ?? {})
@@ -42,7 +42,7 @@ export function escolherBase(catalogo) {
   return [...new Set([...base, ...falas])];
 }
 
-/** Baixa os clipes pedidos com concorrência limitada, ignorando falhas isoladas para não travar a abertura. */
+/** Downloads requested clips with limited concurrency, ignoring isolated failures so opening does not stall. */
 export async function precarregar(nomes, trazer, limite = 3) {
   let i = 0;
   const correr = async () => {
@@ -55,9 +55,9 @@ export async function precarregar(nomes, trazer, limite = 3) {
 }
 
 /**
- * Camada de animação: uma pilha de clipes sobre o repouso, cada um entrando e saindo com peso próprio.
- * Pernas, tronco e cada braço são pesados à parte: o que um clipe não anima continua com o que está embaixo dele.
- * `baixar(nome)` devolve a animação VRMA; `catalogo()` devolve o index.json, ou `{}` enquanto ele não chega; `comOrbe()` diz se ela segura o orbe.
+ * Animation layer: a stack of clips over the idle, each entering and leaving with its own weight.
+ * Legs, torso, and each arm are weighted separately: what a clip does not animate continues with what is underneath it.
+ * `baixar(nome)` returns the VRMA animation; `catalogo()` returns index.json, or `{}` until it arrives; `comOrbe()` says whether she is holding the orb.
  */
 export function criarMovimentos({ baixar, catalogo, comOrbe }) {
   const guardados = new Map();
@@ -114,17 +114,17 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     return prontos.get(nome);
   }
 
-  /** `papel`: "postura" fica por baixo e dura enquanto o estado durar; "gesto" cobre a postura; "casa", o que ela faz no quarto, e "mao", o que leva nas mãos, ficam por baixo dos gestos; "acaso" cede a qualquer um. */
+  /** `papel`: "postura" stays underneath and lasts while the state lasts; "gesto" covers the posture; "casa", what she does in the room, and "mao", what she carries in her hands, stay below the gestures; "acaso" yields to any of them. */
   async function por(nome, papel, { vezes, ritmo = 1, inicio = 0, segundos, ponto, toca } = {}) {
     const ficha = catalogo()[nome], ehPostura = papel === 'postura', vez = ehPostura ? 0 : (pedido += 1); if (!ficha) return;
     const clipe = await preparar(nome).catch(() => undefined);
-    // Enquanto o arquivo baixava, a postura mudou ou outro gesto foi pedido.
+    // While the file was downloading, the posture changed or another gesture was requested.
     if (!clipe || (ehPostura ? postura !== nome : vez !== pedido)) return;
     const mesmo = pilha.find((c) => c.nome === nome);
     if (mesmo) { if (ehPostura || papel === 'casa') { mesmo.saindo = false; mesmo.fim = vezes ? mesmo.fim : Infinity; } return; }
     for (const [, acao] of clipe.acoes) { acao.reset(); acao.timeScale = ritmo; acao.time = inicio * clipe.duration; acao.setEffectiveWeight(0).play(); }
     const entra = (pilha.length || comOrbe()) && clipe.acoes.some(([parte]) => BRACO.includes(parte)) ? max(ficha.in, TROCA) : ficha.in;
-    // No quarto, sentada, o clipe de antes espera o novo chegar: no meio dos dois ela ficaria de pé.
+    // In the room, while sitting, the previous clip waits for the new one to arrive: between the two she would be standing.
     for (const c of pilha) if (papel === 'casa' && c.papel === papel) c.fim = min(c.fim, c.tempo + entra + c.ficha.out); else if (c.papel === 'acaso' || c.papel === papel) c.saindo = true;
     const novo = { nome, papel, ficha, clipe, entra, ritmo, inicio, p: 0, tempo: 0, fim: segundos ?? (vezes ? (vezes * clipe.duration) / ritmo : Infinity), ponto, toca }, onde = ehPostura ? pilha.findIndex((c) => c.papel === 'gesto') : -1;
     pilha.splice(onde < 0 ? pilha.length : onde, 0, novo);
@@ -147,31 +147,31 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       const repouso = await preparar(REPOUSO); for (const [, a] of repouso.acoes) a.play(); mixer.update(0);
     },
     trazer,
-    /** O humor de horas: pesa na escolha do que ela faz parada. */
+    /** The hours-long mood: weighs in the choice of what she does while idle. */
     descansar(nome) { descanso = nome; },
     humor(nome) { if (humor === nome) return; humor = nome; if (falando) conversa(); },
     gesto(nome) { const f = catalogo()[nome]; if (f && f.kind !== 'talk' && (f.kind !== 'orb' || comOrbe())) por(nome, 'gesto', { vezes: f.loop ? 2 : 1 }); },
-    /** Um movimento que ela inventou (`corpolivre.js`): entra na pilha como um gesto, sem clipe por baixo. */
+    /** A movement she invented (`corpolivre.js`): enters the stack as a gesture, with no clip underneath. */
     compor(livre) {
       const papel = livre.papel ?? 'gesto';
-      // O que estava em cena só sai quando as mãos novas chegam: antes disso elas voltariam ao orbe no meio do caminho.
+      // What was on stage only leaves when the new hands arrive: before that, they would return to the orb halfway through.
       const { ficha, segundos, chega } = livre; pedido += 1; for (const c of pilha) if (!['postura', 'casa', papel === 'gesto' ? 'mao' : ''].includes(c.papel)) { if (chega) c.fim = min(c.fim, c.tempo + chega + c.ficha.out); else c.saindo = true; }
       pilha.push({ nome: '', papel, ficha, livre, clipe: { acoes: [], duration: segundos }, entra: pilha.length || comOrbe() ? max(ficha.in, TROCA) : ficha.in, ritmo: 1, inicio: 0, p: 0, tempo: 0, fim: ficha.loop ? Infinity : segundos });
     },
-    /** Ele falou por cima: o que ela inventou acaba com a fala. */
+    /** He spoke over it: what she invented ends with the speech. */
     interromper() { for (const c of pilha) if (c.livre) c.saindo = true; },
-    /** Ela foi embora: o que estava fazendo acaba. */
+    /** She left: what she was doing ends. */
     largar() { for (const c of pilha) c.saindo = true; postura = undefined; falando = false; },
-    /** O que ela faz no quarto (`morar.js`): dura até `desmorar` ou outro clipe de casa. */
+    /** What she does in the room (`morar.js`): lasts until `desmorar` or another home clip. */
     morar(nome, como) { por(nome, 'casa', como); },
     desmorar(so) { for (const c of pilha) if (so ? c.papel === so : c.papel === 'casa' || c.papel === 'mao') c.saindo = true; },
-    /** Uma dança presa à música: `ponto()` diz de 0 a 1 onde ela está. */
+    /** A dance tied to the music: `ponto()` says from 0 to 1 where she is. */
     dancar(nome, compasso) { por(nome, 'gesto', compasso); },
     estado({ speaking, thinking, listening }) {
       falando = Boolean(speaking) && dotipo('talk').length > 0;
       if (falando) { if (catalogo()[postura]?.kind !== 'talk') conversa(); } else adotar(thinking && catalogo().think ? 'think' : listening && catalogo().listen ? 'listen' : undefined);
     },
-    /** Avança `dt` segundos; com `parado`, só o repouso fica, congelado. */
+    /** Advances `dt` seconds; with `parado`, only the idle remains, frozen. */
     mover(dt, parado) {
       const repouso = prontos.get(REPOUSO);
       if (parado) { for (const c of pilha) for (const [, a] of c.clipe.acoes) a.stop(); pilha = []; postura = undefined; falando = false; for (const [, a] of repouso.acoes) a.setEffectiveWeight(1); mixer.update(0); return; }
@@ -191,7 +191,7 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
       for (const [parte, acao] of repouso.acoes) acao.setEffectiveWeight(resta[parte]);
       mixer.update(dt);
     },
-    /** Clipes em cena, do mais antigo ao mais novo: nome, papel, peso, ponto do clipe em segundos e a ficha dele no catálogo. */
+    /** Clips on stage, from oldest to newest: name, role, weight, clip point in seconds, and its catalog record. */
     emCena: () => pilha.map(({ nome, papel, p, saindo, ficha, livre, clipe: { duration }, tempo, ritmo, inicio }) => ({ nome, papel, ficha, livre, peso: suave(p), saindo: Boolean(saindo), alcance: ficha.swings ? [ficha.swings[2], max(ficha.swings[0], ficha.swings[1])] : ficha.reach, tempo: ficha.loop ? (tempo * ritmo + inicio * duration) % duration : min(tempo * ritmo, duration) })),
   };
 }

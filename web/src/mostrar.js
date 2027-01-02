@@ -1,10 +1,10 @@
 const { min } = Math, ANEL_S = 2.8, simples = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
-/** A legenda dela repete o que ela acabou de dizer: procurar ali acharia sempre a própria fala. */
+/** Her caption repeats what she just said: searching there would always find her own speech. */
 const DELA = '.rika-fala, .rika-fora, .rika-erro, .rika-escuta, script, style, noscript, template';
 
 const aVista = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
 
-/** O elemento da página em que está escrito `texto`: o igual antes do que começa com ele, e este antes do que só o contém. */
+/** The page element where `texto` is written: the equal match comes before the one starting with it, and the latter before the one that only contains it. */
 export function acharTexto(texto) {
   const quer = simples(texto); if (!quer) return undefined;
   const achados = [], ver = (e, escrito) => { const t = simples(escrito ?? ''), i = t.indexOf(quer); if (i >= 0 && !e.closest(DELA) && aVista(e)) achados.push([t === quer ? 0 : i === 0 ? 1 : 2, t.length, e]); };
@@ -13,7 +13,7 @@ export function acharTexto(texto) {
   return achados.sort((a, b) => a[0] - b[0] || a[1] - b[1])[0]?.[2];
 }
 
-/** Um contorno de luz em volta do que ela mostra; some sozinho, e não recebe cliques. */
+/** A light outline around what she shows; it disappears on its own and does not receive clicks. */
 export function criarAnel(calmo) {
   let anel, some;
   const tirar = () => { clearTimeout(some); anel?.remove(); anel = undefined; };
