@@ -96,6 +96,8 @@ pub struct Library {
     pub ways: rika.gait.Moves = rika.gait.Moves {}
     /// How far the hands go in those, above the head joint and sideways.
     pub moves_reach: (f32, f32) = none()
+    /// Global extreme poses precomputed across non-`goes` clips on load.
+    pub extreme_poses: Vec<rika.Pose> = []
 }
 
 priv fn index_of(path: str, called: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Stdio } {
@@ -142,6 +144,7 @@ pub fn load(root: str) -> Library needs { std.sys.Fs, std.sys.Stdio } {
             out.clips[i].at(0.0, mut f)
             out.upright = f.turns
         }
+        out.extreme_poses = out.compute_extremes()
     }
     out
 }
@@ -220,7 +223,7 @@ priv fn Library.pose(l: Library, name: str) -> Option<u64> {
 }
 
 /// Where the hands get, left and right, on a body of unit proportions.
-priv fn hands(q: [rika.Q], hips: rika.V3) -> [rika.V3; 2] {
+fn hands(q: [rika.Q], hips: rika.V3) -> [rika.V3; 2] {
     let trunk = q[0].mul(q[9]).mul(q[10]).mul(q[11])
     let out: [rika.V3; 2] = [rika.ZERO, rika.ZERO]
     for i in 0..2u64 {
@@ -233,36 +236,99 @@ priv fn hands(q: [rika.Q], hips: rika.V3) -> [rika.V3; 2] {
     out
 }
 
-/// The widest and highest moments of every clip, to know how much room she needs.
-pub fn Library.extremes(l: Library) -> Vec<rika.Pose> {
-    let out: Vec<rika.Pose> = []
-    for clip in l.clips {
-        if clip.goes { continue }
+const EXTREME_AXES: u64 = 5
+const EXTREME_TOP_K: u64 = 3
+
+/// Selects global top-K extreme poses across all non-`goes` clips on `+x`, `-x`, `+y`, `+z`, and `hips.y`.
+fn Library.compute_extremes(l: Library) -> Vec<rika.Pose> {
+    let best_val: [[f32; 3]; 5] = [[-std.f32.INFINITY; 3]; 5]
+    let best_clip: [[u64; 3]; 5] = [[0; 3]; 5]
+    let best_frame: [[u64; 3]; 5] = [[0; 3]; 5]
+    let best_len: [u64; 5] = [0; 5]
+
+    for c in 0..l.clips.len() {
+        let clip: view Clip = l.clips[c]
+        if clip.goes || clip.count == 0 { continue }
         // Reach of the hands on a body of unit proportions is enough to pick the moments.
-        let best: [f32; 3] = [-std.f32.INFINITY, -std.f32.INFINITY, -std.f32.INFINITY]
-        let at: [u64; 3] = [0, 0, 0]
+        let clip_best: [f32; 5] = [-std.f32.INFINITY; 5]
+        let clip_at: [u64; 5] = [0; 5]
         let f: u64 = 0
         while f < clip.count {
             let h = hands(clip.frames[f * N..f * N + N], clip.hips[f])
-            let keys: [f32; 3] = [h[0].x, -h[1].x, std.f32.max(h[0].y, h[1].y)]
-            for k in 0..3u64 {
-                if keys[k] >= best[k] {
-                    best[k] = keys[k]
-                    at[k] = f
+            let keys: [f32; 5] = [
+                std.f32.max(h[0].x, h[1].x),
+                std.f32.max(-h[0].x, -h[1].x),
+                std.f32.max(h[0].y, h[1].y),
+                std.f32.max(h[0].z, h[1].z),
+                clip.hips[f].y,
+            ]
+            for a in 0..EXTREME_AXES {
+                if keys[a] >= clip_best[a] {
+                    clip_best[a] = keys[a]
+                    clip_at[a] = f
                 }
             }
             f += 3
         }
-        for k in 0..3u64 {
+        for a in 0..EXTREME_AXES {
+            let val = clip_best[a]
+            if val != val { continue }
+            let len = best_len[a]
+            if len == EXTREME_TOP_K && !(val > best_val[a][EXTREME_TOP_K - 1]) { continue }
+            let pos = len
+            for r in 0..len {
+                if val > best_val[a][r] {
+                    pos = r
+                    break
+                }
+            }
+            let limit = len
+            if limit < EXTREME_TOP_K {
+                best_len[a] = limit + 1
+            } else {
+                limit = EXTREME_TOP_K - 1
+            }
+            let j = limit
+            while j > pos {
+                best_val[a][j] = best_val[a][j - 1]
+                best_clip[a][j] = best_clip[a][j - 1]
+                best_frame[a][j] = best_frame[a][j - 1]
+                j -= 1
+            }
+            best_val[a][pos] = val
+            best_clip[a][pos] = c
+            best_frame[a][pos] = clip_at[a]
+        }
+    }
+
+    let seen: Vec<(u64, u64)> = []
+    let out: Vec<rika.Pose> = []
+    for a in 0..EXTREME_AXES {
+        for r in 0..best_len[a] {
+            let c = best_clip[a][r]
+            let f = best_frame[a][r]
+            let dup = false
+            for s in seen {
+                if s.0 == c && s.1 == f {
+                    dup = true
+                    break
+                }
+            }
+            if dup { continue }
+            seen.push((c, f))
+            let clip: view Clip = l.clips[c]
             let p = rika.Pose {}
             p.has = clip.has
-            for i in 0..N { if clip.has[i] { p.turns[i] = clip.frames[at[k] * N + i] } }
-            p.hips = clip.hips[at[k]]
+            for i in 0..N { if clip.has[i] { p.turns[i] = clip.frames[f * N + i] } }
+            p.hips = clip.hips[f]
             out.push(p)
         }
     }
     out
 }
+
+/// The widest and highest moments across all clips, cached on load to know how much room she needs.
+pub fn Library.extremes(l: Library) -> Vec<rika.Pose> { l.extreme_poses.clone() }
 
 // ------------------------------------------------------------------------------ the player
 

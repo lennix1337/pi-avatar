@@ -1,0 +1,225 @@
+namespace rika.motion
+
+priv fn make_clip(hips_list: Vec<rika.V3>, goes: bool) -> Clip {
+    let count = hips_list.len()
+    let frames: Vec<rika.Q> = Vec.filled(count * N, rika.ONE)
+    let has: [bool; 54] = [false; 54]
+    has[0] = true
+    Clip {
+        kind: .Idle,
+        upper: false,
+        looks_elsewhere: false,
+        looped: true,
+        fade_in: 0.2,
+        fade_out: 0.2,
+        emotions: [],
+        weight: 1.0,
+        of: "",
+        face: .None,
+        mouth: rika.props.Keys {},
+        eyes: rika.props.Keys {},
+        props: [],
+        fx: [],
+        reach: [0.0, 0.0],
+        swings: [0.0, 0.0, 0.0],
+        wide: false,
+        holds: false,
+        grips: (0.0, 0.0),
+        seconds: count.to_f32() / FPS,
+        goes,
+        has,
+        count,
+        frames,
+        hips: hips_list.clone(),
+    }
+}
+
+priv fn repo_root() -> Option<str> needs { std.sys.Fs } {
+    for candidate in [".", "..", "../.."] {
+        let has_poses = std.sys.Fs.exists("$candidate/poses.json") ?? false
+        let has_neve = std.sys.Fs.exists("$candidate/models/neve.vrm") ?? false
+        let has_carmim = std.sys.Fs.exists("$candidate/models/carmim.vrm") ?? false
+        if has_poses && has_neve && has_carmim { return .Some(candidate.clone()) }
+    }
+    .None
+}
+
+/// Legacy per-clip 3-pose scan used as the reference baseline in regression tests.
+priv fn legacy_all_clip_extremes(l: Library) -> Vec<rika.Pose> {
+    let out: Vec<rika.Pose> = []
+    for clip in l.clips {
+        if clip.goes || clip.count == 0 { continue }
+        let best: [f32; 3] = [-std.f32.INFINITY, -std.f32.INFINITY, -std.f32.INFINITY]
+        let at: [u64; 3] = [0, 0, 0]
+        let f: u64 = 0
+        while f < clip.count {
+            let h = hands(clip.frames[f * N..f * N + N], clip.hips[f])
+            let keys: [f32; 3] = [h[0].x, -h[1].x, std.f32.max(h[0].y, h[1].y)]
+            for k in 0..3u64 {
+                if keys[k] >= best[k] {
+                    best[k] = keys[k]
+                    at[k] = f
+                }
+            }
+            f += 3
+        }
+        for k in 0..3u64 {
+            let p = rika.Pose {}
+            p.has = clip.has
+            for i in 0..N { if clip.has[i] { p.turns[i] = clip.frames[at[k] * N + i] } }
+            p.hips = clip.hips[at[k]]
+            out.push(p)
+        }
+    }
+    out
+}
+
+test "extremes returns empty for empty library and goes-only library" {
+    let empty = Library {}
+    assert empty.compute_extremes().is_empty()
+    assert empty.extremes().is_empty()
+
+    let only_goes = Library {}
+    only_goes.clips.push(make_clip([rika.v3(5.0, 5.0, 5.0)], true))
+    only_goes.clips.push(make_clip([rika.v3(-5.0, 8.0, 9.0)], true))
+    only_goes.extreme_poses = only_goes.compute_extremes()
+    assert only_goes.extremes().is_empty()
+}
+
+test "extremes skips goes clips and selects global winners across all five axes" {
+    let lib = Library {}
+    // Goes clip with huge values must be ignored.
+    lib.clips.push(make_clip([rika.v3(99.0, 99.0, 99.0)], true))
+    // Non-goes clips, each dominating a distinct axis.
+    lib.clips.push(make_clip([rika.v3(3.0, 0.0, 0.0)], false))   // +x winner
+    lib.clips.push(make_clip([rika.v3(-3.0, 0.0, 0.0)], false))  // -x winner
+    lib.clips.push(make_clip([rika.v3(0.0, 0.0, 4.0)], false))   // +z winner
+    // Clip with left arm raised straight up: wins +y (hand y = 1.22) with hips.y = 0.0.
+    let hands_up = make_clip([rika.v3(0.0, 0.0, 0.0)], false)
+    hands_up.has[15] = true
+    hands_up.frames[15] = rika.Q { x: 0.0, y: 0.0, z: 0.70710678, w: 0.70710678 }
+    lib.clips.push(move hands_up)
+    // Clip with both arms pointing down and raised hips: wins hips.y (1.0) without beating hands_up on +y (0.78 < 1.22).
+    let hips_up = make_clip([rika.v3(0.0, 1.0, 0.0)], false)
+    hips_up.has[15] = true
+    hips_up.has[19] = true
+    hips_up.frames[15] = rika.Q { x: 0.0, y: 0.0, z: -0.70710678, w: 0.70710678 }
+    hips_up.frames[19] = rika.Q { x: 0.0, y: 0.0, z: 0.70710678, w: 0.70710678 }
+    lib.clips.push(move hips_up)
+    // Neutral filler clips.
+    for _ in 0..6u64 {
+        lib.clips.push(make_clip([rika.v3(0.0, 0.0, 0.0)], false))
+    }
+
+    lib.extreme_poses = lib.compute_extremes()
+    let got = lib.extremes()
+    assert got.len() > 0 && got.len() <= 15
+
+    let has_pos_x = false
+    let has_neg_x = false
+    let has_pos_y = false
+    let has_pos_z = false
+    let has_hips_y = false
+    let has_goes = false
+    for p in got {
+        if p.hips.x > 50.0 { has_goes = true }
+        if p.hips.x == 3.0 { has_pos_x = true }
+        if p.hips.x == -3.0 { has_neg_x = true }
+        if p.has[15] && p.turns[15].z > 0.5 && p.hips.y == 0.0 { has_pos_y = true }
+        if p.hips.z == 4.0 { has_pos_z = true }
+        if p.hips.y == 1.0 { has_hips_y = true }
+    }
+    assert !has_goes
+    assert has_pos_x
+    assert has_neg_x
+    assert has_pos_y
+    assert has_pos_z
+    assert has_hips_y
+}
+
+test "extremes deduplicates winning clip and frame pairs across axes" {
+    let lib = Library {}
+    // Single clip with one frame wins all five axes; must emit exactly 1 pose.
+    lib.clips.push(make_clip([rika.v3(1.0, 2.0, 3.0)], false))
+    lib.extreme_poses = lib.compute_extremes()
+    assert lib.extremes().len() == 1
+    assert lib.extremes()[0].hips.x == 1.0
+    assert lib.extremes()[0].hips.y == 2.0
+    assert lib.extremes()[0].hips.z == 3.0
+}
+
+test "extremes enforces constant cap of at most 15 poses regardless of clip count" {
+    let lib = Library {}
+    for i in 0..30u64 {
+        let v = (i + 1).to_f32() * 0.1
+        // Spread different clips across different axes so all 5 * 3 slots fill with distinct clips.
+        let h = match i % 5 {
+            0 => rika.v3(v, 0.0, 0.0),
+            1 => rika.v3(-v, 0.0, 0.0),
+            2 => rika.v3(0.0, v, 0.0),
+            3 => rika.v3(0.0, 0.0, v),
+            _ => rika.v3(0.0, v * 0.5, -v),
+        }
+        lib.clips.push(make_clip([h], false))
+    }
+    lib.extreme_poses = lib.compute_extremes()
+    let got = lib.extremes()
+    assert got.len() > 0 && got.len() <= 15
+}
+
+test "extremes returns cached poses without rescanning clips" {
+    let lib = Library {}
+    lib.clips.push(make_clip([rika.v3(1.0, 0.0, 0.0)], false))
+    lib.extreme_poses = lib.compute_extremes()
+    assert lib.extremes().len() == 1
+
+    // Mutating clips after caching does not change extremes() since it reads the cache.
+    lib.clips.push(make_clip([rika.v3(50.0, 50.0, 50.0)], false))
+    let cached = lib.extremes()
+    assert cached.len() == 1
+    assert cached[0].hips.x == 1.0
+}
+
+test "figure bounds match full clip scan on bundled neve and carmim models" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(root) = repo_root() else { assert false; return }
+        let .Ok(pose_lib) = rika.poses.load_pose_library("$root/poses.json") else { assert false; return }
+        let lib = load(root)
+        let fast_poses = lib.extremes()
+        assert fast_poses.len() > 0 && fast_poses.len() <= 15
+
+        // Build a reference Library whose cached poses are the full legacy per-clip scan.
+        let full_lib = Library {
+            moves_reach: lib.moves_reach,
+            extreme_poses: legacy_all_clip_extremes(lib),
+        }
+        for c in lib.clips {
+            let dummy = make_clip([], c.goes)
+            dummy.props = c.props.clone()
+            dummy.reach = c.reach
+            full_lib.clips.push(move dummy)
+        }
+        assert full_lib.extremes().len() > 100
+
+        for name in ["neve.vrm", "carmim.vrm"] {
+            let path = "$root/models/$name"
+            let .Ok(model) = move rika.characters.clothes(path, path, []) else { assert false; return }
+
+            let t0 = std.perf.now_ns()
+            let fig_full = model.figure(pose_lib.poses, full_lib)
+            let full_ms = (std.perf.now_ns() - t0).to_f64() / 1_000_000.0
+
+            let t1 = std.perf.now_ns()
+            let fig_fast = model.figure(pose_lib.poses, lib)
+            let fast_ms = (std.perf.now_ns() - t1).to_f64() / 1_000_000.0
+
+            let diff_half = (fig_fast.half - fig_full.half).abs()
+            let diff_top = (fig_fast.top - fig_full.top).abs()
+            std.sys.Stdio.eprintln("benchmark $name: full(${full_lib.extremes().len()} poses)=${std.text.fmt_f64_fixed(full_ms, 2)}ms half=${std.text.fmt_f64_fixed(fig_full.half.to_f64(), 4)} top=${std.text.fmt_f64_fixed(fig_full.top.to_f64(), 4)} | fast(${fast_poses.len()} poses)=${std.text.fmt_f64_fixed(fast_ms, 2)}ms half=${std.text.fmt_f64_fixed(fig_fast.half.to_f64(), 4)} top=${std.text.fmt_f64_fixed(fig_fast.top.to_f64(), 4)} | delta=(${std.text.fmt_f64_fixed(diff_half.to_f64(), 4)}, ${std.text.fmt_f64_fixed(diff_top.to_f64(), 4)})")
+
+            // Fast bounds must stay within 0.005m (well inside MARGIN = 0.14m) of the full scan.
+            assert diff_half <= 0.005
+            assert diff_top <= 0.005
+        }
+    }
+}
