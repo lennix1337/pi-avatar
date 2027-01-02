@@ -58,7 +58,7 @@ pub fn S.glanced(mut s: S, msg: J) {
     s.eyes.asked = [x for x in s.eyes.asked if x != id]
     let v = View_ { app: shown_or(msg, "app"), title: shown_or(msg, "title"), text: shown_or(msg, "text"), jpeg: shown_or(msg, "jpeg"), people: msg.yes("people"), game: msg.yes("game") }
     s.eyes.answers.push((id, if (!v.text.is_empty() || !v.jpeg.is_empty()) && v.jpeg.len() <= MAX_JPEG { .Some(v) } else { .None }))
-    s.stir()
+    s.signal(TOPIC_EYES)
 }
 fn shown_or(msg: J, key: str) -> str { if msg.truthy(key) { msg.get(key).shown() } else { "" } }
 /// She has already reacted on her own: does not pay a model to see the same thing.
@@ -113,7 +113,7 @@ pub fn capture(a: App, st: view Shared<Mutex<S>>, me: u64, film: bool) -> Option
         s.eyes.ids
     }
     if id == 0 { return .None }
-    let got = try { until<Option<View_>>(a, st, me, GLANCE_S) { mut s =>
+    let got = try { until<Option<View_>>(a, st, me, TOPIC_EYES, GLANCE_S) { mut s =>
         for i in 0..s.eyes.answers.len() { if s.eyes.answers[i].0 == id { return .Some((s.eyes.answers.remove(i) ?? (0i64, Option<View_>.None)).1.clone()) } }
         .None
     }? }
@@ -124,7 +124,7 @@ pub fn capture(a: App, st: view Shared<Mutex<S>>, me: u64, film: bool) -> Option
         s.eyes.answers = kept
         // The film strip is not the window he is talking about.
         if got is .Ok(v) && !film { s.eyes.view = if v is .Some(x) { .Some((mono(), x.clone())) } else { .None } }
-        s.stir()
+        s.signal(TOPIC_EYES)
     }
     match got { .Ok(v) => v.clone(), .Err(.Stopped) => fail Stopped {}, .Err(_) => .None }
 }
@@ -255,7 +255,7 @@ fn view_for(a: App, st: view Shared<Mutex<S>>, me: u64, text: str, typed: bool) 
         (ids, if ids.len() == 0 && typed && old { s.spawn(.Capture) } else { 0u64 })
     }
     if ids.len() > 0 || task != 0 {
-        let _ = until<bool>(a, st, me, if task != 0 { 1.5 } else { 0.6 }) { mut s =>
+        let _ = until<bool>(a, st, me, if task != 0 { TOPIC_TASK } else { TOPIC_EYES }, if task != 0 { 1.5 } else { 0.6 }) { mut s =>
             if task != 0 { return if s.runs(task) { .None } else { .Some(true) } }
             for i in ids { if s.eyes.asked.contains(i) { return Option<bool>.None } }
             .Some(true)

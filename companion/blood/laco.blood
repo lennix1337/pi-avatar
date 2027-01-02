@@ -9,15 +9,40 @@ pub enum Fault { Stopped, Late, Broken(str) }
 priv const BELLS: u64 = 400
 priv const CROWD: u64 = 399   // the bell of whoever arrived when there was none left: nobody rings it
 
+/// Wait topics. Each topic has its own wait list so signals wake only matching waiters.
+pub const TOPIC_DIRECT: u64 = 0        // no wait list; woken only by direct bell (S.stop or Link writer)
+pub const TOPIC_TASK: u64 = 1          // task completion (join, settle, s.runs)
+pub const TOPIC_VOICE: u64 = 2         // voice heard, speaks queue, natural load, synth permit, neural races
+pub const TOPIC_TALK: u64 = 3          // talk segment queue
+pub const TOPIC_GAMES: u64 = 4         // games wake flag and action results
+pub const TOPIC_EYES: u64 = 5          // eyes glance answers and pending captures
+pub const TOPIC_SOFA: u64 = 6          // sofa dialogue lulls
+pub const TOPIC_HANDS: u64 = 7         // hands lock and instant pet RPC answers
+pub const TOPIC_SHOP_OUT: u64 = 8      // workshop order deliveries and completions
+priv const TOPIC_SHOP_LANE_BASE: u64 = 9   // 5 workshop lanes: EAR(0)..BACKUP(4) -> 9..13
+priv const TOPIC_PI_BASE: u64 = 14         // 5 Pi slots: CHAT(0)..PLAY(4) -> 14..18
+priv const TOPICS: u64 = 19
+
+pub fn topic_shop_lane(lane: u64) -> u64 { TOPIC_SHOP_LANE_BASE + lane }
+pub fn topic_pi(k: u64) -> u64 { TOPIC_PI_BASE + k }
+
 /// What is in progress. `bell`: the bell it waits on.
 pub struct Thread { id: u64, bell: u64, stop: bool = false, over: bool = false, stopped: bool = false }
 /// `threads`: the ones that run and the ones that ended a moment ago; `crowd`: how many were left by the last clean-up.
-pub struct Loom { threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>, waiting: Vec<u64>, free: Vec<u64>, stirred: bool, crowd: u64 }
+pub struct Loom {
+    threads: Vec<Thread>, next: u64, jobs: Vec<(u64, Job)>, fresh: Vec<u64>
+    topics: Vec<Vec<u64>>, posted: Vec<bool>, wait_topic: Vec<u64>, ring: Vec<u64>
+    weave_waiting: bool, free: Vec<u64>, crowd: u64, locks: u64 = 0
+}
 pub fn Loom.new() -> Loom {
     let free: Vec<u64> = []
     // Bell 0 belongs to whoever opens the tasks.
     for i in 1..CROWD { free.push(CROWD - i) }
-    Loom { threads: [], next: 1, jobs: Vec.new_linear<(u64, Job)>(), fresh: [], waiting: [], free, stirred: false, crowd: 0 }
+    let topics: Vec<Vec<u64>> = []
+    for _i in 0..TOPICS { topics.push([]) }
+    let posted = Vec<bool>.filled(BELLS, false)
+    let wait_topic = Vec<u64>.filled(BELLS, TOPIC_DIRECT)
+    Loom { threads: [], next: 1, jobs: Vec.new_linear<(u64, Job)>(), fresh: [], topics, posted, wait_topic, ring: [], weave_waiting: false, free, crowd: 0 }
 }
 pub fn Loom.release(move l: Loom) {
     let Loom { jobs, .. } = move l
@@ -28,25 +53,66 @@ pub fn Loom.release(move l: Loom) {
 }
 pub fn bells() -> Vec<std.sync.Semaphore> {
     let out: Vec<std.sync.Semaphore> = []
-    for i in 0..BELLS { out.push(std.sync.Semaphore.new(0)) }
+    for _i in 0..BELLS { out.push(std.sync.Semaphore.new(0)) }
     out
 }
 
-/// The state for a short change. Whoever was waiting for it wakes up.
-pub fn locked<R: ?Discard>(a: App, st: view Shared<Mutex<S>>, f: (mut S) -> R from { f }) -> R {
-    let out = std.sync.Shared.with_mutex(st, f)
-    wake(a, st)
-    out
+priv fn Loom.remove_from_topic(mut l: Loom, topic: u64, b: u64) {
+    if topic == TOPIC_DIRECT || topic >= TOPICS { return }
+    let n = l.topics[topic].len()
+    for i in 0..n { if l.topics[topic][i] == b {
+        l.topics[topic][i] = l.topics[topic][n - 1]
+        l.topics[topic].truncate(n - 1)
+        return
+    } }
 }
-fn wake(a: App, st: view Shared<Mutex<S>>) {
-    let waiting: Vec<u64> = std.sync.Shared.with_mutex(st) { mut s => if s.loom.stirred {
-        s.loom.stirred = false
-        std.mem.take(mut s.loom.waiting)
-    } else { [] } }
-    for b in waiting { a.bells[b].release(1) }
+priv fn Loom.ring_bell(mut l: Loom, b: u64) {
+    if b < CROWD && l.posted[b] {
+        l.posted[b] = false
+        let topic = l.wait_topic[b]
+        l.wait_topic[b] = TOPIC_DIRECT
+        if topic > TOPIC_DIRECT && topic < TOPICS { l.remove_from_topic(topic, b) }
+        l.ring.push(b)
+    }
 }
-/// Something changed that someone may be waiting for.
-pub fn S.stir(mut s: S) { s.loom.stirred = true }
+priv fn ring_all(a: App, bells: Vec<u64>) {
+    for b in bells { a.bells[b].release(1) }
+}
+
+priv fn with_state<R: ?Discard>(st: view Shared<Mutex<S>>, f: (mut S) -> R) -> R {
+    std.sync.Shared.with_mutex(st, f)
+}
+
+/// The state for a short change. Whoever was waiting for what changed wakes up after the lock drops.
+pub fn locked<R: ?Discard>(a: App, st: view Shared<Mutex<S>>, f: (mut S) -> R) -> R {
+    let (out, bells) = with_state(st) { mut s =>
+        s.loom.locks += 1
+        let out = f(mut s)
+        (move out, std.mem.take(mut s.loom.ring))
+    }
+    ring_all(a, bells)
+    move out
+}
+
+/// Something in `topic` changed that tasks waiting on `topic` may care about.
+pub fn S.signal(mut s: S, topic: u64) {
+    if topic == TOPIC_DIRECT || topic >= TOPICS { return }
+    let waiting = std.mem.take(mut s.loom.topics[topic])
+    for b in waiting {
+        if b < CROWD && s.loom.posted[b] {
+            s.loom.posted[b] = false
+            s.loom.wait_topic[b] = TOPIC_DIRECT
+            s.loom.ring.push(b)
+        }
+    }
+}
+/// Wakes a single running task directly by ringing its own bell.
+pub fn S.wake_task(mut s: S, id: u64) {
+    if id == 0 { return }
+    if s.thread(id) is .Some(i) {
+        if !s.loom.threads[i].over { s.loom.ring_bell(s.loom.threads[i].bell) }
+    }
+}
 
 fn S.thread(s: S, id: u64) -> Option<u64> {
     let i = s.loom.threads.len()
@@ -72,7 +138,10 @@ pub fn S.spawn(mut s: S, move job: Job) -> u64 {
     s.loom.threads.push(Thread { id, bell })
     s.loom.jobs.push((id, job))
     s.loom.fresh.push(id)
-    s.stir()
+    if s.loom.weave_waiting {
+        s.loom.weave_waiting = false
+        s.loom.ring.push(0)
+    }
     id
 }
 /// Still running. Zero is nobody.
@@ -82,7 +151,7 @@ pub fn S.stop(mut s: S, id: u64) {
     if s.thread(id) is .Some(i) {
         if !s.loom.threads[i].over {
             s.loom.threads[i].stop = true
-            s.stir()
+            s.loom.ring_bell(s.loom.threads[i].bell)
         }
     }
 }
@@ -94,66 +163,101 @@ priv fn S.asked_to_stop(mut s: S, me: u64) -> bool {
     asked
 }
 
-/// Waits for `f` to give a value. Negative `seconds`: no time limit. Zero `me`: the one waiting is not a task from here, and uses a borrowed bell.
-pub fn until<R>(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Fault } {
+/// Waits for `f` to give a value, waking on `topic` (or direct bell when `topic == TOPIC_DIRECT`).
+/// Negative `seconds`: no time limit. Zero `me`: the one waiting is not a task from here, and uses a borrowed bell.
+pub fn until<R: std.Portable + std.Storable + std.Clone>(a: App, st: view Shared<Mutex<S>>, me: u64, topic: u64, seconds: f64, f: (mut S) -> Option<R>) -> R needs { std.sys.Clock } fails { Fault } {
     let end = mono() + seconds
-    let (mine, lent): (u64, bool) = std.sync.Shared.with_mutex(st) { mut s => if s.thread(me) is .Some(i) { (s.loom.threads[i].bell, false) } else { (s.loom.free.pop() catch { _ => CROWD }, true) } }
-    // Once on the list, the bell will ring once, or leaves with `unpost`: no ring and no place is ever left over.
-    let posted = false
+    let mine: u64 = CROWD
+    let lent = false
+    let have_bell = false
+    let slot = std.sync.Mutex.new(Option<R>.None)
     while true {
-        // Joins the list before looking: what changes after that wakes it.
-        let goes = std.sync.Shared.with_mutex(st) { mut s =>
-            if s.asked_to_stop(me) { return false }
-            if !posted && mine != CROWD { s.loom.waiting.push(mine) }
-            true
+        let now = mono()
+        // tag: 0 = Wait, 1 = Done, 2 = Stop, 3 = Late
+        let (tag, b, is_lent, bells) = with_state(st) { mut s =>
+            s.loom.locks += 1
+            if s.asked_to_stop(me) {
+                if have_bell && lent && mine != CROWD { s.loom.free.push(mine) }
+                return (2u8, mine, lent, std.mem.take(mut s.loom.ring))
+            }
+            let got = f(mut s)
+            if got is .Some(_) {
+                slot.with { mut v => v = got.clone() }
+                if have_bell && lent && mine != CROWD { s.loom.free.push(mine) }
+                return (1u8, mine, lent, std.mem.take(mut s.loom.ring))
+            }
+            if seconds >= 0.0 && now >= end {
+                if have_bell && lent && mine != CROWD { s.loom.free.push(mine) }
+                return (3u8, mine, lent, std.mem.take(mut s.loom.ring))
+            }
+            let nb = mine
+            let nl = lent
+            if !have_bell {
+                if s.thread(me) is .Some(i) {
+                    nb = s.loom.threads[i].bell
+                    nl = false
+                } else {
+                    nb = s.loom.free.pop() catch { _ => CROWD }
+                    nl = true
+                }
+            }
+            // Registers inside the same mutex acquisition that saw `.None`: no wakeup can be missed.
+            if nb != CROWD {
+                s.loom.posted[nb] = true
+                s.loom.wait_topic[nb] = topic
+                if topic > TOPIC_DIRECT && topic < TOPICS { s.loom.topics[topic].push(nb) }
+            }
+            (0u8, nb, nl, std.mem.take(mut s.loom.ring))
         }
-        if !goes {
-            unpost(a, st, mine, posted, lent)
-            fail Fault.Stopped
-        }
-        posted = mine != CROWD
-        let got = std.sync.Shared.with_mutex(st, f)
-        wake(a, st)
-        if move got is .Some(r) {
-            unpost(a, st, mine, posted, lent)
-            return r
-        }
-        let left = if seconds < 0.0 { 1.0e6 } else { std.num.min(end - mono(), 1.0e6) }
-        if left <= 0.0 {
-            unpost(a, st, mine, posted, lent)
+        ring_all(a, bells)
+        if tag == 1u8 {
+            if std.sync.Mutex.into_inner(move slot) is .Some(r) { return move r }
             fail Fault.Late
         }
+        if tag == 2u8 {
+            let _ = std.sync.Mutex.into_inner(move slot)
+            fail Fault.Stopped
+        }
+        if tag == 3u8 {
+            let _ = std.sync.Mutex.into_inner(move slot)
+            fail Fault.Late
+        }
+        mine = b
+        lent = is_lent
+        have_bell = true
+        let left = if seconds < 0.0 { 1.0e6 } else { std.num.min(std.num.max(end - mono(), 0.0), 1.0e6) }
         // Without a free bell, it looks again from time to time.
         if mine == CROWD { left = std.num.min(left, 0.05) }
-        if a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1)) { posted = false }
+        if !a.bells[mine].acquire_timeout(1, std.time.nanos((left * 1.0e9).to_u64() + 1)) {
+            if mine != CROWD { unpost(a, st, mine) }
+        }
     }
+    let _ = std.sync.Mutex.into_inner(move slot)
     fail Fault.Late
 }
-/// End of the wait. If someone already took the bell off the list, its ring is on the way: it is used up here.
-priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64, posted: bool, lent: bool) {
-    if mine == CROWD { return }
+/// End of a timed-out wait. If someone already took the bell off the list, its ring is on the way: it is used up here.
+priv fn unpost(a: App, st: view Shared<Mutex<S>>, mine: u64) {
     let taken = std.sync.Shared.with_mutex(st) { mut s =>
-        if !posted { return false }
-        for i in 0..s.loom.waiting.len() { if s.loom.waiting[i] == mine {
-            s.loom.waiting[i] = s.loom.waiting[s.loom.waiting.len() - 1]
-            s.loom.waiting.truncate(s.loom.waiting.len() - 1)
-            return false
-        } }
-        true
+        s.loom.locks += 1
+        if !s.loom.posted[mine] { return true }
+        s.loom.posted[mine] = false
+        let topic = s.loom.wait_topic[mine]
+        s.loom.wait_topic[mine] = TOPIC_DIRECT
+        if topic > TOPIC_DIRECT && topic < TOPICS { s.loom.remove_from_topic(topic, mine) }
+        false
     }
     if taken { a.bells[mine].acquire(1) }
-    if lent { std.sync.Shared.with_mutex(st) { mut s => s.loom.free.push(mine) } }
 }
 /// Waits without a time limit.
-pub fn wait_for<R>(a: App, st: view Shared<Mutex<S>>, me: u64, f: (mut S) -> Option<R> from { f }) -> R from { f } needs { std.sys.Clock } fails { Stopped } {
-    until<R>(a, st, me, -1.0, f) catch { e => match e {
+pub fn wait_for<R: std.Portable + std.Storable + std.Clone>(a: App, st: view Shared<Mutex<S>>, me: u64, topic: u64, f: (mut S) -> Option<R>) -> R needs { std.sys.Clock } fails { Stopped } {
+    until<R>(a, st, me, topic, -1.0, f) catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => fail Stopped {}
     } }
 }
-/// Sleeps, and wakes if asked to stop.
+/// Sleeps on its own bell only, waking early solely if asked to stop.
 pub fn rest(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64) needs { std.sys.Clock } fails { Stopped } {
-    let _ = until<bool>(a, st, me, std.num.max(seconds, 0.0)) { mut _s => Option<bool>.None } catch { e => match e {
+    let _ = until<bool>(a, st, me, TOPIC_DIRECT, std.num.max(seconds, 0.0)) { mut _s => Option<bool>.None } catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => false
     } }
@@ -161,7 +265,7 @@ pub fn rest(a: App, st: view Shared<Mutex<S>>, me: u64, seconds: f64) needs { st
 /// Waits for another task to end. If this one is stopped, so is the other; if the other was stopped, this one feels it.
 pub fn join(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
     if other == 0 { return }
-    let ended = try { wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(s.was_stopped(other)) } }? }
+    let ended = try { wait_for<bool>(a, st, me, TOPIC_TASK) { mut s => if s.runs(other) { .None } else { .Some(s.was_stopped(other)) } }? }
     match ended {
         .Ok(false) => ()
         .Ok(true) => fail Stopped {}
@@ -174,7 +278,7 @@ pub fn join(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.
 /// The same, without caring how it ended.
 pub fn settle(a: App, st: view Shared<Mutex<S>>, me: u64, other: u64) needs { std.sys.Clock } fails { Stopped } {
     if other == 0 { return }
-    let _ = wait_for<bool>(a, st, me) { mut s => if s.runs(other) { .None } else { .Some(true) } }?
+    let _ = wait_for<bool>(a, st, me, TOPIC_TASK) { mut s => if s.runs(other) { .None } else { .Some(true) } }?
 }
 
 /// A task, from beginning to end. One that was stopped before it started does not even start.
@@ -198,7 +302,7 @@ priv fn live(a: App, st: view Shared<Mutex<S>>, id: u64) needs { World } {
             s.loom.threads[i].stopped = done is .Err(_)
             if s.loom.threads[i].bell != CROWD { s.loom.free.push(s.loom.threads[i].bell) }
         }
-        s.stir()
+        s.signal(TOPIC_TASK)
     }
 }
 /// Opens the tasks as they appear. Returns only if the state asks for the end.
@@ -208,7 +312,7 @@ pub fn weave(a: App, st: view Shared<Mutex<S>>) needs { World } {
         while true {
             let fresh = locked(a, st) { mut s =>
                 let fresh = std.mem.take(mut s.loom.fresh)
-                if fresh.len() == 0 { s.loom.waiting.push(0) }
+                if fresh.len() == 0 { s.loom.weave_waiting = true }
                 fresh
             }
             if fresh.len() == 0 {

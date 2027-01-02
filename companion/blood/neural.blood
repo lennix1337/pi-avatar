@@ -181,7 +181,7 @@ fn run_one(a: App, st: view Shared<Mutex<S>>, race: u64, text: str, emotion: str
             s.voice.races[i].fell += 1
             s.voice.races[i].why = why.clone()
         }
-        s.stir()
+        s.signal(TOPIC_VOICE)
         return
     } } }
 }
@@ -206,7 +206,7 @@ fn neural_piece(a: App, st: view Shared<Mutex<S>>, me: u64, text: str, emotion: 
         }
         let wait = end - mono()
         if wait <= 0.0 { break }
-        let seen = try { until<(Option<Piece>, u64, u64)>(a, st, me, if begun < ASKS_MOST { std.num.min(MORE_S, wait) } else { wait }) { mut s =>
+        let seen = try { until<(Option<Piece>, u64, u64)>(a, st, me, TOPIC_VOICE, if begun < ASKS_MOST { std.num.min(MORE_S, wait) } else { wait }) { mut s =>
             for r in s.voice.races { if r.id == race { return if r.won is .Some(_) || r.fell > fell { .Some((r.won.clone(), r.running, r.fell)) } else { .None } } }
             .None
         }? }

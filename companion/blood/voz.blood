@@ -81,7 +81,7 @@ fn S.utter(mut s: S, a: App, text: str) needs { World } {
     s.voice.talking_until = mono() + ANSWERING_S
     s.broadcast(s.attending(a))
     s.voice.heard.push(Utterance { text: text.clone(), image })
-    s.stir()
+    s.signal(TOPIC_VOICE)
 }
 /// What a body tells the voice.
 fn S.voice_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
@@ -433,7 +433,12 @@ fn S.speak_at(s: S, id: u64) -> Option<u64> {
     .None
 }
 /// Leaves the queue, whether it played or not: one stuck at the front silences all the others.
-fn S.speak_ends(mut s: S, id: u64) { if s.speak_at(id) is .Some(i) { let _ = try { s.voice.speaks.remove(i)? } } }
+fn S.speak_ends(mut s: S, id: u64) {
+    if s.speak_at(id) is .Some(i) {
+        let _ = try { s.voice.speaks.remove(i)? }
+        s.signal(TOPIC_VOICE)
+    }
+}
 /// A new line joins the queue; one plays at a time, in order.
 pub fn S.speak(mut s: S, text: str, emotion: str, lang: str, laugh: str) -> u64 {
     let id = s.spawn(.Speak(Line { text: text.clone(), emotion: emotion.clone(), lang: lang.clone(), laugh: laugh.clone() }))
@@ -453,15 +458,15 @@ fn speak(a: App, st: view Shared<Mutex<S>>, me: u64, line: Line) needs { World }
             s.voice.talking_until = mono() + REPLY_S
             s.broadcast(s.attending(a))
         }
-        s.stir()
+        s.signal(TOPIC_VOICE)
     }
     done?
 }
 fn play(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
-    let _ = wait_for<bool>(a, st, me) { mut s => if s.voice.speaks.len() == 0 || s.voice.speaks[0].task == me { .Some(true) } else { .None } }?
+    let _ = wait_for<bool>(a, st, me, TOPIC_VOICE) { mut s => if s.voice.speaks.len() == 0 || s.voice.speaks[0].task == me { .Some(true) } else { .None } }?
     let ends: f64 = 0.0
     while true {
-        let next = wait_for<Option<Piece>>(a, st, me) { mut s =>
+        let next = wait_for<Option<Piece>>(a, st, me, TOPIC_VOICE) { mut s =>
             let .Some(i) = s.speak_at(me) else { return Option<Option<Piece>>.Some(.None) }
             if s.voice.speaks[i].pieces.len() > 0 { return .Some(.Some(s.voice.speaks[i].pieces.remove(0) ?? Piece { pcm: [], mouth: [], seconds: 0.0, rate: 24_000 })) }
             if s.voice.speaks[i].over { .Some(.None) } else { .None }
@@ -507,12 +512,12 @@ pub fn S.voice_cancel(mut s: S, but: u64) needs { World } {
 
 fn S.put_piece(mut s: S, speak: u64, p: Piece) {
     if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].pieces.push(p.clone()) }
-    s.stir()
+    s.signal(TOPIC_VOICE)
 }
 /// This line's request is already in the voice's queue, or will not be: the next one may ask.
 fn S.speak_asked(mut s: S, speak: u64) {
     if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].asked = true }
-    s.stir()
+    s.signal(TOPIC_VOICE)
 }
 /// Makes the pieces of a line.
 fn make(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
@@ -520,13 +525,13 @@ fn make(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) need
     locked(a, st) { mut s =>
         s.speak_asked(speak)
         if s.speak_at(speak) is .Some(i) { s.voice.speaks[i].over = true }
-        s.stir()
+        s.signal(TOPIC_VOICE)
     }
     done?
 }
 fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) needs { World } fails { Stopped } {
     // Speaking before it loads would come out in the reserve voice, which is not hers. If the load fails, the reserve serves.
-    let _ = until<bool>(a, st, me, LOAD_S) { mut s => if s.voice.natural is .Loading { .None } else { .Some(true) } } catch { e => match e {
+    let _ = until<bool>(a, st, me, TOPIC_VOICE, LOAD_S) { mut s => if s.voice.natural is .Loading { .None } else { .Some(true) } } catch { e => match e {
         .Stopped => fail Stopped {}
         .Late | .Broken(_) => false
     } }
@@ -539,7 +544,7 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
     if line.text.is_empty() { return }
     if make_natural(a, st, me, speak, line)? { return }
     let neural = !a.cfg.remote.neural_voice.is_empty()
-    let _ = wait_for<bool>(a, st, me) { mut s => if s.voice.synth > 0 {
+    let _ = wait_for<bool>(a, st, me, TOPIC_VOICE) { mut s => if s.voice.synth > 0 {
         s.voice.synth -= 1
         .Some(true)
     } else { .None } }?
@@ -564,7 +569,7 @@ fn make_all(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) 
     }
     locked(a, st) { mut s =>
         s.voice.synth += 1
-        s.stir()
+        s.signal(TOPIC_VOICE)
     }
     done?
 }
@@ -601,7 +606,7 @@ pub fn pcm16(audio: [f32]) -> Vec<u8> {
 /// False when nothing came out: the other voice says the whole sentence.
 fn make_natural(a: App, st: view Shared<Mutex<S>>, me: u64, speak: u64, line: Line) -> bool needs { World } fails { Stopped } {
     // The lines join the voice's queue in the order they will sound.
-    let _ = wait_for<bool>(a, st, me) { mut s =>
+    let _ = wait_for<bool>(a, st, me, TOPIC_VOICE) { mut s =>
         for x in s.voice.speaks {
             if x.task == speak { break }
             if !x.asked { return Option<bool>.None }

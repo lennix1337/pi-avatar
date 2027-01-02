@@ -207,7 +207,7 @@ fn S.game_hears(mut s: S, a: App, id: u64, msg: J) needs { World } {
         if command_ == "actions/force" || command_ == "startup" { s.forget_thought() }
         s.games.wake = true
     }
-    s.stir()
+    s.signal(TOPIC_GAMES)
 }
 fn S.game_enters(mut s: S, i: u64) needs { World } {
     let name = s.games.seats[i].name.clone()
@@ -247,7 +247,7 @@ fn S.game_left(mut s: S, id: u64) needs { World } {
         note("companion.games", "${one.name} saiu")
     }
     if id == s.games.seat { s.sit_last() }
-    s.stir()
+    s.signal(TOPIC_GAMES)
 }
 /// The game that introduced itself last.
 fn S.sit_last(mut s: S) {
@@ -263,7 +263,7 @@ fn S.sit(mut s: S, id: u64) {
         s.games.moves = 0
     }
     s.games.wake = true
-    s.stir()
+    s.signal(TOPIC_GAMES)
 }
 fn S.forget_thought(mut s: S) { if s.games.thinking != 0 { s.stop(s.games.thinking) } }
 fn S.game_stopped(s: S) -> bool { if s.seat() is .Some(x) { s.games.paused == x.name } else { false } }
@@ -347,7 +347,7 @@ fn game_order(a: App, st: view Shared<Mutex<S>>, said: str) -> str needs { World
             s.forget_thought()
             if x.actions.len() > 0 && x.force is .None { if s.seat_at(x.id) is .Some(i) { s.games.seats[i].stirred = mono() } }
             s.games.wake = true
-            s.stir()
+            s.signal(TOPIC_GAMES)
             return .Some("")
         }
         if verb == "pausar" && here_ is .Some(x) {
@@ -381,7 +381,7 @@ fn game_order(a: App, st: view Shared<Mutex<S>>, said: str) -> str needs { World
 
 fn play_games(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails { Stopped } {
     while true {
-        let _ = until<bool>(a, st, me, IDLE_S) { mut s => if s.games.wake {
+        let _ = until<bool>(a, st, me, TOPIC_GAMES, IDLE_S) { mut s => if s.games.wake {
             s.games.wake = false
             .Some(true)
         } else { .None } } catch { e => match e {
@@ -400,7 +400,7 @@ fn wake_games(a: App, st: view Shared<Mutex<S>>, me: u64, wait: f64) needs { Wor
     rest(a, st, me, wait)?
     locked(a, st) { mut s =>
         s.games.wake = true
-        s.stir()
+        s.signal(TOPIC_GAMES)
     }
 }
 fn force_n(x: Seat) -> u64 { if x.force is .Some(f) { f.n } else { 0 } }
@@ -532,7 +532,7 @@ fn game_act(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64, name: str, data
         s.games.seats[i].results.push((key.clone(), .None))
         s.game_send(id, "action", sent)
     }
-    let got = try { until<(Option<bool>, str)>(a, st, me, RESULT_S) { mut s =>
+    let got = try { until<(Option<bool>, str)>(a, st, me, TOPIC_GAMES, RESULT_S) { mut s =>
         let .Some(i) = s.seat_at(id) else { return Option<(Option<bool>, str)>.Some((.None, "")) }
         for r in s.games.seats[i].results { if r.0 == key { return r.1.clone() } }
         .Some((.None, ""))
@@ -563,7 +563,7 @@ fn think(a: App, st: view Shared<Mutex<S>>, me: u64, seat: Seat, force: Option<F
         s.games.thinking
     }
     if task == 0 { return .None }
-    let ended = until<bool>(a, st, me, seconds) { mut s => if s.runs(task) { .None } else { .Some(!s.was_stopped(task)) } } catch { e => match e {
+    let ended = until<bool>(a, st, me, TOPIC_TASK, seconds) { mut s => if s.runs(task) { .None } else { .Some(!s.was_stopped(task)) } } catch { e => match e {
         .Stopped => {
             locked(a, st) { mut s => s.stop(task) }
             fail Stopped {}

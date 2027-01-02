@@ -24,7 +24,7 @@ pub fn S.order(mut s: S, lane: u64, move work: Work) -> u64 {
     let id = s.shop.next
     s.shop.next += 1
     s.shop.orders.push(Order { id, lane, work })
-    s.stir()
+    s.signal(topic_shop_lane(lane))
     id
 }
 fn S.forget_order(mut s: S, id: u64) { if s.order_at(id) is .Some(i) { let _ = try { s.shop.orders.remove(i)? } } }
@@ -37,18 +37,18 @@ pub fn S.drop_order(mut s: S, id: u64) {
 fn S.wanted(s: S, id: u64) -> bool { if s.order_at(id) is .Some(i) { !s.shop.orders[i].dropped } else { false } }
 fn S.deliver(mut s: S, id: u64, move made: Made) {
     if s.order_at(id) is .Some(i) { s.shop.orders[i].out.push(made) }
-    s.stir()
+    s.signal(TOPIC_SHOP_OUT)
 }
 fn S.finish(mut s: S, id: u64) {
     if s.order_at(id) is .Some(i) {
         s.shop.orders[i].over = true
         if s.shop.orders[i].dropped { s.forget_order(id) }
     }
-    s.stir()
+    s.signal(TOPIC_SHOP_OUT)
 }
 /// The next request of this bench.
 fn next_order(a: App, st: view Shared<Mutex<S>>, me: u64, lane: u64) -> (u64, Work) needs { World } fails { Stopped } {
-    wait_for<(u64, Work)>(a, st, me) { mut s =>
+    wait_for<(u64, Work)>(a, st, me, topic_shop_lane(lane)) { mut s =>
         for i in 0..s.shop.orders.len() {
             if s.shop.orders[i].lane == lane && !s.shop.orders[i].begun {
                 s.shop.orders[i].begun = true
@@ -60,7 +60,7 @@ fn next_order(a: App, st: view Shared<Mutex<S>>, me: u64, lane: u64) -> (u64, Wo
 }
 /// The next result of a request; nothing when it is over. Stopping here drops the request.
 pub fn receive(a: App, st: view Shared<Mutex<S>>, me: u64, id: u64) -> Option<Made> needs { World } fails { Stopped } {
-    let got = try { wait_for<Option<Made>>(a, st, me) { mut s =>
+    let got = try { wait_for<Option<Made>>(a, st, me, TOPIC_SHOP_OUT) { mut s =>
         let .Some(i) = s.order_at(id) else { return Option<Option<Made>>.Some(.None) }
         if s.shop.orders[i].out.len() > 0 { return .Some(.Some(s.shop.orders[i].out.remove(0) ?? Made.Odds(.None))) }
         if !s.shop.orders[i].over { return .None }
@@ -237,7 +237,7 @@ fn throat_lane(a: App, st: view Shared<Mutex<S>>, me: u64) needs { World } fails
     Heavy.trim()
     locked(a, st) { mut s =>
         s.voice.natural = if opened is .Ok(_) { .Ready } else { .Gone }
-        s.stir()
+        s.signal(TOPIC_VOICE)
     }
     let t = match move opened {
         .Ok(t) => t

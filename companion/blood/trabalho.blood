@@ -649,7 +649,7 @@ fn ask_pet(a: App, st: view Shared<Mutex<S>>, me: u64, msg: J, seconds: f64) -> 
         s.instant.ids
     }
     if id == 0 { return .None }
-    let got = try { until<bool>(a, st, me, seconds) { mut s =>
+    let got = try { until<bool>(a, st, me, TOPIC_HANDS, seconds) { mut s =>
         for x in s.instant.asked { if x.0 == id { return x.1 } }
         .None
     }? }
@@ -666,7 +666,7 @@ pub fn S.instant_did(mut s: S, msg: J) {
         s.instant.why = if msg.truthy("why") { msg.get("why").shown() } else { "" }
         x.1 = .Some(msg.yes("ok"))
     } }
-    s.stir()
+    s.signal(TOPIC_HANDS)
 }
 fn S.pet_why(s: S) -> str { s.instant.why.clone() }
 fn instant_sound(a: App, st: view Shared<Mutex<S>>, me: u64, arg: str) -> str needs { World } fails { Stopped } {
@@ -811,7 +811,7 @@ fn step_of(a: App, code: str) -> str {
 }
 /// Does the task and keeps what to tell him. A new one waits for the previous one to end.
 fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World } fails { Stopped } {
-    let timer = wait_for<u64>(a, st, me) { mut s =>
+    let timer = wait_for<u64>(a, st, me, TOPIC_HANDS) { mut s =>
         if s.hands.running != 0 && s.runs(s.hands.running) { return .None }
         s.hands.running = me
         s.hands.late = 0
@@ -828,7 +828,7 @@ fn use_hands(a: App, st: view Shared<Mutex<S>>, me: u64, his: str) needs { World
         let late = s.hands.late == me
         if s.hands.running == me { s.hands = Hands_ {} }
         s.refresh(a)
-        s.stir()
+        s.signal(TOPIC_HANDS)
         let said = match done {
             .Ok(_) => {
                 let text = trimmed(s.pis[HANDS].said)

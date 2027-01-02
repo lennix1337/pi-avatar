@@ -81,7 +81,7 @@ pub fn pi_open(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails 
             s.talk.turns = 0
         }
         let _ = s.spawn(.ReadPi(k, s.pis[k].run, child))
-        s.stir()
+        s.signal(topic_pi(k))
         false
     }
     if dup {
@@ -97,7 +97,7 @@ pub fn S.pi_close(mut s: S, k: u64) needs { World } {
     s.pis[k].pid = 0
     if s.pis[k].writers == 0 && s.pis[k].input >= 0 { std.sys.close_raw(s.pis[k].input) }
     s.pis[k].input = -1
-    s.stir()
+    s.signal(topic_pi(k))
 }
 priv fn pi_restart(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } fails { Fault } {
     let pid = locked(a, st) { mut s =>
@@ -139,14 +139,14 @@ fn read_pi(a: App, st: view Shared<Mutex<S>>, k: u64, run: u64, child: Child) ne
         s.pi_emit(k, .Fail("o Pi encerrou"))
         s.pis[k].idle = true
         for x in mut s.pis[k].answers { if x.1 is .None { x.1 = .Some(obj([("ended", .Bool(true))])) } }
-        s.stir()
+        s.signal(topic_pi(k))
     } }
     std.sys.close_raw(child.output)
     reap(child.pid, 3.0)
 }
 fn S.pi_emit(mut s: S, k: u64, move reply: Reply) {
     if s.pis[k].listening { s.pis[k].replies.push(reply) }
-    s.stir()
+    s.signal(topic_pi(k))
 }
 fn S.pi_heard(mut s: S, a: App, k: u64, rec: J) needs { World } {
     let kind = rec.text("type")
@@ -161,13 +161,13 @@ fn S.pi_heard(mut s: S, a: App, k: u64, rec: J) needs { World } {
     if kind == "response" {
         let id = rec.text("id")
         for x in mut s.pis[k].answers { if x.0 == id && x.1 is .None { x.1 = .Some(rec.clone()) } }
-        s.stir()
+        s.signal(topic_pi(k))
         return
     }
     if kind == "agent_start" { s.pis[k].idle = false }
     if kind == "agent_settled" {
         s.pis[k].idle = true
-        s.stir()
+        s.signal(topic_pi(k))
     }
     if k == HANDS {
         // Between one tool and the next there are several answers: only the last is what to tell him, and the end is the agent's.
@@ -202,7 +202,7 @@ priv fn command(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, cmd: J, seco
         // Only the last writer closes: two of them closing would hit a descriptor already reused.
         if s.pis[k].run != run && s.pis[k].writers == 0 { std.sys.close_raw(input) }
     } }
-    let got = try { if sent { until<J>(a, st, me, seconds) { mut s =>
+    let got = try { if sent { until<J>(a, st, me, topic_pi(k), seconds) { mut s =>
         for x in s.pis[k].answers { if x.0 == id { return x.1.clone() } }
         .None
     }? } else { obj([("ended", .Bool(true))]) } }
@@ -221,7 +221,7 @@ fn refused(r: J) -> Fault { .Broken(r.get("error").shown()) }
 
 priv fn pi_ready(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { World } fails { Fault } {
     pi_open(a, st, k)?
-    let _ = until<bool>(a, st, me, 5.0) { mut s => if s.pis[k].idle { .Some(true) } else { .None } } catch { e => match e {
+    let _ = until<bool>(a, st, me, topic_pi(k), 5.0) { mut s => if s.pis[k].idle { .Some(true) } else { .None } } catch { e => match e {
         .Stopped => fail Fault.Stopped
         .Late | .Broken(_) => {
             pi_restart(a, st, k)?
@@ -231,7 +231,7 @@ priv fn pi_ready(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { Wor
 }
 /// One conversation at a time in each Pi.
 priv fn pi_take(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { World } fails { Fault } {
-    let _ = until<bool>(a, st, me, -1.0) { mut s => if s.pis[k].held { .None } else {
+    let _ = until<bool>(a, st, me, topic_pi(k), -1.0) { mut s => if s.pis[k].held { .None } else {
         s.pis[k].held = true
         .Some(true)
     } }?
@@ -239,7 +239,7 @@ priv fn pi_take(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { Worl
 priv fn pi_leave(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } {
     locked(a, st) { mut s =>
         s.pis[k].held = false
-        s.stir()
+        s.signal(topic_pi(k))
     }
 }
 /// Forgets the context; the caller sends the memory again in the first request.
@@ -256,7 +256,7 @@ pub fn pi_fresh(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64) needs { Worl
 priv fn pi_abort(a: App, st: view Shared<Mutex<S>>, k: u64) needs { World } {
     let done = try {
         let _ = command(a, st, 0, k, obj([("type", js("abort"))]), 5.0)?
-        let _ = until<bool>(a, st, 0, 5.0) { mut s => if s.pis[k].idle { .Some(true) } else { .None } }?
+        let _ = until<bool>(a, st, 0, topic_pi(k), 5.0) { mut s => if s.pis[k].idle { .Some(true) } else { .None } }?
     }
     if done is .Err(_) { pi_restart(a, st, k) catch { e => if e is .Broken(what) { note("companion.llm", what) } } }
 }
@@ -347,7 +347,7 @@ priv fn talk_through(a: App, st: view Shared<Mutex<S>>, me: u64, k: u64, prompt:
     if !reply.truthy("success") { fail refused(reply) }
     let heard = false
     while true {
-        let got = try { until<Reply>(a, st, me, if heard { patience.1 } else { patience.0 }) { mut s => if s.pis[k].replies.len() > 0 { .Some(s.pis[k].replies.remove(0) ?? Reply.End) } else { .None } }? }
+        let got = try { until<Reply>(a, st, me, topic_pi(k), if heard { patience.1 } else { patience.0 }) { mut s => if s.pis[k].replies.len() > 0 { .Some(s.pis[k].replies.remove(0) ?? Reply.End) } else { .None } }? }
         let piece = ""
         match got {
             .Ok(.Delta(text)) => piece = text.clone()

@@ -83,14 +83,14 @@ pub fn S.sofa_hear(mut s: S, a: App, msg: J) -> bool needs { World } {
             s.sofa.lulls = last_of(s.sofa.lulls, 10)
             s.sofa.lulls.push(s.sofa.lull)
         }
-        s.stir()
+        s.signal(TOPIC_SOFA)
         return true
     }
     if event != "moment" { return false }
     s.sofa.lull += 1
     s.sofa.lulls = last_of(s.sofa.lulls, 10)
     if !msg.yes("talk") { s.sofa.lulls.push(s.sofa.lull) }
-    s.stir()
+    s.signal(TOPIC_SOFA)
     s.sofa_look(a, match msg.get("strength") { .Int(n) => n.to_f64(), .Num(n) => n, _ => 0.0 }, shown_or(msg, "kind"), true)
     true
 }
@@ -211,7 +211,7 @@ fn film_say(a: App, st: view Shared<Mutex<S>>, me: u64, x: FilmLine) needs { Wor
         !seg.text.is_empty() && left > 0.0 && x.worth >= bar && now - s.sofa.spoke >= s.sofa.gap * (if x.worth >= 9 { 0.5 } else { 1.0 })
     }
     if good {
-        let came = until<bool>(a, st, me, left) { mut s => if s.sofa.lulls.contains(x.lull) { .Some(true) } else { .None } } catch { e => match e {
+        let came = until<bool>(a, st, me, TOPIC_SOFA, left) { mut s => if s.sofa.lulls.contains(x.lull) { .Some(true) } else { .None } } catch { e => match e {
             .Stopped => fail Stopped {}
             .Late | .Broken(_) => false
         } }

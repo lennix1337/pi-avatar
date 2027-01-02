@@ -1,0 +1,400 @@
+/// Verification tests for topic-scoped wakeup channels, direct bell signaling, and single-lock wait cycles.
+namespace cerebro
+
+fn register_test_thread(mut s: S) -> u64 {
+    let id = s.loom.next
+    s.loom.next += 1
+    let bell = s.loom.free.pop() catch { _ => 399u64 }
+    s.loom.threads.push(Thread { id, bell })
+    id
+}
+
+test "locked and until acquire Mutex<S> at most once per cycle" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let before = locked(a, st) { mut s => s.loom.locks }
+        let after_locked = locked(a, st) { mut s =>
+            s.signal(TOPIC_VOICE)
+            s.loom.locks
+        }
+        assert(after_locked == before + 1)
+
+        // Immediate satisfaction in until() takes exactly 1 mutex acquisition.
+        let id = locked(a, st) { mut s => register_test_thread(mut s) }
+        let pre_imm = locked(a, st) { mut s => s.loom.locks }
+        let got = until<u64>(a, st, id, TOPIC_TALK, 1.0) { mut s => .Some(s.loom.locks) } catch { _ => 0u64 }
+        assert(got == pre_imm + 1)
+
+        // Wait + signal + wakeup cycle: 1 lock to register, 1 lock to signal, 1 lock on wakeup.
+        let ready = std.sync.Shared.new(std.sync.Mutex.new(false))
+        defer std.sync.Shared.release_mutex_with(move ready) { move _ => () }
+        let pre_wait = locked(a, st) { mut s => s.loom.locks }
+        scope {
+            let waiter = fork {
+                let first = true
+                let val = wait_for<u64>(a, st, id, TOPIC_TALK) { mut s =>
+                    if first {
+                        first = false
+                        std.sync.Shared.with_mutex(ready) { mut r => r = true }
+                    }
+                    if s.talk.segs > 0 { .Some(s.loom.locks) } else { .None }
+                } catch { _ => 0u64 }
+                // 1 (register) + 1 (signaler locked) + 1 (wakeup) = pre_wait + 3
+                assert(val == pre_wait + 3)
+            }
+            while !(std.sync.Shared.with_mutex(ready) { mut r => r }) {
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            std.sys.Clock.sleep(std.time.millis(10))
+            locked(a, st) { mut s =>
+                s.talk.segs = 1
+                s.signal(TOPIC_TALK)
+            }
+            std.tasks.Task.join_ok(move waiter)
+        }
+    }
+}
+
+test "S.send_text wakes only destination writer with zero spurious wakeups on rest or domain waiters" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let s0 = test_state()
+        add_test_body(mut s0, 1, "pet", 10.0)
+        add_test_body(mut s0, 2, "painel", 10.0)
+        let st = std.sync.Shared.new(std.sync.Mutex.new(s0))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let ids: Vec<u64> = locked(a, st) { mut s =>
+            let out: Vec<u64> = []
+            for _i in 0..15 { out.push(register_test_thread(mut s)) }
+            // Bind writer task IDs to links 1 and 2
+            if s.link(1) is .Some(i) { s.bodies.links[i].writer = out[0] }
+            if s.link(2) is .Some(i) { s.bodies.links[i].writer = out[1] }
+            out
+        }
+        // counts: [0]=writer1_wakes, [1]=writer2_spurious, [2]=domain8_spurious
+        let counts = std.sync.Shared.new(std.sync.Mutex.new([0u64, 0u64, 0u64]))
+        defer std.sync.Shared.release_mutex_with(move counts) { move _ => () }
+        let started = std.sync.Shared.new(std.sync.Mutex.new(0u64))
+        defer std.sync.Shared.release_mutex_with(move started) { move _ => () }
+        let stop_all = std.sync.Shared.new(std.sync.Mutex.new(false))
+        defer std.sync.Shared.release_mutex_with(move stop_all) { move _ => () }
+
+        let domain_topics: Vec<u64> = [
+            TOPIC_VOICE, TOPIC_TALK, topic_pi(CHAT), topic_shop_lane(MOUTH),
+            TOPIC_GAMES, TOPIC_EYES, TOPIC_SOFA, TOPIC_HANDS
+        ]
+
+        scope {
+            let w1 = fork {
+                let me = ids[0]
+                let first = true
+                let _ = try { wait_for<bool>(a, st, me, TOPIC_DIRECT) { mut s =>
+                    if first {
+                        first = false
+                        std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                    } else {
+                        std.sync.Shared.with_mutex(counts) { mut c => c[0] += 1 }
+                    }
+                    if s.link(1) is .Some(i) {
+                        if s.bodies.links[i].tx.len() > 0 { s.bodies.links[i].tx.clear() }
+                    }
+                    if (std.sync.Shared.with_mutex(stop_all) { mut d => d }) { .Some(true) } else { .None }
+                }? }
+            }
+            let w2 = fork {
+                let me = ids[1]
+                let first = true
+                let _ = try { wait_for<bool>(a, st, me, TOPIC_DIRECT) { mut s =>
+                    if first {
+                        first = false
+                        std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                    } else {
+                        std.sync.Shared.with_mutex(counts) { mut c => c[1] += 1 }
+                    }
+                    if s.link(2) is .Some(i) {
+                        if s.bodies.links[i].tx.len() > 0 { s.bodies.links[i].tx.clear() }
+                    }
+                    if (std.sync.Shared.with_mutex(stop_all) { mut d => d }) { .Some(true) } else { .None }
+                }? }
+            }
+            let domains = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for d_idx in 0..8 {
+                let me = ids[2 + d_idx]
+                let topic = domain_topics[d_idx]
+                domains.push_linear(fork {
+                    let first = true
+                    let _ = try { wait_for<bool>(a, st, me, topic) { mut _s =>
+                        if first {
+                            first = false
+                            std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                        } else {
+                            std.sync.Shared.with_mutex(counts) { mut c => c[2] += 1 }
+                        }
+                        if (std.sync.Shared.with_mutex(stop_all) { mut d => d }) { .Some(true) } else { .None }
+                    }? }
+                })
+            }
+            let sleepers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for r_idx in 10..15 {
+                let me = ids[r_idx]
+                sleepers.push_linear(fork {
+                    std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                    let _ = try { rest(a, st, me, 10.0)? }
+                })
+            }
+
+            while (std.sync.Shared.with_mutex(started) { mut n => n }) < 15 {
+                std.sys.Clock.sleep(std.time.millis(2))
+            }
+            std.sys.Clock.sleep(std.time.millis(20))
+
+            let locks_before = locked(a, st) { mut s => s.loom.locks }
+            // Burst: 200 messages sent ONLY to body 1
+            for m in 0..200 {
+                locked(a, st) { mut s => s.send_text(1, "{\"t\":\"mouth\",\"n\":$m}") }
+                std.sys.Clock.sleep(std.time.nanos(500_000))
+            }
+            std.sys.Clock.sleep(std.time.millis(20))
+            let locks_after = locked(a, st) { mut s => s.loom.locks }
+
+            let (c0, c1, c2) = std.sync.Shared.with_mutex(counts) { mut c => (c[0], c[1], c[2]) }
+            let delta_locks = locks_after - locks_before - 1
+            std.sys.Stdio.eprintln("POSTFIX_BENCH: writer1_wakes=$c0 writer2_spurious=$c1 domain8_spurious=$c2 locks=$delta_locks")
+
+            assert(c0 > 0)
+            assert(c1 == 0)
+            assert(c2 == 0)
+            // Single-lock locked() (200) + single-lock writer1 wakeups (<= 200) = <= 405 total locks
+            assert(delta_locks <= 405)
+
+            // Stop all tasks cleanly
+            std.sync.Shared.with_mutex(stop_all) { mut d => d = true }
+            locked(a, st) { mut s =>
+                for id in ids { s.stop(id) }
+            }
+            std.tasks.Task.join_ok(move w1)
+            std.tasks.Task.join_ok(move w2)
+            Vec.drain_with(move domains) { move t => std.tasks.Task.join_ok(move t) }
+            Vec.drain_with(move sleepers) { move t => std.tasks.Task.join_ok(move t) }
+        }
+    }
+}
+
+test "S.stop interrupts a task in rest promptly without waking other sleepers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let (id1, id2) = locked(a, st) { mut s => (register_test_thread(mut s), register_test_thread(mut s)) }
+        let stopped1 = std.sync.Shared.new(std.sync.Mutex.new(false))
+        defer std.sync.Shared.release_mutex_with(move stopped1) { move _ => () }
+        let woke2 = std.sync.Shared.new(std.sync.Mutex.new(false))
+        defer std.sync.Shared.release_mutex_with(move woke2) { move _ => () }
+
+        scope {
+            let t1 = fork {
+                let res = try { rest(a, st, id1, 10.0)? }
+                if res is .Err(_) { std.sync.Shared.with_mutex(stopped1) { mut f => f = true } }
+            }
+            let t2 = fork {
+                let _ = try { rest(a, st, id2, 10.0)? }
+                std.sync.Shared.with_mutex(woke2) { mut f => f = true }
+            }
+
+            std.sys.Clock.sleep(std.time.millis(25))
+            let locks_before = locked(a, st) { mut s => s.loom.locks }
+            let began = mono()
+            locked(a, st) { mut s => s.stop(id1) }
+            std.tasks.Task.join_ok(move t1)
+            let elapsed = mono() - began
+            std.sys.Clock.sleep(std.time.millis(25))
+            let locks_after = locked(a, st) { mut s => s.loom.locks }
+
+            assert(std.sync.Shared.with_mutex(stopped1) { mut f => f })
+            assert(elapsed < 0.5)
+            // Task 2 must still be asleep and must not have acquired the mutex.
+            assert(!(std.sync.Shared.with_mutex(woke2) { mut f => f }))
+            // 1 lock for S.stop(id1) + 1 lock for t1 waking and seeing asked_to_stop + 1 lock for locks_after
+            assert(locks_after - locks_before == 3)
+
+            locked(a, st) { mut s => s.stop(id2) }
+            std.tasks.Task.join_ok(move t2)
+        }
+    }
+}
+
+test "per-slot Pi topics isolate CHAT and SIGHT waiters" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let (chat_id, sight_id) = locked(a, st) { mut s => (register_test_thread(mut s), register_test_thread(mut s)) }
+        let chat_wakes = std.sync.Shared.new(std.sync.Mutex.new(0u64))
+        defer std.sync.Shared.release_mutex_with(move chat_wakes) { move _ => () }
+        let sight_wakes = std.sync.Shared.new(std.sync.Mutex.new(0u64))
+        defer std.sync.Shared.release_mutex_with(move sight_wakes) { move _ => () }
+        let started = std.sync.Shared.new(std.sync.Mutex.new(0u64))
+        defer std.sync.Shared.release_mutex_with(move started) { move _ => () }
+
+        scope {
+            let t_chat = fork {
+                let first = true
+                let _ = try { wait_for<bool>(a, st, chat_id, topic_pi(CHAT)) { mut _s =>
+                    if first {
+                        first = false
+                        std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                    } else {
+                        std.sync.Shared.with_mutex(chat_wakes) { mut n => n += 1 }
+                    }
+                    .None
+                }? }
+            }
+            let t_sight = fork {
+                let first = true
+                let _ = try { wait_for<bool>(a, st, sight_id, topic_pi(SIGHT)) { mut _s =>
+                    if first {
+                        first = false
+                        std.sync.Shared.with_mutex(started) { mut n => n += 1 }
+                    } else {
+                        std.sync.Shared.with_mutex(sight_wakes) { mut n => n += 1 }
+                    }
+                    .None
+                }? }
+            }
+
+            while (std.sync.Shared.with_mutex(started) { mut n => n }) < 2 {
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            std.sys.Clock.sleep(std.time.millis(15))
+
+            for _i in 0..20 {
+                locked(a, st) { mut s => s.signal(topic_pi(CHAT)) }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            std.sys.Clock.sleep(std.time.millis(15))
+
+            let cw = std.sync.Shared.with_mutex(chat_wakes) { mut n => n }
+            let sw = std.sync.Shared.with_mutex(sight_wakes) { mut n => n }
+            assert(cw > 0)
+            assert(sw == 0)
+
+            locked(a, st) { mut s =>
+                s.stop(chat_id)
+                s.stop(sight_id)
+            }
+            std.tasks.Task.join_ok(move t_chat)
+            std.tasks.Task.join_ok(move t_sight)
+        }
+    }
+}
+
+test "CROWD fallback polling works when all bells are exhausted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        // Exhaust all free bells so the borrowed waiter uses CROWD (399)
+        locked(a, st) { mut s => s.loom.free.clear() }
+        scope {
+            let setter = fork {
+                std.sys.Clock.sleep(std.time.millis(60))
+                locked(a, st) { mut s =>
+                    s.talk.segs = 42
+                    s.signal(TOPIC_TALK)
+                }
+            }
+            let got = until<u64>(a, st, 0, TOPIC_TALK, 1.0) { mut s =>
+                if s.talk.segs == 42 { .Some(s.talk.segs) } else { .None }
+            } catch { _ => 0u64 }
+            assert(got == 42)
+            std.tasks.Task.join_ok(move setter)
+        }
+    }
+}
+
+test "unpost cleans up timed-out waiters without leaking semaphore permits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let id = locked(a, st) { mut s => register_test_thread(mut s) }
+        // First wait times out cleanly
+        let timed_out = match try { until<bool>(a, st, id, TOPIC_EYES, 0.02) { mut _s => Option<bool>.None }? } {
+            .Err(.Late) => true
+            _ => false
+        }
+        assert(timed_out)
+
+        // Verify bell is unposted and removed from TOPIC_EYES, with 0 permits remaining
+        let (bell, still_posted, topic_len) = locked(a, st) { mut s =>
+            let b = if s.thread(id) is .Some(i) { s.loom.threads[i].bell } else { 399u64 }
+            (b, s.loom.posted[b], s.loom.topics[TOPIC_EYES].len())
+        }
+        assert(!still_posted)
+        assert(topic_len == 0)
+        assert(a.bells[bell].available_permits() == 0)
+
+        // Subsequent rest() on the same bell sleeps the full duration (no leaked permit!)
+        let began = mono()
+        let _ = try { rest(a, st, id, 0.05)? }
+        assert(mono() - began >= 0.04)
+    }
+}
+
+test "join and settle wake via TOPIC_TASK when target task finishes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Ort, Pokka, Heavy, Ssl, Mp3, Folder, std.os.Libc, std.sys.ProcSys, std.sys.FsSys } {
+        let a = test_app() catch { _ => { assert(false); return } }
+        let st = std.sync.Shared.new(std.sync.Mutex.new(test_state()))
+        defer std.sync.Shared.release_mutex_with(move st) { move s =>
+            let S { loom, .. } = move s
+            Loom.release(move loom)
+        }
+
+        let (waiter_id, target_id) = locked(a, st) { mut s => (register_test_thread(mut s), register_test_thread(mut s)) }
+        scope {
+            let finisher = fork {
+                std.sys.Clock.sleep(std.time.millis(30))
+                locked(a, st) { mut s =>
+                    if s.thread(target_id) is .Some(i) {
+                        s.loom.threads[i].over = true
+                        s.loom.threads[i].stopped = false
+                    }
+                    s.signal(TOPIC_TASK)
+                }
+            }
+            let ok = match try { join(a, st, waiter_id, target_id)? } {
+                .Ok(_) => true
+                .Err(_) => false
+            }
+            assert(ok)
+            std.tasks.Task.join_ok(move finisher)
+        }
+    }
+}
+
