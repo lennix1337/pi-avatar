@@ -16,7 +16,7 @@
 #include <string.h>
 #include "rk_utf.h"
 
-enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
+enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, POPUP = WM_APP + 3, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
 typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, chosen, checked, separator; } Item;
 
 static SRWLOCK lock = SRWLOCK_INIT;
@@ -53,8 +53,11 @@ static BOOL notify(HWND h, DWORD message) {
 
 /// Shows the menu at the cursor and tells what he picked, by the menu that was shown.
 static void pick(HWND h) {
+    static int picking;
+    if (picking) return;
     HMENU popup = CreatePopupMenu();
     if (!popup) return;
+    picking = 1;
     static char ids[MOST][ID]; static uint32_t lens[MOST];
     AcquireSRWLockShared(&lock);
     for (uint32_t i = 0; i < items; i++) {
@@ -72,6 +75,7 @@ static void pick(HWND h) {
     int picked = (int)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN, at.x, at.y, 0, h, NULL);
     PostMessageW(h, WM_NULL, 0, 0);
     DestroyMenu(popup);
+    picking = 0;
     if (picked > 0) tell(ids[picked - 1], lens[picked - 1]);
 }
 
@@ -82,6 +86,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if ((UINT)l == WM_RBUTTONUP) pick(h);
             return 0;
         case UPDATE: notify(h, NIM_MODIFY); return 0;
+        case POPUP: pick(h); return 0;
         case WM_DESTROY: {
             NOTIFYICONDATAW d = {.cbSize = sizeof d, .hWnd = h, .uID = ICON};
             Shell_NotifyIconW(NIM_DELETE, &d);
@@ -173,6 +178,10 @@ void rk_tray_menu(void) {
     for (uint32_t i = 0; i < items; i++) free(menu[i].label);
     memcpy(menu, draft, sizeof menu); items = drafted; drafted = 0;
     ReleaseSRWLockExclusive(&lock);
+}
+/// Shows the menu at the cursor on the icon's thread.
+void rk_tray_popup(void) {
+    if (window) PostMessageW(window, POPUP, 0, 0);
 }
 /// The oldest thing he did: the length of the `id` he picked, 0 for the icon itself, -1 for nothing.
 int32_t rk_tray_event(uint8_t *out, size_t room) {

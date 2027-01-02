@@ -11,6 +11,7 @@ shareable extern service Sys {
     fn tip(text: [u8]) = "rk_tray_tip"
     fn item(id: [u8], label: [u8], state: i32) = "rk_tray_item"
     fn menu() = "rk_tray_menu"
+    fn popup() = "rk_tray_popup"
     fn event(mut out: [u8]) -> i32 = "rk_tray_event"
     fn ask_file(owner: u64, title: [u8], filter: [u8], pattern: [u8]) -> i32 = "rk_tray_ask_file"
     fn answered() -> i32 = "rk_tray_answered"
@@ -69,6 +70,8 @@ pub fn Tray.new(tooltip: str, width: u32, height: u32, rgba: [u8], menu: Vec<Tra
 pub fn Tray.set_menu(t: Tray, menu: Vec<TrayItem>) needs { Sys } { if t.there { send_menu(menu) } }
 /// What the icon says when the pointer rests on it.
 pub fn Tray.set_tip(t: Tray, tooltip: str) needs { Sys } { if t.there { Sys.tip(literal(tooltip)) } }
+/// Shows the menu at the cursor on the icon's thread.
+pub fn Tray.popup(t: Tray) needs { Sys } { if t.there { Sys.popup() } }
 
 /// The next thing he did with the icon; asked by the main thread in every turn, until there is none.
 pub fn Tray.event(t: Tray) -> Option<TrayEvent> needs { Sys } {

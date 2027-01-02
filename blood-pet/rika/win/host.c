@@ -56,7 +56,7 @@ typedef struct { uint32_t slot; float x, y, w, h, opacity; } Over;
 
 /// As `HostEvent`.
 typedef struct { int32_t kind, x, y, sx, sy, clicks, data; } Event;
-enum { EV_PRESS = 1, EV_MOVE, EV_RELEASE, EV_DOUBLE, EV_WHEEL, EV_HOVER, EV_FILES, EV_CLOSE };
+enum { EV_PRESS = 1, EV_MOVE, EV_RELEASE, EV_DOUBLE, EV_WHEEL, EV_HOVER, EV_FILES, EV_CLOSE, EV_RCLICK };
 
 static struct {
     HWND hwnd; int headless, w, h, lost, open; uint32_t device;
@@ -285,6 +285,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONUP: if (in.pressed) { in.pressed = 0; mouse(EV_RELEASE, l, 0); ReleaseCapture(); } return 0;
+    case WM_RBUTTONUP: mouse(EV_RCLICK, l, 0); return 0;
     // Something else took the mouse: `data` 1 says so.
     case WM_CAPTURECHANGED: if (in.pressed) { in.pressed = 0; POINT p; GetCursorPos(&p); POINT c = p; ScreenToClient(h, &c); tell((Event){EV_RELEASE, c.x, c.y, p.x, p.y, in.clicks, 1}); } return 0;
     case WM_MOUSEWHEEL: { POINT s = {GET_X_LPARAM(l), GET_Y_LPARAM(l)}, p = s; ScreenToClient(h, &p); tell((Event){EV_WHEEL, p.x, p.y, s.x, s.y, GET_KEYSTATE_WPARAM(w) & MK_CONTROL ? 1 : 0, GET_WHEEL_DELTA_WPARAM(w)}); return 0; }
