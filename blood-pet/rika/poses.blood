@@ -597,6 +597,11 @@ pub fn PoseBlender.step(mut b: PoseBlender, lib: rika.motion.Library, input: Ble
 
     b.motion.acting(lib, mut b.acting)
     b.free.acting(mut b.acting)
+    // Talked to in her sleep, the lids a sleeping clip keeps shut are hers again.
+    if !input.eyes_closed && input.target_pose.starts_with("sleep") {
+        b.acting.features[2] = 0.0
+        b.acting.features[3] = 0.0
+    }
     let faced = false
     if b.acting.face is .Some(kind) {
         if b.faces.get(kind) is .Some(face) {
