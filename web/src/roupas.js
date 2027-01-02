@@ -56,19 +56,19 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     } });
   }
 
-  async function arquivoDe(nome) {
-    if (nome === PADRAO) return `${corpo}.vrm`;
+  async function arquivoDe(nome, atual = { corpo, vrm }) {
+    if (nome === PADRAO) return `${atual.corpo}.vrm`;
     const ficha = (await fetch(endereco('roupas/index.json')).then((r) => (r.ok ? r.json() : {})))[nome];
-    return ficha && ((ficha.of ?? 'neve') === corpo || vrm.forma) ? `roupas/${ficha.file}` : undefined;
+    return ficha && ((ficha.of ?? 'neve') === atual.corpo || atual.vrm.forma) ? `roupas/${ficha.file}` : undefined;
   }
   /** Downloads the outfit and leaves it ready to enter; returns the meshes, bound to her skeleton. */
-  async function trazer(nome) {
-    const arquivo = await arquivoDe(nome); if (!arquivo) return undefined;
-    const nova = await carregar(endereco(arquivo)), dono = vrm, ossos = [], juntas = [], elos = [], deOutra = nome !== PADRAO && nova.meta?.name !== dono.meta?.name && nova.forma?.count === dono.forma?.count, pecas = pecasDe(nova.scene).filter((p) => !deOutra || p.name === 'BodyMesh');
+  async function trazer(nome, atual = { vrm, corpo, repouso, pele }) {
+    const arquivo = await arquivoDe(nome, atual); if (!arquivo) return undefined;
+    const nova = await carregar(endereco(arquivo)), dono = atual.vrm, ossos = [], juntas = [], elos = [], deOutra = nome !== PADRAO && nova.meta?.name !== dono.meta?.name && nova.forma?.count === dono.forma?.count, pecas = pecasDe(nova.scene).filter((p) => !deOutra || p.name === 'BodyMesh');
     // A bone she already has is hers; what the outfit brings (scarf, hat tip) enters under hers.
     const dela = new Map(); dono.scene.traverse((o) => { if (!dela.has(o.name)) dela.set(o.name, o); });
     const vindos = new Set(), osso = (o) => { if (dela.has(o.name) && !(deOutra && PANO.test(o.name))) return dela.get(o.name); if (vindos.has(o)) return o; vindos.add(o); const pai = osso(o.parent); if (o.parent !== pai) { ossos.push([pai, o]); } return o; };
-    if (deOutra) await medir(nova, pecas[0], dela);
+    if (deOutra) await medir(nova, pecas[0], dela, atual);
     for (const p of pecas) p.traverse((m) => { if (m.isSkinnedMesh) m.bind(new Skeleton(m.skeleton.bones.map(osso), m.skeleton.boneInverses), m.bindMatrix); });
     // A collider group she has with that name is hers; the wall that only the outfit brings is transferred to her bones.
     const grupos = dono.springBoneManager.colliderGroups, grupo = (g) => grupos.find((meu) => meu.name === g.name) ?? (ossos.push(...g.colliders.filter((c) => dela.has(c.parent?.name)).map((c) => [dela.get(c.parent.name), c])), g);
@@ -77,31 +77,31 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
     for (const e of nova.nodeConstraintManager?.constraints ?? []) if (vindos.has(e.destination)) { e.source = osso(e.source); elos.push(e); }
     for (const p of pecas) p.removeFromParent();
     for (const [pai, o] of ossos) o.removeFromParent();
-    VRMUtils.deepDispose(nova.scene); for (const p of pecas) { gelar(p, 1); } if (deOutra) dosDois(pele); arrumar(pecas); await aquecer(pecas);
+    VRMUtils.deepDispose(nova.scene); for (const p of pecas) { gelar(p, 1); } if (deOutra) dosDois(atual.pele); arrumar(pecas); await aquecer(pecas);
     return { nome, pecas, ossos, juntas, elos, dono };
   }
   /** The skin appears on both sides of the frost: it is the same before and after. */
   const dosDois = (material) => { for (const m of [material ?? []].flat()) if (m.userData.lado) m.userData.lado.value = 0; };
   /** Brings another body's outfit to her measurements: points, cloth bones and paint. */
-  async function medir(nova, peca, dela) {
-    const mede = ajuste(nova.forma, vrm.forma), aqui = new Map(), lugar = (o) => { if (!aqui.has(o)) aqui.set(o, dela.has(o.name) && !PANO.test(o.name) && repouso.get(o.name) || mede(...o.getWorldPosition(new Vector3()).toArray(), new Vector3())); return aqui.get(o); };
+  async function medir(nova, peca, dela, atual = { vrm, repouso, pele }) {
+    const mede = ajuste(nova.forma, atual.vrm.forma), aqui = new Map(), lugar = (o) => { if (!aqui.has(o)) aqui.set(o, dela.has(o.name) && !PANO.test(o.name) && atual.repouso.get(o.name) || mede(...o.getWorldPosition(new Vector3()).toArray(), new Vector3())); return aqui.get(o); };
     nova.scene.updateMatrixWorld(true); const cabeca = nova.humanoid.getRawBoneNode('head'), naCabeca = (o) => { for (let p = o; p; p = p.parent) if (p === cabeca) return true; return false; }, malhas = []; peca.traverse((m) => { if (m.isSkinnedMesh) malhas.push(m); });
     const todos = new Set(malhas.flatMap((m) => m.skeleton.bones)); for (const o of todos) for (let p = o; p?.isBone; p = p.parent) lugar(p);
     const tinta = []; for (const m of malhas) {
-      const ehPele = materiais(m)[0]?.name === 'Body'; if (ehPele && pele) m.material = pele; else { semCabeca(m, naCabeca); tinta.push(...materiais(m)); }
+      const ehPele = materiais(m)[0]?.name === 'Body'; if (ehPele && atual.pele) m.material = atual.pele; else { semCabeca(m, naCabeca); tinta.push(...materiais(m)); }
       m.skeleton.boneInverses = m.skeleton.bones.map((o) => paraOsso(lugar(o)));
     }
     for (const g of new Set(malhas.map((m) => m.geometry))) await ajustarMalha(g, mede, respiro);
     for (const [o, p] of aqui) if (PANO.test(o.name) || !dela.has(o.name)) o.position.copy(p).sub(lugar(o.parent));
-    if (vrm.magia === 'blood' && nova.magia !== 'blood') tingir(tinta);
+    if (atual.vrm.magia === 'blood' && nova.magia !== 'blood') tingir(tinta);
   }
   /** Puts the ready outfit on; the previous one leaves now or when the frost passes. */
-  function por({ nome, pecas, ossos, juntas, elos }, comGeada) {
+  function por({ nome, pecas, ossos, juntas, elos }, comGeada, comCabelo = true) {
     const antigas = pecasDe(vrm.scene).filter((p) => pecas.some((n) => n.name === p.name)), sobras = extras; veste = nome; extras = { ossos, juntas, elos };
     for (const [pai, o] of ossos) pai.add(o);
     for (const e of elos) vrm.nodeConstraintManager?.addConstraint(e);
     for (const j of juntas) { j.bone.updateWorldMatrix(true, true); j.setInitState(); vrm.springBoneManager.addJoint(j); }
-    if (juntas.length) cabelo.juntar(vrm, juntas);
+    if (comCabelo && juntas.length) cabelo.juntar(vrm, juntas);
     for (const p of antigas) { gelar(p, 2); p.traverse((o) => { o.castShadow = false; }); } if (pecas.length === 1) dosDois(pele);
     vrm.scene.add(...pecas);
     saem = () => {
@@ -117,11 +117,32 @@ export function criarRoupas({ carregar, endereco, arrumar, aquecer, cabelo }) {
   const buscar = () => { if (!vindo && quer !== (pronta?.nome ?? veste)) { const nome = quer; vindo = trazer(nome).catch((erro) => { console.warn(`roupa ${nome}:`, erro); }).then((r) => { vindo = undefined; if (r && r.dono === vrm) pronta = r; else if (!r && quer === nome) quer = veste; buscar(); }); } return vindo; };
 
   return {
-    /** Another character, or her again: `nome` is her file. Returns when the chosen outfit is already on her. */
+    /** Another character, or her again: `nome` is her file. Returns a rollback function if the caller aborts the swap. */
     async dona(novo, nome) {
-      vrm = novo; corpo = nome; veste = PADRAO; pronta = undefined; saem = undefined; tempo = undefined; uniformes.gelo.value = 0; extras = { ossos: [], juntas: [], elos: [] }; gelar(vrm.scene, 0);
-      vrm.scene.updateMatrixWorld(true); repouso = new Map(); pele = undefined; vrm.scene.traverse((o) => { if (o.isBone && !repouso.has(o.name)) repouso.set(o.name, o.getWorldPosition(new Vector3())); if (o.isSkinnedMesh && materiais(o)[0]?.name === 'Body') pele = o.material; });
-      if (quer !== PADRAO) { const r = await trazer(quer).catch(() => undefined); if (r && r.dono === vrm) por(r, false); }
+      gelar(novo.scene, 0);
+      novo.scene.updateMatrixWorld(true);
+      const novoRepouso = new Map(); let novaPele;
+      novo.scene.traverse((o) => { if (o.isBone && !novoRepouso.has(o.name)) novoRepouso.set(o.name, o.getWorldPosition(new Vector3())); if (o.isSkinnedMesh && materiais(o)[0]?.name === 'Body') novaPele = o.material; });
+      const candidato = { vrm: novo, corpo: nome, repouso: novoRepouso, pele: novaPele };
+      const r = quer !== PADRAO ? await trazer(quer, candidato).catch(() => undefined) : undefined;
+      const anterior = { vrm, corpo, pele, repouso, veste, pronta, saem, tempo, extras, gelo: uniformes.gelo.value };
+      vrm = novo; corpo = nome; pele = novaPele; repouso = novoRepouso; veste = PADRAO; pronta = undefined; saem = undefined; tempo = undefined; uniformes.gelo.value = 0; extras = { ossos: [], juntas: [], elos: [] };
+      if (r && r.dono === novo) por(r, false, false);
+      return () => {
+        if (vrm !== novo) return;
+        ({ vrm, corpo, pele, repouso, veste, pronta, saem, tempo, extras } = anterior);
+        uniformes.gelo.value = anterior.gelo;
+      };
+    },
+    /** Re-verifies frost shader hooks and marks materials for recompilation after a WebGL context restore. */
+    restaurar() {
+      if (!vrm?.scene) return;
+      vrm.scene.traverse((o) => {
+        for (const m of materiais(o)) {
+          if (!m.userData.lado) gelar(o, 0);
+          m.needsUpdate = true;
+        }
+      });
     },
     /** The index name; one that does not exist changes nothing. */
     querer(nome) { quer = nome; if (vrm) buscar(); },

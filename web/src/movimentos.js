@@ -100,17 +100,19 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
     return promessa;
   };
 
+  function compilar(nome, vrma, dono, alvoMixer) {
+    const { tracks, duration } = createVRMAnimationClip(vrma, dono), osso = new Map(Object.keys(dono.humanoid.normalizedHumanBones).map((o) => [dono.humanoid.getNormalizedBoneNode(o)?.name, o]));
+    const acoes = Object.entries(PARTES).flatMap(([parte, quais]) => {
+      const deles = tracks.filter((t) => quais.test(osso.get(t.name.slice(0, t.name.lastIndexOf('.'))) ?? '')).map((t) => curvar(t, duration, Boolean(catalogo()[nome]?.loop)));
+      return deles.length && !(parte === 'pernas' && catalogo()[nome]?.body === 'upper') ? [[parte, alvoMixer.clipAction(new AnimationClip(`${nome}.${parte}`, duration, deles))]] : [];
+    });
+    return { acoes, duration };
+  }
+
   async function preparar(nome) {
     const dono = vrm, vrma = await trazer(nome);
     if (dono !== vrm) return undefined;
-    if (!prontos.has(nome)) {
-      const { tracks, duration } = createVRMAnimationClip(vrma, vrm), osso = new Map(Object.keys(vrm.humanoid.normalizedHumanBones).map((o) => [vrm.humanoid.getNormalizedBoneNode(o)?.name, o]));
-      const acoes = Object.entries(PARTES).flatMap(([parte, quais]) => {
-        const deles = tracks.filter((t) => quais.test(osso.get(t.name.slice(0, t.name.lastIndexOf('.'))) ?? '')).map((t) => curvar(t, duration, Boolean(catalogo()[nome]?.loop)));
-        return deles.length && !(parte === 'pernas' && catalogo()[nome]?.body === 'upper') ? [[parte, mixer.clipAction(new AnimationClip(`${nome}.${parte}`, duration, deles))]] : [];
-      });
-      prontos.set(nome, { acoes, duration });
-    }
+    if (!prontos.has(nome)) prontos.set(nome, compilar(nome, vrma, vrm, mixer));
     return prontos.get(nome);
   }
 
@@ -143,8 +145,17 @@ export function criarMovimentos({ baixar, catalogo, comOrbe }) {
 
   return {
     async vestir(nova) {
-      vrm = nova; mixer = new AnimationMixer(vrm.scene); prontos = new Map(); pilha = []; postura = undefined; falando = false;
-      const repouso = await preparar(REPOUSO); for (const [, a] of repouso.acoes) a.play(); mixer.update(0);
+      const novoMixer = new AnimationMixer(nova.scene);
+      const vrma = await trazer(REPOUSO);
+      const repouso = compilar(REPOUSO, vrma, nova, novoMixer);
+      for (const [, a] of repouso.acoes) a.play();
+      novoMixer.update(0);
+      const anterior = { vrm, mixer, prontos, pilha, postura, falando };
+      vrm = nova; mixer = novoMixer; prontos = new Map([[REPOUSO, repouso]]); pilha = []; postura = undefined; falando = false;
+      return () => {
+        if (vrm !== nova) return;
+        ({ vrm, mixer, prontos, pilha, postura, falando } = anterior);
+      };
     },
     trazer,
     /** The hours-long mood: weighs in the choice of what she does while idle. */

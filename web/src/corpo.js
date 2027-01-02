@@ -1,5 +1,5 @@
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation';
+import { VRMAnimationLoaderPlugin } from '@pixiv/three-vrm-animation';
 import { AmbientLight, Color, CustomBlending, DirectionalLight, Mesh, Object3D, OneMinusSrcAlphaFactor, PerspectiveCamera, PointLight, Quaternion, RingGeometry, Scene, ShaderMaterial, Timer, Vector3, WebGLRenderer, ZeroFactor } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import poses from '../../poses.json';
@@ -18,6 +18,7 @@ import { criarRoupas, respiro } from './roupas.js';
 import { criarSolido } from './solido.js';
 import { CABECA } from './quarto.js';
 import { criarTurma } from './turma.js';
+import { coletarTexturas, criarTrocaModelo, ligarContextoWebGL } from './recuperacao.js';
 
 const { sin, exp, random, abs, PI, min, max } = Math, limitar = (x, teto) => max(0, min(x, teto));
 /** The face parts that VRoid models keep separate (eyebrow, eye, mouth), the ones emotions use. */
@@ -46,7 +47,7 @@ const CAMPO = 22, LONGE = 2.35, MEIA_TELA = LONGE * Math.tan((CAMPO * PI) / 360)
  * `aoCarinho()` reports that he petted her head for a while.
  * `boca()` returns the five visemes of the moment; `animacao(arquivo)`, the address of a file in models/anim.
  */
-export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca, calmo, brilho, orbe: contar = () => {}, aoCarinho = () => {} }) {
+export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca, calmo, brilho, orbe: contar = () => {}, aoCarinho = () => {}, aoContexto = () => {} }) {
   const pintor = new WebGLRenderer({ canvas: tela, alpha: true, antialias: true, powerPreference: 'low-power' }), cena = new Scene(), camera = new PerspectiveCamera(CAMPO, 1, 0.1, 20), tempo = new Timer(), luz = new DirectionalLight(0xffffff, 2.6), ambiente = new AmbientLight(0xbfe6ff, 0.9), clarao = new PointLight(0x74dfff, 0, 0, 1.4);
   const pintura = criarLuz(luz); pintor.shadowMap.enabled = true; cena.add(luz, ambiente, clarao);
   const carregador = new GLTFLoader(); carregador.register((p) => new VRMLoaderPlugin(p)); carregador.register((p) => new VRMAnimationLoaderPlugin(p));
@@ -62,22 +63,48 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   const movimentos = criarMovimentos({ catalogo: () => fichas, comOrbe: () => Boolean(tela.dataset.orbe) && !casa.longe, baixar: async (nome) => (await carregador.loadAsync(animacao(`${nome}.vrma`))).userData.vrmAnimations[0] });
   const carregar = async (endereco) => { const { userData: { vrm: dela }, asset, parser } = await carregador.loadAsync(endereco), { magic: magia, form: forma } = asset.extras ?? {}; return Object.assign(dela, { magia, forma: forma === undefined ? undefined : await parser.getDependency('accessor', forma) }); };
   /** One texture per frame and the programs off the main thread: the page does not freeze when the outfit comes in. */
-  async function aquecer(malhas) { const fotos = new Set(); for (const m of malhas) m.traverse((o) => { for (const f of [o.material ?? []].flat()) for (const { value } of Object.values(f.uniforms ?? {})) if (value?.isTexture) fotos.add(value); }); for (const f of fotos) { pintor.initTexture(f); await respiro(); } for (const m of malhas) await pintor.compileAsync(m, camera, cena); }
+  let destruido = false;
+  let contextoWebGL;
+  async function aquecer(malhas, forcar = false) {
+    const fotos = coletarTexturas(malhas);
+    for (const f of fotos) {
+      if (destruido || contextoWebGL?.perdido()) return;
+      if (forcar) f.needsUpdate = true;
+      pintor.initTexture(f);
+      if (!forcar) await respiro();
+    }
+    for (const m of malhas) {
+      if (destruido || contextoWebGL?.perdido()) return;
+      if (forcar) m.traverse((o) => { for (const mat of [o.material ?? []].flat()) mat.needsUpdate = true; });
+      await pintor.compileAsync(m, camera, m === cena ? undefined : cena);
+    }
+  }
   const roupas = criarRoupas({ carregar, endereco: (nome) => new URL(nome, modelo).href, arrumar: (malhas) => malhas.forEach(arrumar), aquecer, cabelo });
   /** Nothing of her disappears at the edge of the screen, and cutouts stay smooth. */
   function arrumar(raiz) { raiz.traverse((o) => { o.frustumCulled = false; for (const m of [o.material ?? []].flat()) if (m.alphaTest > 0 && !m.transparent) m.alphaToCoverage = true; }); pintura.vestir(raiz); }
-  async function vestir(endereco) {
-    const nova = await carregar(endereco), antes = vrm; vrm = nova; VRMUtils.rotateVRM0(vrm);
-    if (antes) { cena.remove(antes.scene); VRMUtils.deepDispose(antes.scene); }
-    VRMUtils.combineSkeletons(vrm.scene);
-    vrm.scene.add(Object.assign(new VRMLookAtQuaternionProxy(vrm.lookAt), { name: 'olhar' }));
-    osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome); limpos.clear(); tracos = acharTracos(vrm.scene); abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
-    arrumar(vrm.scene); solido.vestir(vrm); cabelo.vestir(vrm); await roupas.dona(vrm, decodeURIComponent(new URL(endereco).pathname.split('/').pop().replace(/\.vrm$/, '')));
-    await movimentos.vestir(vrm); cena.add(vrm.scene); vrm.update(0);
-    cabeca = osso('head').getWorldPosition(nuca).y; vrm.lookAt.target = alvo;
-  }
+  const limpos = new Map();
+  const vestir = criarTrocaModelo({
+    carregar,
+    cena,
+    arrumar,
+    solido,
+    cabelo,
+    roupas,
+    movimentos,
+    obterAtual: () => vrm,
+    aplicar(nova) {
+      vrm = nova;
+      osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome);
+      limpos.clear();
+      tracos = acharTracos(vrm.scene);
+      abre = ABRE_BRACOS[vrm.meta?.name] ?? 0;
+      cabeca = osso('head').getWorldPosition(nuca).y;
+      vrm.lookAt.target = alvo;
+    },
+    estaDestruido: () => destruido,
+  });
   if (roupa) roupas.querer(roupa);
-  const limpos = new Map(); await vestir(modelo).catch(() => vestir(reserva));
+  await vestir(modelo).catch(() => vestir(reserva));
 
   const cara = structuredClone(NEUTRA), molas = Object.fromEntries(TRACOS.map((t) => [t, { x: 0, v: 0 }])), mira = { x: 0, y: 0, ate: 0 }, relance = { x: 0, y: 0 }, tremor = { x: 0, y: 0 }, olhos = { x: 0, y: 0 }, pescoco = { x: 0, y: 0, vx: 0, vy: 0 };
   let estado = {}, piscar = 2, sacada = 0, micro = 0, chamada, ultimo = 0, enfase = 0, voz = 0, carinho = 0, lado = 0, afago = -9, perto = -99, mimada = -99;
@@ -216,6 +243,7 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   }
   let vivo = false;
   function quadro(ms) {
+    if (destruido || contextoWebGL?.perdido()) return;
     chamada = requestAnimationFrame(quadro);
     if (ms - ultimo < (vivo ? 15 : 31)) return;
     ultimo = ms; tempo.update(ms); vivo = mexer(min(tempo.getDelta(), 0.05), ms / 1000); servico?.(); pintor.render(cena, camera);
@@ -230,16 +258,39 @@ export async function criarCorpo(tela, { modelo, reserva, roupa, animacao, boca,
   /** On a normal screen, draw larger and scale down: hair strands and outlines stay smooth. */
   function densidade() { return devicePixelRatio < 1.5 ? devicePixelRatio * 1.5 : min(devicePixelRatio, 2); }
   const medir = () => { const { clientWidth: l, clientHeight: a } = tela; if (!l) return; pintor.setPixelRatio(densidade()); pintor.setSize(l, a, false); camera.aspect = l / a; camera.updateProjectionMatrix(); pintura.medir(a * devicePixelRatio); };
-  new ResizeObserver(medir).observe(tela); medir();
+  const observadorTamanho = new ResizeObserver(medir); observadorTamanho.observe(tela); medir();
   let naTela = true;
-  const ligar = () => { cancelAnimationFrame(chamada); if (!document.hidden && naTela && (vinda.aqui || vinda.lugar > 0)) chamada = requestAnimationFrame(quadro); };
-  document.addEventListener('visibilitychange', ligar); new IntersectionObserver(([e]) => { naTela = e.isIntersecting; ligar(); }).observe(tela); ligar();
+  const ligar = () => { cancelAnimationFrame(chamada); if (!destruido && !contextoWebGL?.perdido() && !document.hidden && naTela && (vinda.aqui || vinda.lugar > 0)) chamada = requestAnimationFrame(quadro); };
+  contextoWebGL = ligarContextoWebGL(tela, {
+    pausar: () => { cancelAnimationFrame(chamada); },
+    retomar: () => { tempo.update(performance.now()); ligar(); },
+    medir,
+    restaurarRecursos: async () => { roupas.restaurar(); if (vrm?.scene) await aquecer([vrm.scene], true); },
+    aoContexto,
+    estaDestruido: () => destruido,
+  });
+  document.addEventListener('visibilitychange', ligar);
+  const observadorTela = new IntersectionObserver(([e]) => { naTela = e.isIntersecting; ligar(); }); observadorTela.observe(tela);
+  ligar();
   // The catalogue arrives after the first frame; only the essential conversation clips are preloaded and the rest come on demand.
   const catalogo = fetch(animacao('index.json')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then(async (f) => { fichas = f; movimentos.estado(estado); return f; });
   fetch(animacao('props.json')).then((r) => (r.ok ? r.json() : {})).then((f) => { formas = f; }).catch(() => {});
   catalogo.then((f) => precarregar(escolherBase(f), movimentos.trazer));
   return {
     vestir,
+    /** Tears down render loop, observers, listeners, scene, and WebGL renderer cleanly. */
+    destruir() {
+      if (destruido) return;
+      destruido = true;
+      cancelAnimationFrame(chamada);
+      contextoWebGL.desligar();
+      observadorTamanho.disconnect();
+      observadorTela.disconnect();
+      document.removeEventListener('visibilitychange', ligar);
+      if (vrm?.scene) { cena.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
+      vao.geometry.dispose(); vao.material.dispose();
+      pintor.dispose();
+    },
     /** What her magic is: `gelo` (ice) or `sangue` (blood). */
     get magia() { return vrm.magia === 'blood' ? 'sangue' : 'gelo'; },
     /** She leaps in again, as when she comes from the desktop. */
