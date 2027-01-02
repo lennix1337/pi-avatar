@@ -119,6 +119,7 @@ pub struct State {
     pub head: (f32, f32)
     /// Where the cursor was, from her head, in metres.
     pub passing: Option<rika.V2>
+    pub press_body: Option<rika.V2> = .None
     pub puff: Option<(rika.V3, rika.V3)>
     pub next_act: f64
     pub sense: rika.sense.Sense
@@ -155,6 +156,7 @@ pub struct State {
     /// What the last step cost.
     pub step_ms: f32
     /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    pub film_dt: f32 = 0.0
     pub film: Vec<(rika.poses.EvaluatedPose, rika.V3)>
     /// A link the companion asked to open, already checked.
     pub open_url: Option<str>
@@ -347,6 +349,11 @@ pub struct Start {
 
 pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires) -> State
     needs { std.sys.Host, rika.win32.Sys } {
+    State.new_with_pid(start, move library, figure, w, rika.win32.my_pid())
+}
+
+pub fn State.new_with_pid(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires, my_pid: u32) -> State
+    needs { std.sys.Host } {
     let pet = rika.pet_state.PetStateMachine.new(start.work, start.scale, 0x2026_1123, w.lib.ways.clone())
     pet.read_env()
     pet.set_hips(hips_in_points(figure))
@@ -369,7 +376,7 @@ pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rik
         blender, pet, pacer: rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS), harness, preview_mood: .None,
         delight: rika.delight.DelightController.new(), click_through: rika.hit_mask.ClickThroughController.new(), mask: rika.hit_mask.AvatarHitMask {}, through: click_through_locked,
         hidden: false, always_on_top, click_through_locked,
-        scale: start.scale, my_pid: rika.win32.my_pid(), last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
+        scale: start.scale, my_pid, last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
         last_harness_poll_t: -10.0, last_env_poll_t: -10.0, sense_desktop: start.forced is .Auto, next_sense_t: 0.0, ambient_drowsiness: 0.0, cached_candidates: [],
         forced_preview: false, preview_motion: false, press_origin_px: .None, press_window_pt: .None, drag_active: false, tray_state: TrayState {},
         board_mood: .None, board_pose_sec: 0.0,

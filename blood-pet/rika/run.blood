@@ -366,6 +366,10 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
             over_sheet = false
             if s.play.parcel is .Some(_) { if s.play.sheet is .Some(r) { over_sheet = px >= r.0.0 && px < r.1.0 && py >= r.0.1 && py < r.1.1 } }
             if !over_sheet && rika.play.take_ball(mut s, px, py) { return }
+            if !over_sheet && !s.crew.is_pointed() {
+                let (cx, cy) = ((x - s.view.canvas.x).to_f32(), (y - s.view.canvas.y).to_f32())
+                s.press_body = .Some(rika.v2((cx - s.view.stand.0) / s.view.k, (s.view.stand.1 - cy) / s.view.k + s.view.lens.floor))
+            }
             s.press_origin_px = .Some((px, py))
             s.press_window_pt = .Some(((x - s.view.canvas.x).to_f32() / s.scale.to_f32(), (y - s.view.canvas.y).to_f32() / s.scale.to_f32()))
             s.drag_active = false
