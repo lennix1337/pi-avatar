@@ -72,7 +72,7 @@ const between = (stops, x) => {
 const bend = (skin, middle, tip, back) => skin.flatMap(([name, w]) => (name === middle ? [[middle, w * (1 - back)], [tip, w * back]] : [[name, w]]));
 
 /** Shares what a point has of an arm or a leg among the bones along it, by where on the limb it is. The rest of its weights stay. */
-export function jointed(bones, skin, [x, y, z], kneeBlunt = KNEE_BLUNT) {
+export function jointed(bones, skin, [x, y, z], kneeBlunt = KNEE_BLUNT, elbowWide) {
   let out = skin;
   for (const s of ["L", "R"]) {
     const of = (names) => out.filter(([n]) => names.includes(n)).reduce((t, [, w]) => t + w, 0);
@@ -81,7 +81,7 @@ export function jointed(bones, skin, [x, y, z], kneeBlunt = KNEE_BLUNT) {
     const limb = [J(s, "UpperArm"), J(s, "LowerArm"), ...["ArmSwing", "ArmHalf", "ForeSwing", "ForeHalf", "Elbow", "ElbowTip"].map((n) => `${n}_${s}`)];
     const own = of(limb);
     if (own) {
-      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = clamp(thick * 0.95, 0.026, 0.056), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
+      const far = abs(x), thick = hypot(y - elbow[1], z - elbow[2]), wide = elbowWide ?? clamp(thick * 0.95, 0.026, 0.056), at = abs(elbow[0]), from = abs(arm[0]), to = abs(wrist[0]);
       const share = bend(between([
         [lerp(from, at, 0.18), `ArmSwing_${s}`], [lerp(from, at, 0.50), `ArmHalf_${s}`], [at - wide - 0.004, J(s, "UpperArm")], [at - BLUNT, `Elbow_${s}`, true], [at + BLUNT, `Elbow_${s}`, true],
         [at + wide, `ForeSwing_${s}`], [lerp(at, to, 0.60), `ForeHalf_${s}`], [lerp(at, to, 0.92), J(s, "LowerArm")],

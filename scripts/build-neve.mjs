@@ -414,6 +414,8 @@ const GATHERS = 18;
 const SLEEVE = { top: 0.158, cuff: 0.208, hem: 0.532 };
 const arms = Object.fromEntries(["L", "R"].map((s) => [s, bodyPieces.find((p) => p.y[0] > 1.1 && p.pos.length > 400 && (s === "L" ? p.x[0] > 0 : p.x[1] < 0))]));
 const bareArm = measured([...arms.L.pos, ...arms.R.pos]);
+// How far on each side of the elbow a loose sleeve bends, in metres.
+const SLEEVE_BEND = 0.08;
 function sleeve(s) {
   const x0 = s === "L" ? 1 : -1;
   const arm = arms[s];
@@ -486,13 +488,13 @@ function sleeve(s) {
   // The band that holds the sleeve is edged with gold.
   const ringOfGold = (index, more, wide) => piping(steps(32).map((u) => { const { out, middle, r, skin } = profile[index]; const a = u * 2 * PI; const p = [x0 * out, middle[0] + cos(a) * (r + more), middle[1] + sin(a) * (r + more)]; return { at: p, out: [0, cos(a), sin(a)], skin: mixSkins([[skinFrom(arm, p, 8), 0.4], [skin, 0.6]]) }; }), wide, { closed: true, around: 5 });
   const cuffRow = round(((SLEEVE.cuff - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS);
-  gold.push(ringOfGold(0, 0.0005, 0.0019), ringOfGold(cuffRow, 0.0008, 0.0019));
+  gold.push(...[ringOfGold(0, 0.0005, 0.0019), ringOfGold(cuffRow, 0.0008, 0.0019)].map((part) => ({ ...part, elbow: SLEEVE_BEND })));
   {
     const { out, middle, r, skin } = profile[round(cuffRow / 2)];
     const way = unit([0, 0.94, 0.34]);
     const centre = [x0 * out, middle[0] + way[1] * (r + 0.001), middle[1] + way[2] * (r + 0.001)];
-    gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }));
-    gems.push(gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3));
+    gold.push(...setting(centre, way, [x0, 0, 0], 0.0066, 0.0084, 0.0015, skin, { beads: 4, bead: 0.0019 }).map((part) => ({ ...part, elbow: SLEEVE_BEND })));
+    gems.push({ ...gem(centre, way, [x0, 0, 0], 0.0062, 0.0080, 0.0048, skin, SMALL.gem, 14, 3), elbow: SLEEVE_BEND });
   }
   // The arm goes into the dark of the sleeve: all dark where it meets the lining, or it would end like a stump, then a shade with a clean edge that ends before the wrist.
   const shadow = sheet(20, 6, (u, v) => {
@@ -500,7 +502,9 @@ function sleeve(s) {
     return { pos: [x0 * out, middle[0] + cos(a) * r, middle[1] + sin(a) * r], uv: [u, v], skin };
   }, (p) => [0, p[1] - tight.middle[0], p[2] - tight.middle[1]]);
   // The lining only goes as deep as it is seen: at the elbow it would show through the folds.
-  return { outer: tube(0, 0, false), lining: tube(round(((0.445 - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS), 0.0055, true), closing, veil, shadow };
+  // A loose sleeve turns over a long stretch of the elbow: over a short one it folds on itself.
+  const loose = (part) => ({ ...part, elbow: SLEEVE_BEND });
+  return { outer: loose(tube(0, 0, false)), lining: loose(tube(round(((0.445 - SLEEVE.top) / (SLEEVE.hem - SLEEVE.top)) * ROWS), 0.0055, true)), closing: loose(closing), veil: loose(veil), shadow: loose(shadow) };
 }
 const sleeves = ["L", "R"].map(sleeve);
 
