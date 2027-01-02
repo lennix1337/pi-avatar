@@ -56,7 +56,7 @@ typedef struct { uint32_t slot; float x, y, w, h, opacity; } Over;
 
 /// As `HostEvent`.
 typedef struct { int32_t kind, x, y, sx, sy, clicks, data; } Event;
-enum { EV_PRESS = 1, EV_MOVE, EV_RELEASE, EV_DOUBLE, EV_WHEEL, EV_HOVER, EV_FILES, EV_CLOSE, EV_RCLICK };
+enum { EV_PRESS = 1, EV_MOVE, EV_RELEASE, EV_DOUBLE, EV_HOVER, EV_FILES, EV_RCLICK };
 
 static struct {
     HWND hwnd; int headless, w, h, lost, open; uint32_t device;
@@ -267,7 +267,7 @@ static void mouse(int kind, LPARAM l, int data) { POINT p = {GET_X_LPARAM(l), GE
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_DESTROY: PostQuitMessage(0); return 0;
-    case WM_CLOSE: tell((Event){EV_CLOSE}); in.quit = 1; return 0;
+    case WM_CLOSE: in.quit = 1; return 0;
     case WM_ERASEBKGND: return 1;
     case WM_SETCURSOR: SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW)); return TRUE;
     case WM_LBUTTONDOWN: {
@@ -288,7 +288,6 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_RBUTTONUP: mouse(EV_RCLICK, l, 0); return 0;
     // Something else took the mouse: `data` 1 says so.
     case WM_CAPTURECHANGED: if (in.pressed) { in.pressed = 0; POINT p; GetCursorPos(&p); POINT c = p; ScreenToClient(h, &c); tell((Event){EV_RELEASE, c.x, c.y, p.x, p.y, in.clicks, 1}); } return 0;
-    case WM_MOUSEWHEEL: { POINT s = {GET_X_LPARAM(l), GET_Y_LPARAM(l)}, p = s; ScreenToClient(h, &p); tell((Event){EV_WHEEL, p.x, p.y, s.x, s.y, GET_KEYSTATE_WPARAM(w) & MK_CONTROL ? 1 : 0, GET_WHEEL_DELTA_WPARAM(w)}); return 0; }
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -810,5 +809,3 @@ uint64_t rk_memory(void) {
     if (SUCCEEDED(IDXGIFactory4_EnumAdapterByLuid(f, id, &IID_IDXGIAdapter3, (void **)&a))) { IDXGIAdapter3_QueryVideoMemoryInfo(a, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &i); IDXGIAdapter3_Release(a); }
     IDXGIFactory4_Release(f); return i.CurrentUsage;
 }
-/// For the tests: the device goes as if the driver had been restarted.
-void rk_break(void) { ID3D12Device5 *d; if (g.dev && SUCCEEDED(ID3D12Device_QueryInterface(g.dev, &IID_ID3D12Device5, (void **)&d))) { ID3D12Device5_RemoveDevice(d); ID3D12Device5_Release(d); } }
