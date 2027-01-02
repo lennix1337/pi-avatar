@@ -40,7 +40,7 @@ jobs:
             ~/.cache/pi-avatar/cargo-check
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('companion/blood/nativo/pokka/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
-      - name: cérebro em Blood e FFI
+      - name: cérebro em Blood, FFI e testes unitários
         run: ./companion/blood/conferir.sh
   web:
     runs-on: ubuntu-latest
