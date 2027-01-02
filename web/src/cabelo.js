@@ -1,14 +1,14 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 
 const { sin, exp, max, min, round, hypot } = Math, misto = (a, b, k) => a + (b - a) * k;
-/** O passo em que a física foi afinada: com 30 quadros por segundo ela dá dois, e o cabelo pesa o mesmo. */
+/** The step the physics was tuned at: at 30 frames per second it makes two, and the hair weighs the same. */
 const PASSO = 1 / 60;
-/** Gravidade mínima de cabelo e saia: sem ela, a mecha que um braço levanta fica parada no ar. */
+/** Minimum gravity for hair and skirt: without it, a lock lifted by an arm stays hanging in the air. */
 const QUEDA = 0.28;
-/** Sem arrasto nenhum, o casaco dela balançava sem parar. */
+/** Without any drag, her coat would swing nonstop. */
 const ARRASTO = 0.12;
 const SOPRO_S = 1.1;
-/** A mecha comprida guarda a curva em que foi desenhada (como em `springs.blood`): da raiz à ponta, quanto ela mira nessa curva, a rigidez, o arrasto e o peso. */
+/** A long lock keeps the curve it was drawn with (as in `springs.blood`): from root to tip, how much it aims at that curve, the stiffness, the drag and the weight. */
 const DESENHO = [0.8, 0.6], RIGIDEZ = [0.3, 0.08], SOLTURA = [0.03, 0.02], PRESSA = 0.25, VENTO = 0.05;
 /** Real gravity, 9.8 m/s2, in the units of the springs. Each joint gets back `PUXA` of what it took to hold the next one, and with it all that hangs lower: the longer a lock, the heavier (Mueller, Kim and Chentanez 2012, equation 9; see `springs.blood`). `ROCA`: hair rubs on hair. */
 const PESO = 0.163, PUXA = 0.92, ROCA = 0.18;
@@ -16,43 +16,43 @@ const PESO = 0.163, PUXA = 0.92, ROCA = 0.18;
 const PENDE = 0.15;
 /** Base delay at the root and tip, in seconds. Each loose layer has its own rate. */
 const DEPOIS = [0.03, 0.08];
-/** Grossura da manga larga no cotovelo, em metros. */
+/** Thickness of the wide sleeve at the elbow, in metres. */
 const MANGA = 0.048;
 /** The short locks that lie on her skull and carry the long ones (as in `springs.blood`): how far each joint bends, over her brows, at her temples and further back, where the temples begin and end around her head, how much of the breeze they take, and the middle of her skull seen from her head. */
 const TOPO = { dobra: [0.08, 0.10, 0.30], temporas: [1.0, 1.4], vento: 0.22, cranio: new Vector3(0, 0.09, -0.005) }, noTopo = (o) => /^Hair_Top/.test(o?.name ?? '');
 /** What holds a lock: past the locks on her skull it is her head. */
 const presa = (o) => { while (noTopo(o)) o = o.parent; return o; };
 const meio = new Vector3(), eixo = new Vector3(), mira = new Vector3(), ida = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m4 = new Matrix4(), um = new Vector3(1, 1, 1);
-/** Aponta uma junta que já andou para outro lugar, sem mudar o comprimento dela. */
+/** Aims a joint that has already moved elsewhere, without changing its length. */
 function apontar(j, para) {
   m4.multiplyMatrices(j.bone.parent.matrixWorld, j._initialLocalMatrix).invert(); mira.setFromMatrixPosition(j.bone.matrixWorld);
   j._currentTail.copy(para).sub(mira).normalize().multiplyScalar(j._worldSpaceBoneLength).add(mira);
   j.bone.quaternion.setFromUnitVectors(j._boneAxis, para.copy(j._currentTail).applyMatrix4(m4).normalize()).premultiply(j._initialLocalRotation); j.bone.updateMatrix(); j.bone.matrixWorld.multiplyMatrices(j.bone.parent.matrixWorld, j.bone.matrix);
 }
-/** Para onde ela olha, sem o quanto inclina a cabeça: de uma cabeça baixa o cabelo cai reto. */
+/** Where she is looking, without how much her head tilts: from a lowered head the hair falls straight down. */
 const rumo = (de, em) => (de.y ** 2 + de.w ** 2 < 1e-4 ? em.identity() : em.set(0, de.y, 0, de.w).normalize());
 
 /** How much of her own way each piece is left behind by, and how much of her turn her hair makes with her, at the root and at the tip (as in `springs.blood`). A leap further than `SALTO` metres in one frame takes all of it along. */
 const FICA = { cabelo: 0.32, fita: 0.6, saia: 0.3, resto: 0.6 }, GIRA = [1, 0.72], SALTO = 0.25;
 
-/** De 0 a 1: quase sempre calmo, com uma rajada a cada dez a vinte segundos. */
+/** From 0 to 1: almost always calm, with a gust every ten to twenty seconds. */
 const rajada = (t) => max(0, sin(t * 0.41) * sin(t * 0.173 + 2) * 0.9 + 0.3 * sin(t * 0.97) - 0.2) ** 1.3;
 
 /**
- * Cabelo e panos soltos. Cada mecha tem peso próprio, mais solta na ponta do que na raiz, e o vento corre por ela da raiz à ponta e de uma mecha à outra, em vez de empurrar tudo junto.
- * `mover(t, quieto)` atualiza o vento; `soprar` empurra o que está perto de um ponto, em metros.
+ * Hair and loose cloth. Each lock has its own weight, looser at the tip than at the root, and the wind runs along it from root to tip and from one lock to another, instead of pushing everything together.
+ * `mover(t, quieto)` updates the wind; `soprar` pushes what is near a point, in metres.
  */
 export function criarCabelo() {
   let juntas = [], sopros = [], antes = 0, breeze = false, desenhadas = [], tardias = [], cabeca, peito, quadril, mangas = [], donos = new Map(), modos = new WeakMap(), pisou;
   const daCabeca = new Quaternion(), dasCostas = new Quaternion(), cena = new Quaternion();
-  /** Mangas largas como estão penduradas: cone do cotovelo ao meio da boca. */
+  /** Wide sleeves as they hang: a cone from the elbow to the middle of the opening. */
   function medirMangas() {
     for (const m of mangas) {
       m.cotovelo.setFromMatrixPosition(m.braco.matrixWorld); m.vao.set(0, 0, 0); for (const j of m.bocas) m.vao.addScaledVector(j._currentTail, 1 / m.bocas.length);
       m.larga = m.bocas.reduce((s, j) => s + j._currentTail.distanceTo(m.vao) / m.bocas.length, 0); m.vao.sub(m.cotovelo);
     }
   }
-  /** Tira um ponto de dentro das mangas. */
+  /** Pushes a point out of the inside of the sleeves. */
   function foraDaManga(p) {
     for (const m of mangas) {
       const k = ida.subVectors(p, m.cotovelo).dot(m.vao) / max(1e-6, m.vao.lengthSq()); if (k < -0.1 || k > 1.15) continue;
@@ -74,11 +74,11 @@ export function criarCabelo() {
       if (dentro || torto > dobra) apontar(junta, certo);
     };
   }
-  /** Quem é das mechas compridas passa a mirar na curva do desenho; as de trás se seguram umas nas outras e deitam nas costas dela. */
+  /** The long locks start aiming at the drawn curve; the back ones hold onto each other and lie on her back. */
   function desenhar(vrm, fisica) {
     desenhadas = []; tardias = []; mangas = []; donos = new Map(); quadril = vrm.humanoid?.getRawBoneNode('hips'); cabeca = vrm.humanoid?.getRawBoneNode('head'); peito = vrm.humanoid?.getRawBoneNode('upperChest') ?? vrm.humanoid?.getRawBoneNode('chest'); if (!cabeca) return;
     vrm.scene.updateWorldMatrix(true, true); vrm.scene.getWorldQuaternion(cena); cabeca.getWorldQuaternion(q);
-    if (Math.abs(q.dot(cena)) < 0.9999) return; // a cabeça que já nasce girada não diz para onde olha
+    if (Math.abs(q.dot(cena)) < 0.9999) return; // a head that is already rotated at birth does not say where it looks
     const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), paraCabeca = new Matrix4().copy(cabeca.matrixWorld).invert(), onde = (j) => j.child.getWorldPosition(new Vector3()).applyMatrix4(paraCabeca), mechas = [], saias = [...fisica.joints].filter((j) => j.child && /^Skirt/.test(j.bone.name));
     for (const lado of ['L', 'R']) { const bocas = [...fisica.joints].filter((j) => new RegExp(`^Sleeve_${lado}_\\d+_1$`).test(j.bone.name)), braco = vrm.humanoid.getRawBoneNode(lado === 'L' ? 'leftLowerArm' : 'rightLowerArm'); if (bocas.length > 2) mangas.push({ bocas, braco, cotovelo: new Vector3(), vao: new Vector3(), larga: 0 }); }
     for (const raiz of fisica.joints) {
@@ -107,7 +107,7 @@ export function criarCabelo() {
           s.gravityDir.copy(e.sopro).addScaledVector(mira.sub(eixo), s.stiffness).add(mira.copy(e.segura).applyQuaternion(olha)); if (dt > 0) { s.gravityDir.addScaledVector(e.puxa, 1 / dt); e.puxa.set(0, 0, 0); }
           if (e.acima) { const a = e.acima.junta; junta._prevTail.lerp(ida.copy(junta._currentTail).sub(a._currentTail).add(a._prevTail), ROCA); }
           s.dragForce = 1 - (1 - e.solta) / (1 + (PRESSA * ida.subVectors(junta._currentTail, junta._prevTail).length()) / max(1e-4, junta._worldSpaceBoneLength));
-          // A faixa fica por cima da saia: nunca entra por baixo dela.
+          // The ribbon stays on top of the skirt: it never goes under it.
           for (const [pano, vao] of e.sobre) { const fora = ida.copy(pano._currentTail).sub(meio).setY(0).normalize(), falta = vao - junta._currentTail.dot(fora) + pano._currentTail.dot(fora); if (falta > 0) junta._currentTail.addScaledVector(fora, falta); }
           const cai = e.acima && junta._currentTail.clone().multiplyScalar(2 - s.dragForce).addScaledVector(junta._prevTail, s.dragForce - 1).addScaledVector(eixo, s.stiffness * dt).addScaledVector(s.gravityDir, dt);
           passo(dt);
@@ -155,7 +155,7 @@ export function criarCabelo() {
     }
     pisou = { lugar: agora, olha };
   }
-  /** Uma vez por passo: como a cabeça e as costas seguram o cabelo. */
+  /** Once per step: how the head and back hold the hair. */
   function segurar() {
     if (!desenhadas.length) return;
     rumo(cabeca.getWorldQuaternion(q), daCabeca); dasCostas.copy(daCabeca);
@@ -163,7 +163,7 @@ export function criarCabelo() {
     if (quadril) meio.setFromMatrixPosition(quadril.matrixWorld); medirMangas();
     if (peito) { peito.getWorldQuaternion(q); dasCostas.premultiply(q.multiply(rumo(q, q2).invert())); }
   }
-  /** Os ossos que chegam depois. */
+  /** The bones that arrive later. */
   function atrasar(dt) {
     for (const elos of tardias) {
       let fim = null;
@@ -179,7 +179,7 @@ export function criarCabelo() {
       }
     }
   }
-  /** Dá peso e soltura às molas `novas`; a mecha inteira de cada uma sai de `fisica`. */
+  /** Gives weight and looseness to the `novas` springs; the whole lock of each comes from `fisica`. */
   function soltar(fisica, novas) {
     const dono = new Map([...fisica.joints].map((j) => [j.bone, j])), fundo = (j) => { let n = 0; for (let o = j.bone.parent; dono.has(o) && noTopo(o) === noTopo(j.bone); o = o.parent) n += 1; return n; };
     const altura = (j) => { let n = 0; for (let o = dono.get(j.child); o; o = dono.get(o.child)) n += 1; return n; };
@@ -190,7 +190,7 @@ export function criarCabelo() {
       const s = j.settings, cabelo = /hair/i.test(j.bone.name), solta = cabelo || /skirt|ribbon|sash|cape/i.test(j.bone.name), raiz = fundo(j), total = raiz + altura(j), ponta = total ? raiz / total : 0; if (!raiz) mecha += 1;
       const nome = j.bone.name; modos.set(j, { fica: cabelo ? FICA.cabelo : /ribbon|sash/i.test(nome) ? FICA.fita : /skirt|tail/i.test(nome) ? FICA.saia : FICA.resto, gira: cabelo && !noTopo(j.bone) ? misto(...GIRA, ponta) : 1 });
       const topo = noTopo(j.bone), peso = topo ? s.gravityPower : max(s.gravityPower, solta ? QUEDA : 0); s.gravityDir = new Vector3(0, -peso, 0); s.gravityPower = 1; s.dragForce = topo ? s.dragForce : max(s.dragForce, ARRASTO);
-      // Franja curta continua firme, para não entrar no rosto; mecha comprida cede na ponta e demora a parar.
+      // Short fringe stays firm, so it does not go into the face; a long lock gives at the tip and takes longer to stop.
       if (cabelo && !topo) { const longa = min(1, max(0, (total - 1) / 3)); s.stiffness *= misto(1, misto(0.85, 0.34, longa), ponta); s.dragForce = misto(0.36, 0.17, longa); }
       if (solta) juntas.push({ junta: j, v: s.gravityDir, m: j.bone.matrixWorld.elements, ponta: cabelo ? 0.35 + 0.65 * ponta : 0.7, atraso: ponta * 1.9 + mecha * (cabelo ? 0.45 : 0.7), peso, cabelo, topo });
     }
@@ -204,7 +204,7 @@ export function criarCabelo() {
       const passo = fisica.update.bind(fisica);
       fisica.update = (dt) => { levar(vrm, fisica); segurar(); const n = max(1, round(dt / PASSO)); for (let i = 0; i < n; i += 1) passo(dt / n); atrasar(dt); };
     },
-    /** Panos que chegaram com uma roupa; os da que saiu deixam de contar. */
+    /** Cloth pieces that arrived with an outfit; the ones from the outfit that left stop counting. */
     juntar(vrm, novas) { const vivas = new Set([...vrm.springBoneManager.joints].map((j) => j.settings.gravityDir)); juntas = juntas.filter((j) => vivas.has(j.v)); soltar(vrm.springBoneManager, novas); },
     soprar({ x, y, raio = 0.16, vx = 0, vy = 0, vz = 0 }) { if (sopros.length > 11) sopros.shift(); sopros.push({ x, y, raio, vx, vy, vz, idade: 0 }); },
     mover(t, quieto) {
