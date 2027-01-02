@@ -1,5 +1,5 @@
 /// Draws her:
-/// - 2x supersampling + 4x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
+/// - 2x supersampling + 2x MSAA on 100%-150% DPI screens (zero pixelation), downsampled with a 4-tap filter
 /// - Linear-light sRGB mipmaps + 8x anisotropic filtering for crisp HD textures
 /// - Pictures laid over her for speech bubbles & sparkles
 /// - Live pose-aware `AvatarHitMask` publication for per-avatar click-through (zero GPU readback)
@@ -141,6 +141,7 @@ priv fn dress(mut m: rika.vrm.VrmModel, there: [(u64, u64)]) -> Dressed needs { 
     }
     for p in mut m.parts {
         let moves = p.morphs.len() > 0
+        if m.body.has && p.material < m.materials.len() && m.materials[p.material].u.kind != 3 { rika.flesh.bind(mut p.vertices) }
         let _ = rika.Host.part(body, p.vertices, p.indices, p.skin.to_u32(), std.num.min(p.material, rika.NONE.to_u64()).to_u32(), if moves { 1 } else { 0 })
         p.indices = []
         if !moves { p.vertices = [] }
@@ -282,7 +283,7 @@ pub fn Renderer.release_gpu(mut r: Renderer) needs { rika.Host } {
     r.put_down()
     rika.Host.body_drop(r.body.body)
     r.body = Dressed {}
-    let _ = rika.Host.target(0, 0)
+    let _ = rika.Host.target(0, 0, 0)
     let _ = rika.Host.strip(0, 0)
     r.out_size = (0, 0)
     r.strip = (0, 0)
@@ -297,7 +298,7 @@ priv fn Renderer.room(mut r: Renderer, size: (u32, u32), exact: bool, more: bool
     // In strides: what grows a little will grow more. A change of size asks for all of it at once.
     r.out_size = if exact || fresh { size } else if !more { (std.num.max(w, size.0), std.num.max(h, size.1)) } else { (std.num.max(w, (size.0 + 127) / 128 * 128), std.num.max(h, (size.1 + 255) / 256 * 256)) }
     let k: u32 = if r.supersampled() { 2 } else { 1 }
-    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k)
+    let _ = rika.Host.target(r.out_size.0 * k, r.out_size.1 * k, if k == 2 { 1 } else { 0 })
 }
 /// 2x supersampling smooths the cut-out edges of the hair, which MSAA does not see. Past this
 /// width (the big mode over about 55% of a 1440p screen) the pixels are small enough.
@@ -413,7 +414,9 @@ pub fn Renderer.render(mut r: Renderer, mut s: rika.live.State, lib: rika.motion
     let drift = s.take_drift()
     if s.puff is .Some(p) { r.frame.blow(p.0, p.1) }
     s.puff = .None
-    for f in std.mem.take(mut s.film) { r.step(f.0, 1.0 / 60.0, f.1) }
+    r.frame.weight.press = std.mem.replace(mut s.press_body, .None)
+    if s.film_dt > 0.0 { dt = std.mem.replace(mut s.film_dt, 0.0) }
+    for f in std.mem.take(mut s.film) { r.step(f.0, dt, f.1) }
     r.step(pose, dt, drift)
 
     // Publish pose-aware silhouette hit mask for per-avatar click-through & gaze head center.

@@ -108,6 +108,7 @@ pub struct State {
     pub head: (f32, f32)
     /// Where the cursor was, from her head, in metres.
     pub passing: Option<rika.V2>
+    pub press_body: Option<rika.V2> = .None
     pub puff: Option<(rika.V3, rika.V3)>
     pub next_act: f64
     pub sense: rika.sense.Sense
@@ -144,6 +145,7 @@ pub struct State {
     /// What the last step cost.
     pub step_ms: f32
     /// What went before the frame of a capture, for her hair and skirt to hang as they would.
+    pub film_dt: f32 = 0.0
     pub film: Vec<(rika.poses.EvaluatedPose, rika.V3)>
     /// A link the companion asked to open, already checked.
     pub open_url: Option<str>
