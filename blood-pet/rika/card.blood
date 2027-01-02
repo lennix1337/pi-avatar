@@ -615,8 +615,12 @@ priv fn size_section(s: CardState) -> rika.ui.El {
     let scale_track = rika.ui.row().grows().high(18.0).items_center().on_press(SMALL_SCALE)
         .child(rika.ui.row().w_full().high(6.0).radius(3.0).filled(rika.theme.BACK)
             .child(rika.ui.el().w_frac(frac).high(6.0).radius(3.0).filled(rika.theme.ACCENT)))
-    let reset_btn = rika.ui.row().px(6.0).py(3.0).radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("small-scale-reset")
-        .child(rika.ui.text("100%").style(LABEL).color(if pct == 100 { rika.theme.MUTED } else { rika.theme.INK }))
+    // Only a changed size has a reset; the place stays, so the slider does not move under his pointer.
+    let reset_btn = rika.ui.row().wide(44.0).justify_end()
+    if pct != 100 {
+        reset_btn = reset_btn.child(rika.ui.row().px(6.0).py(3.0).radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("small-scale-reset")
+            .child(rika.ui.text("100%").style(LABEL).color(rika.theme.INK)))
+    }
     let controls = rika.ui.col().w_full().apart(4.0).pb(2.0)
         .child(rika.ui.row().w_full().items_center().apart(8.0)
             .child(rika.ui.text("Escala").style(SMALL).color(rika.theme.MUTED))
