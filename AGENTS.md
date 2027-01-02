@@ -11,6 +11,7 @@ The previous one, in Rust, stays in the Git history up to #119 (`git show 15e054
 ```powershell
 pwsh blood-pet/scripts/preparar.ps1               # once: Blood goes to blood-pet/.blood
 pwsh blood-pet/scripts/compilar.ps1 -SoConferir   # types, in seconds
+pwsh blood-pet/scripts/compilar.ps1 -Testar       # Blood unit tests
 pwsh blood-pet/scripts/compilar.ps1               # blood-pet/target/pi-avatar.exe
 .\blood-pet\target\pi-avatar.exe --snap foto.png --scene walk --scale 2   # image without opening a window
 ```
