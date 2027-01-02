@@ -49,7 +49,7 @@ export function shutLips(skin, [upper, lower], key) {
 
 /** The drawing, as a part of her face. `on(shape)` gives how far ahead her skin is at a place while she makes that shape: her chin comes
  * down with an open mouth, and would cover the lower half of it; `line`: how thick her ink is and the line of her calm lips; `bone`: what carries it. */
-export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false) {
+export function mouthOn(names, on, { thick, strokes, lip, shapes }, bone, teeth = false) {
   const calm = [...strokes[0], ...strokes[1]], wide = calm.at(-1)[0];
   const rest = (x) => { const i = clamp(calm.findIndex(([q]) => q >= x), 1, calm.length - 1), [a, b] = [calm[i - 1], calm[i]]; return lerp(a[1], b[1], smooth(0, 1, (x - a[0]) / (b[0] - a[0]))); };
   // Closer together towards the corners, where it turns.
@@ -85,7 +85,7 @@ export function mouthOn(names, on, { thick, strokes, lip }, bone, teeth = false)
   return {
     pos: own, idx: teeth ? idx.slice(0, ROWS * COLUMNS * 6) : idx, nor: own.map(() => [0, 0, 1]), skin: own.map(() => bone), targetNames: names,
     uv: teeth ? uv.map(([u, v]) => [u, HOLLOW + (v / HOLLOW) * TEETH]) : uv,
-    targets: names.map((name) => { const mine = shapeOf(name), shut = teeth && name !== "Fcl_MTH_Teeth", shape = mine && (shut ? [...mine.slice(0, 3), 0, ...mine.slice(4)] : mine), goal = shape && drawn(shape, name); return { pos: own.map((p, i) => (goal ? add(sub(goal[i], p), [0, 0, teeth && !shut ? 0.0006 : 0]) : [0, 0, 0])), nor: own.map(() => [0, 0, 0]) }; }),
+    targets: names.map((name) => { const mine = shapes?.[name] ?? shapeOf(name), shut = teeth && name !== "Fcl_MTH_Teeth", shape = mine && (shut ? [...mine.slice(0, 3), 0, ...mine.slice(4)] : mine), goal = shape && drawn(shape, name); return { pos: own.map((p, i) => (goal ? add(sub(goal[i], p), [0, 0, teeth && !shut ? 0.0006 : 0]) : [0, 0, 0])), nor: own.map(() => [0, 0, 0]) }; }),
   };
 }
 

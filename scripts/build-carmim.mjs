@@ -299,34 +299,57 @@ const SKIN_CROP = [0, 0, 0.5, 0.5];
 // Older and sharper than the sample: long eyes that rise to their outer corner, a narrow jaw, lashes with a red end.
 const FACE = {
   blend: [["Fcl_MTH_Fun", 0.20], ["Fcl_HA_Fung1_Up", 1]],
-  eye: { wide: 1.10, high: 0.82, slant: 0.04, brow: 0.6, apart: 1.3 },
+  eye: { wide: 1.16, high: 0.81, slant: 0.155, brow: 1.2, apart: 0.5 },
   mouth: { narrow: 0.70, down: 6 },
-  short: -0.12,
-  full: 1.6,
+  short: -0.185,
+  full: 1.0,
   chin: 3.5,
   // How wide she is from her chin to her cheekbones, every 10 mm, next to the sample.
-  cheeks: [[1.08], [1.045], [1.045], [1.015], [1.0], [0.985], [1]],
+  cheeks: [[1.02], [0.99], [0.982], [0.97], [0.974], [0.988], [1]],
   iris: {
-    wide: 1.1, high: 1.25, up: 0.9, size: [10.6, 12.8], pupil: 0.14, shade: 0.12, line: 1.6, gap: 30,
-    colours: { rim: "#260a10", dark: "#7a0c1f", body: "#b9142c", light: "#ee4a55", glow: "#ffb3a3", heart: "#ff8f7d" },
+    wide: 1.1, high: 1.25, up: 0.9, size: [11.2, 12.4], pupil: 0.19, shade: 0.12, line: 1.6, gap: 30,
+    colours: { rim: "#260a10", dark: "#5c081e", body: "#b9142c", light: "#ff5658", glow: "#ffda91", heart: "#ff8f7d" },
     // The light in her eye is a drop.
-    light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.44}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
+    light: (rx, ry) => `<path transform="translate(${-rx * 0.56} ${-ry * 0.30}) rotate(16) scale(2.35)" d="M0 -1.6C.3 -.9 .95 -.4 .95 .3A.95 .95 0 0 1 -.95 .3C-.95 -.4 -.3 -.9 0 -1.6Z" fill="#fff"/><path d="M${rx * 0.62} ${ry * 0.22}l2.4 -.5l-.7 1.8l-2.3 .4Z" fill="#fff"/>`,
   },
   lash: {
-    colour: "#1d1013", thick: 4.7, lid: 3.3, wing: [6.4, -1.6], outer: 0.55, points: [0.30, 0.38, 0.46],
+    colour: "#1d1013", thick: 5.2, lid: 3.3, wing: [8.0, 3.2], outer: 0.55, points: [0.30, 0.38, 0.46],
     hairs: [[0.02, 0.8, -3.6, 1.6, 2.8], [0.06, 1.8, -4.4, 1.6, 0.8], [0.13, 4.2, -3.4, 1.4], [0.24, 5.6, -1.2, 1.3], [0.80, 5.6, 2.0, 1.4], [0.89, 5.0, 4.0, 1.4], [0.96, 3.0, 5.6, 1.3]],
     fold: [0.28, 0.74, 5.8],
   },
-  brow: { colour: "#22131a", thick: 3.4, arch: 1.4, tilt: 0.6 },
+  brow: { colour: "#22131a", thick: 2.75, arch: 2.7, tilt: 1.0 },
   white: { colour: "#fbf7f7", shade: "#d9c4c8" },
   fangs: [146, 366],
   mouthLine: {
-    thick: 1.15, strokes: [[[-12.6, 12.7], [-9.0, 10.2], [-4.6, 9.3], [-1.0, 9.1]], [[1.0, 9.1], [4.6, 9.3], [9.0, 10.2], [12.6, 12.7]]],
-    lip: { colour: "#e2606a", wide: 0.73, high: 4.2 },
+    shapes: { Fcl_MTH_Surprised: [-7.4, -5.5, 4.3, 17.2], Fcl_MTH_Angry: [0.8, -8.4, 2.5, 0] },
+    thick: 1.4, strokes: [[[-15.2, 12.6], [-10.0, 8.5], [-4.6, 7.5], [-1.0, 7.7]], [[1.0, 7.7], [4.6, 7.3], [10.0, 7.9], [15.2, 10.6]]],
+    lip: { colour: "#de5668", wide: 0.88, high: 5.9 },
   },
   skin: { ink: "#3c1a20", nose: 35.3, blush: { colour: "#f59a98", much: 0.34, at: [48, 41], size: [20, 15], spark: [50.5, 48.5] }, more: `<circle cx="52" cy="-55.5" r="0.95" fill="#2a1216"/>` },
 };
 const { face, targetNames, rim: eyeRim, toon } = shapeFace(B, FACE);
+{
+  // The diagonal fringe hides a high brow. Keep the arch below it when she gasps,
+  // and let the inner end lead when she is sad. Excitement uses the wide eye too,
+  // so only the gasp releases the upward pull at the outer corners.
+  for (const [name, part] of Object.entries(face)) {
+    const lid = name.startsWith("lid");
+    if (!lid && name !== "skin" && name !== "parts" && name !== "white") continue;
+    const brow = lid && part.pos.every((p) => p[1] > 1.38);
+    const gasp = part.targets[part.targetNames.indexOf("Fcl_MTH_Surprised")];
+    const sorrow = part.targets[part.targetNames.indexOf("Fcl_BRW_Sorrow")];
+    part.pos.forEach(([x, y, z], i) => {
+      const out = abs(x) - 0.04;
+      if (brow) {
+        gasp.pos[i] = add(gasp.pos[i], [0, -0.009 - 0.18 * out, 0]);
+        sorrow.pos[i] = [0, 0.0006 - 0.19 * out, 0.0006];
+      } else if (z > 0.03) {
+        const eye = smooth(1.7, 1, hypot(out / 0.026, (y - 1.369) / 0.017));
+        gasp.pos[i] = add(gasp.pos[i], [0, eye * (0.22 * (y - 1.369) - 0.19 * out), 0]);
+      }
+    });
+  }
+}
 
 // ---------------------------------------------------------------- the coat
 const shoulders = (theta, y, r) => {
@@ -988,7 +1011,9 @@ const nail = (x, y) => y > 0.79 && abs(abs(x - 0.5) - 0.1731) < 0.0166;
       // One tone, a little lighter in front; the light narrows at her knee, so that thigh and shin read as two.
       const turn = ((x > 0.5 ? x : 1 - x) - 0.818) / 0.24;
       const middle = abs(cos(turn * 2 * PI)) ** 1.6;
-      return [...rgb(middle > 0.35 + 0.5 * Math.exp(-(((y - 0.708) / 0.022) ** 2)) ? "#543e40" : "#3c2b2e"), 255];
+      const light = middle > 0.35 + 0.5 * Math.exp(-(((y - 0.708) / 0.022) ** 2));
+      const satin = ((turn - 0.019) / 0.018) ** 2 + ((y - 0.607) / 0.066) ** 2 < 1;
+      return [...rgb(satin ? "#79565d" : light ? "#60454e" : "#3c2b2e"), 255];
     }
     if (y > 0.775 && x > 0.355 && x < 0.645 && !(p[2] > p[0] && luma(p) > 0.3)) return [...(luma(p) < 0.6 ? SCALP : fair(p.slice(0, 3))), 255];
     if (y > 0.20 && y < 0.79 && x > 0.241 && x < 0.759 && !(y > 0.715 && (x < 0.32 || x > 0.68)) && !(y < 0.32 && abs(x - 0.5) < (y < 0.27 ? 0.15 : 0.09))) return [...rgb("#1d1719"), 255];
@@ -1052,6 +1077,8 @@ const both = (draw) => [1, -1].map(draw).join("");
   const backSeam = (s) => onCoat([[2.36, 1.200], [2.50, 1.110], [2.72, 1.010], [2.66, 0.925]].map(([t, y]) => [s * t, y]));
   paint.coat = await paintOver(await picture(TORSO_W, TORSO_H, `${all(TORSO_W, TORSO_H, BLACK.base)}
     ${both((s) => `${tone(sideSeam(s), backSeam(s), BLACK.deep)}
+      ${ink(onCoat([[0.31, 1.078], [0.49, 1.066], [0.80, 1.072], [1.18, 1.11]].map(([t, y]) => [s * t, y])), 53, BLACK.deep, { root: 0, belly: 1 })}
+      ${ink(onCoat([[0.39, 1.128], [0.54, 1.14], [0.80, 1.143], [0.93, 1.135]].map(([t, y]) => [s * t, y])), 19, "#594357", { root: 0, belly: 1 })}
       ${pull(onCoat([[1.50, 1.150], [1.34, 1.138], [1.14, 1.142], [1.00, 1.152]].map(([t, y]) => [s * t, y])), 9, BLACK, s)}
       ${pull(onCoat([[0.98, 1.028], [1.10, 1.042], [1.30, 1.050]].map(([t, y]) => [s * t, y])), 7, BLACK, s)}${pull(onCoat([[0.62, 1.030], [0.70, 1.052], [0.74, 1.078]].map(([t, y]) => [s * t, y])), 6, BLACK, s)}
       ${seam(princess(s), 7, s)}${seam(sideSeam(s), 6, s)}${seam(backSeam(s), 7, s)}`)}
@@ -1115,7 +1142,8 @@ const both = (draw) => [1, -1].map(draw).join("");
     const [y0, h] = [(k / WRAPS) * H, H / WRAPS];
     const y = (f) => y0 + f * h;
     const folds = [[1, 60, 430, 0.34, 0.62], [-1, 50, 520, 0.44, 0.68]].map(([s, a, b, f0, f1_]) => { const points = [[knot + s * a, y(f0)], [knot + s * lerp(a, b, 0.5), y(lerp(f0, f1_, 0.35) + 0.05)], [knot + s * (b + between(-70, 70)), y(f1_)]]; return [0, W, -W].map((d) => pull(points.map(([x, py]) => [x + d, py]), 9, RED, 0)).join(""); }).join("");
-    return `<rect y="${f1(y0)}" width="${W}" height="${f1(h)}" fill="${RED.base}"/><path d="M0 ${f1(y0)}H${W}V${f1(y(0.2))}${Array.from({ length: 8 }, (_, i) => `Q${f1(W - (i + 0.5) * (W / 8))} ${f1(y(i % 2 ? 0.40 : 0.10))} ${f1(W - (i + 1) * (W / 8))} ${f1(y(0.2))}`).join("")}Z" fill="${RED.deep}"/>${folds}`;
+    return `<rect y="${f1(y0)}" width="${W}" height="${f1(h)}" fill="${RED.base}"/><path d="M0 ${f1(y0)}H${W}V${f1(y(0.2))}${Array.from({ length: 8 }, (_, i) => `Q${f1(W - (i + 0.5) * (W / 8))} ${f1(y(i % 2 ? 0.40 : 0.10))} ${f1(W - (i + 1) * (W / 8))} ${f1(y(0.2))}`).join("")}Z" fill="${RED.deep}"/>${folds}
+      ${ink([[745, y(0.64)], [875, y(0.43)], [1120, y(0.41)]], 18, "#ee4253", { root: 0, belly: 1 })}`;
   };
   paint.sash = await picture(W, H, Array.from({ length: WRAPS }, (_, k) => band(k)).join(""));
   const strip = (x) => {
@@ -1241,7 +1269,7 @@ const meshes = [
   ] },
 ];
 topHair({ bones, springs, head: HEAD, onHead: (theta, y) => onHead(theta, (y - SKULL[1]) / HAIR.up > 0 ? Math.asin(clamp((y - SKULL[1]) / HAIR.up)) : (y - SKULL[1]) / HAIR.up, 0.006), heights: [1.500, 1.460, 1.415, 1.365], middle: SKULL[2], parts: meshes.find((m) => m.name === "Hair").parts, mine: (name) => /^(Hair|Charm)_/.test(name) });
-const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.12, ankles: 0.88, knees: 0.96, waist: 0.99, bust: 0.043, spread: 0.009, arm: bareArm });
+const shaped = figure({ hips: 1.14, thighs: 1.15, calves: 1.12, ankles: 0.88, knees: 0.96, waist: 0.875, bust: 0.043, spread: 0.009, arm: bareArm });
 for (const m of meshes) if (m.name === "Body") m.parts = shaped(m.parts);
 const head = crown({ high: 0.90, wide: 0.90, size: 0.96, full: 0.026 });
 for (const m of meshes) if (/Face|Hair|Body/.test(m.name)) m.parts = head.parts(m.name, m.parts);
