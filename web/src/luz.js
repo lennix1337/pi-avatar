@@ -1,16 +1,16 @@
 import { MeshDepthMaterial, Vector2, Vector3 } from 'three';
 
 const { round } = Math;
-/** Do que um material é feito: `extras.made` do arquivo ou, sem ele, o nome. A mesma regra de `kind_of`, em `blood-pet/rika/model.blood`. */
+/** What a material is made of: `extras.made` from the file or, without it, the name. Same rule as `kind_of`, in `blood-pet/rika/model.blood`. */
 const FEITOS = ['cloth', 'skin', 'face', 'hair', 'eye', 'lash', 'metal'], NOMES = [[/^Body$/, 'skin'], [/^Face$/, 'face'], [/^Hair(?!Pin)|^Plait$/, 'hair'], [/^(Iris|EyeHighlight|FaceParts)$/, 'eye'], [/^LashAndBrow$/, 'lash']];
 const feitoDe = ({ name, userData: { made } }) => (FEITOS.includes(made) ? made : NOMES.find(([nome]) => nome.test(name))?.[1] ?? 'cloth');
-/** De onde a luz vem, visto por quem a olha de frente; meio lado e fundo da caixa que o mapa de sombra cobre, em metros, e pontos por lado. */
+/** Where the light comes from, as seen by someone looking straight at her; half side and depth of the box the shadow map covers, in metres, and points per side. */
 const VEM = new Vector3(0.95, 2.1, 2.3).normalize(), LADO = 1, FUNDO = 1.7, PONTOS = 2048;
-/** No mapa de sombra o rosto fica este tanto atrás, em metros: faz sombra no pescoço, e o nariz não suja a bochecha. */
+/** On the shadow map the face sits this far back, in metres: it casts a shadow on the neck, and the nose does not dirty the cheek. */
 const RECUA = 0.048;
 
 const DECLARA = `${FEITOS.map((nome, i) => `#define ${nome.toUpperCase()} ${i}`).join('\n')}\nuniform float ponto; varying vec3 vMundo;\n`;
-/** A linha é o avesso dela, um pouco maior e nunca mais fina que meio ponto da tela; a do rosto só aparece por fora. Cílio e sobrancelha vêm à frente da franja, e de nada mais grosso. */
+/** The outline is its reverse side, a bit larger and never thinner than half a screen point; the face outline only shows on the outside. Eyelashes and eyebrows come in front of the fringe, and in front of nothing thicker. */
 const LINHA = `vec3 rumo = normalize(mvPosition.xyz); float vem = 0.;
   #ifdef OUTLINE
     mvPosition.xyz += normalize(normalMatrix * objectNormal) * max(outlineWidthFactor, 1.1 * ponto * gl_Position.w / projectionMatrix[1].y);
@@ -35,7 +35,7 @@ float chega(vec3 onde) {
   #endif
 }
 `;
-/** A mesma conta de \`shade\` e \`fs_line\`, em \`blood-pet/rika/win/her.hlsl\`. */
+/** The same calculation as `shade` and `fs_line`, in `blood-pet/rika/win/her.hlsl`. */
 const TINTA = `
   vec3 clara = diffuseColor.rgb, col = clara, figura = vec3(0.);
   #ifdef USE_EMISSIVEMAP
@@ -86,8 +86,8 @@ const TINTA = `
   `;
 
 /**
- * A luz de anime do pet nos materiais MToon do painel: dois tons limpos, sombra projetada, brilho do cabelo, metal, fio de luz e o que o rosto sente.
- * `luz` é a luz principal da cena, que passa a fazer sombra; a cor dela tinge tudo.
+ * The pet's anime light on the panel's MToon materials: two clean tones, cast shadow, hair shine, metal, rim light and what the face feels.
+ * `luz` is the scene's main light, which starts casting shadow; its colour tints everything.
  */
 export function criarLuz(luz) {
   const { shadow, target } = luz, { camera } = shadow, lado = new Vector3(0, 1, 0).cross(VEM).normalize(), alto = VEM.clone().cross(lado);
@@ -95,7 +95,7 @@ export function criarLuz(luz) {
   Object.assign(camera, { left: -LADO, right: LADO, top: LADO, bottom: -LADO, near: 0, far: 2 * FUNDO }); shadow.mapSize.set(PONTOS, PONTOS); luz.castShadow = true;
   const recuado = new MeshDepthMaterial(); recuado.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n mvPosition.z -= ${RECUA}; gl_Position = projectionMatrix * mvPosition;`); };
 
-  /** Duas malhas podem ter o mesmo material: ele aprende uma vez só. */
+  /** Two meshes can share the same material: it is taught only once. */
   function pintar(m, feito, mais) {
     if ('FEITO' in m.defines) return;
     Object.assign(m.uniforms, uniformes); Object.assign(m.defines, { FEITO: FEITOS.indexOf(feito), LIVRE: (m.userData.clear ?? 0).toFixed(3), ATRAS: (m.userData.behind ?? 0).toFixed(3) }, mais);
@@ -104,27 +104,27 @@ export function criarLuz(luz) {
     m.shadowSide = 2; m.needsUpdate = true;
   }
   return {
-    /** Ensina a luz às malhas recém-carregadas. */
+    /** Teaches the light to the newly loaded meshes. */
     vestir(raiz) {
       const malhas = []; raiz.traverse((o) => { if ([o.material ?? []].flat()[0]?.isMToonMaterial) malhas.push(o); });
       for (const o of malhas) {
         const todos = [o.material].flat(), feito = feitoDe(todos[0]);
-        // Outra vez, por cima da franja e bem mais clara. O rosto se mexe nas duas: as formas são as mesmas.
+        // Again, on top of the fringe and much brighter. The face moves on both: the shapes are the same.
         if (feito === 'lash' || feito === 'eye') { const outra = o.clone(); outra.material = todos[0].clone(); outra.morphTargetInfluences = o.morphTargetInfluences; outra.renderOrder = 2; pintar(outra.material, feito, feito === 'lash' ? { ATRAVES: '' } : undefined); o.parent.add(outra); }
         for (const m of todos) pintar(m, feito);
-        if (feito === 'hair' && todos[0].transparent) o.renderOrder = 1; // a franja clara: depois dos olhos, antes da sobrancelha
+        if (feito === 'hair' && todos[0].transparent) o.renderOrder = 1; // the light fringe: after the eyes, before the eyebrow
         o.castShadow = !todos[0].transparent && !todos[0].userData.airy && !todos[0].userData.behind; if (feito === 'face') o.customDepthMaterial = recuado;
-        // A linha não faz sombra: a vez dela no mapa passa em branco.
+        // The outline casts no shadow: its turn on the map is left blank.
         o.onBeforeShadow = (...[, , , , malha, , grupo]) => { if (grupo?.materialIndex) malha.setDrawRange(0, 0); }; o.onAfterShadow = (...[, , , , malha]) => malha.setDrawRange(0, Infinity);
       }
     },
-    /** A caixa da sombra segue o quadril, em passos de um ponto do mapa: sem isso a borda tremeria enquanto ela anda. */
+    /** The shadow box follows the hip, in steps of one map point: without this the edge would jitter while she walks. */
     mover(quadril, cora, fecha) {
       const passo = 2 * LADO / PONTOS, em = (eixo) => round(eixo.dot(quadril) / passo) * passo, x = em(lado), y = em(alto), z = VEM.dot(quadril);
       target.position.set(0, 0, 0).addScaledVector(lado, x).addScaledVector(alto, y).addScaledVector(VEM, z); luz.position.copy(target.position).addScaledVector(VEM, FUNDO); target.updateMatrixWorld();
       uniformes.humor.value.set(cora, fecha);
     },
-    /** Quantos pontos da tela o desenho tem de altura. */
+    /** How many screen points tall the drawing is. */
     medir(altura) { uniformes.ponto.value = 1 / altura; },
   };
 }
