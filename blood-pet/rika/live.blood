@@ -1396,6 +1396,7 @@ pub fn State.place_card(mut s: State) needs { rika.win32.Sys } {
 pub fn State.evaluate_frame_pose(mut s: State, lib: rika.motion.Library) -> rika.poses.EvaluatedPose {
     let pose = s.blender.evaluate(lib, s.forced_preview && !s.preview_motion)
     let snap = s.pet.snapshot()
+    if s.mode() == .Small { pose.lively = 1.45 }
     pose.tilt = snap.swing * (1.0 - s.view.mix)
     pose.floor = if s.pet.on_bed() { s.edge() } else if (snap.mode is .Land) && (snap.surface is .Taskbar) { .Some(0.0) } else { .None }
     pose.ledge = s.stream.ledge(s.screen, s.view)

@@ -294,6 +294,7 @@ pub fn VrmModel.evaluate_live_frame(m: VrmModel, live: rika.poses.EvaluatedPose,
     m.hair.step(m.nodes, out.scratch.draped, middle, solid, mut out.hair, mut out.scratch.world, mut out.scratch.turns, dt, drift, floor)
     if solid.is_there {
         m.lay(solid, out.hair, out.scratch.world, mut out.under)
+        out.weight.lively = live.lively
         out.weight.step(m, out.scratch, solid, dt, drift, mut out.under)
     }
     m.finish_frame(mut out)

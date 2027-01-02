@@ -67,6 +67,8 @@ pub struct EvaluatedPose {
     pub expressions: rika.Face
     /// How much she blushes, and how much shade falls from her brow.
     pub mood: (f32, f32)
+    /// `flesh.Weight.lively`: more in the small size.
+    pub lively: f32
     /// What she holds and the signs around her.
     pub props: Vec<rika.props.Shown>
     pub clouds: Vec<(rika.props.Cloud, f32, f32)>
@@ -774,6 +776,7 @@ pub fn PoseBlender.evaluate(mut b: PoseBlender, lib: rika.motion.Library, forced
         ledge: .None
         expressions: b.face(live, talks, feels, bowed(moved))
         mood: b.mood(live, feels)
+        lively: 1.0
         props: []
         clouds: []
     }
