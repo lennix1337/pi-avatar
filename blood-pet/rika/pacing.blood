@@ -49,15 +49,16 @@ pub fn FramePacer.new(target_fps: f64) -> FramePacer {
     FramePacer { target_interval: 1.0 / std.f64.max(target_fps, 1.0), refresh: .None, last_render_sec: .None, next_deadline_sec: .None }
 }
 
-pub fn FramePacer.set_fps(mut p: FramePacer, fps: f64) { p.target_interval = 1.0 / fps }
+pub fn FramePacer.set_fps(mut p: FramePacer, fps: f64) { p.target_interval = 1.0 / std.f64.max(fps, 1.0) }
 
-/// `fps` or the next one above it that the refresh allows, never less.
+/// `fps` or the next refresh multiple at or below it, never exceeding the cap.
 pub fn FramePacer.set_pace(mut p: FramePacer, fps: f64) {
+    let safe_fps = std.f64.max(fps, 1.0)
     let .Some(r) = p.refresh else {
-        p.set_fps(fps)
+        p.set_fps(safe_fps)
         return
     }
-    p.target_interval = std.f64.max(std.f64.floor(1.0 / (fps * r.period) + 0.05), 1.0) * r.period
+    p.target_interval = std.f64.max(std.f64.ceil(1.0 / (safe_fps * r.period) - 0.05), 1.0) * r.period
 }
 
 pub fn FramePacer.set_refresh(mut p: FramePacer, refresh: Option<Refresh>) {
