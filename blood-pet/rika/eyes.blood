@@ -57,7 +57,7 @@ pub fn Link.release(move l: Link) {
 
 pub fn open(l: Link) -> bool { l.open.load(.Relaxed) }
 
-pub fn set_open(l: Link, open: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+pub fn set_open(l: Link, open: bool) -> rika.config.SaveResult needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     l.open.store(open, .Relaxed)
     rika.config.save_eyes(open)
 }

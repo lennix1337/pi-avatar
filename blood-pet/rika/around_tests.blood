@@ -9,7 +9,7 @@ priv struct Counts {
 }
 
 priv fn release_wires(move w: rika.live.Wires) {
-    let rika.live.Wires { lib: _, net, voice, keys, eyes, sofa, beat, who, clothes, hunt, errands, pc, pc_ask, chores } = move w
+    let rika.live.Wires { lib: _, net, voice, keys, eyes, sofa, beat, who, clothes, hunt, errands, pc, pc_ask, chores, chore_notices } = move w
     rika.companion.Link.release(move net)
     rika.audio.Link.release(move voice)
     rika.keys.Link.release(move keys)
@@ -23,6 +23,7 @@ priv fn release_wires(move w: rika.live.Wires) {
     std.sync.Shared.release_mutex(move pc)
     std.sync.Channel.release(move pc_ask)
     std.sync.Channel.release(move chores)
+    std.sync.Channel.release(move chore_notices)
 }
 
 priv fn make_test_state(mode: rika.config.Mode) -> rika.live.State needs { std.sys.Host } {

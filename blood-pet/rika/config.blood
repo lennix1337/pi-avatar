@@ -8,23 +8,52 @@ priv fn path() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("APPDATA") is .Some(dir) { .Some("$dir\\pi-avatar/pet.json") } else { .None }
 }
 
-/// `.None` when the file is there but is not a JSON object: it must not be overwritten.
-priv fn read() -> Option<std.json.Value> needs { std.sys.Env, std.sys.Fs } {
-    let text = try { std.sys.Fs.read_text(path()?)? } catch {
-        std.sys.IoError { kind, .. } if kind is .NotFound => "{}"
-        _ => return .None
+priv enum ReadStatus {
+    Missing
+    Ok(std.json.Value)
+    Corrupt
+    IoError(str)
+}
+
+/// Outcome of saving settings to `pet.json`.
+@derive(Eq)
+pub enum SaveResult {
+    Saved
+    Recovered(str)
+    Failed(str)
+}
+
+/// Short Portuguese user notice when recovery or failure occurs.
+pub fn SaveResult.notice(r: SaveResult) -> Option<str> {
+    match r {
+        .Saved => .None
+        .Recovered(_) => .Some("Configuração corrompida foi salva como backup e recriada.")
+        .Failed(_) => .Some("Não consegui salvar as configurações.")
     }
-    let v = rika.protocol.json_read(text)?
-    if v.is_object() { .Some(v) } else { .None }
+}
+
+priv fn read() -> ReadStatus needs { std.sys.Env, std.sys.Fs } {
+    let .Some(at) = path() else { return .IoError("APPDATA não definido") }
+    let text = try { std.sys.Fs.read_text(at)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => return .Missing
+        std.sys.IoError { kind, .. } => return .IoError(kind.message())
+        std.Malformed { .. } => return .Corrupt
+    }
+    let .Some(v) = rika.protocol.json_read(text) else { return .Corrupt }
+    if v.is_object() { .Ok(v) } else { .Corrupt }
+}
+
+priv fn read_object() -> Option<std.json.Value> needs { std.sys.Env, std.sys.Fs } {
+    if read() is .Ok(v) { .Some(v) } else { .None }
 }
 
 priv fn words(key: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let file = read()?
+    let file = read_object()?
     if file.get_view(key) is .Some(v) { v.as_str() } else { .None }
 }
 
 priv fn flag(key: str) -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
-    let file = read()?
+    let file = read_object()?
     if file.get_view(key) is .Some(v) { v.as_bool() } else { .None }
 }
 
@@ -42,17 +71,17 @@ pub const DEFAULT_START_WITH_WINDOWS: bool = false
 
 pub fn companion() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("companion") }
 
-pub fn save_companion(addr: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("companion", rika.protocol.json_str(addr))]) }
+pub fn save_companion(addr: str) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("companion", rika.protocol.json_str(addr))]) }
 
 /// The key he holds to talk to her from anywhere.
 pub fn talk_key() -> str needs { std.sys.Env, std.sys.Fs } { words("talk_key") ?? DEFAULT_TALK_KEY }
 
-pub fn save_talk_key(combo: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("talk_key", rika.protocol.json_str(combo))]) }
+pub fn save_talk_key(combo: str) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("talk_key", rika.protocol.json_str(combo))]) }
 
 /// He left the microphone open: it opens again with her.
 pub fn mic_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("mic") ?? false }
 
-pub fn save_mic(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic", if open { "true" } else { "false" })]) }
+pub fn save_mic(open: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic", if open { "true" } else { "false" })]) }
 
 /// Selected WASAPI microphone device ID (`None` or empty means system default).
 pub fn mic_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
@@ -60,7 +89,7 @@ pub fn mic_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     .None
 }
 
-pub fn save_mic_device(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic_device", rika.protocol.json_str(id))]) }
+pub fn save_mic_device(id: str) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("mic_device", rika.protocol.json_str(id))]) }
 
 /// Selected WASAPI speaker device ID (`None` or empty means system default).
 pub fn speaker_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
@@ -68,11 +97,11 @@ pub fn speaker_device() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     .None
 }
 
-pub fn save_speaker_device(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("speaker_device", rika.protocol.json_str(id))]) }
+pub fn save_speaker_device(id: str) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("speaker_device", rika.protocol.json_str(id))]) }
 
 /// Continuous voice output volume from 0.0 to 1.0 (defaults to 1.0).
 pub fn voice_volume() -> f32 needs { std.sys.Env, std.sys.Fs } {
-    let .Some(file) = read() else { return 1.0 }
+    let .Some(file) = read_object() else { return 1.0 }
     if file.get_view("voice_volume") is .Some(v) { if v.as_f64() is .Some(x) { return std.f32.clamp(x.to_f32(), 0.0, 1.0) } }
     1.0
 }
@@ -80,7 +109,7 @@ pub fn voice_volume() -> f32 needs { std.sys.Env, std.sys.Fs } {
 /// Whether voice output is muted (defaults to false).
 pub fn voice_muted() -> bool needs { std.sys.Env, std.sys.Fs } { flag("voice_muted") ?? false }
 
-pub fn save_voice_audio(volume: f32, muted: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn save_voice_audio(volume: f32, muted: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let clamped = std.f32.clamp(volume, 0.0, 1.0)
     let rounded = std.f64.round(clamped.to_f64() * 1000.0) / 1000.0
     change([("voice_volume", rika.protocol.json_f64(rounded)), ("voice_muted", if muted { "true" } else { "false" })])
@@ -89,26 +118,26 @@ pub fn save_voice_audio(volume: f32, muted: bool) needs { std.sys.Env, std.sys.F
 /// She may look at his screen.
 pub fn eyes_open() -> bool needs { std.sys.Env, std.sys.Fs } { flag("eyes") ?? true }
 
-pub fn save_eyes(open: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("eyes", if open { "true" } else { "false" })]) }
+pub fn save_eyes(open: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("eyes", if open { "true" } else { "false" })]) }
 
 /// She may take his pointer for a moment and move his windows.
 pub fn touches() -> bool needs { std.sys.Env, std.sys.Fs } { flag("touches") ?? true }
 
-pub fn save_touches(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("touches", if on { "true" } else { "false" })]) }
+pub fn save_touches(on: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("touches", if on { "true" } else { "false" })]) }
 
 /// She stays above other windows (defaults to true).
 pub fn always_on_top() -> bool needs { std.sys.Env, std.sys.Fs } { flag("always_on_top") ?? DEFAULT_ALWAYS_ON_TOP }
 
-pub fn save_always_on_top(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("always_on_top", if on { "true" } else { "false" })]) }
+pub fn save_always_on_top(on: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("always_on_top", if on { "true" } else { "false" })]) }
 
 /// Mouse clicks pass through her in all size modes (defaults to false).
 pub fn click_through() -> bool needs { std.sys.Env, std.sys.Fs } { flag("click_through") ?? DEFAULT_CLICK_THROUGH }
 
-pub fn save_click_through(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("click_through", if on { "true" } else { "false" })]) }
+pub fn save_click_through(on: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("click_through", if on { "true" } else { "false" })]) }
 
 /// Maximum frame rate cap in FPS, clamped to `15..=165` (defaults to 165, which leaves her pace alone).
 pub fn fps_cap() -> u32 needs { std.sys.Env, std.sys.Fs } {
-    let .Some(file) = read() else { return DEFAULT_FPS_CAP }
+    let .Some(file) = read_object() else { return DEFAULT_FPS_CAP }
     if file.get_view("fps_cap") is .Some(v) {
         if v.as_f64() is .Some(x) {
             let clamped = std.f64.clamp(x, FPS_CAP_RANGE.0.to_f64(), FPS_CAP_RANGE.1.to_f64())
@@ -118,7 +147,7 @@ pub fn fps_cap() -> u32 needs { std.sys.Env, std.sys.Fs } {
     DEFAULT_FPS_CAP
 }
 
-pub fn save_fps_cap(fps: u32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn save_fps_cap(fps: u32) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let clamped = clamp_fps_cap(fps)
     change([("fps_cap", "$clamped")])
 }
@@ -126,10 +155,10 @@ pub fn save_fps_cap(fps: u32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 /// Launch Rika automatically when Windows starts (defaults to false).
 pub fn start_with_windows() -> bool needs { std.sys.Env, std.sys.Fs } { flag("start_with_windows") ?? DEFAULT_START_WITH_WINDOWS }
 
-pub fn save_start_with_windows(on: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("start_with_windows", if on { "true" } else { "false" })]) }
+pub fn save_start_with_windows(on: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("start_with_windows", if on { "true" } else { "false" })]) }
 
 /// One change at a time, whichever thread asks: the file of the lock stays in the folder for temporary ones.
-priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn change(edits: [(str, str)]) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let dir = std.sys.Env.var("TEMP") ?? "."
     let how = std.sys.OpenHow.ReadWriteCreate
     try {
@@ -140,13 +169,53 @@ priv fn change(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Std
     } catch { _ => edit(edits) }
 }
 
+priv fn backup_path(at: str) -> str needs { std.sys.Fs } {
+    let stamp = std.perf.now_ns()
+    let candidate = "$at.corrupt.$stamp.bak"
+    let attempt: u64 = 0
+    while (std.sys.Fs.exists(candidate) catch { _ => false }) && attempt < 64 {
+        attempt += 1
+        candidate = "$at.corrupt.$stamp.$attempt.bak"
+    }
+    candidate
+}
+
 /// Changes the file, keeping everything else in it. The values are JSON text.
-priv fn edit(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let .Some(at) = path() else { return }
-    let .Some(file) = read() else { return }
-    let .Object { keys, .. } = file else { return }
+priv fn edit(edits: [(str, str)]) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(at) = path() else {
+        std.sys.Stdio.eprintln("não gravei pet.json: APPDATA não definido")
+        return .Failed("APPDATA não definido")
+    }
+    let existing: Option<std.json.Value> = .None
+    let backup: Option<str> = .None
+    match read() {
+        .Missing => {}
+        .Ok(v) => { existing = .Some(v) }
+        .IoError(why) => {
+            std.sys.Stdio.eprintln("não li $at: $why")
+            return .Failed(why)
+        }
+        .Corrupt => {
+            let bak = backup_path(at)
+            try {
+                std.sys.Fs.rename(at, bak)?
+                std.sys.Stdio.eprintln("$at corrompido movido para $bak")
+                backup = .Some(bak)
+            } catch {
+                std.sys.IoError { kind, .. } => {
+                    let why = kind.message()
+                    std.sys.Stdio.eprintln("não movi $at corrompido para $bak: $why")
+                    return .Failed(why)
+                }
+            }
+        }
+    }
     let names: Vec<str> = []
-    for i in 0..keys.len() { if !names.contains(keys.get(i)) { names.push(keys.get(i).clone()) } }
+    if existing is .Some(file) {
+        if file is .Object { keys, .. } {
+            for i in 0..keys.len() { if !names.contains(keys.get(i)) { names.push(keys.get(i).clone()) } }
+        }
+    }
     for e in edits { if !names.contains(e.0) { names.push(e.0.clone()) } }
     names.sort()
     let text = "{"
@@ -160,7 +229,11 @@ priv fn edit(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
                 new = true
             }
         }
-        if !new { if file.get_view(names[i]) is .Some(v) { text.push(rika.protocol.json_text(v)) } }
+        if !new {
+            if existing is .Some(file) {
+                if file.get_view(names[i]) is .Some(v) { text.push(rika.protocol.json_text(v)) }
+            }
+        }
     }
     text.push("}")
     let draft = "${at[..at.len() - 5]}.json.tmp"
@@ -170,22 +243,30 @@ priv fn edit(edits: [(str, str)]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         std.sys.write_text(draft, std.json.format_pretty(text)?)?
         std.sys.Fs.rename(draft, at)?
     } catch {
-        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("não gravei $at: ${kind.message()}")
-        _ => std.sys.Stdio.eprintln("não gravei $at")
+        std.sys.IoError { kind, .. } => {
+            let why = kind.message()
+            std.sys.Stdio.eprintln("não gravei $at: $why")
+            return .Failed(why)
+        }
+        _ => {
+            std.sys.Stdio.eprintln("não gravei $at")
+            return .Failed("erro de escrita")
+        }
     }
+    if backup is .Some(bak) { .Recovered(bak) } else { .Saved }
 }
 
 /// The chosen character, by file name without `.vrm`.
 pub fn character() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("character") }
 
-pub fn save_character(stem: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("character", rika.protocol.json_str(stem))]) }
+pub fn save_character(stem: str) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { change([("character", rika.protocol.json_str(stem))]) }
 
 /// The outfit she wore last, so that she starts in it.
 pub fn outfit() -> Option<str> needs { std.sys.Env, std.sys.Fs } { words("outfit") }
 
 /// Away from the thread that draws (to be forked): a slow disk held her still for a third of a second.
-pub fn save_outfit(name: str, headless: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    if !headless { change([("outfit", rika.protocol.json_str(name))]) }
+pub fn save_outfit(name: str, headless: bool) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !headless { change([("outfit", rika.protocol.json_str(name))]) } else { .Saved }
 }
 
 /// Her three sizes.
@@ -265,7 +346,7 @@ priv fn pixel(file: std.json.Value, key: str) -> Option<i32> {
 }
 
 pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
-    let .Some(file) = read() else { return Stage {} }
+    let .Some(file) = read_object() else { return Stage {} }
     let s = Stage {}
     if file.get_view("size") is .Some(v) { if v.as_f64() is .Some(x) { s.size = x.to_f32() } }
     s.size = std.f32.clamp(s.size, SIZES.0, SIZES.1)
@@ -282,7 +363,7 @@ pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
 
 priv fn thousandths(x: f32) -> str { rika.protocol.json_f64(std.f64.round(x.to_f64() * 1000.0) / 1000.0) }
 
-pub fn Stage.save(s: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn Stage.save(s: Stage) -> SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let mode = rika.protocol.json_str(s.mode.word())
     let size = thousandths(s.size)
     let stands = thousandths(s.stands)
@@ -318,7 +399,7 @@ test "Stage.load defaults missing small_scale, clamps to SMALL_SCALES, and round
 
         // Save persists small_scale rounded to thousandths and reloads accurately.
         let custom = Stage { mode: .Small, small_scale: 1.25 }
-        custom.save()
+        assert custom.save() == .Saved
         let reloaded = Stage.load()
         assert reloaded.mode == .Small
         assert (reloaded.small_scale - 1.25).abs() < 0.001
@@ -351,15 +432,77 @@ test "fps_cap defaults missing or invalid values, clamps to 15..=165, and round-
 
         // save_fps_cap clamps, persists, and preserves unknown fields.
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true}")?
-        save_fps_cap(30)
+        assert save_fps_cap(30) == .Saved
         assert fps_cap() == 30
         let raw = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
         assert raw.contains("\"custom_flag\": true")
         assert raw.contains("\"fps_cap\": 30")
 
-        save_fps_cap(999)
+        assert save_fps_cap(999) == .Saved
         assert fps_cap() == FPS_CAP_RANGE.1
-        save_fps_cap(1)
+        assert save_fps_cap(1) == .Saved
         assert fps_cap() == FPS_CAP_RANGE.0
+    }
+}
+
+test "config quarantines corrupt JSON and JSON array pet.json to a .bak sibling and persists edits" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Case 1: malformed JSON
+        let bad_json = "{not valid json"
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", bad_json)?
+        let res1 = save_always_on_top(false)
+        assert res1.notice() is .Some(_)
+        let .Recovered(bak1) = res1 else { assert false }
+        assert bak1.ends_with(".bak")
+        assert std.sys.Fs.read_text(bak1)? == bad_json
+        assert always_on_top() == false
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("corrompido movido para")
+
+        // Case 2: JSON array (non-object)
+        let arr_json = "[1, 2, 3]"
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", arr_json)?
+        let res2 = save_click_through(true)
+        assert res2.notice() is .Some(_)
+        let .Recovered(bak2) = res2 else { assert false }
+        assert bak2.ends_with(".bak")
+        assert bak2 != bak1
+        assert std.sys.Fs.read_text(bak2)? == arr_json
+        assert click_through() == true
+    }
+}
+
+test "config reports Failed and logs to stderr on write I/O error without crashing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Block the temporary draft path with a directory so write_text fails with an I/O error.
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar/pet.json.tmp")?
+        let res = save_touches(false)
+        assert res is .Failed(_)
+        assert res.notice() is .Some(_)
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("não gravei")
+    }
+}
+
+test "config reports Failed without overwriting when pet.json read fails with non-NotFound I/O error" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Make pet.json itself a directory so read_text fails with an I/O error (not NotFound).
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar/pet.json")?
+        let res = save_always_on_top(false)
+        assert res is .Failed(_)
+        assert res.notice() is .Some(_)
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("não li")
     }
 }

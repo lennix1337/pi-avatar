@@ -250,6 +250,8 @@ pub struct Wires {
     pub pc_ask: std.sync.Channel<bool>
     /// What he asked of this PC, for `run_chores`.
     pub chores: std.sync.Channel<Chore>
+    /// User-facing notices produced by background chores (e.g. config save recovery/errors).
+    pub chore_notices: std.sync.Channel<str>
 }
 
 /// Windows may take seconds over these.
@@ -265,16 +267,16 @@ pub enum Chore {
     SaveSpeakerDevice(str)
 }
 
-pub fn run_chores(chores: std.sync.Channel<Chore>, net: rika.companion.Link, voice: rika.audio.Link) needs { rika.sound.Sys, rika.launch.Sys, rika.touch.Sys, rika.audio.Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run_chores(chores: std.sync.Channel<Chore>, notices: std.sync.Channel<str>, net: rika.companion.Link, voice: rika.audio.Link) needs { rika.sound.Sys, rika.launch.Sys, rika.touch.Sys, rika.audio.Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     while (try chores.recv()).ok() is .Some(one) {
         match one {
             .Sound(id, order) => rika.sound.run_obey(net, id, order)
             .Launch(id, what) => rika.launch.run_obey(net, id, what)
             .Page(window, order) => rika.touch.run_page(window, order)
             .RefreshAudio => rika.audio.refresh_devices(voice)
-            .SaveVoiceAudio(volume, muted) => rika.config.save_voice_audio(volume, muted)
-            .SaveMicDevice(id) => rika.config.save_mic_device(id)
-            .SaveSpeakerDevice(id) => rika.config.save_speaker_device(id)
+            .SaveVoiceAudio(volume, muted) => { if rika.config.save_voice_audio(volume, muted).notice() is .Some(msg) { let _ = notices.try_send(msg) } }
+            .SaveMicDevice(id) => { if rika.config.save_mic_device(id).notice() is .Some(msg) { let _ = notices.try_send(msg) } }
+            .SaveSpeakerDevice(id) => { if rika.config.save_speaker_device(id).notice() is .Some(msg) { let _ = notices.try_send(msg) } }
         }
     }
 }
@@ -605,7 +607,7 @@ pub fn State.set_mode(mut s: State, mode: rika.config.Mode) needs { std.sys.Host
     if mode == s.mode() { return }
     rika.play.end_play(mut s)
     let (was_near, before) = (s.is_big(), s.feet())
-    s.stream.set_mode(mode)
+    s.note_save(s.stream.set_mode(mode))
     s.card_at = .None
     if mode == .Small { s.conv.set_subtitle_room(rika.conversation.SUBTITLE_WIDTH_PT, rika.conversation.SUBTITLE_MAX_LINES) } else {
         s.conv.set_subtitle_room(rika.bubble.BIG_SUBTITLE_ROOM, 2)
@@ -766,7 +768,7 @@ pub fn State.remove_character(mut s: State, w: Wires, stem: str) needs { std.sys
             if c.bundled && fallback.is_empty() { fallback = c.stem.clone() }
         }
         if !fallback.is_empty() {
-            rika.config.save_character(fallback)
+            s.note_save(rika.config.save_character(fallback))
             s.choose(w, fallback, true, false)
         }
     }
@@ -775,6 +777,10 @@ pub fn State.remove_character(mut s: State, w: Wires, stem: str) needs { std.sys
 pub fn State.notice(mut s: State, words: str) {
     s.card.notice = .Some(words.clone())
     s.notice_until = .Some(std.perf.now_ns() + 12 * SEC)
+}
+
+pub fn State.note_save(mut s: State, res: rika.config.SaveResult) {
+    if res.notice() is .Some(msg) { s.notice(msg) }
 }
 
 pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.Host, rika.tray.Sys, rika.win32.Sys } {
@@ -793,7 +799,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
                             s.set_import_feedback(true, "Personagem \"$display\" importado.")
                             s.card.character = final_stem.clone()
                             s.refresh_outfits()
-                            rika.config.save_character(final_stem)
+                            s.note_save(rika.config.save_character(final_stem))
                             if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(final_stem)) }
                             s.next = .Some(rika.characters.Loaded { stem: final_stem, next, figure, staged: .None })
                             s.stream.leaving = true
@@ -805,7 +811,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
                 } else if (s.card.characters.any { c => c.stem == stem }) {
                     s.card.character = stem.clone()
                     s.refresh_outfits()
-                    rika.config.save_character(stem)
+                    s.note_save(rika.config.save_character(stem))
                     if s.chosen_here { rika.companion.send(w.net, rika.protocol.look_line(stem)) }
                     s.next = .Some(rika.characters.Loaded { stem, next, figure, staged: .None })
                     s.stream.leaving = true
@@ -830,6 +836,7 @@ pub fn State.sync_characters(mut s: State, w: Wires, hwnd: u64) needs { std.sys.
             s.notice_until = .None
         }
     }
+    while w.chore_notices.try_recv().ok() is .Some(msg) { s.notice(msg) }
     if rika.tray.picked() is .Some(answer) {
         match answer {
             .Ok(.Some(file)) => s.add_character(w, file)
@@ -1083,6 +1090,10 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
         s.last_harness_poll_t = now_sec
         if !s.headless { s.pacer.set_refresh(if rika.win32.refresh() is .Some(r) { .Some(rika.pacing.Refresh { period: r.0, at: now_sec - r.1 }) } else { .None }) }
         let _ = s.harness.poll()
+        if s.harness.take_notice() is .Some(msg) {
+            std.sys.Stdio.eprintln("harness state-file: $msg")
+            s.notice(msg)
+        }
     }
     if s.stream.absent() {
         s.glass.clear()
@@ -1144,7 +1155,9 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     s.bubble_sec = std.f32.rem_euclid(s.bubble_sec + dt_sec, 11000.0)
     s.glide(dt_sec)
     s.step_crew(w.lib, dt_sec, free)
-    if s.mode() != .Small || s.is_switching() { s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness()) }
+    if s.mode() != .Small || s.is_switching() {
+        if s.stream.step(dt_sec, rika.win32.cursor_position_px(), s.conv.speaking(), s.conv.loudness()) is .Some(res) { s.note_save(res) }
+    }
     let desired_fps = if big || s.is_switching() {
         rika.pacing.TARGET_FPS
     } else if (snap.mode is .Fall) || s.play.is_fast() {

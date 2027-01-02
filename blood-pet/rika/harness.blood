@@ -102,12 +102,17 @@ pub fn board_mood(board: rika.protocol.Board) -> Option<MoodPresentation> {
     }
 }
 
+pub const MAX_CONSECUTIVE_FAILURES: u32 = 3
+
 pub struct HarnessWatcher {
     priv path: Option<str>
     /// How long the file was and when it was written, in nanoseconds.
     priv last_sig: Option<(u64, i64)> = .None
     priv current: Option<MoodPresentation> = .None
     priv reads: u64 = 0
+    priv consecutive_failures: u32 = 0
+    priv failed_persistently: bool = false
+    priv pending_notice: Option<str> = .None
 }
 
 pub fn HarnessWatcher.new(path: Option<str>) -> HarnessWatcher { HarnessWatcher { path: path.clone() } }
@@ -118,25 +123,159 @@ pub fn HarnessWatcher.poll(mut w: HarnessWatcher) -> Option<view MoodPresentatio
     w.current()
 }
 
+priv fn HarnessWatcher.record_failure(mut w: HarnessWatcher) {
+    w.last_sig = .None
+    w.consecutive_failures += 1
+    if w.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+        w.current = .None
+        if !w.failed_persistently {
+            w.failed_persistently = true
+            w.pending_notice = .Some("Não consegui ler o arquivo de estado.")
+        }
+    }
+}
+
 priv fn HarnessWatcher.look(mut w: HarnessWatcher) needs { std.sys.Fs } {
     let .Some(at) = w.path else { return }
     let path = at.clone()
-    let meta = std.sys.Fs.stat(path) catch {
-        _ => {
+    let meta = try { std.sys.Fs.stat(path)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => {
             w.last_sig = .None
             w.current = .None
+            w.consecutive_failures = 0
+            w.failed_persistently = false
+            return
+        }
+        _ => {
+            w.record_failure()
             return
         }
     }
-    if !(meta.kind is .File) || meta.len > 256 * 1024 { return }
+    if !(meta.kind is .File) || meta.len > 256 * 1024 {
+        w.record_failure()
+        return
+    }
     let sig = (meta.len, meta.modified.ns)
     if w.last_sig is .Some(last) { if last == sig { return } }
-    w.last_sig = .Some(sig)
     w.reads += 1
-    let raw = std.sys.Fs.read_text(path) catch { _ => return }
-    if HarnessState.read(raw) is .Some(parsed) { w.current = evaluate_mood(parsed) }
+    let raw = std.sys.Fs.read_text(path) catch {
+        _ => {
+            w.record_failure()
+            return
+        }
+    }
+    let .Some(parsed) = HarnessState.read(raw) else {
+        w.record_failure()
+        return
+    }
+    w.last_sig = .Some(sig)
+    w.current = evaluate_mood(parsed)
+    w.consecutive_failures = 0
+    w.failed_persistently = false
+    w.pending_notice = .None
 }
 
 pub fn HarnessWatcher.current(w: HarnessWatcher) -> Option<view MoodPresentation> from { w } {
     if w.current is .Some(m) { .Some(m) } else { .None }
+}
+
+/// Returns a deduplicated Portuguese notice when the watcher enters persistent failure.
+pub fn HarnessWatcher.take_notice(mut w: HarnessWatcher) -> Option<str> {
+    std.mem.replace(mut w.pending_notice, .None)
+}
+
+test "HarnessWatcher retries transient parse failure on next poll even with identical metadata" {
+    provide { std.sys.MemFs } {
+        let path = "/state.json"
+        let fixed_time = std.time.Timestamp { ns: 1_700_000_000_000_000_000 }
+        let w = HarnessWatcher.new(.Some(path.clone()))
+
+        // Poll 1: valid state sets mood.
+        std.sys.write_text(path, "{\"ciRed\":true}")?
+        std.sys.Fs.set_times(path, .Omit, .At { value: fixed_time })?
+        assert w.poll() is .Some(m) && m.mood == .Worried
+        assert w.take_notice() is .None
+
+        // Poll 2: partial/invalid JSON with same length (15 bytes) and fixed mtime.
+        let bad = "{\"merged\":true "
+        let good = "{\"merged\":true}"
+        assert bad.len() == good.len()
+        std.sys.write_text(path, bad)?
+        std.sys.Fs.set_times(path, .Omit, .At { value: fixed_time })?
+        assert w.poll() is .Some(m) && m.mood == .Worried
+        assert w.take_notice() is .None
+
+        // Poll 3: file becomes valid with IDENTICAL length and mtime -> must retry and update mood!
+        std.sys.write_text(path, good)?
+        std.sys.Fs.set_times(path, .Omit, .At { value: fixed_time })?
+        assert w.poll() is .Some(m) && m.mood == .Celebrate
+        assert w.take_notice() is .None
+
+        // Poll 4: unchanged metadata skips disk read.
+        let reads_before = w.reads
+        assert w.poll() is .Some(m) && m.mood == .Celebrate
+        assert w.reads == reads_before
+    }
+}
+
+test "HarnessWatcher clears stale mood and emits one deduplicated notice after 3 consecutive failures, then resets on recovery" {
+    provide { std.sys.MemFs } {
+        let path = "/state.json"
+        let w = HarnessWatcher.new(.Some(path.clone()))
+
+        // Seed a valid mood.
+        std.sys.write_text(path, "{\"ciRed\":true}")?
+        assert w.poll() is .Some(m) && m.mood == .Worried
+        assert w.take_notice() is .None
+
+        // Corrupt the state file.
+        std.sys.write_text(path, "{truncated")?
+
+        // Failures 1 and 2 keep prior mood without spamming notice.
+        assert w.poll() is .Some(m) && m.mood == .Worried
+        assert w.take_notice() is .None
+        assert w.poll() is .Some(m) && m.mood == .Worried
+        assert w.take_notice() is .None
+
+        // Failure 3 clears stale mood and emits one notice.
+        assert w.poll() is .None
+        assert w.take_notice() is .Some(_)
+
+        // Failure 4 keeps mood cleared and does NOT re-emit notice.
+        assert w.poll() is .None
+        assert w.take_notice() is .None
+
+        // Recovery with valid JSON restores mood and resets failure flag.
+        std.sys.write_text(path, "{\"waitingOperator\":true}")?
+        assert w.poll() is .Some(m) && m.mood == .Wave
+        assert w.take_notice() is .None
+
+        // Another 3 consecutive failures emits a fresh notice.
+        std.sys.write_text(path, "not json")?
+        let _ = w.poll()
+        let _ = w.poll()
+        assert w.poll() is .None
+        assert w.take_notice() is .Some(_)
+    }
+}
+
+test "HarnessWatcher retries transient read_text failure and recovers when valid JSON returns" {
+    provide { std.sys.MemFs } {
+        let path = "/state.json"
+        let w = HarnessWatcher.new(.Some(path.clone()))
+
+        // Seed a valid mood.
+        std.sys.write_text(path, "{\"workers\":2}")?
+        assert w.poll() is .Some(m) && m.mood == .Working
+
+        // Invalid UTF-8 causes Fs.read_text to fail; prior mood stays for a single tick without notice.
+        std.sys.Fs.write(path, [0xFFu8, 0xFEu8])?
+        assert w.poll() is .Some(m) && m.mood == .Working
+        assert w.take_notice() is .None
+
+        // Next poll with valid JSON recovers cleanly.
+        std.sys.write_text(path, "{\"merged\":true}")?
+        assert w.poll() is .Some(m) && m.mood == .Celebrate
+        assert w.take_notice() is .None
+    }
 }

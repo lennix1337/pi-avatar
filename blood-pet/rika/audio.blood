@@ -545,8 +545,8 @@ pub fn open_mic(l: Link, on: bool) needs { Sys } {
 }
 
 /// His choice, by the button, the tray or a tap of the talk key: it also holds the next time she starts.
-pub fn toggle_mic(l: Link) needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    if !(mode(l) is .Connected) { return }
+pub fn toggle_mic(l: Link) -> rika.config.SaveResult needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !(mode(l) is .Connected) { return .Saved }
     let on = mic(l) == .Off
     l.saved_mic.store(on, .Relaxed)
     open_mic(l, on)
@@ -575,7 +575,7 @@ pub fn talk_up(l: Link, net: rika.companion.Link) needs { Sys, std.sys.Env, std.
         let next = !h.1
         l.saved_mic.store(next, .Relaxed)
         open_mic(l, next)
-        rika.config.save_mic(next)
+        let _ = rika.config.save_mic(next)
     } else if h.1 {
         // What he said while holding the key ends here, and is for her.
         rika.companion.send(net, rika.protocol.mic_off_line())

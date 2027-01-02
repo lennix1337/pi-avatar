@@ -188,8 +188,8 @@ test "config save_talk_key and save_companion preserve unknown JSON fields" {
         std.sys.Fs.make_dir_all("/tmp")?
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"character\":\"neve\"}")?
 
-        rika.config.save_talk_key("Shift+A")
-        rika.config.save_companion("10.0.0.5:48000")
+        assert rika.config.save_talk_key("Shift+A") == .Saved
+        assert rika.config.save_companion("10.0.0.5:48000") == .Saved
 
         assert rika.config.talk_key() == "Shift+A"
         assert rika.config.companion() == .Some("10.0.0.5:48000")
@@ -265,8 +265,8 @@ test "config always_on_top and click_through defaults, persistence, and unknown 
         assert rika.config.click_through() == false
 
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true}")?
-        rika.config.save_always_on_top(false)
-        rika.config.save_click_through(true)
+        assert rika.config.save_always_on_top(false) == .Saved
+        assert rika.config.save_click_through(true) == .Saved
 
         assert rika.config.always_on_top() == false
         assert rika.config.click_through() == true
@@ -363,14 +363,14 @@ test "config start_with_windows default, persistence, and unknown field preserva
         assert rika.config.start_with_windows() == false
 
         std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"always_on_top\":false}")?
-        rika.config.save_start_with_windows(true)
+        assert rika.config.save_start_with_windows(true) == .Saved
         assert rika.config.start_with_windows() == true
         assert rika.config.always_on_top() == false
         let raw_on = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
         assert raw_on.contains("\"custom_flag\": true")
         assert raw_on.contains("\"start_with_windows\": true")
 
-        rika.config.save_start_with_windows(false)
+        assert rika.config.save_start_with_windows(false) == .Saved
         assert rika.config.start_with_windows() == false
         let raw_off = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
         assert raw_off.contains("\"custom_flag\": true")

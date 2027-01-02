@@ -304,7 +304,7 @@ pub fn Stream.absent(s: Stream) -> bool { s.away && s.presence <= 0.0 }
 /// The other character is ready: true once this one is gone from the screen.
 pub fn Stream.gone(s: Stream) -> bool { s.leaving && s.presence <= 0.0 }
 
-pub fn Stream.set_mode(mut s: Stream, mode: rika.config.Mode) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn Stream.set_mode(mut s: Stream, mode: rika.config.Mode) -> rika.config.SaveResult needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     s.stage.mode = mode
     s.steps_to = 0.0
     s.stage.save()
@@ -578,12 +578,13 @@ priv fn Stream.rand(mut s: Stream) -> f32 {
 /// Whether her eyes should be on the cursor: only while it moves, then she looks around.
 pub fn Stream.watches(s: Stream) -> bool { s.cursor_still < CURSOR_HOLD_SEC }
 
-pub fn Stream.step(mut s: Stream, dt: f32, cursor: Option<(i32, i32)>, speaking: bool, level: f32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn Stream.step(mut s: Stream, dt: f32, cursor: Option<(i32, i32)>, speaking: bool, level: f32) -> Option<rika.config.SaveResult> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     s.clock += dt
+    let saved: Option<rika.config.SaveResult> = .None
     if s.save_in is .Some(left) {
         if left - dt <= 0.0 {
             s.save_in = .None
-            s.stage.save()
+            saved = .Some(s.stage.save())
         } else {
             s.save_in = .Some(left - dt)
         }
@@ -612,6 +613,7 @@ pub fn Stream.step(mut s: Stream, dt: f32, cursor: Option<(i32, i32)>, speaking:
     }
     s.level += (level - s.level) * ease(dt, if level > s.level { 16.0 } else { 6.0 })
     s.lean += (one_if(speaking) - s.lean) * ease(dt, 2.5)
+    saved
 }
 
 /// Added on top of the pose: breathing and sway at rest, bobs and leans with the voice.
