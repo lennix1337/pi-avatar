@@ -827,22 +827,8 @@ priv fn Shape.swivelled(b: Shape, a: Arm, side: u64, angle: f32) -> Arm {
     b.bend(a, side, a.wrist, a.shoulder.add(rika.Q.about(way, angle).turn(a.elbow.sub(a.shoulder))), 0.0)
 }
 
-/// Whether forearm or hand of `turned` is further into `other` than those of `a` are, anywhere.
-priv fn Shape.crosses(b: Shape, a: Arm, turned: Arm, other: Arm) -> bool {
-    for i in 0..7u64 {
-        for j in 0..7u64 {
-            let room = (if i < 4 { b.arm[1] } else { b.arm[2] }) + (if j < 4 { b.arm[1] } else { b.arm[2] })
-            let there = along([other.shoulder, other.elbow, other.wrist, other.knuckles], j)
-            let was = std.f32.max(room - along([a.shoulder, a.elbow, a.wrist, a.knuckles], i).far(there), 0.0)
-            if room - along([turned.shoulder, turned.elbow, turned.wrist, turned.knuckles], i).far(there) > was + 0.003 { return true }
-        }
-    }
-    false
-}
-
-/// How far her elbow has to go round, away from her side, for her upper arm to be out of her; or as near to it as it gets
-/// without moving her hand, which a wrist at its limit would, and without taking this arm into `other`.
-priv fn Shape.elbow_out(b: Shape, c: Core, a: Arm, other: Arm, side: u64) -> f32 {
+/// How far her elbow has to go round, away from her side, for her upper arm to be out of her; or as near to it as it gets.
+priv fn Shape.elbow_out(b: Shape, c: Core, a: Arm, side: u64) -> f32 {
     let was = b.above_in(c, a)
     if was <= GIVES { return 0.0 }
     let way = a.wrist.sub(a.shoulder).unit_or(rika.v3(0.0, -1.0, 0.0))
@@ -850,9 +836,7 @@ priv fn Shape.elbow_out(b: Shape, c: Core, a: Arm, other: Arm, side: u64) -> f32
     let (best, least, last, before) = (0.0f32, was, 0.0f32, was)
     for k in 1..9u64 {
         let angle = ELBOW_OUT * k.to_f32() / 8.0
-        let turned = b.swivelled(a, side, sign * angle)
-        if turned.knuckles.far(a.knuckles) > 0.005 || b.crosses(a, turned, other) { break }
-        let deep = b.above_in(c, turned)
+        let deep = b.above_in(c, b.swivelled(a, side, sign * angle))
         // Between the last look and this one it came out: no further than that.
         if deep <= GIVES { return sign * (last + (angle - last) * std.f32.clamp((before - GIVES) / std.f32.max(before - deep, 0.0001), 0.0, 1.0)) }
         if deep < least { best = angle; least = deep }
@@ -963,18 +947,14 @@ pub fn Shape.settle(b: Shape, mut p: rika.Pose, mut y: Yield, dt: f32, ledge: Op
     }
     y.fresh = false
     let back = chest.inv()
-    let bent = was
     for side in 0..2u64 {
         y.hand[side] = y.hand[side].lerp(back.turn(now[side].wrist.sub(was[side].wrist)), k)
         y.elbow[side] = y.elbow[side].lerp(back.turn(now[side].elbow.sub(was[side].elbow)), k)
         let mine = 1.0 - p.placed[side]
-        bent[side] = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
-    }
-    for side in 0..2u64 {
+        let done = b.bend(was[side], side, was[side].wrist.add(chest.turn(y.hand[side]).scale(mine)), was[side].elbow.add(chest.turn(y.elbow[side]).scale(mine)), 0.0)
         // On the ledge her elbow has its place.
-        y.swivel[side] += (b.elbow_out(c, bent[side], bent[1 - side], side) * loose[side] - y.swivel[side]) * k
-        if y.swivel[side].abs() > 0.001 { bent[side] = b.swivelled(bent[side], side, y.swivel[side]) }
-        let done = bent[side]
+        y.swivel[side] += (b.elbow_out(c, done, side) * loose[side] - y.swivel[side]) * k
+        if y.swivel[side].abs() > 0.001 { done = b.swivelled(done, side, y.swivel[side]) }
         done.turns[0] = hinged(done, side)
         if y.rests[side] > 0.001 {
             // Her palm is down: her forearm turns with it, not her wrist alone.

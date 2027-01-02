@@ -642,9 +642,8 @@ pub fn VrmModel.marks(m: VrmModel) -> Marks {
                     let arm = if v.position[0] > 0.0 { LEFT_ARM } else { RIGHT_ARM }
                     // Around her shoulder it is sewn on.
                     if rika.v3(v.position[0], v.position[1], v.position[2]).far(rest[arm]) > SEWN {
-                        // A cuff that hangs past her wrist is sleeve: only what hangs from her hand is hand.
-                        from = if kind >= HAND_SKIN { 2u8 } else if x > rest[arm + 1].x.abs() { 1u8 } else { 0u8 }
-                        if swings[node] { from = if from == 0 { 4u8 } else { 5u8 } }
+                        from = if kind >= HAND_SKIN || x > rest[arm + 2].x.abs() { 2u8 } else if x > rest[arm + 1].x.abs() { 1u8 } else { 0u8 }
+                        if from != 2 && swings[node] { from += 4 }
                     }
                 } else if kind == SKIRT_CLOTH { from = 3; to = 5 } else if swings[node] { to = 6 } else if legs[node] != 0 { to = legs[node] } else {
                     let bust = (x - 0.065).abs() < 0.065 && (v.position[1] - rest[CHEST].y - 0.092).abs() < 0.065 && v.position[2] > rest[CHEST].z + 0.05
