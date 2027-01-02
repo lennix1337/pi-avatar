@@ -51,94 +51,185 @@ pub fn layers(s: rika.live.State) -> Vec<rika.ui.El> {
     // What is drawn around her comes and goes with her.
     if s.view.presence <= 0.0 { return out }
     let (width, height) = s.window_size()
-    // Larger than in the small mode, where the words are large too.
     let big = s.mode() != .Small
-    let (left, top, wide, tall) = large_room(s)
-    // Live subtitles of the companion, then (only when it is silent) the harness mood bubble, above the head.
-    let words = rika.ui.el().size(width, height)
-    if s.is_switching() {
-        // Between two modes she goes alone.
-    } else if big {
-        // In the place of her words, until there are some.
-        let room = rika.ui.el().absolute(left, top).size(wide, tall)
-        if s.subtitle() is .Some(v) { room = room.child(rika.bubble.big_subtitle(v, wide, tall)) }
-        else if s.crew.label() is .Some(l) { room = room.child(rika.bubble.big_label(l.0, l.1, wide, tall)) }
-        else if s.ear.bubble(std.f32.max(tall * 0.027 / 11.5, 1.4)) is .Some(e) { room = room.child(rika.ui.col().absolute(0.0, tall * 0.87).wide(wide).items_center().child(e)) }
-        words = words.child(room)
-    } else if s.subtitle() is .Some(v) { words = words.child(rika.bubble.subtitle_bubble(v)) }
-    else if s.ear.bubble(1.0) is .Some(e) { words = words.child(rika.ui.col().w_full().items_center().pt(8.0).child(e)) }
-    else if s.crew.label() is .Some(l) { words = words.child(rika.bubble.work_bubble(l.0, "", l.1, 1.0, false)) }
-    else if s.bubble_text() is .Some(b) {
-        let working = if s.active_mood() is .Some(m) { m.mood is .Working } else { false }
-        words = words.child(rika.bubble.work_bubble(b.0, b.1, b.2, s.bubble_sec, working))
+    let room = large_room(s)
+    for i in 0..5u64 {
+        let (key, _) = layer_key(s, i, width, height, big, room)
+        out.push(build_layer(s, key, width, height))
     }
-    out.push(words)
-
-    // Over the headroom of the large room, under her feet in the small one.
-    let chips = rika.ui.col().wide(wide).items_center().apart(4.0)
-    let font = if big { std.f32.max(tall * 0.023, 12.0) } else { 11.0f32 }
-    if s.hands() is .Some(hands) { chips = chips.child(rika.bubble.chip("mexendo no PC: ${if hands.step.len() == 0 { hands.task.clone() } else { hands.step.clone() }}", font, wide - 12.0, true)) }
-    if big && s.note_sec > 0.0 {
-        if s.card.board is .Some(b) {
-            let n = std.num.max(b.pending, b.todo.len().to_u32())
-            chips = chips.child(rika.bubble.chip(if n == 1 { "1 coisa espera você" } else { "$n coisas esperam você" }, font, wide - 12.0, false).seen_as(std.f32.min(s.note_sec, 1.0)))
-        }
-    }
-    if s.card.notice is .Some(n) { chips = chips.child(rika.bubble.chip(n, font, wide - 12.0, false)) }
-    out.push(rika.ui.el().size(width, height).child(chips.absolute(left, if big { top + tall * 0.012 } else { height - 26.0 })))
-
-    // Whether she hears him, always in the same place by her head.
-    let k = if big { std.f32.clamp(tall / 300.0, 1.8, 3.2) } else { 1.0f32 }
-    let ear = rika.ui.el().size(width, height)
-    if !s.is_switching() {
-        let (x, y) = match s.mode() {
-            .Small => (width - 72.0, 60.0f32)
-            .Medium => by_head(s, k)
-            .Big => (width * 0.74, height * 0.32)
-        }
-        if s.ear.mark(k) is .Some(m) { ear = ear.child(m.absolute(x, y)) }
-    }
-    out.push(ear)
-
-    let undo = rika.ui.el().size(width, height)
-    if undo_box(s) is .Some(b) {
-        undo = undo.child(rika.ui.col().absolute(b.0, b.1).size(b.2, b.3).center().child(rika.bubble.chip("Desfazer", b.3 * 0.5, b.2, false)))
-    }
-    out.push(undo)
-
-    // Delightful touch: floating pastel sparkles on head-pat / joyful double-click.
-    let sparkles = rika.ui.el().size(width, height)
-    for sp in s.delight.sparkles {
-        let progress = std.f32.clamp(sp.age / sp.lifetime, 0.0, 1.0)
-        let a = std.f32.pow(1.0 - progress, 1.4)
-        let color = if sp.warm { rika.Color { r: 1.0, g: 0.45, b: 0.68, a } } else { rika.Color { r: 1.0, g: 0.82, b: 0.32, a } }
-        let sz = sp.size * (0.75 + 0.35 * (1.0 - progress)) * std.f32.sqrt(s.magnification())
-        let (x, y) = if big {
-            let m = s.magnification()
-            (s.head.0 + (sp.x - rika.live.SMALL_HEAD.0) * m, s.head.1 + (sp.y - rika.live.SMALL_HEAD.1) * m)
-        } else { (sp.x, sp.y) }
-        sparkles = sparkles.child(rika.ui.el().absolute(x - sz * 0.5, y - sz * 0.5).size(sz, sz).radius(sz * 0.5).filled(color))
-    }
-    out.push(sparkles)
     out
 }
 
 /// How many times the ball went from hand to hand. In points of the canvas.
 pub fn rally(s: rika.live.State) -> rika.ui.El {
-    let out = rika.ui.el()
-    let .Some(m) = rika.play.rally_mark(s) else { return out }
-    let (n, at, light) = m
-    let scale = s.scale.to_f32()
-    let (x, y) = ((at.0 - s.view.canvas.x.to_f32()) / scale, (at.1 - s.view.canvas.y.to_f32()) / scale)
-    let size = 19.0 + 1.2 * std.num.min(n, 10).to_f32()
-    for (dx, dy, color) in [(1.2f32, 1.4f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.75 * light }), (-0.8f32, -0.8f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.5 * light }), (0.0f32, 0.0f32, rika.Color { r: 0.72, g: 0.93, b: 1.0, a: light })] {
-        out = out.child(rika.ui.row().absolute(x - 40.0 + dx, y - 14.0 + dy).size(80.0, 28.0).center().child(rika.ui.text("x$n").style(rika.ui.TextStyle { size, weight: 800.0 }).color(color)))
+    let (width, height) = s.window_size()
+    let big = s.mode() != .Small
+    let room = large_room(s)
+    let (key, _) = layer_key(s, 5, width, height, big, room)
+    build_layer(s, key, width, height)
+}
+
+@derive(Eq)
+priv enum LayerKey {
+    Empty
+    BigSubtitle { left: f32, top: f32, wide: f32, tall: f32, lines: Vec<str>, his: bool }
+    BigLabel { left: f32, top: f32, wide: f32, tall: f32, words: str, accent: [u8; 3] }
+    BigEar { left: f32, top: f32, wide: f32, tall: f32, ear: rika.ear.BubbleKey }
+    SmallSubtitle { lines: Vec<str>, more_above: bool, his: bool }
+    SmallEar { ear: rika.ear.BubbleKey }
+    Work { says: str, accent: [u8; 3], seen: f32, breath: f32 }
+    Chips { big: bool, left: f32, top: f32, wide: f32, tall: f32, hands: Option<str>, note: Option<u32>, note_fade: f32, notice: Option<str> }
+    EarMark { x: f32, y: f32, mark: rika.ear.MarkKey }
+    Undo { x: f32, y: f32, w: f32, h: f32 }
+    Sparkles { big: bool, mag: f32, head: (f32, f32), items: Vec<rika.delight.Sparkle> }
+    Rally { n: u32, x: f32, y: f32 }
+}
+
+priv fn layer_key(s: rika.live.State, slot: u64, width: f32, height: f32, big: bool, room: (f32, f32, f32, f32)) -> (LayerKey, f32) {
+    let (left, top, wide, tall) = room
+    match slot {
+        0 => {
+            if s.is_switching() { return (.Empty, 1.0) }
+            if big {
+                if s.subtitle() is .Some(v) { return (.BigSubtitle { left, top, wide, tall, lines: v.lines, his: v.his }, v.opacity) }
+                if s.crew.label() is .Some(l) { return (.BigLabel { left, top, wide, tall, words: l.0, accent: l.1 }, 1.0) }
+                if s.ear.bubble_key(std.f32.max(tall * 0.027 / 11.5, 1.4)) is .Some(ear) { return (.BigEar { left, top, wide, tall, ear }, s.ear.bubble_opacity()) }
+                return (.Empty, 1.0)
+            }
+            if s.subtitle() is .Some(v) { return (.SmallSubtitle { lines: v.lines, more_above: v.more_above, his: v.his }, v.opacity) }
+            if s.ear.bubble_key(1.0) is .Some(ear) { return (.SmallEar { ear }, s.ear.bubble_opacity()) }
+            if s.crew.label() is .Some(l) {
+                let (says, seen, breath) = rika.bubble.work_bubble_frame(l.0, "", 1.0, false)
+                return (.Work { says, accent: l.1, seen, breath }, 1.0)
+            }
+            if s.bubble_text() is .Some(b) {
+                let working = if s.active_mood() is .Some(m) { m.mood is .Working } else { false }
+                let (says, seen, breath) = rika.bubble.work_bubble_frame(b.0, b.1, s.bubble_sec, working)
+                return (.Work { says, accent: b.2, seen, breath }, 1.0)
+            }
+            (.Empty, 1.0)
+        }
+        1 => {
+            let hands: Option<str> = if s.hands() is .Some(h) {
+                .Some("mexendo no PC: ${if h.step.len() == 0 { h.task.clone() } else { h.step.clone() }}")
+            } else { .None }
+            let note: Option<u32> = if big && s.note_sec > 0.0 {
+                if s.card.board is .Some(b) { .Some(std.num.max(b.pending, b.todo.len().to_u32())) } else { .None }
+            } else { .None }
+            let notice: Option<str> = s.card.notice.clone()
+            if (hands is .None) && (note is .None) && (notice is .None) { return (.Empty, 1.0) }
+            let raw_fade = std.f32.min(s.note_sec, 1.0)
+            let note_only = (note is .Some(_)) && (hands is .None) && (notice is .None)
+            let fade = if note_only { raw_fade } else { 1.0f32 }
+            let note_fade = if !note_only && (note is .Some(_)) { raw_fade } else { 1.0f32 }
+            (.Chips { big, left, top, wide, tall, hands, note, note_fade, notice }, fade)
+        }
+        2 => {
+            if s.is_switching() { return (.Empty, 1.0) }
+            let k = if big { std.f32.clamp(tall / 300.0, 1.8, 3.2) } else { 1.0f32 }
+            let .Some(mark) = s.ear.mark_key(k) else { return (.Empty, 1.0) }
+            let (x, y) = match s.mode() {
+                .Small => (width - 72.0, 60.0f32)
+                .Medium => by_head(s, k)
+                .Big => (width * 0.74, height * 0.32)
+            }
+            (.EarMark { x, y, mark }, 1.0)
+        }
+        3 => {
+            let .Some(b) = undo_box(s) else { return (.Empty, 1.0) }
+            (.Undo { x: b.0, y: b.1, w: b.2, h: b.3 }, 1.0)
+        }
+        4 => {
+            if s.delight.sparkles.is_empty() { return (.Empty, 1.0) }
+            let head = if big { s.head } else { (0.0f32, 0.0f32) }
+            (.Sparkles { big, mag: s.magnification(), head, items: s.delight.sparkles.clone() }, 1.0)
+        }
+        _ => {
+            let .Some(m) = rika.play.rally_mark(s) else { return (.Empty, 1.0) }
+            let (n, at, light) = m
+            let scale = s.scale.to_f32()
+            let (x, y) = ((at.0 - s.view.canvas.x.to_f32()) / scale, (at.1 - s.view.canvas.y.to_f32()) / scale)
+            (.Rally { n, x, y }, light)
+        }
     }
-    out
+}
+
+priv fn build_layer(s: rika.live.State, key: LayerKey, width: f32, height: f32) -> rika.ui.El {
+    match key {
+        .Empty => rika.ui.el().size(width, height)
+        .BigSubtitle { left, top, wide, tall, lines, his } => {
+            let v = rika.conversation.SubtitleView { lines: lines.clone(), more_above: false, opacity: 1.0, his }
+            rika.ui.el().size(width, height).child(rika.ui.el().absolute(left, top).size(wide, tall).child(rika.bubble.big_subtitle(v, wide, tall)))
+        }
+        .BigLabel { left, top, wide, tall, words, accent } => {
+            rika.ui.el().size(width, height).child(rika.ui.el().absolute(left, top).size(wide, tall).child(rika.bubble.big_label(words, accent, wide, tall)))
+        }
+        .BigEar { left, top, wide, tall, .. } => {
+            let room = rika.ui.el().absolute(left, top).size(wide, tall)
+            if s.ear.bubble(std.f32.max(tall * 0.027 / 11.5, 1.4)) is .Some(e) {
+                room = room.child(rika.ui.col().absolute(0.0, tall * 0.87).wide(wide).items_center().child(e))
+            }
+            rika.ui.el().size(width, height).child(room)
+        }
+        .SmallSubtitle { lines, more_above, his } => {
+            let v = rika.conversation.SubtitleView { lines: lines.clone(), more_above, opacity: 1.0, his }
+            rika.ui.el().size(width, height).child(rika.bubble.subtitle_bubble(v))
+        }
+        .SmallEar { .. } => {
+            let words = rika.ui.el().size(width, height)
+            if s.ear.bubble(1.0) is .Some(e) { words = words.child(rika.ui.col().w_full().items_center().pt(8.0).child(e)) }
+            words
+        }
+        .Work { says, accent, seen, breath } => {
+            rika.ui.el().size(width, height).child(rika.bubble.work_bubble_from(says, accent, seen, breath))
+        }
+        .Chips { big, left, top, wide, tall, hands, note, note_fade, notice } => {
+            let chips = rika.ui.col().wide(wide).items_center().apart(4.0)
+            let font = if big { std.f32.max(tall * 0.023, 12.0) } else { 11.0f32 }
+            if hands is .Some(h) { chips = chips.child(rika.bubble.chip(h, font, wide - 12.0, true)) }
+            if note is .Some(n) {
+                let chip = rika.bubble.chip(if n == 1 { "1 coisa espera você" } else { "$n coisas esperam você" }, font, wide - 12.0, false)
+                chips = chips.child(if note_fade < 1.0 { chip.seen_as(note_fade) } else { chip })
+            }
+            if notice is .Some(n) { chips = chips.child(rika.bubble.chip(n, font, wide - 12.0, false)) }
+            rika.ui.el().size(width, height).child(chips.absolute(left, if big { top + tall * 0.012 } else { height - 26.0 }))
+        }
+        .EarMark { x, y, mark } => {
+            let ear = rika.ui.el().size(width, height)
+            if s.ear.mark(mark.k) is .Some(m) { ear = ear.child(m.absolute(x, y)) }
+            ear
+        }
+        .Undo { x, y, w, h } => {
+            rika.ui.el().size(width, height).child(rika.ui.col().absolute(x, y).size(w, h).center().child(rika.bubble.chip("Desfazer", h * 0.5, w, false)))
+        }
+        .Sparkles { big, mag, head, items } => {
+            let sparkles = rika.ui.el().size(width, height)
+            let root_mag = std.f32.sqrt(mag)
+            for sp in items {
+                let progress = std.f32.clamp(sp.age / sp.lifetime, 0.0, 1.0)
+                let a = std.f32.pow(1.0 - progress, 1.4)
+                let color = if sp.warm { rika.Color { r: 1.0, g: 0.45, b: 0.68, a } } else { rika.Color { r: 1.0, g: 0.82, b: 0.32, a } }
+                let sz = sp.size * (0.75 + 0.35 * (1.0 - progress)) * root_mag
+                let (x, y) = if big {
+                    (head.0 + (sp.x - rika.live.SMALL_HEAD.0) * mag, head.1 + (sp.y - rika.live.SMALL_HEAD.1) * mag)
+                } else { (sp.x, sp.y) }
+                sparkles = sparkles.child(rika.ui.el().absolute(x - sz * 0.5, y - sz * 0.5).size(sz, sz).radius(sz * 0.5).filled(color))
+            }
+            sparkles
+        }
+        .Rally { n, x, y } => {
+            let out = rika.ui.el()
+            let size = 19.0 + 1.2 * std.num.min(n, 10).to_f32()
+            for (dx, dy, color) in [(1.2f32, 1.4f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.75 }), (-0.8f32, -0.8f32, rika.Color { r: 0.03, g: 0.10, b: 0.30, a: 0.5 }), (0.0f32, 0.0f32, rika.Color { r: 0.72, g: 0.93, b: 1.0, a: 1.0 })] {
+                out = out.child(rika.ui.row().absolute(x - 40.0 + dx, y - 14.0 + dy).size(80.0, 28.0).center().child(rika.ui.text("x$n").style(rika.ui.TextStyle { size, weight: 800.0 }).color(color)))
+            }
+            out
+        }
+    }
 }
 
 /// A picture on her canvas: what it shows, and where it is from the corner of its place, in pixels.
-struct Picture { marks: Vec<rika.ui.Mark> = [], scale: f32 = 0.0, x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0 }
+struct Picture { key: Option<LayerKey> = .None, marks: Vec<rika.ui.Mark> = [], scale: f32 = 0.0, size_w: f32 = 0.0, size_h: f32 = 0.0, x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0 }
 
 pub struct Pictures { all: Vec<Picture> = [], bytes: Vec<u8> = [] }
 
@@ -151,44 +242,83 @@ pub fn Pictures.update(mut p: Pictures, s: rika.live.State, upload: (u32, i32, i
 
 /// `ratio`: how much larger than on the desktop a capture is drawn.
 pub fn Pictures.update_at(mut p: Pictures, s: rika.live.State, ratio: f32, upload: (u32, i32, i32, [u8]) -> ()) -> Vec<Placed> needs { rika.ui.Paint } {
+    p.update_with(
+        s,
+        ratio,
+        { mut page, mut tree, w, h => rika.ui.lay(mut page, mut tree, 0.0, 0.0, w, h, 0.0) },
+        { marks, x, y, w, h, scale, mut bytes => {
+            if rika.ui.Paint.begin(w, h, scale) == 0 { return false }
+            rika.ui.draw(marks, -x.to_f32() / scale, -y.to_f32() / scale)
+            rika.ui.Paint.end(mut bytes) != 0
+        } },
+        upload,
+    )
+}
+
+/// Core dirty-tracked overlay update loop with injectable layout/rasterization callbacks for testing.
+pub fn Pictures.update_with(
+    mut p: Pictures,
+    s: rika.live.State,
+    ratio: f32,
+    layout: (mut rika.ui.Page, mut rika.ui.El, f32, f32) -> (),
+    raster: (Vec<rika.ui.Mark>, i32, i32, i32, i32, f32, mut [u8]) -> bool,
+    upload: (u32, i32, i32, [u8]) -> (),
+) -> Vec<Placed> {
     let out: Vec<Placed> = []
+    if s.view.presence <= 0.0 { return out }
     let scale = s.scale.to_f32() * ratio
-    let all = layers(s)
-    let in_frame = all.len()
-    all.push(rally(s))
     let (width, height) = s.window_size()
+    let big = s.mode() != .Small
+    let room = large_room(s)
     // With her to the fraction of a pixel: `stand` is the frame's bottom centre.
     let corner = (s.view.stand.0 * ratio - width * scale * 0.5, s.view.stand.1 * ratio - height * scale)
-    for i in 0..all.len() {
+    for i in 0..6u64 {
         while p.all.len() <= i { p.all.push(Picture {}) }
-        let page = rika.ui.Page {}
-        rika.ui.lay(mut page, mut all[i], 0.0, 0.0, width, height, 0.0)
-        if page.marks != p.all[i].marks || scale != p.all[i].scale {
-            p.all[i].scale = scale
-            p.all[i].w = 0
-            if page.marks.len() > 0 {
-                let (l, t, r, b) = rika.ui.bounds(page.marks)
-                let (x, y) = (std.f32.floor(l * scale).to_i32() - 1, std.f32.floor(t * scale).to_i32() - 1)
-                let (w, h) = (std.f32.ceil(r * scale).to_i32() + 1 - x, std.f32.ceil(b * scale).to_i32() + 1 - y)
-                if w > 0 && h > 0 && w < 8192 && h < 8192 && rika.ui.Paint.begin(w, h, scale) != 0 {
-                    rika.ui.draw(page.marks, -x.to_f32() / scale, -y.to_f32() / scale)
-                    let n = (w * h * 4).to_u64()
-                    if p.bytes.len() < n { p.bytes = Vec.filled(n, 0u8) }
-                    if rika.ui.Paint.end(mut p.bytes[0..n]) != 0 {
-                        upload(i.to_u32(), w, h, p.bytes[0..n])
-                        p.all[i].x = x
-                        p.all[i].y = y
-                        p.all[i].w = w
-                        p.all[i].h = h
+        let (key, fade) = layer_key(s, i, width, height, big, room)
+        if key is .Empty {
+            if !(p.all[i].key is .Some(.Empty)) {
+                p.all[i].key = .Some(.Empty)
+                p.all[i].scale = scale
+                p.all[i].size_w = width
+                p.all[i].size_h = height
+                p.all[i].w = 0
+                p.all[i].marks = []
+            }
+        } else if (if p.all[i].key is .Some(prev) { prev != key } else { true }) || p.all[i].scale != scale || p.all[i].size_w != width || p.all[i].size_h != height {
+            let tree = build_layer(s, key, width, height)
+            let page = rika.ui.Page {}
+            layout(mut page, mut tree, width, height)
+            if page.marks != p.all[i].marks || scale != p.all[i].scale {
+                p.all[i].scale = scale
+                p.all[i].w = 0
+                if page.marks.len() > 0 {
+                    let (l, t, r, b) = rika.ui.bounds(page.marks)
+                    let (x, y) = (std.f32.floor(l * scale).to_i32() - 1, std.f32.floor(t * scale).to_i32() - 1)
+                    let (w, h) = (std.f32.ceil(r * scale).to_i32() + 1 - x, std.f32.ceil(b * scale).to_i32() + 1 - y)
+                    if w > 0 && h > 0 && w < 8192 && h < 8192 {
+                        let n = (w * h * 4).to_u64()
+                        if p.bytes.len() < n { p.bytes = Vec.filled(n, 0u8) }
+                        if raster(page.marks, x, y, w, h, scale, mut p.bytes[0..n]) {
+                            upload(i.to_u32(), w, h, p.bytes[0..n])
+                            p.all[i].x = x
+                            p.all[i].y = y
+                            p.all[i].w = w
+                            p.all[i].h = h
+                        }
                     }
                 }
+                p.all[i].marks = page.marks
             }
-            p.all[i].marks = page.marks
+            p.all[i].key = .Some(key)
+            p.all[i].scale = scale
+            p.all[i].size_w = width
+            p.all[i].size_h = height
         }
         let one: view Picture = p.all[i]
-        if one.w > 0 {
-            let from = if i < in_frame { corner } else { (0.0f32, 0.0f32) }
-            out.push(Placed { slot: i.to_u32(), x: from.0 + one.x.to_f32(), y: from.1 + one.y.to_f32(), w: one.w, h: one.h, opacity: s.view.presence })
+        let opacity = s.view.presence * fade
+        if one.w > 0 && opacity > 0.0 {
+            let from = if i < 5 { corner } else { (0.0f32, 0.0f32) }
+            out.push(Placed { slot: i.to_u32(), x: from.0 + one.x.to_f32(), y: from.1 + one.y.to_f32(), w: one.w, h: one.h, opacity })
         }
     }
     out

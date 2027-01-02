@@ -207,11 +207,7 @@ pub struct Wall { from: V3, line: V3, inverse: f32 }
 pub struct Late { node: u32, joint: u32, over: u32, lag: f32, lane: u32, air: f32 }
 
 /// Everything on a model that hangs and swings.
-pub struct Springs {
-    pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [], pub lates: Vec<Late> = []
-    /// Her file swings her chest: the soft weight does it in its place (`flesh.blood`).
-    pub bust: bool = false
-}
+pub struct Springs { pub joints: Vec<Joint> = [], pub colliders: Vec<Collider> = [], pub lates: Vec<Late> = [] }
 
 pub struct SpringState {
     /// Previous and current tip of each joint.
@@ -879,7 +875,7 @@ pub fn Springs.read(v: std.json.Value, nodes: [rika.vrm.VrmNode]) -> Springs {
     }
     for strand in 0..springs.len() {
         let .Some(s) = springs.at_view(strand) else { break }
-        if name_of(s, "name") == "Bust" { out.bust = true; continue }
+        if name_of(s, "name") == "Bust" { continue }
         let wants: Vec<u64> = []
         if s.get_view("colliderGroups") is .Some(groups) { for g in 0..groups.len() { if groups.at_view(g) is .Some(gi) { wants.push(gi.as_u64() ?? std.u64.MAX) } } }
         // Strands that are kept out of the same things share them.

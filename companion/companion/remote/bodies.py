@@ -259,3 +259,46 @@ class BodyServer:
                 self.on_act(body, msg)
         elif self.on_body:
             self.on_body(body, msg)
+
+
+class PetRpc:
+    """Correlaciona pedidos e respostas por `id` com o pet conectado ao `BodyServer`."""
+
+    def __init__(self, server: Any):
+        self.server = server
+        self._ids = 0
+        self._asked: dict[int, asyncio.Future[dict[str, Any]]] = {}
+
+    @property
+    def pending(self) -> list[asyncio.Future[dict[str, Any]]]:
+        return list(self._asked.values())
+
+    async def wait_pending(self, timeout: float) -> None:
+        if pending := self.pending:
+            await asyncio.wait(pending, timeout=timeout)
+
+    async def ask(self, msg: dict[str, Any], timeout: float) -> dict[str, Any] | None:
+        pet = next((b for b in self.server.bodies if b.kind == "pet"), None)
+        if not pet:
+            return None
+        self._ids += 1
+        mine = self._ids
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._asked[mine] = future
+        try:
+            pet.send_json({**msg, "id": mine})
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self._asked.pop(mine, None)
+
+    def resolve(self, msg: dict[str, Any]) -> bool:
+        msg_id = msg.get("id")
+        if not isinstance(msg_id, int) or isinstance(msg_id, bool):
+            return False
+        future = self._asked.pop(msg_id, None)
+        if future and not future.done():
+            future.set_result(msg)
+            return True
+        return False

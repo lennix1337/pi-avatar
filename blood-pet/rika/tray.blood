@@ -11,6 +11,7 @@ shareable extern service Sys {
     fn tip(text: [u8]) = "rk_tray_tip"
     fn item(id: [u8], label: [u8], state: i32) = "rk_tray_item"
     fn menu() = "rk_tray_menu"
+    fn popup() = "rk_tray_popup"
     fn event(mut out: [u8]) -> i32 = "rk_tray_event"
     fn ask_file(owner: u64, title: [u8], filter: [u8], pattern: [u8]) -> i32 = "rk_tray_ask_file"
     fn answered() -> i32 = "rk_tray_answered"
@@ -23,6 +24,8 @@ pub enum TrayItem {
     Action { id: str, label: str, enabled: bool }
     /// One of several: the one that is on has a mark.
     Choice { id: str, label: str, on: bool }
+    /// An independent on/off setting: shown with a checkmark when on.
+    Toggle { id: str, label: str, on: bool }
     Separator
 }
 
@@ -32,6 +35,7 @@ pub fn TrayItem.enabled(item: TrayItem, enabled: bool) -> TrayItem {
     match item {
         .Action { id, label, .. } => .Action { id: id.clone(), label: label.clone(), enabled }
         .Choice { id, label, on } => .Choice { id: id.clone(), label: label.clone(), on }
+        .Toggle { id, label, on } => .Toggle { id: id.clone(), label: label.clone(), on }
         .Separator => .Separator
     }
 }
@@ -66,6 +70,8 @@ pub fn Tray.new(tooltip: str, width: u32, height: u32, rgba: [u8], menu: Vec<Tra
 pub fn Tray.set_menu(t: Tray, menu: Vec<TrayItem>) needs { Sys } { if t.there { send_menu(menu) } }
 /// What the icon says when the pointer rests on it.
 pub fn Tray.set_tip(t: Tray, tooltip: str) needs { Sys } { if t.there { Sys.tip(literal(tooltip)) } }
+/// Shows the menu at the cursor on the icon's thread.
+pub fn Tray.popup(t: Tray) needs { Sys } { if t.there { Sys.popup() } }
 
 /// The next thing he did with the icon; asked by the main thread in every turn, until there is none.
 pub fn Tray.event(t: Tray) -> Option<TrayEvent> needs { Sys } {
@@ -88,6 +94,7 @@ priv fn send_menu(menu: Vec<TrayItem>) needs { Sys } {
         match item {
             .Action { id, label, enabled } => Sys.item(id, menu_label(label), if enabled { 1 } else { 0 })
             .Choice { id, label, on } => Sys.item(id, menu_label(label), if on { 2 } else { 1 })
+            .Toggle { id, label, on } => Sys.item(id, menu_label(label), if on { 3 } else { 1 })
             .Separator => Sys.item("", "", 0)
         }
     }

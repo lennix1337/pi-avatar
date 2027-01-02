@@ -16,8 +16,8 @@
 #include <string.h>
 #include "rk_utf.h"
 
-enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
-typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, chosen, separator; } Item;
+enum { CALLBACK_ = WM_APP + 1, UPDATE = WM_APP + 2, POPUP = WM_APP + 3, ICON = 1, MOST = 64, ID = 64, EVENTS = 64 };
+typedef struct { WCHAR *label; char id[ID]; uint32_t id_len; int enabled, chosen, checked, separator; } Item;
 
 static SRWLOCK lock = SRWLOCK_INIT;
 // Under the lock.
@@ -53,13 +53,16 @@ static BOOL notify(HWND h, DWORD message) {
 
 /// Shows the menu at the cursor and tells what he picked, by the menu that was shown.
 static void pick(HWND h) {
+    static int picking;
+    if (picking) return;
     HMENU popup = CreatePopupMenu();
     if (!popup) return;
+    picking = 1;
     static char ids[MOST][ID]; static uint32_t lens[MOST];
     AcquireSRWLockShared(&lock);
     for (uint32_t i = 0; i < items; i++) {
         if (menu[i].separator) AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
-        else AppendMenuW(popup, MF_STRING | (menu[i].enabled ? 0 : MF_GRAYED), i + 1, menu[i].label);
+        else AppendMenuW(popup, MF_STRING | (menu[i].enabled ? 0 : MF_GRAYED) | (menu[i].checked ? MF_CHECKED : 0), i + 1, menu[i].label);
         // One out of several: a round mark, as Windows shows a choice.
         if (menu[i].chosen) CheckMenuRadioItem(popup, i + 1, i + 1, i + 1, MF_BYCOMMAND);
         memcpy(ids[i], menu[i].id, ID); lens[i] = menu[i].id_len;
@@ -72,6 +75,7 @@ static void pick(HWND h) {
     int picked = (int)TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_LEFTALIGN, at.x, at.y, 0, h, NULL);
     PostMessageW(h, WM_NULL, 0, 0);
     DestroyMenu(popup);
+    picking = 0;
     if (picked > 0) tell(ids[picked - 1], lens[picked - 1]);
 }
 
@@ -82,6 +86,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if ((UINT)l == WM_RBUTTONUP) pick(h);
             return 0;
         case UPDATE: notify(h, NIM_MODIFY); return 0;
+        case POPUP: pick(h); return 0;
         case WM_DESTROY: {
             NOTIFYICONDATAW d = {.cbSize = sizeof d, .hWnd = h, .uID = ICON};
             Shell_NotifyIconW(NIM_DELETE, &d);
@@ -159,12 +164,12 @@ void rk_tray_tip(const uint8_t *s, size_t n) {
     free(w);
     if (window) PostMessageW(window, UPDATE, 0, 0);
 }
-/// One more item of the menu to come; no label is a line between two. `state`: 0 grey, 1 to pick, 2 the one that is on.
+/// One more item of the menu to come; no label is a line between two. `state`: 0 grey, 1 to pick, 2 radio-checked, 3 checked.
 void rk_tray_item(const uint8_t *id, size_t id_len, const uint8_t *label, size_t n, int32_t state) {
     if (drafted == MOST || id_len > ID) return;
     Item *i = &draft[drafted++];
     int line = !id_len && !n;
-    *i = (Item){.label = line ? NULL : rk_utf8_to_wide_alloc(label, n), .id_len = (uint32_t)id_len, .enabled = state != 0, .chosen = state == 2, .separator = line};
+    *i = (Item){.label = line ? NULL : rk_utf8_to_wide_alloc(label, n), .id_len = (uint32_t)id_len, .enabled = state != 0, .chosen = state == 2, .checked = state == 3, .separator = line};
     memcpy(i->id, id, id_len);
 }
 /// From now on the menu is what `rk_tray_item` was told.
@@ -173,6 +178,10 @@ void rk_tray_menu(void) {
     for (uint32_t i = 0; i < items; i++) free(menu[i].label);
     memcpy(menu, draft, sizeof menu); items = drafted; drafted = 0;
     ReleaseSRWLockExclusive(&lock);
+}
+/// Shows the menu at the cursor on the icon's thread.
+void rk_tray_popup(void) {
+    if (window) PostMessageW(window, POPUP, 0, 0);
 }
 /// The oldest thing he did: the length of the `id` he picked, 0 for the icon itself, -1 for nothing.
 int32_t rk_tray_event(uint8_t *out, size_t room) {
