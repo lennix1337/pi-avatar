@@ -1,6 +1,6 @@
 // Pose-to-pose acting on top of a living base: hands are placed by targets, feet stay planted, and
 // every joint further from the hips arrives a little later than the one before it. `loosen` is the last pass of every clip.
-import { BONES, FPS, Quaternion, SPINE, UPPER, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, remap, rest, sample, still, turned, vectorOf, world } from "./motion.mjs";
+import { BONES, FPS, Quaternion, UPPER, V, clamp, clone, continuous, curve, deg, ease, grab, isFinger, noise, palmTurn, plant, remap, rest, sample, still, turned, vectorOf, world } from "./motion.mjs";
 
 const SIDES = ["left", "right"], sign = (side) => (side === "left" ? 1 : -1);
 /** Ankles and turn-out of the shared standing stance: weight on the left leg, right foot a little ahead. */
@@ -119,7 +119,7 @@ function passage(s, w, side, goal, pole, turn, { k, first, last }, ahead) {
   return { goal: wrist.applyQuaternion(chest).add(from), pole: elbow.applyQuaternion(chest), turn: w[`${side}Hand`].q.clone().slerp(turn, last) };
 }
 /** The orb of light the panel draws: where its middle rests in front of her, and its radius, in metres. */
-export const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
+const ORB = { at: V(0, 0.908, 0.22), r: 0.19 };
 
 /**
  * What her shoulder blade adds to an arm, in degrees up and back: nothing until the arm leaves her side, then it climbs with the arm itself
@@ -173,7 +173,7 @@ function around(m) {
   }
 }
 /** How much of a forearm may point at who looks at her while it only passes: more, and all of it is behind her hand. */
-export const HIDDEN = 0.86, PASSES = 0.55;
+const HIDDEN = 0.86, PASSES = 0.55;
 /** Seconds in which a forearm points at him and does not stay there, by frame. */
 export function passing(m, side, W = Array.from({ length: m.n }, (_, i) => world(m, i))) {
   const at = W.map((w) => w[`${side}Hand`].p.clone().sub(w[`${side}LowerArm`].p).normalize().z > HIDDEN), out = at.map(() => false);
@@ -320,7 +320,7 @@ function spring(m, goal, hertz, damping) {
   return out;
 }
 /** Peaks of angular acceleration over `limit` degrees/s² are spread over their neighbours; everything else stays as it was made. */
-export function calm(m, bones, limit = 3000) {
+function calm(m, bones, limit = 3000) {
   const at = (l, i) => l[m.loop ? (i + m.n) % m.n : clamp(i, 0, m.n - 1)], unit = (180 / Math.PI) * FPS * FPS;
   for (const b of bones) for (let round = 0; round < 12; round += 1) {
     const q = m.q[b], step = q.map((x, i) => vectorOf(x.clone().invert().multiply(at(q, i + 1)))), over = q.map((_, i) => clamp((at(step, i - 1).distanceTo(step[i]) * unit) / limit - 1));
@@ -367,4 +367,3 @@ export function loosen(m) {
   around(m);
   return continuous(m);
 }
-export { SPINE, clone, Quaternion };
