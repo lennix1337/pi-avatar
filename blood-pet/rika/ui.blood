@@ -34,7 +34,7 @@ pub enum Align { Start, Center, End }
 
 /// The strokes of the marks, in a square of 16.
 @derive(Copy, Eq)
-pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Down, Up, Cross, Gear, EyeOff }
+pub enum Icon { None, Mic, MicCut, Volume, VolumeOff, Warn, Panel, Down, Up, Cross, Gear, EyeOff, Target }
 
 @derive(Copy, Eq)
 pub enum Kind { Box, Text, Icon, Input }
@@ -483,6 +483,23 @@ priv fn strokes(x: f32, y: f32, k: f32, icon: Icon, ink: rika.Color) needs { Pai
             stroke(x, y, k, 1.4, ink, [1.5, 8.0, 4.2, 11.4, 8.0, 12.2, 11.8, 11.4, 14.5, 8.0])
             stroke(x, y, k, 1.4, ink, [6.5, 8.0, 8.0, 6.5, 9.5, 8.0, 8.0, 9.5, 6.5, 8.0])
             stroke(x, y, k, 1.6, ink, [2.5, 2.5, 13.5, 13.5])
+        }
+        .Target => {
+            let ring: Vec<f32> = []
+            let dot: Vec<f32> = []
+            for i in 0..17 {
+                let (s, c) = std.f32.sin_cos(2.0 * std.f32.PI * i.to_f32() / 16.0)
+                ring.push(8.0 + 4.4 * c)
+                ring.push(8.0 + 4.4 * s)
+                dot.push(8.0 + 1.4 * c)
+                dot.push(8.0 + 1.4 * s)
+            }
+            stroke(x, y, k, 1.4, ink, ring)
+            stroke(x, y, k, 1.4, ink, dot)
+            stroke(x, y, k, 1.4, ink, [8.0, 1.5, 8.0, 3.6])
+            stroke(x, y, k, 1.4, ink, [8.0, 12.4, 8.0, 14.5])
+            stroke(x, y, k, 1.4, ink, [1.5, 8.0, 3.6, 8.0])
+            stroke(x, y, k, 1.4, ink, [12.4, 8.0, 14.5, 8.0])
         }
     }
 }

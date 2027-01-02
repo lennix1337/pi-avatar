@@ -1073,6 +1073,23 @@ pub fn PetStateMachine.stand(mut s: PetStateMachine) {
     s.enter_mode(.Idle, 2.5)
 }
 
+/// Places her on the floor at horizontal feet coordinate `feet_x`, clamped to the current work area.
+pub fn PetStateMachine.place_feet(mut s: PetStateMachine, feet_x: i32, _feet_y: i32) {
+    s.stand()
+    s.fall_vx = 0.0
+    s.fall_vy = 0.0
+    s.skid = 0.0
+    s.last_drag_x = .None
+    s.x = std.f32.clamp(feet_x.to_f32() - s.avatar_w() * 0.5, s.min_x(), s.max_x())
+    s.y = s.taskbar_y()
+}
+
+/// Places her centered on the floor of the current work area, clearing active drags, climbs, or falls.
+pub fn PetStateMachine.recenter_on_floor(mut s: PetStateMachine) {
+    let center_x = s.work_area.x + s.work_area.width / 2
+    s.place_feet(center_x, work_area_floor_y(s.work_area))
+}
+
 priv fn PetStateMachine.rest(mut s: PetStateMachine) {
     if s.surface is .Window { s.enter_mode(.Sit, 4.0) } else { s.enter_mode(.Idle, 2.5) }
 }

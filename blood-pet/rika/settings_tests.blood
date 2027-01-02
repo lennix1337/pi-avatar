@@ -325,10 +325,12 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
     assert has_press(root, "fps:120")
     assert has_press(root, "fps:165")
     assert has_text(root, "Iniciar com o Windows")
+    assert has_text(root, "Trazer para tela principal")
     assert has_text(root, "Ocultar Rika")
     assert has_press(root, "toggle-topmost")
     assert has_press(root, "toggle-click-through")
     assert has_press(root, "toggle-start-with-windows")
+    assert has_press(root, "recenter-rika")
     assert has_press(root, "hide-rika")
 
     let asked: Vec<rika.card.Ask> = []
@@ -342,6 +344,7 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
     assert s.data.start_with_windows
     assert s.press_settings("toggle-start-with-windows", mut asked)
     assert !s.data.start_with_windows
+    assert s.press_settings("recenter-rika", mut asked)
     assert s.press_settings("hide-rika", mut asked)
     assert asked == [
         .SetAlwaysOnTop(false),
@@ -349,6 +352,7 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
         .SetFpsCap(30),
         .SetStartWithWindows(true),
         .SetStartWithWindows(false),
+        .Recenter,
         .Hide,
     ]
 }
@@ -383,9 +387,12 @@ test "tray menu syncs hide/show label and topmost/click-through/start-with-windo
     let saw_topmost = false
     let saw_click = false
     let saw_autostart = false
+    let saw_recenter = false
     let saw_hide = false
-    for item in visible_menu {
-        match item {
+    let recenter_idx: u64 = 0
+    let hide_idx: u64 = 0
+    for i in 0..visible_menu.len() {
+        match visible_menu[i] {
             .Toggle { id, label, on } if id == "topmost" => {
                 assert label == "Sempre no topo"
                 assert on
@@ -401,15 +408,23 @@ test "tray menu syncs hide/show label and topmost/click-through/start-with-windo
                 assert on
                 saw_autostart = true
             }
+            .Action { id, label, enabled } if id == "recenter" => {
+                assert label == "Trazer para tela principal"
+                assert enabled
+                saw_recenter = true
+                recenter_idx = i
+            }
             .Action { id, label, enabled } if id == "hide" => {
                 assert label == "Ocultar Rika"
                 assert enabled
                 saw_hide = true
+                hide_idx = i
             }
             _ => {}
         }
     }
-    assert saw_topmost && saw_click && saw_autostart && saw_hide
+    assert saw_topmost && saw_click && saw_autostart && saw_recenter && saw_hide
+    assert recenter_idx + 1 == hide_idx
 
     let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true, start_with_windows: false })
     let saw_show = false

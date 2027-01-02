@@ -240,7 +240,8 @@ priv fn Mode.word(m: Mode) -> str {
 }
 
 /// The size she is in; how high she is in the big one, as a fraction of the screen, and in the medium one, of the work
-/// area; how large she is in the small one; and where he left her feet line in the big one (bottom centre of the frame, desktop pixels).
+/// area; how large she is in the small one; where he left her feet line in the big one (bottom centre of the frame, desktop pixels);
+/// and where he last placed her feet in the small/medium modes.
 @derive(Copy, Eq)
 pub struct Stage {
     pub mode: Mode = .Small
@@ -248,6 +249,7 @@ pub struct Stage {
     pub stands: f32 = 0.9
     pub small_scale: f32 = 1.0
     pub at: Option<(i32, i32)> = .None
+    pub pet_at: Option<(i32, i32)> = .None
 }
 
 pub const SIZES: (f32, f32) = (0.30, 0.80)
@@ -277,6 +279,7 @@ pub fn Stage.load() -> Stage needs { std.sys.Env, std.sys.Fs } {
         if v.as_str_view() is .Some(word) { for m in MODES { if word == m.word() { s.mode = m } } }
     }
     if pixel(file, "x") is .Some(x) { if pixel(file, "y") is .Some(y) { s.at = .Some((x, y)) } }
+    if pixel(file, "pet_x") is .Some(px) { if pixel(file, "pet_y") is .Some(py) { s.pet_at = .Some((px, py)) } }
     s
 }
 
@@ -287,11 +290,21 @@ pub fn Stage.save(s: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let size = thousandths(s.size)
     let stands = thousandths(s.stands)
     let small_scale = thousandths(std.f32.clamp(s.small_scale, SMALL_SCALES.0, SMALL_SCALES.1))
+    let edits: Vec<(str, str)> = [
+        ("mode", mode),
+        ("size", size),
+        ("small_scale", small_scale),
+        ("stands", stands),
+    ]
     if s.at is .Some(at) {
-        change([("mode", mode), ("size", size), ("small_scale", small_scale), ("stands", stands), ("x", "${at.0}"), ("y", "${at.1}")])
-    } else {
-        change([("mode", mode), ("size", size), ("small_scale", small_scale), ("stands", stands)])
+        edits.push(("x", "${at.0}"))
+        edits.push(("y", "${at.1}"))
     }
+    if s.pet_at is .Some(pet_at) {
+        edits.push(("pet_x", "${pet_at.0}"))
+        edits.push(("pet_y", "${pet_at.1}"))
+    }
+    change(edits)
 }
 
 test "Stage.load defaults missing small_scale, clamps to SMALL_SCALES, and round-trips Stage.save" {
@@ -322,6 +335,34 @@ test "Stage.load defaults missing small_scale, clamps to SMALL_SCALES, and round
         let reloaded = Stage.load()
         assert reloaded.mode == .Small
         assert (reloaded.small_scale - 1.25).abs() < 0.001
+    }
+}
+
+test "Stage.load and Stage.save round-trip pet_x and pet_y without affecting Big mode x and y" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        // Legacy pet.json without pet_x/pet_y loads pet_at as None and preserves Big-mode at.
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"mode\":\"pequeno\",\"x\":1400,\"y\":1080}")?
+        let legacy = Stage.load()
+        assert legacy.at == .Some((1400, 1080))
+        assert legacy.pet_at is .None
+
+        // Saving pet_at persists pet_x and pet_y alongside Big-mode x and y (including negative multi-monitor coords).
+        let both = Stage { mode: .Medium, at: .Some((1400, 1080)), pet_at: .Some((-640, 1040)) }
+        both.save()
+        let loaded = Stage.load()
+        assert loaded.mode == .Medium
+        assert loaded.at == .Some((1400, 1080))
+        assert loaded.pet_at == .Some((-640, 1040))
+
+        // Partial pet_x without pet_y is ignored.
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"mode\":\"pequeno\",\"pet_x\":500}")?
+        let partial = Stage.load()
+        assert partial.pet_at is .None
     }
 }
 

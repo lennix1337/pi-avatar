@@ -124,6 +124,7 @@ fn tray_menu(s: rika.live.TrayState) -> Vec<rika.tray.TrayItem> {
         .Toggle { id: "topmost", label: "Sempre no topo", on: s.always_on_top },
         .Toggle { id: "click_through", label: "Ignorar cliques", on: s.click_through },
         .Toggle { id: "start_with_windows", label: "Iniciar com o Windows", on: s.start_with_windows },
+        rika.tray.TrayItem.action("recenter", "Trazer para tela principal"),
         rika.tray.TrayItem.action("hide", if s.hidden { "Mostrar Rika" } else { "Ocultar Rika" }),
         rika.tray.TrayItem.action("settings", "Configurações"),
         rika.tray.TrayItem.action("pause", if s.paused { "Retomar" } else { "Pausar" }),
@@ -175,7 +176,7 @@ pub fn live(c: Cli, mut s: rika.live.State, w: rika.live.Wires, mut r: rika.rend
                 match tray_action(e) {
                     // A click on the icon brings a hidden Rika back before it does anything else.
                     .ToggleCard => if s.hidden { set_hidden(mut s, false) } else { s.toggle_card() }
-                    .Menu(id) => { quit = menu(mut s, w, id) || quit }
+                    .Menu(id) => { quit = menu(mut s, w, window, id) || quit }
                 }
             }
         }
@@ -354,6 +355,76 @@ fn set_click_through(mut s: rika.live.State, on: bool) needs { std.sys.Host } {
     rika.config.save_click_through(on)
 }
 
+/// Inclusive bounds check for a desktop pixel point inside a monitor work area.
+pub fn point_in_work_area(px: i32, py: i32, work: rika.Rect) -> bool {
+    work.width > 0 && work.height > 0 && px >= work.x && px <= work.right() && py >= work.y && py <= work.bottom()
+}
+
+/// Validates a saved Small/Medium feet coordinate against active monitors, falling back to the primary monitor when off-screen or disconnected.
+pub fn resolve_startup_monitor(
+    saved: Option<(i32, i32)>,
+    primary: (rika.Rect, rika.Rect, f64),
+    lookup: (i32, i32) -> Option<(rika.Rect, rika.Rect, f64)>,
+) -> (rika.Rect, rika.Rect, f64, Option<(i32, i32)>) {
+    if saved is .Some(pt) {
+        if lookup(pt.0, pt.1 - 8) is .Some(m) {
+            if point_in_work_area(pt.0, pt.1, m.1) { return (m.0, m.1, m.2, .Some(pt)) }
+        }
+        if lookup(pt.0, pt.1) is .Some(m) {
+            if point_in_work_area(pt.0, pt.1, m.1) { return (m.0, m.1, m.2, .Some(pt)) }
+        }
+    }
+    (primary.0, primary.1, primary.2, .None)
+}
+
+/// Moves the avatar state back to the primary monitor, clears active drags, unhides, persists Stage, and updates `last_canvas`.
+/// Returns `(canvas, hop, was_hidden)`.
+pub fn recenter_state_to_primary(
+    mut s: rika.live.State,
+    primary_bounds: rika.Rect,
+    primary_work: rika.Rect,
+    primary_scale: f64,
+) -> (rika.Rect, bool, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let was_hidden = s.hidden
+    s.hidden = false
+    s.drag_active = false
+    s.press_origin_px = .None
+    s.press_window_pt = .None
+    s.screen = rika.stream.Screen { bounds: primary_bounds, work: primary_work, scale: primary_scale }
+    s.scale = primary_scale
+    s.stream.recenter_view()
+    s.ground(primary_work, primary_scale)
+    s.pet.recenter_on_floor()
+    if s.is_big() {
+        s.stream.stage.at = .Some((primary_work.x + primary_work.width / 2, primary_bounds.bottom()))
+    } else {
+        let feet = s.feet()
+        s.stream.stage.pet_at = .Some((std.f32.round(feet.0).to_i32(), std.f32.round(feet.1).to_i32()))
+    }
+    s.stream.stage.save()
+    s.place()
+    let hop = (s.last_canvas is .Some(_)) && !s.is_big() && !s.is_switching()
+    s.last_canvas = .Some(s.view.canvas)
+    (s.view.canvas, hop, was_hidden)
+}
+
+fn recenter_to_primary(mut s: rika.live.State, window: u64) needs { std.sys.Host, rika.All } {
+    let (primary_work, primary_scale) = rika.win32.primary_work_area()
+    let primary_bounds = if rika.win32.point_monitor(primary_work.x + primary_work.width / 2, primary_work.bottom() - 8) is .Some(m) { m.1 } else { primary_work }
+    let (canvas, hop, was_hidden) = recenter_state_to_primary(mut s, primary_bounds, primary_work, primary_scale)
+    if window != 0 {
+        rika.win32.place_window(window, canvas, hop)
+        let _ = rika.Host.place(canvas.x, canvas.y, canvas.width, canvas.height)
+    }
+    if was_hidden {
+        let _ = rika.topmost(s.always_on_top)
+        let _ = rika.Host.visible(1)
+        s.pacer.reset()
+    }
+    s.card_at = .None
+    if s.card_open { s.place_card() }
+}
+
 fn set_fps_cap(mut s: rika.live.State, fps: u32) needs { std.sys.Host } {
     let cap = rika.config.clamp_fps_cap(fps)
     s.fps_cap = cap
@@ -378,8 +449,9 @@ fn set_start_with_windows(mut s: rika.live.State, on: bool) -> bool needs { std.
 }
 
 /// What he picked in the menu. Whether she goes.
-fn menu(mut s: rika.live.State, w: rika.live.Wires, id: str) -> bool needs { std.sys.Host, rika.All } {
+fn menu(mut s: rika.live.State, w: rika.live.Wires, window: u64, id: str) -> bool needs { std.sys.Host, rika.All } {
     match id {
+        "recenter" => recenter_to_primary(mut s, window)
         "hide" => set_hidden(mut s, !s.hidden)
         "topmost" => set_always_on_top(mut s, !s.always_on_top)
         "click_through" => set_click_through(mut s, !s.click_through_locked)
@@ -504,6 +576,9 @@ fn mouse(mut s: rika.live.State, w: rika.live.Wires, window: u64, e: rika.HostEv
                 s.cached_candidates = rika.win32.find_sit_candidates(s.my_pid, s.pet.work_area(), s.pet.scale())
                 s.pet.sync_window_candidates(s.cached_candidates)
                 s.pet.end_drag_with_candidates(s.cached_candidates)
+                let feet = s.feet()
+                s.stream.stage.pet_at = .Some((std.f32.round(feet.0).to_i32(), std.f32.round(feet.1).to_i32()))
+                s.stream.stage.save()
                 rika.companion.send_poke(w.net, .Drop)
                 if s.pet.is_thrown() { s.blender.toon.offer(rika.toon.SHOCK, 0.45) } else { s.moments.dropped() }
             } else if e.data == 0 {
@@ -666,6 +741,7 @@ fn step_card(mut s: rika.live.State, w: rika.live.Wires, mut card: rika.card.Car
                     card.show(s.card.clone())
                 }
             }
+            .Recenter => recenter_to_primary(mut s, window)
             .Hide => set_hidden(mut s, true)
         }
     }
@@ -753,13 +829,21 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
         return
     }
     let (who, model, figure) = move first
-    let (work, scale) = rika.win32.primary_work_area()
+    let (primary_work, primary_scale) = rika.win32.primary_work_area()
+    let primary_bounds = if rika.win32.point_monitor(primary_work.x + primary_work.width / 2, primary_work.bottom() - 8) is .Some(m) { m.1 } else { primary_work }
     let start_fps_cap = if c.fps_cap is .Some(n) { Option<u32>.Some(n) } else if c.measure_secs is .Some(_) { Option<u32>.Some(rika.config.DEFAULT_FPS_CAP) } else { Option<u32>.None }
-    let start = rika.live.Start { test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work, scale, fps_cap: start_fps_cap }
+    let start = rika.live.Start { test_instance: c.test_instance, act: c.act.clone(), forced: c.forced, sit_first: c.sit_first, state_file: c.state_file.clone(), root: root.clone(), character: who.stem.clone(), wears: rika.wardrobe.name_of(who.path), work: primary_work, scale: primary_scale, fps_cap: start_fps_cap }
     let s = rika.live.State.new(start, poses.clone(), figure, w)
-    // Where the first frame will put it: she must not appear elsewhere first.
-    if rika.win32.point_monitor(work.x + work.width / 2, work.bottom() - 8) is .Some(m) { s.screen = rika.stream.Screen { bounds: m.1, work, scale } }
+    // Restore valid multi-monitor placement for Small/Medium modes, or fall back to the primary monitor.
+    let (bounds, work, scale, restored_at) = resolve_startup_monitor(
+        if s.is_big() { Option<(i32, i32)>.None } else { s.stream.stage.pet_at },
+        (primary_bounds, primary_work, primary_scale),
+        { x, y => if rika.win32.point_monitor(x, y) is .Some(m) { .Some((m.1, m.2, m.3)) } else { .None } },
+    )
+    s.screen = rika.stream.Screen { bounds, work, scale }
+    s.scale = scale
     s.ground(work, scale)
+    if restored_at is .Some(pt) { s.pet.place_feet(pt.0, pt.1) }
     s.place()
     let at = s.view.canvas
     s.last_canvas = .Some(at)
@@ -831,4 +915,141 @@ pub fn with_tasks(c: Cli, root: str, poses: rika.poses.PoseLibrary, w: rika.live
     }
     r.release_gpu()
     rika.Host.close()
+}
+
+priv fn release_test_wires(move w: rika.live.Wires) {
+    let rika.live.Wires { lib: _, net, voice, keys, eyes, sofa, beat, who, clothes, hunt, errands, pc, pc_ask, chores } = move w
+    rika.companion.Link.release(move net)
+    rika.audio.Link.release(move voice)
+    rika.keys.Link.release(move keys)
+    rika.eyes.Link.release(move eyes)
+    rika.sofa.Link.release(move sofa)
+    rika.beat.Link.release(move beat)
+    rika.characters.Link.release(move who)
+    rika.wardrobe.Link.release(move clothes)
+    rika.target.Link.release(move hunt)
+    rika.parcel.Link.release(move errands)
+    std.sync.Shared.release_mutex(move pc)
+    std.sync.Channel.release(move pc_ask)
+    std.sync.Channel.release(move chores)
+}
+
+priv fn make_recenter_test_state(mode: rika.config.Mode, bounds: rika.Rect, work: rika.Rect, scale: f64) -> rika.live.State needs { std.sys.Host } {
+    let w = wires(rika.motion.Library {}, true)
+    let start = rika.live.Start { headless: true, work, scale }
+    let s = rika.live.State.new_with_pid(start, rika.poses.PoseLibrary { poses: rika.poses.PoseMap {}, emotions: rika.conversation.EmotionProfiles {} }, rika.stream.Figure.of(0.85, 1.55), w, 42)
+    release_test_wires(move w)
+    s.screen = rika.stream.Screen { bounds, work, scale }
+    s.scale = scale
+    s.stream = rika.stream.Stream.new(rika.config.Stage { mode }, s.stream.figure)
+    s.ground(work, scale)
+    s.stream.glide(10.0, s.screen)
+    s.place()
+    s.last_canvas = .Some(s.view.canvas)
+    s
+}
+
+test "resolve_startup_monitor restores valid multi-monitor coordinates and falls back to primary when off-screen" {
+    let primary_bounds = rika.Rect { x: 0, y: 0, width: 1920, height: 1080 }
+    let primary_work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+    let secondary_bounds = rika.Rect { x: 1920, y: 0, width: 2560, height: 1440 }
+    let secondary_work = rika.Rect { x: 1920, y: 0, width: 2560, height: 1400 }
+    let primary: (rika.Rect, rika.Rect, f64) = (primary_bounds, primary_work, 1.0)
+
+    // No saved point falls back to primary with no restored point.
+    let (b0, w0, s0, pt0) = resolve_startup_monitor(.None, primary, { _, _ => .Some(primary) })
+    assert b0 == primary_bounds && w0 == primary_work && std.f64.abs(s0 - 1.0) < 0.001 && (pt0 is .None)
+
+    // Valid point on secondary monitor (including taskbar floor y == secondary_work.bottom()) restores that monitor.
+    let (b1, w1, s1, pt1) = resolve_startup_monitor(.Some((2400, 1400)), primary, { x, _ =>
+        if x >= 1920 { .Some((secondary_bounds, secondary_work, 1.25)) } else { .Some(primary) }
+    })
+    assert b1 == secondary_bounds
+    assert w1 == secondary_work
+    assert std.f64.abs(s1 - 1.25) < 0.001
+    assert pt1 == .Some((2400, 1400))
+
+    // Disconnected secondary monitor: nearest monitor is primary, but saved point lies outside primary work area -> fallback.
+    let (b2, w2, s2, pt2) = resolve_startup_monitor(.Some((2400, 1400)), primary, { _, _ => .Some(primary) })
+    assert b2 == primary_bounds
+    assert w2 == primary_work
+    assert std.f64.abs(s2 - 1.0) < 0.001
+    assert pt2 is .None
+
+    // Negative off-screen coordinates from a disconnected left monitor also fall back to primary.
+    let (b3, w3, _, pt3) = resolve_startup_monitor(.Some((-800, 900)), primary, { _, _ => .Some(primary) })
+    assert b3 == primary_bounds && w3 == primary_work && (pt3 is .None)
+}
+
+test "recenter_state_to_primary recovers Small, Medium, Big, hidden, paused, and active-drag states" {
+    provide { std.sys.Host } {
+        let primary_bounds = rika.Rect { x: 0, y: 0, width: 1920, height: 1080 }
+        let primary_work = rika.Rect { x: 0, y: 0, width: 1920, height: 1040 }
+        let secondary_bounds = rika.Rect { x: 1920, y: 0, width: 1920, height: 1080 }
+        let secondary_work = rika.Rect { x: 1920, y: 0, width: 1920, height: 1040 }
+
+        let small = make_recenter_test_state(.Small, secondary_bounds, secondary_work, 1.0)
+        let med = make_recenter_test_state(.Medium, secondary_bounds, secondary_work, 1.0)
+        let big = make_recenter_test_state(.Big, secondary_bounds, secondary_work, 1.0)
+
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+            std.sys.Env.Test.set("APPDATA", "/appdata")
+            std.sys.Env.Test.set("TEMP", "/tmp")
+            std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+            std.sys.Fs.make_dir_all("/tmp")?
+            std.sys.write_text("/appdata\\pi-avatar/pet.json", "{}")?
+
+            // Small mode: hidden + paused + active drag on secondary monitor -> unhidden, drag cleared, centered on primary, persisted.
+            small.pet.place_feet(2900, 1040)
+            small.pet.start_drag(2900.0, 900.0)
+            small.drag_active = true
+            small.hidden = true
+            small.pet.set_paused(true)
+            small.place()
+            let prev_small_canvas = small.view.canvas
+            let (small_canvas, small_hop, small_was_hidden) = recenter_state_to_primary(mut small, primary_bounds, primary_work, 1.0)
+            assert small_was_hidden
+            assert !small.hidden
+            assert !small.drag_active
+            assert !small.pet.snapshot().dragging
+            assert small.pet.is_paused()
+            assert small_hop
+            assert small.last_canvas == .Some(small_canvas)
+            assert small_canvas != prev_small_canvas
+            assert small.pet.work_area() == primary_work
+            assert point_in_work_area(std.f32.round(small.feet().0).to_i32(), std.f32.round(small.feet().1).to_i32(), primary_work)
+            let saved_small = rika.config.Stage.load()
+            assert saved_small.pet_at is .Some(_)
+            if saved_small.pet_at is .Some(pt) { assert point_in_work_area(pt.0, pt.1, primary_work) }
+
+            // Medium mode: on secondary monitor -> recentered onto primary and saved to pet_x/pet_y.
+            med.pet.place_feet(3100, 1040)
+            med.place()
+            let (med_canvas, _, med_was_hidden) = recenter_state_to_primary(mut med, primary_bounds, primary_work, 1.0)
+            assert !med_was_hidden
+            assert med.last_canvas == .Some(med_canvas)
+            assert med.pet.work_area() == primary_work
+            assert point_in_work_area(std.f32.round(med.feet().0).to_i32(), std.f32.round(med.feet().1).to_i32(), primary_work)
+            let saved_med = rika.config.Stage.load()
+            assert saved_med.mode == .Medium
+            assert saved_med.pet_at is .Some(_)
+            if saved_med.pet_at is .Some(pt) { assert point_in_work_area(pt.0, pt.1, primary_work) }
+
+            // Big mode: dragged off to secondary monitor -> stage.at reset to primary bottom center, saved to x/y, canvas updated.
+            big.stream.stage.at = .Some((3200, 1080))
+            big.stream.grab(3200, 900, big.view.frame)
+            big.drag_active = true
+            big.pet.set_paused(true)
+            big.place()
+            let (big_canvas, big_hop, _) = recenter_state_to_primary(mut big, primary_bounds, primary_work, 1.0)
+            assert !big.drag_active
+            assert !big_hop
+            assert big.last_canvas == .Some(big_canvas)
+            assert big.stream.stage.at == .Some((960, 1080))
+            assert big.screen.work == primary_work
+            let saved_big = rika.config.Stage.load()
+            assert saved_big.mode == .Big
+            assert saved_big.at == .Some((960, 1080))
+        }
+    }
 }
