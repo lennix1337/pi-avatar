@@ -1,0 +1,116 @@
+/// The posture of a clip, read from its own frames, and how talk and gestures are laid over it.
+///
+/// Nothing is listed by hand: a new clip gets its posture here when it is loaded.
+namespace rika.motion
+
+/// A body in hip heights, enough to tell what each part of her rests on.
+const ARM: (f32, f32) = (0.245, 0.22)
+const LEG: (f32, f32) = (0.45, 0.38)
+/// Her trunk is upright up to this tilt, in radians, and leaning or lying from that much further on.
+const UPRIGHT: f32 = 0.35
+const LEANT: f32 = 0.5
+/// Feet no lower than this under her hips are not what she is on.
+const SEATED_FEET: f32 = -0.7
+/// A hand or elbow no higher than this over her hips, seated, is on the seat; this near her head or a knee, it holds her.
+const ON_SEAT: f32 = 0.03
+const AT_HEAD: f32 = 0.23
+const AT_KNEE: f32 = 0.15
+
+/// What a clip's posture is.
+@derive(Copy)
+pub struct Posture {
+    /// How far her trunk is from upright, radians.
+    pub tilt: f32 = 0.0
+    /// Seated or lying: she is not on her feet.
+    pub down: bool = false
+    /// Left and right arm: it bears her weight or holds her, or a thing.
+    pub busy: [bool; 2] = [false; 2]
+}
+
+/// Neck, head, knees, feet, elbows and hands, seen from her hips.
+@derive(Copy)
+priv struct Joints {
+    neck: rika.V3 = rika.ZERO
+    head: rika.V3 = rika.ZERO
+    knee: [rika.V3; 2] = [rika.ZERO; 2]
+    foot: [rika.V3; 2] = [rika.ZERO; 2]
+    elbow: [rika.V3; 2] = [rika.ZERO; 2]
+    hand: [rika.V3; 2] = [rika.ZERO; 2]
+}
+
+priv fn joints(q: [rika.Q; 54]) -> Joints {
+    let out = Joints {}
+    let hips = q[0]
+    let spine = hips.mul(q[9])
+    let chest = spine.mul(q[10])
+    let upper = chest.mul(q[11])
+    let at = hips.turn(rika.v3(0.0, 0.08, 0.0))
+    at = at.add(spine.turn(rika.v3(0.0, 0.13, 0.0)))
+    let breast = at.add(chest.turn(rika.v3(0.0, 0.13, 0.0)))
+    out.neck = breast.add(upper.turn(rika.v3(0.0, 0.14, 0.0)))
+    out.head = out.neck.add(upper.mul(q[12]).turn(rika.v3(0.0, 0.09, 0.0)))
+    for i in 0..2u64 {
+        let side: f32 = if i == 0 { 1.0 } else { -1.0 }
+        let arm: u64 = if i == 0 { 14 } else { 18 }
+        let shoulder = upper.mul(q[arm])
+        let from = breast.add(upper.turn(rika.v3(side * 0.03, 0.08, 0.0))).add(shoulder.turn(rika.v3(side * 0.07, 0.0, 0.0)))
+        let over = shoulder.mul(q[arm + 1])
+        out.elbow[i] = from.add(over.turn(rika.v3(side * ARM.0, 0.0, 0.0)))
+        out.hand[i] = out.elbow[i].add(over.mul(q[arm + 2]).turn(rika.v3(side * ARM.1, 0.0, 0.0)))
+        let leg: u64 = if i == 0 { 1 } else { 5 }
+        let thigh = hips.mul(q[leg])
+        out.knee[i] = hips.turn(rika.v3(side * 0.08, -0.04, 0.0)).add(thigh.turn(rika.v3(0.0, -LEG.0, 0.0)))
+        out.foot[i] = out.knee[i].add(thigh.mul(q[leg + 1]).turn(rika.v3(0.0, -LEG.1, 0.0)))
+    }
+    out
+}
+
+/// The posture in the middle of a clip: the mean of a few of its moments.
+pub fn Posture.of(clip: view Clip) -> Posture {
+    let sum = Joints {}
+    let f = Frame {}
+    let share: f32 = 0.2
+    for k in 0..5u64 {
+        clip.at(clip.seconds * k.to_f32() * share, mut f)
+        let j = joints(f.turns)
+        sum.neck = sum.neck.add(j.neck.scale(share))
+        sum.head = sum.head.add(j.head.scale(share))
+        for i in 0..2u64 {
+            sum.knee[i] = sum.knee[i].add(j.knee[i].scale(share))
+            sum.foot[i] = sum.foot[i].add(j.foot[i].scale(share))
+            sum.elbow[i] = sum.elbow[i].add(j.elbow[i].scale(share))
+            sum.hand[i] = sum.hand[i].add(j.hand[i].scale(share))
+        }
+    }
+    let p = Posture {}
+    p.tilt = std.f32.acos(std.f32.clamp(sum.neck.y / std.f32.max(sum.neck.length(), 0.001), -1.0, 1.0))
+    p.down = std.f32.min(sum.foot[0].y, sum.foot[1].y) > SEATED_FEET
+    for i in 0..2u64 {
+        let hand = sum.hand[i]
+        let seat = p.down && std.f32.min(hand.y, sum.elbow[i].y) < ON_SEAT
+        let holds = hand.far(sum.head) < AT_HEAD || (p.down && std.f32.min(hand.far(sum.knee[0]), hand.far(sum.knee[1])) < AT_KNEE)
+        p.busy[i] = clip.holds || seat || holds
+    }
+    p
+}
+
+/// The arm a bone is part of, left or right.
+@inline
+priv fn arm_of(bone: u64) -> Option<u64> {
+    if (bone >= 14 && bone < 18) || (bone >= 22 && bone < 37) { .Some(0) } else if (bone >= 18 && bone < 22) || (bone >= 37 && bone < 52) { .Some(1) } else { .None }
+}
+
+/// True when the layer leaves this bone as the body has it.
+pub fn Posture.keeps(p: Posture, bone: u64) -> bool { if arm_of(bone) is .Some(side) { p.busy[side] } else { false } }
+
+/// A bone of a talk or gesture clip over this posture. Standing upright it is as the clip has it. Else it is the
+/// clip's change from the standing pose (`upright`), made on the posture, and smaller where she leans or lies.
+pub fn Posture.over(p: Posture, bone: u64, body: rika.Q, layer: rika.Q, upright: rika.Q) -> rika.Q {
+    let straight: f32 = 1.0 - rika.ramp((p.tilt - UPRIGHT) / LEANT)
+    let arm = arm_of(bone).is_some()
+    let as_is: f32 = if arm || !p.down { straight } else { 0.0 }
+    if as_is >= 1.0 { return layer }
+    let change = turn_vector(layer.mul(upright.inv()))
+    let part: f32 = if arm { LESS } else if bone == HEAD || bone >= 52 { 1.0 } else { LESS + (1.0 - LESS) * straight }
+    rika.Q.scaled(change.scale(part)).mul(body).slerp(layer, as_is)
+}

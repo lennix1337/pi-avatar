@@ -1,8 +1,10 @@
 /// Recorded motion: `models/anim/index.json` and its `.vrma` files (`VRMC_vrm_animation` 1.0).
 ///
 /// Every frame each bone has one source: the still pose, the body clip, the talking clip or the
-/// gesture. When a bone's source changes, what it was doing (angle and speed) fades into the new
-/// one with a soft start and a soft end, so any change can be interrupted at any moment without a jump.
+/// gesture. Talking and gestures are laid over the posture of the body clip (`Posture`, read from the
+/// clip itself), so they never take her out of it. When a bone's source changes, what it was doing
+/// (angle and speed) fades into the new one with a soft start and a soft end, in a time that grows
+/// with how far it has to go, so any change can be interrupted at any moment without a jump.
 namespace rika.motion
 
 const UPPER: u64 = 9
@@ -11,6 +13,20 @@ const HEAD: u64 = 13
 /// Her eyes are where her head will be this much later, in seconds, but never further from the middle than this: up or down, and to a side.
 const LEAD: f32 = 0.12
 const LEAD_MOST: (f32, f32) = (0.09, 0.14)
+/// A change of clip takes at least as long as its `fade_in`, and no less than what keeps the fastest bone
+/// under these: radians a second and a second squared for a new posture, and for a layer over it.
+const BODY_MOST: (f32, f32) = (3.2, 14.0)
+const LAYER_MOST: (f32, f32) = (5.0, 30.0)
+/// The same for her hips, in hip heights.
+const HIPS_MOST: (f32, f32) = (1.2, 6.0)
+const LASTS_MOST: f32 = 2.2
+/// Her arms and then her head arrive this much after her hips and trunk.
+const ARMS_AFTER: f32 = 1.15
+const HEAD_AFTER: f32 = 1.25
+/// The speed a bone had goes on for no longer than this.
+const COAST_SEC: f32 = 0.45
+/// Over a leaning or lying trunk, and on a free arm, this much of what the layer does.
+const LESS: f32 = 0.5
 /// What she held fades in this time when a gesture ends or is cut short.
 const FADE_SEC: f32 = 0.22
 /// Between two idle variations, in seconds.
@@ -58,6 +74,10 @@ priv fn none() -> (f32, f32) { (0.0, 0.0) }
 /// All the clips, by name.
 pub struct Library {
     pub clips: Vec<Clip> = []
+    /// The posture of each clip, in the order of `clips`.
+    pub postures: Vec<Posture> = []
+    /// The standing pose talk and gestures are made from: what they change is measured from it.
+    pub upright: [rika.Q; 54] = [rika.ONE; 54]
     pub names: Map<str, u64> = Map.new()
     /// The ones that take her somewhere: walks, for now.
     pub ways: rika.gait.Moves = rika.gait.Moves {}
@@ -104,12 +124,18 @@ pub fn load(root: str) -> Library needs { std.sys.Fs, std.sys.Stdio } {
             }
         }
         out.load_moves(std.path.join(dir, "pet"))
+        if out.home() is .Some(i) {
+            let f = Frame {}
+            out.clips[i].at(0.0, mut f)
+            out.upright = f.turns
+        }
     }
     out
 }
 
 priv fn Library.add(mut l: Library, name: str, move clip: Clip) {
     l.names.insert(name.clone(), l.clips.len())
+    l.postures.push(Posture.of(clip))
     l.clips.push(clip)
 }
 
@@ -294,7 +320,9 @@ pub struct Motion {
     priv hips_speed: rika.V3 = rika.ZERO
     priv left: [Rest; 54] = [Rest {}; 54]
     priv hips_left: Rest = Rest {}
-    priv source: [u32; 54] = [0; 54]
+    priv source: [u64; 54] = [0; 54]
+    /// The run of the body clip last frame.
+    priv body_run: u32 = 0
     priv started: bool = false
     /// How much of her is a clip, for the made-up sway to step back.
     pub amount: f32 = 0.0
@@ -329,7 +357,15 @@ pub fn Rest.step(mut r: Rest, dt: f32) -> rika.V3 {
     if r.age >= r.lasts { return rika.ZERO }
     let u: f32 = r.age / r.lasts
     let done: f32 = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
-    r.from.scale(1.0 - done).add(r.speed.scale(r.age * rika.powi(1.0 - u, 3)))
+    let coast: f32 = std.f32.min(r.lasts, COAST_SEC)
+    let on: f32 = std.f32.max(1.0 - r.age / coast, 0.0)
+    r.from.scale(1.0 - done).add(r.speed.scale(r.age * rika.powi(on, 3)))
+}
+
+/// The time a change of `far` takes without going over the most speed and acceleration.
+@inline
+priv fn time_for(far: f32, most: (f32, f32)) -> f32 {
+    std.f32.max(1.875 * far / most.0, std.f32.sqrt(5.77 * far / most.1))
 }
 
 /// `headless`: a capture, that comes out the same each time; else she has another order each time she comes up.
@@ -426,7 +462,7 @@ priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
         }
     }
     if !led {
-        if wish.pose == "idle" || wish.pose == "sleep" || wish.work is .Some(_) {
+        if wish.pose == "idle" || wish.pose == "sleep" || (wish.work is .Some(_) && wish.pose != "sit" && wish.pose != "sleep_sit") {
             // The clip that sleeps needs a seat; standing, she nods off where she is.
             plan = .Idle(home)
         } else if lib.pose(wish.pose) is .Some(i) { plan = .Named(i) }
@@ -454,7 +490,8 @@ priv fn Motion.choose(mut m: Motion, lib: Library, dt: f32, wish: Wish) {
     }
     let over = if m.body is .Some(b) { b.t >= b.until } else { false }
     match plan {
-        .Named(i) => if over && !wish.petted {
+        // Spoken to, she stays as she is until the talk is over.
+        .Named(i) => if over && !(wish.petted || wish.talking || wish.listening || wish.thinking) {
             if same(lib.named("sit_idle"), i) {
                 // Seated for a while, she changes how she sits.
                 let last: Option<u64> = if m.body is .Some(b) { .Some(b.clip) } else { .None }
@@ -555,6 +592,10 @@ priv fn Motion.gesticulate(mut m: Motion, lib: Library, wish: Wish) {
     }
 }
 
+/// Trunk and legs, arms, or head and eyes.
+@inline
+priv fn part_of(bone: u64) -> u64 { if bone < NECK { 0 } else if bone == NECK || bone == HEAD || bone >= 52 { 2 } else { 1 } }
+
 @inline
 priv fn eased(rate: f32) -> f32 { 1.0 - std.f32.exp(-rate) }
 
@@ -578,7 +619,7 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
         }
     }
     let next = goal
-    let source: [u32; 54] = [0; 54]
+    let source: [u64; 54] = [0; 54]
     let fade: [f32; 54] = [0.3; 54]
     let grounded = m.plan is .Idle(_) && m.body is .Some(_)
     // On the edge of a window the pet itself says how high she sits.
@@ -589,6 +630,10 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
     let later = Frame {}
     let soon = Frame {}
     let leads = false
+    let (posture, run): (Posture, u32) = if m.body is .Some(b) { (lib.postures[b.clip], b.run) } else { (Posture {}, 0) }
+    // What the body clip alone has, for what is laid over it.
+    let base = goal
+    let after = goal
     for layer in 0..3u64 {
         let playing: Option<Playing> = if layer == 0 { m.body } else if !free { .None } else if layer == 1 { if m.talk is .Some(k) { .Some(k.now) } else { .None } } else { m.gesture }
         let .Some(p) = playing else { continue }
@@ -599,12 +644,22 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
             now.mirror()
             later.mirror()
         }
-        let from: u64 = if clip.upper || (layer > 0 && !grounded) { UPPER } else { 0 }
+        let from: u64 = if clip.upper || (layer > 0 && (!grounded || posture.down)) { UPPER } else { 0 }
         for i in from..N {
             if !clip.has[i] { continue }
-            goal.turns[i] = now.turns[i]
-            next.turns[i] = later.turns[i]
-            source[i] = p.run
+            if layer == 0 {
+                goal.turns[i] = now.turns[i]
+                next.turns[i] = later.turns[i]
+                base.turns[i] = now.turns[i]
+                after.turns[i] = later.turns[i]
+                source[i] = p.run.to_u64()
+            } else {
+                if i >= UPPER && posture.keeps(i) { continue }
+                goal.turns[i] = if i < UPPER { now.turns[i] } else { posture.over(i, base.turns[i], now.turns[i], lib.upright[i]) }
+                next.turns[i] = if i < UPPER { later.turns[i] } else { posture.over(i, after.turns[i], later.turns[i], lib.upright[i]) }
+                // A new posture under a layer is a new source too.
+                source[i] = (p.run.to_u64() << 32) | run.to_u64()
+            }
             fade[i] = clip.fade_in
         }
         if clip.has[HEAD] {
@@ -625,8 +680,10 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
     }
     let per_sec: f32 = 1.0 / std.f32.max(dt, 0.001)
     let changed: [bool; 54] = [false; 54]
-    // One time for all the bones that change, longer when the arms have far to go.
-    let lasts: f32 = 0.15
+    // The trunk and legs, the arms, and the head: how far each has to go, and the least time the new source asks.
+    let far: [f32; 3] = [0.0; 3]
+    let least: [f32; 3] = [0.15; 3]
+    let layered = false
     for i in 0..N {
         if source[i] == m.source[i] { continue }
         changed[i] = true
@@ -636,16 +693,41 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
         let speed = turn_vector(ahead).scale(per_sec)
         let from = turn_vector(m.out.turns[i].mul(ahead.inv().mul(goal.turns[i]).inv()))
         m.left[i] = Rest { from, speed: m.speed[i].sub(speed).at_most(8.0) }
-        lasts = std.f32.max(std.f32.max(lasts, fade[i]), from.length() * 0.2)
+        let part = part_of(i)
+        far[part] = std.f32.max(far[part], from.length())
+        least[part] = std.f32.max(least[part], fade[i])
+        if source[i] >= (1u64 << 32) || m.source[i] >= (1u64 << 32) { layered = true }
     }
     m.source = source
+    let body_changed = run != m.body_run
+    m.body_run = run
+    let shift = rika.ZERO
+    let speed_left = rika.ZERO
     if changed[0] {
         let ahead = next.hips.sub(goal.hips)
-        let speed = m.hips_speed.sub(ahead.scale(per_sec)).at_most(1.0)
-        m.hips_left = Rest { from: m.out.hips.sub(goal.hips.sub(ahead)), speed, age: 0.0, lasts }
+        speed_left = m.hips_speed.sub(ahead.scale(per_sec)).at_most(1.0)
+        shift = m.out.hips.sub(goal.hips.sub(ahead))
     }
+    // A fall, a stunt or a walk answers at once, in one short time for all of her; a posture takes its weight.
+    let travels = if m.body is .Some(b) { lib.clips[b.clip].goes && !posture.down } else { false }
+    let quick = whole || travels
+    let lasts: [f32; 3] = [0.0; 3]
+    if quick {
+        let all = std.f32.max(std.f32.max(least[0], std.f32.max(least[1], least[2])), std.f32.max(far[0], std.f32.max(far[1], far[2])) * 0.2)
+        lasts = [all, all, all]
+    } else {
+        let most = if layered && !body_changed { LAYER_MOST } else { BODY_MOST }
+        for part in 0..3u64 { lasts[part] = std.f32.max(least[part], time_for(far[part], most)) }
+        if body_changed {
+            lasts[0] = std.f32.max(lasts[0], time_for(shift.length(), HIPS_MOST))
+            lasts[1] = std.f32.max(lasts[1], lasts[0] * ARMS_AFTER)
+            lasts[2] = std.f32.max(lasts[2], lasts[0] * HEAD_AFTER)
+        }
+        for part in 0..3u64 { lasts[part] = std.f32.min(lasts[part], LASTS_MOST) }
+    }
+    if changed[0] { m.hips_left = Rest { from: shift, speed: speed_left, age: 0.0, lasts: lasts[0] } }
     for i in 0..N {
-        if changed[i] { m.left[i].lasts = lasts }
+        if changed[i] { m.left[i].lasts = lasts[part_of(i)] }
         let turn = rika.Q.scaled(m.left[i].step(dt)).mul(goal.turns[i]).unit()
         m.speed[i] = turn_vector(turn.mul(m.out.turns[i].inv())).scale(per_sec)
         m.out.turns[i] = turn
