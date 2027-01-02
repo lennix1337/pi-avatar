@@ -22,8 +22,8 @@ const HIPS_MOST: (f32, f32) = (1.2, 6.0)
 const LASTS_MOST: f32 = 2.2
 /// And how much longer for each radian her trunk tips over: lying down and getting up are all of her weight.
 const TIPPING: f32 = 0.6
-/// From lying to sitting up and back she goes by this seated pose, a hand on the seat and her legs folded to a
-/// side: a change that tips her trunk this much bends towards it for so long.
+/// Lying down and getting up she goes by this seated pose, a hand on the seat and her legs folded to a side: a
+/// change that tips her trunk this much, with her hips down at either end, bends towards it for so long.
 const VIA: str = "sit_side"
 const VIA_TILT: f32 = 0.7
 /// Each of the two halves, there and on from there, takes about this long.
@@ -679,14 +679,20 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
     let leads = false
     let (posture, run): (Posture, u32) = if m.body is .Some(b) { (lib.postures[b.clip], b.run) } else { (Posture {}, 0) }
     let tipped: f32 = (posture.tilt - m.body_tilt).abs()
-    if run != m.body_run && posture.down && m.body_down && tipped > VIA_TILT && !whole {
+    // A stunt, a fall or a walk answers at once.
+    let travels = if m.body is .Some(b) { lib.clips[b.clip].goes && !posture.down } else { false }
+    let quick = whole || travels
+    if quick {
+        m.via = 0.0
+        m.via_age = TUCK_SEC
+    } else if m.started && run != m.body_run && (posture.down || m.body_down) && tipped > VIA_TILT {
         m.via = VIA_SEC
         m.via_age = 0.0
     }
     let landed = m.via > 0.0 && m.via <= dt
     m.via = std.f32.max(m.via - dt, 0.0)
     m.via_age += dt
-    let via = if m.via > 0.0 && posture.down { lib.named(VIA) } else { Option<u64>.None }
+    let via = if m.via > 0.0 { lib.named(VIA) } else { Option<u64>.None }
     if via is .Some(v) { posture = lib.postures[v] }
     // Which of the two the layers are laid over.
     let over: u64 = run.to_u64() | (if via.is_some() { 1u64 << 31 } else { 0 })
@@ -782,9 +788,7 @@ pub fn Motion.step(mut m: Motion, lib: Library, dt: f32, still: rika.poses.Pose,
         speed_left = m.hips_speed.sub(ahead.scale(per_sec)).at_most(1.0)
         shift = m.out.hips.sub(goal.hips.sub(ahead))
     }
-    // A fall, a stunt or a walk answers at once, in one short time for all of her; a posture takes its weight.
-    let travels = if m.body is .Some(b) { lib.clips[b.clip].goes && !posture.down } else { false }
-    let quick = whole || travels
+    // A quick change takes one short time for all of her; a posture takes its weight.
     let lasts: [f32; 3] = [0.0; 3]
     if quick {
         let all = std.f32.max(std.f32.max(least[0], std.f32.max(least[1], least[2])), std.f32.max(far[0], std.f32.max(far[1], far[2])) * 0.2)
