@@ -95,7 +95,7 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
     return { lugar, acertar, fim: () => { desfazer(grupo); janela.dispose(); lamparina.dispose(); } };
   }
   const mirar = () => { const { y, z, campo } = enquadre(); camera.fov = campo; camera.aspect = tela.clientWidth / tela.clientHeight; camera.position.set(0, y, z); camera.updateProjectionMatrix(); camera.updateMatrixWorld(); };
-/** Takes the photo in stages, one pass per body frame, and only then shows it. */
+  /** Takes the photo in stages, one pass per body frame, and only then shows it. */
   async function fotografar() {
     const vez = pedido += 1; if (!cabe()) { foto.style.display = 'none'; return; }
     foto.style.display = ''; const cs = getComputedStyle(tela); for (const c of ['position', 'left']) foto.style[c] = cs[c]; Object.assign(foto.style, { top: `${tela.offsetTop}px`, width: `${tela.clientWidth}px`, height: `${tela.clientHeight}px` });
@@ -113,18 +113,18 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
     }
     camera.clearViewOffset(); feita.fim(); foto.width = l; foto.height = a; const f = foto.getContext('2d'); f.drawImage(rascunho, 0, 0); esfumar(f, l, a); rascunho.width = 0; foto.style.opacity = fora ? 0.58 : 1; tapar(); dispor();
   }
-/** Where each memory is on screen, in stage pixels. */
+  /** Where each memory is on screen, in stage pixels. */
   const naTela = ([x, y, z]) => { ponto.set(x, y + enquadre().dy, z).project(camera); return [foto.offsetLeft - tela.clientWidth / 2 + (ponto.x + 1) / 2 * tela.clientWidth, foto.offsetTop + (1 - ponto.y) / 2 * tela.clientHeight]; };
   function dispor() {
     mirar(); foto.ariaLabel = arranjo.postos.length ? `O quarto da Rika, com ${arranjo.postos.map((i) => i.label).join('; ')}` : 'O quarto da Rika';
     if (placa) { const [, y] = naTela([0, 1.4, -0.912]); Object.assign(placa.style, cabe() ? { top: `${y}px`, bottom: 'auto', translate: '0 -50%', fontSize: `${max(9, min(16, tela.clientWidth / 45))}px`, color: '#e2f3fa' } : { top: '', bottom: '', translate: '', fontSize: '', color: '' }); }
   }
-/** Only rebuilds the photo when something it shows changed; the light, every ten minutes. */
+  /** Only rebuilds the photo when something it shows changed; the light, every ten minutes. */
   function conferir() {
     const nova = JSON.stringify([floor(agora() * 6), nevando(), magia, humor, roupa, fora, [...escondidas], arranjo.postos.map(({ id, at }) => [id, floor(idade(at))])]); if (nova === marca) return;
     marca = nova; fotografar();
   }
-/** What changes slowly, read once per second: whether there is aurora or snow and which light comes in. */
+  /** What changes slowly, read once per second: whether there is aurora or snow and which light comes in. */
   const lerAr = (t) => { if (ar && abs(t - ar.t) < 1) return ar; const [, , , , , cor, claro] = casa.ceu(agora()), noite = ehNoite(agora()), cai = nevando(); return ar = { t, cor, claro, aurora: noite ? 1 : 0, neve: cai ? 1 : 0, vivo: cabe() && foto.style.opacity !== '0' && (noite || cai) }; };
   let largura = 0; new ResizeObserver(() => { const l = tela.clientWidth; if (!l || l === largura) return; const primeira = !largura; largura = l; if (!primeira) { marca = ''; conferir(); } }).observe(tela);
   setInterval(() => { if (!document.hidden) conferir(); }, 60_000); document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
@@ -140,10 +140,10 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
     },
     tingir(m) { humor = m.humor ?? humor; roupa = m.roupa ?? roupa; conferir(); },
     ausente(sim) { fora = sim; if (sim) foto.style.opacity = 0.58; conferir(); },
-/** A memory still in her hands does not appear on the shelf. */
+    /** A memory still in her hands does not appear on the shelf. */
     esconder(id) { if (escondidas.has(id)) return false; escondidas.add(id); return true; },
     mostrar(id) { escondidas.delete(id); conferir(); },
-/** The loose memory, for her to hold: resting on y = 0, at the size it has on the shelf. */
+    /** The loose memory, for her to hold: resting on y = 0, at the size it has on the shelf. */
     solta: (item) => juntar(levar(LEMBRANCAS[item.kind](item.n, idade(item.at), item.onde === 'fio'), { tamanho: TAMANHO }), false, casa),
     /** Um brilho curto em cima de um lugar do quarto. */
     brilhar(em) {
@@ -151,7 +151,7 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
       Object.assign(e.style, { position: 'absolute', zIndex: 3, left: `${x}px`, top: `${y}px`, width: '74px', height: '74px', margin: '-37px', pointerEvents: 'none', background: `radial-gradient(circle, ${miolo} 0 3%, ${cor}88 12%, ${cor}22 38%, #0000 66%), conic-gradient(#0000 0 4%, ${raio}aa 6% 7%, #0000 9% 29%, ${raio}aa 31% 32%, #0000 34% 54%, ${raio}aa 56% 57%, #0000 59% 79%, ${raio}aa 81% 82%, #0000 84%)`, maskImage: 'radial-gradient(circle, #000 20%, #0000 68%)', mixBlendMode: 'screen' });
       e.animate([{ opacity: 0, scale: 0.2 }, { opacity: 1, scale: 1, offset: 0.3 }, { opacity: 0, scale: 1.25, rotate: '35deg' }], { duration: 900, easing: 'ease-out' }).finished.finally(() => e.remove());
     },
-/** Read-only list of the memories visible in the room, for keyboard navigation. */
+    /** Read-only list of the memories visible in the room, for keyboard navigation. */
     listar() {
       if (!cabe() || foto.style.opacity === '0') return [];
       mirar();
@@ -162,16 +162,16 @@ export function criarQuarto({ palco, tela, pintor, cena, enquadre, antes, calmo 
         return { tipo: 'lembranca', id: i.id, texto: i.label, cor: casa.brilho[1], x: ponto.x, y: ponto.y };
       });
     },
-/** The memory at `x`, `y` of her screen (from -1 to 1): the phrase, the color and the spot above it, or nothing. */
+    /** The memory at `x`, `y` of her screen (from -1 to 1): the phrase, the color and the spot above it, or nothing. */
     apontar(x, y) {
       if (!cabe() || foto.style.opacity === '0') return undefined;
       const { dy } = enquadre(), em = ({ em: [a, b, c], onde }, alto) => ponto.set(a, b + dy + (onde === 'fio' ? alto - 0.115 : alto), c).project(camera);
       const [longe, perto] = arranjo.postos.filter((i) => !escondidas.has(i.id)).map((i) => { em(i, 0.055); return [Math.hypot((ponto.x - x) * camera.aspect, ponto.y - y), i]; }).sort((a, b) => a[0] - b[0])[0] ?? [1]; if (longe > 0.085) return undefined;
       em(perto, 0.09); return { texto: perto.label, cor: casa.brilho[1], x: ponto.x, y: ponto.y };
     },
-/** What moves in the window, on the body's clock, in seconds; `parado`, freezes. */
+    /** What moves in the window, on the body's clock, in seconds; `parado`, freezes. */
     mover(t, parado) { const { aurora, neve, vivo } = lerAr(t), u = vidro.material.uniforms; if (!parado) u.t.value = t % 5000; u.aurora.value = aurora; u.neve.value = neve; vidro.visible = vivo; tapa.visible = vidro.visible && Boolean(tapa.geometry); if (vidro.visible) { const { dy } = enquadre(); vidro.position.set(JANELA.x, JANELA.y + dy, JANELA.z - 0.09); tapa.position.y = dy; } },
-/** The color and strength of the window light now, to bathe her body. */
+    /** The color and strength of the window light now, to bathe her body. */
     luz: () => [ar.cor, ar.claro],
   };
 }

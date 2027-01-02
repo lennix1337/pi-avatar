@@ -121,13 +121,13 @@ export function criarMorada({ corpo, quarto, livre, calmo, situacao, guardada, a
 
   return {
     get longe() { return longe; },
-/** What she holds goes along, after the frame's body is ready. */
+    /** What she holds goes along, after the frame's body is ready. */
     acompanhar,
-/** Already starts a round, to the bench: `janela`, `sentar`, `ler`, `mexer`, `regar` or `dormir`. */
+    /** Already starts a round, to the bench: `janela`, `sentar`, `ler`, `mexer`, `regar` or `dormir`. */
     ir(nome) { parar(); anterior = nome; rotina = passeio(nome); rotina.next(); },
     chegou(item) { fila.push(item); },
     chamar() { proxima = max(proxima, 20); if ((!casa.longe && !rotina) || voltando) return; parar(); rotina = saltar(); rotina.next(); },
-/** She went to the work area: on return, she is in front. */
+    /** She went to the work area: on return, she is in front. */
     largar() { parar(); voltando = false; foi = relogio; for (const item of [...fila]) guardar(item); soltar(); },
     mover(dt, agora) {
       relogio = agora; quarto.mover(agora, calmo()); if (foi !== undefined && agora - foi > 0.62) { foi = undefined; Object.assign(casa, NA_FRENTE); }

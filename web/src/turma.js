@@ -61,13 +61,13 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
   }
   const onde = (nome) => osso(nome)?.getWorldPosition(outro), maos = () => { const e = onde('leftHand')?.clone(), d = onde('rightHand'); return e && d ? e.add(d).multiplyScalar(0.5).add({ x: 0, y: 0.05, z: 0.04 }) : alvo.set(0, cabeca() - 0.3, 0.25).clone(); };
   const peito = () => (onde('upperChest') ?? onde('chest') ?? outro.set(0, cabeca() - 0.15, 0)).clone().add({ x: 0, y: 0.02, z: 0.16 });
-/** Each ornament has its own way of flying. */
+  /** Each ornament has its own way of flying. */
   function voo(e) {
     const t = e.t + e.proprio * 40, k = e.quem.look;
     return k === 0 ? [0.03 * sin(t * 2.5), 0.05 * abs(sin(t * 2.5)) - 0.02] : k === 1 ? [0.01 * sin(t * 0.6), 0.025 * sin(t * 1.15)] : k === 3 ? [0.055 * sin(0.75 * sin(t * 1.25)), 0.055 * (1 - cos(0.75 * sin(t * 1.25)))] : k === 6 ? [0.035 * cos(t * 0.75), 0.035 * sin(t * 0.75)]
       : k === 7 ? [0.018 * sin(t * 3.1), 0.03 * sin(t * 1.9) + 0.009 * sin(t * 6.1)] : k === 9 ? [0.055 * sin(t * 1.1), 0.03 * sin(t * 2.2)] : [0.05 * sin(t * (0.6 + 0.05 * k)), 0.022 * sin(t * 1.4 + k)];
   }
-/** Where it goes and with what will; zero will is to stay stuck to her. */
+  /** Where it goes and with what will; zero will is to stay stuck to her. */
   function rumo(e, ordem) {
     const [x, y, z] = LUGARES[e.lugar % CABEM], s = x < 0 ? -1 : 1, casa = alvo.set(x, cabeca() + y, z);
     if (e.fim >= 0) return [casa.add({ x: s * 0.08, y: 0.22, z: -0.05 }), 3.4];
@@ -94,9 +94,9 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
       if (novos) gesto('crew_hand'); else if (acabou) gesto('crew_light');
       return Boolean(novos || acabou);
     },
-/** Nobody counts anymore. */
+    /** Nobody counts anymore. */
     perder() { sabida = false; sobra = 0; for (const e of todos) if (e.fim < 0) e.fim = 0; },
-/** A step of everything; `quieto`: he asked for less movement. */
+    /** A step of everything; `quieto`: he asked for less movement. */
     mover(dt, quieto) {
       if (!todos.length) { if (pontos) pontos.visible = false; return; }
       if (!pontos) criar(); pontos.visible = true; relogio += dt; todos = todos.filter((e) => e.fim < SAI);
@@ -118,14 +118,14 @@ export function criarTurma({ grupo, osso, camera, altura, cabeca, gesto }) {
       }
       pontos.geometry.setDrawRange(0, i); for (const a of [position, cor, dados, jeito]) a.needsUpdate = true;
     },
-/** Who is at this point of her screen (from -1 to 1): the phrase, the color and the place, or nothing. */
+    /** Who is at this point of her screen (from -1 to 1): the phrase, the color and the place, or nothing. */
     apontar(x, y) {
       let perto = 1; apontado = undefined;
       for (const e of todos) { if (!e.em || e.t < 0 || e.fim >= 0) continue; lugar.copy(e.em).project(camera); const raio = (TAMANHO * 1.8) / ((camera.position.z - e.em.z) * Math.tan((camera.fov * PI) / 360)), longe = hypot((lugar.x - x) * camera.aspect, lugar.y - y) / raio; if (longe < perto) { perto = longe; apontado = e; } }
       if (!apontado) return undefined;
       lugar.copy(apontado.em).project(camera); return { id: apontado.quem.id, texto: frase(apontado.quem) + (sobra ? ` · e mais ${sobra}` : ''), cor: apontado.quem.color, x: lugar.x, y: lugar.y };
     },
-/** Read-only list of the spirits active on her screen, for keyboard navigation. */
+    /** Read-only list of the spirits active on her screen, for keyboard navigation. */
     listar() {
       const lista = [];
       for (const e of todos) {

@@ -39,7 +39,7 @@ export function criarSolido() {
   let vrm, corpo, desvio, mangas = [], porCima = 0; const cedeu = v();
   const osso = (nome) => vrm.humanoid.getNormalizedBoneNode(nome), cru = (nome) => vrm.humanoid.getRawBoneNode(nome);
 
-/** Measured standing, arms open, by the mesh she wears. */
+  /** Measured standing, arms open, by the mesh she wears. */
   function medir() {
     vrm.scene.updateWorldMatrix(true, true);
     const nomes = [...TRONCO, 'neck', 'head', ...LADOS.flatMap(([l]) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand'].map((p) => l + p))]; if (nomes.some((n) => !osso(n))) return undefined;
@@ -78,9 +78,9 @@ export function criarSolido() {
   };
   const naLinha = (b, k) => (k < 4 ? b.cotovelo.clone().lerp(b.pulso, 0.4 + 0.2 * k) : b.pulso.clone().lerp(b.nos, (k - 3) / 3)), grosso = (k) => (k < 4 ? corpo.antebraco : corpo.mao);
 
-/** Which side of the head's center, in places of `cabeca`. */
+  /** Which side of the head's center, in places of `cabeca`. */
   function direcao(d) { const a = (Math.atan2(d.x, d.z) / (2 * PI)) * VOLTA; return [a < 0 ? a + VOLTA : a, (acos(limita(d.y, -1, 1)) / PI) * DESCE]; }
-/** How much an arm enters the head, where it comes out, how much wrist and elbow move for it to move one, and where it is. */
+  /** How much an arm enters the head, where it comes out, how much wrist and elbow move for it to move one, and where it is. */
   function naCabeca(em, giro, b) {
     let pior = [0]; const meio = soma(em, gira(giro, v(0, MEIO)));
     for (let k = 0; k < 11; k += 1) {
@@ -91,7 +91,7 @@ export function criarSolido() {
     return pior;
   }
 
-/** Trunk and arms of the current pose, from the hips. */
+  /** Trunk and arms of the current pose, from the hips. */
   function ler() {
     const l = corpo.lugar, giros = [osso('hips').quaternion.clone()], em = [l.hips.clone()];
     for (const [i, n] of ['spine', 'chest', 'upperChest', 'neck', 'head'].entries()) { const antes = ['hips', 'spine', 'chest', 'upperChest', 'neck'][i]; em.push(soma(em[i], gira(giros[i], menos(l[n], l[antes])))); giros.push(vezes(giros[i], osso(n).quaternion)); }
@@ -103,7 +103,7 @@ export function criarSolido() {
     return { giros: [...giros.slice(0, 4), giros[5]], em: [...em.slice(0, 4), em[5]], pescoco: em[4], bracos };
   }
 
-/** The same hand, with the wrist at `pulso` and the elbow as close to `cotovelo` as the arm allows. */
+  /** The same hand, with the wrist at `pulso` and the elbow as close to `cotovelo` as the arm allows. */
   function dobrar(b, pulso, cotovelo, solto) {
     const { um, dois, s, ombro } = b, maior = sqrt(um * um + dois * dois + 2 * um * dois * Math.cos(solto)), linha = menos(pulso, ombro), longe = limita(linha.length(), abs(um - dois) + 0.02, maior), way = rumo(linha, v(0, -1));
     const fim = soma(ombro, way, longe), em = (um * um - dois * dois + longe * longe) / (2 * longe), off = sqrt(max(um * um - em * em, 0)), fora = menos(cotovelo, ombro), polo = soma(fora, way, -fora.dot(way)).multiplyScalar(50);
@@ -114,7 +114,7 @@ export function criarSolido() {
     return { ...b, cotovelo: junta, pulso: fim, giros: [cima, baixo, mao], nos: soma(fim, gira(mao, v(s)), corpo.palma) };
   }
 
-/** The elbow is a hinge: the arm turns at the shoulder until it faces away from the corner, and the forearm, unchanged, crosses the bones to the wrist. */
+  /** The elbow is a hinge: the arm turns at the shoulder until it faces away from the corner, and the forearm, unchanged, crosses the bones to the wrist. */
   function dobradica(b) {
     const u = menos(b.cotovelo, b.ombro).normalize(), f = menos(b.pulso, b.cotovelo).normalize(), quanto = limita((acos(limita(u.dot(f), -1, 1)) - 0.12) / 0.45), canto = soma(u.clone().multiplyScalar(u.dot(f)), f, -1), costas = gira(b.giros[0], v(0, 0, -1)); costas.addScaledVector(u, -costas.dot(u));
     if (quanto <= 0 || canto.lengthSq() < 1e-6 || costas.lengthSq() < 1e-6) return b.giros[0];
@@ -126,7 +126,7 @@ export function criarSolido() {
       vrm = nova; corpo = medir(); desvio = undefined; mangas = [];
       vrm.scene.traverse((o) => { const [, lado, fio] = /^Sleeve_([LR])_\d+_([01])$/.exec(o.name) ?? []; if (lado) mangas.push([o, lado === 'L' ? 'left' : 'right', DOBRA_MANGA[fio]]); });
     },
-/** After everything has already moved the arms. `presas`: how much each hand, left and right, is held by something and does not deviate. `guardar(bone)` undoes on the next frame. */
+    /** After everything has already moved the arms. `presas`: how much each hand, left and right, is held by something and does not deviate. `guardar(bone)` undoes on the next frame. */
     acomodar(dt, presas, guardar) {
       if (!corpo) return;
       let { giros, em, pescoco, bracos: era } = ler(); const peito = giros[3], calma = desvio && dt > 0 ? 1 - exp(-dt / DESVIA) : 1;
@@ -163,12 +163,12 @@ export function criarSolido() {
         [b.acima, ...feito.giros].forEach((acima, n, todos) => { if (n === 3) return; guardar(partes[n]); partes[n].quaternion.copy(volta(acima)).multiply(todos[n + 1]).normalize(); });
       });
     },
-/** After `vrm.update`: the sleeve's mouth hangs from the leveled arm and, around the raised one, opens like a flower. */
+    /** After `vrm.update`: the sleeve's mouth hangs from the leveled arm and, around the raised one, opens like a flower. */
     mangas() {
       const sobe = { left: 0, right: 0 }; for (const [lado, s] of mangas.length ? LADOS : []) { const q = cru(`${lado}LowerArm`).getWorldQuaternion(new Quaternion()); sobe[lado] = 1 - 0.8 * limita((v(s).applyQuaternion(q).y - 0.45) / 0.35); }
       for (const [o, lado, dobra] of mangas) { const angulo = 2 * acos(min(1, abs(o.quaternion.w))), cabe = dobra * sobe[lado]; if (angulo > cabe) { o.quaternion.copy(new Quaternion().slerp(o.quaternion, cabe / angulo)); o.updateMatrix(); } }
     },
-/** After `vrm.update`: the bone behind the elbow, or in front of the knee, goes to the corner the two sides would make; the elbow one thins. */
+    /** After `vrm.update`: the bone behind the elbow, or in front of the knee, goes to the corner the two sides would make; the elbow one thins. */
     pontas() {
       for (const [lado] of LADOS) for (const [nome, cima, meio_, fim, fino] of PONTAS) {
         const ponta = vrm.scene.getObjectByName(`${nome}_${lado === 'left' ? 'L' : 'R'}`); if (!ponta) continue;

@@ -64,7 +64,7 @@ export function lerMovimento(m) {
   const vira = max(...keys.map((k) => abs((k.torso?.[1] ?? 0) + (k.look?.[1] ?? 0))));
   return {
     canais, maos, mira, segundos: seconds,
-/** When the first hand reaches the place, in seconds; 0 if the hands do not enter. */
+    /** When the first hand reaches the place, in seconds; 0 if the hands do not enter. */
     chega: min(...Object.values(maos).map(({ entra, chaves }) => chaves.find(([t]) => entra(t)[0] === 1)[0]), Infinity) % Infinity || 0,
     ficha: { in: limite(m.in ?? 0.3, 0.1, 1), out: limite(m.out ?? 0.45, 0.1, 1.5), reach: [max(mira ? 0.05 : -0.2, ...pontas.map(([p, d, f]) => p[1] - ABAIXO[f] + d.y * 0.16)), max(mira ? 0.45 : 0.17, ...pontas.map(([p, d]) => abs(p[0] + d.x * 0.16)))], arms: LADOS.some(([l]) => maos[l]), turns: vira > 24, loop: m.loop === true, ...(m.face && { face: m.face }), ...(m.eyes && { eyes: m.eyes }), ...(m.mouth && { mouth: m.mouth }), props: m.props ?? [], fx: m.fx ?? [] },
   };
@@ -127,9 +127,9 @@ export function criarCorpoLivre({ osso, guardar }) {
   }
 
   return {
-/** Removes from the hips what the previous frame added. */
+    /** Removes from the hips what the previous frame added. */
     desfazer() { if (quadril) { quadril.o.position.copy(quadril.antes); quadril = undefined; } },
-/** `cenas`: the scripts in scene, with `livre`, `tempo` and `peso`. Comes before the look and the breathing, which add on top. */
+    /** `cenas`: the scripts in scene, with `livre`, `tempo` and `peso`. Comes before the look and the breathing, which add on top. */
     tronco(cenas) {
       for (const { livre: { canais, maos }, tempo: t, peso } of cenas) {
         for (const [canal, ossos] of Object.entries(PARTES)) if (canais[canal]) for (const [nome, parte, tarde] of ossos) { const [x, y, z] = canais[canal](t - tarde); somar(nome, x * parte, y * parte, z * parte, peso); }
@@ -142,14 +142,14 @@ export function criarCorpoLivre({ osso, guardar }) {
         }
       }
     },
-/** The hands come last, because the targets move with the head and chest. `alvo` is the world point the `mira` hand points at. */
+    /** The hands come last, because the targets move with the head and chest. `alvo` is the world point the `mira` hand points at. */
     bracos(cenas) {
       for (const { livre: { maos, mira, alvo, exato }, tempo, peso } of cenas) for (const [lado] of LADOS) {
         const mao = maos[lado]; if (!mao || peso < 0.001) continue;
         const t = tempo - (lado === 'right' && maos.left ? OUTRA : 0); if (mao.entra(t)[0] > 0) braco(lado, mao, t, peso, mira === lado ? alvo?.() : undefined, exato);
       }
     },
-/** How much the script occupies this side's hand, from 0 to 1. */
+    /** How much the script occupies this side's hand, from 0 to 1. */
     ocupa: ({ livre: { maos }, tempo, peso }, lado) => (maos[lado] ? peso * maos[lado].entra(tempo)[0] : 0),
   };
 }
