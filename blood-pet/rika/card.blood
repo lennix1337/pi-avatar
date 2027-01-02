@@ -45,6 +45,7 @@ pub enum Ask {
     SetAlwaysOnTop(bool)
     SetClickThrough(bool)
     SetFpsCap(u32)
+    SetStartWithWindows(bool)
     Hide
 }
 
@@ -110,6 +111,8 @@ pub struct CardData {
     pub click_through: bool = rika.config.DEFAULT_CLICK_THROUGH
     /// Maximum frame rate cap in FPS.
     pub fps_cap: u32 = rika.config.DEFAULT_FPS_CAP
+    /// Whether Rika launches automatically when Windows starts.
+    pub start_with_windows: bool = rika.config.DEFAULT_START_WITH_WINDOWS
     /// Sequence number of the last hotkey rebind applied by `rika.keys`.
     pub key_seq: u64 = 0
     /// Her last words, and his since then.
@@ -692,6 +695,7 @@ priv fn settings_section(s: CardState) -> rika.ui.El {
         .child(toggle_row("toggle-topmost", "Sempre no topo", s.data.always_on_top))
         .child(toggle_row("toggle-click-through", "Ignorar cliques", s.data.click_through))
         .child(fps_row)
+        .child(toggle_row("toggle-start-with-windows", "Iniciar com o Windows", s.data.start_with_windows))
         .child(
             rika.ui.row().w_full().high(30.0).px(10.0).apart(6.0).center().radius(2.0).filled(rika.theme.BACK).border(1.0, rika.theme.LINE).over(rika.theme.LINE).on_press("hide-rika")
                 .child(rika.ui.icon(.EyeOff, 14.0).color(rika.theme.ACCENT))
@@ -1260,6 +1264,12 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             asked.push(.SetClickThrough(next))
             true
         }
+        "toggle-start-with-windows" => {
+            let next = !s.data.start_with_windows
+            s.data.start_with_windows = next
+            asked.push(.SetStartWithWindows(next))
+            true
+        }
         "hide-rika" => {
             if s.cancel_recording() { asked.push(.RecordingKey(false)) }
             asked.push(.Hide)
@@ -1274,11 +1284,13 @@ pub fn CardState.press_settings(mut s: CardState, what: str, mut asked: Vec<Ask>
             s.data.always_on_top = rika.config.DEFAULT_ALWAYS_ON_TOP
             s.data.click_through = rika.config.DEFAULT_CLICK_THROUGH
             s.data.fps_cap = rika.config.DEFAULT_FPS_CAP
+            s.data.start_with_windows = rika.config.DEFAULT_START_WITH_WINDOWS
             s.server_error = .None
             asked.push(.SetTalkKey(rika.config.DEFAULT_TALK_KEY))
             asked.push(.SetAlwaysOnTop(rika.config.DEFAULT_ALWAYS_ON_TOP))
             asked.push(.SetClickThrough(rika.config.DEFAULT_CLICK_THROUGH))
             asked.push(.SetFpsCap(rika.config.DEFAULT_FPS_CAP))
+            asked.push(.SetStartWithWindows(rika.config.DEFAULT_START_WITH_WINDOWS))
             asked.push(.SetCompanion(rika.config.DEFAULT_COMPANION, false))
             true
         }

@@ -35,6 +35,7 @@ pub struct TrayState {
     pub always_on_top: bool = rika.config.DEFAULT_ALWAYS_ON_TOP
     pub click_through: bool = rika.config.DEFAULT_CLICK_THROUGH
     pub fps_cap: u32 = rika.config.DEFAULT_FPS_CAP
+    pub start_with_windows: bool = rika.config.DEFAULT_START_WITH_WINDOWS
     /// File and name of each one he can choose, and the file of the one who is here.
     pub characters: Vec<(str, str)> = []
     pub character: str = ""
@@ -82,6 +83,8 @@ pub struct State {
     pub click_through_locked: bool
     /// Maximum frame rate cap in FPS (persisted; overridden by `--fps-cap`).
     pub fps_cap: u32
+    /// Whether Rika launches automatically when Windows starts (backed by HKCU Run).
+    pub start_with_windows: bool
 
     pub scale: f64
     pub my_pid: u32
@@ -354,7 +357,14 @@ pub struct Start {
 
 pub fn State.new(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires) -> State
     needs { std.sys.Host, rika.win32.Sys } {
-    State.new_with_pid(start, move library, figure, w, rika.win32.my_pid())
+    let s = State.new_with_pid(start, move library, figure, w, rika.win32.my_pid())
+    if !start.headless && !start.test_instance {
+        let on = rika.win32.start_with_windows()
+        if on { let _ = rika.win32.set_start_with_windows(true) }
+        s.start_with_windows = on
+        s.card.start_with_windows = on
+    }
+    s
 }
 
 pub fn State.new_with_pid(start: Start, move library: rika.poses.PoseLibrary, figure: rika.stream.Figure, w: Wires, my_pid: u32) -> State
@@ -377,11 +387,12 @@ pub fn State.new_with_pid(start: Start, move library: rika.poses.PoseLibrary, fi
     let always_on_top = if start.headless { rika.config.DEFAULT_ALWAYS_ON_TOP } else { rika.config.always_on_top() }
     let click_through_locked = if start.headless { rika.config.DEFAULT_CLICK_THROUGH } else { rika.config.click_through() }
     let fps_cap = if start.fps_cap is .Some(n) { rika.config.clamp_fps_cap(n) } else if start.headless { rika.config.DEFAULT_FPS_CAP } else { rika.config.fps_cap() }
+    let start_with_windows = if start.headless || start.test_instance { rika.config.DEFAULT_START_WITH_WINDOWS } else { rika.config.start_with_windows() }
     State {
         headless: start.headless, test_instance: start.test_instance, act: start.act.clone(),
         blender, pet, pacer: rika.pacing.FramePacer.new(std.f64.min(rika.pacing.TARGET_FPS, fps_cap.to_f64())), harness, preview_mood: .None,
         delight: rika.delight.DelightController.new(), click_through: rika.hit_mask.ClickThroughController.new(), mask: rika.hit_mask.AvatarHitMask {}, through: click_through_locked,
-        hidden: false, always_on_top, click_through_locked, fps_cap,
+        hidden: false, always_on_top, click_through_locked, fps_cap, start_with_windows,
         scale: start.scale, my_pid, last_canvas: .None, skates: 0.0, ear: rika.ear.Ear.new(), pretend_mic: .None,
         last_harness_poll_t: -10.0, last_env_poll_t: -10.0, sense_desktop: start.forced is .Auto, next_sense_t: 0.0, ambient_drowsiness: 0.0, cached_candidates: [],
         forced_preview: false, preview_motion: false, press_origin_px: .None, press_window_pt: .None, drag_active: false, tray_state: TrayState {},
@@ -392,7 +403,7 @@ pub fn State.new_with_pid(start: Start, move library: rika.poses.PoseLibrary, fi
         head: SMALL_HEAD, passing: .None, puff: .None, next_act: 1.0, sense: rika.sense.Sense.default(), pretend: .None, manners: rika.sense.Manners {},
         veil: 1.0, elsewhere: false, going: .None, bubble_sec: 0.0, next_move: 0.0, making_room: false, typed_at: -1.0e18, told: Told {},
         couch: rika.sofa.Couch.default(), watches: .None, next_pc: 5.0, drawn_away: false, touches: false, hand: rika.touch.Hand.new(), enlarged: [], silenced: false, covered: 0.0, step_ms: 0.0, film: [], open_url: .None, note_sec: 0.0,
-        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone(), always_on_top, click_through: click_through_locked, fps_cap }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
+        card: rika.card.CardData { character: start.character.clone(), outfit: start.wears.clone(), always_on_top, click_through: click_through_locked, fps_cap, start_with_windows }, card_dirty: true, card_open: false, card_open_settings: false, card_shown: false, card_at: .None, card_click: .None, card_toggled: .None, acted: [],
         conv, moments: rika.moments.Moments.load(std.path.join(start.root, "models/anim"), seed), crew: rika.crew.Crew.new(), familiar: rika.familiar.Familiar.of(false, seed), dancer: rika.beat.Dancer.default(), dancing: false, dance: .None,
         pretend_beat: .None, idle_and_hour: .None, show: .None, aim: .None, play: rika.play.Play.new(seed), glass: rika.mark.Glass.new(), follow: rika.follow.Follow.new(), may_see: start.headless, see_in: 0.0,
     }
@@ -1141,7 +1152,7 @@ pub fn State.step_animation(mut s: State, w: Wires, dt_sec: f32, now_sec: f64) -
     } else {
         rika.pacing.TARGET_FPS
     }
-    s.pacer.set_pace(std.f64.min(desired_fps, s.fps_cap.to_f64()))
+    s.pacer.set_pace(desired_fps, s.fps_cap.to_f64())
     let mix = s.stream.mix()
     s.blender.set_stream(if mix > 0.0 { .Some(s.stream.offsets().scaled(mix)) } else { .None })
     if s.card_shown { s.place_card() }

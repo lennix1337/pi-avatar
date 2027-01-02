@@ -153,17 +153,20 @@ test "recording valid combo, reopening the chat, and confirming server changes" 
     s.data.always_on_top = false
     s.data.click_through = true
     s.data.fps_cap = 30
+    s.data.start_with_windows = true
     let reset_asked: Vec<rika.card.Ask> = []
     assert s.press_settings("settings-reset", mut reset_asked)
     assert s.data.talk_key == rika.config.DEFAULT_TALK_KEY
     assert s.data.always_on_top == rika.config.DEFAULT_ALWAYS_ON_TOP
     assert s.data.click_through == rika.config.DEFAULT_CLICK_THROUGH
     assert s.data.fps_cap == rika.config.DEFAULT_FPS_CAP
+    assert s.data.start_with_windows == rika.config.DEFAULT_START_WITH_WINDOWS
     assert reset_asked == [
         .SetTalkKey(rika.config.DEFAULT_TALK_KEY),
         .SetAlwaysOnTop(rika.config.DEFAULT_ALWAYS_ON_TOP),
         .SetClickThrough(rika.config.DEFAULT_CLICK_THROUGH),
         .SetFpsCap(rika.config.DEFAULT_FPS_CAP),
+        .SetStartWithWindows(rika.config.DEFAULT_START_WITH_WINDOWS),
         .SetCompanion(rika.config.DEFAULT_COMPANION, false),
     ]
     assert !s.change_server(net, rika.config.DEFAULT_COMPANION, false)
@@ -309,7 +312,7 @@ priv fn has_press(e: rika.ui.El, target: str) -> bool {
 
 test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide actions" {
     let s = rika.card.CardState {}
-    s.show(rika.card.CardData { mode: .Connected, always_on_top: true, click_through: false })
+    s.show(rika.card.CardData { mode: .Connected, always_on_top: true, click_through: false, start_with_windows: false })
     let _ = s.open_settings(false)
 
     let root = rika.card.view_of(s)
@@ -317,13 +320,15 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
     assert has_text(root, "Sempre no topo")
     assert has_text(root, "Ignorar cliques")
     assert has_text(root, "Limite de FPS")
-    assert has_text(root, "Ocultar Rika")
-    assert has_press(root, "toggle-topmost")
-    assert has_press(root, "toggle-click-through")
-    assert has_press(root, "fps:15")
     assert has_press(root, "fps:30")
     assert has_press(root, "fps:60")
     assert has_press(root, "fps:120")
+    assert has_press(root, "fps:165")
+    assert has_text(root, "Iniciar com o Windows")
+    assert has_text(root, "Ocultar Rika")
+    assert has_press(root, "toggle-topmost")
+    assert has_press(root, "toggle-click-through")
+    assert has_press(root, "toggle-start-with-windows")
     assert has_press(root, "hide-rika")
 
     let asked: Vec<rika.card.Ask> = []
@@ -333,14 +338,51 @@ test "card settings drawer renders EXIBIÇÃO controls and emits toggle and hide
     assert s.data.click_through
     assert s.press_settings("fps:30", mut asked)
     assert s.data.fps_cap == 30
+    assert s.press_settings("toggle-start-with-windows", mut asked)
+    assert s.data.start_with_windows
+    assert s.press_settings("toggle-start-with-windows", mut asked)
+    assert !s.data.start_with_windows
     assert s.press_settings("hide-rika", mut asked)
-    assert asked == [.SetAlwaysOnTop(false), .SetClickThrough(true), .SetFpsCap(30), .Hide]
+    assert asked == [
+        .SetAlwaysOnTop(false),
+        .SetClickThrough(true),
+        .SetFpsCap(30),
+        .SetStartWithWindows(true),
+        .SetStartWithWindows(false),
+        .Hide,
+    ]
 }
 
-test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
-    let visible_menu = rika.run.tray_menu(rika.live.TrayState { hidden: false, always_on_top: true, click_through: false })
+test "config start_with_windows default, persistence, and unknown field preservation" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Null } {
+        std.sys.Env.Test.set("APPDATA", "/appdata")
+        std.sys.Env.Test.set("TEMP", "/tmp")
+        std.sys.Fs.make_dir_all("/appdata\\pi-avatar")?
+        std.sys.Fs.make_dir_all("/tmp")?
+
+        assert rika.config.start_with_windows() == false
+
+        std.sys.write_text("/appdata\\pi-avatar/pet.json", "{\"custom_flag\":true,\"always_on_top\":false}")?
+        rika.config.save_start_with_windows(true)
+        assert rika.config.start_with_windows() == true
+        assert rika.config.always_on_top() == false
+        let raw_on = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw_on.contains("\"custom_flag\": true")
+        assert raw_on.contains("\"start_with_windows\": true")
+
+        rika.config.save_start_with_windows(false)
+        assert rika.config.start_with_windows() == false
+        let raw_off = std.sys.Fs.read_text("/appdata\\pi-avatar/pet.json")?
+        assert raw_off.contains("\"custom_flag\": true")
+        assert raw_off.contains("\"start_with_windows\": false")
+    }
+}
+
+test "tray menu syncs hide/show label and topmost/click-through/start-with-windows checkmarks" {
+    let visible_menu = rika.run.tray_menu(rika.live.TrayState { hidden: false, always_on_top: true, click_through: false, start_with_windows: true })
     let saw_topmost = false
     let saw_click = false
+    let saw_autostart = false
     let saw_hide = false
     for item in visible_menu {
         match item {
@@ -354,6 +396,11 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
                 assert !on
                 saw_click = true
             }
+            .Toggle { id, label, on } if id == "start_with_windows" => {
+                assert label == "Iniciar com o Windows"
+                assert on
+                saw_autostart = true
+            }
             .Action { id, label, enabled } if id == "hide" => {
                 assert label == "Ocultar Rika"
                 assert enabled
@@ -362,16 +409,18 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
             _ => {}
         }
     }
-    assert saw_topmost && saw_click && saw_hide
+    assert saw_topmost && saw_click && saw_autostart && saw_hide
 
-    let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true })
+    let hidden_menu = rika.run.tray_menu(rika.live.TrayState { hidden: true, always_on_top: false, click_through: true, start_with_windows: false })
     let saw_show = false
     let saw_topmost_off = false
     let saw_click_on = false
+    let saw_autostart_off = false
     for item in hidden_menu {
         match item {
             .Toggle { id, on, .. } if id == "topmost" => { assert !on; saw_topmost_off = true }
             .Toggle { id, on, .. } if id == "click_through" => { assert on; saw_click_on = true }
+            .Toggle { id, on, .. } if id == "start_with_windows" => { assert !on; saw_autostart_off = true }
             .Action { id, label, enabled } if id == "hide" => {
                 assert label == "Mostrar Rika"
                 assert enabled
@@ -380,25 +429,25 @@ test "tray menu syncs hide/show label and topmost/click-through checkmarks" {
             _ => {}
         }
     }
-    assert saw_show && saw_topmost_off && saw_click_on
+    assert saw_show && saw_topmost_off && saw_click_on && saw_autostart_off
 }
 
 test "tray menu syncs Limite de FPS choices and read_cli parses --fps-cap" {
     let menu = rika.run.tray_menu(rika.live.TrayState { fps_cap: 30 })
-    let saw_15 = false
+    let saw_165 = false
     let saw_30 = false
     let saw_60 = false
     let saw_120 = false
     for item in menu {
         match item {
-            .Choice { id, label, on } if id == "fps:15" => { assert label == "15 FPS" && !on; saw_15 = true }
+            .Choice { id, label, on } if id == "fps:165" => { assert label == "165 FPS" && !on; saw_165 = true }
             .Choice { id, label, on } if id == "fps:30" => { assert label == "30 FPS" && on; saw_30 = true }
             .Choice { id, label, on } if id == "fps:60" => { assert label == "60 FPS" && !on; saw_60 = true }
             .Choice { id, label, on } if id == "fps:120" => { assert label == "120 FPS" && !on; saw_120 = true }
             _ => {}
         }
     }
-    assert saw_15 && saw_30 && saw_60 && saw_120
+    assert saw_165 && saw_30 && saw_60 && saw_120
 
     provide { std.sys.MemFs, std.sys.Env.Test } {
         let c_default = rika.run.read_cli([])
@@ -421,11 +470,11 @@ test "tray menu syncs Limite de FPS choices and read_cli parses --fps-cap" {
 test "FramePacer.set_pace caps FAST_FPS to fps_cap and never exceeds cap when snapping refresh" {
     let fps_cap: u32 = 30
     let fast_fps: f64 = 120.0
-    let capped = std.f64.min(fast_fps, fps_cap.to_f64())
+    let cap = fps_cap.to_f64()
 
     // Without display refresh info, pacing uses exact 1/30 s interval.
     let p_no_refresh = rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS)
-    p_no_refresh.set_pace(capped)
+    p_no_refresh.set_pace(fast_fps, cap)
     match p_no_refresh.tick(0.0) {
         .Render { next_wake, .. } => assert std.f64.abs(next_wake - (1.0 / 30.0)) < 0.0001
         .Wait { .. } => assert false
@@ -439,7 +488,7 @@ test "FramePacer.set_pace caps FAST_FPS to fps_cap and never exceeds cap when sn
     let p_144 = rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS)
     let period_144 = 1.0 / 144.0
     p_144.set_refresh(.Some(rika.pacing.Refresh { period: period_144, at: 0.0 }))
-    p_144.set_pace(capped)
+    p_144.set_pace(fast_fps, cap)
     match p_144.tick(0.0) {
         .Render { next_wake, .. } => {
             assert std.f64.abs(next_wake - (5.0 * period_144)) < 0.0001
@@ -452,9 +501,18 @@ test "FramePacer.set_pace caps FAST_FPS to fps_cap and never exceeds cap when sn
     let p_60 = rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS)
     let period_60 = 1.0 / 60.0
     p_60.set_refresh(.Some(rika.pacing.Refresh { period: period_60, at: 0.0 }))
-    p_60.set_pace(capped)
+    p_60.set_pace(fast_fps, cap)
     match p_60.tick(0.0) {
         .Render { next_wake, .. } => assert std.f64.abs(next_wake - (2.0 * period_60)) < 0.0001
+        .Wait { .. } => assert false
+    }
+
+    // The default cap leaves a fast screen as it was: 60 takes the next step above, and a fall takes every refresh.
+    let free = rika.pacing.FramePacer.new(rika.pacing.TARGET_FPS)
+    free.set_refresh(.Some(rika.pacing.Refresh { period: period_144, at: 0.0 }))
+    free.set_pace(rika.pacing.TARGET_FPS, rika.config.DEFAULT_FPS_CAP.to_f64())
+    match free.tick(0.0) {
+        .Render { next_wake, .. } => assert std.f64.abs(next_wake - (2.0 * period_144)) < 0.0001
         .Wait { .. } => assert false
     }
 }
